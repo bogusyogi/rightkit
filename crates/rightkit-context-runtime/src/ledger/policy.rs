@@ -203,7 +203,7 @@ pub(crate) fn walk_markdown(
                 .map_err(|_| "ledger_path_denied")?
                 .to_str()
                 .ok_or("ledger_path_unsupported")?
-                .replace('\\', "/");
+                .replace(std::path::MAIN_SEPARATOR, "/");
             if Path::new(&relative).components().any(|c| {
                 c.as_os_str()
                     .to_str()
@@ -211,7 +211,13 @@ pub(crate) fn walk_markdown(
             }) {
                 excluded_health += 1;
             }
-            if !policy.allows(&relative, kind.is_dir(), budget)? {
+            let allowed = match policy.allows(&relative, kind.is_dir(), budget) {
+                Ok(allowed) => allowed,
+                // One denied name skips only that path; the rest of the corpus still walks.
+                Err(error) if error == "ledger_path_denied" => false,
+                Err(error) => return Err(error),
+            };
+            if !allowed {
                 continue;
             }
             if kind.is_dir() {
@@ -232,4 +238,21 @@ pub(crate) fn walk_markdown(
     files.sort();
     policy.revalidate(budget)?;
     Ok((files, excluded_health, policy))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[cfg(unix)]
+    #[test]
+    fn one_denied_file_name_does_not_stop_the_corpus_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kept.md"), "# Kept\n").unwrap();
+        std::fs::write(dir.path().join("odd\u{1}name.md"), "# Odd\n").unwrap();
+        let budget = WorkBudget::bounded(Duration::from_secs(30));
+        let (files, _, _) = walk_markdown(dir.path(), &budget).unwrap();
+        assert_eq!(files, vec![dir.path().join("kept.md")]);
+    }
 }

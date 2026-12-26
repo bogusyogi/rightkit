@@ -35,6 +35,8 @@ pub const ADDITIONAL_CONTEXT_CAP_CHARS: usize = 10_000;
 /// serve a Cortex-only packet and refused with `NoRepresentationFits` once Blueprint delivered.
 /// `STARTUP_PACKET_MAX_BYTES` still bounds the injected startup text.
 const DEFAULT_RECALL_MAX_TOKENS: u64 = 8_192;
+/// The largest recall budget a host payload may request; a larger request is clamped to it.
+const MAX_PAYLOAD_RECALL_MAX_TOKENS: u64 = 32_768;
 const STARTUP_PACKET_MAX_BYTES: usize = 8 * 1024;
 /// Time left for the pull after the hook's own start-up and reply.
 const BUDGET_MARGIN_MS: u64 = 200;
@@ -809,7 +811,13 @@ fn recall_request(
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0)
-        .or_else(|| input.payload.get("max_tokens").and_then(Value::as_u64))
+        .or_else(|| {
+            input
+                .payload
+                .get("max_tokens")
+                .and_then(Value::as_u64)
+                .map(|requested| requested.min(MAX_PAYLOAD_RECALL_MAX_TOKENS))
+        })
         .unwrap_or(DEFAULT_RECALL_MAX_TOKENS) as usize;
     let startup = event == "SessionStart";
     let prompt = input
@@ -1018,6 +1026,27 @@ fn outcome_from_response(response: &Value) -> RecallOutcome {
     }
 }
 
+/// Whether a provider with one of `names` reported, matched by exact name.
+fn has_provider(pairs: &[(String, String)], names: &[&str]) -> bool {
+    pairs
+        .iter()
+        .any(|(provider, _)| names.contains(&provider.as_str()))
+}
+
+/// `available` for the provider itself, `observed` when only a related name or status mentions it.
+fn provider_state(pairs: &[(String, String)], name: &str) -> &'static str {
+    if has_provider(pairs, &[name]) {
+        "available"
+    } else if pairs
+        .iter()
+        .any(|(provider, status)| provider.contains(name) || status.contains(name))
+    {
+        "observed"
+    } else {
+        "unavailable"
+    }
+}
+
 /// Convert one ordinary planner packet into the bounded startup orientation surface. The
 /// planner remains the sole source of candidates, freshness, provider accounting, omissions, and
 /// Adapt output; this only selects a compact host representation and never reads or builds a
@@ -1035,7 +1064,7 @@ fn startup_outcome(root: &Path, mut outcome: RecallOutcome, response: &Value) ->
         .pointer("/freshness/indexedAt")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    let providers = response
+    let provider_pairs: Vec<(String, String)> = response
         .get("providerDiagnostics")
         .and_then(Value::as_array)
         .map(|items| {
@@ -1050,24 +1079,23 @@ fn startup_outcome(root: &Path, mut outcome: RecallOutcome, response: &Value) ->
                         .get("status")
                         .and_then(Value::as_str)
                         .unwrap_or("observed");
-                    Some(format!("{name}={status}"))
+                    Some((name.to_owned(), status.to_owned()))
                 })
                 .collect::<Vec<_>>()
-                .join(", ")
         })
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "unavailable".to_owned());
-    let cortex = if providers.contains("cortex=") {
-        "available"
-    } else if providers.contains("cortex") {
-        "observed"
+        .unwrap_or_default();
+    let providers = provider_pairs
+        .iter()
+        .map(|(name, status)| format!("{name}={status}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let providers = if providers.is_empty() {
+        "unavailable".to_owned()
     } else {
-        "unavailable"
+        providers
     };
-    let ledger = if providers.contains("ledger=")
-        || providers.contains("rules=")
-        || providers.contains("documents=")
-    {
+    let cortex = provider_state(&provider_pairs, "cortex");
+    let ledger = if has_provider(&provider_pairs, &["ledger", "rules", "documents"]) {
         "available"
     } else {
         "unavailable"
@@ -1197,5 +1225,14 @@ mod tests {
             delivered_identities(&identities, &texts, "\n\nx", 3),
             vec![json!("x")]
         );
+    }
+
+    #[test]
+    fn a_provider_is_classified_by_its_exact_name() {
+        let pairs = vec![("mycortex".to_owned(), "ok".to_owned())];
+        assert_eq!(provider_state(&pairs, "cortex"), "observed");
+        let pairs = vec![("cortex".to_owned(), "ok".to_owned())];
+        assert_eq!(provider_state(&pairs, "cortex"), "available");
+        assert!(has_provider(&pairs, &["ledger", "cortex"]));
     }
 }

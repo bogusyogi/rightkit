@@ -87,6 +87,14 @@
 - A ledger work-budget handler that cannot be installed is an error.
 - Written, not compiled.
 - Security: a path from outside that is a network path is refused from its text, before the disk is asked, unless it is or lies below a root in the installation registry; `\\.\` and `\??\` paths are always refused. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. On Windows only; elsewhere two leading slashes are an ordinary path. Covers `/federate` `repo`, the `pull` and hook `cwd`, the `blueprint` op's `cwd` and file, every path a `blueprint` query names (`--repo-root`, `--repo <id>=<root>`, `--path`, positional words; so a search for text shaped like a network path is refused too, a `// ` comment marker apart), and the anchor and freshness routes. Drive paths, mapped letters included, are unchanged. A repository on a share or under `\\wsl.localhost` must be enrolled.
+- PDF text with octal escapes is read as the character they name, not as its digits. Not compiled.
+- HTML documents no longer put script, style or comment text into the ledger. Not compiled.
+- Large unbroken blocks, such as a table with no blank lines, are split into projections in much less time. Not compiled.
+- A section read whose byte budget is smaller than the next character returns that character instead of an empty page. Not compiled.
+- One file whose name holds a control character no longer stops the markdown corpus from indexing. Not compiled.
+- A document reference that names a Windows device, such as CON or nul.txt, is refused. Not compiled.
+- A recall budget in a host payload above 32768 tokens is clamped to 32768. Not compiled.
+- A provider whose name only contains another provider's name is no longer reported as that provider in the startup orientation. Not compiled.
 
 ## 0.1.11
 

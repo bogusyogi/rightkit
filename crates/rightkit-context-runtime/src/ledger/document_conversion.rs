@@ -149,10 +149,7 @@ pub fn convert_granted_document(
     grant: &DocumentConversionGrantV1,
     input: DocumentConversionInputV1,
 ) -> Result<ConvertedDocumentV1, DocumentConversionErrorV1> {
-    if matches!(&input.format, DocumentInputFormatV1::Media(_)) {
-        let DocumentInputFormatV1::Media(media_type) = &input.format else {
-            unreachable!()
-        };
+    if let DocumentInputFormatV1::Media(media_type) = &input.format {
         return Err(DocumentConversionErrorV1::MediaExcluded {
             media_type: media_type.clone(),
         });
@@ -240,7 +237,11 @@ pub fn convert_granted_document(
                 format: format.clone(),
             });
         }
-        DocumentInputFormatV1::Media(_) => unreachable!(),
+        DocumentInputFormatV1::Media(media_type) => {
+            return Err(DocumentConversionErrorV1::MediaExcluded {
+                media_type: media_type.clone(),
+            });
+        }
     };
     let markdown_sha256 = digest(markdown.as_bytes());
     Ok(ConvertedDocumentV1 {
@@ -279,40 +280,55 @@ fn normalize_html(html: &str) -> (String, usize, bool) {
         .map(|needle| lower.match_indices(needle).count())
         .sum();
     let mut output = String::with_capacity(html.len());
-    let mut tag = String::new();
-    let mut in_tag = false;
     let mut had_markup = false;
-    for character in html.chars() {
-        if character == '<' {
-            in_tag = true;
-            had_markup = true;
-            tag.clear();
+    let mut cursor = 0usize;
+    while let Some(offset) = html[cursor..].find('<') {
+        let start = cursor + offset;
+        output.push_str(&html[cursor..start]);
+        had_markup = true;
+        if lower[start..].starts_with("<!--") {
+            cursor = html[start + 4..]
+                .find("-->")
+                .map_or(html.len(), |end| start + 4 + end + 3);
             continue;
         }
-        if in_tag && character == '>' {
-            in_tag = false;
-            let name = tag
-                .trim()
-                .trim_start_matches('/')
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if matches!(
-                name.as_str(),
-                "p" | "div" | "br" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-            ) && !output.ends_with('\n')
-            {
-                output.push('\n');
-            }
+        let Some(gt) = html[start..].find('>') else {
+            cursor = html.len();
+            break;
+        };
+        let tag = &html[start + 1..start + gt];
+        cursor = start + gt + 1;
+        let closing = tag.trim_start().starts_with('/');
+        let name = tag
+            .trim()
+            .trim_start_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !closing && matches!(name.as_str(), "script" | "style") {
+            // Skip the element's source up to its closing tag; that text is code, not document text.
+            let close_tag = format!("</{name}");
+            cursor = match lower[cursor..].find(close_tag.as_str()) {
+                Some(close) => {
+                    let close_start = cursor + close;
+                    html[close_start..]
+                        .find('>')
+                        .map_or(html.len(), |end| close_start + end + 1)
+                }
+                None => html.len(),
+            };
             continue;
         }
-        if in_tag {
-            tag.push(character);
-        } else {
-            output.push(character);
+        if matches!(
+            name.as_str(),
+            "p" | "div" | "br" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+        ) && !output.ends_with('\n')
+        {
+            output.push('\n');
         }
     }
+    output.push_str(&html[cursor..]);
     let output = decode_entities_single_pass(&output);
     let normalized = output
         .lines()
@@ -347,12 +363,28 @@ fn normalize_pdf(raw: &[u8]) -> Result<(String, usize, usize), DocumentConversio
             match bytes[cursor] {
                 b'\\' if cursor + 1 < bytes.len() => {
                     cursor += 1;
-                    value.push(match bytes[cursor] {
-                        b'n' => '\n',
-                        b'r' => '\r',
-                        b't' => '\t',
-                        byte => byte as char,
-                    });
+                    match bytes[cursor] {
+                        b'n' => value.push('\n'),
+                        b'r' => value.push('\r'),
+                        b't' => value.push('\t'),
+                        b'b' => value.push('\u{8}'),
+                        b'f' => value.push('\u{c}'),
+                        b'0'..=b'7' => {
+                            // An octal escape holds one to three digits; the last is the cursor.
+                            let mut code = u32::from(bytes[cursor] - b'0');
+                            let mut digits = 1usize;
+                            while digits < 3
+                                && cursor + 1 < bytes.len()
+                                && (b'0'..=b'7').contains(&bytes[cursor + 1])
+                            {
+                                cursor += 1;
+                                code = code * 8 + u32::from(bytes[cursor] - b'0');
+                                digits += 1;
+                            }
+                            value.push(char::from((code & 0xff) as u8));
+                        }
+                        byte => value.push(byte as char),
+                    }
                 }
                 b'(' => {
                     depth += 1;
@@ -409,9 +441,7 @@ fn normalize_docx(
             detail: "docx_no_text".to_owned(),
         });
     }
-    let media_occurrences = String::from_utf8_lossy(raw)
-        .match_indices("word/media/")
-        .count();
+    let media_occurrences = count_occurrences(raw, b"word/media/");
     Ok((
         markdown,
         media_occurrences.div_ceil(2),
@@ -733,13 +763,39 @@ fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, DocumentConversionErrorV
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
+fn count_occurrences(haystack: &[u8], needle: &[u8]) -> usize {
+    haystack
+        .windows(needle.len())
+        .filter(|window| *window == needle)
+        .count()
+}
+
+const CRC32_TABLE: [u32; 256] = crc32_table();
+
+const fn crc32_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut index = 0usize;
+    while index < 256 {
+        let mut crc = index as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 != 0 {
+                0xedb8_8320 ^ (crc >> 1)
+            } else {
+                crc >> 1
+            };
+            bit += 1;
+        }
+        table[index] = crc;
+        index += 1;
+    }
+    table
+}
+
 fn zip_crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320u32 & 0u32.wrapping_sub(crc & 1));
-        }
+    for &byte in bytes {
+        crc = CRC32_TABLE[((crc ^ u32::from(byte)) & 0xff) as usize] ^ (crc >> 8);
     }
     !crc
 }
@@ -892,4 +948,55 @@ fn decode_entities_single_pass(value: &str) -> String {
 
 fn digest(bytes: &[u8]) -> String {
     sha256_bytes(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdf_octal_escapes_decode_to_their_bytes() {
+        let (text, _, _) = normalize_pdf(b"%PDF-1.4\n(caf\\351) Tj\n").unwrap();
+        assert_eq!(text, "caf\u{e9}\n");
+    }
+
+    #[test]
+    fn html_drops_script_style_and_comment_text() {
+        let (text, _, _) =
+            normalize_html("<p>Hello</p><script>x=1</script><style>p{}</style><!-- a > b -->World");
+        assert!(text.contains("Hello"));
+        assert!(text.contains("World"));
+        assert!(!text.contains("x=1"));
+        assert!(!text.contains("p{}"));
+        assert!(!text.contains("a > b"));
+    }
+
+    #[test]
+    fn zip_crc_matches_reference_check_value() {
+        assert_eq!(zip_crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    #[test]
+    fn media_input_is_refused_with_typed_error() {
+        let grant = DocumentConversionGrantV1::denied();
+        let input = DocumentConversionInputV1 {
+            source_ref: "image".to_owned(),
+            format: DocumentInputFormatV1::Media("image/png".to_owned()),
+            raw_input: vec![1, 2, 3],
+        };
+        assert_eq!(
+            convert_granted_document(&grant, input),
+            Err(DocumentConversionErrorV1::MediaExcluded {
+                media_type: "image/png".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn media_marker_count_matches_occurrences() {
+        assert_eq!(
+            count_occurrences(b"word/media/a.png....word/media/b.png", b"word/media/"),
+            2
+        );
+    }
 }

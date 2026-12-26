@@ -188,7 +188,13 @@ pub fn read_section_with_cursor(
         .map(|cursor| parse_cursor(cursor, section, full))
         .transpose()?
         .unwrap_or(0);
-    let end = start + utf8_prefix_len(&full[start..], max_bytes);
+    let rest = &full[start..];
+    // A character wider than max_bytes is still returned whole, so a cursor always advances.
+    let taken = match utf8_prefix_len(rest, max_bytes) {
+        0 => rest.chars().next().map_or(0, char::len_utf8),
+        taken => taken,
+    };
+    let end = start + taken;
     let truncated = full.len() > end;
     Ok(DocReadV1 {
         schema_version: "DocReadV1",
@@ -336,6 +342,7 @@ pub(crate) fn build_outline_from_ast<'a>(
         .map(|(index, section)| {
             let end_byte = next_section_boundary(&pending, index, markdown.len());
             let span = &markdown[section.start_byte..end_byte];
+            let span_hash = hash(span);
             DocSectionV1 {
                 anchor_id: section.anchor_id.clone(),
                 parent_anchor_id: section.parent_anchor_id.clone(),
@@ -346,13 +353,13 @@ pub(crate) fn build_outline_from_ast<'a>(
                 end_byte,
                 start_line: section.start_line,
                 end_line: line_for_byte(&line_starts, end_byte.saturating_sub(1)),
-                span_hash: hash(span),
+                span_hash: span_hash.clone(),
                 span: DocSpanV1 {
                     start_byte: section.start_byte,
                     end_byte,
                     start_line: section.start_line,
                     end_line: line_for_byte(&line_starts, end_byte.saturating_sub(1)),
-                    span_hash: hash(span),
+                    span_hash,
                 },
                 token_estimates: TokenEstimatesV1 {
                     per_model: std::collections::BTreeMap::from([(
@@ -551,4 +558,27 @@ fn utf8_prefix_len(content: &str, max_bytes: usize) -> usize {
         .last()
         .map(|(offset, character)| offset + character.len_utf8())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_with_budget_below_one_character_still_advances() {
+        let markdown = "# \u{65e5}\n";
+        let outline = build_outline("doc://outline-test", markdown, "ignored");
+        let anchor = outline.sections[0].anchor_id.clone();
+        let cursor = format!("{anchor}:2");
+        let read = read_section_with_cursor(
+            "doc://outline-test",
+            markdown,
+            &anchor,
+            &outline.content_hash,
+            1,
+            Some(&cursor),
+        )
+        .unwrap();
+        assert_eq!(read.content, "\u{65e5}");
+    }
 }

@@ -51,6 +51,11 @@ impl WorkBudget {
             .map(|_| ())
             .map_err(|_| "ledger_source_byte_budget_exhausted".into())
     }
+    /// Bytes still chargeable; a reader checks a file's length against this before it reads.
+    pub fn remaining_bytes(&self) -> usize {
+        self.max_bytes
+            .saturating_sub(self.bytes.load(Ordering::Relaxed))
+    }
     pub fn visit(&self) -> Result<(), String> {
         self.check()?;
         self.items

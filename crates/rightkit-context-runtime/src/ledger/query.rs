@@ -7,7 +7,7 @@ use super::{index, limits::WorkBudget, policy::SourcePolicy, resolve, LedgerDb};
 use rightkit_context_protocol::ReadPathV1;
 use rightkit_db::rusqlite::{self, params, OptionalExtension};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 pub const MAX_HITS: usize = 32;
@@ -149,15 +149,28 @@ fn eligible(
     if rows.len() > MAX_DOCUMENTS {
         return Err("ledger_document_budget_exhausted".into());
     }
+    // Fences and read exclusions are read once for the root, not once per candidate document.
+    let fenced: HashSet<String> = {
+        let conn = db.lock();
+        let mut statement = conn
+            .prepare(
+                "SELECT path_digest FROM ledger_erasure_fences WHERE repository_root=?1
+                 UNION SELECT path_digest FROM ledger_read_exclusions",
+            )
+            .map_err(|e| e.to_string())?;
+        let digests = statement
+            .query_map([&root], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<HashSet<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        digests
+    };
     let mut documents = Vec::new();
     let mut ranges = Vec::new();
     let mut omissions = Vec::new();
     for document in rows {
         budget.visit()?;
-        let erased: bool = db.lock().query_row(
-            "SELECT EXISTS(SELECT 1 FROM ledger_erasure_fences WHERE repository_root=?1 AND path_digest=?2)
-             OR EXISTS(SELECT 1 FROM ledger_read_exclusions WHERE path_digest=?2)",
-            params![root,resolve::digest(document.path.as_bytes())],|r|r.get(0)).map_err(|e|e.to_string())?;
+        let erased = fenced.contains(&resolve::digest(document.path.as_bytes()));
         if erased || !policy.allows(&document.path, false, budget)? {
             continue;
         }

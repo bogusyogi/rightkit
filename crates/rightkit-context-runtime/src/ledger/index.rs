@@ -361,7 +361,6 @@ fn replace_document_index_inner(
             input.doc_id,
             &node_id,
             &section.anchor_id,
-            &section.heading,
             body,
             section.start_byte,
             input.source_revision,
@@ -372,6 +371,9 @@ fn replace_document_index_inner(
     let line_starts = source_line_starts(input.markdown);
     let mut block_ordinal = outline.sections.len();
     let mut block_parents = BTreeMap::<usize, String>::new();
+    // Sections in start order, so each block finds its container by search, not by a scan.
+    let mut sections_by_start: Vec<_> = outline.sections.iter().collect();
+    sections_by_start.sort_by_key(|section| section.start_byte);
     for node in root.descendants() {
         let data = node.data();
         let Some(node_kind) = ast_node_kind(&data.value) else {
@@ -391,11 +393,13 @@ fn replace_document_index_inner(
         if body.trim().is_empty() {
             continue;
         }
-        let containing_section = outline
-            .sections
+        let starts_before =
+            sections_by_start.partition_point(|section| section.start_byte <= start);
+        let containing_section = sections_by_start[..starts_before]
             .iter()
             .rev()
-            .find(|section| section.start_byte <= start && end <= section.end_byte);
+            .find(|section| end <= section.end_byte)
+            .copied();
         // Every emitted navigation anchor must be accepted by the canonical section reader.
         // Blocks outside a reader-visible section are not safe candidates and stay unindexed.
         let Some(containing_section) = containing_section else {

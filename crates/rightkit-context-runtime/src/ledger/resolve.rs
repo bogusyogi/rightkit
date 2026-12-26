@@ -126,6 +126,16 @@ pub(crate) fn normalized_root(root: &Path) -> Result<String, ResolveError> {
 }
 
 pub(crate) fn confined_bytes(root: &Path, relative: &str) -> Result<Vec<u8>, ResolveError> {
+    confined_bytes_within(root, relative, MAX_SOURCE_BYTES)
+}
+
+/// Reads a confined source only when its length fits `max_bytes`; the length is checked before the read.
+pub(crate) fn confined_bytes_within(
+    root: &Path,
+    relative: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ResolveError> {
+    let max_bytes = max_bytes.min(MAX_SOURCE_BYTES);
     if relative.is_empty()
         || relative.len() > 4096
         || relative.contains('\\')
@@ -162,14 +172,14 @@ pub(crate) fn confined_bytes(root: &Path, relative: &str) -> Result<Vec<u8>, Res
     if !metadata.is_file() {
         return Err(ResolveError::Denied);
     }
-    if metadata.len() > MAX_SOURCE_BYTES as u64 {
+    if metadata.len() > max_bytes as u64 {
         return Err(ResolveError::BudgetExhausted);
     }
     let mut bytes = Vec::new();
-    file.take((MAX_SOURCE_BYTES + 1) as u64)
+    file.take(max_bytes.saturating_add(1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| ResolveError::Unavailable)?;
-    if bytes.len() > MAX_SOURCE_BYTES {
+    if bytes.len() > max_bytes {
         return Err(ResolveError::BudgetExhausted);
     }
     if path.canonicalize().map_err(|_| ResolveError::Unavailable)? != canonical {
@@ -568,4 +578,25 @@ pub fn resolve(
         omissions: source.omissions,
         read,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_longer_than_the_remaining_budget_is_refused_before_it_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("long.md"), vec![b'a'; 100]).unwrap();
+        assert_eq!(
+            confined_bytes_within(dir.path(), "long.md", 10),
+            Err(ResolveError::BudgetExhausted)
+        );
+        assert_eq!(
+            confined_bytes_within(dir.path(), "long.md", 100)
+                .unwrap()
+                .len(),
+            100
+        );
+    }
 }

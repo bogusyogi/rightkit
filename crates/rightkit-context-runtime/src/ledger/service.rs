@@ -462,7 +462,7 @@ impl LedgerService {
         budget: &WorkBudget,
     ) -> Result<(query::QueryResult, Vec<String>), String> {
         self.run_read(caller, "context", budget, |db| {
-            validate_task_grant(grant_id, caller, None, None)?;
+            validate_task_grant_in(&self.catalog, grant_id, caller, None, None)?;
             // Retrieval queries persisted projections only — full-root
             // reconciliation is maintenance work owned by the explicit "sync"
             // operation and the resident reconcile pass, never a read path.
@@ -490,7 +490,7 @@ impl LedgerService {
                 budget.check()?;
                 tickets.push(issue_ticket(&self.catalog, caller, hit, grant_id)?);
             }
-            validate_task_grant(grant_id, caller, None, None)?;
+            validate_task_grant_in(&self.catalog, grant_id, caller, None, None)?;
             Ok((result, tickets))
         })
     }
@@ -519,7 +519,7 @@ impl LedgerService {
         String,
     > {
         self.run_read(caller, "context", budget, |db| {
-            validate_task_grant(grant_id, caller, None, None)?;
+            validate_task_grant_in(&self.catalog, grant_id, caller, None, None)?;
             let outcome = skill_documents::search(db, &caller.root, task, k, ranges, budget)?;
             let mut skills = Vec::new();
             for skill in outcome.skills {
@@ -532,7 +532,7 @@ impl LedgerService {
                     ticket,
                 });
             }
-            validate_task_grant(grant_id, caller, None, None)?;
+            validate_task_grant_in(&self.catalog, grant_id, caller, None, None)?;
             Ok((outcome.result, skills))
         })
     }
@@ -554,7 +554,8 @@ impl LedgerService {
         let (ranges, grant_id) = match &context.scope_grant {
             None => (None, None),
             Some(grant) => {
-                validate_task_grant(
+                validate_task_grant_in(
+                    &self.catalog,
                     Some(&grant.id),
                     &caller,
                     Some(&grant.task_id),
@@ -611,7 +612,7 @@ impl LedgerService {
                 expected_span_hash: Some(expected_xxh.into()), ledger_generation: None, continuation_cursor: None, max_bytes: resolve::MAX_READ_BYTES };
             let ticket = issue_ticket_request(&self.catalog, &caller, &request, &format!("blueprint:{}", relative), grant_id.as_deref())?;
             caller.authorize("source_read")?;
-            validate_task_grant(grant_id.as_deref(), &caller, Some(grant_task), Some(&context.session_id))?;
+            validate_task_grant_in(&self.catalog, grant_id.as_deref(), &caller, Some(grant_task), Some(&context.session_id))?;
             budget.check()?;
             let arguments = json!({"operation":"source_read","repository":caller.repository_id,
                 "caller":caller.envelope(),"sessionId":context.session_id,"taskId":grant_task,"sourceRef":request.source_ref,
@@ -637,14 +638,28 @@ pub(crate) fn validate_task_grant(
     task: Option<&str>,
     session: Option<&str>,
 ) -> Result<(), String> {
-    let Some(id) = id else {
+    if id.is_none() {
         return Ok(());
-    };
+    }
     let catalog = crate::catalog::ContextCatalog::open(
         crate::catalog::default_catalog_path().map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let grant = crate::catalog::lookup_grant(&catalog, id)
+    validate_task_grant_in(&catalog, id, caller, task, session)
+}
+
+/// Validates a grant against the catalog the service already holds, without opening another.
+pub(crate) fn validate_task_grant_in(
+    catalog: &crate::catalog::ContextCatalog,
+    id: Option<&str>,
+    caller: &Caller,
+    task: Option<&str>,
+    session: Option<&str>,
+) -> Result<(), String> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let grant = crate::catalog::lookup_grant(catalog, id)
         .map_err(|e| e.to_string())?
         .ok_or("ledger_scope_grant_missing")?;
     let canonical =

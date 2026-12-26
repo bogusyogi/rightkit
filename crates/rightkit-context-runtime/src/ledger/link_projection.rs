@@ -7,7 +7,7 @@ use comrak::nodes::NodeValue;
 use rightkit_db::rusqlite::{self, Connection, Transaction};
 use rightkit_fs::digest::sha256_bytes;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 use unicode_normalization::UnicodeNormalization;
 
@@ -212,9 +212,10 @@ pub(crate) fn resolve_link_targets_tx(
         })?;
         mapped.collect::<Result<Vec<_>, _>>()?
     };
+    let mut nfc_index = None;
     for (source_doc_id, start, end, target_path, fragment) in rows {
         let Some((target_doc_id, target_revision, target_hash)) =
-            resolve_registered_target(tx, repository_root, &target_path)?
+            resolve_registered_target(tx, repository_root, &target_path, &mut nfc_index)?
         else {
             tx.execute(
                 "UPDATE ledger_link_targets SET resolution_state='broken'
@@ -268,6 +269,7 @@ pub(crate) fn resolve_link_targets_tx(
 /// Read observable link projections. Rows are source-ordered & retain broken/excluded typing.
 pub fn link_targets(db: &LedgerDb, doc_id: &str) -> Result<Vec<LedgerLinkTargetV1>, String> {
     let conn = db.lock();
+    let mut live_cache = HashMap::new();
     let mut statement = conn
         .prepare(
             "SELECT link.source_doc_id,link.source_path,link.source_revision,link.source_span_hash,
@@ -339,7 +341,7 @@ pub fn link_targets(db: &LedgerDb, doc_id: &str) -> Result<Vec<LedgerLinkTargetV
     Ok(rows
         .into_iter()
         .filter_map(|(link, _repository_root, _path, _content_hash)| {
-            document_is_live(&conn, &link.source_doc_id).then_some(link)
+            document_is_live_cached(&conn, &mut live_cache, &link.source_doc_id).then_some(link)
         })
         .collect())
 }
@@ -420,6 +422,7 @@ pub fn expand_strong_seed_graph(
         });
     }
     let conn = db.lock();
+    let mut live_cache = HashMap::new();
     let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();
     let mut abstentions = BTreeSet::new();
@@ -428,7 +431,7 @@ pub fn expand_strong_seed_graph(
             abstentions.insert("node_cap");
             break;
         }
-        let current = document_is_live(&conn, &seed.doc_id);
+        let current = document_is_live_cached(&conn, &mut live_cache, &seed.doc_id);
         if current && visited.insert(seed.doc_id.clone()) {
             queue.push_back((seed.doc_id, 0usize));
         } else if !current {
@@ -448,7 +451,7 @@ pub fn expand_strong_seed_graph(
     }
     let mut edges = Vec::new();
     while let Some((source_doc_id, depth)) = queue.pop_front() {
-        if !document_is_live(&conn, &source_doc_id) {
+        if !document_is_live_cached(&conn, &mut live_cache, &source_doc_id) {
             abstentions.insert("source_drift");
             continue;
         }
@@ -500,7 +503,7 @@ pub fn expand_strong_seed_graph(
                 .map_err(|error| error.to_string())?
         };
         for edge in rows {
-            if !document_is_live(&conn, &edge.target_doc_id) {
+            if !document_is_live_cached(&conn, &mut live_cache, &edge.target_doc_id) {
                 abstentions.insert("source_drift");
                 continue;
             }
@@ -681,10 +684,13 @@ fn digest(bytes: &[u8]) -> String {
     sha256_bytes(bytes)
 }
 
+/// `nfc_index` maps each registered path, NFC-normalised, to its first document. The caller
+/// keeps it for one resolve pass, so an unresolved link is a lookup, not a scan of every document.
 fn resolve_registered_target(
     tx: &Transaction<'_>,
     repository_root: &str,
     target_path: &str,
+    nfc_index: &mut Option<HashMap<String, (String, String, String)>>,
 ) -> rusqlite::Result<Option<(String, String, String)>> {
     let exact = tx.query_row(
         "SELECT doc_id,revision,content_hash FROM ledger_doc_artifacts
@@ -704,25 +710,44 @@ fn resolve_registered_target(
         Err(error) => return Err(error),
     }
     let normalized_target: String = target_path.nfc().collect();
-    let mut statement = tx.prepare(
-        "SELECT doc_id,revision,content_hash,path FROM ledger_doc_artifacts
-         WHERE repository_root=?1 AND lifecycle_state='active' ORDER BY path",
-    )?;
-    let mapped = statement.query_map([repository_root], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    })?;
-    for row in mapped {
-        let (doc_id, revision, hash, path) = row?;
-        if path.nfc().eq(normalized_target.chars()) {
-            return Ok(Some((doc_id, revision, hash)));
+    if nfc_index.is_none() {
+        let mut index = HashMap::new();
+        let mut statement = tx.prepare(
+            "SELECT doc_id,revision,content_hash,path FROM ledger_doc_artifacts
+             WHERE repository_root=?1 AND lifecycle_state='active' ORDER BY path",
+        )?;
+        let mapped = statement.query_map([repository_root], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        for row in mapped {
+            let (doc_id, revision, hash, path) = row?;
+            let key: String = path.nfc().collect();
+            index.entry(key).or_insert((doc_id, revision, hash));
         }
+        *nfc_index = Some(index);
     }
-    Ok(None)
+    Ok(nfc_index
+        .as_ref()
+        .and_then(|index| index.get(&normalized_target).cloned()))
+}
+
+/// A document's liveness is fixed for one call, so it is read and hashed once per document.
+fn document_is_live_cached(
+    conn: &Connection,
+    cache: &mut HashMap<String, bool>,
+    doc_id: &str,
+) -> bool {
+    if let Some(live) = cache.get(doc_id) {
+        return *live;
+    }
+    let live = document_is_live(conn, doc_id);
+    cache.insert(doc_id.to_owned(), live);
+    live
 }
 
 fn document_is_live(conn: &Connection, doc_id: &str) -> bool {

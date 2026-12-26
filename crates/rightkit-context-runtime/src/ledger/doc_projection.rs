@@ -174,10 +174,11 @@ fn cascade_section(
 ) -> Vec<DocumentProjectionV1> {
     let section = &sections[index];
     let content = &markdown[section.start_byte..section.end_byte];
-    if tokenizer.count(content) <= config.max_tokens {
+    let content_tokens = tokenizer.count(content);
+    if content_tokens <= config.max_tokens {
         return vec![DocumentProjectionV1 {
             kind: ProjectionKind::Section,
-            token_count: tokenizer.count(content),
+            token_count: content_tokens,
             content: content.to_owned(),
             provenance: ProjectionProvenanceV1 {
                 anchor_id: section.anchor_id.clone(),
@@ -233,8 +234,14 @@ fn subdivide_content(
     let mut chunks = Vec::<String>::new();
     let mut current = String::new();
     for (block, is_fence) in blocks {
-        if !current.is_empty() && tokenizer.count(&(current.clone() + &block)) > max_tokens {
-            chunks.push(std::mem::take(&mut current));
+        if !current.is_empty() {
+            let kept = current.len();
+            current.push_str(&block);
+            let overflows = tokenizer.count(&current) > max_tokens;
+            current.truncate(kept);
+            if overflows {
+                chunks.push(std::mem::take(&mut current));
+            }
         }
         if tokenizer.count(&block) > max_tokens && !is_fence {
             if !current.is_empty() {
@@ -319,14 +326,10 @@ fn bounded_subdivide(
     }
     let mut remaining = content;
     let mut chunks = Vec::new();
-    while !remaining.is_empty() && tokenizer.count(remaining) > max_tokens {
-        let mut end = 0;
-        for (offset, character) in remaining.char_indices() {
-            let candidate_end = offset + character.len_utf8();
-            if tokenizer.count(&remaining[..candidate_end]) > max_tokens {
-                break;
-            }
-            end = candidate_end;
+    while !remaining.is_empty() {
+        let mut end = longest_fitting_prefix(tokenizer, max_tokens, remaining);
+        if end == remaining.len() {
+            break;
         }
         if end == 0 {
             end = remaining
@@ -351,4 +354,68 @@ fn bounded_subdivide(
         chunks.push(remaining.to_owned());
     }
     chunks
+}
+
+/// Byte length of the longest character-aligned prefix that stays within `max_tokens`.
+/// Gallops over character counts, then bisects, so a chunk costs O(size log size), not O(size^2).
+fn longest_fitting_prefix(tokenizer: &impl TokenCounter, max_tokens: usize, text: &str) -> usize {
+    let end_after = |chars: usize| {
+        text.char_indices()
+            .nth(chars)
+            .map_or(text.len(), |(offset, _)| offset)
+    };
+    let fits = |chars: usize| tokenizer.count(&text[..end_after(chars)]) <= max_tokens;
+    let mut fit = 0usize;
+    let mut probe = 1usize;
+    let mut overflow = loop {
+        if !fits(probe) {
+            break probe;
+        }
+        fit = probe;
+        if end_after(probe) == text.len() {
+            return text.len();
+        }
+        probe *= 2;
+    };
+    while overflow - fit > 1 {
+        let middle = fit + (overflow - fit) / 2;
+        if fits(middle) {
+            fit = middle;
+        } else {
+            overflow = middle;
+        }
+    }
+    end_after(fit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct CharCounter;
+
+    impl TokenCounter for CharCounter {
+        fn count(&self, text: &str) -> usize {
+            text.chars().count()
+        }
+    }
+
+    #[test]
+    fn longest_prefix_is_character_aligned_and_within_budget() {
+        assert_eq!(longest_fitting_prefix(&CharCounter, 3, "abcdefgh"), 3);
+        assert_eq!(longest_fitting_prefix(&CharCounter, 3, "abc"), 3);
+        assert_eq!(
+            longest_fitting_prefix(&CharCounter, 2, "\u{e9}\u{e9}\u{e9}"),
+            4
+        );
+        assert_eq!(longest_fitting_prefix(&CharCounter, 0, "abc"), 0);
+    }
+
+    #[test]
+    fn oversized_block_splits_into_budgeted_chunks_that_rebuild_it() {
+        let block = "abcdefghij".repeat(2_000);
+        let chunks = bounded_subdivide(&CharCounter, 10, &block);
+        assert!(chunks.iter().all(|chunk| chunk.chars().count() <= 10));
+        assert_eq!(chunks.concat(), block);
+    }
 }
