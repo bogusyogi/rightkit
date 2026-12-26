@@ -27,7 +27,7 @@
 //!   line has been consumed (up to and including the newline), so the next
 //!   call resumes on a clean boundary.
 //! - [`deadline`] (added in 0.2.0) is the deadline-bounded length-prefixed
-//!   framing that production sidecars use: [`read_frame_deadline`] and
+//!   framing for a sidecar that must not block forever: [`read_frame_deadline`] and
 //!   [`write_frame_deadline`] run over a raw descriptor (poll(2) on Unix) or
 //!   handle (overlapped I/O on Windows), and report [`FrameError::TimedOut`]
 //!   with the bytes already transferred. [`DeadlineFramed`] owns the stream.
