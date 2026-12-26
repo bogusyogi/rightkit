@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use serde_json::{Value, json};
 
 use crate::mesh_trust::{MeshTrust, TrustHost, TwinState, record_in};
-use crate::{TrustState, lock, now_ms};
+use crate::{TrustState, lock};
 
 /// A paired device as the state shows it.
 #[derive(Clone, Debug)]
@@ -210,17 +210,6 @@ impl<H: TrustHost> MeshTrust<H> {
         list_of(object, "devices").extend(peers);
         list_of(object, "incoming").extend((rows.incoming)());
         list_of(object, "transfers").extend((rows.transfers)());
-        let known: HashSet<String> = devices.iter().map(|d| d.device_id.clone()).collect();
-        let trust_rows: Vec<Value> = devices
-            .iter()
-            .map(|d| {
-                json!({
-                    "fingerprint": d.device_id, "label": "", "alias": d.name, "model": d.platform_label,
-                    "kind": null, "state": state_of(&d.device_id).as_str(), "present": known.contains(&d.device_id),
-                    "verified": true, "proof": "key", "firstSeenMs": 0, "lastSeenMs": now_ms(), "refused": 0,
-                })
-            })
-            .collect();
         let trust_object = object
             .entry("trust".to_string())
             .or_insert_with(|| json!({"defaultState": "ask", "devices": []}));
@@ -228,7 +217,27 @@ impl<H: TrustHost> MeshTrust<H> {
             .get_mut("devices")
             .and_then(Value::as_array_mut)
         {
-            array.extend(trust_rows);
+            // The service's rows are the real ones; a paired device it does not list gets a row
+            // that claims no sighting.
+            let listed: HashSet<String> = array
+                .iter()
+                .filter_map(|row| row["fingerprint"].as_str())
+                .map(str::to_ascii_lowercase)
+                .collect();
+            array.extend(
+                devices
+                    .iter()
+                    .filter(|d| !listed.contains(&d.device_id.to_ascii_lowercase()))
+                    .map(|d| {
+                        json!({
+                            "fingerprint": d.device_id, "label": "", "alias": d.name,
+                            "model": d.platform_label, "kind": null,
+                            "state": state_of(&d.device_id).as_str(), "present": true,
+                            "verified": true, "proof": "key", "firstSeenMs": 0, "lastSeenMs": 0,
+                            "refused": 0,
+                        })
+                    }),
+            );
         }
     }
 }
