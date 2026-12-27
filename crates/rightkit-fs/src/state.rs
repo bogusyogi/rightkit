@@ -1598,6 +1598,28 @@ mod handle_policy_tests {
         }
     }
 
+    #[test]
+    fn many_threads_create_the_same_private_directories() {
+        for round in 0..20 {
+            let (_g, root) = tmp();
+            let path = root.join(format!("a{round}")).join("b").join("c");
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let threads: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            StateDir::create(&path).and_then(|state| state.child("d").map(drop))
+                        })
+                    })
+                    .collect();
+                for thread in threads {
+                    thread.join().unwrap().unwrap();
+                }
+            });
+        }
+    }
+
     #[cfg(windows)]
     mod windows {
         use super::*;
@@ -1613,6 +1635,36 @@ mod handle_policy_tests {
                 .output()
                 .map(|o| o.status.success())
                 .unwrap_or(false)
+        }
+
+        /// The handle a private creation holds until it is verified: `DELETE` without sharing it.
+        fn creator_handle(dir: &Path) -> std::fs::File {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .access_mode(0x0001_0000 | 1)
+                .share_mode(3)
+                .custom_flags(0x0200_0000)
+                .open(dir)
+                .unwrap()
+        }
+
+        #[test]
+        fn opening_a_directory_waits_for_the_handle_that_created_it() {
+            let (_g, root) = tmp();
+            let path = root.join("s");
+            let state = StateDir::create(&path).unwrap();
+            state.child("c").unwrap();
+            drop(state);
+            for held in [path.clone(), path.join("c")] {
+                let handle = creator_handle(&held);
+                let release = std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    drop(handle);
+                });
+                let opened = StateDir::create(&path).and_then(|state| state.child("c").map(drop));
+                release.join().unwrap();
+                opened.unwrap();
+            }
         }
 
         #[test]

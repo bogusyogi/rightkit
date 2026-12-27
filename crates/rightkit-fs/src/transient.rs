@@ -83,7 +83,7 @@ pub fn retry_transient_fs<T>(operation: impl FnMut() -> Result<T>) -> Result<T> 
 
 /// The loop behind the public entry points, with the classifier explicit so tests can drive it
 /// with errors that are transient on every platform.
-fn retry_by<T, E>(
+pub(crate) fn retry_by<T, E>(
     policy: RetryPolicy,
     transient: impl Fn(&E) -> bool,
     mut operation: impl FnMut() -> std::result::Result<T, E>,

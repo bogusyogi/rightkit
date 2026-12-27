@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.7
+
+- Fixed (Windows): two threads or processes creating or opening the same private state directory at once could fail with sharing violation 32, because the creator's handle holds `DELETE` until its descriptor is verified. `StateDir::create`, `open` and `child` now wait up to about a second for it. Removing a directory still reports "in use" at once.
+
 ## 0.5.6
 - Add `app_dirs::user_dirs::profile_downloads` (feature `app-dirs`), moved from a host: `Downloads` under an absolute `USERPROFILE`, not the known folder, with no fallback. `downloads` is unchanged. Additive. Not compiled or run.
 
