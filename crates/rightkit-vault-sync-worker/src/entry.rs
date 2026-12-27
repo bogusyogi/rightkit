@@ -5,9 +5,7 @@ use futures_util::StreamExt;
 use rightkit_vault_sync_server::{
     check_strict_ed25519_inputs, ed25519_strict_vectors, Ed25519Verifier,
 };
-use rightkit_vault_sync_server::{
-    AdmittedRoute, HttpResponse, ServerError, ServiceConfig, SyncService, MAX_BODY_BYTES,
-};
+use rightkit_vault_sync_server::{HttpResponse, ServerError, ServiceConfig, SyncService};
 #[cfg(feature = "crypto-selftest")]
 use serde::Serialize;
 use worker::{event, Context, Date, Env, Headers, Method, Request, Response, Result};
@@ -30,7 +28,7 @@ fn method_name(method: Method) -> &'static str {
 
 fn build_config(env: &Env) -> rightkit_vault_sync_server::Result<ServiceConfig> {
     ServiceConfig::from_env_lookup(|key| match key {
-        "SYNC_JWT_SECRET" | "SYNC_JWT_SECRET_PREVIOUS" => {
+        "SYNC_JWT_SECRET" | "SYNC_JWT_SECRET_PREVIOUS" | "ENROLMENT_CLAIM_SECRET" => {
             env.secret(key).ok().map(|s| s.to_string())
         }
         _ => env.var(key).ok().map(|v| v.to_string()),
@@ -169,6 +167,7 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     let url = req.url()?;
     let path = url.path().to_owned();
     let query = url.query().map(str::to_owned);
+    let origin = url.origin().ascii_serialization();
 
     #[cfg(feature = "crypto-selftest")]
     if method == "GET"
@@ -190,27 +189,36 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     let service = SyncService::with_verifier(store, config, WebCryptoEd25519Verifier::new());
 
     let authorization = req.headers().get("authorization").ok().flatten();
+    let client_ip = req.headers().get("cf-connecting-ip").ok().flatten();
     let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
 
-    // Authenticate and admit BEFORE reading any request body.
+    // Authenticate, throttle, and admit BEFORE reading any request body.
     let admitted = match service
-        .admit_route(method, &path, authorization.as_deref(), now_ms)
+        .admit_route(
+            method,
+            &path,
+            authorization.as_deref(),
+            client_ip.as_deref(),
+            now_ms,
+        )
         .await
     {
         Ok(route) => route,
         Err(err) => return into_worker_response(HttpResponse::from_error(&err)),
     };
 
-    let body = match &admitted {
-        AdmittedRoute::PushLog { .. } => match read_bounded_body(&mut req, MAX_BODY_BYTES).await {
+    let cap = admitted.max_body_bytes();
+    let body = if cap == 0 {
+        Vec::new()
+    } else {
+        match read_bounded_body(&mut req, cap).await {
             Ok(bytes) => bytes,
             Err(err) => return into_worker_response(HttpResponse::from_error(&err)),
-        },
-        AdmittedRoute::Health | AdmittedRoute::PullLog { .. } => Vec::new(),
+        }
     };
 
     let resp = match service
-        .execute_route(admitted, query.as_deref(), &body, now_ms)
+        .execute_route(admitted, query.as_deref(), &origin, &body, now_ms)
         .await
     {
         Ok(resp) => resp,

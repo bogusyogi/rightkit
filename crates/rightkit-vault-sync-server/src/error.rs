@@ -24,6 +24,9 @@ pub enum ServerError {
         code: &'static str,
         message: &'static str,
     },
+    /// Rate limit exceeded (`429 rate_limited`) carrying the `Retry-After` delay in seconds.
+    #[error("rate_limited: too many requests")]
+    RateLimited { retry_after_s: u64 },
     /// Underlying storage backend error (D1 or SQLite).
     #[error("sync server storage error: {0}")]
     Storage(String),
@@ -44,10 +47,15 @@ impl ServerError {
         }
     }
 
+    pub(crate) const fn rate_limited(retry_after_s: u64) -> Self {
+        Self::RateLimited { retry_after_s }
+    }
+
     /// HTTP status code for this error.
     pub const fn status(&self) -> u16 {
         match self {
             Self::Refused { status, .. } => *status,
+            Self::RateLimited { .. } => 429,
             Self::Storage(_) | Self::Encoding(_) | Self::Corrupt => 500,
         }
     }
@@ -56,6 +64,7 @@ impl ServerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Refused { code, .. } => code,
+            Self::RateLimited { .. } => "rate_limited",
             Self::Corrupt => "log_corrupt",
             Self::Storage(_) | Self::Encoding(_) => "internal",
         }
@@ -65,8 +74,17 @@ impl ServerError {
     pub const fn client_message(&self) -> &'static str {
         match self {
             Self::Refused { message, .. } => message,
+            Self::RateLimited { .. } => "too many requests",
             Self::Corrupt => "stored sync state is inconsistent",
             Self::Storage(_) | Self::Encoding(_) => "internal error",
+        }
+    }
+
+    /// Optional `Retry-After` header value in whole seconds (present on `429 rate_limited`).
+    pub const fn retry_after_seconds(&self) -> Option<u64> {
+        match self {
+            Self::RateLimited { retry_after_s } => Some(*retry_after_s),
+            _ => None,
         }
     }
 }
