@@ -1,7 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { inRepoSourcesFor } from "./in-repo-app.mjs";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 const parseToml = (text) => loadTomlParse()(text);
@@ -23,8 +26,8 @@ const CRATES_IO_SOURCES = new Set(["registry+https://github.com/rust-lang/crates
 const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const USER_AGENT = "right-release-resolver/1 (https://github.com/bogusyogi/rightkit)";
 export const FIX = `run \`${UPDATE_COMMAND}\` (the pinned @rightkit/outdated updater; it reads .rightkit/update.json, and says how to create it when the app has none) to move the pin, or set the exact version by hand and refresh the lock`;
-const DEFAULT_ATTEMPTS = 3;
-const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_ATTEMPTS = 12;
+const DEFAULT_TIMEOUT_MS = 8000;
 const CONCURRENCY = 6;
 
 export class RightKitRegistryError extends Error {
@@ -246,10 +249,31 @@ function lockProblems(entry, owned, versions) {
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Every request has a connection of its own. Node's fetch puts them all on one HTTP/2 connection: on a line that loses packets it
+// stalled, and every pin timed out with it (Prana, 27 December 2026: 18 of 120 answered; with separate connections 119 of 120).
+export const freshFetch = (url, { headers = {}, signal } = {}) => new Promise((resolve, reject) => {
+  const request = (url.startsWith("http:") ? http : https).get(url, { agent: false, signal, headers: { ...headers, "accept-encoding": "gzip" } }, (response) => {
+    const parts = [];
+    response.on("data", (part) => parts.push(part));
+    response.on("error", reject);
+    response.on("end", () => {
+      try {
+        const raw = Buffer.concat(parts);
+        const body = (response.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw).toString("utf8");
+        resolve({ status: response.statusCode, ok: response.statusCode >= 200 && response.statusCode < 300, text: async () => body, json: async () => JSON.parse(body) });
+      } catch (error) { reject(error); }
+    });
+  });
+  request.on("error", reject);
+});
+
 function makeClient({ fetchImpl, sleep, attempts, timeoutMs }) {
+  // Once one address has used up its attempts the answer is an outage: the others are asked once, to be named, not twelve times.
+  let outage = false;
   async function getJson(url, { accept = "application/json", text = false } = {}) {
     let last;
-    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const limit = outage ? 1 : attempts;
+    for (let attempt = 1; attempt <= limit; attempt += 1) {
       try {
         const response = await fetchImpl(url, { headers: { accept, "user-agent": USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
         if (response.status === 404) return { status: 404 };
@@ -260,9 +284,10 @@ function makeClient({ fetchImpl, sleep, attempts, timeoutMs }) {
         if (error?.final) throw new RightKitRegistryError("registry-outage", `${url} answered ${error.message}`, { recoverable: true });
         last = error;
       }
-      if (attempt < attempts) await sleep(250 * 4 ** (attempt - 1));
+      if (attempt < limit) await sleep(Math.min(2000, 250 * 4 ** (attempt - 1)));
     }
-    throw new RightKitRegistryError("registry-outage", `${url} unreachable after ${attempts} attempts: ${last?.message ?? last}`, { recoverable: true });
+    outage = true;
+    throw new RightKitRegistryError("registry-outage", `${url} unreachable after ${limit} attempts: ${last?.message ?? last}`, { recoverable: true });
   }
   return { getJson };
 }
@@ -313,7 +338,7 @@ async function confirmOwners(locked, owned, client) {
 
 export async function resolveRightKitPins({
   root, extraLocks = [], versions, ownership, releaseVersion = "",
-  fetchImpl = globalThis.fetch, sleep = defaultSleep, now = () => Date.now(),
+  fetchImpl = freshFetch, sleep = defaultSleep, now = () => Date.now(),
   cacheDir = defaultRegistryCacheDir(), requireLiveLatest = false, attempts = DEFAULT_ATTEMPTS, timeoutMs = DEFAULT_TIMEOUT_MS,
   warn = (message) => console.error(`right-release: ${message}`),
 }) {
