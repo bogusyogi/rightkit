@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.120-rc.57
+
+- The gate commit recorded for hosted workflows follows `@rightkit/ci` 0.5.6: RustRight gate 0.6.38 (`b4b51e87`).
+- Fix: a failed `rightkit-gate --to preflight` printed only how many checks failed. It now names each check that did not pass and shows the last 40 lines of its log, so a hosted run can be read without the runner.
+
 ## 0.6.120-rc.56
 
 - Fix: sealing or uploading a Mac release could refuse a clean disk image, or miss a forbidden surface in one, because its compressed bytes were searched. On a Mac the image is now opened and the app inside is scanned, with the same rules and the same devtools allowance. An image that cannot be opened, or holds no app, is refused.
