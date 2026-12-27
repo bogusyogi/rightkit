@@ -237,7 +237,7 @@ Capabilities: 356 (57 with fingerprints, 299 declaration-only). Internal owners 
 | motion-beat-sync | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
 | motion-inspect-sheets | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
 | motion-takes | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
-| mpv-playback | `rightkit-mpv` | none | declaration-only | 0 | rightkit-mpv: staged 0.1.0, not published |
+| mpv-playback | `rightkit-mpv` | none | declaration-only | 0 | rightkit-mpv: staged 0.2.0, not published |
 | nearby-sharing | `rightkit-send` | none | declaration-only | 0 | rightkit-send: published 0.5.0 (crates.io) |
 | notch-app-settings | `rightkit-notch-settings` | none | declaration-only | 0 | rightkit-notch-settings: staged 0.1.0, not published |
 | notch-ui | `rightkit-notch-ui` | none | declaration-only | 0 | rightkit-notch-ui: published 0.2.5 (crates.io) |

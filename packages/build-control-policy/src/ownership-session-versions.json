@@ -939,7 +939,7 @@
     "rightkit-evidence-report": "0.1.1",
     "rightkit-feed": "0.1.0",
     "rightkit-feedback": "0.1.0",
-    "rightkit-ffmpeg": "0.3.7",
+    "rightkit-ffmpeg": "0.3.8",
     "rightkit-file-watch": "0.4.7",
     "rightkit-fs": "0.5.6",
     "rightkit-fsindex": "0.6.8",
@@ -990,7 +990,7 @@
     "rightkit-mesh": "0.3.0",
     "rightkit-models": "0.7.11",
     "rightkit-motion": "0.4.2",
-    "rightkit-mpv": "0.1.0",
+    "rightkit-mpv": "0.2.0",
     "rightkit-notch-settings": "0.1.0",
     "rightkit-notch-ui": "0.2.7",
     "rightkit-notifications": "0.1.4",
@@ -2212,7 +2212,8 @@
       "0.3.2",
       "0.3.3",
       "0.3.4",
-      "0.3.5"
+      "0.3.5",
+      "0.3.7"
     ],
     "rightkit-file-watch": [
       "0.4.0",

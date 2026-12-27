@@ -2,20 +2,29 @@
   "schemaVersion": 1,
   "note": "Pinned upstream sources for recipes/build-ffmpeg-macos.sh. Every sha256 was observed on download and checked against the upstream statement in its `evidence` (OpenPGP signature, announcement checksum, or, where upstream publishes none, a file-by-file comparison with the upstream git tag). A null sha256 means not yet verified; the build refuses any source whose sha256 is null or mismatched.",
   "sources": {
+    "dav1d": {
+      "version": "1.5.4",
+      "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.4/dav1d-1.5.4.tar.xz",
+      "file": "dav1d-1.5.4.tar.xz",
+      "sha256": "686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5",
+      "licenseSpdx": "BSD-2-Clause",
+      "noticeFile": "COPYING",
+      "variants": ["decode-av1"]
+    },
     "ffmpeg": {
-      "version": "7.1.5",
-      "url": "https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz",
-      "file": "ffmpeg-7.1.5.tar.xz",
-      "sha256": "de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f",
+      "version": "9.1",
+      "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+      "file": "ffmpeg-9.1.tar.xz",
+      "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
       "licenseSpdx": "LGPL-2.1-or-later",
       "variants": [
         "decode",
         "export-ass",
-        "export-ass-zimg"
+        "export-ass-zimg", "decode-av1", "decode-apple"
       ],
       "evidence": {
         "kind": "openpgp-signature",
-        "signature": "https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz.asc",
+        "signature": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.asc",
         "key": "https://ffmpeg.org/ffmpeg-devel.asc",
         "keyFingerprint": "FCF986EA15E6E293A5644F10B4322F04D67658D8",
         "keyFingerprintStatement": "https://ffmpeg.org/download.html (FFmpeg release signing key <ffmpeg-devel@ffmpeg.org>)",

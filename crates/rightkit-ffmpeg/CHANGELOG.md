@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.8
+
+- The build recipes make FFmpeg 9.1, and libmpv 0.42.0 without GPL parts for macOS arm64 and Windows (`build-libmpv-macos.sh`, `build-libmpv-windows.sh`). New Mac variants: `decode-av1` and `decode-apple`. The catalog still names the 7.1.5 builds.
+- Fixed: the Windows recipe's filter check did not read FFmpeg 9's list, so the GPL filter `eq` could pass. `test-filter-check.sh` covers it.
+
 ## 0.3.7
 
 - Additive: `mono16k::stream_16k_mono`, the 16 kHz mono decode handed to the caller in pieces. Not compiled. (RightKit audit r12 V10)
