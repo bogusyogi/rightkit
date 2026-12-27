@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- Fixed (Windows): the text around a dictation's destination is read only while that app's window is in front. It was read from whichever app had focus at that moment. When the destination's process is unknown, the focused field is still read as before.
+- Requires `rightkit-automation` 0.7.16.
+
 ## 0.4.2
 
 - Opt into a full clipboard receipt wait on Windows & editor readback after a receipt on macOS. Default delivery rules stay unchanged.
