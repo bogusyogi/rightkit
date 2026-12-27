@@ -239,7 +239,8 @@ fn drain_capture_final(cap: &mut WorkerCapture, _cut: &CaptureCut) -> Result<Fin
 }
 
 /// A timed recording closes its native epoch. A resident recording reads from the
-/// streaming resampler alone, then pauses the same stream for the next session.
+/// streaming resampler alone, then pauses the same stream for the next session. Both routes
+/// resume early so a press gets pre-roll; resident seals still cut on its streaming timeline.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CapturePolicy {
     Timed,
@@ -264,7 +265,7 @@ impl CapturePolicy {
     }
 
     fn early_resume(self) -> bool {
-        self == Self::Timed
+        matches!(self, Self::Timed | Self::Resident)
     }
 }
 
@@ -1240,7 +1241,7 @@ mod lifecycle_tests {
         let policy = CapturePolicy::Resident;
         assert!(!policy.needs_epoch(Some(1)));
         assert!(!policy.retire_after_session(Some(1)));
-        assert!(!policy.early_resume());
+        assert!(policy.early_resume());
         assert!(CapturePolicy::Timed.needs_epoch(Some(1)));
         assert!(CapturePolicy::Timed.retire_after_session(Some(1)));
         assert!(!CapturePolicy::Timed.retire_after_session(None));

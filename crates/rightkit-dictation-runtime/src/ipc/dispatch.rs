@@ -279,7 +279,8 @@ pub(crate) fn handle(
             // asked (never spawned). Runs on its own request thread (the runtime lock is held
             // only to fetch the handle), so a busy worker never blocks the read loop.
             // A resident stream uses its streaming timeline, not native epoch proof.
-            let exact = release_edge.is_some() && !crate::resident_capture();
+            let resident = release_edge.is_some() && crate::resident_capture();
+            let exact = release_edge.is_some() && !resident;
             let handle = runtime.lock().existing_worker_handle();
             let status = match handle {
                 Some(handle) => handle
@@ -300,11 +301,7 @@ pub(crate) fn handle(
                 Some(EnginePayload::EngineAck {
                     // Distinct acknowledgements prevent a new shell accepting an older
                     // engine's silently ignored edge as precise qualification.
-                    status: if exact && matches!(status, "sealed" | "held" | "noop") {
-                        format!("{status}_exact")
-                    } else {
-                        status.into()
-                    },
+                    status: seal_ack_status(status, exact, resident),
                     detail: None,
                 }),
                 None,
@@ -664,6 +661,19 @@ pub(crate) fn handle(
     }
 }
 
+fn seal_ack_status(status: &str, exact: bool, resident: bool) -> String {
+    if exact && matches!(status, "sealed" | "held" | "noop") {
+        format!("{status}_exact")
+    } else if resident && matches!(status, "sealed" | "held" | "noop") {
+        // Resident capture has a streaming-timeline cut, not native epoch proof. Keep that
+        // distinction explicit so the shell cannot mistake a legacy acknowledgement for exact
+        // capture, or reject the valid resident cut.
+        format!("{status}_resident")
+    } else {
+        status.to_string()
+    }
+}
+
 /// A model or language chosen during a dictation is not loaded yet, and the next recording start
 /// would load it, failing a running file job. Waits out a dictation, then loads it.
 fn reload_before_file(
@@ -968,6 +978,14 @@ pub(crate) fn emit_event(
 #[cfg(test)]
 mod accepted_tests {
     use super::*;
+
+    #[test]
+    fn capture_seal_ack_keeps_exact_and_resident_routes_distinct() {
+        assert_eq!(seal_ack_status("sealed", true, false), "sealed_exact");
+        assert_eq!(seal_ack_status("held", false, true), "held_resident");
+        assert_eq!(seal_ack_status("noop", false, false), "noop");
+        assert_eq!(seal_ack_status("unavailable", true, false), "unavailable");
+    }
 
     #[test]
     fn stop_cancel_and_context_are_accepted_at_once_and_nothing_else_is() {

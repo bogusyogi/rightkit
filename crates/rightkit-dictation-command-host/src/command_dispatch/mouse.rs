@@ -15,7 +15,7 @@ pub(super) fn dispatch_mouse(
     use rightkit_automation::win::{send_input_batch, RawInput, RawMouse, RawMouseButton};
     // A held stop-hotkey modifier turns "left click" into Ctrl+click etc. —
     // neutralize physical modifiers first, same as command chords.
-    super::keys::release_held_modifiers()?;
+    super::keys::settle_modifiers()?;
 
     match action {
         "click" => {

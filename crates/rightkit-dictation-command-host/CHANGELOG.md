@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- With `use_platform_paste_confirmation()`, allow ordinary paste into a field macOS or Windows cannot confirm is not a password field when target checks pass. Keep positive secure-field refusals and strict send checks. Preserve native Windows focus proof when optional element identity is unavailable.
+
 ## 0.4.3
 
 - Fixed (Windows): the text around a dictation's destination is read only while that app's window is in front. It was read from whichever app had focus at that moment. When the destination's process is unknown, the focused field is still read as before.

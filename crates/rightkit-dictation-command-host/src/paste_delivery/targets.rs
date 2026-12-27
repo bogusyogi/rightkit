@@ -756,19 +756,23 @@ pub fn capture_stop_target_macos(
     // runs only after audio stop dispatch. An empty destination stays missing
     // rather than becoming a vacuous target that could pass validation.
     let snapshot = current_target_snapshot_for_stop().unwrap_or_else(TargetSnapshot::empty);
-    let (pin, pin_result, attempted_frontmost_pid, miss_detail) =
-        match rightkit_automation::desktop::macos::capture_stop_focus_pin() {
-            Ok(pin) => {
-                let attempted_frontmost_pid = Some(pin.pid());
-                (Some(pin), "captured", attempted_frontmost_pid, "captured")
-            }
-            Err(miss) => (
-                None,
-                miss.label(),
-                miss.attempted_pid(),
-                miss.detail_label(),
-            ),
-        };
+    let captured = if super::backend::platform_confirmation() {
+        rightkit_automation::desktop::macos::capture_stop_focus_pin_for_ordinary_paste()
+    } else {
+        rightkit_automation::desktop::macos::capture_stop_focus_pin()
+    };
+    let (pin, pin_result, attempted_frontmost_pid, miss_detail) = match captured {
+        Ok(pin) => {
+            let attempted_frontmost_pid = Some(pin.pid());
+            (Some(pin), "captured", attempted_frontmost_pid, "captured")
+        }
+        Err(miss) => (
+            None,
+            miss.label(),
+            miss.attempted_pid(),
+            miss.detail_label(),
+        ),
+    };
     let attempted_frontmost_pid_matches_snapshot = attempted_frontmost_pid
         .zip(snapshot.process_id.map(|pid| pid as i32))
         .map(|(attempted, captured)| attempted == captured);

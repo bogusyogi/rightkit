@@ -293,7 +293,7 @@ pub(crate) fn affinity_outcome(window_id: u64, affinity: Option<u32>) -> SafetyO
 /// True for a classic `Edit` or `RichEdit` control with `ES_PASSWORD` (0x20). The bit means
 /// something else on other window classes, so the class is checked first.
 #[cfg(windows)]
-pub(crate) fn is_password_edit(class: &str, style: u32) -> bool {
+pub fn is_password_edit(class: &str, style: u32) -> bool {
     const ES_PASSWORD: u32 = 0x20;
     let lower = class.to_ascii_lowercase();
     let edit = lower == "edit" || lower.starts_with("richedit");

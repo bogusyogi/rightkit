@@ -326,6 +326,27 @@ pub fn target_terminal_state(host: &DeliveryHost, target: &TargetSnapshot) -> Op
     )
 }
 
+#[cfg(target_os = "windows")]
+fn windows_native_password_state() -> Option<bool> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowLongW, GWL_STYLE};
+    let handle = windows_focused_control_handle()?;
+    let mut class = [0u16; 256];
+    let len = unsafe { GetClassNameW(handle, class.as_mut_ptr(), class.len() as i32) };
+    if len <= 0 {
+        return None;
+    }
+    let name = String::from_utf16_lossy(&class[..len as usize]);
+    let style = unsafe { GetWindowLongW(handle, GWL_STYLE) } as u32;
+    Some(rightkit_automation::capture_safety::is_password_edit(
+        &name, style,
+    ))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn password_veto(stop: Option<bool>, native: Option<bool>) -> bool {
+    stop == Some(true) || native == Some(true)
+}
+
 /// The secure-field input of a Windows write: the UIA password probe for an ordinary target, and
 /// for a terminal pane either its own evidence (`wezterm_secure_state`: none exists, `None`) under
 /// `TerminalPaneSecurity::RequireEvidence`, or the named `NotApplicableByHostPolicy` under
@@ -337,6 +358,15 @@ pub fn windows_secure_evidence(
     host: &DeliveryHost,
     stop_target: Option<&WindowsStopTarget>,
 ) -> SecureEvidence {
+    // Stop-time UIA evidence is authoritative when it positively identified a
+    // password field; never let a transient live UIA miss downgrade it.
+    let at_stop = match stop_target {
+        Some(WindowsStopTarget::Uia(stop)) => stop.is_password,
+        _ => None,
+    };
+    if password_veto(at_stop, windows_native_password_state()) {
+        return SecureEvidence::Probed(Some(true));
+    }
     match stop_target {
         Some(stop) if stop.is_wezterm() => match host.config.terminal_pane_security {
             TerminalPaneSecurity::RequireEvidence => {
@@ -374,6 +404,18 @@ pub fn windows_control_match(
     require_editable: bool,
     stop_target: Option<&WindowsStopTarget>,
 ) -> ControlMatch {
+    windows_control_match_with_policy(host, bound, target, require_editable, stop_target, false)
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_control_match_with_policy(
+    host: &DeliveryHost,
+    bound: Option<&ControlId>,
+    target: &TargetSnapshot,
+    require_editable: bool,
+    stop_target: Option<&WindowsStopTarget>,
+    allow_transient_element_miss: bool,
+) -> ControlMatch {
     use rightkit_automation::desktop::wezterm::PanePreflight;
 
     let Some(bound) = bound else {
@@ -408,7 +450,11 @@ pub fn windows_control_match(
         (Some(false), true) => return ControlMatch::Changed,
         (Some(true), true) | (Some(false), false) => {}
     }
-    control_match(bound, fresh.as_ref())
+    if allow_transient_element_miss {
+        crate::evidence_gate::paste_control_match(bound, fresh.as_ref())
+    } else {
+        control_match(bound, fresh.as_ref())
+    }
 }
 
 /// Windows: is `window` (a top-level window handle) owned by a process the host lists as a
@@ -479,4 +525,19 @@ pub fn macos_control_match(
         return ControlMatch::Changed;
     }
     control_match(bound, focused_control_id(host, bound.level).as_ref())
+}
+
+#[cfg(test)]
+mod windows_password_tests {
+    use super::password_veto;
+
+    #[test]
+    fn positive_password_evidence_survives_a_missing_or_negative_peer() {
+        for other in [None, Some(false), Some(true)] {
+            assert!(password_veto(Some(true), other));
+            assert!(password_veto(other, Some(true)));
+        }
+        assert!(!password_veto(None, None));
+        assert!(!password_veto(Some(false), None));
+    }
 }

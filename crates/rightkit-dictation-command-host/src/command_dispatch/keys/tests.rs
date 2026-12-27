@@ -125,7 +125,7 @@ fn raw_key(input: &RawInput) -> RawKey {
 
 #[cfg(target_os = "windows")]
 #[test]
-fn held_modifier_keyups_use_physical_scancodes() {
+fn requested_modifier_keyups_use_physical_scancodes() {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LMENU, VK_RMENU, VK_RSHIFT};
 
     let right_alt = key_input(VK_RMENU, true, true);
@@ -151,24 +151,12 @@ fn held_modifier_keyups_use_physical_scancodes() {
 
 #[cfg(target_os = "windows")]
 #[test]
-fn held_modifier_keyups_are_derived_from_pre_release_snapshot() {
-    let snapshot = snapshot(true, true);
-    let ups = held_modifier_keyups(&snapshot);
-
-    assert_eq!(ups.len(), 2);
-    let left_ctrl = raw_key(&ups[0]);
-    assert_eq!(left_ctrl.vk, 0);
-    assert_eq!(left_ctrl.scan, 0x1D);
-    assert!(left_ctrl.up);
-    assert!(left_ctrl.by_scan);
-    assert!(!left_ctrl.extended);
-
-    let right_alt = raw_key(&ups[1]);
-    assert_eq!(right_alt.vk, 0);
-    assert_eq!(right_alt.scan, 0x38);
-    assert!(right_alt.up);
-    assert!(right_alt.by_scan);
-    assert!(right_alt.extended);
+fn chord_batch_contains_no_synthetic_physical_modifier_releases() {
+    let batch = build_chord_inputs("ctrl+c", Some(false), None).expect("valid chord");
+    assert_eq!(batch.modifier_keyup_count, 0);
+    assert_eq!(batch.inputs.len(), 4);
+    assert!(!raw_key(&batch.inputs[0]).up);
+    assert!(raw_key(&batch.inputs[3]).up);
 }
 
 #[cfg(target_os = "windows")]
