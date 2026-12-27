@@ -24,7 +24,7 @@ type camera struct {
 func (c camera) Do(method string, _ map[string]any) (json.RawMessage, error) {
 	switch method {
 	case "set_viewport":
-		return json.RawMessage(`{"width":900,"height":560,"settled":true,"placementTimedOut":false}`), nil
+		return json.RawMessage(`{"innerWidth":900,"innerHeight":560,"settled":true,"placementTimedOut":false}`), nil
 	case "wait":
 		return json.RawMessage(`{"matched":true}`), nil
 	case "dom":

@@ -1240,10 +1240,11 @@ func (o *OwnerApp) SetViewport(width, height uint32, window string) (uint32, uin
 	if err != nil {
 		return 0, 0, err
 	}
-	return settledViewportSize(raw)
+	return SettledViewport(raw)
 }
 
-func settledViewportSize(raw json.RawMessage) (uint32, uint32, error) {
+// SettledViewport reads the size out of a set_viewport reply, or says why it did not settle.
+func SettledViewport(raw json.RawMessage) (uint32, uint32, error) {
 	m := decodeNumbers(raw)
 	if m["settled"] != true || m["placementTimedOut"] != false {
 		return 0, 0, errf("set_viewport did not settle after placement: %s", compactJSON(raw))
