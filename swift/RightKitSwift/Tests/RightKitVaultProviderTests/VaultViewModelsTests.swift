@@ -37,6 +37,7 @@ private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Send
     var storedIndexKey = Data(repeating: 0x22, count: 32)
     var readFailure: ProviderError?
     var readGate: ReadGate?
+    var makeReadData: (@Sendable () -> Data)?
     var readReasons: [String] = []
     var pairReadReasons: [String] = []
     var removeCount = 0
@@ -48,6 +49,7 @@ private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Send
         readReasons.append(reason)
         if let readGate { await readGate.pass() }
         if let readFailure { throw readFailure }
+        if let makeReadData { return makeReadData() }
         return storedKey
     }
     func readVaultAndIndexKeys(reason: String) async throws -> (vaultKey: Data, indexKey: Data) {
@@ -134,12 +136,25 @@ private final class FullFakeVaultLibrary: VaultCopyItemLibrary, VaultCopyEnrolLi
 
 private actor RecordingIdentityStore: IdentityStoreClient {
     var enabled = true
+    var replaceGate: ReadGate?
     private(set) var replaces: [[IdentityRecord]] = []
     private(set) var clears = 0
+    private(set) var events: [String] = []
+
+    init(replaceGate: ReadGate? = nil) {
+        self.replaceGate = replaceGate
+    }
 
     func isEnabled() async -> Bool { enabled }
-    func replaceAll(_ records: [IdentityRecord]) async throws { replaces.append(records) }
-    func removeAll() async throws { clears += 1 }
+    func replaceAll(_ records: [IdentityRecord]) async throws {
+        await replaceGate?.pass()
+        replaces.append(records)
+        events.append("replace")
+    }
+    func removeAll() async throws {
+        clears += 1
+        events.append("clear")
+    }
     func remove(_ records: [IdentityRecord]) async throws {}
 }
 
@@ -346,6 +361,111 @@ final class VaultViewModelsTests: XCTestCase {
         let cleanUnlock = await controller.unlockWithBiometry(reason: "Unlock")
         XCTAssertTrue(cleanUnlock)
         XCTAssertTrue(controller.isUnlocked)
+    }
+
+    @MainActor
+    func testLockZeroizesActiveRootKeyBufferInPlaceWithoutCopyOnWrite() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([4]).write(to: vaultURL)
+
+        // 1. Valid 32-byte key returned as a no-copy buffer: held in activeRootKey while unlocked,
+        //    then zeroed in place (no CoW copy) when lock() runs.
+        let keyLen = 32
+        let ptr32 = UnsafeMutableRawPointer.allocate(byteCount: keyLen, alignment: 1)
+        defer { ptr32.deallocate() }
+        ptr32.initializeMemory(as: UInt8.self, repeating: 0xAB, count: keyLen)
+        let rawAddr32 = UInt(bitPattern: ptr32)
+
+        let keys = MockChooserKeyStore()
+        keys.makeReadData = {
+            let p = UnsafeMutableRawPointer(bitPattern: rawAddr32)!
+            return Data(bytesNoCopy: p, count: keyLen, deallocator: .none)
+        }
+        let store = RecordingIdentityStore()
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL,
+            rootKeys: keys,
+            syncHost: host,
+            identityStore: store,
+            enrolLibrary: library
+        )
+
+        let unlocked = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(unlocked)
+        let bytesWhileUnlocked = Array(UnsafeBufferPointer(start: ptr32.assumingMemoryBound(to: UInt8.self), count: keyLen))
+        XCTAssertEqual(bytesWhileUnlocked, Array(repeating: UInt8(0xAB), count: keyLen))
+
+        await controller.lock()
+        let bytesAfterLock = Array(UnsafeBufferPointer(start: ptr32.assumingMemoryBound(to: UInt8.self), count: keyLen))
+        XCTAssertEqual(bytesAfterLock, Array(repeating: UInt8(0), count: keyLen))
+
+        // 2. Wrong-length 64-byte no-copy buffer returned by a store is also zeroed in place on rejection.
+        let badLen = 64
+        let ptr64 = UnsafeMutableRawPointer.allocate(byteCount: badLen, alignment: 1)
+        defer { ptr64.deallocate() }
+        ptr64.initializeMemory(as: UInt8.self, repeating: 0xCD, count: badLen)
+        let rawAddr64 = UInt(bitPattern: ptr64)
+        keys.makeReadData = {
+            let p = UnsafeMutableRawPointer(bitPattern: rawAddr64)!
+            return Data(bytesNoCopy: p, count: badLen, deallocator: .none)
+        }
+
+        let rejected = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(rejected)
+        XCTAssertEqual(controller.phase, .locked)
+        let badBytesAfterReject = Array(UnsafeBufferPointer(start: ptr64.assumingMemoryBound(to: UInt8.self), count: badLen))
+        XCTAssertEqual(badBytesAfterReject, Array(repeating: UInt8(0), count: badLen))
+    }
+
+    @MainActor
+    func testSignOutDuringInFlightSyncHostRefreshWaitsAndLeavesNoVaultCopyOrKeychainKey() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+
+        let replaceGate = ReadGate()
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore(replaceGate: replaceGate)
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL,
+            rootKeys: keys,
+            syncHost: host,
+            identityStore: store,
+            enrolLibrary: library
+        )
+
+        // Start unlock; wait until ProviderSyncHost's refresh is actively held in flight.
+        let unlockTask = Task { await controller.unlockWithBiometry(reason: "Unlock") }
+        await replaceGate.reached()
+
+        // Invoke signOut while the refresh is held in flight.
+        let signOutTask = Task { try await controller.signOut() }
+        await Task.yield()
+        XCTAssertEqual(controller.phase, .unpaired)
+        XCTAssertFalse(controller.isUnlocked)
+
+        // Release the in-flight refresh; signOut must wait for it and then wipe file, key, and identities.
+        await replaceGate.open()
+        try await signOutTask.value
+        let didUnlock = await unlockTask.value
+
+        XCTAssertFalse(didUnlock)
+        XCTAssertEqual(controller.phase, .unpaired)
+        XCTAssertFalse(controller.isUnlocked)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vaultURL.path))
+        XCTAssertFalse(keys.exists())
+        XCTAssertEqual(keys.removeCount, 1)
+        let events = await store.events
+        XCTAssertEqual(events, ["replace", "clear"])
     }
 
     // MARK: 5. Vault Browser & Generator View Models

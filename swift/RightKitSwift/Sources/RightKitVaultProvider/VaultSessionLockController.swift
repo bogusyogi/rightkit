@@ -43,6 +43,7 @@ public final class VaultSessionLockController {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var activeRootKey: Data?
     @ObservationIgnored private var lockGeneration: UInt64 = 0
+    @ObservationIgnored private var inFlightSyncTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundedAt: Date?
     @ObservationIgnored private var lastActivityAt: Date?
     @ObservationIgnored private var onLockHandlers: [@MainActor () -> Void] = []
@@ -127,7 +128,8 @@ public final class VaultSessionLockController {
         }
         if backgroundGraceSeconds <= 0 && (isUnlocked || phase == .unlocking) {
             beginLockTransition()
-            Task { await self.notifySyncHostLocked() }
+            let syncTask = enqueueSyncHostLock()
+            Task { await syncTask.value }
         }
     }
 
@@ -160,7 +162,7 @@ public final class VaultSessionLockController {
 
     /// Unlocks the vault by reading the 32-byte Account Root Key from Keychain under fresh biometry.
     /// Captures a monotonic lock generation before awaiting Keychain release; if a lock, background-lock,
-    /// timeout-lock, or sign-out occurs in flight, the released key is zeroed and the session stays locked.
+    /// timeout-lock, or sign-out occurs in flight, the released key is zeroed in place and the session stays locked.
     @discardableResult
     public func unlockWithBiometry(reason: String = "Unlock your vault") async -> Bool {
         guard !isAskingBiometry else { return false }
@@ -175,22 +177,28 @@ public final class VaultSessionLockController {
         lastError = nil
         defer { isAskingBiometry = false }
         do {
-            var key = try await rootKeys.read(reason: reason)
-            defer { key.resetBytes(in: 0..<key.count) }
-            guard lockGeneration == generation else { return false }
-            guard key.count == 32 else {
+            var releasedKey: Data? = try await rootKeys.read(reason: reason)
+            guard lockGeneration == generation else {
+                zeroizeOptional(&releasedKey)
+                return false
+            }
+            guard releasedKey?.count == 32 else {
+                zeroizeOptional(&releasedKey)
                 phase = .locked
                 lastError = "Invalid root key length."
                 return false
             }
-            setActiveRootKey(Data(key))
+            // Transfer sole ownership of releasedKey into activeRootKey without CoW aliasing.
+            wipeActiveRootKey()
+            activeRootKey = releasedKey
+            releasedKey = nil
             let timestamp = now()
             lastActivityAt = timestamp
             phase = .unlocked(unlockedAt: timestamp)
-            if let syncHost, let sealed = try? Data(contentsOf: vaultURL) {
-                let outcome = try? await syncHost.vaultUnlocked(sealedVault: sealed, rootKey: key)
-                if lockGeneration == generation {
-                    lastIdentitySyncOutcome = outcome
+            if let syncHost, let sealed = try? Data(contentsOf: vaultURL),
+               let syncKey = activeRootKey?.withUnsafeBytes({ Data($0) }) {
+                _ = try? await runSerializedRefresh(expectedGeneration: generation) {
+                    try await syncHost.vaultUnlocked(sealedVault: sealed, rootKey: syncKey)
                 }
             }
             return lockGeneration == generation
@@ -205,9 +213,7 @@ public final class VaultSessionLockController {
                 wipeActiveRootKey()
                 phase = .biometricsInvalidated
                 lastError = "Biometrics changed. Re-enrol with your password and Secret Key to re-enable biometric unlock."
-                if let syncHost {
-                    lastIdentitySyncOutcome = await syncHost.rootKeyInvalidated()
-                }
+                await enqueueSyncHostInvalidated().value
             case .needsApp(.notEnrolled):
                 lockGeneration &+= 1
                 wipeActiveRootKey()
@@ -229,24 +235,30 @@ public final class VaultSessionLockController {
         }
     }
 
-    /// Installs a sealed vault copy + 32-byte root key (from pairing, recovery, or re-enrolment),
+    /// Installs a sealed vault copy + 32-byte root key (from re-enrolment or host setup),
     /// refreshes `ProviderSyncHost`, and enters the unlocked session unless overtaken by a lock/sign-out.
+    /// Copies the caller-supplied `rootKey` bytes into an owned buffer; the caller remains responsible
+    /// for clearing its own buffer.
     public func adoptEnrolledVault(sealedVault: Data, rootKey: Data) async throws {
         guard rootKey.count == 32 else { throw ProviderError.failed("root key must be 32 bytes") }
         let generation = lockGeneration
-        var keyCopy = rootKey
-        defer { keyCopy.resetBytes(in: 0..<keyCopy.count) }
+        var ownedKey: Data? = rootKey.withUnsafeBytes { Data($0) }
+        defer { zeroizeOptional(&ownedKey) }
         lastError = nil
         if let syncHost {
-            let outcome = try await syncHost.vaultUnlocked(sealedVault: sealedVault, rootKey: keyCopy)
+            let syncKey = rootKey.withUnsafeBytes { Data($0) }
+            _ = try await runSerializedRefresh(expectedGeneration: generation) {
+                try await syncHost.vaultUnlocked(sealedVault: sealedVault, rootKey: syncKey)
+            }
             guard lockGeneration == generation else { return }
-            lastIdentitySyncOutcome = outcome
         } else if let vaultURL {
             try sealedVault.write(to: vaultURL, options: .atomic)
-            try rootKeys.store(keyCopy)
+            try rootKeys.store(rootKey)
             guard lockGeneration == generation else { return }
         }
-        setActiveRootKey(Data(keyCopy))
+        wipeActiveRootKey()
+        activeRootKey = ownedKey
+        ownedKey = nil
         let timestamp = now()
         lastActivityAt = timestamp
         phase = .unlocked(unlockedAt: timestamp)
@@ -268,11 +280,14 @@ public final class VaultSessionLockController {
         phase = .unlocking
         lastError = nil
         do {
-            var key = try enrolLibrary.enrol(path: vaultURL.path, password: password, secretKey: secretKey)
-            defer { key.resetBytes(in: 0..<key.count) }
-            guard lockGeneration == generation else { return false }
+            var unwrappedKey: Data? = try enrolLibrary.enrol(path: vaultURL.path, password: password, secretKey: secretKey)
+            defer { zeroizeOptional(&unwrappedKey) }
+            guard lockGeneration == generation, unwrappedKey?.count == 32 else { return false }
             let sealed = try Data(contentsOf: vaultURL)
-            try await adoptEnrolledVault(sealedVault: sealed, rootKey: key)
+            guard var handoffKey = unwrappedKey?.withUnsafeBytes({ Data($0) }) else { return false }
+            zeroizeOptional(&unwrappedKey)
+            defer { handoffKey.resetBytes(in: 0..<handoffKey.count) }
+            try await adoptEnrolledVault(sealedVault: sealed, rootKey: handoffKey)
             return lockGeneration == generation && isUnlocked
         } catch {
             guard lockGeneration == generation else { return false }
@@ -282,41 +297,39 @@ public final class VaultSessionLockController {
         }
     }
 
-    /// Hands a temporary copy of the unlocked session root key to `body` and zeroes the copy on exit.
+    /// Hands an independent temporary copy of the unlocked session root key to `body`.
+    /// `body` must not retain the passed `Data` after returning so the temporary copy is zeroed in place.
     public func withActiveRootKey<T>(_ body: (Data) async throws -> T) async throws -> T {
-        guard isUnlocked, let key = activeRootKey else {
+        guard isUnlocked, var copy = activeRootKey?.withUnsafeBytes({ Data($0) }) else {
             throw ProviderError.needsApp(.notEnrolled)
         }
         recordUserActivity()
-        var copy = key
         defer { copy.resetBytes(in: 0..<copy.count) }
         return try await body(copy)
     }
 
     /// Notifies `ProviderSyncHost` after a host-app write (new login or passkey) so `ASCredentialIdentityStore`
-    /// atomically reflects the latest vault copy.
+    /// atomically reflects the latest vault copy, serialized with lock and sign-out operations.
     public func notifyVaultMutated() async {
-        guard let vaultURL, let syncHost, let key = activeRootKey,
+        guard let vaultURL, let syncHost,
+              let syncKey = activeRootKey?.withUnsafeBytes({ Data($0) }),
               let sealed = try? Data(contentsOf: vaultURL) else { return }
         let generation = lockGeneration
-        var copy = key
-        defer { copy.resetBytes(in: 0..<copy.count) }
-        let outcome = try? await syncHost.itemSaved(sealedVault: sealed, rootKey: copy)
-        if lockGeneration == generation {
-            lastIdentitySyncOutcome = outcome
+        _ = try? await runSerializedRefresh(expectedGeneration: generation) {
+            try await syncHost.itemSaved(sealedVault: sealed, rootKey: syncKey)
         }
     }
 
-    /// Immediately locks the session, advances the lock generation counter, zeroes in-memory key bytes,
-    /// notifies listeners, and updates `ProviderSyncHost`.
+    /// Immediately locks the session, advances the lock generation counter, zeroes in-memory key bytes
+    /// in place, notifies listeners, and updates `ProviderSyncHost`.
     public func lock() async {
         beginLockTransition()
-        await notifySyncHostLocked()
+        await enqueueSyncHostLock().value
     }
 
-    /// Signs out of the account on this device: advances the lock generation counter, zeroes keys, removes
-    /// the App Group copy and Keychain key, clears `ASCredentialIdentityStore`, and returns to `.unpaired`
-    /// (or `.revoked` when `revoked` is true).
+    /// Signs out of the account on this device: advances the lock generation counter, zeroes in-memory
+    /// key bytes in place, waits for any in-flight `ProviderSyncHost` refresh task to finish, and only
+    /// then invokes `ProviderSyncHost.signedOut()` so no refresh can re-install files or keys afterward.
     public func signOut(revoked: Bool = false) async throws {
         lockGeneration &+= 1
         wipeActiveRootKey()
@@ -325,14 +338,78 @@ public final class VaultSessionLockController {
             handler()
         }
         phase = revoked ? .revoked : .unpaired
-        if let syncHost {
-            lastIdentitySyncOutcome = try await syncHost.signedOut()
-        } else {
-            try rootKeys.remove()
-            if let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) {
-                try FileManager.default.removeItem(at: vaultURL)
+        let previous = inFlightSyncTask
+        let failureBox = SyncFailureBox()
+        let task = Task { @MainActor in
+            await previous?.value
+            do {
+                if let syncHost = self.syncHost {
+                    self.lastIdentitySyncOutcome = try await syncHost.signedOut()
+                } else {
+                    try self.rootKeys.remove()
+                    if let vaultURL = self.vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) {
+                        try FileManager.default.removeItem(at: vaultURL)
+                    }
+                }
+            } catch {
+                failureBox.set(error)
             }
         }
+        inFlightSyncTask = task
+        await task.value
+        if let failure = failureBox.error { throw failure }
+    }
+
+    // MARK: Serialized ProviderSyncHost Coordination
+
+    private func runSerializedRefresh(
+        expectedGeneration: UInt64,
+        _ operation: @escaping @Sendable () async throws -> IdentitySyncOutcome
+    ) async throws -> IdentitySyncOutcome? {
+        let previous = inFlightSyncTask
+        let outcomeBox = SyncOutcomeBox()
+        let task = Task { @MainActor in
+            await previous?.value
+            guard self.lockGeneration == expectedGeneration else { return }
+            do {
+                let outcome = try await operation()
+                outcomeBox.set(.success(outcome))
+                if self.lockGeneration == expectedGeneration {
+                    self.lastIdentitySyncOutcome = outcome
+                }
+            } catch {
+                outcomeBox.set(.failure(error))
+            }
+        }
+        inFlightSyncTask = task
+        await task.value
+        return try outcomeBox.take()
+    }
+
+    @discardableResult
+    private func enqueueSyncHostLock() -> Task<Void, Never> {
+        let previous = inFlightSyncTask
+        let task = Task { @MainActor in
+            await previous?.value
+            if let syncHost = self.syncHost {
+                self.lastIdentitySyncOutcome = await syncHost.vaultLocked()
+            }
+        }
+        inFlightSyncTask = task
+        return task
+    }
+
+    @discardableResult
+    private func enqueueSyncHostInvalidated() -> Task<Void, Never> {
+        let previous = inFlightSyncTask
+        let task = Task { @MainActor in
+            await previous?.value
+            if let syncHost = self.syncHost {
+                self.lastIdentitySyncOutcome = await syncHost.rootKeyInvalidated()
+            }
+        }
+        inFlightSyncTask = task
+        return task
     }
 
     private func beginLockTransition() {
@@ -347,22 +424,49 @@ public final class VaultSessionLockController {
         }
     }
 
-    private func notifySyncHostLocked() async {
-        if let syncHost {
-            lastIdentitySyncOutcome = await syncHost.vaultLocked()
-        }
-    }
-
-    private func setActiveRootKey(_ key: Data) {
-        wipeActiveRootKey()
-        activeRootKey = key
-    }
-
     private func wipeActiveRootKey() {
-        if var existing = activeRootKey {
-            existing.resetBytes(in: 0..<existing.count)
+        if let count = activeRootKey?.count {
+            activeRootKey?.resetBytes(in: 0..<count)
         }
         activeRootKey = nil
+    }
+
+    private func zeroizeOptional(_ data: inout Data?) {
+        if let count = data?.count {
+            data?.resetBytes(in: 0..<count)
+        }
+        data = nil
+    }
+}
+
+private final class SyncOutcomeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<IdentitySyncOutcome, Error>?
+
+    func set(_ value: Result<IdentitySyncOutcome, Error>) {
+        lock.lock(); defer { lock.unlock() }
+        result = value
+    }
+
+    func take() throws -> IdentitySyncOutcome? {
+        lock.lock(); defer { lock.unlock() }
+        guard let result else { return nil }
+        return try result.get()
+    }
+}
+
+private final class SyncFailureBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Error?
+
+    var error: Error? {
+        lock.lock(); defer { lock.unlock() }
+        return stored
+    }
+
+    func set(_ value: Error) {
+        lock.lock(); defer { lock.unlock() }
+        stored = value
     }
 }
 #endif
