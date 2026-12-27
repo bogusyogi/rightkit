@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.120-rc.58
+
+- Fix: the workflows `@rightkit/ci` generates name no workspace, which Gate 0.6.38 refuses, so every app check on a runner stopped before it began. On a hosted runner `rightkit-gate` now asks the gate for its list and names them all. A local run still names none for you.
+
 ## 0.6.120-rc.57
 
 - The gate commit recorded for hosted workflows follows `@rightkit/ci` 0.5.6: RustRight gate 0.6.38 (`b4b51e87`).

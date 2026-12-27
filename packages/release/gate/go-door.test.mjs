@@ -76,6 +76,17 @@ test("a failed preflight names every check that did not pass and shows the end o
   assert.doesNotMatch(r.text, /FAIL standard|line 20\b/);
 });
 
+test("a hosted run that names no workspace names every one the gate lists; a local run still names none (Ward, 27 December 2026)", () => {
+  const listed = { ...preflightReply, workspaces: [{ id: "app" }, { id: "engine" }] };
+  const hosted = door(["--to", "preflight", "--commit", SHA_A], { env: { PATH: "", GITHUB_ACTIONS: "true", GATE_HOME: "/run/home" }, verbs: { preflight: [0, listed] } });
+  assert.equal(hosted.code, 0, hosted.text);
+  assert.deepEqual(hosted.verb("preflight"), [[MANAGED, "preflight", REPO, "--commit", SHA_A, "--dry-run"], [MANAGED, "preflight", REPO, "--commit", SHA_A, "--json", "--workspace", "app", "--workspace", "engine"]]);
+  const one = door(["--to", "preflight", "--commit", SHA_A, "--workspace", "app"], { env: { PATH: "", GITHUB_ACTIONS: "true", GATE_HOME: "/run/home" }, verbs: { preflight: [0, listed] } });
+  assert.deepEqual(one.verb("preflight"), [[MANAGED, "preflight", REPO, "--commit", SHA_A, "--json", "--workspace", "app"]]);
+  const local = door(["--to", "preflight", "--commit", SHA_A], { verbs: { preflight: [0, listed] } });
+  assert.deepEqual(local.verb("preflight"), [[MANAGED, "preflight", REPO, "--commit", SHA_A, "--json"]]);
+});
+
 test("the gate's exit code is relayed: 1 is the code failing, 2 and anything else is a refusal", () => {
   for (const [status, want] of [[1, 1], [2, 2], [3, 2], [4, 2]]) {
     const r = door(["--to", "preflight"], { verbs: { preflight: [status, { status: "fail" }] } });
