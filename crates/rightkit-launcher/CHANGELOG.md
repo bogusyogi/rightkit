@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: `config::expand` did not recognise a snippet that includes itself by its keyword when it was opened by its name, or the other way round, and pasted its text once too often. Tested on Linux only.
+
 ## 0.2.4
 - Additive, moved from a host, not compiled: `picks::ago_words`.
 - The exchange rates' date is worded by `rightkit_time::month_day_year`; needs `rightkit-time` 0.1.6. Same text. Not compiled.
