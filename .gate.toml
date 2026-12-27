@@ -1184,12 +1184,16 @@ extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/sync-worker/package.json", "packages/sync-worker/pnpm-lock.yaml", "packages/sync-worker/pnpm-workspace.yaml"] }]
 tests = ["pnpm run typecheck", "pnpm run test", "pnpm run test:selfhost"]
 
-[workspace.relay-worker]
-dir = "packages/relay-worker"
-kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/relay-worker/package.json", "packages/relay-worker/pnpm-lock.yaml", "packages/relay-worker/pnpm-workspace.yaml"] }]
-tests = ["pnpm run typecheck", "pnpm run test"]
+# The relay Worker, Rust built for wasm32, then packed by the sync Worker's script with the pinned wasm-bindgen from the
+# PATH (its README says which). The tests run that build in Cloudflare's local runtime.
+[workspace.rightkit-relay-worker]
+systems = ["macos", "linux"]
+extra_reads = ["crates/rightkit-vault-sync-worker/scripts"]
+extra_build = [
+  { cmd = "cargo build --locked --release -p rightkit-relay-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_relay_worker.wasm"] },
+  { cmd = "node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm \"$GATE_TARGET_DIR/wasm32-unknown-unknown/release/rightkit_relay_worker.wasm\" --out crates/rightkit-relay-worker/build" },
+]
+setup = [{ cmd = "pnpm --dir crates/rightkit-relay-worker install --frozen-lockfile --ignore-scripts --offline", reads = ["crates/rightkit-relay-worker/package.json", "crates/rightkit-relay-worker/pnpm-lock.yaml", "crates/rightkit-relay-worker/pnpm-workspace.yaml"] }]
 
 [workspace.release-package]
 dir = "packages/release"

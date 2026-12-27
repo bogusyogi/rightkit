@@ -1,8 +1,8 @@
 {
-  "package": "@rightkit/relay-worker",
+  "package": "rightkit-relay-worker",
   "capabilities": [
     {
-      "capability": "relay-worker",
+      "capability": "relay-cloudflare-worker",
       "summary": "Cloudflare Worker and Durable Object that carry the iroh relay protocol for one owner's devices; `rightkit-mesh` endpoints reach it as their relay URL; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
