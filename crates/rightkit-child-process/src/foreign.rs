@@ -281,7 +281,8 @@ impl AdoptedIdentity {
 
     /// Asks the process to quit, only if the pid still names the remembered process, without
     /// forcing it. Unix: `SIGTERM`. Windows: `PostMessageW(hwnd, WM_CLOSE, 0, 0)` to every
-    /// top-level window whose owning process is this one, found with `EnumWindows`, so an
+    /// top-level window whose owning process is this one, found with `EnumWindows`, except the
+    /// hidden window a tao or winit event loop wakes itself with, so an
     /// application with a message loop (a desktop app) runs its normal close path; the
     /// identity is proved and the windows are listed while one handle pins the pid. A Windows
     /// process with no top-level window reports [`CloseRequest::NoWindow`] and is left alone:
@@ -969,7 +970,7 @@ mod sys {
                     },
                 },
                 UI::WindowsAndMessaging::{
-                    EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+                    EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
                 },
             },
         };
@@ -1088,6 +1089,18 @@ mod sys {
             posted: usize,
         }
 
+        /// Whether `hwnd` is the window a tao or winit event loop makes to wake itself
+        /// ("Tao Thread Event Target"). A close request destroys it, and the app can then no
+        /// longer finish its own close path.
+        fn is_event_target(hwnd: HWND) -> bool {
+            let mut name = [0u16; 64];
+            // SAFETY: the output buffer is valid for its whole length for the call.
+            let len = unsafe { GetClassNameW(hwnd, &mut name) };
+            usize::try_from(len).is_ok_and(|len| {
+                String::from_utf16_lossy(&name[..len]).ends_with(" Thread Event Target")
+            })
+        }
+
         /// `EnumWindows` callback: posts `WM_CLOSE` to a top-level window owned by `scan.pid`.
         /// Always continues the enumeration (returns TRUE).
         unsafe extern "system" fn post_close(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
@@ -1098,6 +1111,7 @@ mod sys {
             // SAFETY: `hwnd` is a window handle the system just enumerated; the output is valid.
             unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
             if owner == scan.pid
+                && !is_event_target(hwnd)
                 // SAFETY: PostMessageW takes plain values; a window destroyed meanwhile fails.
                 && unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
             {

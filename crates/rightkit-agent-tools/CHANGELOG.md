@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.16
+
+- Fixed (Windows): `right-ctl qa close` and `qa restart` took about 14 seconds and ended a Tauri app by force, because the close request also closed the window its event loop runs on (`rightkit-child-process` 0.5.23).
 ## 0.4.15
 
 - Fix: `right-ctl qa restart` and `qa close` ask the dev app to quit at once. They waited 10 seconds before asking, at every restart and every close. An app that does not quit, or has no window to ask, is ended after 2 more seconds a step, not 10.
