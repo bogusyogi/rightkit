@@ -1099,8 +1099,9 @@ impl<H: Host> StorageIndex<H> {
     }
 
     /// Search that prefers the host's live index: with no date range asked, its hits answer,
-    /// inside the scanned root or not, filtered by size and cut to the limit. Without an answer
-    /// the saved scan is searched.
+    /// inside the scanned root or not, filtered by size and cut to the limit. Without an answer,
+    /// or when the size asked drops every hit, the saved scan is searched, less the files the live
+    /// index has just measured as too small.
     pub fn search_live_first(
         &'static self,
         search: &Search,
@@ -1109,11 +1110,19 @@ impl<H: Host> StorageIndex<H> {
         if search.changed.is_none()
             && let Some((hits, source)) = live(search)
         {
-            let rows = hits
+            let (mut rows, too_small): (Vec<Row>, Vec<Row>) = hits
                 .into_iter()
-                .filter(|row| search.min_bytes.is_none_or(|min| row.bytes > min))
-                .take(search.limit)
-                .collect();
+                .partition(|row| search.min_bytes.is_none_or(|min| row.bytes > min));
+            rows.truncate(search.limit);
+            if rows.is_empty() && !too_small.is_empty() && self.restore().is_some() {
+                let mut saved = self.search(search)?;
+                saved
+                    .rows
+                    .retain(|row| too_small.iter().all(|small| small.path != row.path));
+                if !saved.rows.is_empty() {
+                    return Ok(saved);
+                }
+            }
             return Ok(SearchResult {
                 rows,
                 undated: 0,
