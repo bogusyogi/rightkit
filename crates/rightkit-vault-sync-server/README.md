@@ -5,10 +5,15 @@ Portable async server core for `rightkit-sync-v2/1`, shared by both the Cloudfla
 ## Step 1 Vertical Slice
 
 - Async `?Send` `SyncStore` trait (compatible with Cloudflare Workers `JsFuture` and native SQLite).
-- `SyncService<S>` HTTP router and handlers for:
+- `SyncService<S>` two-phase admission + execution router (`admit_route` before body read, then `execute_route`) for:
   - `GET /v2/sync/health`
   - `POST /v2/sync/log/push`
   - `GET /v2/sync/log`
-- HS256 JWT bearer authentication (`authenticate`) with key rotation (`SYNC_JWT_SECRET` / `SYNC_JWT_SECRET_PREVIOUS`).
-- Exact wire JSON and `0003_account_log.sql` table parity (`v2_roster`, `v2_devices`, `v2_log`) with `packages/sync-worker`.
+- HS256 JWT bearer authentication (`authenticate`) with key rotation (`SYNC_JWT_SECRET` / `SYNC_JWT_SECRET_PREVIOUS`), `erased_accounts` revocation check, device-token enforcement once `v2_devices` is populated, and `DEPLOYMENT_MODE=single-owner` owner binding (`v2_deployment_owner`).
+- Exact wire JSON and `0003_account_log.sql` / `0005_single_owner_claim.sql` table parity (`v2_roster`, `v2_devices`, `v2_log`, `erased_accounts`, `v2_deployment_owner`) with `packages/sync-worker`.
 - `MemorySyncStore` (always available) and `SqliteSyncStore` (behind optional `sqlite` feature).
+
+## Scope & Deliberate Omissions
+
+- **v2-only storage quota:** Account storage quota tracks `v2_log.bytes_cum` only; legacy v1 `records` table quota accounting is intentionally omitted.
+- **Single-database routing:** Multi-shard database routing (`DB_1..DB_N`) is intentionally omitted; deployments bind a single database (`DB_0` in Cloudflare Workers or a single SQLite file in self-host).

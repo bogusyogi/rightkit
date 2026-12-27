@@ -92,9 +92,7 @@ mod hex_vec {
         s.serialize_str(&HEXLOWER.encode(v))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> core::result::Result<Vec<u8>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> core::result::Result<Vec<u8>, D::Error> {
         let text = String::deserialize(d)?;
         HEXLOWER
             .decode(text.as_bytes())
@@ -177,6 +175,8 @@ pub fn encode_hash_hex(hash: &Hash) -> String {
     HEXLOWER.encode(hash)
 }
 
+pub const MAX_ROSTER_ENTRIES: usize = 1_024;
+
 /// Portable async storage backend for `rightkit-sync-v2/1`.
 ///
 /// Uses `?Send` so Cloudflare Workers `wasm32` futures (which wrap `!Send` `JsFuture`) and native
@@ -195,6 +195,9 @@ pub trait SyncStore {
         after: u64,
         limit: usize,
     ) -> Result<Vec<StoredLogRow>>;
+    async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>>;
+    async fn has_any_device(&self, scope: &Scope) -> Result<bool>;
+    async fn load_deployment_owner(&self) -> Result<Option<(String, String)>>;
 }
 
 /// In-memory `SyncStore` for unit tests and protocol conformance checks.
@@ -208,6 +211,8 @@ struct MemoryState {
     rosters: BTreeMap<Scope, Vec<RosterEntry>>,
     floors: BTreeMap<Scope, BTreeMap<DeviceId, u64>>,
     logs: BTreeMap<Scope, Vec<MemoryLogRow>>,
+    erased: BTreeMap<Scope, i64>,
+    owner: Option<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -261,7 +266,30 @@ impl MemorySyncStore {
         Ok(())
     }
 
+    /// Seed an `erased_accounts` timestamp (unix ms) for testing `401 token_revoked`.
+    pub fn seed_erased_at(&self, scope: &Scope, erased_at_ms: i64) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        guard.erased.insert(scope.clone(), erased_at_ms);
+        Ok(())
+    }
+
+    /// Seed the `v2_deployment_owner` singleton row for testing single-owner enforcement.
+    pub fn seed_deployment_owner(&self, app: &str, account_id: &str) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        guard.owner = Some((app.to_owned(), account_id.to_owned()));
+        Ok(())
+    }
+
     fn build_roster(scope: &Scope, entries: &[RosterEntry]) -> Result<Option<Roster>> {
+        if entries.len() > MAX_ROSTER_ENTRIES {
+            return Err(ServerError::Corrupt);
+        }
         let mut roster: Option<Roster> = None;
         for entry in entries {
             let current =
@@ -406,5 +434,32 @@ impl SyncStore for MemorySyncStore {
             out.push(StoredLogRow { seq: r.seq, op });
         }
         Ok(out)
+    }
+
+    async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard.erased.get(scope).copied())
+    }
+
+    async fn has_any_device(&self, scope: &Scope) -> Result<bool> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard
+            .rosters
+            .get(scope)
+            .is_some_and(|entries| !entries.is_empty()))
+    }
+
+    async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard.owner.clone())
     }
 }

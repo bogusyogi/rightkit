@@ -166,7 +166,22 @@ pub fn authenticate(
         return Err(unauthorized("invalid_token", "bad signature"));
     }
 
-    let claims: JwtClaims = serde_json::from_slice(&payload_bytes)
+    let claims_val: serde_json::Value = serde_json::from_slice(&payload_bytes)
+        .map_err(|_| unauthorized("invalid_token", "malformed token"))?;
+    let Some(obj) = claims_val.as_object() else {
+        return Err(unauthorized("invalid_token", "malformed token"));
+    };
+    if matches!(obj.get("dev"), Some(serde_json::Value::Null)) {
+        return Err(unauthorized("invalid_token", "bad device"));
+    }
+    if matches!(obj.get("act"), Some(serde_json::Value::Null)) {
+        return Err(unauthorized("invalid_token", "bad action"));
+    }
+    if matches!(obj.get("nbf"), Some(serde_json::Value::Null)) {
+        return Err(unauthorized("invalid_token", "malformed token"));
+    }
+
+    let claims: JwtClaims = serde_json::from_value(claims_val)
         .map_err(|_| unauthorized("invalid_token", "malformed token"))?;
 
     if claims.aud != AUDIENCE || claims.scp != SCOPE {
@@ -215,9 +230,9 @@ pub fn authenticate(
 
     let device = match claims.dev {
         None => None,
-        Some(raw) => Some(
-            DeviceId::parse(&raw).map_err(|_| unauthorized("invalid_token", "bad device"))?,
-        ),
+        Some(raw) => {
+            Some(DeviceId::parse(&raw).map_err(|_| unauthorized("invalid_token", "bad device"))?)
+        }
     };
 
     Ok(Principal {
@@ -234,8 +249,7 @@ pub fn authenticate(
 pub(crate) fn mint_test_jwt(secret: &str, claims: &serde_json::Value) -> Result<String> {
     let head_json = serde_json::to_vec(&serde_json::json!({ "alg": "HS256", "typ": "JWT" }))
         .map_err(|e| ServerError::Encoding(e.to_string()))?;
-    let body_json =
-        serde_json::to_vec(claims).map_err(|e| ServerError::Encoding(e.to_string()))?;
+    let body_json = serde_json::to_vec(claims).map_err(|e| ServerError::Encoding(e.to_string()))?;
     let h = BASE64URL_NOPAD.encode(&head_json);
     let p = BASE64URL_NOPAD.encode(&body_json);
     let input = format!("{h}.{p}");

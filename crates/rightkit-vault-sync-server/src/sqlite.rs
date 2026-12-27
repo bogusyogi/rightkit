@@ -17,13 +17,24 @@ use crate::error::{Result, ServerError};
 use crate::service::MAX_SEQUENCE;
 use crate::store::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AppendRowResult, LogHead, NewLogRow,
-    StoredLogRow, SyncStore,
+    StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
 };
 
-const MAX_ROSTER_ENTRIES: i64 = 1_024;
-
-/// Schema subset from `packages/sync-worker/migrations/0003_account_log.sql`.
+/// Schema subset from `packages/sync-worker/migrations/` (`0002`, `0003`, `0005`).
 const SCHEMA_V2_LOG_SQL: &str = "
+CREATE TABLE IF NOT EXISTS erased_accounts (
+  app        TEXT    NOT NULL,
+  account_id TEXT    NOT NULL,
+  erased_at  INTEGER NOT NULL,
+  PRIMARY KEY (app, account_id)
+);
+CREATE TABLE IF NOT EXISTS v2_deployment_owner (
+  singleton   INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1),
+  app         TEXT    NOT NULL,
+  account_id  TEXT    NOT NULL,
+  root_device TEXT    NOT NULL,
+  claimed_at  INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS v2_roster (
   app        TEXT    NOT NULL,
   account_id TEXT    NOT NULL,
@@ -93,8 +104,7 @@ impl SqliteSyncStore {
 
     /// Open an in-memory SQLite database with the `0003_account_log.sql` schema (for tests).
     pub fn open_in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let conn = Connection::open_in_memory().map_err(|e| ServerError::Storage(e.to_string()))?;
         conn.execute_batch(SCHEMA_V2_LOG_SQL)
             .map_err(|e| ServerError::Storage(e.to_string()))?;
         Ok(Self {
@@ -220,14 +230,22 @@ impl SyncStore for SqliteSyncStore {
                  WHERE app = ?1 AND account_id = ?2 ORDER BY seq ASC LIMIT ?3",
             )
             .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let limit = i64::try_from(MAX_ROSTER_ENTRIES)
+            .map_err(|_| ServerError::Corrupt)?
+            .saturating_add(1);
         let mut rows = stmt
-            .query(params![scope.app(), scope.account(), MAX_ROSTER_ENTRIES + 1])
+            .query(params![scope.app(), scope.account(), limit])
             .map_err(|e| ServerError::Storage(e.to_string()))?;
         let mut roster: Option<Roster> = None;
+        let mut count = 0usize;
         while let Some(row) = rows
             .next()
             .map_err(|e| ServerError::Storage(e.to_string()))?
         {
+            count = count.saturating_add(1);
+            if count > MAX_ROSTER_ENTRIES {
+                return Err(ServerError::Corrupt);
+            }
             let seq = from_sql_u64(
                 row.get::<_, i64>(0)
                     .map_err(|e| ServerError::Storage(e.to_string()))?,
@@ -430,6 +448,40 @@ impl SyncStore for SqliteSyncStore {
         }
         Ok(out)
     }
+
+    async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2",
+            params![scope.app(), scope.account()],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|e| ServerError::Storage(e.to_string()))
+    }
+
+    async fn has_any_device(&self, scope: &Scope) -> Result<bool> {
+        let conn = self.lock_conn()?;
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+                |r| r.get(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(count > 0)
+    }
+
+    async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|e| ServerError::Storage(e.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -441,7 +493,7 @@ mod tests {
     use rightkit_vault_sync::{DeviceKeys, OpDraft, OpKind, PushItem, RosterEntry, SignedOp};
 
     #[test]
-    fn sqlite_store_round_trips_push_duplicate_and_pull(
+    fn sqlite_store_round_trips_push_duplicate_race_and_pull(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         let store = SqliteSyncStore::open_in_memory()?;
         let scope = Scope::for_authenticated_principal("ward", "alice")?;
@@ -451,7 +503,10 @@ mod tests {
 
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
-        let svc = SyncService::new(store, ServiceConfig::new("secret-0123456789abcdef0123456789", apps));
+        let svc = SyncService::new(
+            store,
+            ServiceConfig::new("secret-0123456789abcdef0123456789", apps),
+        );
 
         let op1 = SignedOp::create(
             &dev,
@@ -467,7 +522,24 @@ mod tests {
                 ciphertext: b"sqlite-ciphertext".to_vec(),
             },
         )?;
-        let res = block_on(svc.push_log(
+        let op_racer = SignedOp::create(
+            &dev,
+            OpDraft {
+                account: "alice",
+                counter: 2,
+                collection: "vault",
+                item: "i2",
+                parents: Vec::new(),
+                kind: OpKind::Put,
+                key_epoch: 1,
+                roster_seq: 1,
+                ciphertext: b"racer-ciphertext".to_vec(),
+            },
+        )?;
+
+        // Two competing pushes proposing seq=1 with the same prev=ZERO_HASH:
+        // first wins Accepted; second hits SQL conditional-insert conflict -> ChainMismatch.
+        let res1 = block_on(svc.push_log(
             &scope,
             &[PushItem {
                 seq: 1,
@@ -476,7 +548,48 @@ mod tests {
             }],
             1_700_000_000_000,
         ))?;
-        assert!(matches!(res.outcomes.first(), Some(LogOutcome::Accepted { server_seq: 1, .. })));
+        assert!(matches!(
+            res1.outcomes.first(),
+            Some(LogOutcome::Accepted { server_seq: 1, .. })
+        ));
+
+        let res2 = block_on(svc.push_log(
+            &scope,
+            &[PushItem {
+                seq: 1,
+                prev_link: ZERO_HASH,
+                op: op_racer.clone(),
+            }],
+            1_700_000_000_001,
+        ))?;
+        assert!(matches!(
+            res2.outcomes.first(),
+            Some(LogOutcome::Rejected {
+                permanent: false,
+                code: "chain_mismatch",
+                ..
+            })
+        ));
+        assert_eq!(res2.head_seq, 1);
+
+        // Direct conditional-insert conflict on SQLite store itself (simulating true TOCTOU race):
+        let race_row = NewLogRow {
+            seq: 1,
+            op_id: op_racer.op_id.clone(),
+            link: [9u8; 32],
+            prev_link: ZERO_HASH,
+            device: dev.id().clone(),
+            size_bytes: op_racer.ciphertext.len() as u64,
+            bytes_cum: op_racer.ciphertext.len() as u64,
+            op_meta_json: crate::store::encode_stored_op_meta(&op_racer)?,
+            ciphertext: op_racer.ciphertext.clone(),
+            created_at: 1_700_000_000_002,
+        };
+        let direct_race = block_on(svc.store().append_log_row(&scope, &race_row))?;
+        assert!(matches!(
+            direct_race,
+            AppendRowResult::ChainMismatch { head } if head.seq == 1 && head.link == res1.head_link
+        ));
 
         let page = block_on(svc.pull_log(&scope, 0, 50, Some(dev.id())))?;
         assert_eq!(page.ops.len(), 1);

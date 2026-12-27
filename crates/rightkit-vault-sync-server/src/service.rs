@@ -12,9 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{authenticate, Principal, Scope};
 use crate::error::{Result, ServerError, WireErrorBody, WireErrorInner};
-use crate::store::{
-    encode_stored_op_meta, AppendRowResult, LogHead, NewLogRow, SyncStore,
-};
+use crate::store::{encode_stored_op_meta, AppendRowResult, LogHead, NewLogRow, SyncStore};
 
 pub const PROTOCOL_V2: &str = "rightkit-sync-v2/1";
 pub const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
@@ -44,6 +42,8 @@ pub struct ServiceConfig {
     pub allowed_apps: BTreeSet<String>,
     pub max_push_ops: usize,
     pub storage_cap_bytes: u64,
+    pub single_owner: bool,
+    pub owner_account_id: Option<String>,
 }
 
 impl ServiceConfig {
@@ -54,12 +54,63 @@ impl ServiceConfig {
             allowed_apps,
             max_push_ops: DEFAULT_MAX_PUSH_OPS,
             storage_cap_bytes: DEFAULT_STORAGE_CAP_BYTES,
+            single_owner: false,
+            owner_account_id: None,
         }
+    }
+
+    /// Build configuration from a key-value lookup (environment secrets and vars).
+    /// Fails closed on any unrecognized `DEPLOYMENT_MODE`.
+    pub fn from_env_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let jwt_secret = get("SYNC_JWT_SECRET").unwrap_or_default();
+        let jwt_secret_previous = get("SYNC_JWT_SECRET_PREVIOUS").filter(|s| !s.is_empty());
+        let allowed_apps: BTreeSet<String> = get("ALLOWED_APPS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let max_push_ops = get("MAX_SAVE_RECORDS")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(DEFAULT_MAX_PUSH_OPS);
+        let storage_cap_bytes = get("ACCOUNT_STORAGE_CAP_BYTES")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_STORAGE_CAP_BYTES);
+        let single_owner = match get("DEPLOYMENT_MODE").as_deref().map(str::trim) {
+            None | Some("") | Some("multi-tenant") => false,
+            Some("single-owner") => true,
+            Some(_) => {
+                return Err(ServerError::Encoding(
+                    "unknown DEPLOYMENT_MODE value".to_owned(),
+                ))
+            }
+        };
+        let owner_account_id = get("OWNER_ACCOUNT_ID")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+
+        Ok(Self {
+            jwt_secret,
+            jwt_secret_previous,
+            allowed_apps,
+            max_push_ops,
+            storage_cap_bytes,
+            single_owner,
+            owner_account_id,
+        })
     }
 
     pub fn effective_max_push_ops(&self) -> usize {
         self.max_push_ops.clamp(1, MAX_BATCH)
     }
+}
+
+/// Authenticated and admitted route ready for host-side body reading and execution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdmittedRoute {
+    Health,
+    PushLog { scope: Scope },
+    PullLog { scope: Scope },
 }
 
 /// Wire body of `GET /v2/sync/health` (exact parity with `packages/sync-worker/src/v2/routes.ts`).
@@ -103,9 +154,9 @@ pub struct LogWrite {
     pub head_link: Hash,
 }
 
-#[derive(Deserialize)]
-struct PushRequest {
-    ops: Vec<PushItem>,
+enum ParsedPushItem {
+    Valid(PushItem),
+    Invalid(&'static str, &'static str),
 }
 
 /// Host-agnostic HTTP request passed into [`SyncService::handle_request`].
@@ -149,7 +200,7 @@ impl HttpResponse {
         }
     }
 
-    fn from_error(err: &ServerError) -> Self {
+    pub fn from_error(err: &ServerError) -> Self {
         let status = err.status();
         let payload = WireErrorBody {
             error: WireErrorInner {
@@ -215,24 +266,65 @@ impl<S: SyncStore> SyncService<S> {
         Ok(principal)
     }
 
-    /// `POST /v2/sync/log/push`.
+    /// `POST /v2/sync/log/push` from already-typed [`PushItem`] entries.
     pub async fn push_log(
         &self,
         scope: &Scope,
         batch: &[PushItem],
         now_ms: i64,
     ) -> Result<LogWrite> {
+        let parsed: Vec<ParsedPushItem> =
+            batch.iter().cloned().map(ParsedPushItem::Valid).collect();
+        self.push_parsed_batch(scope, &parsed, now_ms).await
+    }
+
+    /// `POST /v2/sync/log/push` from raw JSON operation entries, rejecting individual
+    /// malformed entries as permanent `invalid_op` outcomes rather than failing the batch.
+    pub async fn push_raw_ops(
+        &self,
+        scope: &Scope,
+        raw_ops: &[serde_json::Value],
+        now_ms: i64,
+    ) -> Result<LogWrite> {
         let max_ops = self.config.effective_max_push_ops();
-        if batch.is_empty() || batch.len() > max_ops {
+        if raw_ops.is_empty() || raw_ops.len() > max_ops {
             return Err(ServerError::refused(
                 400,
                 "bad_batch",
                 "ops must be a non-empty array within max_push_ops",
             ));
         }
-        let total_ciphertext = batch
-            .iter()
-            .fold(0usize, |acc, item| acc.saturating_add(item.op.ciphertext.len()));
+        let mut parsed = Vec::with_capacity(raw_ops.len());
+        for raw in raw_ops {
+            match serde_json::from_value::<PushItem>(raw.clone()) {
+                Ok(item) => parsed.push(ParsedPushItem::Valid(item)),
+                Err(_) => parsed.push(ParsedPushItem::Invalid(
+                    "invalid_op",
+                    "invalid operation envelope",
+                )),
+            }
+        }
+        self.push_parsed_batch(scope, &parsed, now_ms).await
+    }
+
+    async fn push_parsed_batch(
+        &self,
+        scope: &Scope,
+        parsed: &[ParsedPushItem],
+        now_ms: i64,
+    ) -> Result<LogWrite> {
+        let max_ops = self.config.effective_max_push_ops();
+        if parsed.is_empty() || parsed.len() > max_ops {
+            return Err(ServerError::refused(
+                400,
+                "bad_batch",
+                "ops must be a non-empty array within max_push_ops",
+            ));
+        }
+        let total_ciphertext = parsed.iter().fold(0usize, |acc, entry| match entry {
+            ParsedPushItem::Valid(item) => acc.saturating_add(item.op.ciphertext.len()),
+            ParsedPushItem::Invalid(_, _) => acc,
+        });
         if total_ciphertext > MAX_PUSH_CIPHERTEXT_BYTES {
             return Err(ServerError::refused(
                 413,
@@ -253,13 +345,24 @@ impl<S: SyncStore> SyncService<S> {
             ));
         }
 
-        let mut outcomes = Vec::with_capacity(batch.len());
+        let mut outcomes = Vec::with_capacity(parsed.len());
         let mut seen_ids: BTreeSet<String> = BTreeSet::new();
 
-        for item in batch {
-            let outcome = self
-                .push_one(scope, roster.as_ref(), &mut head, &mut seen_ids, item, now_ms)
-                .await?;
+        for entry in parsed {
+            let outcome = match entry {
+                ParsedPushItem::Valid(item) => {
+                    self.push_one(
+                        scope,
+                        roster.as_ref(),
+                        &mut head,
+                        &mut seen_ids,
+                        item,
+                        now_ms,
+                    )
+                    .await?
+                }
+                ParsedPushItem::Invalid(code, message) => rejected(true, code, message),
+            };
             outcomes.push(outcome);
         }
 
@@ -304,11 +407,7 @@ impl<S: SyncStore> SyncService<S> {
             ));
         }
         if seen_ids.contains(&op.op_id) {
-            return Ok(rejected(
-                true,
-                "invalid_op",
-                "op repeated within one push",
-            ));
+            return Ok(rejected(true, "invalid_op", "op repeated within one push"));
         }
         if let Some((server_seq, link)) = self.store.find_op_by_id(scope, &op.op_id).await? {
             return Ok(LogOutcome::Duplicate { server_seq, link });
@@ -333,11 +432,7 @@ impl<S: SyncStore> SyncService<S> {
             return Ok(rejected(true, "device_revoked", "device was revoked"));
         }
         if !verify_op_signature(&device.sign_key, op) {
-            return Ok(rejected(
-                true,
-                "bad_signature",
-                "signature does not verify",
-            ));
+            return Ok(rejected(true, "bad_signature", "signature does not verify"));
         }
         if item.seq == 0 || item.seq > MAX_SEQUENCE {
             return Ok(rejected(true, "invalid_op", "seq is out of range"));
@@ -487,9 +582,9 @@ impl<S: SyncStore> SyncService<S> {
         let mut wire_bytes = 0usize;
 
         for row in rows.into_iter().take(capped_limit) {
-            let expected_seq = ops
-                .last()
-                .map_or(after.saturating_add(1), |last| last.server_seq.saturating_add(1));
+            let expected_seq = ops.last().map_or(after.saturating_add(1), |last| {
+                last.server_seq.saturating_add(1)
+            });
             if row.seq != expected_seq || row.op.account != scope.account() {
                 return Err(ServerError::Corrupt);
             }
@@ -510,9 +605,7 @@ impl<S: SyncStore> SyncService<S> {
             return Err(ServerError::Corrupt);
         }
 
-        let floor = device
-            .and_then(|d| floors.get(d).copied())
-            .unwrap_or(0);
+        let floor = device.and_then(|d| floors.get(d).copied()).unwrap_or(0);
 
         Ok(OpPage {
             ops,
@@ -525,23 +618,153 @@ impl<S: SyncStore> SyncService<S> {
         })
     }
 
-    async fn check_principal_device_active(&self, principal: &Principal, scope: &Scope) -> Result<()> {
-        let Some(ref dev) = principal.device else {
-            return Ok(());
-        };
-        let roster = self.store.load_roster(scope).await?;
-        let active = roster
-            .as_ref()
-            .and_then(|r| r.device(dev))
-            .is_some_and(|rec| rec.revoked.is_none());
-        if !active {
-            return Err(ServerError::refused(
-                401,
-                "device_revoked",
-                "this device is not active on the account",
-            ));
+    async fn admit_principal(&self, principal: &Principal, scope: &Scope) -> Result<()> {
+        if self.config.single_owner {
+            if let Some(expected_owner) = self.config.owner_account_id.as_deref() {
+                if scope.account() != expected_owner {
+                    return Err(ServerError::refused(
+                        403,
+                        "owner_mismatch",
+                        "account is not the owner of this deployment",
+                    ));
+                }
+            }
+            let Some((owner_app, owner_account)) = self.store.load_deployment_owner().await? else {
+                return Err(ServerError::refused(
+                    403,
+                    "deployment_unclaimed",
+                    "this single-owner deployment must be claimed before use",
+                ));
+            };
+            if owner_app != scope.app() || owner_account != scope.account() {
+                return Err(ServerError::refused(
+                    403,
+                    "owner_mismatch",
+                    "account is not the owner of this deployment",
+                ));
+            }
+        }
+
+        if let Some(erased_at) = self.store.load_erased_at(scope).await? {
+            if erased_at >= principal.iat.saturating_mul(1000) {
+                return Err(ServerError::refused(
+                    401,
+                    "token_revoked",
+                    "account was erased; sign in again",
+                ));
+            }
+        }
+
+        match principal.device.as_ref() {
+            Some(dev) => {
+                let roster = self.store.load_roster(scope).await?;
+                let active = roster
+                    .as_ref()
+                    .and_then(|r| r.device(dev))
+                    .is_some_and(|rec| rec.revoked.is_none());
+                if !active {
+                    return Err(ServerError::refused(
+                        401,
+                        "device_revoked",
+                        "this device is not on the account",
+                    ));
+                }
+            }
+            None => {
+                if self.store.has_any_device(scope).await? {
+                    return Err(ServerError::refused(
+                        401,
+                        "device_token_needed",
+                        "sign in with the device key",
+                    ));
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Match route + method and run authentication and admission BEFORE reading any request body.
+    pub async fn admit_route(
+        &self,
+        method: &str,
+        path: &str,
+        authorization: Option<&str>,
+        now_ms: i64,
+    ) -> Result<AdmittedRoute> {
+        let trimmed = path.trim_end_matches('/');
+        match trimmed {
+            "/v2/sync/health" => {
+                if method != "GET" {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
+                }
+                Ok(AdmittedRoute::Health)
+            }
+            "/v2/sync/log/push" => {
+                if method != "POST" {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                }
+                let principal = self.authenticate_header(authorization, now_ms)?;
+                let scope = principal.scope()?;
+                self.admit_principal(&principal, &scope).await?;
+                Ok(AdmittedRoute::PushLog { scope })
+            }
+            "/v2/sync/log" => {
+                if method != "GET" {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
+                }
+                let principal = self.authenticate_header(authorization, now_ms)?;
+                let scope = principal.scope()?;
+                self.admit_principal(&principal, &scope).await?;
+                Ok(AdmittedRoute::PullLog { scope })
+            }
+            _ => Err(ServerError::refused(404, "not_found", "unknown route")),
+        }
+    }
+
+    /// Execute an already-admitted route against the bounded request body and query string.
+    pub async fn execute_route(
+        &self,
+        admitted: AdmittedRoute,
+        query: Option<&str>,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<HttpResponse> {
+        match admitted {
+            AdmittedRoute::Health => Ok(HttpResponse::json(200, &self.health(), &[])),
+            AdmittedRoute::PushLog { scope } => {
+                if body.len() > MAX_BODY_BYTES {
+                    return Err(ServerError::refused(
+                        413,
+                        "body_too_large",
+                        "request body too large",
+                    ));
+                }
+                let raw_body: serde_json::Value = serde_json::from_slice(body).map_err(|_| {
+                    ServerError::refused(400, "bad_json", "request body is not valid JSON")
+                })?;
+                let Some(ops) = raw_body
+                    .as_object()
+                    .and_then(|obj| obj.get("ops"))
+                    .and_then(serde_json::Value::as_array)
+                else {
+                    return Err(ServerError::refused(
+                        400,
+                        "bad_batch",
+                        "body must be {\"ops\": [...]}",
+                    ));
+                };
+                let write = self.push_raw_ops(&scope, ops, now_ms).await?;
+                Ok(HttpResponse::json(200, &write, &[]))
+            }
+            AdmittedRoute::PullLog { scope } => {
+                let params = parse_query(query)?;
+                let after = parse_after(params.get("after").map(String::as_str))?;
+                let limit = parse_limit(params.get("limit").map(String::as_str))?;
+                let device = parse_device(params.get("device").map(String::as_str))?;
+                let page = self.pull_log(&scope, after, limit, device.as_ref()).await?;
+                Ok(HttpResponse::json(200, &page, &[]))
+            }
+        }
     }
 
     /// Pure HTTP router for Step 1 (`GET /v2/sync/health`, `POST /v2/sync/log/push`, `GET /v2/sync/log`).
@@ -553,64 +776,16 @@ impl<S: SyncStore> SyncService<S> {
     }
 
     async fn route(&self, req: HttpRequest) -> Result<HttpResponse> {
-        let path = req.path.trim_end_matches('/');
-        match path {
-            "/v2/sync/health" => {
-                if req.method != "GET" {
-                    return Err(ServerError::refused(
-                        405,
-                        "method_not_allowed",
-                        "use GET",
-                    ));
-                }
-                Ok(HttpResponse::json(200, &self.health(), &[]))
-            }
-            "/v2/sync/log/push" => {
-                if req.method != "POST" {
-                    return Err(ServerError::refused(
-                        405,
-                        "method_not_allowed",
-                        "use POST",
-                    ));
-                }
-                let principal = self.authenticate_header(req.authorization.as_deref(), req.now_ms)?;
-                let scope = principal.scope()?;
-                self.check_principal_device_active(&principal, &scope).await?;
-                if req.body.len() > MAX_BODY_BYTES {
-                    return Err(ServerError::refused(
-                        413,
-                        "body_too_large",
-                        "request body too large",
-                    ));
-                }
-                let parsed: PushRequest = serde_json::from_slice(&req.body).map_err(|_| {
-                    ServerError::refused(400, "bad_batch", "body must be {\"ops\": [...]}")
-                })?;
-                let write = self.push_log(&scope, &parsed.ops, req.now_ms).await?;
-                Ok(HttpResponse::json(200, &write, &[]))
-            }
-            "/v2/sync/log" => {
-                if req.method != "GET" {
-                    return Err(ServerError::refused(
-                        405,
-                        "method_not_allowed",
-                        "use GET",
-                    ));
-                }
-                let principal = self.authenticate_header(req.authorization.as_deref(), req.now_ms)?;
-                let scope = principal.scope()?;
-                self.check_principal_device_active(&principal, &scope).await?;
-                let params = parse_query(req.query.as_deref());
-                let after = parse_after(params.get("after").map(String::as_str))?;
-                let limit = parse_limit(params.get("limit").map(String::as_str))?;
-                let device = parse_device(params.get("device").map(String::as_str))?;
-                let page = self
-                    .pull_log(&scope, after, limit, device.as_ref())
-                    .await?;
-                Ok(HttpResponse::json(200, &page, &[]))
-            }
-            _ => Err(ServerError::refused(404, "not_found", "unknown route")),
-        }
+        let admitted = self
+            .admit_route(
+                &req.method,
+                &req.path,
+                req.authorization.as_deref(),
+                req.now_ms,
+            )
+            .await?;
+        self.execute_route(admitted, req.query.as_deref(), &req.body, req.now_ms)
+            .await
     }
 }
 
@@ -633,10 +808,57 @@ fn verify_op_signature(sign_key: &[u8; 32], op: &SignedOp) -> bool {
         .is_ok()
 }
 
-fn parse_query(raw: Option<&str>) -> HashMap<String, String> {
+fn decode_hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode(raw: &str) -> Result<String> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut iter = raw.bytes();
+    while let Some(b) = iter.next() {
+        match b {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let Some(hi_b) = iter.next() else {
+                    return Err(ServerError::refused(
+                        400,
+                        "bad_query",
+                        "invalid percent-encoding in query string",
+                    ));
+                };
+                let Some(lo_b) = iter.next() else {
+                    return Err(ServerError::refused(
+                        400,
+                        "bad_query",
+                        "invalid percent-encoding in query string",
+                    ));
+                };
+                let (Some(hi), Some(lo)) = (decode_hex_nibble(hi_b), decode_hex_nibble(lo_b))
+                else {
+                    return Err(ServerError::refused(
+                        400,
+                        "bad_query",
+                        "invalid percent-encoding in query string",
+                    ));
+                };
+                out.push((hi << 4) | lo);
+            }
+            other => out.push(other),
+        }
+    }
+    String::from_utf8(out)
+        .map_err(|_| ServerError::refused(400, "bad_query", "invalid UTF-8 in query string"))
+}
+
+fn parse_query(raw: Option<&str>) -> Result<HashMap<String, String>> {
     let mut map = HashMap::new();
     let Some(q) = raw else {
-        return map;
+        return Ok(map);
     };
     for pair in q.split('&') {
         if pair.is_empty() {
@@ -646,9 +868,9 @@ fn parse_query(raw: Option<&str>) -> HashMap<String, String> {
             Some((k, v)) => (k, v),
             None => (pair, ""),
         };
-        map.insert(k.to_owned(), v.to_owned());
+        map.insert(percent_decode(k)?, percent_decode(v)?);
     }
-    map
+    Ok(map)
 }
 
 fn parse_after(raw: Option<&str>) -> Result<u64> {
@@ -682,9 +904,9 @@ fn parse_limit(raw: Option<&str>) -> Result<usize> {
     let Some(val) = raw else {
         return Ok(MAX_LOG_PAGE);
     };
-    let n = val.parse::<usize>().map_err(|_| {
-        ServerError::refused(400, "bad_limit", "limit must be a positive integer")
-    })?;
+    let n = val
+        .parse::<usize>()
+        .map_err(|_| ServerError::refused(400, "bad_limit", "limit must be a positive integer"))?;
     if n == 0 {
         return Err(ServerError::refused(
             400,
@@ -830,7 +1052,8 @@ mod tests {
     }
 
     #[test]
-    fn jwt_auth_validates_signature_expiry_audience_and_app() -> core::result::Result<(), Box<dyn std::error::Error>> {
+    fn jwt_auth_validates_signature_expiry_audience_and_app(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         let svc = test_service(MemorySyncStore::new(), DEFAULT_STORAGE_CAP_BYTES);
         let ok = svc.authenticate_header(Some(&bearer("alice", "ward", None)?), NOW_MS)?;
         assert_eq!(ok.account, "alice");
@@ -926,8 +1149,14 @@ mod tests {
         let link1_hex = data_encoding::HEXLOWER.encode(&link1);
         assert_eq!(val.get("head_seq"), Some(&serde_json::json!(1)));
         assert_eq!(val.get("head_link"), Some(&serde_json::json!(link1_hex)));
-        assert_eq!(val.pointer("/outcomes/0/status"), Some(&serde_json::json!("accepted")));
-        assert_eq!(val.pointer("/outcomes/0/server_seq"), Some(&serde_json::json!(1)));
+        assert_eq!(
+            val.pointer("/outcomes/0/status"),
+            Some(&serde_json::json!("accepted"))
+        );
+        assert_eq!(
+            val.pointer("/outcomes/0/server_seq"),
+            Some(&serde_json::json!(1))
+        );
 
         // 2. Duplicate op1 at stale seq/prev -> duplicate with original seq & link.
         let dup = block_on(svc.push_log(
@@ -1150,6 +1379,478 @@ mod tests {
                 ..
             })
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn deviceless_token_refused_once_account_has_device(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+        let deviceless = bearer("alice", "ward", None)?;
+
+        // Fresh account with 0 devices: device-less token is admitted.
+        let before = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(deviceless.clone()),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(before.status, 200);
+
+        // Once a device is registered, device-less token is refused with 401 device_token_needed.
+        let d1 = DeviceKeys::generate()?;
+        svc.store()
+            .seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let after = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(deviceless),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(after.status, 401);
+        let err: serde_json::Value = serde_json::from_slice(&after.body)?;
+        assert_eq!(
+            err.pointer("/error/code"),
+            Some(&serde_json::json!("device_token_needed"))
+        );
+
+        // Device-scoped token for active device succeeds.
+        let with_dev = bearer("alice", "ward", Some(d1.id()))?;
+        let ok = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(with_dev),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(ok.status, 200);
+        Ok(())
+    }
+
+    #[test]
+    fn erased_account_refuses_tokens_issued_at_or_before_erase(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        store.seed_erased_at(&scope, NOW_S * 1000)?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+
+        // Token with iat * 1000 == erased_at -> 401 token_revoked.
+        let old_tok = bearer("alice", "ward", None)?;
+        let refused = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(old_tok),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(refused.status, 401);
+        let err: serde_json::Value = serde_json::from_slice(&refused.body)?;
+        assert_eq!(
+            err.pointer("/error/code"),
+            Some(&serde_json::json!("token_revoked"))
+        );
+
+        // Token issued strictly after erased_at -> 200.
+        let fresh_tok = format!(
+            "Bearer {}",
+            mint_test_jwt(
+                SECRET,
+                &serde_json::json!({
+                    "sub": "alice",
+                    "app": "ward",
+                    "aud": "rightkit-sync",
+                    "scp": "sync",
+                    "iat": NOW_S + 1,
+                    "exp": NOW_S + 3600,
+                }),
+            )?
+        );
+        let ok = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(fresh_tok),
+            body: Vec::new(),
+            now_ms: NOW_MS + 1_000,
+        }));
+        assert_eq!(ok.status, 200);
+        Ok(())
+    }
+
+    #[test]
+    fn single_owner_enforces_unclaimed_and_owner_mismatch(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        apps.insert("other".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.single_owner = true;
+        let svc = SyncService::new(store, cfg);
+
+        let alice_tok = bearer("alice", "ward", None)?;
+        let bob_tok = bearer("bob", "ward", None)?;
+        let wrong_app_tok = bearer("alice", "other", None)?;
+
+        // Unclaimed single-owner deployment -> 403 deployment_unclaimed.
+        let unclaimed = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(alice_tok.clone()),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(unclaimed.status, 403);
+        let body: serde_json::Value = serde_json::from_slice(&unclaimed.body)?;
+        assert_eq!(
+            body.pointer("/error/code"),
+            Some(&serde_json::json!("deployment_unclaimed"))
+        );
+
+        // Seed owner ("ward", "alice"): bob and other-app get 403 owner_mismatch, alice gets 200.
+        svc.store().seed_deployment_owner("ward", "alice")?;
+        for tok in [bob_tok, wrong_app_tok] {
+            let mismatch = block_on(svc.handle_request(HttpRequest {
+                method: "GET".to_owned(),
+                path: "/v2/sync/log".to_owned(),
+                query: None,
+                authorization: Some(tok),
+                body: Vec::new(),
+                now_ms: NOW_MS,
+            }));
+            assert_eq!(mismatch.status, 403);
+            let err: serde_json::Value = serde_json::from_slice(&mismatch.body)?;
+            assert_eq!(
+                err.pointer("/error/code"),
+                Some(&serde_json::json!("owner_mismatch"))
+            );
+        }
+
+        let owner_ok = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(alice_tok),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(owner_ok.status, 200);
+        Ok(())
+    }
+
+    #[test]
+    fn env_config_handles_missing_empty_rotated_secret_and_unknown_mode(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        // Missing/empty SYNC_JWT_SECRET fails closed on auth while health stays 200.
+        let empty_cfg = ServiceConfig::from_env_lookup(|k| match k {
+            "ALLOWED_APPS" => Some("ward".to_owned()),
+            _ => None,
+        })?;
+        let empty_svc = SyncService::new(MemorySyncStore::new(), empty_cfg);
+        let health = block_on(empty_svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/health".to_owned(),
+            query: None,
+            authorization: None,
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(health.status, 200);
+        let tok = bearer("alice", "ward", None)?;
+        let refused = block_on(empty_svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(tok),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(refused.status, 401);
+
+        // Rotated secret: both current and previous verify; a third secret is rejected.
+        let prev_secret = "previous-jwt-secret-0123456789abcdef";
+        let rot_cfg = ServiceConfig::from_env_lookup(|k| match k {
+            "SYNC_JWT_SECRET" => Some(SECRET.to_owned()),
+            "SYNC_JWT_SECRET_PREVIOUS" => Some(prev_secret.to_owned()),
+            "ALLOWED_APPS" => Some("ward".to_owned()),
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            _ => None,
+        })?;
+        assert!(rot_cfg.single_owner);
+        let rot_svc = SyncService::new(MemorySyncStore::new(), rot_cfg);
+        let prev_tok = format!(
+            "Bearer {}",
+            mint_test_jwt(
+                prev_secret,
+                &serde_json::json!({
+                    "sub": "alice", "app": "ward", "aud": "rightkit-sync",
+                    "scp": "sync", "iat": NOW_S, "exp": NOW_S + 3600
+                }),
+            )?
+        );
+        assert_eq!(
+            rot_svc
+                .authenticate_header(Some(&prev_tok), NOW_MS)?
+                .account,
+            "alice"
+        );
+        assert_eq!(
+            rot_svc
+                .authenticate_header(Some(&bearer("alice", "ward", None)?), NOW_MS)?
+                .account,
+            "alice"
+        );
+
+        // Unknown DEPLOYMENT_MODE fails closed.
+        let bad_mode = ServiceConfig::from_env_lookup(|k| match k {
+            "DEPLOYMENT_MODE" => Some("invalid-mode".to_owned()),
+            _ => None,
+        });
+        assert!(bad_mode.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn push_auth_before_body_size_json_batch_and_per_op_invalid_op(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // 1. Auth happens BEFORE body size check: unauthenticated oversized body -> 401, not 413.
+        let unauth_big = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: None,
+            body: vec![b'x'; MAX_BODY_BYTES + 1],
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(unauth_big.status, 401);
+
+        // 2. Authenticated oversized body -> 413 body_too_large.
+        let auth_big = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(auth.clone()),
+            body: vec![b'x'; MAX_BODY_BYTES + 1],
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(auth_big.status, 413);
+        let err_big: serde_json::Value = serde_json::from_slice(&auth_big.body)?;
+        assert_eq!(
+            err_big.pointer("/error/code"),
+            Some(&serde_json::json!("body_too_large"))
+        );
+
+        // 3. Invalid JSON -> 400 bad_json.
+        let bad_json = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(auth.clone()),
+            body: b"{not-json".to_vec(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(bad_json.status, 400);
+        let err_json: serde_json::Value = serde_json::from_slice(&bad_json.body)?;
+        assert_eq!(
+            err_json.pointer("/error/code"),
+            Some(&serde_json::json!("bad_json"))
+        );
+
+        // 4. Op-count limit exceeded -> 400 bad_batch.
+        let too_many: Vec<serde_json::Value> = (0..36).map(|_| serde_json::json!({})).collect();
+        let over_cap = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({ "ops": too_many }))?,
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(over_cap.status, 400);
+        let err_batch: serde_json::Value = serde_json::from_slice(&over_cap.body)?;
+        assert_eq!(
+            err_batch.pointer("/error/code"),
+            Some(&serde_json::json!("bad_batch"))
+        );
+
+        // 5. Mixed batch: one malformed op + one valid op -> HTTP 200 with invalid_op + accepted!
+        let op1 = make_op(&d1, "alice", 1, "item-1", b"sealed-ok")?;
+        let mixed_body = serde_json::to_vec(&serde_json::json!({
+            "ops": [
+                { "seq": "not-a-number", "prev": 123, "op": "broken" },
+                { "seq": 1, "prev": data_encoding::HEXLOWER.encode(&ZERO_HASH), "op": op1 }
+            ]
+        }))?;
+        let mixed = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(auth),
+            body: mixed_body,
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(mixed.status, 200);
+        let val: serde_json::Value = serde_json::from_slice(&mixed.body)?;
+        assert_eq!(
+            val.pointer("/outcomes/0/status"),
+            Some(&serde_json::json!("rejected"))
+        );
+        assert_eq!(
+            val.pointer("/outcomes/0/permanent"),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(
+            val.pointer("/outcomes/0/code"),
+            Some(&serde_json::json!("invalid_op"))
+        );
+        assert_eq!(
+            val.pointer("/outcomes/1/status"),
+            Some(&serde_json::json!("accepted"))
+        );
+        assert_eq!(val.get("head_seq"), Some(&serde_json::json!(1)));
+        Ok(())
+    }
+
+    #[test]
+    fn jwt_null_claims_app_403_and_percent_decoded_query_params(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+
+        // Explicit JSON null for dev / act / nbf must be rejected with 401 invalid_token.
+        for field in ["dev", "act", "nbf"] {
+            let mut claims = serde_json::json!({
+                "sub": "alice", "app": "ward", "aud": "rightkit-sync",
+                "scp": "sync", "iat": NOW_S, "exp": NOW_S + 3600
+            });
+            if let Some(obj) = claims.as_object_mut() {
+                obj.insert(field.to_owned(), serde_json::Value::Null);
+            }
+            let tok = format!("Bearer {}", mint_test_jwt(SECRET, &claims)?);
+            let res = svc.authenticate_header(Some(&tok), NOW_MS);
+            assert!(matches!(
+                res,
+                Err(ServerError::Refused {
+                    status: 401,
+                    code: "invalid_token",
+                    ..
+                })
+            ));
+        }
+
+        // Disallowed app over HTTP returns 403 app_not_allowed.
+        let wrong_app = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(bearer("alice", "disallowed", None)?),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(wrong_app.status, 403);
+        let err: serde_json::Value = serde_json::from_slice(&wrong_app.body)?;
+        assert_eq!(
+            err.pointer("/error/code"),
+            Some(&serde_json::json!("app_not_allowed"))
+        );
+
+        // Percent-decoded query keys & values succeed; malformed percent-encoding returns 400.
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+        let encoded_q = format!("%61fter=%30&limit=%31&%64evice={}", d1.id().as_str());
+        let ok_q = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: Some(encoded_q),
+            authorization: Some(auth.clone()),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(ok_q.status, 200);
+
+        let bad_q = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: Some("after=%ZZ".to_owned()),
+            authorization: Some(auth),
+            body: Vec::new(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(bad_q.status, 400);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_same_prev_race_and_roster_cap_refusal(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+
+        // Two competing pushes proposing seq=1 with prev=ZERO_HASH: first wins, second gets chain_mismatch.
+        let op_a = make_op(&d1, "alice", 1, "item-a", b"winner")?;
+        let op_b = make_op(&d1, "alice", 2, "item-b", b"loser")?;
+        let w1 = block_on(svc.push_log(
+            &scope,
+            &[PushItem {
+                seq: 1,
+                prev_link: ZERO_HASH,
+                op: op_a,
+            }],
+            NOW_MS,
+        ))?;
+        assert!(matches!(
+            w1.outcomes.first(),
+            Some(LogOutcome::Accepted { server_seq: 1, .. })
+        ));
+        let w2 = block_on(svc.push_log(
+            &scope,
+            &[PushItem {
+                seq: 1,
+                prev_link: ZERO_HASH,
+                op: op_b,
+            }],
+            NOW_MS,
+        ))?;
+        assert!(matches!(
+            w2.outcomes.first(),
+            Some(LogOutcome::Rejected {
+                permanent: false,
+                code: "chain_mismatch",
+                ..
+            })
+        ));
+
+        // Exceeding MAX_ROSTER_ENTRIES refuses with Corrupt rather than truncating.
+        let over_store = MemorySyncStore::new();
+        let over_scope = Scope::for_authenticated_principal("ward", "over")?;
+        let root = RosterEntry::bootstrap("over", &d1);
+        for _ in 0..=crate::store::MAX_ROSTER_ENTRIES {
+            over_store.seed_roster_entry(&over_scope, root.clone())?;
+        }
+        let roster_res = block_on(over_store.load_roster(&over_scope));
+        assert!(matches!(roster_res, Err(ServerError::Corrupt)));
         Ok(())
     }
 }

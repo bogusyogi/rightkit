@@ -11,14 +11,12 @@ use js_sys::Uint8Array;
 use rightkit_vault_sync::{DeviceId, Hash, Roster, RosterEntry, ZERO_HASH};
 use rightkit_vault_sync_server::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AppendRowResult, LogHead, NewLogRow,
-    Result, Scope, ServerError, StoredLogRow, SyncStore, MAX_SEQUENCE,
+    Result, Scope, ServerError, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
 use worker::D1Database;
-
-const MAX_ROSTER_LIMIT: u64 = 1_025;
 
 /// Cloudflare D1-backed [`SyncStore`].
 pub struct D1SyncStore {
@@ -199,9 +197,27 @@ struct LogPageRow {
     ciphertext: D1Blob,
 }
 
+#[derive(Deserialize)]
+struct ErasedRow {
+    erased_at: D1U64,
+}
+
+#[derive(Deserialize)]
+struct CountRow {
+    n: D1U64,
+}
+
+#[derive(Deserialize)]
+struct OwnerRow {
+    app: String,
+    account_id: String,
+}
+
 #[async_trait(?Send)]
 impl SyncStore for D1SyncStore {
     async fn load_roster(&self, scope: &Scope) -> Result<Option<Roster>> {
+        let limit = u64::try_from(MAX_ROSTER_ENTRIES.saturating_add(1))
+            .map_err(|_| ServerError::Corrupt)?;
         let stmt = self
             .db
             .prepare(
@@ -211,11 +227,14 @@ impl SyncStore for D1SyncStore {
             .bind(&[
                 JsValue::from_str(scope.app()),
                 JsValue::from_str(scope.account()),
-                d1_u64(MAX_ROSTER_LIMIT)?,
+                d1_u64(limit)?,
             ])
             .map_err(d1_err)?;
         let res = stmt.all().await.map_err(d1_err)?;
         let rows: Vec<RosterRow> = res.results().map_err(d1_err)?;
+        if rows.len() > MAX_ROSTER_ENTRIES {
+            return Err(ServerError::Corrupt);
+        }
 
         let mut roster: Option<Roster> = None;
         for row in rows {
@@ -402,5 +421,41 @@ impl SyncStore for D1SyncStore {
             out.push(StoredLogRow { seq: row.seq.0, op });
         }
         Ok(out)
+    }
+
+    async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>> {
+        let stmt = self
+            .db
+            .prepare("SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let found: Option<ErasedRow> = stmt.first(None).await.map_err(d1_err)?;
+        found
+            .map(|r| i64::try_from(r.erased_at.0).map_err(|_| ServerError::Corrupt))
+            .transpose()
+    }
+
+    async fn has_any_device(&self, scope: &Scope) -> Result<bool> {
+        let stmt = self
+            .db
+            .prepare("SELECT COUNT(*) AS n FROM v2_devices WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let found: Option<CountRow> = stmt.first(None).await.map_err(d1_err)?;
+        Ok(found.is_some_and(|r| r.n.0 > 0))
+    }
+
+    async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
+        let stmt = self
+            .db
+            .prepare("SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1");
+        let found: Option<OwnerRow> = stmt.first(None).await.map_err(d1_err)?;
+        Ok(found.map(|r| (r.app, r.account_id)))
     }
 }
