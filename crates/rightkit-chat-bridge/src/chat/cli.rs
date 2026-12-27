@@ -26,6 +26,7 @@
 //! ```
 
 use super::brand::brand;
+use super::claude_inbound::Inbound;
 use super::links::{self, Link};
 use super::mesh::{self, MeshChat, MeshFailure, MeshPeer};
 use super::roster;
@@ -2371,6 +2372,13 @@ fn link_label(link: &Link) -> String {
     }
 }
 
+/// Claude's setting for messages from the user's other chats, for one `sessions` folder.
+fn claude_inbound(sessions: &std::path::Path) -> Inbound {
+    sessions
+        .parent()
+        .map_or(Inbound::Unset, chat::claude_inbound::of_config)
+}
+
 fn status(machine: bool) -> Result<(), String> {
     let (store, me) = open()?;
     let here = roster::local_sessions(&store).len();
@@ -2421,7 +2429,8 @@ fn status(machine: bool) -> Result<(), String> {
                    "chatCodexAppDelivery": store.codex_app_delivery(),
                    "chatCodexHiddenDelivery": store.codex_hidden_delivery(),
                    "claudeConfigFolders": claude_folders.iter().map(|(dir, label)| json!({
-                       "sessions": dir.to_string_lossy(), "profile": label})).collect::<Vec<_>>(),
+                       "sessions": dir.to_string_lossy(), "profile": label,
+                       "crossSessionInbound": claude_inbound(dir).as_str()})).collect::<Vec<_>>(),
                    "claudeUnreadable": scan.unreadable.iter().map(|(pid, why)| json!({
                        "pid": pid, "reason": why})).collect::<Vec<_>>()})
         );
@@ -2460,6 +2469,17 @@ fn status(machine: bool) -> Result<(), String> {
             .collect::<Vec<_>>()
             .join(", ")
     );
+    for (dir, _) in &claude_folders {
+        let inbound = claude_inbound(dir);
+        if inbound != Inbound::Accept {
+            println!(
+                "{}",
+                t("Claude's `crossSessionInbound` is @value@ in @dir@: messages from a chat with another permission mode can be held or dropped. `accept` (`/config`, \"Messages from your other sessions\") lets them in.")
+                    .replace("@value@", inbound.as_str())
+                    .replace("@dir@", &dir.parent().unwrap_or(dir).display().to_string())
+            );
+        }
+    }
     for (pid, why) in &scan.unreadable {
         println!(
             "{}",
