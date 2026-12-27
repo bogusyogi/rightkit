@@ -1430,6 +1430,14 @@
       "sha256": "57dc28eb138cba4f0399075573f5a6e637bb7a9cacba59dec88c91b41abbf784",
       "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 9b3c75bd1: PASS, no deadlock found with any caller and the crash path in the three reports is closed. Its note that the new test fails without Accessibility trust was answered in 0138c7715, a skip in that test, which the reviewer did not see again. Open: the window check and the lookup are not atomic. The tag workflow builds and tests it.",
       "reviewRef": "agent-review:oracle-rks-0.14.1-9b3c75bd1-PASS-2026-12-27"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.15.0",
+      "sha256": "0f533e3d65730992520d2a1310228d0baa602f651fa1b90a1168a1294b6e4654",
+      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 61381f876a against 0.14.1: PASS after three failed rounds. Closed: an unlock, enrolment or install overlapping a sign-out, an install or another unlock; key copies released without zeroing; a passkey made without the website's request; a cancelled unlock that kept the key. Open: the sync host's key is cleared by a queued task, not at once. The reviewer read source only; Gate ran the package's tests on the Mac.",
+      "reviewRef": "agent-review:oracle-rks-0.15.0-61381f876a-PASS-2026-12-28"
     }
   ]
 }

@@ -12,6 +12,7 @@ export function strictStaticPolicy(input: {
   connect?: string[];
   devConnect?: string;
   allowSelf?: string[];
+  trustedTypes?: string[];
   comment: string;
 }): {
   policies: { meta: string; header: string; development: string };

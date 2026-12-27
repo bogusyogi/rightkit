@@ -7,7 +7,7 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
 | Item | Value |
 | --- | --- |
 | Package | `@rightkit/vault-web` |
-| Version | 0.5.0 |
+| Version | 0.5.1 |
 | Module | ESM, `dist/index.js`, types in `dist/index.d.ts` |
 | Core | `rightkit-vault-wasm` (wasm-bindgen package), ABI 5: `VaultCore`, `VaultSync`, `RecoveryNew` |
 | Test | `pnpm run test` (compiles `dist-test/`, then `node --test`) |
@@ -38,6 +38,11 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
   follows redirects before that check, so the app's `connect-src` must name the sync origin alone.
 - **`VaultClient`** (`client.ts`): the UI-thread handle. It takes a factory that creates the worker, so the app's bundler
   decides where the worker script comes from. `lock()` terminates the worker, which discards the wasm heap.
+- **`createTrustedWorker(url, options)`** (`trusted-worker.ts`): creates a dedicated `Worker` under strict Trusted Types
+  (`require-trusted-types-for 'script'`), lazily registering and caching the `WORKER_TRUSTED_TYPE_POLICY` (`"rightkit-worker"`)
+  policy for same-origin `.js`/`.ts` URLs (`URL | string`) and falling back to a validated `URL` when `trustedTypes` is absent.
+  Vite callers must pass a bundled worker URL imported via `import workerUrl from "./worker.ts?worker&url"`, never
+  `createTrustedWorker(new URL("./worker.ts", import.meta.url))` (which Vite does not transform as a worker entry).
 - **`CiphertextStore`** (`store.ts`) over a **`StoreBackend`**: `idb.ts` is the browser backend and `memory-backend.ts`
   is an in-memory double with the same contract (copies in and out, all-or-nothing writes) for tests. The IndexedDB
   database is version 2: it adds the `sync` store and keeps every version 1 record.
