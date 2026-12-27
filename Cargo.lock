@@ -12552,7 +12552,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-command-host"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "cc",
  "chrono",
@@ -12702,7 +12702,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -12737,8 +12737,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-tauri"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
+ "objc2",
  "rightkit-app-settings",
  "rightkit-audio",
  "rightkit-automation",

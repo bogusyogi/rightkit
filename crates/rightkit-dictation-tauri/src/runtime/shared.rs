@@ -809,6 +809,23 @@ fn pending_start_token() -> Option<Arc<PendingStart>> {
 /// Send one `capture_seal` for `(attempt, session)` cut at `released`, and wait (bounded) for the
 /// engine's ack status (`sealed`, `held`, `noop`, `unavailable`, ...); `None` when no engine
 /// answered (no sidecar, not running, no reply in time).
+static RESIDENT_ACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Pair with the engine's resident capture mode before registering shortcuts.
+pub fn use_resident_capture() {
+    RESIDENT_ACK.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn normalize_seal(status: &str, resident: bool) -> &'static str {
+    match (status, resident) {
+        ("sealed_resident", true) | ("sealed_exact", false) => "sealed",
+        ("held_resident", true) | ("held_exact", false) => "held",
+        ("noop_resident", true) | ("noop_exact", false) => "noop",
+        (_, true) => "unconfirmed_resident",
+        (_, false) => "unconfirmed_exact",
+    }
+}
+
 fn send_capture_seal(
     target: (u64, Option<String>),
     released: OriginalReleaseMark,
@@ -848,12 +865,10 @@ fn send_capture_seal(
                 _ => "no_ack".to_string(),
             };
             if exact {
-                status = match status.as_str() {
-                    "sealed_exact" => "sealed",
-                    "held_exact" => "held",
-                    "noop_exact" => "noop",
-                    _ => "unconfirmed_exact",
-                }
+                status = normalize_seal(
+                    &status,
+                    RESIDENT_ACK.load(std::sync::atomic::Ordering::Acquire),
+                )
                 .to_string();
             }
             crate::telemetry::log_message(
@@ -1047,6 +1062,14 @@ pub fn terminal_error_generation_lock_free() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_configured_capture_route_can_confirm_a_release() {
+        assert_eq!(normalize_seal("held_resident", true), "held");
+        assert_eq!(normalize_seal("held_resident", false), "unconfirmed_exact");
+        assert_eq!(normalize_seal("sealed_exact", false), "sealed");
+        assert_eq!(normalize_seal("sealed", true), "unconfirmed_resident");
+    }
 
     #[test]
     fn shared_state_round_trips_and_clones_share() {

@@ -12,8 +12,8 @@ use super::*;
 
 #[allow(unused_imports)]
 use crate::evidence_gate::{
-    classify_observation, control_match, recheck_observation, AppIdentity, AppObservation,
-    AppRefusal, AppUse, ControlId, ControlMatch, IdentityLevel, SecureEvidence,
+    classify_observation, control_match, paste_control_match, recheck_observation, AppIdentity,
+    AppObservation, AppRefusal, AppUse, ControlId, ControlMatch, IdentityLevel, SecureEvidence,
 };
 
 /// The foreground application as the operating system reports it now, tri-state. macOS: the
@@ -373,6 +373,7 @@ pub fn windows_control_match(
     target: &TargetSnapshot,
     require_editable: bool,
     stop_target: Option<&WindowsStopTarget>,
+    allow_transient_element_miss: bool,
 ) -> ControlMatch {
     use rightkit_automation::desktop::wezterm::PanePreflight;
 
@@ -408,7 +409,11 @@ pub fn windows_control_match(
         (Some(false), true) => return ControlMatch::Changed,
         (Some(true), true) | (Some(false), false) => {}
     }
-    control_match(bound, fresh.as_ref())
+    if allow_transient_element_miss {
+        paste_control_match(bound, fresh.as_ref())
+    } else {
+        control_match(bound, fresh.as_ref())
+    }
 }
 
 /// Windows: is `window` (a top-level window handle) owned by a process the host lists as a

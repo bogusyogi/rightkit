@@ -280,6 +280,31 @@ pub fn decide_evidence(
     Ok(())
 }
 
+/// Paste-only identity fallback: a transient UIA RuntimeId miss does not erase a still-matching
+/// native focus proof. This is deliberately not part of `control_match`, which remains strict for
+/// Send, streaming, and other writes.
+pub(crate) fn paste_control_match(bound: &ControlId, fresh: Option<&ControlId>) -> ControlMatch {
+    let result = control_match(bound, fresh);
+    if result != ControlMatch::Unknown || bound.level != IdentityLevel::Element {
+        return result;
+    }
+    let Some(fresh) = fresh else {
+        return result;
+    };
+    if bound.element.is_some()
+        && fresh.element.is_none()
+        && bound.control != Some(0)
+        && bound.process_id == fresh.process_id
+        && bound.window == fresh.window
+        && bound.control.is_some()
+        && bound.control == fresh.control
+    {
+        ControlMatch::Same
+    } else {
+        result
+    }
+}
+
 /// Single-use proof that a write passed the gate. Not `Clone`, not constructible outside this
 /// module. The write primitive redeems it as the LAST step before it issues the write: nothing
 /// that waits, sleeps, retries or reads the outside world may run between `redeem` and the
@@ -364,11 +389,32 @@ pub fn authorize_evidence(
     control: impl FnOnce() -> ControlMatch,
     input_quiet: impl FnOnce() -> Option<bool>,
 ) -> Result<WritePermit, Refusal> {
+    authorize_with_policy(kind, budget, secure, control, input_quiet, false)
+}
+
+pub(crate) fn authorize_with_policy(
+    kind: WriteKind,
+    budget: Duration,
+    secure: impl FnOnce() -> SecureEvidence,
+    control: impl FnOnce() -> ControlMatch,
+    input_quiet: impl FnOnce() -> Option<bool>,
+    allow_unreadable_paste: bool,
+) -> Result<WritePermit, Refusal> {
     let started = Instant::now();
     let secure = secure();
     let control = control();
     let quiet = input_quiet();
-    decide_evidence(control, secure, started.elapsed(), budget)?;
+    // Preserve the actual observation on the permit. Only ordinary paste may use
+    // the host's exception for inaccessible fields.
+    let policy_sample = match secure {
+        SecureEvidence::Probed(None)
+            if allow_unreadable_paste && kind == WriteKind::PasteKeystroke =>
+        {
+            SecureEvidence::NotApplicableByHostPolicy
+        }
+        sample => sample,
+    };
+    decide_evidence(control, policy_sample, started.elapsed(), budget)?;
     match quiet {
         Some(true) => {}
         Some(false) => return Err(Refusal::InputBusy),
@@ -451,6 +497,54 @@ mod tests {
         assert_eq!(
             decide(ControlMatch::Same, None, FAST, BUDGET),
             Err(Refusal::SecureUnknown)
+        );
+    }
+
+    #[test]
+    fn unreadable_field_exception_is_opt_in_and_paste_only() {
+        let check = |kind, sample, policy| {
+            authorize_with_policy(
+                kind,
+                BUDGET,
+                || SecureEvidence::Probed(sample),
+                || ControlMatch::Same,
+                || Some(true),
+                policy,
+            )
+            .err()
+        };
+        assert_eq!(check(WriteKind::PasteKeystroke, None, true), None);
+        assert_eq!(
+            check(WriteKind::PasteKeystroke, Some(true), true),
+            Some(Refusal::Secure)
+        );
+        assert_eq!(
+            check(WriteKind::PasteKeystroke, None, false),
+            Some(Refusal::SecureUnknown)
+        );
+        assert_eq!(
+            check(WriteKind::Enter, None, true),
+            Some(Refusal::SecureUnknown)
+        );
+    }
+
+    #[test]
+    fn paste_identity_fallback_requires_same_native_control() {
+        let bound = element(100, 1);
+        let transient_miss = ControlId::new(7, 100, Some(11), None);
+        assert_eq!(
+            paste_control_match(&bound, Some(&transient_miss)),
+            ControlMatch::Same
+        );
+
+        assert_eq!(
+            paste_control_match(&bound, Some(&element(100, 2))),
+            ControlMatch::Changed
+        );
+        let different_control = ControlId::new(7, 100, Some(12), None);
+        assert_eq!(
+            paste_control_match(&bound, Some(&different_control)),
+            ControlMatch::Changed
         );
     }
 

@@ -10,8 +10,8 @@ use super::*;
 
 #[allow(unused_imports)]
 use crate::evidence_gate::{
-    authorize_evidence, authorize_with_input, ControlId, ControlMatch, Refusal, SecureEvidence,
-    WriteKind, WritePermit,
+    authorize_evidence, authorize_with_input, authorize_with_policy, ControlId, ControlMatch,
+    Refusal, SecureEvidence, WriteKind, WritePermit,
 };
 #[allow(unused_imports)]
 use crate::gated_writes;
@@ -1049,21 +1049,21 @@ pub fn insert_transcript_tracked(
             return Err(CopyFallbackReason::PasteFailed);
         };
         // Probe setup may take time. Final evidence gate immediately before Cmd+V: fresh
-        // secure-field read (unknown refuses), fresh focused control compared with the bound
-        // one, in time. The only way to obtain the permit the keystroke needs.
+        // Secure-field read vetoes only positive secure evidence for ordinary paste; fresh
+        // focused control, app identity, deadline, and modifier checks remain mandatory.
         let gate_started = Instant::now();
-        let permit = match authorize_with_input(
+        let permit = match authorize_with_policy(
             WriteKind::PasteKeystroke,
             evidence_budget,
             || {
-                retained_pin.map_or_else(
+                SecureEvidence::Probed(retained_pin.map_or_else(
                     || {
                         target.process_id.and_then(|pid| {
                             focused_field_security_with_retry_macos(host, pid as i32)
                         })
                     },
                     rightkit_automation::desktop::macos::focused_field_is_secure_for_pin,
-                )
+                ))
             },
             || {
                 macos_control_match_with_app(
@@ -1077,6 +1077,7 @@ pub fn insert_transcript_tracked(
             },
             // Cmd+V stamps its own flags, so held keys never refuse it on macOS.
             gated_writes::modifiers_quiet,
+            platform_confirmation(),
         ) {
             Ok(permit) => permit,
             Err(refusal) => {
@@ -1766,6 +1767,7 @@ pub fn insert_transcript_tracked(
                 target,
                 require_editable,
                 stop_target,
+                platform_confirmation(),
             )
         },
         gated_writes::modifiers_quiet,
@@ -2056,6 +2058,7 @@ pub fn insert_transcript_tracked(
                             target,
                             require_editable,
                             stop_target,
+                            false,
                         )
                     },
                     gated_writes::modifiers_quiet,
