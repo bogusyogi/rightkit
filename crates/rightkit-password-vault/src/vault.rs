@@ -61,7 +61,10 @@ mod chooser_index;
     feature = "record-store",
     feature = "root-key"
 ))]
-pub use chooser_index::{read_indexed_web_login_candidates, stage_web_chooser_index};
+pub use chooser_index::{
+    publish_web_chooser_index, read_indexed_web_login_candidates, stage_web_chooser_index,
+    update_web_chooser_index_for_item, CHOOSER_INDEX_FORMAT_VERSION,
+};
 mod history;
 mod meta;
 #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
@@ -542,6 +545,12 @@ pub struct Vault {
     path: Option<PathBuf>,
     #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
     record_stamp: Option<record_store::Stamp>,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    ))]
+    chooser_index: Option<chooser_index::AttachedChooserIndex>,
     file: VaultFile,
     unlocked: Option<Unlocked>,
     /// Set inside `in_one_write`: `persist` waits for its end.
@@ -889,6 +898,12 @@ impl Vault {
             path,
             #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
             record_stamp: None,
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                feature = "record-store",
+                feature = "root-key"
+            ))]
+            chooser_index: None,
             file,
             unlocked: Some(Unlocked {
                 root,
@@ -943,9 +958,9 @@ impl Vault {
 
     /// The trusted owner engine may perform SQLite crash recovery on its existing store.
     /// This path does not create a database or provide write authority to a provider.
-    #[cfg(feature = "engine")]
-    pub(crate) fn open_owner(path: &Path) -> Result<Vault> {
-        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_owner(path: &Path) -> Result<Vault> {
+        #[cfg(feature = "record-store")]
         if record_store::is_record_store(path)? {
             let (file, stamp) = record_store::read_owner(path)?;
             return Ok(Self::record_snapshot(path, file, stamp));
@@ -953,11 +968,71 @@ impl Vault {
         Self::open_portable(path)
     }
 
+    /// Attach a local encrypted chooser index file so targeted single-item writes update it
+    /// incrementally without rebuilding from the whole vault. The key must be independent of
+    /// the vault root key and never synced.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    ))]
+    pub fn attach_web_chooser_index(
+        &mut self,
+        index_path: PathBuf,
+        independent_key: Zeroizing<[u8; 32]>,
+    ) {
+        self.chooser_index = Some(chooser_index::AttachedChooserIndex {
+            path: index_path,
+            key: independent_key,
+        });
+    }
+
+    /// Detach any previously attached local chooser index.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    ))]
+    pub fn detach_web_chooser_index(&mut self) {
+        self.chooser_index = None;
+    }
+
+    /// Rebuild and atomically publish the attached encrypted chooser index for the vault's
+    /// current committed record-store generation.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    ))]
+    pub fn rebuild_web_chooser_index(&self) -> Result<()> {
+        let attached = self
+            .chooser_index
+            .as_ref()
+            .ok_or(Error::Format("chooser index not attached"))?;
+        chooser_index::publish_web_chooser_index(self, &attached.path, &attached.key)
+    }
+
+    /// The current `(store_id, generation)` of a record-store vault.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    ))]
+    pub fn record_store_identity(&self) -> Result<(&str, i64)> {
+        record_store::identity(
+            self.record_stamp
+                .as_ref()
+                .ok_or(Error::Format("record store required"))?,
+        )
+    }
+
     #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
     fn record_snapshot(path: &Path, file: VaultFile, stamp: record_store::Stamp) -> Vault {
         Vault {
             path: Some(path.to_path_buf()),
             record_stamp: Some(stamp),
+            #[cfg(feature = "root-key")]
+            chooser_index: None,
             file,
             unlocked: None,
             write_held: false,
@@ -989,6 +1064,12 @@ impl Vault {
             path: None,
             #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
             record_stamp: None,
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                feature = "record-store",
+                feature = "root-key"
+            ))]
+            chooser_index: None,
             file,
             unlocked: None,
             write_held: false,
@@ -1793,10 +1874,16 @@ impl Vault {
             body: None,
         };
         let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
+        let previous = item.clone();
         let tombstone_id = tombstone.id.clone();
         item.revisions.push(tombstone);
         prune(item);
-        self.persist()?;
+        if let Err(e) = self.persist_pushed_revision(Some(at)) {
+            if let Some(slot) = self.file.items.get_mut(at) {
+                *slot = previous;
+            }
+            return Err(e);
+        }
         Ok(tombstone_id)
     }
 
@@ -1900,9 +1987,15 @@ impl Vault {
             body,
         };
         let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
+        let previous = item.clone();
         item.revisions.push(merge);
         prune(item);
-        self.persist()?;
+        if let Err(e) = self.persist_pushed_revision(Some(at)) {
+            if let Some(slot) = self.file.items.get_mut(at) {
+                *slot = previous;
+            }
+            return Err(e);
+        }
         if tombstone {
             Ok(None)
         } else {
@@ -2086,13 +2179,14 @@ impl Vault {
             key: envelope.key.clone(),
             body: envelope.body.clone(),
         };
-        let heads = match existing {
+        let (previous, heads) = match existing {
             Some(at) => {
                 let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
+                let previous = item.clone();
                 item.collection = envelope.collection.clone();
                 item.revisions.push(revision);
                 prune(item);
-                heads_of(item).len()
+                (Some((at, previous)), heads_of(item).len())
             }
             None => {
                 let mut item = StoredItem {
@@ -2103,10 +2197,22 @@ impl Vault {
                 prune(&mut item);
                 let heads = heads_of(&item).len();
                 self.file.items.push(item);
-                heads
+                (None, heads)
             }
         };
-        self.persist()?;
+        if let Err(e) = self.persist_pushed_revision(existing) {
+            match previous {
+                Some((at, item)) => {
+                    if let Some(slot) = self.file.items.get_mut(at) {
+                        *slot = item;
+                    }
+                }
+                None => {
+                    self.file.items.pop();
+                }
+            }
+            return Err(e);
+        }
         Ok(ImportReport {
             item: envelope.item.clone(),
             revision: envelope.revision.clone(),
@@ -2326,7 +2432,27 @@ impl Vault {
                 .items
                 .get(position)
                 .ok_or(Error::Unknown("item"))?;
-            return record_store::persist_item(path, position, item, stamp);
+            let (previous_generation, _) = record_store::persist_item(path, position, item, stamp)?;
+            let _ = previous_generation;
+            #[cfg(feature = "root-key")]
+            if let Some(attached) = &self.chooser_index {
+                if chooser_index::update_web_chooser_index_for_item(
+                    self,
+                    &attached.path,
+                    &attached.key,
+                    &item.id,
+                    previous_generation,
+                )
+                .is_err()
+                {
+                    let _rebuilt = chooser_index::publish_web_chooser_index(
+                        self,
+                        &attached.path,
+                        &attached.key,
+                    );
+                }
+            }
+            return Ok(());
         }
         let _ = existing;
         self.persist()
@@ -2343,7 +2469,18 @@ impl Vault {
         };
         #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
         if let Some(stamp) = &self.record_stamp {
-            return record_store::persist(path, &self.file, stamp);
+            record_store::persist(path, &self.file, stamp)?;
+            #[cfg(feature = "root-key")]
+            if let Some(attached) = &self.chooser_index {
+                if self.unlocked.is_some() {
+                    let _rebuilt = chooser_index::publish_web_chooser_index(
+                        self,
+                        &attached.path,
+                        &attached.key,
+                    );
+                }
+            }
+            return Ok(());
         }
         let bytes =
             serde_json::to_vec_pretty(&self.file).map_err(|_| Error::Format("vault file"))?;

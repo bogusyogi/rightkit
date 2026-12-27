@@ -244,6 +244,10 @@ impl SecretKeyStore for MemSecretKey {
         *held(&self.0) = Some(key.to_vec());
         Ok(())
     }
+    fn clear(&self) -> Result<(), String> {
+        *held(&self.0) = None;
+        Ok(())
+    }
 }
 
 struct NoAgent;
@@ -1009,4 +1013,414 @@ fn an_attached_file_reaches_the_other_device_and_leaves_the_server_long_after_it
     let left: Vec<String> = held(&server.0).files.keys().cloned().collect();
     assert_eq!(left, [stranger]);
     Ok(())
+}
+
+#[cfg(feature = "record-store")]
+mod record_store_gate_tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use rightkit_password_vault::Vault;
+
+    use super::*;
+
+    #[derive(Default, Clone)]
+    struct FailOnceSecretKey {
+        inner: MemSecretKey,
+        fail_save: Arc<AtomicBool>,
+    }
+
+    impl SecretKeyStore for FailOnceSecretKey {
+        fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            self.inner.load()
+        }
+        fn save(&self, key: &[u8]) -> Result<(), String> {
+            if self.fail_save.swap(false, Ordering::SeqCst) {
+                return Err("simulated keychain write interruption".into());
+            }
+            self.inner.save(key)
+        }
+        fn clear(&self) -> Result<(), String> {
+            self.inner.clear()
+        }
+    }
+
+    fn record_device(
+        name: &str,
+        server: &MemServer,
+        secret_key: Arc<dyn SecretKeyStore>,
+        box_key: Box<dyn SecretKeyStore>,
+    ) -> R<(PathBuf, Store, Arc<dyn CommandSet>)> {
+        let mut tag = [0u8; 8];
+        getrandom::fill(&mut tag).map_err(|e| e.to_string())?;
+        let folder = std::env::temp_dir().join(format!(
+            "rk-vault-sync-rs-{name}-{:016x}",
+            u64::from_le_bytes(tag)
+        ));
+        std::fs::create_dir_all(folder.join("data")).map_err(|e| e.to_string())?;
+        let namespace = Namespace::new("app.example.sync-rs-test").map_err(|e| e.to_string())?;
+        let keychain = Arc::new(MemKeychain::default());
+        let store = Store::open(StoreConfig::new(namespace).backend(keychain));
+        let vault_file = folder.join("data").join("personal.rkpv");
+        let srv = server.clone();
+        let host = SyncHost::new_record_store(DriverConfig {
+            vault_file: vault_file.clone(),
+            settings_dir: folder.join("data").join("sync"),
+            store: store.clone(),
+            secret_key,
+            format_prefix: "example".into(),
+            notice: |_| {},
+            connect: Arc::new(move |_, _| Ok(Box::new(srv.clone()))),
+        });
+        let kdf = KdfParams {
+            memory_kib: 19 * 1024,
+            iterations: 2,
+            lanes: 1,
+        };
+        let vault = VaultCommands::new(vault_file, kdf, box_key)
+            .with_record_store()
+            .with_agent(host.hook(Arc::new(NoAgent)));
+        Ok((folder, store, host.commands(Arc::new(vault))))
+    }
+
+    fn call(commands: &Arc<dyn CommandSet>, method: &str, params: Value) -> JobResult<Value> {
+        let sink: Sink = Arc::new(|_| {});
+        commands.call(method, &params, false, &sink)
+    }
+
+    fn run(commands: &Arc<dyn CommandSet>, method: &str, params: Value) -> R<Value> {
+        call(commands, method, params)
+            .map_err(|e| format!("{method}: {} {}", e.code, e.message))
+    }
+
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    // rk-test: contract
+    #[test]
+    fn record_store_deterministic_export_restore_no_second_file_and_exact_first_signer() -> R {
+        let server_a = MemServer::default();
+        let key_a = MemSecretKey::default();
+        let (dir_a, _store_a, cmds_a) = record_device(
+            "origin",
+            &server_a,
+            Arc::new(key_a.clone()),
+            Box::new(key_a),
+        )?;
+        let _clean_a = Cleanup(dir_a.clone());
+
+        run(&cmds_a, "vault.create", json!({ "password": PASSPHRASE }))?;
+        let vault_a = dir_a.join("data").join("personal.rkpv");
+        let raw_a = std::fs::read(&vault_a).map_err(|e| e.to_string())?;
+        assert!(
+            raw_a.starts_with(b"SQLite format 3\0"),
+            "fresh native record-store vault must be SQLite"
+        );
+
+        run(
+            &cmds_a,
+            "vault.sync.configure",
+            json!({ "host": "sync.example.com" }),
+        )?;
+        let sync_a = run(&cmds_a, "vault.sync.now", json!({}))?;
+        assert_eq!(sync_a["code"], "ok");
+        let first_signer_a = text(&sync_a, "root_device")?;
+
+        let cols = run(&cmds_a, "vault.collections", json!({}))?;
+        let col = text(&cols["collections"][0], "id")?;
+        let item = run(
+            &cmds_a,
+            "vault.save",
+            json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Portal v1",
+                "username": "ada@example.test",
+                "origins": ["https://portal.example.test"],
+                "fields": {},
+                "secrets": { "password": "synthetic-first-value" },
+            }),
+        )?;
+        let item_id = text(&item, "id")?;
+        run(
+            &cmds_a,
+            "vault.save",
+            json!({
+                "id": item_id,
+                "collection": col,
+                "kind": "login",
+                "title": "Portal v2",
+                "username": "ada@example.test",
+                "origins": ["https://portal.example.test"],
+                "fields": {},
+                "secrets": { "password": "synthetic-second-value" },
+            }),
+        )?;
+
+        let backup_path = dir_a.join("sealed-export.rkbackup");
+        run(
+            &cmds_a,
+            "vault.backup.export",
+            json!({ "path": backup_path }),
+        )?;
+        let kit = run(&cmds_a, "vault.recovery.kit", json!({ "reveal": true }))?;
+        let expected_portable = Vault::open(&vault_a)
+            .map_err(|e| e.to_string())?
+            .to_bytes()
+            .map_err(|e| e.to_string())?;
+
+        // Restore into a fresh empty record-store device.
+        let server_b = MemServer::default();
+        let key_b = MemSecretKey::default();
+        let (dir_b, store_b, cmds_b) = record_device(
+            "restored",
+            &server_b,
+            Arc::new(key_b.clone()),
+            Box::new(key_b),
+        )?;
+        let _clean_b = Cleanup(dir_b.clone());
+
+        let restored = run(
+            &cmds_b,
+            "vault.backup.restore",
+            json!({
+                "path": backup_path,
+                "password": PASSPHRASE,
+                "secret_key_kit": kit["secret_key"],
+            }),
+        )?;
+        assert_eq!(restored["restored"], true);
+        assert_eq!(restored["unlocked"], false);
+
+        // Exactly one authoritative SQLite vault file exists; no second vault file or pending marker.
+        let vault_b = dir_b.join("data").join("personal.rkpv");
+        let raw_b = std::fs::read(&vault_b).map_err(|e| e.to_string())?;
+        assert!(raw_b.starts_with(b"SQLite format 3\0"));
+        let mut authoritative_files = Vec::new();
+        for entry in std::fs::read_dir(dir_b.join("data")).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_type().map_err(|e| e.to_string())?.is_file() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.ends_with(".rkpv") || name.ends_with(".sqlite") || name.ends_with(".db") {
+                    authoritative_files.push(name);
+                }
+            }
+        }
+        assert_eq!(authoritative_files, vec!["personal.rkpv"]);
+        assert!(!dir_b.join("data").join("personal.rkpv.pending-install").exists());
+
+        // Deterministic export/restore: canonical portable bytes match byte-for-byte.
+        let restored_portable = Vault::open(&vault_b)
+            .map_err(|e| e.to_string())?
+            .to_bytes()
+            .map_err(|e| e.to_string())?;
+        assert_eq!(restored_portable, expected_portable);
+
+        // Unlock and verify exact content + revision history.
+        run(&cmds_b, "vault.unlock", json!({ "password": PASSPHRASE }))?;
+        let got = run(&cmds_b, "vault.get", json!({ "id": item_id }))?;
+        assert_eq!(got["title"], "Portal v2");
+        let versions = run(&cmds_b, "vault.versions", json!({ "id": item_id }))?;
+        assert_eq!(versions["versions"].as_array().map(Vec::len), Some(1));
+        assert_eq!(versions["versions"][0]["title"], "Portal v1");
+
+        // Exact first-signer use after restore: sync starts off with no stale device key, and
+        // bootstrapping on a fresh server creates a brand-new first signer that signs roster seq 1.
+        assert!(!store_b.exists("device-keys").unwrap_or(true));
+        let pre_status = run(&cmds_b, "vault.sync.status", json!({}))?;
+        assert_eq!(pre_status["code"], "not_configured");
+
+        run(
+            &cmds_b,
+            "vault.sync.configure",
+            json!({ "host": "sync-restored.example.com" }),
+        )?;
+        let sync_b = run(&cmds_b, "vault.sync.now", json!({}))?;
+        assert_eq!(sync_b["code"], "ok");
+        let first_signer_b = text(&sync_b, "root_device")?;
+        assert_ne!(
+            first_signer_b, first_signer_a,
+            "restored device must mint a fresh first-signer identity"
+        );
+        {
+            let log = held(&server_b.0);
+            assert_eq!(log.roster.len(), 1);
+            let bootstrap = log.roster.first().ok_or("missing bootstrap entry")?;
+            assert_eq!(bootstrap.seq, 1);
+            assert_eq!(bootstrap.device.as_str(), first_signer_b);
+            assert_eq!(bootstrap.signer.as_str(), first_signer_b);
+        }
+
+        cmds_a.shutdown();
+        cmds_b.shutdown();
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn interrupted_join_rolls_back_and_reconciles_crash_marker_without_exposing_vault() -> R {
+        let server = MemServer::default();
+        let approver = first_device(&server)?;
+        let kit = approver.run("vault.recovery.kit", json!({ "reveal": true }))?;
+
+        let flaky = FailOnceSecretKey::default();
+        flaky.fail_save.store(true, Ordering::SeqCst);
+        let (dir, store, cmds) = record_device(
+            "join-atomic",
+            &server,
+            Arc::new(flaky.clone()),
+            Box::new(flaky.clone()),
+        )?;
+        let _clean = Cleanup(dir.clone());
+
+        // Plant a simulated prior crash marker + orphaned sync state + orphaned device key (no vault).
+        let data = dir.join("data");
+        std::fs::write(
+            data.join("personal.rkpv.pending-install"),
+            br#"{"format":"rightkit-install-intent/1","kind":"join","account":"acct_old"}"#,
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(data.join("personal.rkpv.sync"), b"orphaned-sync-state")
+            .map_err(|e| e.to_string())?;
+        store
+            .set_str("device-keys", "orphaned-device-key")
+            .map_err(|e| e.to_string())?;
+
+        // Before recovery/join, vault status must NEVER expose a ready vault.
+        let status = run(&cmds, "vault.status", json!({}))?;
+        assert_eq!(status["exists"], false);
+        assert_eq!(status["unlocked"], false);
+
+        // Fresh join_begin reconciles the interrupted install cleanly.
+        let begun = run(
+            &cmds,
+            "vault.sync.join_begin",
+            json!({ "account": kit["account"] }),
+        )?;
+        assert!(!data.join("personal.rkpv.pending-install").exists());
+        assert!(!data.join("personal.rkpv.sync").exists());
+        assert!(!store.exists("device-keys").unwrap_or(true));
+
+        let here = text(&begun, "session")?;
+        let offered = approver.run(
+            "vault.sync.pair_begin",
+            json!({ "request": begun["request"] }),
+        )?;
+        let there = text(&offered, "session")?;
+        let shown = run(
+            &cmds,
+            "vault.sync.join_offer",
+            json!({ "session": here, "offer": offered["offer"] }),
+        )?;
+        let code = approver.run(
+            "vault.sync.pair_confirm",
+            json!({ "session": there, "reveal": shown["reveal"] }),
+        )?;
+        let draft = approver.run(
+            "vault.sync.pair_confirm",
+            json!({ "session": there, "code": shown["code"] }),
+        )?;
+        run(
+            &cmds,
+            "vault.sync.join_confirm",
+            json!({ "session": here, "code": code["code"] }),
+        )?;
+        let signed = run(
+            &cmds,
+            "vault.sync.join_countersign",
+            json!({ "session": here, "draft": draft["draft"] }),
+        )?;
+        let done = approver.run(
+            "vault.sync.pair_confirm",
+            json!({ "session": there, "countersignature": signed["countersignature"] }),
+        )?;
+
+        // First join_finish fails during keychain Secret Key write -> must roll back sync state & device keys.
+        let finish_params = json!({
+            "session": here,
+            "roster": done["bundle"]["roster"],
+            "sealed_bundle": done["bundle"]["sealed"],
+            "password": PASSPHRASE,
+            "secret_key_kit": kit["secret_key"],
+        });
+        let interrupted = call(&cmds, "vault.sync.join_finish", finish_params.clone());
+        assert_eq!(
+            interrupted.err().map(|e| e.code).as_deref(),
+            Some("key_store")
+        );
+        assert!(!data.join("personal.rkpv").exists());
+        assert!(!data.join("personal.rkpv.sync").exists());
+        assert!(!data.join("personal.rkpv.pending-install").exists());
+        assert!(!store.exists("device-keys").unwrap_or(true));
+        let status = run(&cmds, "vault.status", json!({}))?;
+        assert_eq!(status["exists"], false);
+
+        // Retry completes atomically into a SQLite record store.
+        let joined = run(&cmds, "vault.sync.join_finish", finish_params)?;
+        assert_eq!(joined["joined"], true);
+        assert_eq!(joined["unlocked"], true);
+        assert!(!data.join("personal.rkpv.pending-install").exists());
+        let raw = std::fs::read(data.join("personal.rkpv")).map_err(|e| e.to_string())?;
+        assert!(raw.starts_with(b"SQLite format 3\0"));
+
+        cmds.shutdown();
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn interrupted_restore_rolls_back_and_retries_cleanly() -> R {
+        let server = MemServer::default();
+        let source = first_device(&server)?;
+        let col = source.first_collection()?;
+        source.save(None, &col, "Kept item")?;
+        let backup = source.folder.join("restore-test.rkbackup");
+        source.run("vault.backup.export", json!({ "path": backup }))?;
+        let kit = source.run("vault.recovery.kit", json!({ "reveal": true }))?;
+
+        let flaky = FailOnceSecretKey::default();
+        flaky.fail_save.store(true, Ordering::SeqCst);
+        let (dir, _store, cmds) = record_device(
+            "restore-atomic",
+            &server,
+            Arc::new(flaky.clone()),
+            Box::new(flaky.clone()),
+        )?;
+        let _clean = Cleanup(dir.clone());
+        let data = dir.join("data");
+        std::fs::write(data.join("personal.rkpv.sync"), b"prior-sync-state")
+            .map_err(|e| e.to_string())?;
+
+        let params = json!({
+            "path": backup,
+            "password": PASSPHRASE,
+            "secret_key_kit": kit["secret_key"],
+        });
+        let failed = call(&cmds, "vault.backup.restore", params.clone());
+        assert_eq!(failed.err().map(|e| e.code).as_deref(), Some("key_store"));
+        // Vault does not exist, pending marker cleared, and prior sync state was restored on rollback.
+        assert!(!data.join("personal.rkpv").exists());
+        assert!(!data.join("personal.rkpv.pending-install").exists());
+        assert_eq!(
+            std::fs::read(data.join("personal.rkpv.sync")).map_err(|e| e.to_string())?,
+            b"prior-sync-state"
+        );
+
+        // Retry succeeds cleanly and installs a native SQLite record store.
+        let restored = run(&cmds, "vault.backup.restore", params)?;
+        assert_eq!(restored["restored"], true);
+        assert!(!data.join("personal.rkpv.pending-install").exists());
+        let raw = std::fs::read(data.join("personal.rkpv")).map_err(|e| e.to_string())?;
+        assert!(raw.starts_with(b"SQLite format 3\0"));
+
+        run(&cmds, "vault.unlock", json!({ "password": PASSPHRASE }))?;
+        let listed = run(&cmds, "vault.list", json!({}))?;
+        assert_eq!(listed["items"][0]["title"], "Kept item");
+
+        cmds.shutdown();
+        Ok(())
+    }
 }

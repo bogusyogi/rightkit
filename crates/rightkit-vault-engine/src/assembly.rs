@@ -28,8 +28,8 @@ use rightkit_job_queue::{
 };
 use rightkit_password_vault::broker::{Broker, BrokerConfig};
 use rightkit_password_vault::engine::{
-    AgentHook, OsKeyStore, VaultCommands, AGENT_METHODS, EXTENSION_ONLY_METHODS, METHODS,
-    OWNER_LINE_METHODS,
+    AgentHook, OsKeyStore, SecretKeyStore, VaultCommands, AGENT_METHODS, EXTENSION_ONLY_METHODS,
+    METHODS, OWNER_LINE_METHODS,
 };
 use rightkit_password_vault::KdfParams;
 use rightkit_vault_agent::{AgentConfig, AgentEngine};
@@ -167,19 +167,9 @@ pub fn window_methods() -> Vec<&'static str> {
 }
 
 /// The whole program: the arguments decide between the sidecar and the one-shot command line. Ends the process.
+/// Fresh vaults always use the native SQLite record store; portable backups and existing files remain readable
+/// without automatic on-device migration.
 pub fn run(args: Vec<String>, config: &EngineConfig) -> ! {
-    run_with_store(args, config, false)
-}
-
-/// Starts a host whose empty vault slot is populated as a native record database.
-/// Call only after the application has selected an isolated development identity.
-/// Existing portable or record vaults are not rewritten.
-#[cfg(feature = "record-store")]
-pub fn run_dev_record_store(args: Vec<String>, config: &EngineConfig) -> ! {
-    run_with_store(args, config, true)
-}
-
-fn run_with_store(args: Vec<String>, config: &EngineConfig, record_store: bool) -> ! {
     if let Some(code) = without_a_store(&args, config, &mut io::stdout().lock(), &mut io::stderr())
     {
         std::process::exit(code);
@@ -193,7 +183,7 @@ fn run_with_store(args: Vec<String>, config: &EngineConfig, record_store: bool) 
 
     if args.first().is_none_or(|first| first == "--stdio") {
         let vault = (config.vault)()
-            .and_then(|vault| start_vault(config, &vault, &data, record_store))
+            .and_then(|vault| start_vault(config, &vault, &data))
             .unwrap_or_else(|e| exit_with_error("vault_start", &e, 1));
         watch_session(Arc::clone(&vault.broker), config.name)
             .unwrap_or_else(|e| exit_with_error("session_watch", &e, 1));
@@ -253,28 +243,32 @@ fn vault_file(files: &VaultFiles, data: &Path) -> PathBuf {
 }
 
 /// The vault command set over the vault file under the app data root, its device Secret Key in the OS credential
-/// store.
+/// store. Fresh vaults always use the native SQLite record store.
 fn vault_commands(
     config: &VaultConfig,
     data: &Path,
     hook: Arc<dyn AgentHook>,
-    _record_store: bool,
 ) -> Result<VaultCommands, String> {
-    rightkit_fs::ensure_private_dir(&data.join(config.files.vault_dir))
-        .map_err(|e| e.to_string())?;
-    let vault = VaultCommands::new(
-        vault_file(&config.files, data),
+    vault_commands_with_store(
+        &config.files,
+        data,
         KdfParams::recommended(),
         Box::new(vault_key(config)?),
+        hook,
     )
-    .with_agent(hook);
-    #[cfg(feature = "record-store")]
-    let vault = if _record_store {
-        vault.with_record_store()
-    } else {
-        vault
-    };
-    Ok(vault)
+}
+
+fn vault_commands_with_store(
+    files: &VaultFiles,
+    data: &Path,
+    kdf: KdfParams,
+    key_store: Box<dyn SecretKeyStore>,
+    hook: Arc<dyn AgentHook>,
+) -> Result<VaultCommands, String> {
+    rightkit_fs::ensure_private_dir(&data.join(files.vault_dir)).map_err(|e| e.to_string())?;
+    Ok(VaultCommands::new(vault_file(files, data), kdf, key_store)
+        .with_record_store()
+        .with_agent(hook))
 }
 
 /// Hosts the vault as the per-user local service on the app's suite. Every caller must carry the app's signing
@@ -284,7 +278,6 @@ fn start_broker(
     config: &VaultConfig,
     data: &Path,
     hook: Arc<dyn AgentHook>,
-    record_store: bool,
 ) -> Result<Arc<Broker>, String> {
     let names = &config.broker;
     // The third label: the agent endpoint may call the agent methods only (never decide, pair or reveal).
@@ -301,11 +294,7 @@ fn start_broker(
     // The real window uses the private sidecar channel, never a claimed local service label. Plaintext CLI
     // request/result is deliberately not served by this assembly; agents use the typed connector endpoint.
     .stdio_owner(crate::sibling::sibling_file(config.browser.program));
-    host::start_broker(
-        &config.suite,
-        vault_commands(config, data, hook, record_store)?,
-        broker,
-    )
+    host::start_broker(&config.suite, vault_commands(config, data, hook)?, broker)
 }
 
 fn sibling(engine: &EngineConfig, names: &SiblingNames, signers: &PeerPolicy) -> SiblingService {
@@ -330,12 +319,7 @@ struct Vault {
 
 /// Puts the engine together. Each feature gets the vault through the hook and adds its methods to the window's
 /// command set alone; what an agent, the command line or the browser may call is the broker's own list.
-fn start_vault(
-    engine: &EngineConfig,
-    config: &VaultConfig,
-    data: &Path,
-    record_store: bool,
-) -> Result<Vault, String> {
+fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Result<Vault, String> {
     let files = &config.files;
     // The standard connectors over the system HTTP transport. No custom connector definitions yet: the owner's
     // trusted store for them does not exist, so the list is empty rather than read from anywhere else.
@@ -361,14 +345,7 @@ fn start_vault(
         notice: engine.notice,
         connect: https(),
     };
-    #[cfg(feature = "record-store")]
-    let sync = if record_store {
-        SyncHost::new_record_store(sync_config)
-    } else {
-        SyncHost::new(sync_config)
-    };
-    #[cfg(not(feature = "record-store"))]
-    let sync = SyncHost::new(sync_config);
+    let sync = SyncHost::new_record_store(sync_config);
     let workload = WorkloadHost::new(
         data.join(files.workload_dir),
         store(&config.credentials.workload)?,
@@ -389,7 +366,7 @@ fn start_vault(
     // Outermost: it sees every agent call, to tell the browser extension whether an agent is at work.
     inner = browser.hook(hook(passkeys.clone(), inner));
 
-    let broker = start_broker(engine, config, data, inner, record_store)?;
+    let broker = start_broker(engine, config, data, inner)?;
     let siblings = vec![
         browser.start(
             &config.suite,
@@ -605,5 +582,402 @@ mod tests {
         assert!(answer(&["doctor"]).is_none());
         assert!(answer(&["--stdio"]).is_none());
         assert!(answer(&[]).is_none());
+    }
+
+    #[derive(Default, Clone)]
+    struct MemKeyStore(Arc<std::sync::Mutex<Option<Vec<u8>>>>);
+
+    impl SecretKeyStore for MemKeyStore {
+        fn load(&self) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+                .map(zeroize::Zeroizing::new))
+        }
+
+        fn save(&self, key: &[u8]) -> Result<(), String> {
+            *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(key.to_vec());
+            Ok(())
+        }
+
+        fn clear(&self) -> Result<(), String> {
+            *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct MemCredBackend(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+
+    impl rightkit_credentials::Backend for MemCredBackend {
+        fn name(&self) -> &'static str {
+            "memory"
+        }
+
+        fn get(
+            &self,
+            _: &Namespace,
+            account: &str,
+            _: rightkit_credentials::Interaction,
+        ) -> rightkit_credentials::Result<Option<rightkit_credentials::Secret>> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(account)
+                .cloned()
+                .map(rightkit_credentials::Secret::from_bytes))
+        }
+
+        fn exists(
+            &self,
+            _: &Namespace,
+            account: &str,
+            _: rightkit_credentials::Interaction,
+        ) -> rightkit_credentials::Result<bool> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key(account))
+        }
+
+        fn set(
+            &self,
+            _: &Namespace,
+            account: &str,
+            secret: &rightkit_credentials::Secret,
+            _: rightkit_credentials::Interaction,
+        ) -> rightkit_credentials::Result<()> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(account.to_string(), secret.expose_bytes().to_vec());
+            Ok(())
+        }
+
+        fn add_if_absent(
+            &self,
+            ns: &Namespace,
+            account: &str,
+            secret: &rightkit_credentials::Secret,
+            mode: rightkit_credentials::Interaction,
+        ) -> rightkit_credentials::Result<bool> {
+            if self.exists(ns, account, mode)? {
+                return Ok(false);
+            }
+            self.set(ns, account, secret, mode)?;
+            Ok(true)
+        }
+
+        fn delete(
+            &self,
+            _: &Namespace,
+            account: &str,
+            _: rightkit_credentials::Interaction,
+        ) -> rightkit_credentials::Result<bool> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(account)
+                .is_some())
+        }
+    }
+
+    struct NoAgent;
+
+    impl AgentHook for NoAgent {
+        fn call(
+            &self,
+            _: &rightkit_password_vault::engine::Caller<'_>,
+            _: &str,
+            _: &serde_json::Value,
+            _: &rightkit_password_vault::engine::VaultAccess<'_>,
+        ) -> rightkit_password_vault::engine::JobResult<serde_json::Value> {
+            Err(rightkit_password_vault::engine::JobError::new(
+                "unknown_method",
+                "no agent",
+            ))
+        }
+    }
+
+    struct TempRoot(PathBuf);
+
+    impl TempRoot {
+        fn create(tag: &str) -> Result<Self, Box<dyn std::error::Error>> {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir().join(format!(
+                "rk-vault-engine-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir)?;
+            Ok(Self(dir))
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    // rk-test: contract
+    #[test]
+    fn fresh_assembly_vault_defaults_to_native_record_store(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = TempRoot::create("default-rs")?;
+        let keys = MemKeyStore::default();
+        let cmds = vault_commands_with_store(
+            &VaultFiles::STANDARD,
+            &root.0,
+            KdfParams::minimum(),
+            Box::new(keys.clone()),
+            Arc::new(NoAgent),
+        )?;
+        let sink: rightkit_password_vault::engine::Sink = Arc::new(|_| {});
+        cmds.call(
+            "vault.create",
+            &json!({ "password": "synthetic default record store" }),
+            false,
+            &sink,
+        )?;
+        let path = vault_file(&VaultFiles::STANDARD, &root.0);
+        let raw = std::fs::read(&path)?;
+        assert!(
+            raw.starts_with(b"SQLite format 3\0"),
+            "assembly default fresh vault must be SQLite record store"
+        );
+
+        let cols = cmds.call("vault.collections", &json!({}), false, &sink)?;
+        let col = cols["collections"][0]["id"]
+            .as_str()
+            .ok_or("missing collection id")?;
+        let saved = cmds.call(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Default SQLite Login",
+                "origins": ["https://default.example.test"],
+                "fields": {},
+                "secrets": { "password": "synthetic-default-pw" },
+            }),
+            false,
+            &sink,
+        )?;
+        let id = saved["id"].as_str().ok_or("missing item id")?;
+
+        // Reopen through a fresh command set using the same default assembly path.
+        let reopened = vault_commands_with_store(
+            &VaultFiles::STANDARD,
+            &root.0,
+            KdfParams::minimum(),
+            Box::new(keys),
+            Arc::new(NoAgent),
+        )?;
+        reopened.call(
+            "vault.unlock",
+            &json!({ "password": "synthetic default record store" }),
+            false,
+            &sink,
+        )?;
+        let got = reopened.call("vault.get", &json!({ "id": id }), false, &sink)?;
+        assert_eq!(got["title"], "Default SQLite Login");
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn existing_portable_vault_opens_without_on_device_migration(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = TempRoot::create("no-migrate")?;
+        let path = vault_file(&VaultFiles::STANDARD, &root.0);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let (mut legacy, kit) = rightkit_password_vault::Vault::create(
+            &path,
+            "synthetic portable vault",
+            "Personal",
+            KdfParams::minimum(),
+        )?;
+        let col = legacy.collections()?.remove(0).id;
+        legacy.save(
+            rightkit_password_vault::ItemDraft {
+                id: None,
+                collection: col,
+                kind: rightkit_password_vault::ItemKind::Login,
+                title: "Portable Entry".into(),
+                username: None,
+                origins: vec!["https://portable.example.test".into()],
+                fields: Default::default(),
+                secrets: std::collections::BTreeMap::from([(
+                    "password".into(),
+                    rightkit_password_vault::SecretString::new("synthetic-portable-pw".into()),
+                )]),
+                meta: None,
+                keep_history: true,
+            },
+            1,
+        )?;
+        drop(legacy);
+
+        let keys = MemKeyStore::default();
+        keys.save(kit.secret_key.expose_bytes())?;
+        let cmds = vault_commands_with_store(
+            &VaultFiles::STANDARD,
+            &root.0,
+            KdfParams::minimum(),
+            Box::new(keys),
+            Arc::new(NoAgent),
+        )?;
+        let sink: rightkit_password_vault::engine::Sink = Arc::new(|_| {});
+        cmds.call(
+            "vault.unlock",
+            &json!({ "password": "synthetic portable vault" }),
+            false,
+            &sink,
+        )?;
+        let listed = cmds.call("vault.list", &json!({}), false, &sink)?;
+        assert_eq!(listed["items"][0]["title"], "Portable Entry");
+        // No on-device legacy migration: file stays portable JSON rather than silently rewritten.
+        let bytes = std::fs::read(&path)?;
+        assert!(!bytes.starts_with(b"SQLite format 3\0"));
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn assembly_restore_installs_native_record_store_by_default(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let src = TempRoot::create("restore-src")?;
+        let dst = TempRoot::create("restore-dst")?;
+        let src_vault_path = vault_file(&VaultFiles::STANDARD, &src.0);
+        if let Some(parent) = src_vault_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let (mut portable, kit) = rightkit_password_vault::Vault::create(
+            &src_vault_path,
+            "synthetic restore password",
+            "Personal",
+            KdfParams::minimum(),
+        )?;
+        let col = portable.collections()?.remove(0).id;
+        portable.save(
+            rightkit_password_vault::ItemDraft {
+                id: None,
+                collection: col,
+                kind: rightkit_password_vault::ItemKind::Login,
+                title: "Restored Into SQLite".into(),
+                username: None,
+                origins: vec!["https://restore.example.test".into()],
+                fields: Default::default(),
+                secrets: std::collections::BTreeMap::from([(
+                    "password".into(),
+                    rightkit_password_vault::SecretString::new("synthetic-restore-pw".into()),
+                )]),
+                meta: None,
+                keep_history: true,
+            },
+            1,
+        )?;
+        let expected_bytes = portable.to_bytes()?;
+        drop(portable);
+
+        let src_keys = MemKeyStore::default();
+        src_keys.save(kit.secret_key.expose_bytes())?;
+        let ns = Namespace::new("app.example.engine-restore-test")?;
+        let src_store = Store::open(Config::new(ns.clone()).backend(Arc::new(MemCredBackend::default())));
+        let src_sync = SyncHost::new_record_store(DriverConfig {
+            vault_file: src_vault_path,
+            settings_dir: src.0.join(VaultFiles::STANDARD.sync_dir),
+            store: src_store,
+            secret_key: Arc::new(src_keys.clone()),
+            format_prefix: "example".into(),
+            notice: |_| {},
+            connect: https(),
+        });
+        let src_vault = vault_commands_with_store(
+            &VaultFiles::STANDARD,
+            &src.0,
+            KdfParams::minimum(),
+            Box::new(src_keys),
+            src_sync.hook(Arc::new(NoAgent)),
+        )?;
+        let src_cmds = src_sync.commands(Arc::new(src_vault));
+        let sink: rightkit_password_vault::engine::Sink = Arc::new(|_| {});
+        src_cmds.call(
+            "vault.unlock",
+            &json!({ "password": "synthetic restore password" }),
+            false,
+            &sink,
+        )?;
+        let backup_file = src.0.join("portable.rkbackup");
+        src_cmds.call(
+            "vault.backup.export",
+            &json!({ "path": backup_file }),
+            false,
+            &sink,
+        )?;
+        src_cmds.shutdown();
+
+        let dst_keys = MemKeyStore::default();
+        let dst_store = Store::open(Config::new(ns).backend(Arc::new(MemCredBackend::default())));
+        let dst_vault_path = vault_file(&VaultFiles::STANDARD, &dst.0);
+        let dst_sync = SyncHost::new_record_store(DriverConfig {
+            vault_file: dst_vault_path.clone(),
+            settings_dir: dst.0.join(VaultFiles::STANDARD.sync_dir),
+            store: dst_store,
+            secret_key: Arc::new(dst_keys.clone()),
+            format_prefix: "example".into(),
+            notice: |_| {},
+            connect: https(),
+        });
+        let dst_vault = vault_commands_with_store(
+            &VaultFiles::STANDARD,
+            &dst.0,
+            KdfParams::minimum(),
+            Box::new(dst_keys),
+            dst_sync.hook(Arc::new(NoAgent)),
+        )?;
+        let dst_cmds = dst_sync.commands(Arc::new(dst_vault));
+        dst_cmds.call(
+            "vault.backup.restore",
+            &json!({
+                "path": backup_file,
+                "password": "synthetic restore password",
+                "secret_key_kit": kit.secret_key.to_kit_string().as_str(),
+            }),
+            false,
+            &sink,
+        )?;
+        let restored_raw = std::fs::read(&dst_vault_path)?;
+        assert!(restored_raw.starts_with(b"SQLite format 3\0"));
+        assert_eq!(
+            rightkit_password_vault::Vault::open(&dst_vault_path)?.to_bytes()?,
+            expected_bytes
+        );
+        dst_cmds.call(
+            "vault.unlock",
+            &json!({ "password": "synthetic restore password" }),
+            false,
+            &sink,
+        )?;
+        let listed = dst_cmds.call("vault.list", &json!({}), false, &sink)?;
+        assert_eq!(listed["items"][0]["title"], "Restored Into SQLite");
+        dst_cmds.shutdown();
+        Ok(())
     }
 }

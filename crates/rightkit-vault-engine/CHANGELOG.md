@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `assembly` now enables the native SQLite record store (`record-store`) by default for all fresh vaults and restores, and `assembly::run_dev_record_store` is removed; existing portable vaults continue to open without on-device migration.
+
 ## 0.4.0
 
 - **Breaking:** `assembly::run` now sets `BrokerConfig::stdio_owner` on the local broker socket, and `contract::declaration` drops the disclosing CLI tools (`list`, `match`, `read`, `totp`, `run`, `inject`) along with the `has_secret_key`, `device_unlock`, and `account` fields from the `status` output schema.

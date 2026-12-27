@@ -78,6 +78,29 @@ fn vault_install_error(err: impl std::fmt::Display) -> JobError {
     )
 }
 
+/// Failure during final vault publication, distinguishing whether the target file may already
+/// have been atomically replaced so callers never wipe keychain/sync state after an uncertain commit.
+pub(super) struct InstallFailure {
+    pub(super) error: JobError,
+    pub(super) uncertain_publish: bool,
+}
+
+impl InstallFailure {
+    fn clean(error: JobError) -> Self {
+        Self {
+            error,
+            uncertain_publish: false,
+        }
+    }
+
+    fn uncertain(error: JobError) -> Self {
+        Self {
+            error,
+            uncertain_publish: true,
+        }
+    }
+}
+
 #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
 struct PreparedNativeVault {
     writer: rightkit_fs::AtomicWriter,
@@ -115,7 +138,7 @@ impl PreparedNativeVault {
         Ok(Self { writer, digest })
     }
 
-    fn publish(self) -> JobResult<()> {
+    fn publish(self) -> Result<(), InstallFailure> {
         self.writer
             .commit_checked(|path| {
                 if rightkit_fs::digest::sha256_file_with_len(path)? == self.digest {
@@ -128,11 +151,11 @@ impl PreparedNativeVault {
             })
             .map_err(|err| {
                 if err.target_replaced() {
-                    vault_install_error(
+                    InstallFailure::uncertain(vault_install_error(
                         "native vault may already be published; reopen it before retrying",
-                    )
+                    ))
                 } else {
-                    vault_install_error(err)
+                    InstallFailure::clean(vault_install_error(err))
                 }
             })
     }
@@ -143,7 +166,7 @@ enum PreparedNativeVault {}
 
 #[cfg(not(all(not(target_arch = "wasm32"), feature = "record-store")))]
 impl PreparedNativeVault {
-    fn publish(self) -> JobResult<()> {
+    fn publish(self) -> Result<(), InstallFailure> {
         match self {}
     }
 }
@@ -532,6 +555,66 @@ impl SyncHost {
         })
     }
 
+    /// Marker written before cross-store mutations during join or restore, and removed once
+    /// the vault file is published. If a crash leaves this marker with no vault file, the next
+    /// fresh join or restore cleans up partial keychain/sync state before proceeding.
+    fn pending_install_path(&self) -> PathBuf {
+        let mut os = self.vault_path.as_os_str().to_os_string();
+        os.push(".pending-install");
+        PathBuf::from(os)
+    }
+
+    fn begin_install_intent(&self, kind: &str, account: &str) -> JobResult<()> {
+        if let Some(dir) = self.vault_path.parent() {
+            rightkit_fs::ensure_private_dir(dir).map_err(|e| refuse("state", e.to_string()))?;
+        }
+        let body = serde_json::to_vec(&json!({
+            "format": "rightkit-install-intent/1",
+            "kind": kind,
+            "account": account,
+        }))
+        .map_err(|_| refuse("state", "the install intent marker could not be encoded"))?;
+        rightkit_fs::atomic::atomic_write_private(&self.pending_install_path(), &body)
+            .map_err(|e| refuse("state", format!("the install intent marker could not be written: {e}")))
+    }
+
+    fn clear_install_intent(&self) {
+        let _ = std::fs::remove_file(self.pending_install_path());
+    }
+
+    /// Reconcile an interrupted join or restore that crashed before publishing the vault file.
+    /// Never touches state when a vault file already exists.
+    fn reconcile_interrupted_install(&self) -> JobResult<()> {
+        if self.vault_path.exists() {
+            return Ok(());
+        }
+        let marker = self.pending_install_path();
+        if !marker.exists() {
+            return Ok(());
+        }
+        if let Err(err) = std::fs::remove_file(&self.snapshot_path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(refuse(
+                    "state",
+                    format!("interrupted sync state could not be cleaned up: {err}"),
+                ));
+            }
+        }
+        self.store
+            .delete(DEVICE_KEY_ACCOUNT)
+            .map_err(|e| refuse("key_store", e.to_string()))?;
+        let _ = self.secret_key.clear();
+        if let Err(err) = std::fs::remove_file(&marker) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(refuse(
+                    "state",
+                    format!("interrupted install marker could not be cleared: {err}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     // Validate, build and copy a sealed native candidate before OS credential and sync
     // state mutations. This stages only native restores; the portable path is unchanged.
     fn prepare_native_restore(&self, _bytes: &[u8]) -> JobResult<Option<PreparedNativeVault>> {
@@ -547,14 +630,24 @@ impl SyncHost {
         &self,
         bytes: &[u8],
         prepared: Option<PreparedNativeVault>,
-    ) -> JobResult<()> {
+    ) -> Result<(), InstallFailure> {
         if let Some(prepared) = prepared {
             return prepared.publish();
         }
         let mut stage = rightkit_fs::AtomicWriter::create_new_private(&self.vault_path)
-            .map_err(vault_install_error)?;
-        stage.write_all(bytes).map_err(vault_install_error)?;
-        stage.commit().map_err(vault_install_error)
+            .map_err(|e| InstallFailure::clean(vault_install_error(e)))?;
+        stage
+            .write_all(bytes)
+            .map_err(|e| InstallFailure::clean(vault_install_error(e)))?;
+        stage.commit().map_err(|err| {
+            if err.target_replaced() {
+                InstallFailure::uncertain(vault_install_error(
+                    "vault may already be published; reopen it before retrying",
+                ))
+            } else {
+                InstallFailure::clean(vault_install_error(err))
+            }
+        })
     }
 
     fn state_format(&self) -> String {
@@ -839,6 +932,9 @@ impl SyncHost {
         if !matches!(with_vault(&handle, |v| Ok(v.is_unlocked())), Ok(true)) {
             return;
         }
+        // If a prior join or restore crashed right after publishing the vault file, the verified
+        // unlock confirms the commit succeeded and the intent marker can now be cleared.
+        host.clear_install_intent();
         let Ok(mut ctl) = host.ctl.lock() else {
             return;
         };

@@ -44,6 +44,8 @@ pub mod events;
 pub mod generated;
 mod generator;
 pub mod hotp;
+/// Deterministic cross-target Known-Answer Test (KAT) vectors (native and `wasm32`).
+pub mod kat;
 mod keys;
 mod matcher;
 pub mod names;
@@ -63,7 +65,7 @@ mod vault;
 
 #[cfg(feature = "protected-unlock")]
 pub use device::{DeviceError, DeviceState, DeviceUnlock};
-pub use error::{Error, Result};
+pub use error::{Error, Result, RECOVERY_REQUIRED_REASON};
 pub use generator::{entropy_bits, generate_password, PasswordOptions, SitePolicy};
 pub use keys::{KdfParams, SecretKey};
 pub use matcher::{
@@ -84,7 +86,8 @@ pub use vault::VaultItemReader;
     feature = "root-key"
 ))]
 pub use vault::{
-    read_indexed_web_login_candidates, read_login_candidates, stage_web_chooser_index,
+    publish_web_chooser_index, read_indexed_web_login_candidates, read_login_candidates,
+    stage_web_chooser_index, update_web_chooser_index_for_item, CHOOSER_INDEX_FORMAT_VERSION,
 };
 pub use vault::{
     Collection, CollectionKeyExport, Conflict, CustomField, EmergencyKit, FieldKind, HeadInfo,
