@@ -288,6 +288,19 @@ impl SqliteSyncStore {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn pending_device_challenge_count(&self) -> Result<usize> {
+        let conn = self.lock_conn()?;
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM v2_recovery_tokens WHERE kind = 'device'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        usize::try_from(count).map_err(|_| ServerError::Corrupt)
+    }
+
     fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.conn
             .lock()
@@ -888,8 +901,16 @@ impl SyncStore for SqliteSyncStore {
         created_at: i64,
         expires_at: i64,
     ) -> Result<()> {
-        let conn = self.lock_conn()?;
-        conn.execute(
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM v2_recovery_tokens WHERE kind = 'device' AND expires_at <= ?1",
+            params![created_at],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
             "INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at)
              VALUES (?1, 'device', ?2, ?3, ?4, 0, ?5, ?6)",
             params![
@@ -902,6 +923,8 @@ impl SyncStore for SqliteSyncStore {
             ],
         )
         .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -1836,6 +1859,260 @@ mod tests {
             ..HttpRequest::default()
         }));
         assert_eq!(reset.status, 200);
+
+        // 5. Expired device challenges are purged when a later challenge is issued.
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        block_on(svc.store().store_device_challenge(
+            &scope,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            d1.id(),
+            NOW_MS,
+            NOW_MS + 10_000,
+        ))?;
+        block_on(svc.store().store_device_challenge(
+            &scope,
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            d1.id(),
+            NOW_MS,
+            NOW_MS + 10_000,
+        ))?;
+        assert_eq!(svc.store().pending_device_challenge_count()?, 2);
+        // At NOW_MS + 20_000 both prior rows are expired and purged when storing the new challenge.
+        block_on(svc.store().store_device_challenge(
+            &scope,
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            d1.id(),
+            NOW_MS + 20_000,
+            NOW_MS + 140_000,
+        ))?;
+        assert_eq!(svc.store().pending_device_challenge_count()?, 1);
+        Ok(())
+    }
+
+    struct TempDbDir(PathBuf);
+
+    impl TempDbDir {
+        fn new(label: &str) -> core::result::Result<Self, Box<dyn std::error::Error>> {
+            let suffix = rightkit_vault_sync::random_id("")?;
+            let dir = std::env::temp_dir().join(format!(
+                "rk-sync-sqlite-{label}-{}-{suffix}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir)?;
+            Ok(Self(dir))
+        }
+
+        fn db_path(&self) -> PathBuf {
+            self.0.join("sync.db")
+        }
+    }
+
+    impl Drop for TempDbDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn sqlite_concurrent_claims_allow_exactly_one_winner(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use std::sync::Barrier;
+
+        let temp = TempDbDir::new("claim-race")?;
+        let path = temp.db_path();
+        let store_a = SqliteSyncStore::open(&path)?;
+        let store_b = SqliteSyncStore::open(&path)?;
+
+        let scope_a = Scope::for_authenticated_principal("ward", "alice")?;
+        let scope_b = Scope::for_authenticated_principal("ward", "bob")?;
+        let da = DeviceKeys::generate()?;
+        let db = DeviceKeys::generate()?;
+        let root_a = RosterEntry::bootstrap("alice", &da);
+        let root_b = RosterEntry::bootstrap("bob", &db);
+        let hash_a = root_a.hash();
+        let hash_b = root_b.hash();
+        let json_a = serde_json::to_string(&root_a)?;
+        let json_b = serde_json::to_string(&root_b)?;
+
+        let barrier = Barrier::new(2);
+        let (res_a, res_b) = std::thread::scope(|s| {
+            let t1 = s.spawn(|| {
+                barrier.wait();
+                block_on(store_a.claim_owner(
+                    &scope_a,
+                    &root_a,
+                    &hash_a,
+                    &json_a,
+                    1_700_000_000_000,
+                ))
+            });
+            let t2 = s.spawn(|| {
+                barrier.wait();
+                block_on(store_b.claim_owner(
+                    &scope_b,
+                    &root_b,
+                    &hash_b,
+                    &json_b,
+                    1_700_000_000_000,
+                ))
+            });
+            (t1.join(), t2.join())
+        });
+
+        let r1 = res_a.map_err(|_| "claim thread A panicked")??;
+        let r2 = res_b.map_err(|_| "claim thread B panicked")??;
+        let claimed_count = [r1, r2]
+            .iter()
+            .filter(|&&r| r == ClaimOwnerResult::Claimed)
+            .count();
+        let already_count = [r1, r2]
+            .iter()
+            .filter(|&&r| r == ClaimOwnerResult::AlreadyClaimed)
+            .count();
+        assert_eq!(claimed_count, 1);
+        assert_eq!(already_count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_concurrent_roster_appends_same_seq_allow_exactly_one_winner(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use rightkit_vault_sync::PairingProof;
+        use std::sync::Barrier;
+
+        let temp = TempDbDir::new("roster-race")?;
+        let path = temp.db_path();
+        let store_a = SqliteSyncStore::open(&path)?;
+        let store_b = SqliteSyncStore::open(&path)?;
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let d3 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        store_a.seed_roster_entry(&scope, &root, 1_700_000_000_000)?;
+
+        let make_enr = |sub: &DeviceKeys, nonce_byte: u8| {
+            let mut e = RosterEntry {
+                account: "alice".to_owned(),
+                seq: 2,
+                prev_hash: root.hash(),
+                action: Action::Enroll,
+                device: sub.id().clone(),
+                sign_key: sub.sign_public(),
+                enc_key: sub.enc_public(),
+                signer: d1.id().clone(),
+                log_seq: 0,
+                log_link: ZERO_HASH,
+                pairing: Some(PairingProof {
+                    nonce_new: [nonce_byte; 16],
+                    nonce_approver: [nonce_byte; 16],
+                }),
+                signature: Vec::new(),
+                subject_signature: Vec::new(),
+            };
+            e.sign(&d1);
+            e.countersign(sub);
+            e
+        };
+        let e2 = make_enr(&d2, 2);
+        let e3 = make_enr(&d3, 3);
+        let h2 = e2.hash();
+        let h3 = e3.hash();
+        let j2 = serde_json::to_string(&e2)?;
+        let j3 = serde_json::to_string(&e3)?;
+
+        let barrier = Barrier::new(2);
+        let (res_a, res_b) = std::thread::scope(|s| {
+            let t1 = s.spawn(|| {
+                barrier.wait();
+                block_on(store_a.append_roster_entry(&scope, &e2, &h2, &j2, 1_700_000_000_001))
+            });
+            let t2 = s.spawn(|| {
+                barrier.wait();
+                block_on(store_b.append_roster_entry(&scope, &e3, &h3, &j3, 1_700_000_000_001))
+            });
+            (t1.join(), t2.join())
+        });
+
+        let r1 = res_a.map_err(|_| "roster thread A panicked")??;
+        let r2 = res_b.map_err(|_| "roster thread B panicked")??;
+        let appended_count = [r1, r2]
+            .iter()
+            .filter(|&&r| r == AppendRosterResult::Appended)
+            .count();
+        let taken_count = [r1, r2]
+            .iter()
+            .filter(|&&r| r == AppendRosterResult::SeqTaken)
+            .count();
+        assert_eq!(appended_count, 1);
+        assert_eq!(taken_count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_concurrent_device_challenge_consume_allows_exactly_one_winner(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use std::sync::Barrier;
+
+        let temp = TempDbDir::new("challenge-race")?;
+        let path = temp.db_path();
+        let store_a = SqliteSyncStore::open(&path)?;
+        let store_b = SqliteSyncStore::open(&path)?;
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store_a.seed_roster_entry(
+            &scope,
+            &RosterEntry::bootstrap("alice", &d1),
+            1_700_000_000_000,
+        )?;
+        let ch = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        block_on(store_a.store_device_challenge(
+            &scope,
+            ch,
+            d1.id(),
+            1_700_000_000_000,
+            1_700_000_120_000,
+        ))?;
+
+        let barrier = Barrier::new(2);
+        let (res_a, res_b) = std::thread::scope(|s| {
+            let t1 = s.spawn(|| {
+                barrier.wait();
+                block_on(store_a.consume_device_challenge(
+                    &scope,
+                    ch,
+                    d1.id(),
+                    1_700_000_001_000,
+                    false,
+                ))
+            });
+            let t2 = s.spawn(|| {
+                barrier.wait();
+                block_on(store_b.consume_device_challenge(
+                    &scope,
+                    ch,
+                    d1.id(),
+                    1_700_000_001_000,
+                    false,
+                ))
+            });
+            (t1.join(), t2.join())
+        });
+
+        let l1 = res_a.map_err(|_| "challenge thread A panicked")??;
+        let l2 = res_b.map_err(|_| "challenge thread B panicked")??;
+        let winners = [l1.expires_at, l2.expires_at]
+            .iter()
+            .filter(|e| e.is_some())
+            .count();
+        let losers = [l1.expires_at, l2.expires_at]
+            .iter()
+            .filter(|e| e.is_none())
+            .count();
+        assert_eq!(winners, 1);
+        assert_eq!(losers, 1);
         Ok(())
     }
 }

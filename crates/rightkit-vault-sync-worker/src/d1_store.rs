@@ -964,7 +964,12 @@ impl SyncStore for D1SyncStore {
         created_at: i64,
         expires_at: i64,
     ) -> Result<()> {
-        let stmt = self
+        let purge_stmt = self
+            .db
+            .prepare("DELETE FROM v2_recovery_tokens WHERE kind = 'device' AND expires_at <= ?1")
+            .bind(&[d1_i64(created_at)?])
+            .map_err(d1_err)?;
+        let insert_stmt = self
             .db
             .prepare(
                 "INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at)
@@ -979,7 +984,10 @@ impl SyncStore for D1SyncStore {
                 d1_i64(expires_at)?,
             ])
             .map_err(d1_err)?;
-        stmt.run().await.map_err(d1_err)?;
+        self.db
+            .batch(vec![purge_stmt, insert_stmt])
+            .await
+            .map_err(d1_err)?;
         Ok(())
     }
 

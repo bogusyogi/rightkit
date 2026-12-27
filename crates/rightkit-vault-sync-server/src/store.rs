@@ -531,6 +531,15 @@ impl MemorySyncStore {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn pending_device_challenge_count(&self) -> Result<usize> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard.device_challenges.len())
+    }
+
     fn build_roster(scope: &Scope, entries: &[RosterEntry]) -> Result<Option<Roster>> {
         if entries.len() > MAX_ROSTER_ENTRIES {
             return Err(ServerError::Corrupt);
@@ -805,13 +814,16 @@ impl SyncStore for MemorySyncStore {
         scope: &Scope,
         challenge_hex: &str,
         device: &DeviceId,
-        _created_at: i64,
+        created_at: i64,
         expires_at: i64,
     ) -> Result<()> {
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        guard
+            .device_challenges
+            .retain(|_, ch| ch.expires_at > created_at);
         guard.device_challenges.insert(
             challenge_hex.to_owned(),
             MemoryDeviceChallenge {

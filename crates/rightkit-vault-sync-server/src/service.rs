@@ -28,6 +28,7 @@ pub const DEFAULT_MAX_PUSH_OPS: usize = 40;
 pub const MAX_LOG_PAGE: usize = 200;
 pub const MAX_ROSTER_PAGE: usize = 200;
 pub const MAX_ROSTER_ENTRY_BYTES: usize = 8 * 1024;
+pub const ROSTER_POST_MAX_BODY_BYTES: usize = 16 * 1024;
 pub const MAX_ACTIVE_DEVICES: u64 = MAX_DEVICES as u64;
 pub const MAX_OP_CIPHERTEXT_BYTES: usize = MAX_CIPHERTEXT;
 pub const MAX_PUSH_CIPHERTEXT_BYTES: usize = 2 * 1024 * 1024;
@@ -154,12 +155,29 @@ pub enum AdmittedRoute {
     PullLog { scope: Scope },
 }
 
+/// Compressed Ed25519 basepoint `B` (`y = 4/5 mod p`, prime order `L`): canonical, on-curve,
+/// and non-weak so dummy constant-timing verification passes `check_strict_ed25519_inputs` and
+/// executes full curve verification in both `DalekVerifier` and `WebCryptoEd25519Verifier`.
+const DUMMY_VERIFY_KEY: [u8; 32] = [
+    0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+    0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+];
+
+/// Canonical dummy signature (`R = B`, `S = 1 < L`) paired with [`DUMMY_VERIFY_KEY`].
+const DUMMY_SIGNATURE: [u8; 64] = [
+    0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+    0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
 impl AdmittedRoute {
     /// Maximum request body size (bytes) permitted for this route; `0` means no body is read.
     pub const fn max_body_bytes(&self) -> usize {
         match self {
             Self::Health | Self::ListRoster { .. } | Self::PullLog { .. } => 0,
-            Self::OwnerClaim | Self::AppendRoster { .. } => MAX_ROSTER_ENTRY_BYTES + 1024,
+            Self::OwnerClaim => MAX_ROSTER_ENTRY_BYTES + 1024,
+            Self::AppendRoster { .. } => ROSTER_POST_MAX_BODY_BYTES,
             Self::DeviceChallenge | Self::DeviceSession => DEVICE_SMALL_BODY_BYTES,
             Self::PushLog { .. } => MAX_BODY_BYTES,
         }
@@ -1455,16 +1473,11 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             env_owner_ok && db_owner_ok
         };
 
-        let refused = || ServerError::refused(401, "device_refused", "device sign-in failed");
-
-        let (Some(expires_at), Some(sign_key)) = (lookup.expires_at, lookup.active_sign_key) else {
-            return Err(refused());
-        };
-        if !owner_ok {
-            return Err(refused());
-        }
-        let Ok(expires_at_u64) = u64::try_from(expires_at) else {
-            return Err(refused());
+        let valid_exp = lookup.expires_at.and_then(|exp| u64::try_from(exp).ok());
+        let effective_key = if owner_ok {
+            lookup.active_sign_key
+        } else {
+            None
         };
 
         let signed = session_bytes(
@@ -1473,15 +1486,25 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             &SessionChallenge {
                 challenge: challenge_bytes,
                 audience: origin.to_owned(),
-                expires_at: expires_at_u64,
+                expires_at: valid_exp.unwrap_or(0),
             },
         );
+        // Always run a full Ed25519 verification (against a canonical dummy key/signature when
+        // the device is unknown/revoked or the challenge is missing/expired) to avoid timing leaks.
+        let (verify_key, verify_sig) = match effective_key.as_ref() {
+            Some(key) if valid_exp.is_some() => (key, &sig_bytes),
+            _ => (&DUMMY_VERIFY_KEY, &DUMMY_SIGNATURE),
+        };
         let ok = self
             .verifier
-            .verify_strict(&sign_key, &signed, &sig_bytes)
+            .verify_strict(verify_key, &signed, verify_sig)
             .await?;
-        if !ok {
-            return Err(refused());
+        if valid_exp.is_none() || effective_key.is_none() || !ok {
+            return Err(ServerError::refused(
+                401,
+                "device_refused",
+                "device sign-in failed",
+            ));
         }
 
         let now_s = now_ms.div_euclid(1000);
@@ -3944,6 +3967,346 @@ mod tests {
             ..HttpRequest::default()
         }));
         assert_eq!(reset_ip.status, 401);
+        Ok(())
+    }
+
+    #[test]
+    fn expired_device_challenges_are_purged_and_do_not_accumulate(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let svc = single_owner_service(store);
+        let d1 = DeviceKeys::generate()?;
+
+        let req_challenge = |ts: i64| -> core::result::Result<(), Box<dyn std::error::Error>> {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/device/challenge".to_owned(),
+                origin: "https://sync.example.com".to_owned(),
+                client_ip: Some("198.51.100.9".to_owned()),
+                body: serde_json::to_vec(&serde_json::json!({
+                    "account": "alice",
+                    "device": d1.id().as_str(),
+                }))?,
+                now_ms: ts,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 200);
+            Ok(())
+        };
+
+        req_challenge(NOW_MS)?;
+        req_challenge(NOW_MS + 1_000)?;
+        assert_eq!(svc.store().pending_device_challenge_count()?, 2);
+
+        // After DEVICE_CHALLENGE_TTL_MS both earlier challenges are expired; issuing a new one purges them.
+        req_challenge(NOW_MS + DEVICE_CHALLENGE_TTL_MS + 2_000)?;
+        assert_eq!(svc.store().pending_device_challenge_count()?, 1);
+        Ok(())
+    }
+
+    struct CountingVerifier {
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait(?Send)]
+    impl Ed25519Verifier for CountingVerifier {
+        async fn verify_strict(
+            &self,
+            pub_key: &[u8; 32],
+            msg: &[u8],
+            sig: &[u8; 64],
+        ) -> Result<bool> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            DalekVerifier.verify_strict(pub_key, msg, sig).await
+        }
+    }
+
+    #[test]
+    fn device_session_runs_dummy_ed25519_verify_on_unknown_revoked_and_missing_challenge(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        // Verify the dummy key and dummy signature pass strict canonical pre-checks so both
+        // DalekVerifier and WebCrypto execute full Ed25519 curve verification.
+        assert!(crate::crypto::check_strict_ed25519_inputs(
+            &DUMMY_VERIFY_KEY,
+            &DUMMY_SIGNATURE
+        ));
+
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d_active = DeviceKeys::generate()?;
+        let d_revoked = DeviceKeys::generate()?;
+        let d_unknown = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d_active);
+        let enr = make_enroll_entry("alice", 2, root.hash(), &d_active, &d_revoked);
+        let rev = make_revoke_entry("alice", 3, enr.hash(), &d_active, &d_revoked);
+        store.seed_roster_entry(&scope, root)?;
+        store.seed_roster_entry(&scope, enr)?;
+        store.seed_roster_entry(&scope, rev)?;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.recovery_app = "ward".to_owned();
+        let svc = SyncService::with_verifier(
+            store,
+            cfg,
+            CountingVerifier {
+                calls: Arc::clone(&calls),
+            },
+        );
+
+        let dummy_ch = HEXLOWER.encode(&[0x55u8; 32]);
+        let dummy_sig = HEXLOWER.encode(&[0x66u8; 64]);
+
+        // 1. Unknown device with missing challenge -> still invokes verify_strict once.
+        let r1 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/device/session".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.20".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "device": d_unknown.id().as_str(),
+                "challenge": dummy_ch,
+                "signature": dummy_sig,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r1.status, 401);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 2. Revoked device with real unexpired challenge -> still invokes verify_strict once.
+        let ch_resp = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/device/challenge".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.20".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "device": d_revoked.id().as_str(),
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ch_resp.status, 200);
+        let ch_hex = serde_json::from_slice::<serde_json::Value>(&ch_resp.body)?
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing challenge")?
+            .to_owned();
+
+        let r2 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/device/session".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.20".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "device": d_revoked.id().as_str(),
+                "challenge": ch_hex,
+                "signature": dummy_sig,
+            }))?,
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r2.status, 401);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn roster_post_body_cap_allows_16k_whitespace_while_enforcing_8k_entry_cap(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        store.seed_roster_entry(&scope, root.clone())?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // 1. Body padded with whitespace to ~12 KiB (> 9 KiB, <= 16 KiB) with valid small entry succeeds.
+        let enroll_d2 = make_enroll_entry("alice", 2, root.hash(), &d1, &d2);
+        let compact = serde_json::to_string(&serde_json::json!({ "entry": enroll_d2 }))?;
+        let padded = format!("{}{}", " ".repeat(11_000), compact);
+        assert!(padded.len() > MAX_ROSTER_ENTRY_BYTES + 1024);
+        assert!(padded.len() <= ROSTER_POST_MAX_BODY_BYTES);
+        let ok = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/roster".to_owned(),
+            authorization: Some(auth.clone()),
+            body: padded.into_bytes(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ok.status, 200);
+
+        // 2. Body exceeding 16 KiB -> 413 body_too_large.
+        let over_raw = vec![b' '; ROSTER_POST_MAX_BODY_BYTES + 1];
+        let r_raw = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/roster".to_owned(),
+            authorization: Some(auth.clone()),
+            body: over_raw,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_raw.status, 413);
+
+        // 3. Raw body under 16 KiB whose serialized `entry` exceeds 8 KiB -> 413 body_too_large.
+        let bloated_entry = serde_json::to_vec(&serde_json::json!({
+            "entry": { "padding": "a".repeat(MAX_ROSTER_ENTRY_BYTES + 64) }
+        }))?;
+        assert!(bloated_entry.len() <= ROSTER_POST_MAX_BODY_BYTES);
+        let r_entry = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/roster".to_owned(),
+            authorization: Some(auth),
+            body: bloated_entry,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_entry.status, 413);
+        Ok(())
+    }
+
+    #[test]
+    fn roster_negative_cases_signer_revoked_key_reuse_device_present_seq_gap_prev_hash_and_too_many_devices(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let d3 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let enr_d2 = make_enroll_entry("alice", 2, root.hash(), &d1, &d2);
+        let rev_d2 = make_revoke_entry("alice", 3, enr_d2.hash(), &d1, &d2);
+        store.seed_roster_entry(&scope, root)?;
+        store.seed_roster_entry(&scope, enr_d2)?;
+        store.seed_roster_entry(&scope, rev_d2.clone())?;
+
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        let post_entry = |entry: &RosterEntry| -> core::result::Result<(u16, String), Box<dyn std::error::Error>> {
+            let resp = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/sync/roster".to_owned(),
+                authorization: Some(auth.clone()),
+                body: serde_json::to_vec(&serde_json::json!({ "entry": entry }))?,
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            let code = serde_json::from_slice::<serde_json::Value>(&resp.body)?
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            Ok((resp.status, code))
+        };
+
+        // 1. seq_gap (seq = 5 when head is 3) -> 422 seq_gap.
+        let gap = make_enroll_entry("alice", 5, rev_d2.hash(), &d1, &d3);
+        assert_eq!(post_entry(&gap)?, (422, "seq_gap".to_owned()));
+
+        // 2. prev_hash_mismatch -> 422 prev_hash_mismatch.
+        let bad_prev = make_enroll_entry("alice", 4, [0x99u8; 32], &d1, &d3);
+        assert_eq!(
+            post_entry(&bad_prev)?,
+            (422, "prev_hash_mismatch".to_owned())
+        );
+
+        // 3. signer_revoked (d2 was revoked at seq 3) -> 422 signer_revoked.
+        let rev_signer = make_enroll_entry("alice", 4, rev_d2.hash(), &d2, &d3);
+        assert_eq!(post_entry(&rev_signer)?, (422, "signer_revoked".to_owned()));
+
+        // 4. device_present (re-enrolling already-present/revoked d2) -> 422 device_present.
+        let dup_dev = make_enroll_entry("alice", 4, rev_d2.hash(), &d1, &d2);
+        assert_eq!(post_entry(&dup_dev)?, (422, "device_present".to_owned()));
+
+        // 5. key_reuse (new device reusing d1's sign_key with fresh enc_key) -> 422 key_reuse.
+        let fresh_enc = [0x77u8; 32];
+        let mut reuse_entry = RosterEntry {
+            account: "alice".to_owned(),
+            seq: 4,
+            prev_hash: rev_d2.hash(),
+            action: Action::Enroll,
+            device: DeviceId::derive(&d1.sign_public(), &fresh_enc),
+            sign_key: d1.sign_public(),
+            enc_key: fresh_enc,
+            signer: d1.id().clone(),
+            log_seq: 0,
+            log_link: ZERO_HASH,
+            pairing: Some(PairingProof {
+                nonce_new: [1u8; 16],
+                nonce_approver: [2u8; 16],
+            }),
+            signature: Vec::new(),
+            subject_signature: Vec::new(),
+        };
+        reuse_entry.sign(&d1);
+        reuse_entry.countersign(&d1);
+        assert_eq!(post_entry(&reuse_entry)?, (422, "key_reuse".to_owned()));
+
+        // 6. too_many_devices (fill up to MAX_ACTIVE_DEVICES = 32, then 33rd fails with 422 too_many_devices).
+        let mut head_seq = 3u64;
+        let mut head_hash = rev_d2.hash();
+        for _ in 1..MAX_ACTIVE_DEVICES {
+            let extra = DeviceKeys::generate()?;
+            head_seq += 1;
+            let e = make_enroll_entry("alice", head_seq, head_hash, &d1, &extra);
+            head_hash = e.hash();
+            svc.store().seed_roster_entry(&scope, e)?;
+        }
+        let overflow_dev = DeviceKeys::generate()?;
+        let over_entry = make_enroll_entry("alice", head_seq + 1, head_hash, &d1, &overflow_dev);
+        assert_eq!(
+            post_entry(&over_entry)?,
+            (422, "too_many_devices".to_owned())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn missing_client_ip_uses_fallback_throttle_bucket_and_returns_429_with_retry_after(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let svc = single_owner_service(MemorySyncStore::new());
+
+        for _ in 0..CLAIM_IP_PER_MIN {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/owner/claim".to_owned(),
+                authorization: Some("Claim wrong-secret-0123456789abcdef".to_owned()),
+                client_ip: None,
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 401);
+        }
+
+        let limited = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            authorization: Some("Claim wrong-secret-0123456789abcdef".to_owned()),
+            client_ip: None,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(limited.status, 429);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&limited.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("rate_limited"))
+        );
+        assert!(limited
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
         Ok(())
     }
 }
