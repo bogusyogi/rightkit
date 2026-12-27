@@ -34,6 +34,9 @@ async fn fetch(request: Request, env: Env, _context: Context) -> Result<Response
     if access::owners(&env.var("OWNERS")?.to_string()).is_empty() {
         return Response::error("no owner device is set", 503);
     }
+    if budget::monthly_bytes(&env.var("MONTHLY_GB")?.to_string()).is_none() {
+        return Response::error("MONTHLY_GB is not an amount", 503);
+    }
     let relay = env.durable_object("RELAY")?.get_by_name("relay")?;
     relay.fetch_with_request(request).await
 }

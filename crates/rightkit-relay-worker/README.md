@@ -21,13 +21,13 @@ A device proves its endpoint key by signing a fresh challenge. iroh's one-round-
 
 `POST /access` takes a JSON list of 1 to 256 changes, `{"id", "at", "until", "allowed"}`: the endpoint id, when the change was made, when the entry ends (`null` for never; both in ms) and whether the device may connect. Headers: `x-relay-key`, the signer's endpoint id, and `x-relay-signature`, its Ed25519 signature in hex over `rightkit-relay-access-v1`, the address's host and the SHA-256 of the body in hex, joined by line feeds.
 
-For each device the latest `at` wins, and a refusal wins a tie, so replaying an older entry changes nothing. A removed or expired device loses its open connection: at once for a removal, within a minute for an expiry.
+For each device the latest `at` wins, and a refusal wins a tie, so replaying an older entry changes nothing. Entries are never deleted, because an older grant would then count as new. A removed or expired device loses its open connection: at once for a removal, within a minute for an expiry.
 
 ## Limits
 
 - 256 connections, 32 of them waiting to sign in for at most 10 seconds; 64 KiB a frame.
 - 32 MiB of burst and then 16 MiB a second from each connection.
-- `MONTHLY_GB` in total, 50 by default. The count is saved every 16 MiB and every minute while devices are connected, so a restart can lose a little of it.
+- `MONTHLY_GB` in total, 50 by default. Set to anything but a number above zero, the Worker refuses everybody and says so. The count is saved every 16 MiB and every minute while devices are connected, so a restart can lose a little of it.
 - Workers Free: a WebSocket message counts as a twentieth of a request. Measured with iroh 1.4.1, 20 MB took about 21,300 messages, so the 100,000 requests a day carry about 1.9 GB. Over the allowance, Cloudflare refuses until 00:00 UTC.
 
 ## What it does not do
