@@ -165,6 +165,17 @@ func realKeychainRoundTripOrTypedFailure() throws {
     #expect(throws: SecretsError.self) { try s.set("t", Data(), tag: "x") }
 }
 
+#if canImport(LocalAuthentication)
+@Test func presencePolicyMapsToExpectedAccessControlFlagsAndRefusesMemoryBackend() throws {
+    #expect(SecretsPresencePolicy.userPresence.flags == .userPresence)
+    #expect(SecretsPresencePolicy.biometryCurrentSet.flags == .biometryCurrentSet)
+    let mem = try memoryStore()
+    #expect(throws: SecretsError.self) {
+        try mem.set("root", Data([1, 2, 3]), policy: .biometryCurrentSet)
+    }
+}
+#endif
+
 #if canImport(Security)
 /// Hardware/entitlement-bound: needs a signed host with Keychain access, so it is skipped by default.
 @Test(.disabled("needs a signed host with Keychain access; run from an app-hosted test bundle"))

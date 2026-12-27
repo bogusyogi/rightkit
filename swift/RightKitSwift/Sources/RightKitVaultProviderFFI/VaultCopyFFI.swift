@@ -7,7 +7,7 @@ import RightKitVaultProvider
 // zeroing) and the parsing are `VaultCopyBackend`'s and `VaultWriter`'s.
 
 /// The C ABI as the provider reads it. A failed status zeroes the answer and throws its mapped error.
-public struct VaultCopyFFI: VaultCopyItemLibrary {
+public struct VaultCopyFFI: VaultCopyItemLibrary, IndexedChooserLibrary, VaultCopyEnrolLibrary {
     public init() {}
 
     /// Refuses to run against a library built for another ABI.
@@ -167,6 +167,24 @@ public struct VaultCopyFFI: VaultCopyItemLibrary {
     /// The core's generator over its options JSON. Nothing is stored.
     public func generatePassword(optionsJSON: String) throws -> Data {
         try answer { out in optionsJSON.withCString { rkvp_generate_password($0, &out) } }
+    }
+
+    /// Enrols this device from the host app: unwraps the 32-byte Account Root Key once using
+    /// password + printed Secret Key (`rkvp_vault_enrol`). Never call from an AutoFill extension.
+    public func enrol(path: String, password: String, secretKey: String) throws -> Data {
+        try checkABI()
+        guard [path, password, secretKey].allSatisfy({ !$0.utf8.contains(0) }) else {
+            throw ProviderError.failed("invalid enrolment argument")
+        }
+        return try answer { out in
+            path.withCString { path in
+                password.withCString { password in
+                    secretKey.withCString { secretKey in
+                        rkvp_vault_enrol(path, password, secretKey, &out)
+                    }
+                }
+            }
+        }
     }
 
     public func fillItems(_ vault: OpaquePointer) throws -> Data {
