@@ -82,6 +82,11 @@ pub fn on_toggle_hotkey(shell: &Shell) {
         telemetry::log_message("hotkey_dictation_ignored", ignored_reason());
         return;
     }
+    #[cfg(target_os = "windows")]
+    if !windows::toggle_ready() {
+        telemetry::log_message("hotkey_dictation_ignored", "ptt_handoff_unavailable");
+        return;
+    }
     if let Err(err) = toggle_dictation_inner(shell) {
         telemetry::log_message(
             "hotkey_dictation_error",
@@ -605,6 +610,34 @@ pub mod windows {
     use crate::shell::{OnboardingPttCompletion, Shell, ShellEvent};
     use crate::telemetry;
 
+    // RegisterHotKey and the low-level PTT hook use separate dispatch threads.
+    // The hook clears its hold clock before queueing Cancel. Until that callback
+    // returns, a toggle must not treat the old PTT recording as a normal stop.
+    static KEYBOARD: std::sync::OnceLock<&'static KeyboardState> = std::sync::OnceLock::new();
+    static PTT_OPEN: AtomicBool = AtomicBool::new(false);
+    static ABORTING: Mutex<Option<u64>> = Mutex::new(None);
+
+    pub(super) fn toggle_ready() -> bool {
+        use crate::runtime::StartReservation;
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        if PTT_OPEN.load(Ordering::Acquire)
+            && KEYBOARD
+                .get()
+                .is_some_and(|keys| keys.ptt_hold_elapsed_ms() == 0)
+            && rightkit_wait::named("PTT end dispatch")
+                .poll_until(deadline, Duration::from_millis(5), || {
+                    (!PTT_OPEN.load(Ordering::Acquire)).then_some(())
+                })
+                .is_none()
+        {
+            return false;
+        }
+        let abort = ABORTING.lock().unwrap_or_else(|e| e.into_inner()).take();
+        abort.is_none_or(|id| StartReservation::wait_for_release(id, deadline))
+            && Instant::now() < deadline
+    }
+
     static HOOK_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
     static HOOKS: Mutex<Option<InputHooks>> = Mutex::new(None);
 
@@ -639,6 +672,7 @@ pub mod windows {
         thread::Builder::new()
             .name(setup.thread_name.to_string())
             .spawn(move || {
+                let _ = KEYBOARD.set(setup.keyboard);
                 let cancel_shell = shell.clone();
                 let release_shell = shell.clone();
                 // The release callback receives the hook's native edge, sampled on the hook
@@ -684,6 +718,7 @@ pub mod windows {
         event: PttEvent,
         edge: Option<rightkit_hotkeys::release_edge::NativeReleaseEdge>,
     ) {
+        PTT_OPEN.store(false, Ordering::Release);
         match event {
             PttEvent::Stop => {
                 telemetry::log_input_trigger("ptt_release");
@@ -716,6 +751,8 @@ pub mod windows {
         match event {
             PttEvent::Start => {
                 if host().ptt_dictation_allowed() {
+                    *ABORTING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    PTT_OPEN.store(true, Ordering::Release);
                     telemetry::log_input_trigger("ptt_start");
                     // Returns at once (the start runs on its own thread): this dispatch thread is
                     // serial, so a press that stayed in the start would hold the release back.
@@ -733,6 +770,7 @@ pub mod windows {
                 }
             }
             PttEvent::Stop => {
+                PTT_OPEN.store(false, Ordering::Release);
                 telemetry::log_input_trigger("ptt_release");
                 // The release seals the recording and returns; the key-gated stop runs on its own
                 // thread so the next press is not held behind it.
@@ -752,6 +790,7 @@ pub mod windows {
                 }
             }
             PttEvent::Send => {
+                PTT_OPEN.store(false, Ordering::Release);
                 telemetry::log_input_trigger("ptt_send");
                 if let Err(err) = send_dictation_detached_at(
                     shell,
@@ -773,7 +812,10 @@ pub mod windows {
                     "ptt_abort",
                     &rightkit_hotkeys::ptt::format_abort("windows", cause),
                 );
+                let attempt = crate::runtime::StartReservation::pending_attempt();
                 let _ = cancel_dictation_inner(shell.as_ref(), CancelSource::PttChordAbort);
+                *ABORTING.lock().unwrap_or_else(|e| e.into_inner()) = attempt;
+                PTT_OPEN.store(false, Ordering::Release);
             }
             PttEvent::Preview(down) => {
                 // `Ok` only means the delivery was scheduled: the shell reports the actual emit

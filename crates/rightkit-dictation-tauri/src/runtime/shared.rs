@@ -546,6 +546,26 @@ impl StartReservation {
         Self::claim_with_route(true)
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn pending_attempt() -> Option<u64> {
+        pending_start_token().map(|token| token.attempt())
+    }
+
+    /// A cancelled start retains its reservation until its worker unwinds.
+    /// Wait only for the press identified by the hook, never another start.
+    #[cfg(any(windows, test))]
+    pub(crate) fn wait_for_release(attempt: u64, deadline: std::time::Instant) -> bool {
+        rightkit_wait::named("cancelled PTT start").poll_until(
+            deadline,
+            std::time::Duration::from_millis(5),
+            || match Self::pending_attempt() {
+                Some(current) if current == attempt => None,
+                Some(_) => Some(false),
+                None => Some(true),
+            },
+        ) == Some(true)
+    }
+
     pub fn claim_legacy() -> Option<Self> {
         Self::claim_with_route(false)
     }
@@ -1062,6 +1082,29 @@ pub fn terminal_error_generation_lock_free() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_ptt_releases_its_slot_before_toggle_claims() {
+        let held = StartReservation::claim().expect("PTT press");
+        let attempt = held.token().attempt();
+        assert!(held.token().cancel());
+        assert!(StartReservation::claim().is_none());
+        assert!(!StartReservation::wait_for_release(
+            attempt,
+            std::time::Instant::now()
+        ));
+        drop(held);
+        assert!(StartReservation::wait_for_release(
+            attempt,
+            std::time::Instant::now()
+        ));
+        let toggle = StartReservation::claim().expect("toggle after abort");
+        assert_ne!(toggle.token().attempt(), attempt);
+        assert!(!StartReservation::wait_for_release(
+            attempt,
+            std::time::Instant::now()
+        ));
+    }
 
     #[test]
     fn only_the_configured_capture_route_can_confirm_a_release() {
