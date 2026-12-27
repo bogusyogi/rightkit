@@ -3,7 +3,6 @@ packages:
   # Parked 2026-10-16 (own-cloud sync): kept in the tree, not installed, built or published.
   - '!packages/sync-worker'
   # Deployed on its own, with its own lockfile.
-  - '!packages/relay-worker'
 
 # Internal development uses canonical sources; consumer manifests keep registry pins.
 linkWorkspacePackages: true

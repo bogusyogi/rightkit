@@ -4701,6 +4701,17 @@
       ]
     },
     {
+      "package": "rightkit-relay-worker",
+      "capability": "relay-cloudflare-worker",
+      "summary": "Cloudflare Worker and Durable Object that carry the iroh relay protocol for one owner's devices; `rightkit-mesh` endpoints reach it as their relay URL; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-remote-compute",
       "capability": "remote-compute",
       "summary": "Rented GPU workers (Vast/SSH) lifecycle and time-billed spend; declaration-only detection (no precise implementation fingerprint)",
@@ -7116,17 +7127,6 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
-      ]
-    },
-    {
-      "package": "@rightkit/relay-worker",
-      "capability": "relay-worker",
-      "summary": "Cloudflare Worker and Durable Object that carry the iroh relay protocol for one owner's devices; `rightkit-mesh` endpoints reach it as their relay URL; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
