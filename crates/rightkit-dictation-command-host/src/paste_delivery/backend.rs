@@ -27,7 +27,7 @@ static PLATFORM_CONFIRMATION: std::sync::atomic::AtomicBool =
 /// Select a clipboard receipt on Windows and a receipt plus editor readback on
 /// macOS. Call once during host setup, before the first delivery. Other hosts
 /// continue to accept the first supported evidence of a paste.
-/// For ordinary paste only, macOS and Windows permit an unreadable field when target checks
+/// For ordinary dictation paste with a retained target only, macOS and Windows permit an unreadable field when target checks
 /// pass (it could be a password field). Known secure fields remain blocked.
 /// Windows accepts matching native focus if the UIA identity probe drops out.
 /// Enter and streaming keep their strict evidence requirements.
@@ -395,6 +395,30 @@ impl RealDeliveryBackend {
         // composer) looks identical to a focus change and has sent live
         // dictations to the clipboard (measured 2 of 50). Re-read briefly: a
         // real focus change stays mismatched, a transient one settles.
+        let matches_destination = |current: &TargetSnapshot, expected: &TargetSnapshot| {
+            if targets_match_for_delivery(host, current, expected, require_editable) {
+                return true;
+            }
+            #[cfg(target_os = "macos")]
+            if require_retained_pin
+                && platform_confirmation()
+                && current.focused_control_handle.is_none()
+            {
+                // Compare window-server IDs only to one another. A pin's AX window
+                // hash belongs to a different namespace. Its own check verifies
+                // the original AX window, exact element and process generation.
+                return retained_pin.is_some_and(|pin| {
+                    current.process_id == Some(pin.pid() as u32)
+                        && current.process_id == expected.process_id
+                        && current.window_handle.is_some()
+                        && current.window_handle == expected.window_handle
+                        && current.foreground_target.is_some()
+                        && current.foreground_target == expected.foreground_target
+                        && paste_pin_current(pin)
+                });
+            }
+            false
+        };
         #[cfg(target_os = "macos")]
         if let Some(expected) = expected_target {
             let mut first = true;
@@ -402,14 +426,14 @@ impl RealDeliveryBackend {
                 if !std::mem::take(&mut first) {
                     target = current_target_snapshot(host);
                 }
-                targets_match_for_delivery(host, &target, expected, require_editable)
+                matches_destination(&target, expected)
             });
             if retries > 0 {
                 host.log(
                     "delivery_target_revalidation_retry",
                     &format!(
                         "retries={retries} matched={} same_pid={} same_window={} same_foreground={} live_control={} live_text_input={:?}",
-                        targets_match_for_delivery(host, &target, expected, require_editable),
+                        matches_destination(&target, expected),
                         target.process_id == expected.process_id,
                         target.window_handle == expected.window_handle,
                         target.foreground_target == expected.foreground_target,
@@ -419,9 +443,7 @@ impl RealDeliveryBackend {
                 );
             }
         }
-        if expected_target.is_some_and(|expected| {
-            !targets_match_for_delivery(host, &target, expected, require_editable)
-        }) {
+        if expected_target.is_some_and(|expected| !matches_destination(&target, expected)) {
             // Same as above: nothing of this delivery's is on the clipboard, nothing is written.
             let clipboard = FallbackClipboard::NOT_OWNED;
             log_fallback_clipboard(host, "expected_target_revalidation_failed", clipboard);
@@ -1091,7 +1113,7 @@ pub fn insert_transcript_tracked(
             },
             // Cmd+V stamps its own flags, so held keys never refuse it on macOS.
             gated_writes::modifiers_quiet,
-            platform_confirmation(),
+            platform_confirmation() && retained_pin.is_some(),
         ) {
             Ok(permit) => permit,
             Err(refusal) => {
@@ -1781,11 +1803,11 @@ pub fn insert_transcript_tracked(
                 target,
                 require_editable,
                 stop_target,
-                platform_confirmation(),
+                platform_confirmation() && stop_target.is_some(),
             )
         },
         gated_writes::modifiers_quiet,
-        platform_confirmation() && pane_pin.is_none(),
+        platform_confirmation() && stop_target.is_some() && pane_pin.is_none(),
     ) {
         Ok(permit) => permit,
         Err(refusal) => {
@@ -2293,21 +2315,13 @@ pub fn windows_text_readback_is_usable(_target: &TargetSnapshot, text: &WindowsT
 }
 
 #[cfg(target_os = "windows")]
-fn windows_focused_field_is_password(host: &DeliveryHost) -> Option<bool> {
-    windows_uia(host).focused_field_is_password()
-}
-
-/// Secure-field state of the destination of a Windows write: the UIA password probe, or for a
-/// WezTerm pane the pane's own evidence. No target has a hard-coded answer; `None` is unknown
-/// and refuses every automatic write.
-#[cfg(target_os = "windows")]
 fn windows_secure_state(
     host: &DeliveryHost,
     stop_target: Option<&WindowsStopTarget>,
 ) -> Option<bool> {
-    match stop_target {
-        Some(stop) if stop.is_wezterm() => wezterm_secure_state(host, stop),
-        _ => windows_focused_field_is_password(host),
+    match windows_secure_evidence(host, stop_target) {
+        SecureEvidence::Probed(state) => state,
+        SecureEvidence::NotApplicableByHostPolicy => None,
     }
 }
 
