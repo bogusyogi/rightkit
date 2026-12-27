@@ -8,7 +8,9 @@
 //! asked for with [`RESTART_FLAG`] before the app is stopped, then [`AGAIN_FLAG`] starts it on the
 //! same session data.
 use rightkit_agent_tools::ToolError;
-use rightkit_child_process::{AdoptedIdentity, NoWindow, OwnedChild, OwnedCommand, StartToken};
+use rightkit_child_process::{
+    AdoptedIdentity, CloseRequest, NoWindow, OwnedChild, OwnedCommand, StartToken,
+};
 use rightkit_daemon::{read_live_record, stop_identity, Client, StopOptions, Suite};
 use rightkit_fs::private::write_private_text;
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,8 @@ const OPEN_WAIT: Duration = Duration::from_secs(120);
 const ORDER_WAIT: Duration = Duration::from_secs(60);
 const READY_WAIT: Duration = Duration::from_secs(20);
 const STOP_GRACE: Duration = Duration::from_secs(10);
+/// Each further wait for an app that did not quit when asked, or has no window to ask.
+const FORCE_GRACE: Duration = Duration::from_secs(2);
 
 /// Orders the app applies under its input lease; each needs the lease epoch and the next sequence.
 const INPUT_ORDERS: &[&str] = &[
@@ -209,11 +213,18 @@ impl Session {
     fn stop(&self) -> Result<(), ToolError> {
         let process = self.process();
         let gone = || process.confirmed_gone().unwrap_or(false);
-        let options = StopOptions::new(STOP_GRACE).expected_exe(&self.exe);
+        let options = StopOptions::new(FORCE_GRACE).expected_exe(&self.exe);
         if gone() {
             return Ok(());
         }
-        stop_identity(&process, &options, || Ok(()), gone)
+        // The app is asked at once: a wait before the request is time lost at every restart and close.
+        let ask = || {
+            if matches!(process.request_close()?, CloseRequest::Requested { .. }) {
+                process.wait_confirmed_gone(STOP_GRACE)?;
+            }
+            Ok(())
+        };
+        stop_identity(&process, &options, ask, gone)
             .map(drop)
             .map_err(|e| failed(format!("the dev app did not stop: {e}")))
     }
@@ -640,7 +651,12 @@ mod tests {
             helpers: Vec::new(),
         };
         let reaper = std::thread::spawn(move || child.wait().unwrap());
+        let asked = Instant::now();
         session.stop().unwrap();
+        assert!(
+            asked.elapsed() < STOP_GRACE / 2,
+            "an app that quits when asked is not waited for"
+        );
         assert!(!reaper.join().unwrap().success());
         session.stop().unwrap();
     }

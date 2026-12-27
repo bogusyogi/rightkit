@@ -841,7 +841,7 @@
     "rightkit-agent-task-contract": "0.1.6",
     "rightkit-agent-task-journal": "0.2.0",
     "rightkit-agent-telemetry": "0.1.2",
-    "rightkit-agent-tools": "0.4.14",
+    "rightkit-agent-tools": "0.4.15",
     "rightkit-agent-transcript": "0.2.0",
     "rightkit-agents": "0.4.1",
     "rightkit-ai-accounts": "0.1.7",
@@ -1627,7 +1627,8 @@
       "0.4.8",
       "0.4.9",
       "0.4.10",
-      "0.4.13"
+      "0.4.13",
+      "0.4.14"
     ],
     "rightkit-agent-transcript": [
       "0.1.3",
