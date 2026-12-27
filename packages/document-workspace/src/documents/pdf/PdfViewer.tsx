@@ -21,6 +21,7 @@ import {
   withPdfRevisionCacheBust,
 } from "./usePdfSavePlan.js";
 import { usePdfFit } from "./usePdfFit.js";
+import { usePdfKeepPlace } from "./usePdfKeepPlace.js";
 import {
   acquirePdfRenderKeepalive,
   createPdfLinkService,
@@ -871,13 +872,16 @@ export function PdfViewer({
     pdfEditor.syncViewState({ scale, rotation, page: current });
   }, [scale, rotation, current, pdfEditor.syncViewState]);
 
+  const notePlace = usePdfKeepPlace({ scrollRef, slotRefs, ready: base !== null && numPages > 0, scale });
+
   const goToPage = useCallback(
     (n: number) => {
       const p = Math.max(1, Math.min(numPages, n));
       slotRefs.current.get(p)?.scrollIntoView({ block: "start" });
+      notePlace();
       setCurrent(p);
     },
-    [numPages],
+    [numPages, notePlace],
   );
 
   // ---------------------------------------------------------------------------------------------
@@ -1940,6 +1944,7 @@ export function PdfViewer({
       const slot = slotRefs.current.get(target);
       if (slot) {
         slot.scrollIntoView({ block: "start" });
+        notePlace(); // the fit-to-width scale can come after this
         setCurrent(target);
         reportReadyRef.current = true;
         return;
@@ -1949,7 +1954,7 @@ export function PdfViewer({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [base, numPages, initialView?.page]);
+  }, [base, numPages, initialView?.page, notePlace]);
 
   // Report page/zoom/fit/rotation upward so the app can persist it (debounced there). Gated until
   // the initial restore ran so we don't immediately overwrite the saved position with the default.
