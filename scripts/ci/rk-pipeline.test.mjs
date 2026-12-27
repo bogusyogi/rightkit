@@ -707,6 +707,11 @@ test("[GB-46] coordinator lock: published complete or not at all; pause between 
   assert.ok(fs.existsSync(lock), "a wrong nonce releases nothing");
   releaseLock(lock, { pid: 11, nonce: b.nonce });
   assert.ok(!fs.existsSync(lock));
+  // A dead owner's lock that was removed is taken, however late it is: with no time left, the first round still ends with the lock.
+  lock = fresh();
+  fs.writeFileSync(lock, JSON.stringify({ schema: 2, pid: 700, nonce: "d".repeat(32), startedMs: null, bootMs: null }));
+  acquireLock(lock, { ...idle, pid: 703, alive: (p) => p !== 700, maxWaitMs: 0 });
+  assert.equal(JSON.parse(fs.readFileSync(lock, "utf8")).pid, 703);
   // 6. Two coordinators reclaim the same dead owner at once: the second starts while the first is between its judgment and its unlink; one owner results.
   lock = fresh();
   fs.writeFileSync(lock, JSON.stringify({ schema: 2, pid: 700, nonce: "c".repeat(32), startedMs: null, bootMs: null }));
