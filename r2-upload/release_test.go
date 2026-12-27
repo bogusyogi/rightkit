@@ -168,6 +168,15 @@ func TestQACodeIsFoundInsideRealInstallers(t *testing.T) {
 	}
 }
 
+func TestAnInstallerOfAnUnknownKindIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setup.exe")
+	if err := os.WriteFile(path, append([]byte("MZ"), make([]byte, 5000)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := scanFile(path, 0)
+	refused(t, err, "not an installer that can be opened")
+}
+
 func TestQAListMatchesThePackagingTool(t *testing.T) {
 	text, err := os.ReadFile("../packages/release/qa-control-scan.mjs")
 	if err != nil {

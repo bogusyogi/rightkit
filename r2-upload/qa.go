@@ -86,6 +86,10 @@ func scanFile(path string, depth int) (int, error) {
 		return 0, nil
 	}
 	installer, err := scanProgram(file)
+	if err == nil && !installer && depth == 0 {
+		// What is released is an installer or an archive. A bare program here is one packed in a way this cannot open.
+		err = errors.New("is a program, but not an installer that can be opened to check for QA code")
+	}
 	if err != nil || !installer {
 		return 1, err
 	}
