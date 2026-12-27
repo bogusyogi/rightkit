@@ -13,7 +13,7 @@ mod provider;
 mod register;
 mod server;
 
-pub use ffi::show_notice;
+pub use ffi::{build_floor_diagnostic, detected_windows_build, show_notice};
 pub use provider::{run_provider, Provider};
 pub use register::{register, status, unregister};
 pub use server::{serve, ServeError, ServerOptions};
