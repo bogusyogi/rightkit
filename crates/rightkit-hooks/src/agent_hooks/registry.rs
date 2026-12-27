@@ -492,8 +492,13 @@ mod tests {
             &self,
             spec: CommandLaunchSpec,
         ) -> Result<Box<dyn ManagedChild>, EffectExecutionError> {
-            let child = tokio::process::Command::new(&spec.program)
-                .args(&spec.argv)
+            let mut command = tokio::process::Command::new(&spec.program);
+            // `cmd` does not read the `\"` that `args` writes for a quote.
+            #[cfg(windows)]
+            command.raw_arg(format!("/D /S /C \"{}\"", spec.argv[1]));
+            #[cfg(not(windows))]
+            command.args(&spec.argv);
+            let child = command
                 .current_dir(&spec.cwd)
                 .envs(spec.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
                 .stdin(Stdio::piped())

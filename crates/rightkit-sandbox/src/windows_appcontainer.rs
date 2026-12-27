@@ -2811,8 +2811,10 @@ pub(crate) fn pin_revoke(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Ancestor traverse policy of the one-shot `spawn`: an ancestor that cannot be leased fails it.
-const ONE_SHOT_ANCESTOR_POLICY: AncestorLeasePolicy = AncestorLeasePolicy::Strict;
+/// Ancestor traverse policy of the one-shot `spawn`. A standard user cannot change admin-owned
+/// folders such as `C:\Users`, so a denied ancestor is skipped as in `spawn_with_pipe_pair`: it gives
+/// the child less access, never more. Every grant, deny and image lease stays strict.
+const ONE_SHOT_ANCESTOR_POLICY: AncestorLeasePolicy = AncestorLeasePolicy::BestEffort;
 /// Ancestor traverse policy of `spawn_with_pipe_pair`: a denied ancestor write is skipped only
 /// under the conditions `AncestorLease::record_unleasable` checks.
 const PIPE_PAIR_ANCESTOR_POLICY: AncestorLeasePolicy = AncestorLeasePolicy::BestEffort;
