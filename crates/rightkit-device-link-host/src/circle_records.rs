@@ -9,6 +9,8 @@ use rightkit_mesh::circle::{WipeNotice, WipeOrder, WipeStatus, WipeTarget, handl
 use rightkit_mesh::circle_household::{HouseholdStore, Refusal, Window};
 use rightkit_mesh::circle_ledger::{self, LedgerFile};
 use rightkit_mesh::circle_pull::Puller;
+use rightkit_mesh::devicelink::PairedDevice;
+use rightkit_mesh::devicelink::circle::CheckKeyExt;
 use rightkit_mesh::devicelink::wire::unhex;
 use rightkit_mesh::{MeshError, RecordStore, RegistryTrust};
 use serde_json::{Value, json};
@@ -242,11 +244,32 @@ pub(crate) fn wipe_self(p: &Ports, order: &WipeOrder) -> Vec<WipeTarget> {
     erased
 }
 
+/// Whether `caller` may order this computer to erase its key: only one the owner lets add and
+/// remove devices here, with an owner-check key bound to it, as a removal needs.
+fn may_order_erase(caller: &PairedDevice) -> bool {
+    !caller.is_guest()
+        && caller.admit
+        && caller
+            .admit_check_key
+            .as_ref()
+            .is_some_and(|key| key.bound_or_log(&caller.device.device_id, &caller.public_key))
+}
+
 impl Inbound {
-    /// The order is fixed: the link's own record, its key, the notice checked against the paired
-    /// devices, and only then the erase.
+    /// The order is fixed: the link's own record, its right to remove devices, its key, the notice
+    /// checked against the paired devices, and only then the erase.
     pub(crate) fn circle_wipe(&self, peer: &Peer<'_>, params: &Value) -> Result<Value, HostError> {
         let caller = self.caller(peer)?;
+        if !may_order_erase(&caller) {
+            log::warn(
+                "device.circle.wipe_refused",
+                json!({ "by": caller.device.device_id }),
+            );
+            return Err(HostError::new(
+                "forbidden",
+                "this device may not remove computers",
+            ));
+        }
         let notice: WipeNotice = serde_json::from_value(params.clone())
             .map_err(|e| HostError::params(format!("bad wipe notice: {e}")))?;
         let from = unhex::<32>(&caller.public_key)
@@ -268,5 +291,46 @@ impl Inbound {
             json!({ "by": caller.device.device_id, "erased": erased.len() }),
         );
         Ok(json!({ "ack": ack }))
+    }
+}
+
+#[cfg(test)]
+mod erase_authority_tests {
+    use rightkit_mesh::devicelink::PairedDevice;
+    use serde_json::{Value, json};
+
+    use super::may_order_erase;
+
+    fn allowed(extra: &Value) -> bool {
+        let mut record = json!({
+            "schema_version": 1,
+            "pairing_id": "pairing-1",
+            "device": { "schema_version": 1, "device_id": "d1", "platform": "mac" },
+            "public_key": "ab",
+            "paired_at_ms": 1,
+            "revision": 1,
+            "state": { "state": "active" },
+            "grants": [],
+            "grants_expire_at_ms": null,
+            "manage_peers": false,
+        });
+        for (key, value) in extra.as_object().expect("an object") {
+            record[key] = value.clone();
+        }
+        let record: PairedDevice = serde_json::from_value(record).expect("a registry record");
+        may_order_erase(&record)
+    }
+
+    #[test]
+    fn a_paired_device_without_the_right_to_remove_devices_cannot_order_an_erase() {
+        let unbound = json!({ "device": "mac-owner-check", "public_key": "04ab" });
+        assert!(!allowed(&json!({})));
+        assert!(!allowed(&json!({ "admit": true })));
+        assert!(!allowed(
+            &json!({ "admit": false, "admit_check_key": unbound })
+        ));
+        assert!(!allowed(
+            &json!({ "admit": true, "admit_check_key": unbound })
+        ));
     }
 }

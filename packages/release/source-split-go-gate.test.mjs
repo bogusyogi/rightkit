@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,6 +24,7 @@ import { doorRefusal } from "./door.mjs";
 const real = (p) => fs.realpathSync.native(p);
 
 function git(cwd, args) {
+  if (withoutGit(cwd, args)) return "";
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
   assert.equal(r.status, 0, `git ${args.join(" ")} failed in ${cwd}: ${r.stderr}`);
   return r.stdout.trim();

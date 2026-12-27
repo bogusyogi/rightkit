@@ -103,8 +103,8 @@ pub fn path_is_nearby(connection: &Connection) -> bool {
 }
 
 /// Where a live connection runs, in the words the UI shows (Pulse #469): `Nearby` is a direct IP
-/// path to a private, link-local or loopback address (the same network), `Direct` any other IP
-/// path (hole-punched across networks), `Relay` our relay, `Unknown` before a path is selected.
+/// path on the same network (see `address_label`), `Direct` any other IP path (hole-punched
+/// across networks, or a VPN), `Relay` our relay, `Unknown` before a path is selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathLabel {
     Nearby,
@@ -225,6 +225,21 @@ fn is_nearby_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// The label of a direct path to `remote` from this device's own address of that path. A private
+/// address on another subnet (a VPN, a routed network) is not nearby; only when the path names no
+/// local address does a private remote alone count.
+fn address_label(remote: std::net::IpAddr, local: Option<std::net::IpAddr>) -> PathLabel {
+    let nearby = match local.filter(|ip| !ip.is_unspecified()) {
+        Some(local) => same_network(remote, local),
+        None => is_nearby_ip(remote.to_canonical()),
+    };
+    if nearby {
+        PathLabel::Nearby
+    } else {
+        PathLabel::Direct
+    }
+}
+
 /// The selected path of `connection`: label, remote text and round-trip time. `None` while iroh
 /// has no path selected (a transient gap while it switches paths): that is not an observation.
 fn describe_path(connection: &Connection) -> Option<(PathLabel, String, u64)> {
@@ -236,16 +251,11 @@ fn describe_path(connection: &Connection) -> Option<(PathLabel, String, u64)> {
         let rtt = u64::try_from(path.rtt().as_millis()).unwrap_or(u64::MAX);
         return Some(match path.remote_addr() {
             TransportAddr::Ip(addr) => {
-                let own_network = matches!(
-                    path.local_addr(),
-                    LocalTransportAddr::Ip(Some(local)) if same_network(addr.ip(), *local)
-                );
-                let label = if is_nearby_ip(addr.ip().to_canonical()) || own_network {
-                    PathLabel::Nearby
-                } else {
-                    PathLabel::Direct
+                let local = match path.local_addr() {
+                    LocalTransportAddr::Ip(local) => *local,
+                    _ => None,
                 };
-                (label, addr.to_string(), rtt)
+                (address_label(addr.ip(), local), addr.to_string(), rtt)
             }
             _ if path.is_relay() => (PathLabel::Relay, "relay".to_string(), rtt),
             _ => (PathLabel::Unknown, String::new(), rtt),
@@ -433,6 +443,21 @@ const SETTLE_UNKNOWN: Duration = Duration::from_millis(500);
 /// would otherwise pay it on every connection).
 const SETTLE_SKIP_MS: u64 = 60_000;
 const NEARBY_FRESH_MS: u64 = 600_000;
+
+/// How long a dial that opened on the relay waits for a direct path; `None` is not at all. A wait
+/// that failed since the peer was last nearby means it has left: nearby no longer counts.
+fn settle_window(nearby_at: Option<u64>, failed_at: Option<u64>, now: u64) -> Option<Duration> {
+    if failed_at.is_some_and(|t| now.saturating_sub(t) < SETTLE_SKIP_MS && nearby_at <= Some(t)) {
+        return None;
+    }
+    let nearby = nearby_at.is_some_and(|t| now.saturating_sub(t) < NEARBY_FRESH_MS)
+        && failed_at <= nearby_at;
+    Some(if nearby {
+        SETTLE_NEARBY
+    } else {
+        SETTLE_UNKNOWN
+    })
+}
 
 /// QUIC keep-alive and idle timeout on every connection (Pulse #500/#501): a peer that vanished
 /// without a close is noticed within `QUIC_MAX_IDLE`, so a dead connection does not linger in the
@@ -1260,23 +1285,13 @@ impl Mesh {
             return;
         }
         let now = now_ms();
-        let window = {
+        let (nearby_at, failed_at) = {
             let map = self.paths.lock().unwrap_or_else(|e| e.into_inner());
-            match map.get(peer) {
-                Some(p)
-                    if p.nearby_at
-                        .is_some_and(|t| now.saturating_sub(t) < NEARBY_FRESH_MS) =>
-                {
-                    SETTLE_NEARBY
-                }
-                Some(p)
-                    if p.settle_failed_at
-                        .is_some_and(|t| now.saturating_sub(t) < SETTLE_SKIP_MS) =>
-                {
-                    return;
-                }
-                _ => SETTLE_UNKNOWN,
-            }
+            map.get(peer)
+                .map_or((None, None), |p| (p.nearby_at, p.settle_failed_at))
+        };
+        let Some(window) = settle_window(nearby_at, failed_at, now) else {
+            return;
         };
         let started = Instant::now();
         while started.elapsed() < window {
@@ -1881,5 +1896,53 @@ impl SyncMesh {
     /// Close the endpoint and its handlers. The runtime stops when the last holder drops this.
     pub fn shutdown(&self) {
         self.rt.block_on(self.mesh.shutdown());
+    }
+}
+
+#[cfg(test)]
+mod path_rule_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_peer_on_this_network_is_nearby() {
+        let label = |remote: &str, local: Option<&str>| {
+            address_label(
+                remote.parse().expect("an address"),
+                local.map(|ip| ip.parse().expect("an address")),
+            )
+        };
+        assert_eq!(label("192.168.1.9", Some("192.168.1.5")), PathLabel::Nearby);
+        assert_eq!(label("10.8.0.2", Some("192.168.1.5")), PathLabel::Direct);
+        assert_eq!(
+            label("10.8.0.2", Some("::ffff:10.8.0.7")),
+            PathLabel::Nearby
+        );
+        assert_eq!(label("203.0.113.4", Some("192.168.1.5")), PathLabel::Direct);
+        assert_eq!(label("192.168.1.9", None), PathLabel::Nearby);
+        assert_eq!(label("192.168.1.9", Some("0.0.0.0")), PathLabel::Nearby);
+        assert_eq!(label("203.0.113.4", None), PathLabel::Direct);
+    }
+
+    #[test]
+    fn a_dial_does_not_wait_for_a_peer_that_has_left_the_network() {
+        let now = 10_000_000;
+        assert_eq!(settle_window(None, None, now), Some(SETTLE_UNKNOWN));
+        assert_eq!(
+            settle_window(Some(now - 5_000), None, now),
+            Some(SETTLE_NEARBY)
+        );
+        assert_eq!(
+            settle_window(Some(now - 5_000), Some(now - 1_000), now),
+            None
+        );
+        assert_eq!(
+            settle_window(Some(now - 70_000), Some(now - 61_000), now),
+            Some(SETTLE_UNKNOWN)
+        );
+        assert_eq!(
+            settle_window(Some(now - 1_000), Some(now - 5_000), now),
+            Some(SETTLE_NEARBY)
+        );
+        assert_eq!(settle_window(None, Some(now - 1_000), now), None);
     }
 }

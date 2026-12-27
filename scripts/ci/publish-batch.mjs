@@ -21,8 +21,43 @@ function git(root, args) {
   return result.stdout;
 }
 
+// What a full commit sha names never changes, so each answer about one is asked for once.
+const FULL_SHA = /^[0-9a-f]{40}$/;
+const texts = new Map();
+const commits = new Map();
+const textKey = (root, commit, file) => JSON.stringify([root, commit, file]);
+
+/** Reads the files of one full commit sha in one start of git, for gitFile to answer from. It remembers nothing it is not sure of. */
+export function loadFiles(root, commit, files) {
+  const wanted = FULL_SHA.test(commit) ? [...new Set(files)].filter((file) => !file.includes("\n") && !texts.has(textKey(root, commit, file))) : [];
+  if (wanted.length === 0) return;
+  const input = [`${commit}^{commit}`, ...wanted.map((file) => `${commit}:${file}`)].map((line) => `${line}\n`).join("");
+  const result = spawnSync("git", ["-C", root, "cat-file", "--batch"], { input, maxBuffer: MAX_OUTPUT, windowsHide: true });
+  if (result.error || result.status !== 0) return;
+  let at = 0;
+  const next = () => {
+    const end = result.stdout.indexOf(10, at);
+    const header = result.stdout.toString("utf8", at, end);
+    at = end + 1;
+    const object = /^[0-9a-f]{40} (blob|tree|commit|tag) (\d+)$/.exec(header);
+    if (!object) return { type: header.endsWith(" missing") ? "missing" : "unknown", text: null };
+    const text = result.stdout.toString("utf8", at, at + Number(object[2]));
+    at += Number(object[2]) + 1;
+    return { type: object[1], text };
+  };
+  // Without the commit every file is missing, which says nothing about the commit.
+  if (next().type !== "commit") return;
+  for (const file of wanted) {
+    const { type, text } = next();
+    if (type === "blob" || type === "missing") texts.set(textKey(root, commit, file), text);
+  }
+}
+
 /** The text of `file` at `commit`, or null when the commit has no such file. */
 export function gitFile(root, commit, file) {
+  loadFiles(root, commit, [file]);
+  const key = textKey(root, commit, file);
+  if (texts.has(key)) return texts.get(key);
   const result = spawnSync("git", ["-C", root, "show", `${commit}:${file}`], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
   return result.status === 0 ? result.stdout : null;
 }
@@ -30,9 +65,13 @@ export function gitFile(root, commit, file) {
 /** The full sha of `commit` in this checkout; throws when it is not a commit. */
 export function resolveCommit(root, commit) {
   if (!COMMIT_NAME.test(commit)) throw new Error(`not a commit name: ${JSON.stringify(commit)}`);
+  const key = JSON.stringify([root, commit]);
+  if (commits.has(key)) return commits.get(key);
   const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${commit}^{commit}`], { encoding: "utf8" });
   if (result.status !== 0) throw new Error(`not a commit of this checkout: ${JSON.stringify(commit)}`);
-  return result.stdout.trim();
+  const sha = result.stdout.trim();
+  if (FULL_SHA.test(commit)) commits.set(key, sha);
+  return sha;
 }
 
 /** The part of a TOML line before a comment; a # inside quotes is kept. */
@@ -118,6 +157,7 @@ export function parseManifest(text) {
  */
 export function readWorkspace(root, commit) {
   const dirs = git(root, ["ls-tree", "--name-only", "-d", commit, "crates/"]).split("\n").filter(Boolean);
+  loadFiles(root, commit, ["Cargo.toml", "ci/known-red.json", ...dirs.map((dir) => `${dir}/Cargo.toml`)]);
   const shared = parseManifest(gitFile(root, commit, "Cargo.toml") ?? "").shared;
   const manifests = new Map();
   for (const dir of dirs) {

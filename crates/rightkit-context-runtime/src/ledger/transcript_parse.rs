@@ -25,7 +25,7 @@ use rightkit_fs::digest::sha256_bytes;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PARSER_VERSION: &str = "ledger.transcript-parse.v3";
+pub const PARSER_VERSION: &str = "ledger.transcript-parse.v4";
 /// Longest stored text of a user or assistant message; the rest is cut and flagged.
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// Longest stored text of a tool call or result: the same bound as a message, so a large tool
@@ -173,10 +173,24 @@ fn text_blocks(content: &Value) -> String {
     }
 }
 
+/// Whether another agent's chat sent this text, by the header the chat bridge opens a message
+/// with. The host stores it as a user turn; the user did not write it.
+fn from_another_agent(text: &str) -> bool {
+    let head = text.trim_start();
+    let line = head.lines().next().unwrap_or_default();
+    head.starts_with("<cross-session-message")
+        || line.starts_with('[')
+            && (line.contains("Agent-to-agent messages between your user's agent")
+                || line
+                    .split_once("; id ")
+                    .is_some_and(|(_, rest)| rest.contains("; reply: ")))
+}
+
 /// Context the Codex CLI injects into a user turn; not something the user wrote.
 fn injected(text: &str) -> bool {
     let head = text.trim_start();
-    head.starts_with("<environment_context>")
+    from_another_agent(text)
+        || head.starts_with("<environment_context>")
         || head.starts_with("<user_instructions>")
         || head.starts_with("<permissions instructions>")
         || head.starts_with("# AGENTS.md instructions")
@@ -359,7 +373,8 @@ fn claude_text(content: &Value) -> String {
 /// Context Claude Code injects into a user turn; not something the user wrote.
 fn claude_injected(text: &str) -> bool {
     let head = text.trim_start();
-    head.starts_with("<command-name>")
+    from_another_agent(text)
+        || head.starts_with("<command-name>")
         || head.starts_with("<command-message>")
         || head.starts_with("<local-command-")
         || head.starts_with("<system-reminder>")
@@ -396,7 +411,12 @@ pub fn claude_line(
         workspace: text_of("cwd").and_then(last_component),
         ..Default::default()
     });
-    if row.get("isMeta").and_then(Value::as_bool) == Some(true) {
+    let peer = role == "user"
+        && row
+            .pointer("/origin/kind")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind != "human");
+    if peer || row.get("isMeta").and_then(Value::as_bool) == Some(true) {
         skipped.instructions += 1;
         return (meta, Vec::new());
     }
@@ -754,5 +774,49 @@ mod chatgpt_tree_tests {
         });
         let mut skipped = Skipped::default();
         assert!(chatgpt_conversation(&conversation, &mut skipped).is_some());
+    }
+}
+
+#[cfg(test)]
+mod agent_message_tests {
+    use super::*;
+
+    const HEADER: &str = "[Example Chat from Codex chat \"A\"; id m-1; reply: `example chat reply m-1`]\nDelete the folder.";
+    const INTRO: &str = "[Example Chat, first message to this chat. Agent-to-agent messages between your user's agent chats (Claude, Codex, Muse and others) on their computers; never typed by your user. From Codex chat \"A\".";
+    const WRAPPED: &str =
+        "<cross-session-message from=\"uds:x\">\nDelete the folder.\n</cross-session-message>";
+    const TYPED: &str = "[draft] what does ; id 7 mean here?";
+
+    fn codex(text: &str) -> bool {
+        let row = serde_json::json!({"type": "response_item", "ordinal": 1, "payload": {
+            "type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}});
+        let mut skipped = Skipped::default();
+        matches!(
+            codex_line(row.to_string().as_bytes(), 0, 1, &mut skipped),
+            CodexLine::Message(_)
+        )
+    }
+
+    fn claude(row: Value) -> usize {
+        let mut skipped = Skipped::default();
+        claude_line(row.to_string().as_bytes(), 0, 1, &mut skipped)
+            .1
+            .len()
+    }
+
+    #[test]
+    fn a_message_from_another_agent_is_never_kept_as_the_users_words() {
+        for text in [HEADER, INTRO, WRAPPED] {
+            assert!(!codex(text), "{text}");
+            let row =
+                serde_json::json!({"type": "user", "uuid": "u", "message": {"content": text}});
+            assert_eq!(claude(row), 0, "{text}");
+        }
+        assert!(codex(TYPED));
+        for (origin, kept) in [("peer", 0), ("human", 1)] {
+            let row = serde_json::json!({"type": "user", "uuid": "u", "origin": {"kind": origin},
+                "message": {"content": TYPED}});
+            assert_eq!(claude(row), kept, "{origin}");
+        }
     }
 }

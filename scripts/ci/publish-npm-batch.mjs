@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { npmSystemsFor } from "./check-systems.mjs";
-import { gitFile, resolveCommit } from "./publish-batch.mjs";
+import { gitFile, loadFiles, resolveCommit } from "./publish-batch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const REPOSITORY = "bogusyogi/rightkit";
@@ -48,7 +48,9 @@ export function readNpmAt(root, commit) {
   const listed = spawnSync("git", ["-C", root, "ls-tree", "--name-only", "-d", commit, "packages/"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (listed.status !== 0) throw new Error(`git ls-tree ${commit} packages/ failed: ${String(listed.stderr).trim().slice(0, 300)}`);
   const units = new Map();
-  for (const dir of listed.stdout.split("\n").filter(Boolean)) {
+  const dirs = listed.stdout.split("\n").filter(Boolean);
+  loadFiles(root, commit, dirs.map((dir) => `${dir}/package.json`));
+  for (const dir of dirs) {
     const text = gitFile(root, commit, `${dir}/package.json`);
     if (text === null) continue;
     const manifest = JSON.parse(text);

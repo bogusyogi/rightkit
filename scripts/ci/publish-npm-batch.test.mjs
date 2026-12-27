@@ -1,41 +1,19 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 import { main, orderPackages, passedNpmChecks, readNpmAt, REPOSITORY, WORKFLOW } from "./publish-npm-batch.mjs";
+import { commit, git, repo } from "./fixture-repo.mjs";
 
-const made = [];
-after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 
 const T0 = Date.parse("2026-12-26T10:00:00Z");
 
-function git(cwd, args) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-}
-
-/** Writes files into the repository and commits them; returns the new commit. */
-function commit(dir, files, message = "change") {
-  for (const [file, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    fs.writeFileSync(path.join(dir, file), text);
-  }
-  git(dir, ["add", "-A"]);
-  git(dir, ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message]);
-  return git(dir, ["rev-parse", "HEAD"]);
-}
-
 /** A new repository with one commit holding packages: name -> package.json fields (version 1.0.0 unless given). Returns { root, sha }. */
 function repoWith(packages) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "publish-npm-batch-"));
-  made.push(root);
-  git(root, ["init", "-q", "-b", "main"]);
   const files = {};
   for (const [name, fields] of Object.entries(packages)) files[`packages/${name}/package.json`] = JSON.stringify({ name, version: "1.0.0", ...fields });
-  return { root, sha: commit(root, files, "base") };
+  const { dir: root, sha } = repo(files);
+  return { root, sha };
 }
 
 /**

@@ -4,6 +4,7 @@
 // name); long-paths.3561a4722.txt is every tracked path of 3561a4722 (the tree run 38363145934 checked out) that the rule
 // reports, 829 of them, the count SwiftRight's docs/sr0-status.md recorded for that run.
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { spawnSync } from "./background-process.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -206,7 +207,7 @@ test("CA-11 distinct negative: core.longpaths enabled only after the checkout do
  * the app check (the `app-rules` step the gate runs) over HEAD, and return { status, stdout }. */
 function gate(t, dir, contents, rules, origin = "https://github.com/Orthic-Labs/swiftright.git") {
   const { root } = tree(t, dir, contents);
-  const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.longpaths=true", ...args], { cwd: root, encoding: "utf8" });
+  const git = (...args) => withoutGit(root, args) ? { status: 0 } : spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.longpaths=true", ...args], { cwd: root, encoding: "utf8" });
   assert.equal(git("init", "-q").status, 0);
   if (origin) assert.equal(git("remote", "add", "origin", origin).status, 0);
   assert.equal(git("add", "-A").status, 0);

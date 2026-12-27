@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.6
+
+- `plugin::win` (`com::read_operation`): requires `request.request_type == 1` (`WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR`) and returns `Refusal::Unsupported` (`NTE_NOT_SUPPORTED`) for any other request type.
+- `plugin::win` (`com::IPluginAuthenticator::cancel_operation`): catches panics across the COM ABI boundary matching `make_credential`, `get_assertion`, and `get_lock_status`.
+- `plugin::host` and `plugin::win::run_provider`: adds non-interactive `--quiet` and `--json` reporting modes (`ProviderInvocation`, `ProviderOutput`, `ProviderReport`, parent-console attachment when stdio is not redirected) so headless runs do not block on `MessageBoxW`; activates the COM server whenever the first argument is `-PluginActivated` regardless of trailing OS arguments (such as `-Embedding`) without showing a dialog, while rejecting trailing unknown CLI arguments on registration/status commands (or `-PluginActivated` in any non-first position) with exit code 2.
+- `plugin::win` (`ffi`): requires every allocating `webauthn.dll` export to pair with its matching `free_*` export during dynamic resolution so partial export tables fail closed (`ApiError::Missing`), and adds the Windows build-floor diagnostic helpers (`WindowsBuild`, `MIN_WINDOWS_BUILD`, `BuildFloorDiagnostic`, `diagnose_missing_exports`, `detected_windows_build`, `build_floor_diagnostic`, floor `>= 10.0.26100.6725`).
+
 ## 0.2.5
 - Additive, not compiled: `plugin::engine::Methods::VAULT`, the vault engine's four passkey method names, moved from the RightPass Windows provider.
 ## 0.2.4

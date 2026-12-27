@@ -206,12 +206,13 @@ impl TrustEntry {
 
     /// Whether the record may be dropped to make room.
     fn evictable(&self) -> bool {
-        // A device that has proved its key keeps that memory: forgetting it would let a
-        // later request for the same fingerprint fall back to the weaker callback.
-        !self.decided
-            && self.label.is_empty()
-            && self.state != TrustState::Allow
-            && self.proof.is_none()
+        // A proven key counts for nothing here: a stranger can make a new one for every request.
+        !self.owner_knows()
+    }
+
+    /// Whether the owner has allowed, denied or named the device.
+    fn owner_knows(&self) -> bool {
+        self.decided || !self.label.is_empty() || self.state == TrustState::Allow
     }
 }
 
@@ -566,6 +567,14 @@ impl TrustStore {
         }
     }
 
+    /// Whether the owner has allowed, denied or named the device `subject`.
+    pub fn owner_knows(&self, subject: impl AsRef<str>) -> bool {
+        let fingerprint = normalize(subject.as_ref());
+        self.devices
+            .iter()
+            .any(|d| d.fingerprint == fingerprint && d.owner_knows())
+    }
+
     /// Count a request answered 403.
     pub fn refuse(&mut self, subject: impl AsRef<str>) {
         let fingerprint = normalize(subject.as_ref());
@@ -723,6 +732,21 @@ mod tests {
         assert_eq!(reloaded.list().len(), 3);
         // The device only sighted while the list was unreadable took the stored default.
         assert_eq!(reloaded.state_of(&sighted), TrustState::Deny);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strangers_with_a_new_certificate_each_never_push_out_a_known_device() {
+        let (mut trust, dir) = store();
+        let known = "f".repeat(64);
+        trust.set_state(&known, TrustState::Allow).unwrap();
+        for stranger in 0..=MAX_UNDECIDED {
+            let fingerprint = format!("{stranger:064x}");
+            trust.observe(&fingerprint, "", None, None, Some(PROOF_CERTIFICATE));
+        }
+        assert_eq!(trust.list().len(), MAX_UNDECIDED + 1);
+        assert!(trust.owner_knows(&known));
+        assert!(!trust.owner_knows(format!("{MAX_UNDECIDED:064x}")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

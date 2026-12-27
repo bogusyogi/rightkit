@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.3.0 (unpublished)
+## 0.3.1
+
+- Fixed: a peer reached at a private address on another subnet (a VPN, a routed network) was labelled nearby, which also let `on_live_nearby_path` pass for it. Nearby now needs the same network, as `path_is_nearby` already did; a private address alone counts only when the path names no local address. Tested on Linux only.
+- Fixed: after a peer left the network, each new relay dial waited 2 s for a direct path for up to ten minutes. A failed wait is now remembered: no wait for a minute, then the short one. Tested on Linux only.
+
+## 0.3.0
 
 - `RegistryTrust::members_and_ended`: active devices and the ids of revoked ones, from one read. Written, not compiled.
 - Additive, moved from a host, written, not compiled: `MeshCounts::record`.

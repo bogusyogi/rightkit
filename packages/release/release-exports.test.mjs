@@ -20,6 +20,7 @@ import {
   importsOutsideMap,
   pathAccessesInText,
   scanTree,
+  trackedFiles,
 } from "./test-support/release-exports-scan.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -228,6 +229,32 @@ test("the scan stays in its own checkout: a worktree or a clone inside the folde
   put("scratch/clone/other.mjs", use);
   assert.deepEqual(scanTree(root).imports.map((entry) => entry.file), ["own.mjs"]);
 });
+test("a consumer's committed and staged files are read, its untracked drafts are not", () => {
+  const root = tempRoot("rk-scan-");
+  const use = 'import "@rightkit/release/release.mjs";\n';
+  const git = (...args) => {
+    const ran = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
+    assert.equal(ran.status, 0, ran.stderr);
+  };
+  git("init", "-q");
+  writeFileSync(path.join(root, "committed.mjs"), use);
+  git("add", "committed.mjs");
+  git("commit", "-q", "-m", "x");
+  writeFileSync(path.join(root, "staged.mjs"), use);
+  git("add", "staged.mjs");
+  writeFileSync(path.join(root, "draft.mjs"), use);
+  assert.deepEqual(scanTree(root, trackedFiles(root)).imports.map((entry) => entry.file), ["committed.mjs", "staged.mjs"]);
+  assert.equal(scanTree(root).imports.length, 3);
+  // Git's own switch for a folder another account owns, as three app checkouts are on the Windows build machine.
+  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "true";
+  try {
+    assert.notEqual(spawnSync("git", ["-C", root, "ls-files"], { encoding: "utf8" }).status, 0);
+    assert.equal(trackedFiles(root).size, 2);
+  } finally {
+    delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+  }
+});
+
 test("a deep import outside the map is reported, one inside is not", () => {
   const inside = [{ file: "a.mjs", line: 1, subpath: "cargo-target.mjs" }];
   const outside = [{ file: "b.mjs", line: 2, subpath: "signing-agent-core.mjs" }, { file: "c.mjs", line: 3, subpath: "cargo-target.mjs/../release.mjs" }];
@@ -268,7 +295,7 @@ for (const dir of CHECKOUTS) {
   test(`${dir}: every deep import of @rightkit/release is a subpath the exports map lists`, { skip: checkoutSkip(dir) }, (t) => {
     const root = path.join(workspace, dir);
     assert.ok(existsSync(root), `${root} is missing`);
-    const { imports, pathAccesses } = scanTree(root);
+    const { imports, pathAccesses } = scanTree(root, trackedFiles(root));
     const outside = importsOutsideMap(imports, exportsMap);
     assert.deepEqual(outside.map((entry) => `${entry.file}:${entry.line} ${entry.subpath}`), [],
       `${dir} imports subpath(s) the map does not export. Add the module to the supported surface (an inventory row in docs/RELEASE-EXPORTS.md and a package.json entry) or move the code off it`);

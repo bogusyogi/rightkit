@@ -62,15 +62,44 @@ fn with_length(body: &[u8]) -> Vec<u8> {
 
 /// `/latest.json` announces 9.9.9 signed with `signature`; `/artifact` answers as `artifact` says.
 fn serve(signature: &str, artifact: Artifact) -> Server {
+    let signature = signature.to_owned();
+    listen(move |base, head| {
+        let half = &ARTIFACT[..ARTIFACT.len() / 2];
+        if head.starts_with("GET /latest.json ") {
+            return with_length(&manifest(&format!("{base}/artifact"), &signature));
+        }
+        match &artifact {
+            Artifact::Body(body) => with_length(body),
+            Artifact::ShortOfLength => response(
+                "200 OK",
+                &format!("Content-Length: {}\r\n", ARTIFACT.len()),
+                half,
+            ),
+            Artifact::ShortWithoutLength => response("200 OK", "", half),
+            Artifact::RedirectTo(to) => redirect(to),
+        }
+    })
+}
+
+fn manifest(url: &str, signature: &str) -> Vec<u8> {
+    serde_json::json!({ "version": "9.9.9", "tier": "patch", "url": url, "signature": signature })
+        .to_string()
+        .into_bytes()
+}
+
+fn redirect(to: &str) -> Vec<u8> {
+    response(
+        "302 Found",
+        &format!("Location: {to}\r\nSet-Cookie: session=fixture; Path=/\r\nContent-Length: 0\r\n"),
+        b"",
+    )
+}
+
+/// A server whose every answer is `answer(its own address, the request's head)`.
+fn listen(answer: impl Fn(&str, &str) -> Vec<u8> + Send + 'static) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let manifest = serde_json::json!({
-        "version": "9.9.9",
-        "tier": "patch",
-        "url": format!("{base}/artifact"),
-        "signature": signature,
-    })
-    .to_string();
+    let own = base.clone();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let log = requests.clone();
     std::thread::spawn(move || {
@@ -82,27 +111,8 @@ fn serve(signature: &str, artifact: Artifact) -> Server {
                 head.push(byte[0]);
             }
             let head = String::from_utf8_lossy(&head).into_owned();
-            let is_manifest = head.starts_with("GET /latest.json ");
+            let out = answer(&own, &head);
             log.lock().unwrap().push(head);
-            let half = &ARTIFACT[..ARTIFACT.len() / 2];
-            let out = if is_manifest {
-                with_length(manifest.as_bytes())
-            } else {
-                match &artifact {
-                    Artifact::Body(body) => with_length(body),
-                    Artifact::ShortOfLength => response(
-                        "200 OK",
-                        &format!("Content-Length: {}\r\n", ARTIFACT.len()),
-                        half,
-                    ),
-                    Artifact::ShortWithoutLength => response("200 OK", "", half),
-                    Artifact::RedirectTo(to) => response(
-                        "302 Found",
-                        &format!("Location: {to}\r\nContent-Length: 0\r\n"),
-                        b"",
-                    ),
-                }
-            };
             let _ = stream.write_all(&out);
         }
     });
@@ -232,4 +242,188 @@ fn the_download_client_refuses_plain_http() {
         1,
         "only the manifest was requested"
     );
+}
+
+/// The redirects of the GitHub source. Two servers stand in for GitHub's two hosts, under their real names.
+#[cfg(feature = "update-free")]
+mod github {
+    use super::super::super::github::follow_only;
+    use super::*;
+
+    const GITHUB: &str = "github.com";
+    const FILES: &str = "release-assets.githubusercontent.com";
+    const LOOKALIKES: [&str; 3] = [
+        "example.com",
+        "release-assets.githubusercontent.com.example.com",
+        "raw.githubusercontent.com",
+    ];
+
+    fn port(server: &Server) -> u16 {
+        Url::parse(&server.base).unwrap().port().unwrap()
+    }
+
+    /// The host that keeps the files.
+    fn files(signature: &'static str, github_port: Arc<Mutex<u16>>) -> Server {
+        listen(move |_, head| {
+            if head.starts_with("GET /latest.json ") {
+                let github = *github_port.lock().unwrap();
+                let url = format!("http://{GITHUB}:{github}/download/v9.9.9/app");
+                with_length(&manifest(&url, signature))
+            } else {
+                with_length(ARTIFACT)
+            }
+        })
+    }
+
+    struct Hosts {
+        github: Server,
+        files: Server,
+    }
+
+    /// `github.com`: the feed takes two redirects as it does there, and `/direct.json` none. The app's file goes to
+    /// `host` on the port of the files' server, after `extra` more redirects.
+    fn hosts(signature: &'static str, host: &'static str, extra: usize) -> Hosts {
+        let github_port = Arc::new(Mutex::new(0));
+        let files = files(signature, github_port.clone());
+        let at = port(&files);
+        let github = listen(move |base, head| {
+            let own = format!(
+                "http://{GITHUB}:{}",
+                Url::parse(base).unwrap().port().unwrap()
+            );
+            let path = head.split(' ').nth(1).unwrap_or_default();
+            match path {
+                "/direct.json" => {
+                    with_length(&manifest(&format!("{own}/download/v9.9.9/app"), signature))
+                }
+                "/latest/download/latest.json" => {
+                    redirect(&format!("{own}/download/v9.9.9/latest.json"))
+                }
+                "/download/v9.9.9/latest.json" => {
+                    redirect(&format!("http://{FILES}:{at}/latest.json"))
+                }
+                _ => {
+                    let done = path.matches("/again").count();
+                    if done < extra {
+                        redirect(&format!("{own}{path}/again"))
+                    } else {
+                        redirect(&format!("http://{host}:{at}/app"))
+                    }
+                }
+            }
+        });
+        *github_port.lock().unwrap() = port(&github);
+        Hosts { github, files }
+    }
+
+    impl Hosts {
+        /// What an app gets that reads `path` and allows redirects over `scheme`, or none without one.
+        fn update(
+            &self,
+            path: &str,
+            scheme: Option<&'static str>,
+        ) -> Result<Vec<u8>, TransportError> {
+            let app = app();
+            let (github, files) = (port(&self.github), port(&self.files));
+            let updater = app
+                .handle()
+                .updater_builder()
+                .endpoints(vec![
+                    Url::parse(&format!("http://{GITHUB}:{github}{path}")).unwrap()
+                ])
+                .unwrap()
+                .pubkey(PUBKEY)
+                .no_proxy()
+                .timeout(DEADLINE)
+                .configure_client(move |client| {
+                    let policy = match scheme {
+                        Some(scheme) => follow_only(
+                            scheme,
+                            vec![format!("{GITHUB}:{github}"), format!("{FILES}:{files}")],
+                        ),
+                        None => redirect_policy(),
+                    };
+                    // Every name leads here, so that a redirect wrongly followed is seen.
+                    LOOKALIKES
+                        .iter()
+                        .chain(&[GITHUB, FILES])
+                        .fold(client.referer(false).redirect(policy), |client, name| {
+                            client.resolve(name, ([127, 0, 0, 1], 0).into())
+                        })
+                })
+                .build()
+                .unwrap();
+            let update = tauri::async_runtime::block_on(updater.check())
+                .map_err(map_plugin_error)?
+                .expect("9.9.9 is offered");
+            download(&update)
+        }
+    }
+
+    #[test]
+    fn a_release_is_fetched_through_githubs_redirects_and_nothing_goes_with_them() {
+        let hosts = hosts(SIGNATURE, FILES, 0);
+        assert_eq!(
+            hosts
+                .update("/latest/download/latest.json", Some("http"))
+                .unwrap(),
+            ARTIFACT
+        );
+        let (github, files) = (hosts.github.requests(), hosts.files.requests());
+        assert_eq!((github.len(), files.len()), (3, 2), "{github:?} {files:?}");
+        for head in github.iter().chain(&files) {
+            let head = head.to_ascii_lowercase();
+            for name in ["authorization", "cookie", "referer"] {
+                assert!(!head.contains(&format!("\r\n{name}:")), "{head}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_signed_with_another_key_is_refused_after_a_good_redirect() {
+        let hosts = hosts(OTHER_KEY_SIGNATURE, FILES, 0);
+        assert_eq!(
+            hosts.update("/direct.json", Some("http")),
+            Err(TransportError::Verify)
+        );
+        assert_eq!(hosts.files.requests().len(), 1, "the file was not fetched");
+    }
+
+    /// The refused download asks GitHub `asked` times, and the other host never.
+    fn refused(hosts: &Hosts, path: &str, scheme: Option<&'static str>, asked: usize) {
+        assert_eq!(hosts.update(path, scheme), Err(TransportError::Network));
+        assert_eq!(hosts.github.requests().len(), asked);
+        assert!(
+            hosts.files.requests().is_empty(),
+            "the redirect was followed"
+        );
+    }
+
+    #[test]
+    fn a_redirect_to_another_host_is_not_followed() {
+        for host in LOOKALIKES {
+            refused(&hosts(SIGNATURE, host, 0), "/direct.json", Some("http"), 2);
+        }
+    }
+
+    #[test]
+    fn a_redirect_to_plain_http_is_not_followed() {
+        refused(
+            &hosts(SIGNATURE, FILES, 0),
+            "/latest/download/latest.json",
+            Some("https"),
+            1,
+        );
+    }
+
+    #[test]
+    fn one_redirect_too_many_is_not_followed() {
+        // The feed's two redirects are followed in the first test; here the third would reach the files.
+        refused(&hosts(SIGNATURE, FILES, 2), "/direct.json", Some("http"), 4);
+    }
+
+    #[test]
+    fn every_other_source_still_follows_none() {
+        refused(&hosts(SIGNATURE, FILES, 0), "/direct.json", None, 2);
+    }
 }

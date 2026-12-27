@@ -280,7 +280,7 @@ test("the npm check job names are the owner's: linux as before, another system i
 
 const PROOF = "scripts/ci/publish-npm-proof.mjs";
 function assertProofOrder(src) {
-  assert.match(src, /import \{ knownRed \} from "\.\/publish-batch\.mjs";/, "the proof reads ci/known-red.json through the reader both publishing routes share");
+  assert.match(src, /import \{[^}]*\bknownRed\b[^}]*\} from "\.\/publish-batch\.mjs";/, "the proof reads ci/known-red.json through the reader both publishing routes share");
   const known = src.indexOf("knownRed(root, sha, name, { dir: packageDir })");
   const systems = src.indexOf("const systems = given ?? systemsOfPackage(packageDir, root);");
   const loop = src.indexOf("for (const runId of runIds)");

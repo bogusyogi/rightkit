@@ -184,6 +184,8 @@ Code that reaches into the installed package by file path instead of by specifie
 | `sign-windows.mjs` | pulse | `scripts/release/windows-payload.mjs:310` | spawns the signer script with Node | exported |
 | `stage-binary.mjs` | pulse | `scripts/release/windows-payload.mjs:219` | dynamic import of a file URL | exported |
 | `stage-xcframework.mjs` | heardright | `.gate.toml:11` | runs the file with Node | exported |
+| `templates/nsis-app-hooks.nsh` | heardright | `docs/regression/shutdown.ps1:28` | reads the template as text to check that an install stops the running app | not exported |
+| `templates/nsis-install.ps1` | heardright | `docs/regression/lock-test.ps1:4` | runs the shipped install step in a test of a locked file | not exported |
 | `templates/nsis-in-place-upgrade.nsi` | heardright | `tauri-app-next/tests/desktop_preflight.py:216` | expects this path as the installer template in its Tauri settings | not exported |
 | `upload-release.mjs` | heardright | `tauri-app-next/scripts/test-release-build-upload-contract.mjs:46` | reads the file as text for a contract test | not exported |
 

@@ -11884,7 +11884,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12204,7 +12204,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "comrak",
@@ -12499,7 +12499,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-agent-task-journal",
@@ -12806,7 +12806,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-disk-cleanup"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-cli",
@@ -13427,7 +13427,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-launcher"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "rightkit-child-process",
  "rightkit-file-watch",
@@ -13957,7 +13957,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mesh"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",
@@ -14215,7 +14215,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -14523,7 +14523,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc 0.2.191",
  "portable-pty",
@@ -14760,7 +14760,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "libc 0.2.191",
  "rcgen",
@@ -15028,7 +15028,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "block2",
  "futures-util",

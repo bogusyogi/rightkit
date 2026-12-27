@@ -78,19 +78,37 @@ impl FreeUpdates {
         windows: &[&str],
         unavailable: impl FnOnce(String),
     ) -> HostServicesBuilder {
-        if let Ok(root) = data_root {
-            let retired = self.retired;
-            // A credential store can block, so not on the thread that starts the app.
-            if !root.join(REMOVED).exists() {
-                std::thread::spawn(move || remove_license(retired, &root));
-            }
+        register_free(
+            self.host(app),
+            self.retired,
+            builder,
+            data_root,
+            windows,
+            unavailable,
+        )
+    }
+}
+
+/// What [`FreeUpdates::register`] says, for whichever source `host` reads.
+pub(super) fn register_free(
+    host: Result<UpdateHost, String>,
+    retired: &'static [(&'static str, &'static str)],
+    builder: HostServicesBuilder,
+    data_root: Result<PathBuf, String>,
+    windows: &[&str],
+    unavailable: impl FnOnce(String),
+) -> HostServicesBuilder {
+    if let Ok(root) = data_root {
+        // A credential store can block, so not on the thread that starts the app.
+        if !root.join(REMOVED).exists() {
+            std::thread::spawn(move || remove_license(retired, &root));
         }
-        match self.host(app) {
-            Ok(host) => builder.update(ServiceTrust::for_labels(windows.iter().copied()), host),
-            Err(error) => {
-                unavailable(error);
-                builder
-            }
+    }
+    match host {
+        Ok(host) => builder.update(ServiceTrust::for_labels(windows.iter().copied()), host),
+        Err(error) => {
+            unavailable(error);
+            builder
         }
     }
 }

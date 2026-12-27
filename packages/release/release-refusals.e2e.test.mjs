@@ -1,5 +1,6 @@
 // Refusals of the real commands, each run as its own process on real files. Every case ends before a request leaves the machine.
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -38,6 +39,7 @@ function refused(run, status, pattern, label) {
 }
 
 function git(cwd, ...args) {
+  if (withoutGit(cwd, args)) return "";
   const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", env: CLEAN_ENV });
   assert.equal(run.status, 0, run.stderr);
 }

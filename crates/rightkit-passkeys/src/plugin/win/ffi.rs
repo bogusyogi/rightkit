@@ -15,18 +15,31 @@
 //! themselves, so a pointer the OS will read never comes from outside this file.
 
 use core::ffi::c_void;
+use std::os::windows::io::IntoRawHandle;
 use std::sync::OnceLock;
 
 use windows::core::{s, w, GUID, HRESULT, PCSTR, PCWSTR};
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HANDLE, HMODULE};
+use windows::Win32::System::Console::{
+    AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+    STD_OUTPUT_HANDLE,
+};
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
+use windows::Win32::System::Registry::{
+    RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
 };
 
-use crate::plugin::host::{bounded_len, ApiError};
+use crate::plugin::host::{
+    bounded_len, diagnose_missing_exports, ApiError, BuildFloorDiagnostic, WindowsBuild,
+};
+
+/// `WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR` (`pluginauthenticator.h`).
+pub const WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR: i32 = 1;
 
 /// `WEBAUTHN_PLUGIN_OPERATION_REQUEST` (pluginauthenticator.h). `requestType` is `WEBAUTHN_PLUGIN_REQUEST_TYPE`, whose
 /// only value is `CTAP2_CBOR = 1`.
@@ -102,9 +115,8 @@ type RemoveFn = unsafe extern "system" fn(*const GUID) -> HRESULT;
 type VerifyFn =
     unsafe extern "system" fn(*const UserVerificationRequest, *mut u32, *mut *mut u8) -> HRESULT;
 
-/// The resolved entry points. A missing one is `None`; its caller returns [`ApiError::Missing`].
 #[derive(Default)]
-pub struct Api {
+struct RawExports {
     add: Option<AddFn>,
     free_add: Option<FreeAddFn>,
     get_signing_key: Option<KeyFn>,
@@ -112,6 +124,19 @@ pub struct Api {
     free_public_key: Option<FreeBytesFn>,
     perform_verification: Option<VerifyFn>,
     free_verification: Option<FreeBytesFn>,
+    state: Option<StateFn>,
+    remove: Option<RemoveFn>,
+}
+
+/// The resolved entry points. Every allocating export is stored only as a pair with its matching `free_*` export; a
+/// partial table resolves to `None` and its caller returns [`ApiError::Missing`] rather than allocating without a
+/// matching free function.
+#[derive(Default)]
+pub struct Api {
+    add: Option<(AddFn, FreeAddFn)>,
+    get_signing_key: Option<(KeyFn, FreeBytesFn)>,
+    get_verification_key: Option<(KeyFn, FreeBytesFn)>,
+    perform_verification: Option<(VerifyFn, FreeBytesFn)>,
     state: Option<StateFn>,
     remove: Option<RemoveFn>,
 }
@@ -140,8 +165,8 @@ fn load() -> Api {
     // The module handle is deliberately never freed: the entry points must stay valid for the process lifetime.
     // SAFETY: for every `resolve` here, each field's type is the signature of the export it is bound to, from
     // webauthnplugin.h (functions) and pluginauthenticator.h (structs) of SDK 10.0.26100.0.
-    unsafe {
-        Api {
+    let raw = unsafe {
+        RawExports {
             add: resolve(module, s!("WebAuthNPluginAddAuthenticator")),
             free_add: resolve(module, s!("WebAuthNPluginFreeAddAuthenticatorResponse")),
             get_signing_key: resolve(module, s!("WebAuthNPluginGetOperationSigningPublicKey")),
@@ -152,7 +177,8 @@ fn load() -> Api {
             state: resolve(module, s!("WebAuthNPluginGetAuthenticatorState")),
             remove: resolve(module, s!("WebAuthNPluginRemoveAuthenticator")),
         }
-    }
+    };
+    Api::from_raw(raw)
 }
 
 pub fn api() -> &'static Api {
@@ -182,9 +208,49 @@ fn failed(hr: HRESULT) -> Option<ApiError> {
 }
 
 impl Api {
+    /// Pairs every allocating export with its matching `free_*` export so partial export tables fail closed.
+    fn from_raw(raw: RawExports) -> Self {
+        Api {
+            add: raw.add.zip(raw.free_add),
+            get_signing_key: raw.get_signing_key.zip(raw.free_public_key),
+            get_verification_key: raw.get_verification_key.zip(raw.free_public_key),
+            perform_verification: raw.perform_verification.zip(raw.free_verification),
+            state: raw.state,
+            remove: raw.remove,
+        }
+    }
+
+    /// Whether every required plugin authenticator export and its paired `free_*` export resolved.
+    pub fn is_complete(&self) -> bool {
+        self.add.is_some()
+            && self.get_signing_key.is_some()
+            && self.get_verification_key.is_some()
+            && self.perform_verification.is_some()
+            && self.state.is_some()
+            && self.remove.is_some()
+    }
+
+    /// Builds a Windows build-floor diagnostic (`>= 10.0.26100.6725`) when any required export is missing, using the
+    /// supplied OS version reading.
+    pub fn build_floor_diagnostic_with(
+        &self,
+        detected: Option<WindowsBuild>,
+    ) -> Option<BuildFloorDiagnostic> {
+        (!self.is_complete()).then(|| diagnose_missing_exports(detected))
+    }
+
+    /// Returns a Windows build-floor diagnostic (`>= 10.0.26100.6725`) when any required export is missing.
+    pub fn build_floor_diagnostic(&self) -> Option<BuildFloorDiagnostic> {
+        self.build_floor_diagnostic_with(detected_windows_build())
+    }
+
     /// A key blob the OS returns for `clsid`, copied and freed with `WebAuthNPluginFreePublicKeyResponse`.
-    fn key_blob(&self, call: Option<KeyFn>, clsid: &GUID) -> Result<Vec<u8>, ApiError> {
-        let call = call.ok_or(ApiError::Missing)?;
+    fn key_blob(
+        &self,
+        pair: Option<(KeyFn, FreeBytesFn)>,
+        clsid: &GUID,
+    ) -> Result<Vec<u8>, ApiError> {
+        let (call, free) = pair.ok_or(ApiError::Missing)?;
         let mut len = 0u32;
         let mut ptr: *mut u8 = core::ptr::null_mut();
         // SAFETY: `clsid` is a live GUID reference and both out-pointers are live locals.
@@ -193,7 +259,7 @@ impl Api {
             return Err(error);
         }
         let copied = copy_out(ptr, len);
-        if let (false, Some(free)) = (ptr.is_null(), self.free_public_key) {
+        if !ptr.is_null() {
             // SAFETY: `ptr` is the buffer the OS just returned and it is freed once.
             unsafe { free(ptr) };
         }
@@ -221,7 +287,7 @@ impl Api {
         username: &str,
         hint: &str,
     ) -> Result<Vec<u8>, ApiError> {
-        let perform = self.perform_verification.ok_or(ApiError::Missing)?;
+        let (perform, free) = self.perform_verification.ok_or(ApiError::Missing)?;
         let username = wide(username);
         let hint = wide(hint);
         let request = UserVerificationRequest {
@@ -239,7 +305,7 @@ impl Api {
             return Err(error);
         }
         let copied = copy_out(ptr, len);
-        if let (false, Some(free)) = (ptr.is_null(), self.free_verification) {
+        if !ptr.is_null() {
             // SAFETY: `ptr` is the buffer the OS just returned and it is freed once.
             unsafe { free(ptr) };
         }
@@ -257,7 +323,7 @@ impl Api {
         clsid: &GUID,
         authenticator_info: &[u8],
     ) -> Result<usize, ApiError> {
-        let add = self.add.ok_or(ApiError::Missing)?;
+        let (add, free_add) = self.add.ok_or(ApiError::Missing)?;
         let name = wide(name);
         let options = AddAuthenticatorOptions {
             authenticator_name: PCWSTR(name.as_ptr()),
@@ -285,10 +351,8 @@ impl Api {
         let key = copy_out(unsafe { (*response).pb_op_sign_pub_key }, unsafe {
             (*response).cb_op_sign_pub_key
         });
-        if let Some(free) = self.free_add {
-            // SAFETY: the response the OS just returned, freed once.
-            unsafe { free(response) };
-        }
+        // SAFETY: the response the OS just returned, freed once via the paired free export.
+        unsafe { free_add(response) };
         key.map(|key| key.len())
     }
 
@@ -335,4 +399,292 @@ pub fn show_notice(title: &str, text: &str, error: bool) {
             MB_OK | icon,
         )
     };
+}
+
+/// Attaches a GUI-subsystem provider process to its parent's console when standard output or error handles are not
+/// already redirected, so non-interactive CLI runs can write to the caller's terminal. Redirected handles (pipes,
+/// files) are left alone, and absence of a parent console is harmless.
+pub(crate) fn attach_parent_console() {
+    // SAFETY: plain Win32 call with no pointers; fails harmlessly when the parent has no console.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_err() {
+        return;
+    }
+    for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: plain Win32 query on a standard handle constant.
+        if unsafe { GetStdHandle(which) }.is_ok() {
+            continue;
+        }
+        if let Ok(console) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            let handle = HANDLE(console.into_raw_handle());
+            // SAFETY: `handle` is an open write handle to `CONOUT$`, intentionally leaked so the standard stream
+            // remains valid for the lifetime of the process.
+            let _ = unsafe { SetStdHandle(which, handle) };
+        }
+    }
+}
+
+fn reg_string(key: PCWSTR, name: PCWSTR) -> Option<String> {
+    let mut bytes: u32 = 0;
+    // SAFETY: `key` and `name` are static NUL-terminated wide strings; `pvdata` is null so only the required byte size
+    // is written to `bytes`.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key,
+            name,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut bytes),
+        )
+    }
+    .ok()
+    .ok()?;
+    if bytes == 0 || bytes > 512 {
+        return None;
+    }
+    let mut buf = vec![0u16; (bytes as usize) / 2 + 1];
+    let mut len = u32::try_from(buf.len().checked_mul(2)?).ok()?;
+    // SAFETY: `buf` is writable for `len` bytes, matching `pcbdata`.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key,
+            name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    }
+    .ok()
+    .ok()?;
+    let units = (len as usize / 2).min(buf.len());
+    let slice = buf.get(..units)?;
+    Some(
+        String::from_utf16_lossy(slice)
+            .trim_end_matches('\0')
+            .to_string(),
+    )
+}
+
+fn reg_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let mut value: u32 = 0;
+    let mut len = u32::try_from(core::mem::size_of::<u32>()).ok()?;
+    // SAFETY: `value` is a writable 4-byte local matching `len`.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key,
+            name,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut len),
+        )
+    }
+    .ok()
+    .ok()?;
+    (len == 4).then_some(value)
+}
+
+/// Reads the running Windows version (`major.minor.build.ubr`) from `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`,
+/// returning `None` if the registry values cannot be read or parsed.
+pub fn detected_windows_build() -> Option<WindowsBuild> {
+    let key = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let build_text = reg_string(key, w!("CurrentBuildNumber"))
+        .or_else(|| reg_string(key, w!("CurrentBuild")))?;
+    let build = build_text.trim().parse::<u32>().ok()?;
+    let major = reg_dword(key, w!("CurrentMajorVersionNumber")).unwrap_or(10);
+    let minor = reg_dword(key, w!("CurrentMinorVersionNumber")).unwrap_or(0);
+    let revision = reg_dword(key, w!("UBR")).unwrap_or(0);
+    Some(WindowsBuild::new(major, minor, build, revision))
+}
+
+/// Returns a Windows build-floor diagnostic (`>= 10.0.26100.6725`) if `webauthn.dll` lacks any required plugin
+/// authenticator export, or `None` if all exports resolved.
+pub fn build_floor_diagnostic() -> Option<BuildFloorDiagnostic> {
+    api().build_floor_diagnostic()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::plugin::host::MIN_WINDOWS_BUILD;
+
+    unsafe extern "system" fn noop_add(
+        _: *const AddAuthenticatorOptions,
+        _: *mut *mut AddAuthenticatorResponse,
+    ) -> HRESULT {
+        HRESULT(0)
+    }
+
+    unsafe extern "system" fn noop_free_add(_: *mut AddAuthenticatorResponse) {}
+
+    unsafe extern "system" fn noop_key(_: *const GUID, _: *mut u32, _: *mut *mut u8) -> HRESULT {
+        HRESULT(0)
+    }
+
+    unsafe extern "system" fn noop_free_bytes(_: *mut u8) {}
+
+    unsafe extern "system" fn noop_verify(
+        _: *const UserVerificationRequest,
+        _: *mut u32,
+        _: *mut *mut u8,
+    ) -> HRESULT {
+        HRESULT(0)
+    }
+
+    unsafe extern "system" fn noop_state(_: *const GUID, _: *mut i32) -> HRESULT {
+        HRESULT(0)
+    }
+
+    unsafe extern "system" fn noop_remove(_: *const GUID) -> HRESULT {
+        HRESULT(0)
+    }
+
+    fn full_raw_exports() -> RawExports {
+        RawExports {
+            add: Some(noop_add),
+            free_add: Some(noop_free_add),
+            get_signing_key: Some(noop_key),
+            get_verification_key: Some(noop_key),
+            free_public_key: Some(noop_free_bytes),
+            perform_verification: Some(noop_verify),
+            free_verification: Some(noop_free_bytes),
+            state: Some(noop_state),
+            remove: Some(noop_remove),
+        }
+    }
+
+    #[test]
+    fn partial_export_tables_without_paired_free_fail_closed() {
+        static ADD_CALLED: AtomicUsize = AtomicUsize::new(0);
+        static KEY_CALLED: AtomicUsize = AtomicUsize::new(0);
+        static VERIFY_CALLED: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "system" fn counting_add(
+            _: *const AddAuthenticatorOptions,
+            _: *mut *mut AddAuthenticatorResponse,
+        ) -> HRESULT {
+            ADD_CALLED.fetch_add(1, Ordering::SeqCst);
+            HRESULT(0)
+        }
+        unsafe extern "system" fn counting_key(
+            _: *const GUID,
+            _: *mut u32,
+            _: *mut *mut u8,
+        ) -> HRESULT {
+            KEY_CALLED.fetch_add(1, Ordering::SeqCst);
+            HRESULT(0)
+        }
+        unsafe extern "system" fn counting_verify(
+            _: *const UserVerificationRequest,
+            _: *mut u32,
+            _: *mut *mut u8,
+        ) -> HRESULT {
+            VERIFY_CALLED.fetch_add(1, Ordering::SeqCst);
+            HRESULT(0)
+        }
+
+        let guid = GUID::from_u128(1);
+
+        let no_free_add = Api::from_raw(RawExports {
+            add: Some(counting_add),
+            free_add: None,
+            ..full_raw_exports()
+        });
+        assert!(!no_free_add.is_complete());
+        assert_eq!(
+            no_free_add.add_authenticator("Test", &guid, &[0xa0]),
+            Err(ApiError::Missing)
+        );
+        assert_eq!(ADD_CALLED.load(Ordering::SeqCst), 0);
+
+        let no_free_key = Api::from_raw(RawExports {
+            get_signing_key: Some(counting_key),
+            get_verification_key: Some(counting_key),
+            free_public_key: None,
+            ..full_raw_exports()
+        });
+        assert!(!no_free_key.is_complete());
+        assert_eq!(
+            no_free_key.operation_signing_key(&guid),
+            Err(ApiError::Missing)
+        );
+        assert_eq!(
+            no_free_key.user_verification_key(&guid),
+            Err(ApiError::Missing)
+        );
+        assert_eq!(KEY_CALLED.load(Ordering::SeqCst), 0);
+
+        let no_free_verify = Api::from_raw(RawExports {
+            perform_verification: Some(counting_verify),
+            free_verification: None,
+            ..full_raw_exports()
+        });
+        assert!(!no_free_verify.is_complete());
+        assert_eq!(
+            no_free_verify.perform_user_verification(0, &guid, "user", "hint"),
+            Err(ApiError::Missing)
+        );
+        assert_eq!(VERIFY_CALLED.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn complete_and_incomplete_export_tables_drive_build_floor_diagnostic() {
+        let complete = Api::from_raw(full_raw_exports());
+        assert!(complete.is_complete());
+        assert_eq!(
+            complete.build_floor_diagnostic_with(Some(WindowsBuild::new(10, 0, 22631, 4602))),
+            None
+        );
+
+        let incomplete = Api::default();
+        assert!(!incomplete.is_complete());
+        let diag =
+            incomplete.build_floor_diagnostic_with(Some(WindowsBuild::new(10, 0, 26100, 6724)));
+        assert_eq!(
+            diag.as_ref().map(|d| (d.required, d.meets_floor)),
+            Some((MIN_WINDOWS_BUILD, false))
+        );
+    }
+
+    #[test]
+    fn paired_add_always_invokes_free_add_even_on_bad_result() {
+        static FREED: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "system" fn alloc_empty_response(
+            _: *const AddAuthenticatorOptions,
+            out: *mut *mut AddAuthenticatorResponse,
+        ) -> HRESULT {
+            let boxed = Box::new(AddAuthenticatorResponse {
+                cb_op_sign_pub_key: 0,
+                pb_op_sign_pub_key: core::ptr::null_mut(),
+            });
+            // SAFETY: `out` is the caller's live local out-pointer.
+            unsafe { *out = Box::into_raw(boxed) };
+            HRESULT(0)
+        }
+
+        unsafe extern "system" fn free_boxed_response(ptr: *mut AddAuthenticatorResponse) {
+            FREED.fetch_add(1, Ordering::SeqCst);
+            // SAFETY: `ptr` was created with `Box::into_raw` in `alloc_empty_response` and is freed once.
+            drop(unsafe { Box::from_raw(ptr) });
+        }
+
+        let api = Api::from_raw(RawExports {
+            add: Some(alloc_empty_response),
+            free_add: Some(free_boxed_response),
+            ..full_raw_exports()
+        });
+        let guid = GUID::from_u128(2);
+        assert_eq!(
+            api.add_authenticator("Test", &guid, &[0xa0]),
+            Err(ApiError::BadResult)
+        );
+        assert_eq!(FREED.load(Ordering::SeqCst), 1);
+    }
 }

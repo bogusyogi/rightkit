@@ -1,4 +1,5 @@
 import test from "node:test";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -12,6 +13,7 @@ import { validateManifest } from "../ci/manifest.mjs";
 import { renderLanes } from "../ci/sync.mjs";
 
 const git = (cwd, ...args) => {
+  if (withoutGit(cwd, args)) return "";
   const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();

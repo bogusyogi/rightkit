@@ -1,44 +1,16 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 import { main, proveCrate, proveCrates, WORKFLOW } from "./publish-proof.mjs";
+import { commit, git, repo } from "./fixture-repo.mjs";
 
 // Behaviour behind the lines of publish-proof.mjs that the mutation run found unobserved: a git that fails, a markdown file in a folder,
 // the root files, and another workflow or the check's own workflow changing between the tested commit and the wanted one.
 
-const made = [];
-after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 
 const REPO = "o/r";
 const TOKEN = "test-token";
-
-function git(cwd, args) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-}
-
-/** Writes files into the repository and commits them; returns the new commit. */
-function commit(dir, files, message = "change") {
-  for (const [file, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    fs.writeFileSync(path.join(dir, file), text);
-  }
-  git(dir, ["add", "-A"]);
-  git(dir, ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message]);
-  return git(dir, ["rev-parse", "HEAD"]);
-}
-
-/** A new repository with one commit of `files`. */
-function repo(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "publish-proof-lines-"));
-  made.push(dir);
-  git(dir, ["init", "-q", "-b", "main"]);
-  return { dir, sha: commit(dir, files, "base") };
-}
 
 const base = {
   "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',

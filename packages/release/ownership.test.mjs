@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { spawnSync } from "./background-process.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -69,7 +70,7 @@ const NEUTRAL = "let greeting = 'hello';";
 
 function app(files = {}) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "rk-ownership-")));
-  assert.equal(spawnSync("git", ["-C", root, "init", "-q"], { windowsHide: true }).status, 0);
+  assert.equal(withoutGit(root, ["init", "-q"]), true);
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), text);
@@ -340,7 +341,7 @@ function repositoryTrust(root, relPaths, kind = "third-party") {
 }
 
 function setOrigin(root) {
-  const git = (...a) => spawnSync("git", ["-C", root, ...a], { encoding: "utf8", windowsHide: true });
+  const git = (...a) => withoutGit(root, a) ? { status: 0 } : spawnSync("git", ["-C", root, ...a], { encoding: "utf8", windowsHide: true });
   assert.equal(git("init", "-q").status, 0);
   assert.equal(git("remote", "add", "origin", "git@github.com:Org/Repo.git").status, 0);
 }
@@ -385,7 +386,7 @@ test("node_modules local wrapper source and manifest are scanned while unrelated
 test("metadata repository identity uses approval canonicalization", () => {
   const root = app({ "src/main.rs": NEUTRAL });
   try {
-    const git = (...a) => spawnSync("git", ["-C", root, ...a], { encoding: "utf8", windowsHide: true });
+    const git = (...a) => withoutGit(root, a) ? { status: 0 } : spawnSync("git", ["-C", root, ...a], { encoding: "utf8", windowsHide: true });
     assert.equal(git("init", "-q").status, 0);
     assert.equal(git("remote", "add", "origin", "git@github.com:Org/Repo.git").status, 0);
     const found = scanApp(root, shipped);
@@ -423,7 +424,7 @@ test("only Git-listed tracked/untracked source is scanned; ignored source & meta
     "nested/.git/HEAD": "ref: refs/heads/main\n", "nested/src/auth.rs": SAMPLES["oauth.endpoint.openai"],
   });
   try {
-    const git = (...a) => spawnSync("git", ["-C", root, ...a], { windowsHide: true });
+    const git = (...a) => withoutGit(root, a) ? { status: 0 } : spawnSync("git", ["-C", root, ...a], { windowsHide: true });
     assert.equal(git("init", "-q").status, 0); assert.equal(git("add", ".gitignore", "src/tracked.rs").status, 0);
     const found = scanApp(root, shipped);
     for (const rel of ["src/tracked.rs", ".hidden/auth.rs", "vendor/lib.rs", "generated/auth.swift", "nested/src/auth.rs"]) assert.ok(found.some((f) => f.file === rel), rel);

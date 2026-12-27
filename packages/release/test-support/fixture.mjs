@@ -1,6 +1,7 @@
 // Fixture apps and spawn helpers shared by the release tests (release.test.mjs, admission.test.mjs, doctor-parity.test.mjs):
 // a committed fixture repository with a release config, the doctor entry points, and fake build tools for the host rows.
 import { tempRoot } from "./temp-roots.mjs";
+import { withoutGit } from "./fixture-git.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { createHash } from "node:crypto";
@@ -19,6 +20,7 @@ export const defaultBuildInputs = { include: ["package.json", "pnpm-lock.yaml", 
 export const hostPlatform = process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : process.platform;
 
 export function git(cwd, ...args) {
+  if (withoutGit(cwd, args)) return "";
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 

@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.2.0 (unpublished)
+## 0.2.1
+
+- Changed: the approval for `files.patch` and `files.manage` names each file by its full path, and a change that names more than one approval can show is refused.
+- Changed: `apps.launch` asks on every door for a Windows program named by its file path; an installed app opens at the local door as before.
+
+## 0.2.0
 - Security (not compiled): the page-read grant, the secret-typing page host and the `files.fetch` download host are read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).
 - Additive, moved from a host app, not compiled: `approvals::ShownRequest::unlock_answer` and `unlock::hub_signed_recovery_params`.
 - Moved from a host, not compiled: `approvals::{serve_session_request, outcome_state}`, `cli::REMOTE_TOOL_METHODS`, `owner_settings::{CLI_COMMANDS, TIGHTEN_ONLY}`, `agent_run::NeedAnswer::find` and feature `profile` with `Settings::profile_access`.

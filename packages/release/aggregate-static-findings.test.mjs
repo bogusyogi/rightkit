@@ -1,6 +1,7 @@
 // One fixture commit breaks four static rules at once (the HeardRight ship, 2026-12-19: four runs for four fast metadata checks).
 // A single app check must name every finding, and `right-release doctor` must judge the commits as `package` does.
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -12,6 +13,7 @@ import { withCargoNoticeHint } from "./rightkit-registry-resolver.mjs";
 import { withoutTripwire } from "./compiler-tripwire.mjs";
 
 const git = (cwd, ...args) => {
+  if (withoutGit(cwd, args)) return "";
   const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();

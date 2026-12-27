@@ -5,32 +5,18 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 import { checkJobName, countingDifference, main, outsideReads, proveNpmPackage, WORKFLOW } from "./publish-npm-proof.mjs";
+import { commit, repo } from "./fixture-repo.mjs";
 
 const REPO = "bogusyogi/rightkit";
 const PKG = "packages/fx-npm";
-const made = [];
-after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
-const tmp = (prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); made.push(dir); return dir; };
 
 function git(dir, ...args) {
   const result = spawnSync("git", ["-C", dir, "-c", "user.name=stand-in", "-c", "user.email=stand-in@example.invalid", ...args], { encoding: "utf8" });
   assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
   return result.stdout.trim();
-}
-
-/** A commit of the given files on top of the repository's head. */
-function commit(dir, files, message) {
-  for (const [file, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    fs.writeFileSync(path.join(dir, file), text);
-  }
-  git(dir, "add", "-A");
-  git(dir, "commit", "-q", "-m", message);
-  return git(dir, "rev-parse", "HEAD");
 }
 
 const BASE = {
@@ -56,9 +42,8 @@ const BASE = {
 
 /** A repository whose head is the tested commit; returns its dir and that commit. */
 function repository() {
-  const dir = tmp("rk-npm-proof-");
-  git(dir, "init", "-q", "-b", "main");
-  return { dir, tested: commit(dir, BASE, "base") };
+  const { dir, sha: tested } = repo(BASE);
+  return { dir, tested };
 }
 
 const checkRun = (sha, overrides = {}) => ({
@@ -309,12 +294,10 @@ test("refused: git that cannot read a tested commit's tree refuses the run with 
 });
 
 test("a dependency cycle between workspace packages ends, and the packages of the cycle count", async () => {
-  const dir = tmp("rk-npm-proof-");
-  git(dir, "init", "-q", "-b", "main");
-  const tested = commit(dir, {
+  const { dir, sha: tested } = repo({
     ...BASE,
     "packages/fx-dep/package.json": JSON.stringify({ name: "@rightkit/fx-dep", version: "1.0.0", dependencies: { "@rightkit/fx-npm": "workspace:*" } }),
-  }, "cycle");
+  });
   const wantedDocs = docsCommit(dir);
   await assert.doesNotReject(prove(dir, wantedDocs, { 7: checkRun(tested) }));
   const wantedDep = commit(dir, { "packages/fx-dep/index.js": "export const d = 2;\n" }, "dep in the cycle");

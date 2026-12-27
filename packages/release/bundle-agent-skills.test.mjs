@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ function fixture(t) {
   write("skills/graph/SKILL.md", "---\nname: graph\nhostRequirements:\n  - a graph\n---\n");
   write("skills/_shared/rules.md", "rules\n");
   write("LICENSE", "license\n");
-  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { cwd: source, encoding: "utf8" }).trim();
+  const git = (...args) => withoutGit(source, args) ? "" : execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { cwd: source, encoding: "utf8" }).trim();
   git("init", "-q");
   git("add", "-A");
   git("commit", "-qm", "skills");

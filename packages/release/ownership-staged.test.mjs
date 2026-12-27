@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +29,7 @@ const keywordManifest = {
 };
 
 function git(cwd, args) {
+  if (withoutGit(cwd, args)) return "";
   const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
   assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
   return String(result.stdout);

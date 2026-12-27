@@ -30,6 +30,17 @@ fn cfg_with(
     c
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
+#[test]
+fn a_platform_without_a_backend_refuses_to_open() {
+    let t = tree();
+    assert!(matches!(
+        Index::open(static_config(&t.root)),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn off_by_default_at_runtime() {
     let t = tree();

@@ -139,10 +139,8 @@ function sealedGitOut(checkout, args, options) {
 }
 
 export function repositoryOf(checkout) {
-  const top = runGit(checkout, ["rev-parse", "--show-toplevel"]).trim();
+  const [top, gitDir, objectFormat] = runGit(checkout, ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--show-object-format"]).trim().split(/\r?\n/);
   const canonical = fs.realpathSync.native(top);
-  const gitDir = runGit(canonical, ["rev-parse", "--absolute-git-dir"]).trim();
-  const objectFormat = runGit(canonical, ["rev-parse", "--show-object-format"]).trim() || "sha1";
   const { commonDir } = sealedRepoInfo(canonical);
   return { checkout: canonical, gitDir, commonDir, objectFormat, key: repoKey(keyPath(canonical)) };
 }

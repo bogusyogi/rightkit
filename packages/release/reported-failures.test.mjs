@@ -1,5 +1,6 @@
 // One test per failure an app reported against the release tool on 22 December 2026 (ids: RUSTRIGHT-GATE-ARCHITECTURE-SSOT.md section 2).
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -49,7 +50,7 @@ function put(dir, files) {
     fs.writeFileSync(path.join(dir, rel), text);
   }
 }
-const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (dir, ...args) => withoutGit(dir, args) ? "" : execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 function checkout(files) {
   const dir = folder(files);
   git(dir, "init", "-q");

@@ -1,6 +1,7 @@
 // Fixture repositories and helpers shared by the snapshot test files. Three files because every Windows snapshot lock nests its
 // process one job deeper: one process holds at most 98 of them, and the whole suite takes more.
 import assert from "node:assert/strict";
+import { withoutGit } from "./fixture-git.mjs";
 import crypto from "node:crypto";
 import { needsRealHost } from "./real-host.mjs";
 import fs from "node:fs";
@@ -20,6 +21,7 @@ fs.writeFileSync(emptyConfig, "[maintenance]\n\tauto = false\n"); // no backgrou
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
 
 export function git(cwd, ...args) {
+  if (withoutGit(cwd, args)) return "";
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
