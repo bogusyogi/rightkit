@@ -35,7 +35,7 @@ const EVENT_CLIENT_MESSAGE: c_int = 16;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 const FORMAT_STRING: c_int = 1;
 /// The major client API version this crate is written against.
-const API_MAJOR: u64 = 2;
+const API_MAJOR: std::ffi::c_ulong = 2;
 
 #[repr(C)]
 pub(crate) struct Event {
@@ -273,7 +273,7 @@ impl EmbeddedMpv {
         }
         let api = Arc::new(Api::open(&cfg.library)?);
         // SAFETY: takes no arguments.
-        let version = u64::from(unsafe { (api.client_api_version)() } as u32);
+        let version = unsafe { (api.client_api_version)() };
         if version >> 16 != API_MAJOR {
             return Err(MpvError::Launch(format!(
                 "libmpv client API {}, not {API_MAJOR}",
