@@ -19,6 +19,8 @@ The owner door has no order that runs caller-supplied code. Without a valid pass
 
 The owner door is built on Windows (since 0.5.0), macOS (0.6.0) and Linux (0.6.4). On any other system the crate builds the public door alone and `owner_session()` is `None`. The service sits behind the default feature `service`. A tool that only checks or mints passes depends on the crate with `default-features = false` and links no Tauri. On Windows the service needs one WebView2 binding feature: `wv2-0_39` (Tauri 2.12 and later, a default) or `wv2-0_38` (Tauri 2.11, with `default-features = false`).
 
+An app that puts more than one page in a window (`tauri/unstable`, `Window::add_child`) turns on `multiwebview`. Tauri stops listing such a window as a webview window; with the feature, orders for its label still reach the window's own page. The added pages take no orders.
+
 The name was used before: `rightkit-control` 0.1.1 to 0.3.0 on crates.io (October 2026) was the desktop input crate that became `rightkit-qa-driver` and then `rightkit-automation`. 0.4.0 and later share nothing with it but the name.
 
 ## Input on a native window

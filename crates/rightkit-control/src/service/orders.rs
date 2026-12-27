@@ -4,6 +4,7 @@ use super::input::{
     Button, Elapsed, KeyEv, Mouse, MouseEv,
 };
 use super::native;
+use super::page::Page;
 use super::position::{self, Area, PositionWindow};
 use super::probe::{self, MAX_WAIT_MS, SECRET_SELECTORS};
 use super::viewport::{self, PlacementGate, ViewportCfg, ViewportWindow};
@@ -13,7 +14,7 @@ use rightkit_daemon::ServiceError;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{Manager, Runtime, WebviewWindow};
+use tauri::{Manager, Runtime};
 
 #[derive(Clone)]
 pub struct ViewportCtx {
@@ -50,7 +51,7 @@ fn ok() -> Result<Out, Box<ServiceError>> {
     Ok(Out::Json(json!({"ok": true})))
 }
 
-struct NativeWindow<'a, R: Runtime>(&'a WebviewWindow<R>);
+struct NativeWindow<'a, R: Runtime>(&'a Page<R>);
 
 impl<R: Runtime> ViewportWindow for NativeWindow<'_, R> {
     fn apply(&self, width: u32, height: u32) -> Result<(), String> {
@@ -130,7 +131,7 @@ impl<R: Runtime> PositionWindow for NativeWindow<'_, R> {
 /// CDP puts a drop straight into the page. A window whose drops go to Tauri's own handler would
 /// never see one that way, so only a window declared with `dragDropEnabled: false` takes it.
 fn drop_order<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     params: &Value,
     label: &str,
 ) -> Result<Out, Box<ServiceError>> {
@@ -200,7 +201,7 @@ pub fn locator_of(params: &Value) -> Option<Value> {
 }
 
 pub fn resolve_click<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     params: &Value,
     wait: Duration,
 ) -> Result<Value, Box<ServiceError>> {
@@ -263,10 +264,7 @@ const WAIT_STATES: &[&str] = &[
     "attribute",
 ];
 
-fn wait_order<R: Runtime>(
-    win: &WebviewWindow<R>,
-    params: &Value,
-) -> Result<Out, Box<ServiceError>> {
+fn wait_order<R: Runtime>(win: &Page<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
     let state = params
         .get("state")
         .and_then(Value::as_str)
@@ -363,10 +361,7 @@ fn frame_of(params: &Value) -> Result<Option<Value>, Box<ServiceError>> {
     }
 }
 
-fn caret_order<R: Runtime>(
-    win: &WebviewWindow<R>,
-    params: &Value,
-) -> Result<Out, Box<ServiceError>> {
+fn caret_order<R: Runtime>(win: &Page<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
     let locator =
         locator_of(params).ok_or_else(|| bad("caret takes one of selector, role or text"))?;
     let mut request = json!({"op": "caret", "locator": locator});
@@ -376,7 +371,7 @@ fn caret_order<R: Runtime>(
     Ok(Out::Json(probe::run(win, request)?))
 }
 
-fn dom_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
+fn dom_order<R: Runtime>(win: &Page<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
     let locator =
         locator_of(params).ok_or_else(|| bad("dom takes one of selector, role or text"))?;
     let all = params.get("all").and_then(Value::as_bool) == Some(true);
@@ -392,7 +387,7 @@ fn dom_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, 
     Ok(Out::Json(reply))
 }
 
-pub fn webview_ax<R: Runtime>(win: &WebviewWindow<R>) -> Result<Value, Box<ServiceError>> {
+pub fn webview_ax<R: Runtime>(win: &Page<R>) -> Result<Value, Box<ServiceError>> {
     let mut reply = probe::run(win, json!({"op": "ax"}))?;
     reply["target"] = json!("webview");
     reply["visible"] = json!(win.is_visible().unwrap_or(false));
@@ -403,10 +398,7 @@ pub fn webview_ax<R: Runtime>(win: &WebviewWindow<R>) -> Result<Value, Box<Servi
     Ok(reply)
 }
 
-fn screenshot_order<R: Runtime>(
-    win: &WebviewWindow<R>,
-    params: &Value,
-) -> Result<Out, Box<ServiceError>> {
+fn screenshot_order<R: Runtime>(win: &Page<R>, params: &Value) -> Result<Out, Box<ServiceError>> {
     let extra: Vec<String> = params
         .get("mask")
         .and_then(Value::as_array)
@@ -459,7 +451,7 @@ fn key_press(spec: &str) -> Option<(u16, u64, String)> {
 pub fn route<R: Runtime>(
     method: &str,
     params: &Value,
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     label: &str,
     vp: &ViewportCtx,
     elapsed: Elapsed,

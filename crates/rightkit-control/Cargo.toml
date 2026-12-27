@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-control"
-version = "0.6.15"
+version = "0.6.16"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -15,9 +15,12 @@ service = ["dep:webkit2gtk", "dep:gtk", "dep:gtk-sys", "dep:gdk-sys", "dep:cairo
 wv2-0_38 = ["service", "dep:webview2_com_038"]
 wv2-0_39 = ["service", "dep:windows_062", "dep:webview2_com_039"]
 
+# For an app that puts more than one page in a window (tauri/unstable, `Window::add_child`): the window's
+# own page is still found once a second one is attached.
+multiwebview = ["service", "tauri/unstable"]
 # Only for tests/live_window, in this repository. The one file it compiles is in the package, so the
 # published feature builds; the test itself is not.
-live-window-test = ["service"]
+live-window-test = ["multiwebview"]
 
 [dependencies]
 ring = "0.17"

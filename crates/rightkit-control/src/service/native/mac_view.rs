@@ -1,13 +1,14 @@
 use crate::service::input::{
     dispatch_before, partly, run_before, Button, KeyEv, Mouse, MouseEv, ORDER_BUDGET,
 };
+use crate::service::page::Page;
 use std::cell::Cell;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use tauri::{Runtime, WebviewWindow};
+use tauri::Runtime;
 
 type Id = *mut c_void;
 type Sel = *const c_void;
@@ -293,7 +294,7 @@ fn poll_css_viewport(
 }
 
 fn wait_css_viewport<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     target: Option<(f64, f64)>,
 ) -> Result<(f64, f64), String> {
     let start = Instant::now();
@@ -375,14 +376,11 @@ impl Drop for UnconstrainedWindow {
     }
 }
 
-pub fn read_viewport<R: Runtime>(
-    win: &WebviewWindow<R>,
-    timeout: Duration,
-) -> Result<(f64, f64), String> {
+pub fn read_viewport<R: Runtime>(win: &Page<R>, timeout: Duration) -> Result<(f64, f64), String> {
     parse_css_viewport(&eval_with_timeout(win, CSS_VIEWPORT, timeout)?)
 }
 
-pub fn requires_exact_size<R: Runtime>(win: &WebviewWindow<R>) -> Result<bool, String> {
+pub fn requires_exact_size<R: Runtime>(win: &Page<R>) -> Result<bool, String> {
     on_view(win, |wk| unsafe {
         let window = msg!(Id; wk, "window");
         if window.is_null() {
@@ -392,11 +390,7 @@ pub fn requires_exact_size<R: Runtime>(win: &WebviewWindow<R>) -> Result<bool, S
     })?
 }
 
-pub fn apply_viewport<R: Runtime>(
-    win: &WebviewWindow<R>,
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
+pub fn apply_viewport<R: Runtime>(win: &Page<R>, width: u32, height: u32) -> Result<(), String> {
     let target = (width as f64, height as f64);
     let viewport = wait_css_viewport(win, None)?;
     on_view(win, move |wk| unsafe {
@@ -457,7 +451,7 @@ unsafe fn window_point(wk: Id, viewport: Option<(f64, f64)>, x: f64, y: f64) -> 
 }
 
 fn on_view<R: Runtime, T: Send + 'static>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     f: impl FnOnce(Id) -> T + Send + 'static,
 ) -> Result<T, String> {
     let (tx, rx) = channel();
@@ -475,7 +469,7 @@ fn on_view<R: Runtime, T: Send + 'static>(
 
 /// As `on_view`, but `f` runs only if the main thread reaches it within `wait`.
 fn on_view_before<R: Runtime, T: Send + 'static>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     wait: Duration,
     f: impl FnOnce(Id) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -494,7 +488,7 @@ fn on_view_before<R: Runtime, T: Send + 'static>(
     )?
 }
 
-pub fn focus_window<R: Runtime>(win: &WebviewWindow<R>) -> Result<String, String> {
+pub fn focus_window<R: Runtime>(win: &Page<R>) -> Result<String, String> {
     on_view(win, |wk| unsafe {
         let window = msg!(Id; wk, "window");
         if window.is_null() {
@@ -530,7 +524,7 @@ unsafe fn dispatch_mouse(wk: Id, viewport: Option<(f64, f64)>, e: &MouseEv) -> R
 
 /// Send pointer events, for a caller that has read the viewport and has a deadline.
 pub fn dispatch_batch<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     viewport: Option<(f64, f64)>,
     evs: &[MouseEv],
     wait: Duration,
@@ -570,17 +564,13 @@ unsafe fn dispatch_key(
     Ok(())
 }
 
-pub fn keys<R: Runtime>(win: &WebviewWindow<R>, evs: &[KeyEv]) -> Result<(), String> {
+pub fn keys<R: Runtime>(win: &Page<R>, evs: &[KeyEv]) -> Result<(), String> {
     keys_within(win, evs, ORDER_BUDGET)
 }
 
 /// Send key events only if the main thread takes them within `wait`: a key that fired after the
 /// caller was told it had failed would be sent twice.
-pub fn keys_within<R: Runtime>(
-    win: &WebviewWindow<R>,
-    evs: &[KeyEv],
-    wait: Duration,
-) -> Result<(), String> {
+pub fn keys_within<R: Runtime>(win: &Page<R>, evs: &[KeyEv], wait: Duration) -> Result<(), String> {
     let evs = evs.to_vec();
     on_view_before(win, wait, move |wk| unsafe {
         for (i, e) in evs.iter().enumerate() {
@@ -599,13 +589,7 @@ pub fn keys_within<R: Runtime>(
     })
 }
 
-pub fn wheel<R: Runtime>(
-    win: &WebviewWindow<R>,
-    x: f64,
-    y: f64,
-    dx: f64,
-    dy: f64,
-) -> Result<(), String> {
+pub fn wheel<R: Runtime>(win: &Page<R>, x: f64, y: f64, dx: f64, dy: f64) -> Result<(), String> {
     let deadline = Instant::now() + ORDER_BUDGET;
     dispatch_before(
         &move || deadline.saturating_duration_since(Instant::now()),
@@ -715,12 +699,12 @@ unsafe fn run_script(wk: Id, js: &str, body: bool, done: *mut Blk) {
     }
 }
 
-pub fn eval<R: Runtime>(win: &WebviewWindow<R>, js: &str) -> Result<String, String> {
+pub fn eval<R: Runtime>(win: &Page<R>, js: &str) -> Result<String, String> {
     eval_with_timeout(win, js, Duration::from_secs(15))
 }
 
 pub fn eval_with_timeout<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     js: &str,
     timeout: Duration,
 ) -> Result<String, String> {
@@ -738,7 +722,7 @@ pub fn eval_with_timeout<R: Runtime>(
 }
 
 pub fn wait_slice<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     expr: &str,
     timeout: Duration,
 ) -> Result<String, String> {
@@ -853,7 +837,7 @@ extern "C" fn chain_restored(blk: *mut Blk, result: Id, err: Id) {
 }
 
 pub fn screenshot_masked<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     hide_js: &str,
     restore_js: &str,
 ) -> Result<(Vec<u8>, u64), String> {

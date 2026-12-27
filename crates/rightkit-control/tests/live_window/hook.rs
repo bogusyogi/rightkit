@@ -7,9 +7,11 @@ use super::{
 };
 use serde_json::Value;
 use std::time::{Duration, Instant};
-use tauri::{WebviewWindow, Wry};
+use tauri::Wry;
 
-pub fn order(win: &WebviewWindow<Wry>, method: &str, params: Value) -> Result<Value, String> {
+pub use super::page::Page;
+
+pub fn order(win: &Page<Wry>, method: &str, params: Value) -> Result<Value, String> {
     let vp = ViewportCtx {
         placement: Default::default(),
         cfg: ViewportCfg::default(),
@@ -22,6 +24,6 @@ pub fn order(win: &WebviewWindow<Wry>, method: &str, params: Value) -> Result<Va
     }
 }
 
-pub fn eval(win: &WebviewWindow<Wry>, js: &str) -> Result<String, String> {
+pub fn eval(win: &Page<Wry>, js: &str) -> Result<String, String> {
     native::eval_with_timeout(win, js, Duration::from_secs(20))
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.16
+
+- Added: feature `multiwebview`, for an app that puts more than one page in a window (`tauri/unstable`, `Window::add_child`). The window's own page is found and takes orders once a second page is attached; before, every order answered `window_not_found`. Off by default, and nothing changes for an app that leaves it off.
+
 ## 0.6.15
 
 - Fix: on macOS, reading the page no longer acts as a person's click. Before, a read right after `click` cancelled that click for the page, so a link or a copy that needs a click failed now and then; a read also gave the page a click nobody made.

@@ -499,6 +499,13 @@ fn drive(suite: &Suite, req: &Request, steps: &[Value]) -> Result<Value, ToolErr
     Ok(json!(results))
 }
 
+/// Whether an answer of `qa do` holds a step that failed. Every step is printed either way.
+pub fn a_step_failed(answer: &Value) -> bool {
+    answer
+        .as_array()
+        .is_some_and(|steps| steps.iter().any(|step| step["ok"] == json!(false)))
+}
+
 /// Quits the dev app and starts it again on the data the session has now. The app's restore guard
 /// is told first, so it waits for the new start; if that never comes, the guard restores the data.
 fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
@@ -615,6 +622,14 @@ mod tests {
         assert!(request(&args("--app heardright --exe")).is_err());
         let req = request(&args("--app heardright --exe /x --visible")).unwrap();
         assert!(req.visible && req.exe.is_some());
+    }
+
+    #[test]
+    fn a_failed_step_fails_the_command() {
+        let good = json!({"ok": true, "result": {"ok": false}});
+        assert!(!a_step_failed(&json!([good])));
+        assert!(!a_step_failed(&json!({"closed": true})));
+        assert!(a_step_failed(&json!([good, {"ok": false, "error": {}}])));
     }
 
     #[test]
