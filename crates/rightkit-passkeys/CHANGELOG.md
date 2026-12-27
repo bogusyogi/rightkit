@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.6
 
 - `plugin::win` (`com::read_operation`): requires `request.request_type == 1` (`WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR`) and returns `Refusal::Unsupported` (`NTE_NOT_SUPPORTED`) for any other request type.
 - `plugin::win` (`com::IPluginAuthenticator::cancel_operation`): catches panics across the COM ABI boundary matching `make_credential`, `get_assertion`, and `get_lock_status`.

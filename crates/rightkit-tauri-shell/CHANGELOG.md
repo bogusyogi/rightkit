@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.9
 
-- New: `update::github::GitHubUpdates` (feature `update-free`): the update service of a public app released on GitHub. It reads `latest.json` from the repository's newest release and follows GitHub's own redirects, at most two, to `github.com` and `release-assets.githubusercontent.com` only. Signature, key rotation and downgrade checks are the suite's. Every other update client still follows no redirect. Not compiled.
+- New: `update::github::GitHubUpdates` (feature `update-free`): the update service of a public app released on GitHub. It reads `latest.json` from the repository's newest release and follows GitHub's own redirects, at most two, to `github.com` and `release-assets.githubusercontent.com` only. Signature, key rotation and downgrade checks are the suite's. Every other update client still follows no redirect.
 
 ## 0.9.8
 
