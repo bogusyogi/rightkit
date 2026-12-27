@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Fixed: a PDF shows the same spot after its scale changes. A reopened PDF could show an earlier page than the saved one, when fit-to-width came after the saved page was restored, and a zoom or a window resize moved the reader to another page.
+
 ## 0.4.4
 
 - Fixed: flush pending debounced `saveViewState` writes on `pagehide`, `visibilitychange` (`hidden`), unmount, tab teardown (`dropViewState`), and awaited on window close/quit (`onCloseRequested`, `quitNow`), and flush the prior file's pending write immediately when another file persists within the 400 ms window so neither file loses its view state. Closing waits at most one second for the save.
