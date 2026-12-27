@@ -1,5 +1,5 @@
 //! `browser.status`, `browser.install` and `browser.remove` as a `rightkit-job-queue` command set over
-//! [`register`](crate::register), for an app's engine (feature `commands`). The host is the program
+//! [`register`], for an app's engine (feature `commands`). The host is the program
 //! installed beside the engine. No method reads or carries vault data, so none needs the vault unlocked.
 
 use std::path::PathBuf;
