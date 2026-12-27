@@ -58,10 +58,8 @@ fn hex_decode(text: &str) -> Option<Vec<u8>> {
         _ => None,
     };
     let mut out = Vec::with_capacity(raw.len() / 2);
-    for pair in raw.chunks_exact(2) {
-        let hi = nibble(*pair.first()?)?;
-        let lo = nibble(*pair.get(1)?)?;
-        out.push((hi << 4) | lo);
+    for &[hi, lo] in raw.as_chunks::<2>().0 {
+        out.push((nibble(hi)? << 4) | nibble(lo)?);
     }
     Some(out)
 }
@@ -307,7 +305,7 @@ fn pairing_round_trip_opens_sealed_enroll_transcript_bundle_and_enforces_sas_bud
     // SAFETY: `session` is still live; `different_bundle_json` is NUL-terminated; `out` is writable.
     let diff_status =
         unsafe { rkvp_pair_join_finish(session, different_bundle_json.as_ptr(), &mut out) };
-    assert_eq!(diff_status, Status::Malformed.code());
+    assert_eq!(diff_status, Status::InvalidArgument.code());
     assert!(out.data.is_null() && out.len == 0);
 
     // Repeatable finish before close with the IDENTICAL bundle (e.g. host Keychain write failed

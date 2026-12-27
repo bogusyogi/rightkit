@@ -364,10 +364,8 @@ fn hex_decode(text: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity(raw.len() / 2);
-    for pair in raw.chunks_exact(2) {
-        let hi = hex_nibble(*pair.first()?)?;
-        let lo = hex_nibble(*pair.get(1)?)?;
-        out.push((hi << 4) | lo);
+    for &[hi, lo] in raw.as_chunks::<2>().0 {
+        out.push((hex_nibble(hi)? << 4) | hex_nibble(lo)?);
     }
     Some(out)
 }
@@ -1414,8 +1412,8 @@ enum WirePushOutcome {
         server_seq: u64,
         link: String,
     },
+    /// Where the server already holds it does not matter: the next pull settles every position.
     Duplicate {
-        server_seq: u64,
         link: String,
     },
     Rejected {
