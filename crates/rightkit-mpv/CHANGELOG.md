@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- `libmpv` feature: `EmbeddedMpv` runs mpv inside the app through a libmpv loaded at run time, with the same typed
+  controls, source checks and state as the helper.
+- `surface` also builds on macOS with that feature: an OpenGL view over the window's content, clicks falling through.
+- The helper backend is unchanged.
+
 ## 0.1.0
 
 - mpv helper (launch policy, typed controls, state reducer) and the Windows video child window, from an app.
