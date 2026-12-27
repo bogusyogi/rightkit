@@ -8,6 +8,8 @@
 - Added (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): shared Apple vault view models and controllers over ABI 5 — `VaultSessionLockController` (biometric/passphrase unlock guarded by a monotonic lock generation counter, background & inactivity timeout auto-lock, key zeroization, `ProviderSyncHost` coordination), `VaultBrowserViewModel` + `VaultPasswordGeneratorViewModel` + `TOTPGenerator` (RFC 6238), `ReadOnlyAutoFillProviderModel` (strictly read-only candidate search and `RegistrationOnThisPath` host-app passkey handoff), `ChooserKeySessionStore` + `IndexedChooserLibrary` (`VaultCopyFFI.indexedPasswordCandidates` inside a single verified biometric session), and `VaultCopyEnrolLibrary` (`VaultCopyFFI.enrol` over `rkvp_vault_enrol`). `RightKitRootKeyStore` now defaults to `.biometryCurrentSet`.
 - Added: status 13 of the vault library (an interrupted save that only the app may finish) is a refusal that says to open the app.
 - Fixed (`RightKitAIUsage`): a rename made while the last one was stamped by another computer's slightly fast clock is the newest again.
+- Changed: the vault root key is stored for the current Face ID or Touch ID set only. A device with a passcode but no biometrics is refused at enrolment; before, it enrolled and could never read the key.
+- A passkey is made in the app only with the website's own request (`clientDataHash`, 32 bytes). `PasskeyRegistrationHandoff` does not carry one, so a hand-off alone cannot make a passkey yet.
 
 ## 0.14.1 - 2026-12-27
 

@@ -48,6 +48,9 @@ public final class VaultSessionLockController {
     @ObservationIgnored private var lastActivityAt: Date?
     @ObservationIgnored private var onLockHandlers: [@MainActor () -> Void] = []
 
+    /// Sign-outs that have not yet removed the vault copy and its key.
+    @ObservationIgnored private var signOutsPending = 0
+
     public init(
         vaultURL: URL?,
         rootKeys: RootKeyStore,
@@ -166,6 +169,10 @@ public final class VaultSessionLockController {
     @discardableResult
     public func unlockWithBiometry(reason: String = "Unlock your vault") async -> Bool {
         guard !isAskingBiometry else { return false }
+        guard signOutsPending == 0 else {
+            lastError = "Sign-out is still finishing."
+            return false
+        }
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path), rootKeys.exists() else {
             phase = .unpaired
             lastError = "No enrolled vault found on this device."
@@ -196,9 +203,9 @@ public final class VaultSessionLockController {
             lastActivityAt = timestamp
             phase = .unlocked(unlockedAt: timestamp)
             if let syncHost, let sealed = try? Data(contentsOf: vaultURL),
-               let syncKey = activeRootKey?.withUnsafeBytes({ Data($0) }) {
+               let syncKey = WipedKey(activeRootKey) {
                 _ = try? await runSerializedRefresh(expectedGeneration: generation) {
-                    try await syncHost.vaultUnlocked(sealedVault: sealed, rootKey: syncKey)
+                    try await syncHost.vaultUnlocked(sealedVault: sealed, rootKey: syncKey.bytes)
                 }
             }
             return lockGeneration == generation
@@ -241,14 +248,14 @@ public final class VaultSessionLockController {
     /// for clearing its own buffer.
     public func adoptEnrolledVault(sealedVault: Data, rootKey: Data) async throws {
         guard rootKey.count == 32 else { throw ProviderError.failed("root key must be 32 bytes") }
+        guard signOutsPending == 0 else { throw ProviderError.failed("sign-out is still finishing") }
         let generation = lockGeneration
         var ownedKey: Data? = rootKey.withUnsafeBytes { Data($0) }
         defer { zeroizeOptional(&ownedKey) }
         lastError = nil
-        if let syncHost {
-            let syncKey = rootKey.withUnsafeBytes { Data($0) }
+        if let syncHost, let syncKey = WipedKey(rootKey) {
             _ = try await runSerializedRefresh(expectedGeneration: generation) {
-                try await syncHost.vaultUnlocked(sealedVault: sealedVault, rootKey: syncKey)
+                try await syncHost.vaultUnlocked(sealedVault: sealedVault, rootKey: syncKey.bytes)
             }
             guard lockGeneration == generation else { return }
         } else if let vaultURL {
@@ -268,6 +275,10 @@ public final class VaultSessionLockController {
     /// via `rkvp_vault_enrol` (host app only; never called from the extension).
     @discardableResult
     public func enrolWithPassphrase(password: String, secretKey: String) async -> Bool {
+        guard signOutsPending == 0 else {
+            lastError = "Sign-out is still finishing."
+            return false
+        }
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) else {
             lastError = "No local vault file to enrol."
             return false
@@ -313,11 +324,11 @@ public final class VaultSessionLockController {
     /// atomically reflects the latest vault copy, serialized with lock and sign-out operations.
     public func notifyVaultMutated() async {
         guard let vaultURL, let syncHost,
-              let syncKey = activeRootKey?.withUnsafeBytes({ Data($0) }),
+              let syncKey = WipedKey(activeRootKey),
               let sealed = try? Data(contentsOf: vaultURL) else { return }
         let generation = lockGeneration
         _ = try? await runSerializedRefresh(expectedGeneration: generation) {
-            try await syncHost.itemSaved(sealedVault: sealed, rootKey: syncKey)
+            try await syncHost.itemSaved(sealedVault: sealed, rootKey: syncKey.bytes)
         }
     }
 
@@ -331,7 +342,10 @@ public final class VaultSessionLockController {
     /// Signs out of the account on this device: advances the lock generation counter, zeroes in-memory
     /// key bytes in place, waits for any in-flight `ProviderSyncHost` refresh task to finish, and only
     /// then invokes `ProviderSyncHost.signedOut()` so no refresh can re-install files or keys afterward.
+    /// An unlock or enrolment asked for while this runs is refused.
     public func signOut(revoked: Bool = false) async throws {
+        signOutsPending += 1
+        defer { signOutsPending -= 1 }
         lockGeneration &+= 1
         wipeActiveRootKey()
         lastActivityAt = nil
@@ -438,6 +452,18 @@ public final class VaultSessionLockController {
         }
         data = nil
     }
+}
+
+/// A copy of the root key for one refresh. Its bytes are zeroed when the refresh lets go of it.
+private final class WipedKey: @unchecked Sendable {
+    private(set) var bytes: Data
+
+    init?(_ key: Data?) {
+        guard let key else { return nil }
+        bytes = key.withUnsafeBytes { Data($0) }
+    }
+
+    deinit { bytes.resetBytes(in: 0..<bytes.count) }
 }
 
 private final class SyncOutcomeBox: @unchecked Sendable {

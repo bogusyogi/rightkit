@@ -146,11 +146,17 @@ private final class KeyBox: @unchecked Sendable {
 
     func set(_ value: Data) {
         lock.lock(); defer { lock.unlock() }
-        key = value
+        wipe()
+        key = value.withUnsafeBytes { Data($0) }
     }
 
     func clear() {
         lock.lock(); defer { lock.unlock() }
+        wipe()
+    }
+
+    private func wipe() {
+        if let count = key?.count { key?.resetBytes(in: 0..<count) }
         key = nil
     }
 

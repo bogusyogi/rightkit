@@ -466,6 +466,13 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(controller.phase, .unpaired)
         XCTAssertFalse(controller.isUnlocked)
 
+        // An unlock or enrolment asked for before the copy and key are gone is refused, or it would write them back.
+        let unlockedAgain = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(unlockedAgain)
+        let enrolledAgain = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        XCTAssertFalse(enrolledAgain)
+        XCTAssertEqual(controller.phase, .unpaired)
+
         // Release the in-flight refresh; signOut must wait for it and then wipe file, key, and identities.
         await replaceGate.open()
         try await signOutTask.value
@@ -517,7 +524,14 @@ final class VaultViewModelsTests: XCTestCase {
 
         // Re-unlock and create a passkey in the host app via VaultWriter.
         _ = await session.unlockWithBiometry(reason: "Unlock")
-        let created = try await browser.createPasskey(VaultPasskeyDraft(rpID: "example.com", userName: "alice"))
+        do {
+            _ = try await browser.createPasskey(VaultPasskeyDraft(rpID: "example.com", userName: "alice"))
+            XCTFail("a passkey without the website's request must be refused")
+        } catch let error as ProviderError {
+            guard case .refused = error else { return XCTFail("unexpected error \(error)") }
+        }
+        let created = try await browser.createPasskey(
+            VaultPasskeyDraft(rpID: "example.com", userName: "alice", clientDataHash: Data(repeating: 7, count: 32)))
         XCTAssertEqual(created.credentialID, Data([1, 2, 3]))
 
         // Generator delegates to Rust FFI library.
