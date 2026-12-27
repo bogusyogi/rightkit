@@ -688,6 +688,24 @@ mod tests {
         assert!(relevant.selected_native(&cut(&gate, 1010), 48000).is_err());
     }
     #[test]
+    fn dell_packet_jitter_preserves_samples_but_a_lost_packet_fails() {
+        let gate = Arc::new(ProducerGate::default());
+        let token = cut(&gate, 50);
+        let mut samples = vec![0.25; 480];
+        samples.extend(vec![0.5; 480]);
+        // Dell WASAPI packets are 10 ms at 48 kHz. Their clocks varied
+        // by 17 frames in either direction without a missing sample.
+        for nanos in [19_645_833, 20_354_167, 15_000_000, 25_000_000] {
+            let mut next = stamp(1, 20, 480);
+            next.capture = StreamInstant::new(0, nanos);
+            let clip = epoch(samples.clone(), vec![stamp(1, 10, 480), next]);
+            assert_eq!(clip.selected_native(&token, 48_000).unwrap(), samples);
+        }
+        let lost = epoch(samples, vec![stamp(1, 10, 480), stamp(1, 30, 480)]);
+        assert!(lost.selected_native(&token, 48_000).is_err());
+    }
+
+    #[test]
     fn discontinuity_and_regression_fail_instead_of_splicing_packets() {
         let gate = Arc::new(ProducerGate::default());
         let token = cut(&gate, 50);
