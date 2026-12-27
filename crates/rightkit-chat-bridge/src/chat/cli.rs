@@ -201,7 +201,30 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
         }
         "peers" => {
             let local = args.iter().any(|a| a == "--local");
-            peers(local, machine)
+            let proof = args.iter().any(|a| a == "--proof");
+            if proof && (machine || args.iter().any(|a| a == "--json")) {
+                return Err("Use peers --proof in plain text mode.".into());
+            }
+            peers(local, machine)?;
+            if proof {
+                let (store, _) = open()?;
+                let caller = sender(&store, None)?;
+                println!("{}", chat::thread_proof::issue(&store, &caller)?);
+            }
+            Ok(())
+        }
+        "send" | "reply" if args.first().is_some_and(|a| a == "--proof") => {
+            let [_, nonce, to, separator, text] = args.as_slice() else {
+                return Err(PROOF_HELP.into());
+            };
+            if separator != "--" || to.starts_with('-') {
+                return Err(PROOF_HELP.into());
+            }
+            if command == "send" {
+                send(to, text, None, machine, false, Some(nonce))
+            } else {
+                reply(to, text, &[], machine, Some(nonce))
+            }
         }
         "send" => {
             let (args, as_chat) = take_as_chat(args)?;
@@ -250,7 +273,7 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
             p.positional.remove(0);
             let files = p.files();
             let text = p.text_or_files(!files.is_empty())?;
-            reply(&id, &text, &files, machine)
+            reply(&id, &text, &files, machine, None)
         }
         "said" => {
             let p = Parsed::new(args, &["--limit", "--local"], &["--json"])?;
@@ -425,10 +448,13 @@ fn subcommand_help(command: &str) -> Option<std::borrow::Cow<'static, str>> {
     }
     Some(match command {
         "peers" => {
-            "usage: @cli@ chat peers [--local] [--json]
+            "usage: @cli@ chat peers [--local] [--json | --proof]
 
 List every chat that can be messaged, here and on linked computers.
   --local  only chats on this computer
+  --proof  print a one-use challenge for a Codex or Antigravity send or reply
+           In a separate tool call use @cli@ chat send --proof ID 'recipient' -- 'text'
+           or @cli@ chat reply --proof ID 'message-id' -- 'text'. No pipes, variables or files.
   --json   print JSON
 
 example: @cli@ chat peers"
@@ -1163,12 +1189,15 @@ fn trace_cli_error(error: &impl std::fmt::Display, id: &str, machine: bool) -> S
     }
 }
 
+const PROOF_HELP: &str = "Run @cli@ chat peers --proof, then in its own tool call run @cli@ chat send --proof ID 'recipient' -- 'text' or @cli@ chat reply --proof ID 'message-id' -- 'text'.";
+
 fn send(
     to: &str,
     text: &str,
     from: Option<&str>,
     machine: bool,
     even_if_stale: bool,
+    proof: Option<&str>,
 ) -> Result<(), String> {
     let (store, me) = open()?;
     let id = chat::new_trace_id();
@@ -1181,6 +1210,9 @@ fn send(
     })
     .map_err(|e| trace_cli_error(&e, &id, machine))?;
     chat::trace_sender_proof(&store, &id);
+    if let Some(nonce) = proof {
+        chat::thread_proof::verify(&store, &from, &id, "send", nonce, to, text)?;
+    }
     match chat::send_text_checked_from_roster_traced(
         &store,
         &me,
@@ -1317,7 +1349,7 @@ fn send_command(args: Vec<String>, machine: bool) -> Result<(), String> {
         let to = p.positional.first().cloned().ok_or_else(|| t(SEND_USAGE))?;
         p.positional.remove(0);
         let text = p.text()?;
-        return send(&to, &text, from.as_deref(), machine, even_if_stale);
+        return send(&to, &text, from.as_deref(), machine, even_if_stale, None);
     }
     let text = p.text()?;
     broadcast_to(picks, &text, from.as_deref(), machine)
@@ -1527,7 +1559,13 @@ fn short_id(id: &str) -> String {
 }
 
 /// Answer a received message: send to the chat it came from, as the chat that received it.
-fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> Result<(), String> {
+fn reply(
+    id: &str,
+    text: &str,
+    files: &[std::path::PathBuf],
+    machine: bool,
+    proof: Option<&str>,
+) -> Result<(), String> {
     let (store, me) = open()?;
     let trace_id = chat::new_trace_id();
     chat::trace::begin(&store, &trace_id);
@@ -1654,6 +1692,9 @@ fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> R
         // The message this reply answers, verified above: the id the local send path re-checks.
         Ok::<_, String>((from, to, route.msg_id.clone()))
     }).map_err(|e| trace_cli_error(&e, &trace_id, machine))?;
+    if let Some(nonce) = proof {
+        chat::thread_proof::verify(&store, &from, &trace_id, "reply", nonce, id, text)?;
+    }
     if !files.is_empty() {
         // The files go to the exact chat the message came from, by its id (#592).
         let target = match to.split_once(':') {
