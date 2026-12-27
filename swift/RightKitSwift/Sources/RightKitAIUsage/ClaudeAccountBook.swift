@@ -245,7 +245,7 @@ public final class ClaudeAccountBook: ObservableObject {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         var entry = names[id] ?? SharedName(seen: now)
         entry.name = Self.cleanName(name)
-        entry.at = now
+        entry.at = max(now, entry.at + 1)
         names[id] = entry
         saveNames(names)
     }
