@@ -69,6 +69,8 @@ type Session struct {
 	// noPicture: a wait that times out leaves no picture of the page.
 	noPicture bool
 	log       string
+	// logFrom is where this session's part of the log starts: a Suite's sessions share one log.
+	logFrom   int64
 	eventFrom int64
 	// run counts the runs of the app: a Proof is good only for the one it was made in.
 	run int
@@ -114,8 +116,8 @@ func rightCtl(program string, args []string, steps any) (json.RawMessage, error)
 	return stdout.Bytes(), nil
 }
 
-// Open opens a session for journey: its evidence folder is EvidenceRoot/journey.
-func Open(t testing.TB, config Config, journey string) *Session {
+// begin is a session for journey that is not open yet: its evidence folder is EvidenceRoot/journey.
+func begin(t testing.TB, config Config, journey string) *Session {
 	t.Helper()
 	for _, path := range []string{config.RightCtl, config.AppExe, config.EvidenceRoot} {
 		if !filepath.IsAbs(path) {
@@ -136,37 +138,53 @@ func Open(t testing.TB, config Config, journey string) *Session {
 		}
 		s.eventFrom = from
 	}
-	args := []string{"--exe", config.AppExe}
-	if config.Visible {
+	return s
+}
+
+// launch sends `qa open`. After an error s.open says whether there can be something to close.
+func (s *Session) launch() error {
+	args := []string{"--exe", s.config.AppExe}
+	if s.config.Visible {
 		args = append(args, "--visible")
 	}
-	opened, err := qa(config, "open", args, nil)
+	opened, err := qa(s.config, "open", args, nil)
 	// Refused because of a session that someone else has open: that one is not ours to close.
 	if err != nil && someoneElses(err.Error()) {
-		t.Fatal(err)
+		return err
 	}
 	// An open that failed later can have started the app and copied the data: it is closed too.
 	s.open = true
-	t.Cleanup(func() {
-		if s.open {
-			s.Close()
-		}
-	})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	var report struct {
 		Log string `json:"log"`
 	}
 	if err := json.Unmarshal(opened, &report); err != nil {
-		t.Fatalf("read the report of qa open: %v", err)
+		return fmt.Errorf("read the report of qa open: %w", err)
 	}
 	s.log = report.Log
+	return nil
+}
+
+// Open opens a session for journey: its evidence folder is EvidenceRoot/journey.
+func Open(t testing.TB, config Config, journey string) *Session {
+	t.Helper()
+	s := begin(t, config, journey)
+	t.Cleanup(func() {
+		if s.open {
+			s.Close()
+		}
+	})
+	if err := s.launch(); err != nil {
+		t.Fatal(err)
+	}
 	s.closeBeforeDeadline()
 	return s
 }
 
-// Log is what the app has written to its output and its error output since the session opened,
+// Log is what the app has written to its output and its error output since the session opened (in a Suite, since the
+// journey began),
 // restarts included. A log that cannot be read ends the test. It can name the owner's files: keep it
 // out of messages.
 func (s *Session) Log() string {
@@ -178,7 +196,7 @@ func (s *Session) Log() string {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return string(log)
+	return string(log[min(s.logFrom, int64(len(log))):])
 }
 
 // Restart quits the app and starts it again on the data the session has now.
@@ -199,23 +217,29 @@ var leftOver = regexp.MustCompile(`the restore is verified, but .* still running
 // journey did not.
 func (s *Session) Close() json.RawMessage {
 	s.t.Helper()
+	report, err := s.finish()
+	if err != nil {
+		s.t.Errorf("%v", err)
+		return report
+	}
+	s.t.Logf("closed: %s", bytes.TrimSpace(report))
+	return report
+}
+
+func (s *Session) finish() (json.RawMessage, error) {
 	s.open = false
 	s.run++
 	report, err := qa(s.config, "close", nil, nil)
 	if err != nil {
 		if left := leftOver.FindStringSubmatch(err.Error()); left != nil {
-			s.t.Errorf("restored, but still running: %s; end them, then close the session again", left[1])
-			return nil
+			return nil, fmt.Errorf("restored, but still running: %s; end them, then close the session again", left[1])
 		}
-		s.t.Errorf("NOT RESTORED: %v", err)
-		return nil
+		return nil, fmt.Errorf("NOT RESTORED: %w", err)
 	}
 	if !restored(report) {
-		s.t.Errorf("NOT RESTORED: %s", report)
-		return report
+		return report, fmt.Errorf("NOT RESTORED: %s", report)
 	}
-	s.t.Logf("closed: %s", bytes.TrimSpace(report))
-	return report
+	return report, nil
 }
 
 // someoneElses says whether what right-ctl said of an open is that another session is open: not ours to close.
