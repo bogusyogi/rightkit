@@ -1422,6 +1422,14 @@
       "sha256": "cabdc984bf5806271cd88e94154bd3ccfbf0b5ae048113ba37df5bc643278b15",
       "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 8638d1217 against the published 0.13.2: PASS, no blocking finding. Its two wording findings (changelog on older libraries, a header comment) were fixed after it; no code changed. Source review only: not built before the tag; the publishing workflow builds and tests. Open: indexedPasswordCandidates has no test and no caller yet, and the new unit test covers the backend's routing, not the C calls.",
       "reviewRef": "agent-review:oracle-rks-0.14.0-8638d1217-94490a448-PASS-2026-12-27"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.14.1",
+      "sha256": "57dc28eb138cba4f0399075573f5a6e637bb7a9cacba59dec88c91b41abbf784",
+      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 9b3c75bd1: PASS, no deadlock found with any caller and the crash path in the three reports is closed. Its note that the new test fails without Accessibility trust was answered in 0138c7715, a skip in that test, which the reviewer did not see again. Open: the window check and the lookup are not atomic. The tag workflow builds and tests it.",
+      "reviewRef": "agent-review:oracle-rks-0.14.1-9b3c75bd1-PASS-2026-12-27"
     }
   ]
 }
