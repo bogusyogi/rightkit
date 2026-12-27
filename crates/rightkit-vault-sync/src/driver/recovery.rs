@@ -902,6 +902,7 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     if host.vault_path.exists() {
         return Err(vault_exists());
     }
+    let prepared = host.prepare_native_restore(&file)?;
     host.stop_and_wait()?;
     let set_aside = leave_sync(host)?;
     host.secret_key
@@ -919,7 +920,7 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
             format!("the attached files were not restored: {e}"),
         )
     })?;
-    write_vault(&host.vault_path, &file)?;
+    host.install_portable_vault(&file, prepared)?;
     Ok(json!({
         "restored": true,
         "account": backup.account,
@@ -961,11 +962,6 @@ fn leave_sync(host: &SyncHost) -> JobResult<Option<PathBuf>> {
         "sync is off since the backup was restored",
     ));
     Ok(kept)
-}
-
-fn write_vault(path: &Path, file: &[u8]) -> JobResult<()> {
-    rightkit_fs::atomic::atomic_write_private(path, file)
-        .map_err(|e| refuse("state", format!("the vault file could not be written: {e}")))
 }
 
 #[cfg(test)]

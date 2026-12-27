@@ -670,6 +670,8 @@ impl Join {
                 "a vault appeared on this device while joining",
             ));
         }
+        let file = vault.to_bytes().map_err(vault_refusal)?;
+        let prepared = host.prepare_native_restore(&file)?;
         let key_store = |e: String| refuse("key_store", e);
         let encoded = Zeroizing::new(base64_encode(self.seeds.as_slice()));
         host.store
@@ -697,12 +699,10 @@ impl Join {
         host.secret_key
             .save(secret.expose_bytes())
             .map_err(key_store)?;
-        let file = vault.to_bytes().map_err(vault_refusal)?;
         if let Some(dir) = host.vault_path.parent() {
             rightkit_fs::ensure_private_dir(dir).map_err(|e| refuse("state", e.to_string()))?;
         }
-        rightkit_fs::atomic::atomic_write_private(&host.vault_path, &file)
-            .map_err(|e| refuse("state", format!("the vault file could not be written: {e}")))?;
+        host.install_portable_vault(&file, prepared)?;
         vault.lock();
 
         let unlocked = host.vault_handle().is_some_and(|handle| {

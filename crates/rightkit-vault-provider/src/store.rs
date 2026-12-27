@@ -4,12 +4,12 @@
 //! as non-secret fields, and the versioned JSON record of `rightkit_passkeys::PasskeyCredential` as one secret field. The
 //! field names come from the [`Layout`]. A record this build cannot read is skipped, never guessed at.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_passkeys as pk;
 use rightkit_password_vault::{
-    ItemDraft, ItemKind, ItemSummary, SecretString, Vault, AGENT_COLLECTION,
+    Error as VaultError, ItemDraft, ItemKind, ItemSummary, SecretString, Vault, AGENT_COLLECTION,
 };
 use zeroize::Zeroizing;
 
@@ -22,13 +22,14 @@ pub struct Stored {
     pub credential: pk::PasskeyCredential,
 }
 
-/// The id of the reserved agent collection in this vault, if it has one.
-fn agent_collection(vault: &Vault) -> Result<Option<String>, Failure> {
+/// All reserved agent collections, inspecting their names without opening item bodies.
+fn agent_collections(vault: &Vault) -> Result<BTreeSet<String>, Failure> {
     Ok(vault
-        .collections()?
+        .collection_names()?
         .into_iter()
-        .find(|c| c.name == AGENT_COLLECTION)
-        .map(|c| c.id))
+        .filter(|(_, name)| name == AGENT_COLLECTION)
+        .map(|(id, _)| id)
+        .collect())
 }
 
 /// Every readable item of an unlocked vault outside the reserved agent collection.
@@ -36,12 +37,34 @@ pub fn visible_items(vault: &Vault) -> Result<Vec<ItemSummary>, Failure> {
     if !vault.is_unlocked() {
         return Err(Failure::new("locked", "the vault is locked"));
     }
-    let hidden = agent_collection(vault)?;
+    let hidden = agent_collections(vault)?;
     Ok(vault
         .list()?
         .into_iter()
-        .filter(|item| hidden.as_deref() != Some(item.collection.as_str()))
+        .filter(|item| !hidden.contains(&item.collection))
         .collect())
+}
+
+/// Looks up one readable item without opening any unrelated item body.
+pub(crate) fn visible_item(
+    vault: &Vault,
+    id: &str,
+    missing_detail: &'static str,
+) -> Result<ItemSummary, Failure> {
+    if !vault.is_unlocked() {
+        return Err(Failure::new("locked", "the vault is locked"));
+    }
+    let missing = || Failure::new("not_found", missing_detail);
+    let map_lookup_error = |error| match error {
+        VaultError::Unknown(_) => missing(),
+        other => Failure::from(other),
+    };
+    let hidden = agent_collections(vault)?;
+    if !hidden.is_empty() && hidden.contains(&vault.collection_of(id).map_err(map_lookup_error)?) {
+        return Err(missing());
+    }
+    // Unlike collection_of (metadata only), get refuses a trashed or tombstoned item.
+    vault.get(id).map_err(map_lookup_error)
 }
 
 /// Every readable passkey of an unlocked vault, outside the reserved agent collection.

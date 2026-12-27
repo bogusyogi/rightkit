@@ -54,41 +54,66 @@ export function recordOf(name, body, updatedAt = T0, extra = {}) {
 }
 
 /**
- * Starts the self-hosted Worker on a fresh SQLite directory and an ephemeral loopback port, with a frozen clock.
- * `h.clock.now` moves time; the mock of Date.now is removed when the test ends.
+ * Starts the self-hosted Worker on a fresh SQLite directory and an ephemeral loopback port.
+ * By default `h.clock.now` moves time; with `realClock` the transport and clock are both real.
  */
-export async function startHarness(t, { shardCount = 2, source = {}, publicOrigin = 'http://localhost:8787' } = {}) {
-  const clock = { now: T0 };
-  t.mock.method(Date, 'now', () => clock.now);
+export async function startHarness(t, { shardCount = 2, source = {}, publicOrigin = 'http://localhost:8787', realClock = false } = {}) {
+  const clock = realClock ? { get now() { return Date.now(); } } : { now: T0 };
+  if (!realClock) t.mock.method(Date, 'now', () => clock.now);
   const dir = await mkdtemp(join(tmpdir(), 'rk-sync-selfhost-'));
-  const store = await openStore({
-    source: { SYNC_JWT_SECRET: SECRET, ALLOWED_APPS: 'rightpass,heardright', BLOB_SPILL_BYTES: '64', ...source },
-    dataDir: dir,
-    migrationsDir: MIGRATIONS_DIR,
-    shardCount,
-    nowMs: clock.now,
-  });
-  const running = await serve({
-    env: store.env,
-    host: '127.0.0.1',
-    port: 0,
-    publicOrigin,
-    compactEveryMs: 86_400_000,
-  });
+  let store;
+  let running;
+
+  async function start() {
+    store = await openStore({
+      source: { SYNC_JWT_SECRET: SECRET, ALLOWED_APPS: 'rightpass,heardright', BLOB_SPILL_BYTES: '64', ...source },
+      dataDir: dir,
+      migrationsDir: MIGRATIONS_DIR,
+      shardCount,
+      nowMs: clock.now,
+    });
+    running = await serve({
+      env: store.env,
+      host: '127.0.0.1',
+      port: 0,
+      publicOrigin,
+      compactEveryMs: 86_400_000,
+    });
+  }
+
+  async function stop() {
+    try {
+      await running?.close();
+    } finally {
+      running = undefined;
+      const open = store;
+      store = undefined;
+      open?.close();
+    }
+  }
+
   t.after(async () => {
-    await running.close();
-    store.close();
-    await rm(dir, { recursive: true, force: true });
+    try {
+      await stop();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
-  const base = `http://127.0.0.1:${running.port}`;
+
+  await start();
+  const base = () => `http://127.0.0.1:${running.port}`;
 
   return {
-    base,
+    get base() { return base(); },
     clock,
-    store,
-    env: store.env,
-    running,
-    /** A sync token for `account` in `app`, signed with the test secret, valid from the frozen clock. */
+    get store() { return store; },
+    get env() { return store.env; },
+    get running() { return running; },
+    async restart() {
+      await stop();
+      await start();
+    },
+    /** A sync token for `account` in `app`, signed with the test secret, valid from the harness clock. */
     async token(account, app = 'rightpass', { secret = SECRET, iatOffsetS = 0, act } = {}) {
       const iat = Math.floor(clock.now / 1000) + iatOffsetS;
       const enc64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -107,7 +132,7 @@ export async function startHarness(t, { shardCount = 2, source = {}, publicOrigi
         h['content-type'] = 'application/json';
         payload = JSON.stringify(body);
       }
-      const res = await fetch(`${base}${path}`, { method, headers: h, body: payload });
+      const res = await fetch(`${base()}${path}`, { method, headers: h, body: payload });
       const raw = await res.text();
       let json = null;
       if (raw !== '') {

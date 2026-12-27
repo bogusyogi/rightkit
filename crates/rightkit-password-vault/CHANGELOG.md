@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.6
+
+- Additive: opt-in native transactional SQLite record store (`feature = "record-store"`, `Vault::create_record_store`, `Vault::stage_record_store`, incremental changed-revision saves, crash recovery on `open_owner`) over existing sealed records; legacy portable JSON vaults continue to open unchanged with no in-place mutation.
+- Additive: bounded selected reads (`feature = "selected-read"`, `VaultItemReader`, `read_login_candidates`) and generation-bound separately-keyed web chooser origin index (`stage_web_chooser_index`, `read_indexed_web_login_candidates`).
+- Additive: `BrokerConfig::stdio_owner` profile removing socket window/plaintext CLI methods when the host owns a private stdio window channel.
+- Additive: `VaultCommands::with_record_store`.
+
 ## 0.3.5
 - Additive: `names` holds the vault directory, file and field names and the browser lockdown method. Moved from RightPass. Not compiled.
 - Security, not compiled: the rule for which secret fields can be revealed is public, so every front end applies the same one.

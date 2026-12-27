@@ -76,27 +76,32 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
         self.reasons = reasons
     }
 
-    /// Opens the vault after the person was verified by the biometric read of the root key, runs `body`, and closes it.
-    /// Nothing is prompted when there is nothing to open. A host uses this for reads of its own item kinds.
-    public func withVault<T>(reason: String, _ body: (Library.Vault) throws -> T) async throws -> T {
+    /// The biometric key read verifies the user for this request. No key outlives it.
+    private func withVerifiedKey<T>(reason: String, _ body: (Data) throws -> T) async throws -> T {
         try library.checkABI()
         guard FileManager.default.fileExists(atPath: vaultURL.path), rootKeys.exists() else {
             throw ProviderError.needsApp(.notEnrolled)
         }
-        // The verification of the person for THIS request. `userVerified` below is only ever true on this path.
         var key = try await rootKeys.read(reason: reason)
         defer { key.resetBytes(in: 0..<key.count) }
-        let vault = try library.open(path: vaultURL.path, key: key)
-        defer { library.close(vault) }
-        return try body(vault)
+        return try body(key)
+    }
+
+    /// Opens the vault after the person was verified, runs body and closes the handle.
+    public func withVault<T>(reason: String, _ body: (Library.Vault) throws -> T) async throws -> T {
+        try await withVerifiedKey(reason: reason) { key in
+            let vault = try library.open(path: vaultURL.path, key: key)
+            defer { library.close(vault) }
+            return try body(vault)
+        }
     }
 
     public func fillPassword(_ request: PasswordFillRequest) async throws -> PasswordFill {
         try VaultCopyAnswer.refuseNUL(request.recordID, request.serviceURL, request.expectedUser ?? "")
-        return try await withVault(reason: reasons.fillPassword) { vault in
+        return try await withVerifiedKey(reason: reasons.fillPassword) { key in
             let answer = try VaultCopyAnswer.decode(PasswordAnswer.self) {
-                try library.passwordFill(vault, recordID: request.recordID, serviceURL: request.serviceURL,
-                                         expectedUser: request.expectedUser)
+                try library.selectedPasswordFill(path: vaultURL.path, key: key, recordID: request.recordID,
+                                                 serviceURL: request.serviceURL, expectedUser: request.expectedUser)
             }
             return PasswordFill(user: answer.user, password: answer.password)
         }

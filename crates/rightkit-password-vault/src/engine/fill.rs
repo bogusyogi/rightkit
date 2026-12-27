@@ -208,7 +208,7 @@ fn identity(
 
 #[cfg(test)]
 mod tests {
-    use super::super::adversarial_tests::setup_commands;
+    use super::super::adversarial_tests::{remove_temp_vault, setup_commands};
     use super::*;
 
     const PAGE: &str = "https://shop.example";
@@ -358,7 +358,7 @@ mod tests {
             code(ask("vault.generate", json!({}))).as_deref(),
             Some("locked")
         );
-        std::fs::remove_file(path).ok();
+        remove_temp_vault(&path);
         Ok(())
     }
 

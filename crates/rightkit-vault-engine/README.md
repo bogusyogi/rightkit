@@ -29,6 +29,11 @@ The host must call `session::watch_session(broker, process_name)` once. If the v
 
 ## Rules
 
+- `assembly::run` uses the stdio owner profile. The public local socket exposes no window label or plaintext-return
+  CLI approval routes. The CLI offers only minimal status, lock and fresh password generation. Owner reveal remains on the direct sidecar channel; agents use the existing paired connector
+  methods. Browser access still serves only the installed native-host sibling and its constrained extension methods.
+  This method separation does not establish hostile same-user isolation or a protected agent browser sign-in.
+
 - The vault lock is held for short pieces only. Parsing, key derivation, analysis and requests run without it.
 - No password, hash or hash prefix is in an answer. A preview returns no secret. `breached: null` means unknown, never safe.
 - `vault.export.open`, `vault.health.breach_check` and `vault.health.dev_files` need `confirm: true`, as a boolean.

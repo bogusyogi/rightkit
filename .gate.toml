@@ -172,10 +172,13 @@ features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 
 [workspace.rightkit-password-vault]
-features = "engine,os-keystore,broker,client,protected-unlock,root-key"
+features = "engine,os-keystore,broker,client,protected-unlock,root-key,record-store-libtomcrypt"
+# Other apps ship without record-store by default: keep one run with that feature off.
+extra_b = ["cargo test -p rightkit-password-vault --locked --release --features engine,os-keystore,broker,client,protected-unlock,root-key --lib --tests --no-run"]
+extra_tests = ["cargo test -p rightkit-password-vault --locked --release --features engine,os-keystore,broker,client,protected-unlock,root-key --lib --tests"]
 
 [workspace.rightkit-vault-sync]
-features = "driver"
+features = "driver,record-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-vault-workload]
 features = "owner,broker"
@@ -357,7 +360,13 @@ features = "motion"
 features = "extract,forms,host,optimize,raster,redact"
 
 [workspace.rightkit-vault-engine]
-features = "assembly"
+features = "assembly,record-store,rightkit-password-vault/record-store-libtomcrypt"
+
+[workspace.rightkit-vault-provider]
+features = "record-store-libtomcrypt"
+
+[workspace.rightkit-vault-provider-ffi]
+features = "record-store,rightkit-vault-provider/record-store-libtomcrypt"
 
 [workspace.rightkit-app-settings]
 features = "bridge,sql"

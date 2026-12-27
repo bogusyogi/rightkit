@@ -27,7 +27,7 @@ extern "C" {
 
 // Version 3 named the calls rkvp_*. A host's library also carries its vault layout: rkvp_vault_open, rkvp_save_login and
 // rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
-#define RKVP_ABI_VERSION 3
+#define RKVP_ABI_VERSION 5
 
 // Status codes. Never renumbered or reused (the provider's Status).
 enum {
@@ -66,6 +66,22 @@ typedef struct RkvpAssertRequest {
     uint8_t user_verified;              // must be 1: the person was verified for this very request
 } RkvpAssertRequest;
 
+// Owner-paired native record snapshot and encrypted index. Both independently provisioned
+// keys are exactly 32 bytes and borrowed only for the request.
+typedef struct RkvpChooserRequest {
+    const char *vault_path;
+    const char *index_path;
+    const uint8_t *root_key;
+    size_t root_key_len;
+    const uint8_t *index_key;
+    size_t index_key_len;
+    const char *service_url;
+} RkvpChooserRequest;
+
+// Only for the trusted native host after OS verification; output is origin-scoped identities
+// without credential secrets. Missing/stale index fails closed. Never opens a full vault handle.
+int32_t rkvp_password_candidates_at(const RkvpChooserRequest *request, RkvpBuffer *out);
+
 // The ABI version. Compare it with RKVP_ABI_VERSION before any other call.
 int32_t rkvp_abi_version(void);
 
@@ -83,6 +99,12 @@ int32_t rkvp_vault_identities(const RkvpVault *vault, RkvpBuffer *out);
 // `expected_user` is not NULL, for that user. The buffer holds the password.
 int32_t rkvp_password_fill(const RkvpVault *vault, const char *record_id, const char *service_url,
                           const char *expected_user, RkvpBuffer *out);
+
+// One-shot selected password fill with the same origin/user checks, without a full vault handle.
+// This takes the root key released by OS verification; the caller must zero that key and free out.
+int32_t rkvp_password_fill_at(const char *path, const uint8_t *root_key, size_t root_key_len,
+                             const char *record_id, const char *service_url,
+                             const char *expected_user, RkvpBuffer *out);
 
 // One passkey assertion as JSON {"credential_id","authenticator_data","signature","user_handle"} (base64url, no padding).
 int32_t rkvp_passkey_assert(const RkvpVault *vault, const RkvpAssertRequest *request, RkvpBuffer *out);

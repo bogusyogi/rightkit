@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.8 (unpublished)
+## 0.1.9
+
+- Additive: opt-in native SQLite authority (`feature = "native-authority"`, `native_authority::NativeAuthority`) with staged encrypted attachment storage, active-device admission, exact length/digest checks, quotas, transactional deletion, and v1 authority-only schema upgrade.
+- Additive: `feature = "record-store"` and `SyncHost::new_record_store` so joined/restored portable snapshots can open as a local record store.
+- Requires `rightkit-password-vault` 0.3.6.
+
+## 0.1.8
 
 - Fixed, not compiled: an item moved to another collection and back, or moved and edited before either was sent, was refused by the other devices from then on. The revision now goes out naming the item's synced heads in its other collections too. (audit rightkit-039-1)
 - Fixed, not compiled: a delete made where the item was, before the move reached that device, deleted the moved and edited item with no conflict. It now counts as a refused import and the item stays. A delete applies only to a revision its author had, so a restart (which forgets the refusal) no longer deletes the item once it is moved back; the state file is unchanged. Known limit: the device that deleted it refuses every later change of it, and while the item is back in that collection its changes are not sent.

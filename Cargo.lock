@@ -14232,7 +14232,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -14241,6 +14241,7 @@ dependencies = [
  "hkdf",
  "rightkit-credentials",
  "rightkit-daemon",
+ "rightkit-db",
  "rightkit-fs",
  "rightkit-job-queue",
  "serde",
@@ -15308,7 +15309,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64ct",
  "psl",
@@ -15394,7 +15395,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64ct",
  "psl",
@@ -15408,7 +15409,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rightkit-password-vault",
  "rightkit-vault-provider",
@@ -15429,13 +15430,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hkdf",
  "rightkit-credentials",
+ "rightkit-db",
  "rightkit-fs",
  "rightkit-http",
  "rightkit-identity",
@@ -15443,6 +15445,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "thiserror 2.0.21",
  "x25519-dalek",
  "zeroize",

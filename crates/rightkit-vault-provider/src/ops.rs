@@ -34,7 +34,7 @@ use crate::error::Failure;
 use crate::layout::Layout;
 use crate::logins::{self, Target};
 use crate::reply::secret_json;
-use crate::session::Session;
+use crate::session::{read_selected_password, Session};
 use crate::store;
 use crate::webauthn::{self, Purpose};
 
@@ -253,6 +253,63 @@ pub fn list_logins(
     Ok(json!({ "logins": found }))
 }
 
+/// Verify hints from a native caller's identity inventory without scanning the vault.
+/// No discovery, no secrets, no fallback to full scan. A later fill authorizes independently.
+#[cfg(feature = "record-store")]
+pub fn list_nominated_logins(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    target_json: &str,
+    candidate_ids: &[&str],
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    let scope = logins::scope(&target)?;
+    let key = crate::session::root_key_from(root_key)?;
+    let found: Vec<Value> =
+        rightkit_password_vault::read_login_candidates(vault_path, candidate_ids, key)?
+            .iter()
+            .filter(|item| logins::item_matches(&scope, item, layout))
+            .map(logins::identity)
+            .collect();
+    Ok(json!({ "logins": found }))
+}
+
+/// Cold exact-web-origin chooser, enabled only by a trusted native owner after
+/// provisioning an independent local SQLCipher index key. Not a browser/JNI/FFI entrypoint.
+#[cfg(feature = "record-store")]
+pub fn list_indexed_web_logins(
+    vault_path: &Path,
+    index_path: &Path,
+    independent_key: &Zeroizing<[u8; 32]>,
+    layout: &Layout,
+    root_key: &[u8],
+    target_json: &str,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    let scope = logins::scope(&target)?;
+    let logins::Scope::Web { origin } = &scope else {
+        return Err(Failure::unsupported("web chooser only"));
+    };
+    let origin = rightkit_password_vault::Origin::parse(origin)
+        .map_err(|_| Failure::caller_refused("verified HTTPS origin required"))?;
+    let key = crate::session::root_key_from(root_key)?;
+    let found: Vec<Value> = rightkit_password_vault::read_indexed_web_login_candidates(
+        vault_path,
+        index_path,
+        independent_key,
+        &origin,
+        key,
+    )?
+    .iter()
+    .filter(|item| logins::item_matches(&scope, item, layout))
+    .map(logins::identity)
+    .collect();
+    Ok(json!({ "logins": found }))
+}
+
 /// One login's username and password, after the target is decided again: `{username, password}`, as JSON bytes in a buffer
 /// that zeroes itself. The caller must have verified the person for this fill before it released the root key.
 pub fn reveal_login(
@@ -265,19 +322,15 @@ pub fn reveal_login(
     layout.validate()?;
     let target = Target::parse(target_json)?;
     let scope = logins::scope(&target)?;
-    let session = Session::open(vault_path, layout, root_key)?;
-    let item = store::visible_items(&session.vault)?
-        .into_iter()
-        .find(|item| item.id == item_id)
-        .ok_or(Failure::new("not_found", "no such login"))?;
-    if !logins::item_matches(&scope, &item, layout) {
-        return Err(Failure::caller_refused(
-            "the login is not bound to this target",
-        ));
-    }
-    let password = session
-        .vault
-        .reveal(&item.id, &layout.login_password_field)?;
+    let (item, password) = read_selected_password(vault_path, layout, root_key, item_id, |item| {
+        if logins::item_matches(&scope, item, layout) {
+            Ok(())
+        } else {
+            Err(Failure::caller_refused(
+                "the login is not bound to this target",
+            ))
+        }
+    })?;
     let username = item.username.as_deref().unwrap_or_default();
     secret_json(&LoginReply {
         username,
@@ -944,6 +997,183 @@ mod tests {
         assert_eq!(
             code_of(reveal_login(&path, &layout, &key, &id, &other)),
             Some("caller_refused")
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "record-store")]
+    #[test]
+    fn nominated_chooser_is_bounded_exact_and_does_not_fall_back() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("candidate-record-store");
+        let (key, _) = make_vault(&dir)?;
+        let portable = layout.vault_path(&dir);
+        let record_store = dir.join("candidate.sqlite");
+        let target = |origin: &str| {
+            json!({
+                "package": "com.example.browser", "signer_cert_sha256": [CERT],
+                "web_origin": origin, "origin_framework_verified": true
+            })
+            .to_string()
+        };
+        let page = target("https://example.com");
+        let other = target("https://example.net");
+        let mut session = Session::open(&portable, &layout, &key)?;
+        let hidden = session
+            .vault
+            .add_collection(rightkit_password_vault::AGENT_COLLECTION)?
+            .id;
+        let mut save =
+            |target: &str, name: &str, collection: Option<String>| -> Result<String, Failure> {
+                let mut draft = logins::new_login_draft(
+                    &session.vault,
+                    &layout,
+                    &Target::parse(target)?,
+                    name,
+                    name,
+                    &saved_password(),
+                )?;
+                if let Some(collection) = collection {
+                    draft.collection = collection;
+                }
+                Ok(session.vault.save(draft, NOW)?.id)
+            };
+        let chosen = save(&page, "chosen", None)?;
+        let unseen = save(&page, "unseen", None)?;
+        let unrelated = save(&other, "other origin", None)?;
+        let trashed = save(&page, "trashed", None)?;
+        let hidden = save(&page, "agent only", Some(hidden))?;
+        session.vault.trash(&trashed, NOW)?;
+        session.vault.stage_record_store(&record_store)?;
+        drop(session);
+
+        let listed = list_nominated_logins(
+            &record_store,
+            &layout,
+            &key,
+            &page,
+            &[&unrelated, &chosen, "missing", &chosen, &trashed, &hidden],
+        )?;
+        assert_eq!(
+            listed,
+            json!({ "logins": [{ "id": chosen, "title": "chosen", "username": "chosen" }] })
+        );
+        assert!(!listed.to_string().contains(&unseen));
+        assert_eq!(
+            code_of(list_nominated_logins(
+                &portable,
+                &layout,
+                &key,
+                &page,
+                &[&chosen],
+            )),
+            Some("vault_format")
+        );
+        assert_eq!(
+            code_of(list_nominated_logins(
+                &record_store,
+                &layout,
+                &key,
+                &page,
+                &["missing"; 33],
+            )),
+            Some("malformed")
+        );
+        assert_eq!(
+            code_of(list_nominated_logins(
+                &record_store,
+                &layout,
+                &[0u8; 32],
+                &page,
+                &[&chosen],
+            )),
+            Some("unlock_failed")
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "record-store")]
+    #[test]
+    fn encrypted_web_chooser_finds_candidates_and_refuses_a_stale_snapshot() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("encrypted-chooser");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("vault.sqlite");
+        let index = dir.join("chooser.sqlite");
+        let index_key = Zeroizing::new([17; 32]); // Synthetic only; real keys are generated and held by the owner.
+        let (mut vault, _) =
+            Vault::create_record_store(&path, &password(), "Personal", KdfParams::minimum())?;
+        let root = vault.export_root_key()?;
+        let page = json!({
+            "package": "com.example.browser", "signer_cert_sha256": [CERT],
+            "web_origin": "https://candidate.invalid", "origin_framework_verified": true
+        })
+        .to_string();
+        let target = Target::parse(&page)?;
+        let item = logins::new_login_draft(
+            &vault,
+            &layout,
+            &target,
+            "Synthetic chooser login",
+            "person",
+            &saved_password(),
+        )?;
+        let id = vault.save(item, NOW)?.id;
+        rightkit_password_vault::stage_web_chooser_index(&vault, &index, &index_key)?;
+        let bytes = std::fs::read(&index)?;
+        assert!(!bytes.starts_with(b"SQLite format 3"));
+        assert!(!bytes
+            .windows("candidate.invalid".len())
+            .any(|part| part == b"candidate.invalid"));
+        let result =
+            list_indexed_web_logins(&path, &index, &index_key, &layout, root.expose(), &page)?;
+        assert_eq!(at(&result, "/logins/0/id"), &json!(id));
+        assert!(!result.to_string().contains(&saved_password()));
+        let native = |origin: &str| {
+            crate::password_candidates_at(&path, &index, &index_key, &layout, root.expose(), origin)
+        };
+        let reply: Value = serde_json::from_slice(&native("https://candidate.invalid")?)?;
+        assert_eq!(
+            reply,
+            json!({
+                "version": 1, "passkeys": [], "passwords": [{
+                    "record_id": id, "title": "Synthetic chooser login", "user": "person",
+                    "origins": ["https://candidate.invalid"],
+                }]
+            })
+        );
+        let other: Value = serde_json::from_slice(&native("https://not.candidate.invalid")?)?;
+        assert_eq!(
+            other,
+            json!({"version": 1, "passkeys": [], "passwords": []})
+        );
+        assert!(native("http://candidate.invalid").is_err());
+
+        assert!(list_indexed_web_logins(
+            &path,
+            &index,
+            &Zeroizing::new([18; 32]),
+            &layout,
+            root.expose(),
+            &page
+        )
+        .is_err());
+        vault.trash(&id, NOW + 1)?;
+        assert_eq!(
+            code_of(native("https://candidate.invalid")),
+            Some("vault_format")
+        );
+
+        assert_eq!(
+            code_of(list_indexed_web_logins(
+                &path,
+                &index,
+                &index_key,
+                &layout,
+                root.expose(),
+                &page
+            )),
+            Some("vault_format")
         );
         Ok(())
     }
