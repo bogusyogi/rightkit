@@ -143,6 +143,28 @@ export function changedPnpmImporters(previousText, nextText) {
   return { config: before.config !== after.config, dirs };
 }
 
+/**
+ * True when the only change to pnpm-workspace.yaml is `- '!packages/<name>'` lines for folders that `isNew` says the
+ * base did not have. Such a folder was never in the workspace, so no other package's meaning changes.
+ */
+export function onlyNewFoldersExcluded(previousText, nextText, isNew) {
+  const split = (text) => {
+    const excluded = new Set();
+    const rest = text.split(/\r?\n/).filter((line) => {
+      if (/^\s*(#.*)?$/.test(line)) return false;
+      const dir = /^  - '!(packages\/[a-z0-9-]+)'$/.exec(line)?.[1];
+      if (dir) excluded.add(dir);
+      return !dir;
+    });
+    return { excluded, rest: rest.join("\n") };
+  };
+  const before = split(previousText);
+  const after = split(nextText);
+  return before.rest === after.rest
+    && [...before.excluded].every((dir) => after.excluded.has(dir))
+    && [...after.excluded].every((dir) => before.excluded.has(dir) || isNew(dir));
+}
+
 /** Names whose lock entry is new or different in `next`. */
 export function changedLockNames(previous, next) {
   const changed = new Set();
@@ -207,7 +229,7 @@ export function selectRust({ changedPaths, members, dependents = () => new Set()
  * packages: [{ name, dir, deps: string[] }] (deps: workspace package names of any kind).
  * A changed package selects itself and everything that depends on it, transitively.
  */
-export function selectNpm({ changedPaths, packages, all = false, lockImporters = null }) {
+export function selectNpm({ changedPaths, packages, all = false, lockImporters = null, workspaceCovered = false }) {
   const dirs = packages.map((p) => p.dir).sort();
   if (all) return { all: true, test: dirs };
   // A pnpm-lock.yaml change selects the packages whose locked closure changed (lockImporters, from changedPnpmImporters);
@@ -215,7 +237,8 @@ export function selectNpm({ changedPaths, packages, all = false, lockImporters =
   // a package unit (the root, a consumer fixture) changed.
   const units = new Set(dirs);
   const lockCovered = lockImporters && !lockImporters.config && [...lockImporters.dirs].every((dir) => units.has(dir));
-  refuseGlobalExpansion(lockCovered ? changedPaths.filter((p) => p !== "pnpm-lock.yaml") : changedPaths, NPM_GLOBAL, "npm");
+  const covered = new Set([lockCovered && "pnpm-lock.yaml", workspaceCovered && "pnpm-workspace.yaml"]);
+  refuseGlobalExpansion(changedPaths.filter((p) => !covered.has(p)), NPM_GLOBAL, "npm");
   const selected = new Set(packages.filter((pkg) => changedPaths.some((p) => !inert(p) && under(p, pkg.dir)) || (lockCovered && lockImporters.dirs.has(pkg.dir))).map((p) => p.name));
   if (changesCiHarness(changedPaths) && packages.some((p) => p.name === "@rightkit/release")) {
     selected.add("@rightkit/release");
