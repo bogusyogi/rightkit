@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Fixed: when a stored local-network binding is retired, the Allow the owner gave that device returns once the same device proves the same fingerprint. Before, it stayed at Ask and every send was asked about again. Another fingerprint never gets it, and a choice the owner makes in between is kept.
+
 ## 0.6.0
 
 - Fixed: a second unreadable trust file is set aside as `.bad.1` (then `.bad.2`, ...) instead of replacing the first `.bad`, which held older owner decisions. Not compiled.

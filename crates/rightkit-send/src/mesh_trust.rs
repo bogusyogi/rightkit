@@ -257,6 +257,7 @@ impl<H: TrustHost> MeshTrust<H> {
     }
 
     pub fn lan_trust_written(&self, fingerprint: &str, state: TrustState) {
+        self.end_pause(fingerprint);
         if let Some(device_id) = self.bound_device_of(fingerprint) {
             let ok = self.pair_side(&device_id, "mesh", || {
                 self.write_trust(&device_id, state).is_ok()
@@ -295,6 +296,7 @@ impl<H: TrustHost> MeshTrust<H> {
     }
 
     pub fn lan_trust_forgotten(&self, fingerprint: &str) -> std::io::Result<()> {
+        self.end_pause(fingerprint);
         let Some(device_id) = self.bound_device_of(fingerprint) else {
             return Ok(());
         };
@@ -342,7 +344,66 @@ impl<H: TrustHost> MeshTrust<H> {
                     );
                 }
             }
+            (Some(TrustState::Allow), Some(TrustState::Ask))
+                if self.is_paused(device_id, fingerprint)
+                    && self
+                        .host
+                        .lan()
+                        .lan_set_trust(fingerprint, TrustState::Allow) =>
+            {
+                self.end_pause(fingerprint);
+                self.host.log(
+                    false,
+                    "share.trust.restored",
+                    json!({ "peer": device_id, "to": "lan" }),
+                );
+            }
             _ => {}
+        }
+    }
+
+    /// Each device whose Allow `retire_unconfirmed_twins` turned into Ask, with the fingerprint
+    /// it was held for. The Allow returns only when that device proves that fingerprint; a choice
+    /// the owner makes for the fingerprint first ends the entry.
+    fn paused_file(&self) -> PathBuf {
+        self.unconfirmed_bindings_file()
+            .with_extension("paused.json")
+    }
+
+    fn is_paused(&self, device_id: &str, fingerprint: &str) -> bool {
+        read::<HashMap<String, String>>(&self.paused_file())
+            .get(device_id)
+            .is_some_and(|fp| fp.eq_ignore_ascii_case(fingerprint))
+    }
+
+    fn pause(&self, device_id: &str, fingerprint: &str) {
+        let _guard = lock(&self.write);
+        let saved = read_held::<HashMap<String, String>>(&self.paused_file())
+            .map_err(SaveFailure::Write)
+            .and_then(|mut map| {
+                map.insert(device_id.to_string(), fingerprint.to_string());
+                self.save(&self.paused_file(), &map)
+            });
+        self.host.wrote("pause_trust", saved.map_err(Into::into));
+    }
+
+    fn end_pause(&self, fingerprint: &str) {
+        let _guard = lock(&self.write);
+        let file = self.paused_file();
+        let Ok(mut map) = read_held::<HashMap<String, String>>(&file) else {
+            return;
+        };
+        let before = map.len();
+        map.retain(|_, fp| !fp.eq_ignore_ascii_case(fingerprint));
+        if map.len() == before {
+            return;
+        }
+        if map.is_empty() {
+            self.host
+                .removed("remove_file", std::fs::remove_file(&file));
+        } else {
+            let saved = self.save(&file, &map);
+            self.host.wrote("pause_trust", saved.map_err(Into::into));
         }
     }
 
@@ -455,10 +516,14 @@ impl<H: TrustHost> MeshTrust<H> {
             let _guard = lock(&self.bindings);
             self.load_lan_bindings()
         };
-        left.retain(|_, fp| {
-            !linked.values().any(|l| l == &*fp)
-                && self.host.lan().lan_trust_record(fp) == Some(TrustState::Allow)
-                && !self.host.lan().lan_set_trust(fp, TrustState::Ask)
+        left.retain(|device_id, fp| {
+            if linked.values().any(|l| l == &*fp)
+                || self.host.lan().lan_trust_record(fp) != Some(TrustState::Allow)
+            {
+                return false;
+            }
+            self.pause(device_id, fp);
+            !self.host.lan().lan_set_trust(fp, TrustState::Ask)
         });
         if left.is_empty() {
             self.host

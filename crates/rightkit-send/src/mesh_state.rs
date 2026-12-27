@@ -408,6 +408,55 @@ mod tests {
         assert!(!file.exists());
     }
 
+    /// An owner's Allow for `one`, held on both sides, after the stored binding was retired.
+    fn paused_allow(name: &str, one: &str) -> (MeshTrust<Host>, &'static Lan, PathBuf) {
+        let (trust, lan, dir) = store(name);
+        std::fs::write(dir.join("twins.json"), json!({ "dev_a": one }).to_string())
+            .expect("stored binding");
+        trust
+            .set_trust("dev_a", TrustState::Allow)
+            .expect("owner's choice");
+        lan.lan_set_trust(one, TrustState::Allow);
+        trust.retire_unconfirmed_twins();
+        assert_eq!(lan.lan_trust_record(one), Some(TrustState::Ask));
+        (trust, lan, dir)
+    }
+
+    #[test]
+    fn a_paused_allow_returns_once_the_device_proves_the_same_fingerprint() {
+        let one = "a".repeat(64);
+        let (trust, lan, _) = paused_allow("returns", &one);
+        assert_eq!(twin_of(&trust, &one), None);
+        assert_eq!(lan.lan_trust_record(&one), Some(TrustState::Ask));
+        trust.note_share_fingerprint("dev_a", &one);
+        assert_eq!(twin_of(&trust, &one), Some(one.clone()));
+        assert_eq!(lan.lan_trust_record(&one), Some(TrustState::Allow));
+        lan.lan_set_trust(&one, TrustState::Ask);
+        assert_eq!(twin_of(&trust, &one), Some(one.clone()));
+        assert_eq!(lan.lan_trust_record(&one), Some(TrustState::Ask));
+    }
+
+    #[test]
+    fn a_paused_allow_never_returns_for_another_fingerprint() {
+        let (one, two) = ("a".repeat(64), "b".repeat(64));
+        let (trust, lan, _) = paused_allow("another", &one);
+        lan.lan_set_trust(&two, TrustState::Ask);
+        trust.note_share_fingerprint("dev_a", &two);
+        assert_eq!(twin_of(&trust, &two), Some(two.clone()));
+        assert_eq!(lan.lan_trust_record(&two), Some(TrustState::Ask));
+        assert_eq!(lan.lan_trust_record(&one), Some(TrustState::Ask));
+    }
+
+    #[test]
+    fn a_choice_the_owner_makes_after_the_pause_is_kept() {
+        let one = "a".repeat(64);
+        let (trust, lan, _) = paused_allow("chosen", &one);
+        trust.lan_trust_written(&one, TrustState::Ask);
+        trust.note_share_fingerprint("dev_a", &one);
+        assert_eq!(twin_of(&trust, &one), Some(one.clone()));
+        assert_eq!(lan.lan_trust_record(&one), Some(TrustState::Ask));
+    }
+
     #[test]
     fn a_trust_file_that_cannot_be_read_is_never_written_over() {
         let (trust, _, dir) = store("unread");
