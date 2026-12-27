@@ -1,4 +1,4 @@
-// right-package signs, notarizes and packs a built Mac app into a folder that right-upload can put on R2.
+// right-package signs and packs a built Mac or Windows app into a folder that right-upload can put on R2.
 package main
 
 import (
@@ -12,7 +12,7 @@ import (
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "right-package --app BUILT.app --commit SHA --out FOLDER [--check] right-package.json")
+		fmt.Fprintln(os.Stderr, "right-package --app BUILT.app|BUILT.exe --commit SHA --out FOLDER [--check] right-package.json")
 		flag.PrintDefaults()
 	}
 	app := flag.String("app", "", "the built app; it is copied, never changed")
@@ -20,14 +20,25 @@ func main() {
 	out := flag.String("out", "", "the sealed folder to make; it must not exist yet")
 	check := flag.Bool("check", false, "only say whether packaging could start: sign nothing of the app, send nothing to Apple")
 	flag.Parse()
+	if flag.NArg() == 2 && flag.Arg(0) == "sign" {
+		// How Tauri has each part of a Windows installer signed.
+		if err := pack.SignWindowsFile(flag.Arg(1)); err != nil {
+			fail(err)
+		}
+		return
+	}
 	if flag.NArg() != 1 || *app == "" || *commit == "" || *out == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
 	if err := run(flag.Arg(0), *app, *commit, *out, *check); err != nil {
-		fmt.Fprintln(os.Stderr, "right-package:", err)
-		os.Exit(1)
+		fail(err)
 	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "right-package:", err)
+	os.Exit(1)
 }
 
 func run(settings, app, commit, out string, check bool) error {

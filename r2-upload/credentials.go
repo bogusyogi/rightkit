@@ -38,6 +38,9 @@ func ReadToken(name string) (string, error) {
 	switch runtime.GOOS {
 	case "windows":
 		folder = filepath.Join(os.Getenv("APPDATA"), "RightKit")
+		if value := strings.TrimSpace(windowsCredential(want.keychain[0], me.Username)); value != "" {
+			return value, nil
+		}
 	case "darwin":
 		folder = filepath.Join(me.HomeDir, "Library", "Application Support", "RightKit")
 		for _, service := range want.keychain {
@@ -55,5 +58,5 @@ func ReadToken(name string) (string, error) {
 	if value := strings.TrimSpace(os.Getenv(want.env)); value != "" {
 		return value, nil
 	}
-	return "", fmt.Errorf("the %s token is not on this machine: looked in the keychain, the RightKit credentials folder and %s (a CI job sets that from a secret)", name, want.env)
+	return "", fmt.Errorf("the %s token is not on this machine: looked in the keychain (over SSH it is locked), the RightKit credentials folder and %s (a CI job sets that from a secret)", name, want.env)
 }

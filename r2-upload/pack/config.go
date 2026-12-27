@@ -17,10 +17,17 @@ import (
 
 // Config is an app's right-package.json. Its paths are relative to that file.
 type Config struct {
-	App      string `json:"app"`
-	Provider string `json:"provider"` // r2-rightapps
-	Mac      *Mac   `json:"mac"`
+	App      string   `json:"app"`
+	Provider string   `json:"provider"` // r2-rightapps
+	Mac      *Mac     `json:"mac"`
+	Windows  *Windows `json:"windows"`
 	folder   string
+}
+
+// Windows says where the Tauri project is that makes the installer, and what the download is called.
+type Windows struct {
+	Installer string `json:"installer"` // also the updater: Windows updates by running the new installer
+	Project   string `json:"project"`   // the folder that has src-tauri in it
 }
 
 // Mac says how the Mac app is signed and what its downloads are called.
@@ -62,8 +69,22 @@ func ReadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: app is missing", path)
 	case c.Provider != "r2-rightapps":
 		return nil, fmt.Errorf("%s: provider is %q; only r2-rightapps is packaged here", path, c.Provider)
-	case c.Mac == nil:
-		return nil, fmt.Errorf("%s: has no mac settings", path)
+	case c.Mac == nil && c.Windows == nil:
+		return nil, fmt.Errorf("%s: has no mac or windows settings", path)
+	}
+	if c.Windows != nil {
+		if !downloadName.MatchString(c.Windows.Installer) || !strings.HasSuffix(c.Windows.Installer, "-setup.exe") {
+			return nil, fmt.Errorf("%s: windows.installer %q is not a -setup.exe file name", path, c.Windows.Installer)
+		}
+		c.Windows.Project = filepath.Join(c.folder, c.Windows.Project)
+		if err := mustBeFile(filepath.Join(c.Windows.Project, "src-tauri", "tauri.conf.json")); err != nil {
+			return nil, fmt.Errorf("%s: windows.project: %w", path, err)
+		}
+	}
+	if c.Mac == nil {
+		return &c, nil
+	}
+	switch {
 	case !downloadName.MatchString(c.Mac.Installer) || !strings.HasSuffix(c.Mac.Installer, ".dmg"):
 		return nil, fmt.Errorf("%s: mac.installer %q is not a .dmg file name", path, c.Mac.Installer)
 	case !downloadName.MatchString(c.Mac.Updater) || !strings.HasSuffix(c.Mac.Updater, ".app.tar.gz"):

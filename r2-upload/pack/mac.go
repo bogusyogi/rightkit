@@ -16,18 +16,6 @@ import (
 	r2upload "github.com/bogusyogi/rightkit/r2-upload"
 )
 
-// Job is one package to make.
-type Job struct {
-	Config *Config
-	App    string // the built .app; it is copied and never changed
-	Commit string // what it was built from
-	Out    string // the sealed folder to make; it must not exist
-	Log    func(string)
-
-	identity string // for tests: "-" signs without a certificate and skips Apple's notary
-	key      *updaterKey
-}
-
 // ready is what is known once everything that can be checked quickly has been.
 type ready struct {
 	info
@@ -38,32 +26,18 @@ type ready struct {
 	notary []string
 }
 
-// Check finds every reason not to start that can be found in seconds: Apple's notary takes minutes, and a build takes more.
-func (j *Job) Check() error {
-	scratch, err := os.MkdirTemp("", "right-package-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(scratch)
-	_, err = j.check(scratch)
-	return err
-}
-
-func (j *Job) check(scratch string) (*ready, error) {
+func (j *Job) checkMac(scratch string) (*ready, error) {
 	if runtime.GOOS != "darwin" {
 		return nil, errors.New("a Mac app is packaged on a Mac")
 	}
-	if _, err := os.Lstat(j.Out); !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%s is already there; a package is never changed", j.Out)
-	}
-	if !strings.HasSuffix(j.App, ".app") {
-		return nil, fmt.Errorf("%s is not an .app", j.App)
+	if j.Config.Mac == nil {
+		return nil, errors.New("the settings have no mac part")
 	}
 	about, err := readInfo(j.App)
 	if err != nil {
 		return nil, err
 	}
-	r := &ready{info: about, signer: signer{j.identity}, key: j.key}
+	r := &ready{info: about, signer: signer{j.identity}}
 	if r.identity == "" {
 		r.identity = developerID
 	}
@@ -81,20 +55,8 @@ func (j *Job) check(scratch string) (*ready, error) {
 	if err := checkSigningSettings(j.App, j.Config.Mac, programs); err != nil {
 		return nil, err
 	}
-	if r.keys, err = updaterKeysIn(main); err != nil {
+	if r.keys, r.key, err = j.updaterKeys(main); err != nil {
 		return nil, err
-	}
-	if r.key == nil {
-		text, err := r2upload.ReadToken("updater")
-		if err != nil {
-			return nil, err
-		}
-		if r.key, err = openUpdaterKey(text, os.Getenv("TAURI_SIGNING_PRIVATE_KEY_PASSWORD")); err != nil {
-			return nil, err
-		}
-	}
-	if _, known := r.keys[r.key.id]; !known {
-		return nil, errors.New("the app was not built with this machine's updater key, so it would refuse every update")
 	}
 	if err := r.try(scratch); err != nil {
 		return nil, err
@@ -136,41 +98,27 @@ func hostsOf(program string) ([]string, error) {
 	return hosts, nil
 }
 
-// Package makes the sealed folder. It works in a folder beside it and moves the finished one into place, so what is at Out is
-// always whole.
-func (j *Job) Package() error {
-	if err := os.MkdirAll(filepath.Dir(j.Out), 0o755); err != nil {
-		return err
-	}
-	scratch, err := os.MkdirTemp(filepath.Dir(j.Out), ".right-package-")
+func (j *Job) packMac(scratch, sealed string) (*contents, error) {
+	r, err := j.checkMac(scratch)
 	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(scratch)
-	r, err := j.check(scratch)
-	if err != nil {
-		return err
-	}
-	sealed := filepath.Join(scratch, "sealed")
-	if err := os.Mkdir(sealed, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	app := filepath.Join(scratch, r.Name+".app")
 	if _, err := run(quick, "/usr/bin/ditto", j.App, app); err != nil {
-		return err
+		return nil, err
 	}
 	j.Log("signing " + r.Name + " " + r.Version)
 	if err := r.signApp(app, j.Config.Mac); err != nil {
-		return err
+		return nil, err
 	}
 	if r.real() {
 		j.Log("Apple is checking the app")
 		archive := filepath.Join(scratch, "app.zip")
 		if _, err := run(quick, "/usr/bin/ditto", "-c", "-k", "--keepParent", app, archive); err != nil {
-			return err
+			return nil, err
 		}
 		if err := r.notarize(archive, app); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -179,38 +127,36 @@ func (j *Job) Package() error {
 	updater := r.Name + ".app.tar.gz"
 	j.Log("making " + image)
 	if err := makeImage(app, filepath.Join(sealed, image), j.Config.Mac.Background, scratch); err != nil {
-		return err
+		return nil, err
 	}
 	if err := r.sign(filepath.Join(sealed, image)); err != nil {
-		return err
+		return nil, err
 	}
 	if err := r.check(filepath.Join(sealed, image), "", "", false); err != nil {
-		return fmt.Errorf("%s: %w", image, err)
+		return nil, fmt.Errorf("%s: %w", image, err)
 	}
 	if r.real() {
 		j.Log("Apple is checking the disk image")
 		if err := r.notarize(filepath.Join(sealed, image), filepath.Join(sealed, image)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	if _, err := run(quick, "/usr/bin/tar", "-czf", filepath.Join(sealed, updater), "-C", scratch, r.Name+".app/Contents"); err != nil {
-		return err
+		return nil, err
 	}
-	signature, err := signUpdater(filepath.Join(sealed, updater), r.key, time.Now())
-	if err != nil {
-		return err
+	if err := signAndCheckUpdater(filepath.Join(sealed, updater), r.key, r.keys); err != nil {
+		return nil, err
 	}
-	if err := checkUpdater(filepath.Join(sealed, updater), signature, r.keys); err != nil {
-		return err
+	made := &contents{version: r.Version, platform: "mac", files: []sealedFile{
+		{Role: "installer", Name: image}, {Role: "updater", Name: updater}, {Role: "updater-signature", Name: updater + ".sig"}}}
+	public, private := j.Config.App+"/installers/mac/current/", j.Config.App+"/updates/mac/current/"
+	made.patch = []route{{Role: "installer", Name: image, Key: public + j.Config.Mac.Installer}}
+	for _, host := range r.hosts {
+		made.patch = append(made.patch, route{"updater", updater, updater + ".sig", public + j.Config.Mac.Updater, "darwin-" + host})
+		made.update = append(made.update, route{"updater", updater, updater + ".sig", private + j.Config.Mac.Updater, "darwin-" + host})
 	}
-	if err := os.WriteFile(filepath.Join(sealed, updater+".sig"), []byte(signature), 0o644); err != nil {
-		return err
-	}
-	if err := j.seal(sealed, r, image, updater); err != nil {
-		return err
-	}
-	return os.Rename(sealed, j.Out)
+	return made, nil
 }
 
 // notaryAccounts lists the ways to sign in to Apple's notary: this Mac's saved sign-in, then the three values a CI job sets.
