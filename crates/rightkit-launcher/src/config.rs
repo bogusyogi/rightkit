@@ -256,11 +256,15 @@ pub fn expand(body: &str, snippets: &[Snippet], visiting: &[String]) -> String {
         let target = snippets
             .iter()
             .find(|s| s.name.to_lowercase() == key || s.keyword.to_lowercase() == key)
-            .filter(|_| !key.is_empty() && !visiting.contains(&key));
+            .filter(|s| {
+                let open = |word: &str| !word.is_empty() && visiting.contains(&word.to_lowercase());
+                !key.is_empty() && !open(&s.name) && !open(&s.keyword)
+            });
         match target {
             Some(target) => {
                 let mut deeper = visiting.to_vec();
-                deeper.push(key);
+                let own = if target.name.is_empty() { &target.keyword } else { &target.name };
+                deeper.push(own.to_lowercase());
                 output.push_str(&expand(&target.body, snippets, &deeper));
             }
             None => output.push_str(&rest[start..start + MARKER.len() + close + 1]),
@@ -269,4 +273,37 @@ pub fn expand(body: &str, snippets: &[Snippet], visiting: &[String]) -> String {
     }
     output.push_str(rest);
     output
+}
+
+#[cfg(test)]
+mod expand_tests {
+    use super::{Snippet, expand};
+
+    fn snippet(name: &str, keyword: &str, body: &str) -> Snippet {
+        Snippet {
+            name: name.into(),
+            keyword: keyword.into(),
+            body: body.into(),
+        }
+    }
+
+    #[test]
+    fn a_snippet_that_includes_itself_by_its_keyword_is_left_as_written() {
+        let snippets = [snippet("B", "bk", "y {snippet:bk}")];
+        assert_eq!(expand("{snippet:B}", &snippets, &[]), "y {snippet:bk}");
+        assert_eq!(expand("{snippet:bk}", &snippets, &[]), "y {snippet:bk}");
+    }
+
+    #[test]
+    fn a_snippet_with_only_a_keyword_does_not_include_itself() {
+        let snippets = [snippet("", "bk", "y {snippet:bk}")];
+        assert_eq!(expand("{snippet:bk}", &snippets, &[]), "y {snippet:bk}");
+    }
+
+    #[test]
+    fn snippets_with_no_keyword_still_include_each_other() {
+        let snippets = [snippet("A", "", "a {snippet:B}"), snippet("B", "", "b")];
+        let open = ["a".to_owned(), String::new()];
+        assert_eq!(expand("a {snippet:B}", &snippets, &open), "a b");
+    }
 }

@@ -974,7 +974,7 @@
     "rightkit-ingest-tauri": "0.1.0",
     "rightkit-instance": "0.2.0",
     "rightkit-job-queue": "0.6.7",
-    "rightkit-launcher": "0.2.4",
+    "rightkit-launcher": "0.2.5",
     "rightkit-launcher-win": "0.2.2",
     "rightkit-library": "0.3.2",
     "rightkit-license": "0.3.7",
@@ -2378,7 +2378,8 @@
     ],
     "rightkit-launcher": [
       "0.2.0",
-      "0.2.2"
+      "0.2.2",
+      "0.2.4"
     ],
     "rightkit-launcher-win": [
       "0.1.0",
