@@ -1655,6 +1655,12 @@ fn setup(
             instance::Arbitration::Unavailable(why) => return Err(unavailable_error(&why)),
             instance::Arbitration::InvalidAppId(e) => return Err(invalid_app_id_error(&e)),
         }
+        // An app opened again at once can start while its last WebView2 processes still hold the
+        // profile: creating a window then fails and ends the start.
+        #[cfg(windows)]
+        if let Ok(default_folder) = app.path().app_local_data_dir() {
+            webview2_env::wait_for_released_profile(&default_folder);
+        }
     }
 
     // 2. Shared state.

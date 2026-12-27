@@ -2836,7 +2836,7 @@
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-tauri-shell/src/main.rs",
       "files": {
-        "Cargo.toml": "af9a42d14b799a4fbe192262388f94d57200d5838585f762e8bce90f9f38b14e",
+        "Cargo.toml": "cb1abf4ccd875c79af5a3030911a2db7e8c30a33016f1b4b56fe0c1b686f1a05",
         "README.md": "94cc0718b25d9863e15d87fb9a50c0ce71bc35774afe6e8aa27510fe0f52dec0",
         "src/main.rs": "2a559b53f5487b04891cb7eb57fe0812f37c4d423aba9bd30854f449c73f4f3f"
       },

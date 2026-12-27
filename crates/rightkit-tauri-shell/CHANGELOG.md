@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.7
+
+- Fixed: on Windows an app opened again at once could end with `0x800700AA` (failed to create webview), because the WebView2 processes of its last run still held the profile. A single-instance app now waits for them at start, at most ten seconds, and not at all when the profile is free.
 ## 0.9.6
 
 - Fixed: on macOS with `quit_through_close`, Dock Quit, a log out and `terminate:` also ask the main window to close. macOS ended the app before the page could save. A log out is stopped while the window closes.
