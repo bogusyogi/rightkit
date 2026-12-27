@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.120-rc.60
+
+- Fix: on a line that loses packets, checking the RightKit pins failed with "registry unreachable" although the registry answered. All requests shared one connection, so one stall failed them all. Each request now has its own connection, and is asked up to twelve times.
+
 ## 0.6.120-rc.59
 
 - HeardRight may depend on `@tanstack/react-virtual`, as two other apps do.

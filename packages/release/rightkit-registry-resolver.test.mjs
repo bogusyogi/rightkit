@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { UNPUBLISHED_CRATES, assertPublishedRightKitCargoDependencies } from "./cargo-contract.mjs";
 import { DISPATCH_SCRIPTS } from "./command-table.mjs";
 import {
-  FIX, RightKitRegistryError, SNAPSHOT_FILE, assertManifestRegistryEvidence, evaluateRightKitFreshness, loadAdmittedSnapshot, loadSnapshot,
+  FIX, RightKitRegistryError, SNAPSHOT_FILE, assertManifestRegistryEvidence, evaluateRightKitFreshness, freshFetch, loadAdmittedSnapshot, loadSnapshot,
   prepareRightKitResolution, registryManifestFields, resolveRightKitPins, rightKitLockInventory, snapshotDigest, verifiedVersionMaps, writeAdmissionRecord,
 } from "./rightkit-registry-resolver.mjs";
 import { rightKitVersionAllowed } from "./rightkit-version-policy.mjs";
@@ -657,4 +659,20 @@ test("cargo contract: an unpublished prefixed path crate is app code; a stale ex
   assert.equal(assertPublishedRightKitCargoDependencies([{ name: "rightkit-mesh-ffi", path: "/x", req: "*", source: null }], published, "app"), 0);
   assert.throws(() => assertPublishedRightKitCargoDependencies([{ name: "rightkit-tauri-shell", path: "/x", req: "=0.5.0", source: null }], published, "app"), /must use exact crates.io versions/, "a path override of a published RightKit crate is still refused");
   assert.throws(() => assertPublishedRightKitCargoDependencies([{ name: "rightkit-tauri-shell", req: "=0.5.1", source: crates }], published, "app"), /refresh Cargo.lock so it locks 0\.5\.1/);
+});
+
+test("a registry connection that stalls after its first answer costs no other request", async (t) => {
+  const answered = new WeakSet();
+  const server = http.createServer((request, response) => {
+    if (answered.has(request.socket)) return;
+    answered.add(request.socket);
+    response.writeHead(200, { "content-encoding": "gzip" }).end(gzipSync(JSON.stringify({ path: request.url })));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  for (const name of ["/one", "/two", "/three"]) {
+    const response = await freshFetch(`http://127.0.0.1:${server.address().port}${name}`, { signal: AbortSignal.timeout(2000) });
+    assert.equal(response.ok, true);
+    assert.deepEqual(await response.json(), { path: name });
+  }
 });
