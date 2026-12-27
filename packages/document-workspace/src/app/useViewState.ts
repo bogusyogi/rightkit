@@ -4,6 +4,9 @@ import { isUntitled, type LoadedDocument, type ViewMeta, type ViewMode } from "@
 import { resolveDocumentDrafts } from "./draftResolution.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 
+/** The longest a flush waits for the backend to answer. */
+const FLUSH_LIMIT_MS = 1000;
+
 /**
  * Per-format view state: preview/source mode per doc, plus the persisted visible location
  * (text/html scroll via the document pane, Markdown via its editor scroller; PDF page/zoom/fit
@@ -22,15 +25,86 @@ export function useViewState(
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const viewMetaRef = useRef<Record<string, ViewMeta>>({});
   const viewsRef = useRef<Record<string, ViewMode>>({});
-  const viewSaveTimer = useRef<number | null>(null);
+  const pendingSaveRef = useRef<{ path: string; timer: ReturnType<typeof setTimeout> } | null>(
+    null,
+  );
+  const inFlightSavesRef = useRef<Set<Promise<void>>>(new Set());
 
-  const persistViewMeta = useCallback((path: string) => {
-    if (isUntitled(path)) return;
-    if (viewSaveTimer.current) window.clearTimeout(viewSaveTimer.current);
-    viewSaveTimer.current = window.setTimeout(() => {
-      void saveViewState(path, viewsRef.current[path] ?? "preview", viewMetaRef.current[path]);
-    }, 400);
+  const commitViewMeta = useCallback((path: string): Promise<void> => {
+    const mode = viewsRef.current[path] ?? "preview";
+    const meta = viewMetaRef.current[path];
+    let pending: Promise<void>;
+    try {
+      pending = Promise.resolve(saveViewState(path, mode, meta)).catch(() => {});
+    } catch {
+      pending = Promise.resolve();
+    }
+    inFlightSavesRef.current.add(pending);
+    void pending.finally(() => {
+      inFlightSavesRef.current.delete(pending);
+    });
+    return pending;
   }, []);
+
+  const flushViewMeta = useCallback(
+    async (path?: string): Promise<void> => {
+      const pending = pendingSaveRef.current;
+      if (pending && (path === undefined || pending.path === path)) {
+        clearTimeout(pending.timer);
+        pendingSaveRef.current = null;
+        void commitViewMeta(pending.path);
+      }
+      if (inFlightSavesRef.current.size > 0) {
+        // The window's close waits for this: a save that never answers may not keep it open.
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          Promise.allSettled([...inFlightSavesRef.current]),
+          new Promise<void>((resolve) => {
+            limit = setTimeout(resolve, FLUSH_LIMIT_MS);
+          }),
+        ]);
+        clearTimeout(limit);
+      }
+    },
+    [commitViewMeta],
+  );
+
+  const persistViewMeta = useCallback(
+    (path: string) => {
+      if (isUntitled(path)) return;
+      const pending = pendingSaveRef.current;
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingSaveRef.current = null;
+        if (pending.path !== path) {
+          // Moving to another file within the 400 ms window must not drop the first file's update.
+          void commitViewMeta(pending.path);
+        }
+      }
+      const timer = setTimeout(() => {
+        if (pendingSaveRef.current?.path === path) pendingSaveRef.current = null;
+        void commitViewMeta(path);
+      }, 400);
+      pendingSaveRef.current = { path, timer };
+    },
+    [commitViewMeta],
+  );
+
+  useEffect(() => {
+    const onPageHide = () => {
+      void flushViewMeta();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") void flushViewMeta();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      void flushViewMeta();
+    };
+  }, [flushViewMeta]);
 
   // Restore the saved scroll position for the active non-PDF doc once its scroller is in the DOM.
   // Best-effort for tall async-rendered content (e.g. Markdown); PDF restores page/zoom internally.
@@ -54,6 +128,10 @@ export function useViewState(
   const applyViewFor = useCallback(async (path: string, next: ViewMode) => {
     setViews((v) => ({ ...v, [path]: next }));
     viewsRef.current[path] = next;
+    if (pendingSaveRef.current?.path === path) {
+      clearTimeout(pendingSaveRef.current.timer);
+      pendingSaveRef.current = null;
+    }
     if (!isUntitled(path)) await saveViewState(path, next, viewMetaRef.current[path]);
   }, []);
 
@@ -150,16 +228,20 @@ export function useViewState(
   // keyed in these Records for the life of the app. Exposed for useDocumentWatcher's teardownDoc to
   // call alongside its other per-close pruning (fingerprints, editsRef, etc.); this hook doesn't call
   // it itself since it has no visibility into tab close.
-  const dropViewState = useCallback((path: string) => {
-    setViews((v) => {
-      if (!(path in v)) return v;
-      const n = { ...v };
-      delete n[path];
-      return n;
-    });
-    delete viewsRef.current[path];
-    delete viewMetaRef.current[path];
-  }, []);
+  const dropViewState = useCallback(
+    (path: string) => {
+      void flushViewMeta(path);
+      setViews((v) => {
+        if (!(path in v)) return v;
+        const n = { ...v };
+        delete n[path];
+        return n;
+      });
+      delete viewsRef.current[path];
+      delete viewMetaRef.current[path];
+    },
+    [flushViewMeta],
+  );
 
   return {
     views,
@@ -167,6 +249,7 @@ export function useViewState(
     viewsRef,
     viewMetaRef,
     persistViewMeta,
+    flushViewMeta,
     contentScrollRef,
     requestViewChange,
     confirmViewChange,

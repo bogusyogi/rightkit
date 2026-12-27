@@ -102,6 +102,8 @@ interface RuntimeEffectsDeps {
   // Drives the launch-time "Restoring session…" indicator in the active-pane slot. The launch
   // effect sets it false in a `finally` so a thrown restore error still clears the indicator.
   setRestoringSession: Dispatch<SetStateAction<boolean>>;
+  // Flush any debounced view-state writes (PDF page, Markdown scroll/caret) before window close.
+  flushViewMeta?: () => Promise<void>;
 }
 
 export function useDocumentRuntimeEffects({
@@ -123,6 +125,7 @@ export function useDocumentRuntimeEffects({
   restoreSession,
   blockDrafts,
   setRestoringSession,
+  flushViewMeta,
 }: RuntimeEffectsDeps) {
   // Latest committed active tab, for the async launch flow: a launched file (or the user) that has
   // already taken activation must not be displaced by the background session restore.
@@ -491,7 +494,7 @@ export function useDocumentRuntimeEffects({
     let unlisten: (() => void) | undefined;
     let disposed = false;
     getCurrentWindow()
-      .onCloseRequested((event) => {
+      .onCloseRequested(async (event) => {
         // txt (both untitled and file-backed) persists edits to localStorage and restores them on
         // next launch (Notepad-style) — no data loss, so no prompt needed for any txt format.
         const dirtyDocs = openDocs.some((d) => isDirty(d) && d.format !== "txt");
@@ -499,7 +502,10 @@ export function useDocumentRuntimeEffects({
         if (dirtyDocs || openDrafts) {
           event.preventDefault();
           setConfirmQuit(true);
+          return;
         }
+        // Flush any debounced view-state write and wait for it to reach the backend before close.
+        await flushViewMeta?.();
       })
       .then((u) => {
         if (disposed) safelyUnlisten(u);
@@ -509,5 +515,5 @@ export function useDocumentRuntimeEffects({
       disposed = true;
       if (unlisten) safelyUnlisten(unlisten);
     };
-  }, [openDocs, isDirty, setConfirmQuit, blockDrafts]);
+  }, [openDocs, isDirty, setConfirmQuit, blockDrafts, flushViewMeta]);
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- Fixed: flush pending debounced `saveViewState` writes on `pagehide`, `visibilitychange` (`hidden`), unmount, tab teardown (`dropViewState`), and awaited on window close/quit (`onCloseRequested`, `quitNow`), and flush the prior file's pending write immediately when another file persists within the 400 ms window so neither file loses its view state. Closing waits at most one second for the save.
+
 ## 0.4.3
 
 - Fixed: catch rejected `explorerWatchDir` / `explorerUnwatchDir` promises when restoring persisted expanded sidebar folders that no longer exist on disk, preventing `unhandledrejection` page errors.
