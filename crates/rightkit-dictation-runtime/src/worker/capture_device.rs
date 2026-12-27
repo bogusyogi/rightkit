@@ -200,7 +200,9 @@ impl CaptureDevice {
         if discarded > 0 {
             tracing::info!("flushed {discarded} stale input samples before early capture");
         }
-        self.precise = Some(cap.begin_precise_epoch());
+        self.precise = super::worker_main::CapturePolicy::current()
+            .needs_epoch(Some(attempt))
+            .then(|| cap.begin_precise_epoch());
         match cap.resume() {
             Ok(()) => {
                 let resumed_at = Instant::now();

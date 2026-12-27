@@ -2,7 +2,7 @@
 
 ## 0.6.4
 
-- Recognize resident capture acknowledgements and drain temporary macOS clipboard objects after each engine event.
+- Use `runtime::use_resident_capture()` only with rightkit-dictation-runtime 0.4.6 or compatible resident acknowledgements. Recognize resident capture acknowledgements and drain temporary macOS clipboard objects after each engine event.
 
 ## 0.6.3
 

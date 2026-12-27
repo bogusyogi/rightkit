@@ -27,6 +27,10 @@ static PLATFORM_CONFIRMATION: std::sync::atomic::AtomicBool =
 /// Select a clipboard receipt on Windows and a receipt plus editor readback on
 /// macOS. Call once during host setup, before the first delivery. Other hosts
 /// continue to accept the first supported evidence of a paste.
+/// For ordinary paste only, macOS permits an unreadable field when target checks
+/// pass (it could be a password field). Known secure fields remain blocked.
+/// Windows accepts matching native focus if the UIA identity probe drops out.
+/// Enter and streaming keep their strict evidence requirements.
 pub fn use_platform_paste_confirmation() {
     PLATFORM_CONFIRMATION.store(true, std::sync::atomic::Ordering::Release);
 }

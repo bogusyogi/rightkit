@@ -283,6 +283,7 @@ pub fn decide_evidence(
 /// Paste-only identity fallback: a transient UIA RuntimeId miss does not erase a still-matching
 /// native focus proof. This is deliberately not part of `control_match`, which remains strict for
 /// Send, streaming, and other writes.
+#[cfg(any(target_os = "windows", test))]
 pub(crate) fn paste_control_match(bound: &ControlId, fresh: Option<&ControlId>) -> ControlMatch {
     let result = control_match(bound, fresh);
     if result != ControlMatch::Unknown || bound.level != IdentityLevel::Element {

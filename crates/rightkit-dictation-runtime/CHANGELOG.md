@@ -2,7 +2,7 @@
 
 ## 0.4.6
 
-- Distinguish resident recording cutoffs from exact native capture acknowledgements.
+- Resume a resident stream on press without opening a precise epoch. Distinguish resident recording cutoffs from exact native capture acknowledgements.
 
 ## 0.4.5
 

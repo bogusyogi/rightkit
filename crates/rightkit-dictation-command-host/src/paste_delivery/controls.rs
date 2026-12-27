@@ -12,8 +12,8 @@ use super::*;
 
 #[allow(unused_imports)]
 use crate::evidence_gate::{
-    classify_observation, control_match, paste_control_match, recheck_observation, AppIdentity,
-    AppObservation, AppRefusal, AppUse, ControlId, ControlMatch, IdentityLevel, SecureEvidence,
+    classify_observation, control_match, recheck_observation, AppIdentity, AppObservation,
+    AppRefusal, AppUse, ControlId, ControlMatch, IdentityLevel, SecureEvidence,
 };
 
 /// The foreground application as the operating system reports it now, tri-state. macOS: the
@@ -421,7 +421,7 @@ pub(super) fn windows_control_match_with_policy(
         (Some(true), true) | (Some(false), false) => {}
     }
     if allow_transient_element_miss {
-        paste_control_match(bound, fresh.as_ref())
+        crate::evidence_gate::paste_control_match(bound, fresh.as_ref())
     } else {
         control_match(bound, fresh.as_ref())
     }

@@ -2,7 +2,7 @@
 
 ## 0.4.4
 
-- Allow ordinary paste with unreadable secure state on macOS when target checks pass. Keep positive secure-field refusals and strict send checks. Preserve native Windows focus proof when optional element identity is unavailable.
+- With `use_platform_paste_confirmation()`, allow ordinary paste into a field macOS cannot confirm is not a password field when target checks pass. Keep positive secure-field refusals and strict send checks. Preserve native Windows focus proof when optional element identity is unavailable.
 
 ## 0.4.3
 
