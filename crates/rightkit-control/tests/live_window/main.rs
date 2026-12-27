@@ -10,15 +10,16 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use rightkit_control::live::{eval, order};
+    use rightkit_control::live::{eval, order, Page};
     use serde_json::{json, Value};
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::time::{Duration, Instant};
     use tauri::test::{mock_context, noop_assets};
-    use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+    use tauri::webview::WebviewBuilder;
+    use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
-    type Win = WebviewWindow<Wry>;
-    const NAMES: [&str; 9] = [
+    type Win = Page<Wry>;
+    const NAMES: [&str; 10] = [
         "keys_reach_the_page_by_name",
         "keys_edit_a_text_field",
         "a_click_is_confirmed_and_seen_once",
@@ -28,6 +29,7 @@ mod mac {
         "a_slow_page_after_the_click_is_unconfirmed_and_clicked_once",
         "a_page_stalled_past_the_deadline_is_never_clicked",
         "a_main_thread_stalled_past_the_deadline_never_clicks",
+        "the_windows_own_page_takes_orders_once_a_second_page_is_attached",
     ];
 
     fn sleep(ms: u64) {
@@ -196,6 +198,24 @@ mod mac {
         never_clicked(win, reply, took);
     }
 
+    fn the_windows_own_page_takes_orders_once_a_second_page_is_attached(win: &Win) {
+        let blank = || WebviewUrl::External("about:blank".parse().unwrap());
+        win.add_child(
+            WebviewBuilder::new("side", blank()).incognito(true),
+            LogicalPosition::new(400.0, 300.0),
+            LogicalSize::new(200.0, 100.0),
+        )
+        .expect("second page");
+        let app = win.app_handle();
+        assert!(app.get_webview_window("main").is_none());
+        assert!(Win::find(app, "side").is_none());
+        let found = Win::find(app, "main").expect("the window's own page");
+        let (reply, _) = click(&found);
+        assert_eq!(reply.unwrap()["ok"], json!(true));
+        until(&found, "C.join()", "1,1,1");
+        until(win, "C.join()", "1,1,1");
+    }
+
     pub fn main() {
         if std::env::args().any(|a| a == "--list") {
             if !std::env::args().any(|a| a == "--ignored") {
@@ -218,8 +238,9 @@ mod mac {
         .incognito(true)
         .build()
         .expect("window");
+        let win = Win::from(&win);
         std::thread::spawn(move || {
-            let tests: [fn(&Win); 9] = [
+            let tests: [fn(&Win); 10] = [
                 keys_reach_the_page_by_name,
                 keys_edit_a_text_field,
                 a_click_is_confirmed_and_seen_once,
@@ -229,6 +250,7 @@ mod mac {
                 a_slow_page_after_the_click_is_unconfirmed_and_clicked_once,
                 a_page_stalled_past_the_deadline_is_never_clicked,
                 a_main_thread_stalled_past_the_deadline_never_clicks,
+                the_windows_own_page_takes_orders_once_a_second_page_is_attached,
             ];
             println!("running {} tests", tests.len());
             let mut failed = 0;

@@ -203,7 +203,11 @@ fn main() -> ExitCode {
         return match qa::run(&suite, &argv[1..], steps) {
             Ok(v) => {
                 print(&v);
-                ExitCode::SUCCESS
+                if qa::a_step_failed(&v) {
+                    ExitCode::from(1)
+                } else {
+                    ExitCode::SUCCESS
+                }
             }
             Err(e) => fail(&e),
         };

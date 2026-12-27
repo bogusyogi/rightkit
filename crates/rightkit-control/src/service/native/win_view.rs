@@ -1,10 +1,11 @@
 use crate::service::input::{Button, KeyEv, Mouse, MouseEv};
+use crate::service::page::Page;
 use rightkit_automation::json::str_field;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{Runtime, WebviewWindow};
+use tauri::Runtime;
 #[cfg(not(any(feature = "wv2-0_38", feature = "wv2-0_39")))]
 compile_error!("rightkit-control's Windows control service needs one of `wv2-0_38` (Tauri 2.11) or `wv2-0_39` (Tauri 2.12+); neither is a default feature");
 use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
@@ -22,7 +23,7 @@ const STAGE_ISSUED: u8 = 1;
 const STAGE_DONE: u8 = 2;
 
 fn cdp_once<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     method: &str,
     params: String,
     timeout: Duration,
@@ -64,7 +65,7 @@ fn cdp_once<R: Runtime>(
     }
 }
 
-fn cdp<R: Runtime>(win: &WebviewWindow<R>, method: &str, params: String) -> Result<String, String> {
+fn cdp<R: Runtime>(win: &Page<R>, method: &str, params: String) -> Result<String, String> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     SEQ.fetch_add(1, Ordering::SeqCst);
     let stage = Arc::new(AtomicU8::new(STAGE_QUEUED));
@@ -101,10 +102,7 @@ fn cdp<R: Runtime>(win: &WebviewWindow<R>, method: &str, params: String) -> Resu
     }
 }
 
-fn cdp_many<R: Runtime>(
-    win: &WebviewWindow<R>,
-    calls: Vec<(String, String)>,
-) -> Result<(), String> {
+fn cdp_many<R: Runtime>(win: &Page<R>, calls: Vec<(String, String)>) -> Result<(), String> {
     if calls.is_empty() {
         return Ok(());
     }
@@ -199,7 +197,7 @@ fn mouse_params(e: &MouseEv) -> String {
 /// Drops one file at a CSS point through the browser engine's own drag input, so the page gets
 /// trusted `dragenter`, `dragover` and `drop` events carrying the real file.
 pub fn drop_file<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     path: &std::path::Path,
     x: f64,
     y: f64,
@@ -219,7 +217,7 @@ pub fn drop_file<R: Runtime>(
 }
 
 pub fn mouse<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     kind: Mouse,
     button: Button,
     x: f64,
@@ -242,7 +240,7 @@ pub fn mouse<R: Runtime>(
     .map(|_| ())
 }
 
-pub fn mouse_batch<R: Runtime>(win: &WebviewWindow<R>, evs: &[MouseEv]) -> Result<(), String> {
+pub fn mouse_batch<R: Runtime>(win: &Page<R>, evs: &[MouseEv]) -> Result<(), String> {
     cdp_many(
         win,
         evs.iter()
@@ -251,13 +249,7 @@ pub fn mouse_batch<R: Runtime>(win: &WebviewWindow<R>, evs: &[MouseEv]) -> Resul
     )
 }
 
-pub fn wheel<R: Runtime>(
-    win: &WebviewWindow<R>,
-    x: f64,
-    y: f64,
-    dx: f64,
-    dy: f64,
-) -> Result<(), String> {
+pub fn wheel<R: Runtime>(win: &Page<R>, x: f64, y: f64, dx: f64, dy: f64) -> Result<(), String> {
     cdp(
         win,
         "Input.dispatchMouseEvent",
@@ -378,7 +370,7 @@ fn key_event_params(down: bool, code: u16, chars: &str, flags: u64) -> String {
     v.to_string()
 }
 
-pub fn keys<R: Runtime>(win: &WebviewWindow<R>, evs: &[KeyEv]) -> Result<(), String> {
+pub fn keys<R: Runtime>(win: &Page<R>, evs: &[KeyEv]) -> Result<(), String> {
     cdp_many(
         win,
         evs.iter()
@@ -402,7 +394,7 @@ pub fn keys<R: Runtime>(win: &WebviewWindow<R>, evs: &[KeyEv]) -> Result<(), Str
 }
 
 pub fn wait_slice<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     expr: &str,
     _timeout: Duration,
 ) -> Result<String, String> {
@@ -429,7 +421,7 @@ pub fn wait_slice<R: Runtime>(
 }
 
 pub fn screenshot_masked<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     hide_js: &str,
     restore_js: &str,
 ) -> Result<(Vec<u8>, u64), String> {
@@ -453,7 +445,7 @@ pub fn screenshot_masked<R: Runtime>(
     }
 }
 
-pub fn eval<R: Runtime>(win: &WebviewWindow<R>, js: &str) -> Result<String, String> {
+pub fn eval<R: Runtime>(win: &Page<R>, js: &str) -> Result<String, String> {
     let r = cdp(
         win,
         "Runtime.evaluate",
@@ -462,7 +454,7 @@ pub fn eval<R: Runtime>(win: &WebviewWindow<R>, js: &str) -> Result<String, Stri
     Ok(str_field(&r, "value").unwrap_or_default())
 }
 
-pub fn focus_window<R: Runtime>(win: &WebviewWindow<R>) -> Result<String, String> {
+pub fn focus_window<R: Runtime>(win: &Page<R>) -> Result<String, String> {
     cdp(
         win,
         "Emulation.setFocusEmulationEnabled",
@@ -508,10 +500,7 @@ extern "system" {
     ) -> i32;
 }
 
-pub fn read_viewport<R: Runtime>(
-    win: &WebviewWindow<R>,
-    _: Duration,
-) -> Result<(f64, f64), String> {
+pub fn read_viewport<R: Runtime>(win: &Page<R>, _: Duration) -> Result<(f64, f64), String> {
     let s = eval(win, "innerWidth + ',' + innerHeight")?;
     let (w, h) = s.split_once(',').ok_or("CSS viewport measurement failed")?;
     Ok((
@@ -520,11 +509,7 @@ pub fn read_viewport<R: Runtime>(
     ))
 }
 
-pub fn apply_viewport<R: Runtime>(
-    win: &WebviewWindow<R>,
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
+pub fn apply_viewport<R: Runtime>(win: &Page<R>, width: u32, height: u32) -> Result<(), String> {
     let hwnd = win.hwnd().map_err(|e| e.to_string())?.0 as usize;
     let target = (width as f64, height as f64);
     let measure = || -> Result<(f64, f64), String> {
@@ -585,7 +570,7 @@ pub fn apply_viewport<R: Runtime>(
     Ok(())
 }
 
-fn screenshot<R: Runtime>(win: &WebviewWindow<R>) -> Result<Vec<u8>, String> {
+fn screenshot<R: Runtime>(win: &Page<R>) -> Result<Vec<u8>, String> {
     let r = cdp(
         win,
         "Page.captureScreenshot",

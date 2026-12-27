@@ -3,6 +3,7 @@ use super::input::{locate_then_send, Elapsed};
 use super::native_input;
 use super::native_window::{self, NativeTarget};
 use super::orders::{self, png_reply, Out, ViewportCtx};
+use super::page::Page;
 use super::position;
 use super::session::{self, Opened};
 use super::token;
@@ -24,7 +25,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tauri::{AppHandle, Listener, Manager, Runtime, WebviewWindow};
+use tauri::{AppHandle, Listener, Runtime};
 
 const QA_APP: &str = "right-qa";
 const MAX_BATCH_STEPS: usize = 256;
@@ -117,7 +118,7 @@ fn readable_storage_key<'a>(
 
 /// Where one order goes, and the clock it started on.
 struct Target<'a, R: Runtime> {
-    win: Option<&'a WebviewWindow<R>>,
+    win: Option<&'a Page<R>>,
     label: &'a str,
     native: Option<&'a str>,
     elapsed: Elapsed<'a>,
@@ -317,8 +318,8 @@ impl<R: Runtime> OwnerService<R> {
         })
     }
 
-    fn window(&self, label: &str) -> Result<WebviewWindow<R>, Box<ServiceError>> {
-        self.handle.get_webview_window(label).ok_or_else(|| {
+    fn window(&self, label: &str) -> Result<Page<R>, Box<ServiceError>> {
+        Page::find(&self.handle, label).ok_or_else(|| {
             Box::new(ServiceError::retryable(
                 "window_not_found",
                 format!("webview window '{label}' not created yet"),

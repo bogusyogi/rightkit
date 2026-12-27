@@ -1,8 +1,9 @@
 use super::native;
+use super::page::Page;
 use rightkit_automation::keys::appkit as keys;
 use serde_json::Value;
 use std::time::Duration;
-use tauri::{Runtime, WebviewWindow};
+use tauri::Runtime;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mouse {
@@ -81,7 +82,7 @@ pub fn type_events(c: char) -> Vec<KeyEv> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn mouse_seq<R: Runtime>(win: &WebviewWindow<R>, evs: &[MouseEv], pace: u64) -> Result<(), String> {
+fn mouse_seq<R: Runtime>(win: &Page<R>, evs: &[MouseEv], pace: u64) -> Result<(), String> {
     if pace == 0 {
         return native::mouse_batch(win, evs);
     }
@@ -94,7 +95,7 @@ fn mouse_seq<R: Runtime>(win: &WebviewWindow<R>, evs: &[MouseEv], pace: u64) -> 
     Ok(())
 }
 
-fn key_seq<R: Runtime>(win: &WebviewWindow<R>, evs: &[KeyEv], pace: u64) -> Result<(), String> {
+fn key_seq<R: Runtime>(win: &Page<R>, evs: &[KeyEv], pace: u64) -> Result<(), String> {
     if pace == 0 {
         return native::keys(win, evs);
     }
@@ -364,7 +365,7 @@ fn send_paced<V: Copy>(
 /// does not arrive in time gives `unconfirmed`: the input was sent. Elsewhere, and with `pace`, the
 /// events are only dispatched and the reply has no `effect`.
 pub fn mouse_settled<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     evs: &[MouseEv],
     pace: u64,
     elapsed: Elapsed,
@@ -419,11 +420,7 @@ pub fn mouse_settled<R: Runtime>(
     }
 }
 
-pub fn keys_settled<R: Runtime>(
-    win: &WebviewWindow<R>,
-    evs: &[KeyEv],
-    pace: u64,
-) -> Result<(), String> {
+pub fn keys_settled<R: Runtime>(win: &Page<R>, evs: &[KeyEv], pace: u64) -> Result<(), String> {
     if pace > 0 {
         return key_seq(win, evs, pace);
     }

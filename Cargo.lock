@@ -11412,7 +11412,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.16"
+version = "0.4.17"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -12275,7 +12275,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.15"
+version = "0.6.16"
 dependencies = [
  "cairo-rs",
  "gdk-sys",

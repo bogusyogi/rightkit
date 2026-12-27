@@ -1,11 +1,12 @@
 use crate::service::input::{Button, KeyEv, Mouse, MouseEv};
+use crate::service::page::Page;
 use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 use rightkit_automation::keys::appkit;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::time::{Duration, Instant};
-use tauri::{Runtime, WebviewWindow};
+use tauri::Runtime;
 use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebView, WebViewExt};
 
 const CSS_VIEWPORT: &str = "innerWidth + ',' + innerHeight";
@@ -83,7 +84,7 @@ fn give_hidden_focus(window: &gtk::Window) {
 }
 
 fn on_view<R: Runtime, T: Send + 'static>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     f: impl FnOnce(&WebView) -> T + Send + 'static,
 ) -> Result<T, String> {
     let (tx, rx) = channel();
@@ -156,12 +157,12 @@ fn run_js(view: &WebView, js: &str, tx: JsReply) {
     }
 }
 
-pub fn eval<R: Runtime>(win: &WebviewWindow<R>, js: &str) -> Result<String, String> {
+pub fn eval<R: Runtime>(win: &Page<R>, js: &str) -> Result<String, String> {
     eval_with_timeout(win, js, Duration::from_secs(15))
 }
 
 fn eval_with_timeout<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     js: &str,
     timeout: Duration,
 ) -> Result<String, String> {
@@ -180,7 +181,7 @@ fn eval_with_timeout<R: Runtime>(
 /// Runs `expr`, which may be a promise, to its settled value. WebKitGTK before 2.40 has no
 /// awaiting call, so the settled value is parked under a one-use key and read back.
 pub fn wait_slice<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     expr: &str,
     timeout: Duration,
 ) -> Result<String, String> {
@@ -245,30 +246,23 @@ fn parse_css_viewport(s: &str) -> Result<(f64, f64), String> {
     Ok(size)
 }
 
-fn css_viewport<R: Runtime>(win: &WebviewWindow<R>) -> Option<(f64, f64)> {
+fn css_viewport<R: Runtime>(win: &Page<R>) -> Option<(f64, f64)> {
     parse_css_viewport(&eval(win, CSS_VIEWPORT).ok()?).ok()
 }
 
-pub fn read_viewport<R: Runtime>(
-    win: &WebviewWindow<R>,
-    timeout: Duration,
-) -> Result<(f64, f64), String> {
+pub fn read_viewport<R: Runtime>(win: &Page<R>, timeout: Duration) -> Result<(f64, f64), String> {
     parse_css_viewport(&eval_with_timeout(win, CSS_VIEWPORT, timeout)?)
 }
 
 /// A hidden window has no window manager fitting it to a screen, so the size asked for must be met
 /// exactly, as on the Mac.
-pub fn requires_exact_size<R: Runtime>(win: &WebviewWindow<R>) -> Result<bool, String> {
+pub fn requires_exact_size<R: Runtime>(win: &Page<R>) -> Result<bool, String> {
     on_view(win, |view| {
         !view.is_mapped() || HIDDEN_MAPPED.load(Ordering::Relaxed)
     })
 }
 
-pub fn apply_viewport<R: Runtime>(
-    win: &WebviewWindow<R>,
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
+pub fn apply_viewport<R: Runtime>(win: &Page<R>, width: u32, height: u32) -> Result<(), String> {
     let start = Instant::now();
     let viewport = loop {
         match read_viewport(win, Duration::from_millis(250)) {
@@ -302,7 +296,7 @@ pub fn apply_viewport<R: Runtime>(
     })?
 }
 
-pub fn focus_window<R: Runtime>(win: &WebviewWindow<R>) -> Result<String, String> {
+pub fn focus_window<R: Runtime>(win: &Page<R>) -> Result<String, String> {
     on_view(win, |view| {
         view.grab_focus();
         if !view.has_focus() && view.is_mapped() {
@@ -460,7 +454,7 @@ fn dispatch_mouse(view: &WebView, viewport: Option<(f64, f64)>, e: &MouseEv) -> 
 }
 
 pub fn mouse<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     kind: Mouse,
     button: Button,
     x: f64,
@@ -481,7 +475,7 @@ pub fn mouse<R: Runtime>(
     )
 }
 
-pub fn mouse_batch<R: Runtime>(win: &WebviewWindow<R>, evs: &[MouseEv]) -> Result<(), String> {
+pub fn mouse_batch<R: Runtime>(win: &Page<R>, evs: &[MouseEv]) -> Result<(), String> {
     let viewport = css_viewport(win);
     let evs = evs.to_vec();
     on_view(win, move |view| {
@@ -492,13 +486,7 @@ pub fn mouse_batch<R: Runtime>(win: &WebviewWindow<R>, evs: &[MouseEv]) -> Resul
     })?
 }
 
-pub fn wheel<R: Runtime>(
-    win: &WebviewWindow<R>,
-    x: f64,
-    y: f64,
-    dx: f64,
-    dy: f64,
-) -> Result<(), String> {
+pub fn wheel<R: Runtime>(win: &Page<R>, x: f64, y: f64, dx: f64, dy: f64) -> Result<(), String> {
     let viewport = css_viewport(win);
     on_view(win, move |view| {
         let (window, ox, oy) = event_window(view)?;
@@ -618,7 +606,7 @@ fn dispatch_key(
     Ok(())
 }
 
-pub fn keys<R: Runtime>(win: &WebviewWindow<R>, evs: &[KeyEv]) -> Result<(), String> {
+pub fn keys<R: Runtime>(win: &Page<R>, evs: &[KeyEv]) -> Result<(), String> {
     let evs = evs.to_vec();
     on_view(win, move |view| {
         for e in &evs {
@@ -655,7 +643,7 @@ fn snapshot_png(view: &WebView, tx: Sender<Result<Vec<u8>, String>>) {
 }
 
 pub fn screenshot_masked<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     hide_js: &str,
     restore_js: &str,
 ) -> Result<(Vec<u8>, u64), String> {

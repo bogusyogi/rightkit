@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.17
+
+- Fixed: `right-ctl qa do` exits 1 when a step fails. It printed the failure and exited 0, so a script took a failed journey for a passed one.
+
 ## 0.4.16
 
 - Fixed (Windows): `right-ctl qa close` and `qa restart` took about 14 seconds and ended a Tauri app by force, because the close request also closed the window its event loop runs on (`rightkit-child-process` 0.5.23).

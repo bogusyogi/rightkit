@@ -1,8 +1,9 @@
 use super::native;
+use super::page::Page;
 use rightkit_daemon::ServiceError;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use tauri::{Runtime, WebviewWindow};
+use tauri::Runtime;
 
 pub const SECRET_SELECTORS: &str = "input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],[data-rk-secret]";
 
@@ -41,14 +42,14 @@ pub fn script(mut request: Value) -> String {
     compile(&request)
 }
 
-pub fn run<R: Runtime>(win: &WebviewWindow<R>, request: Value) -> Result<Value, Box<ServiceError>> {
+pub fn run<R: Runtime>(win: &Page<R>, request: Value) -> Result<Value, Box<ServiceError>> {
     let raw = native::eval(win, &script(request)).map_err(control_error)?;
     parse(&raw)
 }
 
 /// `run` for an order with a deadline: on macOS the page gets `wait`, elsewhere as `run`.
 pub fn run_within<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     request: Value,
     wait: Duration,
 ) -> Result<Value, Box<ServiceError>> {
@@ -65,7 +66,7 @@ pub fn run_within<R: Runtime>(
 }
 
 pub fn wait<R: Runtime>(
-    win: &WebviewWindow<R>,
+    win: &Page<R>,
     mut request: Value,
     timeout_ms: u64,
 ) -> Result<Value, Box<ServiceError>> {
@@ -108,7 +109,7 @@ pub fn wait<R: Runtime>(
 }
 
 /// The page's answer to run-time code and to a script from another address (`page_probe.js`).
-pub fn script_policy<R: Runtime>(win: &WebviewWindow<R>) -> Result<Value, Box<ServiceError>> {
+pub fn script_policy<R: Runtime>(win: &Page<R>) -> Result<Value, Box<ServiceError>> {
     const DECIDE_MS: u64 = 15_000;
     let request = json!({"op": "script_policy", "sliceMs": DECIDE_MS});
     let wait = Duration::from_millis(DECIDE_MS + 3_000);
@@ -147,7 +148,7 @@ pub fn cap_matches(reply: &mut Value) {
 /// WebView2 discards presses and keys, but not mouse moves, until a new page has painted, and still
 /// reports them as sent. Waits for the first paint; a page this old accepts input without one.
 #[cfg(windows)]
-pub fn await_first_paint<R: Runtime>(win: &WebviewWindow<R>) -> Result<(), Box<ServiceError>> {
+pub fn await_first_paint<R: Runtime>(win: &Page<R>) -> Result<(), Box<ServiceError>> {
     const ACCEPTS_INPUT: &str = "String(performance.now() > 1500 || \
         (document.readyState !== 'loading' && performance.getEntriesByType('paint').length > 0))";
     let deadline = Instant::now() + Duration::from_secs(3);
