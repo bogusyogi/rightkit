@@ -21,7 +21,10 @@ use std::time::Duration;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_passkeys as pk;
-use rightkit_password_vault::{fills_on, template, ItemKind, ItemSummary, Origin, RootKey, Vault};
+use rightkit_password_vault::{
+    fills_on, template, Error as VaultError, ItemKind, ItemSummary, Origin, RootKey, SecretString,
+    Vault, VaultItemReader, AGENT_COLLECTION,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -165,7 +168,7 @@ struct Assertion {
 
 /// The root key as 32 bytes. A wrong length is `unlock_failed` (the code a host branches on) with the status
 /// `InvalidArgument` (the number an ABI reports).
-fn root_key_from(bytes: &[u8]) -> Result<RootKey, Failure> {
+pub(crate) fn root_key_from(bytes: &[u8]) -> Result<RootKey, Failure> {
     let array = Zeroizing::new(<[u8; ROOT_KEY_LEN]>::try_from(bytes).map_err(|_| {
         Failure::with_status(
             "unlock_failed",
@@ -189,6 +192,143 @@ fn plain_rp_id(rp_id: &str) -> Result<&str, Failure> {
     } else {
         Err(Failure::malformed("relying party id"))
     }
+}
+
+/// Open only the selected credential. The provider's policy runs against the same
+/// authenticated snapshot before its password is read. No writable session or root
+/// key escapes. Preserve the per-process claim used by the native caller paths.
+pub(crate) fn read_selected_password(
+    path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    id: &str,
+    authorize: impl FnOnce(&ItemSummary) -> Result<(), Failure>,
+) -> Result<(ItemSummary, SecretString), Failure> {
+    layout.validate()?;
+    let key = root_key_from(root_key)?;
+    let _claim = claim_process(CLAIM_WAIT)?;
+    let missing = || Failure::new("not_found", "no such login");
+    let classify = |error| match error {
+        VaultError::Unknown(_) => missing(),
+        other => Failure::from(other),
+    };
+    let mut selected = VaultItemReader::open(path, id).map_err(classify)?;
+    selected.unlock_with_root_key(key)?;
+    if selected.selected_collection_name()? == AGENT_COLLECTION {
+        return Err(missing());
+    }
+    let item = selected.summary().map_err(classify)?;
+    authorize(&item)?;
+    let password = selected
+        .login_password(&layout.login_password_field)
+        .map_err(classify)?;
+    Ok((item, password))
+}
+
+fn password_origin(service_url: &str) -> Result<Origin, Failure> {
+    Origin::parse(service_url)
+        .map_err(|_| Failure::new("origin_mismatch", "the service is not an https origin"))
+}
+
+fn authorize_password_fill(
+    item: &ItemSummary,
+    page: &Origin,
+    expected_user: Option<&str>,
+) -> Result<(), Failure> {
+    if item.kind != ItemKind::Login {
+        return Err(Failure::new("not_found", "no such login"));
+    }
+    let saved: Vec<Origin> = item
+        .origins
+        .iter()
+        .filter_map(|o| Origin::parse(o).ok())
+        .collect();
+    if !fills_on(&saved, page) {
+        return Err(Failure::new(
+            "origin_mismatch",
+            "the saved origins do not include this service",
+        ));
+    }
+    let user = item.username.as_deref().unwrap_or_default();
+    if expected_user.is_some_and(|expected| expected != user) {
+        return Err(Failure::new(
+            "user_mismatch",
+            "the login's user name is not the one asked for",
+        ));
+    }
+    Ok(())
+}
+
+/// One verified, already-selected Apple password fill over a read-only provider
+/// projection. The caller is responsible for OS user verification before releasing
+/// the root key, and must zero the returned buffer or let it drop.
+pub fn password_fill_at(
+    path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    record_id: &str,
+    service_url: &str,
+    expected_user: Option<&str>,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    let page = password_origin(service_url)?;
+    let (item, password) = read_selected_password(path, layout, root_key, record_id, |item| {
+        authorize_password_fill(item, &page, expected_user)
+    })?;
+    secret_json(&PasswordFill {
+        user: item.username.as_deref().unwrap_or_default(),
+        password: password.expose(),
+    })
+}
+
+/// A native, already OS-verified password chooser for one exact service URL.
+/// The host must provide paired, owner-published record/index files and two
+/// independently provisioned keys released only for the same verification session.
+/// This response uses the existing Apple identity shape, but contains only this
+/// origin and never password values. It cannot fall back to a full vault scan.
+#[cfg(feature = "record-store")]
+pub fn password_candidates_at(
+    vault_path: &Path,
+    index_path: &Path,
+    independent_index_key: &Zeroizing<[u8; 32]>,
+    layout: &Layout,
+    root_key: &[u8],
+    service_url: &str,
+) -> Result<Vec<u8>, Failure> {
+    layout.validate()?;
+    let page = password_origin(service_url)?;
+    let root = root_key_from(root_key)?;
+    let passwords = rightkit_password_vault::read_indexed_web_login_candidates(
+        vault_path,
+        index_path,
+        independent_index_key,
+        &page,
+        root,
+    )?
+    .into_iter()
+    .filter_map(|item| {
+        if authorize_password_fill(&item, &page, None).is_err()
+            || !item.secret_fields.contains(&layout.login_password_field)
+        {
+            return None;
+        }
+        let user = item.username.unwrap_or_default();
+        if user.is_empty() {
+            return None;
+        }
+        Some(PasswordIdentity {
+            record_id: item.id,
+            title: item.title,
+            user,
+            origins: vec![page.to_string()],
+        })
+    })
+    .collect();
+    serde_json::to_vec(&Identities {
+        version: 1,
+        passwords,
+        passkeys: Vec::new(),
+    })
+    .map_err(|_| Failure::internal("identity json"))
 }
 
 impl Session {
@@ -308,34 +448,10 @@ impl Session {
         service_url: &str,
         expected_user: Option<&str>,
     ) -> Result<Zeroizing<Vec<u8>>, Failure> {
-        // A service that is not a plain https origin cannot be matched exactly, so it matches nothing.
-        let page = Origin::parse(service_url)
-            .map_err(|_| Failure::new("origin_mismatch", "the service is not an https origin"))?;
-        let item = store::visible_items(&self.vault)?
-            .into_iter()
-            .find(|item| item.id == record_id)
-            .ok_or(Failure::new("not_found", "no such login"))?;
-        if item.kind != ItemKind::Login {
-            return Err(Failure::new("not_found", "no such login"));
-        }
-        let saved: Vec<Origin> = item
-            .origins
-            .iter()
-            .filter_map(|o| Origin::parse(o).ok())
-            .collect();
-        if !fills_on(&saved, &page) {
-            return Err(Failure::new(
-                "origin_mismatch",
-                "the saved origins do not include this service",
-            ));
-        }
+        let page = password_origin(service_url)?;
+        let item = store::visible_item(&self.vault, record_id, "no such login")?;
+        authorize_password_fill(&item, &page, expected_user)?;
         let user = item.username.as_deref().unwrap_or_default();
-        if expected_user.is_some_and(|expected| expected != user) {
-            return Err(Failure::new(
-                "user_mismatch",
-                "the login's user name is not the one asked for",
-            ));
-        }
         let password = self
             .vault
             .reveal(&item.id, &self.layout.login_password_field)
@@ -411,10 +527,7 @@ impl Session {
 
     /// The visible item with this id, or `not_found`. Items of the reserved agent collection are never found.
     fn visible_item(&self, record_id: &str) -> Result<ItemSummary, Failure> {
-        store::visible_items(&self.vault)?
-            .into_iter()
-            .find(|item| item.id == record_id)
-            .ok_or(Failure::new("not_found", "no such record"))
+        store::visible_item(&self.vault, record_id, "no such record")
     }
 
     /// The cards and addresses a chooser may offer: `{cards: [{record_id, title, cardholder, last_four}],

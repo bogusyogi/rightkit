@@ -37,3 +37,82 @@ Every other operation takes the root key as an argument for one call and keeps n
 - The replies of `generate`, `reveal_login`, `card_fill` and `Session::password_fill_json` are JSON bytes in a `Zeroizing` buffer of exactly their length, written without a growing intermediate. The buffer zeroes itself; `envelope_secret` wraps one for a host and keeps the same buffer. A host that copies a reply into a Java `String`, a Swift `String` or a log line has left the zeroing guarantee behind, and must not.
 - `card_fill` releases the number and the security code only when the caller has verified the person; the crate cannot see that verification, so the host enforces it.
 - Not reviewed by an outside specialist. Use synthetic data until it is.
+
+## Synthetic provider fill witness
+
+On the official RightKit checkout, run `gate build . --workspace rightkit-vault-provider`.
+The crate's `synthetic_cold_and_warm_provider_fill_at_scale` test makes its own 1,000- and
+10,000-login vaults and checks exact successful fills through both provider entry points.
+When successful test output is captured by the runner, the witness is the test result;
+for measured comparison use the approved benchmark runner with test output enabled.
+With stdout/stderr visible it prints encrypted file bytes, five-sample median and max
+for Apple snapshot read/open/fill, fill in an already-open Apple session, and Android
+path-based open/fill. Fresh-session samples are not cold filesystem-cache or OS-process starts.
+No timings are asserted on a shared host. Tests use no credentials from a device and must not be
+pointed at a real vault. No passkey, native UI, authentication prompt, or device memory claims
+follow from a passing core test.
+
+For release qualification, exercise the provider via the native credential UI on physical iOS and
+Android, in disposable signed test apps on a separate account/profile, after termination and again
+warm, with the same synthetic scales and the selected record near the end. Record OS/build/device,
+first-fill time, peak provider memory and any memory-pressure termination/refusal; repeat for a
+wrong origin and confirm it receives no credential. Separate user-verification time from provider
+time. No universal memory cutoff is implied by the crate test.
+
+### Selected fills and record store adoption
+
+Apple's one-shot ABI and Android's existing password reveal now use the same scoped selected
+reader after platform verification. Identity/chooser lists, passkey operations and writes are
+separate paths; this is not an indexed chooser or a provider-initiated passkey write change.
+An absent, reserved, deleted or trashed row, an incorrect origin or requested username, and
+a failed unlock do not return a password. On the existing JSON file the reader still scans
+sealed rows but does not keep the unrelated bodies. Build with `record-store` to qualify the
+indexed file path through the same public entry, using the app's supported SQLite linker
+for its target. The in-crate scale witness exercises both stored formats with that feature.
+
+The one-shot Apple path requires ABI 4 in both RightKitSwift's C header and the linked
+`rightkit-vault-provider-ffi` static library. For a record-backed native app, enable that
+crate's `record-store` feature and Android's `rightkit-android/vault-record-store` with
+their matching package pins. Do not point providers at a live engine DB in the Apple App
+Group: export the sealed snapshot through the authorized app writer and publish it atomically.
+The app must stage the compatible provider snapshot and verify the exact bytes and file type
+it is handing to each platform. Local qualification on JSON does not establish indexed native
+provider qualification, nor that a release App Group copy uses the indexed format.
+
+### Bounded native chooser hints (record-store)
+
+A native caller that already has opaque identity IDs may call `ops::list_nominated_logins`
+after user verification. It checks up to 32 input IDs in one read-only record-store
+snapshot: at most one indexed item query per distinct ID, at most 2 MiB in aggregate
+sealed item rows, and the existing sealed header limit. It returns only the eligible
+login identities, in nomination order; absence, trash and hidden collections are not
+suggestions. Input IDs are hints, not authorization: origin and app binding are still
+checked, and fill authorizes again. A portable JSON snapshot refuses rather than
+silently doing a full scan.
+
+This is not origin discovery and is not wired to an OS chooser that supplies only a
+site or app identifier. Origins are inside sealed credential bodies. The existing
+full chooser and identity-store refresh therefore remain unbounded in vault size.
+An origin-only cold chooser requires a separate reviewed local index with an
+explicit privacy/staleness budget, or a native source of candidate IDs. No
+plaintext shadow index or new cryptographic format is introduced here.
+
+### Owner-staged encrypted web chooser
+
+The experimental exact-web-origin path uses a separate SQLCipher index containing
+only canonical HTTPS origins and record IDs. It is not a new vault format or a sync
+artifact. The index is built offline by an already unlocked owner from a pinned
+record-store snapshot; callers must provide their own independent random 256-bit
+index key via native OS-keystore custody. Keep the index in the device's private,
+backup-excluded storage. Never reuse the vault root key or export the index/key to
+an agent, browser extension, logging system, backup or server.
+
+Whole-index staging may visit all items once in the owner process. Cold reads after
+owner provisioning are indexed, bounded and read-only. The selected record lookup
+rechecks the index's record-store incarnation and generation inside the same
+transaction that reads the items. Stale/oversized results fail rather than
+falling back; the trusted native owner may rebuild or present the full vault UI.
+The index does not authorize fill, does not implement passkey discovery and is
+not automatically wired into an OS credential provider. Release requires native
+key enrolment/rotation, atomic publication with the matching read-only snapshot,
+and signed-device latency/memory/security validation.

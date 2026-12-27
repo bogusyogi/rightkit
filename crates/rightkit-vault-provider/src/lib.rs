@@ -37,8 +37,13 @@ pub mod webauthn;
 
 pub use error::Failure;
 pub use layout::Layout;
-pub use session::Session;
+#[cfg(feature = "record-store")]
+pub use session::password_candidates_at;
+pub use session::{password_fill_at, Session};
 pub use status::Status;
+
+#[cfg(test)]
+mod provider_scale_tests;
 
 #[cfg(test)]
 pub(crate) mod test_support {

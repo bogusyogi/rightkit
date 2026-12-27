@@ -87,7 +87,8 @@ mod records;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "protected-unlock")]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -366,6 +367,7 @@ impl Caller<'static> {
 pub struct VaultAccess<'a> {
     path: &'a Path,
     vault: &'a Mutex<Option<Vault>>,
+    invalidated: Option<&'a AtomicBool>,
 }
 
 impl VaultAccess<'_> {
@@ -374,11 +376,24 @@ impl VaultAccess<'_> {
             .vault
             .lock()
             .map_err(|_| refuse("engine", "vault state is poisoned"))?;
+        if slot.as_ref().is_some_and(Vault::is_invalidated) {
+            *slot = None;
+            if let Some(flag) = self.invalidated {
+                flag.store(true, Ordering::Release);
+            }
+        }
         if slot.is_none() && self.path.exists() {
-            *slot = Some(Vault::open(self.path).map_err(vault_error)?);
+            *slot = Some(Vault::open_owner(self.path).map_err(vault_error)?);
         }
         let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
-        f(vault)
+        let result = f(vault);
+        if slot.as_ref().is_some_and(Vault::is_invalidated) {
+            *slot = None;
+            if let Some(flag) = self.invalidated {
+                flag.store(true, Ordering::Release);
+            }
+        }
+        result
     }
 }
 
@@ -397,6 +412,7 @@ impl VaultHandle {
         VaultAccess {
             path: &self.path,
             vault: &self.vault,
+            invalidated: None,
         }
     }
 }
@@ -442,6 +458,8 @@ struct CaptureQueue {
 
 pub struct VaultCommands {
     path: PathBuf,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    new_record_store: bool,
     kdf: KdfParams,
     keys: Box<dyn SecretKeyStore>,
     vault: Arc<Mutex<Option<Vault>>>,
@@ -471,6 +489,8 @@ impl VaultCommands {
     ) -> VaultCommands {
         VaultCommands {
             path: path.into(),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+            new_record_store: false,
             kdf,
             #[cfg(feature = "protected-unlock")]
             device_namespace: keys.device_namespace(),
@@ -485,6 +505,26 @@ impl VaultCommands {
             #[cfg(feature = "protected-unlock")]
             lock_epoch: AtomicU64::new(0),
         }
+    }
+
+    /// Choose the transactional container for a new native vault. Existing layouts continue to
+    /// open where they are; this setting never migrates or overwrites a vault.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    pub fn with_record_store(mut self) -> Self {
+        self.new_record_store = true;
+        self
+    }
+
+    fn create_local(
+        &self,
+        password: &str,
+        first: &str,
+    ) -> Result<(Vault, crate::EmergencyKit), Error> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if self.new_record_store {
+            return Vault::create_record_store(&self.path, password, first, self.kdf);
+        }
+        Vault::create(&self.path, password, first, self.kdf)
     }
 
     /// Install the agent module. Without it every `vault.agent.*` method answers `agent_unavailable`. The hook is
@@ -767,6 +807,25 @@ fn now() -> u64 {
 }
 
 impl VaultCommands {
+    /// Run lock side effects while the vault lock is held.
+    fn notify_locked(&self) {
+        #[cfg(feature = "protected-unlock")]
+        self.lock_epoch.fetch_add(1, Ordering::SeqCst);
+        self.clear_captures();
+        if let Some(hook) = &self.agent {
+            hook.on_lock();
+        }
+    }
+
+    /// Drop an invalidated record-store handle and run lock side effects so the next call reopens
+    /// cleanly from disk.
+    fn drop_if_invalidated(&self, slot: &mut Option<Vault>) {
+        if slot.as_ref().is_some_and(Vault::is_invalidated) {
+            *slot = None;
+            self.notify_locked();
+        }
+    }
+
     /// Drop every captured login and every command-line request. A poisoned queue is cleared too: failing closed.
     fn clear_captures(&self) {
         self.owner
@@ -935,6 +994,7 @@ impl VaultCommands {
                 // A failed write leaves the events waiting for the next one.
                 self.events.flush(vault, now()).ok();
             }
+            self.drop_if_invalidated(&mut slot);
         }
     }
 
@@ -969,15 +1029,25 @@ impl VaultCommands {
         // on the network.
         if method.starts_with("vault.agent.") {
             return match &self.agent {
-                Some(hook) => hook.call(
-                    caller,
-                    method,
-                    params,
-                    &VaultAccess {
-                        path: &self.path,
-                        vault: &self.vault,
-                    },
-                ),
+                Some(hook) => {
+                    let invalidated = AtomicBool::new(false);
+                    let result = hook.call(
+                        caller,
+                        method,
+                        params,
+                        &VaultAccess {
+                            path: &self.path,
+                            vault: &self.vault,
+                            invalidated: Some(&invalidated),
+                        },
+                    );
+                    if invalidated.load(Ordering::Acquire) {
+                        if let Ok(_slot) = self.vault.lock() {
+                            self.notify_locked();
+                        }
+                    }
+                    result
+                }
                 None => Err(refuse(
                     "agent_unavailable",
                     "this build has no agent access",
@@ -995,11 +1065,24 @@ impl VaultCommands {
             .vault
             .lock()
             .map_err(|_| refuse("engine", "vault state is poisoned"))?;
+        self.drop_if_invalidated(&mut slot);
         if slot.is_none() && self.path.exists() {
-            *slot = Some(Vault::open(&self.path).map_err(vault_error)?);
+            *slot = Some(Vault::open_owner(&self.path).map_err(vault_error)?);
         }
+        let result = self.run_with_slot(caller, &mut slot, method, params);
+        self.drop_if_invalidated(&mut slot);
+        result
+    }
+
+    fn run_with_slot(
+        &self,
+        caller: &Caller<'_>,
+        slot: &mut Option<Vault>,
+        method: &str,
+        params: &Value,
+    ) -> JobResult<Value> {
         match method {
-            "vault.status" => self.status(&slot),
+            "vault.status" => self.status(slot),
             "vault.create" => {
                 let first = params
                     .get("collection")
@@ -1008,9 +1091,9 @@ impl VaultCommands {
                 if first.trim() == AGENT_COLLECTION {
                     return Err(reserved_collection());
                 }
-                let (vault, kit) =
-                    Vault::create(&self.path, text(params, "password")?, first, self.kdf)
-                        .map_err(vault_error)?;
+                let (vault, kit) = self
+                    .create_local(text(params, "password")?, first)
+                    .map_err(vault_error)?;
                 if let Err(e) = self.keys.save(kit.secret_key.expose_bytes()) {
                     // A vault whose Secret Key was never kept could not be opened again: take the file back.
                     drop(vault);
@@ -1045,20 +1128,15 @@ impl VaultCommands {
                         .save(key.expose_bytes())
                         .map_err(|e| refuse("key_store", e))?;
                 }
-                self.status(&slot)
+                self.status(slot)
             }
             "vault.lock" => {
                 // Under the vault lock, so a device unlock that finishes later sees that a lock happened.
-                #[cfg(feature = "protected-unlock")]
-                self.lock_epoch.fetch_add(1, Ordering::SeqCst);
                 if let Some(vault) = slot.as_mut() {
                     vault.lock();
                 }
-                self.clear_captures();
-                if let Some(hook) = &self.agent {
-                    hook.on_lock();
-                }
-                self.status(&slot)
+                self.notify_locked();
+                self.status(slot)
             }
             "vault.generate" => {
                 let defaults = PasswordOptions::default();
@@ -1107,7 +1185,7 @@ impl VaultCommands {
                 vault
                     .change_password(text(params, "new_password")?, &key)
                     .map_err(vault_error)?;
-                self.status(&slot)
+                self.status(slot)
             }
             _ => {
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
@@ -1410,10 +1488,13 @@ impl VaultCommands {
             .vault
             .lock()
             .map_err(|_| refuse("engine", "vault state is poisoned"))?;
+        self.drop_if_invalidated(&mut slot);
         if slot.is_none() && self.path.exists() {
-            *slot = Some(Vault::open(&self.path).map_err(vault_error)?);
+            *slot = Some(Vault::open_owner(&self.path).map_err(vault_error)?);
         }
-        f(&mut slot)
+        let result = f(&mut slot);
+        self.drop_if_invalidated(&mut slot);
+        result
     }
 
     fn device_for(&self, account: &str) -> JobResult<crate::device::DeviceUnlock> {
@@ -1508,12 +1589,7 @@ impl CommandSet for VaultCommands {
 
     fn shutdown(&self) {
         if let Ok(mut slot) = self.vault.lock() {
-            #[cfg(feature = "protected-unlock")]
-            self.lock_epoch.fetch_add(1, Ordering::SeqCst);
-            self.clear_captures();
-            if let Some(hook) = &self.agent {
-                hook.on_lock();
-            }
+            self.notify_locked();
             *slot = None;
         }
     }
@@ -1540,14 +1616,24 @@ mod adversarial_tests {
     }
 
     fn temp_vault_path(tag: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!(
-            "rightkit-pv-{tag}-{}-{nanos}.rkpv",
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-pv-{tag}-{}-{nanos}-{seq}",
             std::process::id()
-        ))
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("vault.rkpv")
+    }
+
+    pub(super) fn remove_temp_vault(path: &Path) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
     }
 
     pub(super) fn setup_commands(tag: &str) -> (PathBuf, VaultCommands, String) {
@@ -1590,6 +1676,264 @@ mod adversarial_tests {
         fn save(&self, key: &[u8]) -> core::result::Result<(), String> {
             self.0.save(key)
         }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    // rk-test: contract
+    #[test]
+    fn native_create_command_installs_the_record_container_and_reopens_it(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let path = temp_vault_path("records-vault-dir");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                remove_temp_vault(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        let keys = Arc::new(MemKeyStore(Mutex::new(None)));
+        let commands = || {
+            VaultCommands::new(
+                path.clone(),
+                KdfParams::minimum(),
+                Box::new(SharedKeyStore(Arc::clone(&keys))),
+            )
+            .with_record_store()
+        };
+        {
+            let live = commands();
+            live.dispatch(
+                "vault.create",
+                &json!({"password":"synthetic record store"}),
+            )?;
+            let bytes = std::fs::read(&path)?;
+            assert!(bytes.starts_with(b"SQLite format 3\0"));
+        }
+        let restored = commands();
+        restored.dispatch(
+            "vault.unlock",
+            &json!({"password":"synthetic record store"}),
+        )?;
+        let collections = restored.dispatch("vault.collections", &json!({}))?;
+        assert_eq!(collections["collections"].as_array().map(Vec::len), Some(1));
+        Ok(())
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    // rk-test: contract
+    #[test]
+    fn record_store_recovers_via_unlock_after_failed_save(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::AtomicUsize;
+
+        struct LockCount(Arc<AtomicUsize>);
+        impl AgentHook for LockCount {
+            fn call(
+                &self,
+                _: &Caller<'_>,
+                _: &str,
+                _: &Value,
+                _: &VaultAccess<'_>,
+            ) -> JobResult<Value> {
+                Ok(Value::Null)
+            }
+            fn on_lock(&self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let path = temp_vault_path("records-recover-io");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                remove_temp_vault(&self.0);
+            }
+        }
+        let aside = path.with_extension("aside");
+        let _cleanup = Cleanup(path.clone());
+
+        let locks = Arc::new(AtomicUsize::new(0));
+        let keys = Arc::new(MemKeyStore(Mutex::new(None)));
+        let cmds = VaultCommands::new(
+            path.clone(),
+            KdfParams::minimum(),
+            Box::new(SharedKeyStore(Arc::clone(&keys))),
+        )
+        .with_record_store()
+        .with_agent(Arc::new(LockCount(Arc::clone(&locks))));
+
+        cmds.dispatch(
+            "vault.create",
+            &json!({ "password": "synthetic record store" }),
+        )?;
+        let cols = cmds.dispatch("vault.collections", &json!({}))?;
+        let col = cols["collections"][0]["id"]
+            .as_str()
+            .ok_or("missing collection id")?
+            .to_string();
+        let saved = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Earlier saved login",
+                "origins": ["https://recover.example.invalid"],
+                "fields": {},
+                "secrets": { "password": "synthetic-value-1" },
+            }),
+        )?;
+        let item_id = saved["id"].as_str().ok_or("missing item id")?.to_string();
+
+        // Force a SQLite write failure on the record store.
+        std::fs::rename(&path, &aside)?;
+        std::fs::create_dir(&path)?;
+        let failed = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Never saved",
+                "origins": [],
+                "fields": {},
+                "secrets": { "password": "synthetic-value-2" },
+            }),
+        );
+        std::fs::remove_dir(&path)?;
+        std::fs::rename(&aside, &path)?;
+
+        let err = failed.err().ok_or("expected failed save")?;
+        assert_eq!(err.code, "vault_io");
+        assert_eq!(locks.load(Ordering::SeqCst), 1);
+
+        let status = cmds.dispatch("vault.status", &json!({}))?;
+        assert_eq!(status["exists"], json!(true));
+        assert_eq!(status["unlocked"], json!(false));
+
+        let locked = cmds.dispatch("vault.list", &json!({}));
+        assert_eq!(locked.err().map(|e| e.code), Some("locked".to_string()));
+
+        let unlocked = cmds.dispatch(
+            "vault.unlock",
+            &json!({ "password": "synthetic record store" }),
+        )?;
+        assert_eq!(unlocked["unlocked"], json!(true));
+
+        let listed = cmds.dispatch("vault.list", &json!({}))?;
+        let items = listed["items"].as_array().ok_or("missing items")?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["title"], json!("Earlier saved login"));
+        let revealed = cmds.dispatch(
+            "vault.reveal",
+            &json!({ "id": item_id, "field": "password" }),
+        )?;
+        assert_eq!(revealed["value"], json!("synthetic-value-1"));
+        Ok(())
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    // rk-test: contract
+    #[test]
+    fn record_store_recovers_via_unlock_after_stale_writer_conflict(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let path = temp_vault_path("records-recover-conflict");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                remove_temp_vault(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+
+        let keys = Arc::new(MemKeyStore(Mutex::new(None)));
+        let cmds = VaultCommands::new(
+            path.clone(),
+            KdfParams::minimum(),
+            Box::new(SharedKeyStore(Arc::clone(&keys))),
+        )
+        .with_record_store();
+
+        let created = cmds.dispatch(
+            "vault.create",
+            &json!({ "password": "synthetic record store" }),
+        )?;
+        let secret_key =
+            SecretKey::parse(created["secret_key"].as_str().ok_or("missing secret key")?)?;
+        let cols = cmds.dispatch("vault.collections", &json!({}))?;
+        let col = cols["collections"][0]["id"]
+            .as_str()
+            .ok_or("missing collection id")?
+            .to_string();
+        cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Original item",
+                "origins": ["https://original.example.invalid"],
+                "fields": {},
+                "secrets": { "password": "synthetic-original" },
+            }),
+        )?;
+
+        // Advance the on-disk record-store generation through another handle.
+        let mut external = Vault::open(&path)?;
+        external.unlock("synthetic record store", &secret_key)?;
+        external.save(
+            ItemDraft {
+                id: None,
+                collection: col.clone(),
+                kind: ItemKind::Login,
+                title: "External winner".into(),
+                username: None,
+                origins: vec!["https://winner.example.invalid".into()],
+                fields: BTreeMap::new(),
+                secrets: BTreeMap::from([(
+                    "password".into(),
+                    SecretString::new("synthetic-winner".into()),
+                )]),
+                meta: None,
+                keep_history: true,
+            },
+            2,
+        )?;
+        drop(external);
+
+        let conflict = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Stale edit",
+                "origins": [],
+                "fields": {},
+                "secrets": { "password": "synthetic-stale" },
+            }),
+        );
+        assert_eq!(conflict.err().map(|e| e.code), Some("conflict".to_string()));
+
+        let status = cmds.dispatch("vault.status", &json!({}))?;
+        assert_eq!(status["exists"], json!(true));
+        assert_eq!(status["unlocked"], json!(false));
+
+        let locked = cmds.dispatch("vault.list", &json!({}));
+        assert_eq!(locked.err().map(|e| e.code), Some("locked".to_string()));
+
+        let unlocked = cmds.dispatch(
+            "vault.unlock",
+            &json!({ "password": "synthetic record store" }),
+        )?;
+        assert_eq!(unlocked["unlocked"], json!(true));
+
+        let listed = cmds.dispatch("vault.list", &json!({}))?;
+        let mut titles: Vec<&str> = listed["items"]
+            .as_array()
+            .ok_or("missing items")?
+            .iter()
+            .filter_map(|item| item["title"].as_str())
+            .collect();
+        titles.sort_unstable();
+        assert_eq!(titles, vec!["External winner", "Original item"]);
+        Ok(())
     }
 
     #[test]
@@ -1665,7 +2009,7 @@ mod adversarial_tests {
         let read = run(&reopened, "vault.reveal", &id)?;
         assert_eq!(read["value"], "synthetic-value");
 
-        std::fs::remove_file(&path)?;
+        remove_temp_vault(&path);
         Ok(())
     }
 
@@ -1718,9 +2062,7 @@ mod adversarial_tests {
         run("vault.versions.clear", json!({ "id": id }))?;
         assert!(!sealed.exists());
 
-        std::fs::remove_dir_all(&folder)?;
-        std::fs::remove_dir_all(attachment_dir(&path))?;
-        std::fs::remove_file(&path)?;
+        remove_temp_vault(&path);
         Ok(())
     }
 
@@ -1832,7 +2174,7 @@ mod adversarial_tests {
         );
         assert_eq!(no_id_cas.err().map(|e| e.code), Some("invalid".into()));
 
-        let _ = std::fs::remove_file(path);
+        remove_temp_vault(&path);
     }
 
     #[test]
@@ -1912,7 +2254,7 @@ mod adversarial_tests {
         let missing_url = cmds.dispatch_as(&ext, "vault.totp", &json!({ "id": id }));
         assert_eq!(missing_url.err().map(|e| e.code), Some("invalid".into()));
 
-        let _ = std::fs::remove_file(path);
+        remove_temp_vault(&path);
     }
 }
 
@@ -1993,9 +2335,7 @@ mod contract_tests {
     }
 
     fn cleanup(path: &Path) {
-        let _ = std::fs::remove_file(path);
-        let _ = std::fs::remove_dir_all(attachment_dir(path));
-        let _ = std::fs::remove_dir_all(path.with_extension("owner"));
+        super::adversarial_tests::remove_temp_vault(path);
     }
 
     /// A login holding a password, a TOTP seed, an HOTP seed and recovery codes.

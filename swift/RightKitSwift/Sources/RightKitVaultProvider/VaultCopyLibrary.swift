@@ -15,6 +15,9 @@ public protocol VaultCopyLibrary: Sendable {
 
     func identities(_ vault: Vault) throws -> Data
     func passwordFill(_ vault: Vault, recordID: String, serviceURL: String, expectedUser: String?) throws -> Data
+    /// A selected fill may bypass a full vault handle; the caller verified the user and supplied the key.
+    func selectedPasswordFill(path: String, key: Data, recordID: String, serviceURL: String,
+                              expectedUser: String?) throws -> Data
     func passkeyAssert(_ vault: Vault, rpID: String, clientDataHash: Data, credentialID: Data,
                        userVerified: Bool) throws -> Data
 
@@ -22,6 +25,17 @@ public protocol VaultCopyLibrary: Sendable {
                    password: String) throws -> Data
     func createPasskey(path: String, key: Data, callerJSON: String, creationJSON: String,
                        userVerified: Bool) throws -> Data
+}
+
+public extension VaultCopyLibrary {
+    /// Preserve custom hosts' existing behavior. The bundled RightKit FFI overrides this with the
+    /// native one-shot selected reader and retains no full vault session.
+    func selectedPasswordFill(path: String, key: Data, recordID: String, serviceURL: String,
+                              expectedUser: String?) throws -> Data {
+        let vault = try open(path: path, key: key)
+        defer { close(vault) }
+        return try passwordFill(vault, recordID: recordID, serviceURL: serviceURL, expectedUser: expectedUser)
+    }
 }
 
 public enum VaultCopyAnswer {

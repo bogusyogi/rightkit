@@ -627,6 +627,67 @@ fn quit_on_terminate(app: &AppHandle<Wry>) {
     });
 }
 
+/// The app the `applicationShouldTerminate:` answer below acts on.
+#[cfg(target_os = "macos")]
+static TERMINATE_APP: OnceLock<AppHandle<Wry>> = OnceLock::new();
+
+/// Dock Quit, a log out and `terminate:` ask the app delegate first. Tao's delegate has no answer, so
+/// macOS ends the app before any window is asked. This adds one; a delegate that has its own keeps it.
+#[cfg(target_os = "macos")]
+fn answer_should_terminate(app: &AppHandle<Wry>) {
+    use objc2::ffi::class_addMethod;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{class, msg_send, sel};
+
+    // `NSApplicationTerminateReply`.
+    const CANCEL: usize = 0;
+    const NOW: usize = 1;
+
+    extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        let Some(app) = TERMINATE_APP.get() else {
+            return NOW;
+        };
+        let state = app.state::<ShellState>();
+        if state.exiting.load(Ordering::SeqCst) || shell_window(app, &state.main_label).is_none() {
+            return NOW;
+        }
+        // Not here: AppKit is waiting for this answer. The quit runs as the menu's does, and exits
+        // the app itself once the main window is gone.
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let quitting = handle.clone();
+            let _ = handle.run_on_main_thread(move || request_quit(&quitting, "terminate"));
+        });
+        CANCEL
+    }
+
+    if TERMINATE_APP.set(app.clone()).is_err() {
+        return;
+    }
+    // SAFETY: `RunEvent::Ready` arrives on the main thread. The function has the signature AppKit calls
+    // `applicationShouldTerminate:` with, which `Q@:@` describes, and lives as long as the process.
+    // `class_addMethod` changes nothing when the class already has the method.
+    unsafe {
+        let ns_app: Option<Retained<AnyObject>> =
+            msg_send![class!(NSApplication), sharedApplication];
+        let Some(ns_app) = ns_app else { return };
+        let delegate: Option<Retained<AnyObject>> = msg_send![&*ns_app, delegate];
+        let Some(delegate) = delegate else { return };
+        let answer: Imp = std::mem::transmute::<
+            extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize,
+            Imp,
+        >(should_terminate);
+        let class: *const AnyClass = delegate.class();
+        let _ = class_addMethod(
+            class.cast_mut(),
+            sel!(applicationShouldTerminate:),
+            answer,
+            c"Q@:@".as_ptr(),
+        );
+    }
+}
+
 /// Emit `quit-requested` and arm the bound. False when the renderer cannot be reached.
 fn start_drain(app: &AppHandle<Wry>, source: &'static str) -> bool {
     let state = app.state::<ShellState>();
@@ -984,6 +1045,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
             #[cfg(target_os = "macos")]
             if state.quit_through_close {
                 quit_on_terminate(app);
+                answer_should_terminate(app);
             }
             if let Some(parked) = app.try_state::<ParkedLaunches>() {
                 let waiting = parked.park.open();

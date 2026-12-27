@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** `assembly::run` now sets `BrokerConfig::stdio_owner` on the local broker socket, and `contract::declaration` drops the disclosing CLI tools (`list`, `match`, `read`, `totp`, `run`, `inject`) along with the `has_secret_key`, `device_unlock`, and `account` fields from the `status` output schema.
+- Additive: opt-in `feature = "record-store"` and `assembly::run_dev_record_store` for synthetic record-store qualification.
+- Requires `rightkit-password-vault` 0.3.6 and `rightkit-vault-sync` 0.1.9.
+
 ## 0.3.0
 
 - **Breaking:** requires `rightkit-vault-native-host` 0.2.0; `EngineConfig::browsers` exposes `BrowserCommands`, whose `BrowserCommands::new` and `BrowserCommands::for_copy` now require the app's native-messaging `host_name` argument.

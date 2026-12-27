@@ -57,6 +57,56 @@ public struct VaultCopyFFI: VaultCopyItemLibrary {
         }
     }
 
+    public func selectedPasswordFill(path: String, key: Data, recordID: String, serviceURL: String,
+                                     expectedUser: String?) throws -> Data {
+        try answer { out in
+            key.withUnsafeBytes { raw in
+                let base = raw.bindMemory(to: UInt8.self).baseAddress
+                return path.withCString { path in
+                    recordID.withCString { record in
+                        serviceURL.withCString { service in
+                            if let user = expectedUser {
+                                return user.withCString {
+                                    rkvp_password_fill_at(path, base, raw.count, record, service, $0, &out)
+                                }
+                            }
+                            return rkvp_password_fill_at(path, base, raw.count, record, service, nil, &out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Call only with an independently provisioned index key released within the
+    /// same native verification session as the vault key. No fallback or prompt here.
+    public func indexedPasswordCandidates(vaultPath: String, indexPath: String, vaultKey: Data,
+                                          indexKey: Data, serviceURL: String) throws -> Data {
+        try checkABI()
+        guard [vaultPath, indexPath, serviceURL].allSatisfy({ !$0.utf8.contains(0) }) else {
+            throw ProviderError.failed("invalid chooser argument")
+        }
+        return try answer { out in
+            vaultPath.withCString { vault in
+                indexPath.withCString { index in
+                    serviceURL.withCString { service in
+                        vaultKey.withUnsafeBytes { root in
+                            indexKey.withUnsafeBytes { chooser in
+                                var request = RkvpChooserRequest(
+                                    vault_path: vault, index_path: index,
+                                    root_key: root.bindMemory(to: UInt8.self).baseAddress, root_key_len: root.count,
+                                    index_key: chooser.bindMemory(to: UInt8.self).baseAddress, index_key_len: chooser.count,
+                                    service_url: service
+                                )
+                                return rkvp_password_candidates_at(&request, &out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public func passkeyAssert(_ vault: OpaquePointer, rpID: String, clientDataHash: Data, credentialID: Data,
                               userVerified: Bool) throws -> Data {
         try answer { out in

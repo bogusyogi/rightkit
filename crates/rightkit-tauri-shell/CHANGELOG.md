@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6
+
+- Fixed: on macOS with `quit_through_close`, Dock Quit, a log out and `terminate:` also ask the main window to close. macOS ended the app before the page could save. A log out is stopped while the window closes.
+
 ## 0.9.5
 
 - New: `ShellBuilder::quit_through_close`. Quit from the menu or the tray, and on macOS a `SIGTERM`, asks the main window to close as a user does. The page can save or refuse; the app exits once the window is gone. Off by default.

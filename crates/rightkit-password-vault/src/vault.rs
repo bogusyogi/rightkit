@@ -50,9 +50,33 @@ use crate::keys::{
 use crate::origin::{fills_on, Origin};
 use crate::secret::{hex_encode, random_id, Key, SecretString};
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    feature = "record-store",
+    feature = "root-key"
+))]
+mod chooser_index;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    feature = "record-store",
+    feature = "root-key"
+))]
+pub use chooser_index::{read_indexed_web_login_candidates, stage_web_chooser_index};
 mod history;
 mod meta;
+#[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+mod record_store;
 mod rotation;
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
+mod selected_read;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    feature = "record-store",
+    feature = "root-key"
+))]
+pub use selected_read::read_login_candidates;
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
+pub use selected_read::VaultItemReader;
 
 use history::{encode_body, remember, renew_marks_of_changed_secrets, PastVersion};
 pub use history::{ItemPatch, TrashedItem, VersionInfo, MAX_VERSIONS, TRASH_RETENTION_SECS};
@@ -516,6 +540,8 @@ impl Drop for HeldWrite<'_> {
 pub struct Vault {
     /// `None` for a vault that lives in memory only (`create_in_memory`, `open_from_bytes`): `persist` writes nothing.
     path: Option<PathBuf>,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    record_stamp: Option<record_store::Stamp>,
     file: VaultFile,
     unlocked: Option<Unlocked>,
     /// Set inside `in_one_write`: `persist` waits for its end.
@@ -769,27 +795,33 @@ fn validate(file: &VaultFile) -> Result<()> {
     }
     let mut item_ids = BTreeSet::new();
     for item in &file.items {
-        if !item_ids.insert(item.id.as_str())
-            || item.revisions.is_empty()
-            || item.revisions.len() > 4 * MAX_REVISIONS_PER_ITEM
-        {
+        if !item_ids.insert(item.id.as_str()) {
             return Err(bad);
         }
-        let mut revision_ids = BTreeSet::new();
-        for r in &item.revisions {
-            let content = (r.key.is_some(), r.body.is_some());
-            let sound = content.0 == content.1
-                && !(r.tombstone && content.0)
-                && r.parents.len() <= MAX_PARENTS
-                && r.epoch != 0
-                && revision_ids.insert(r.id.as_str());
-            if !sound {
-                return Err(bad);
-            }
-        }
-        if heads_of(item).is_empty() {
+        validate_item(item)?;
+    }
+    Ok(())
+}
+
+fn validate_item(item: &StoredItem) -> Result<()> {
+    let bad = Error::Format("malformed");
+    if item.revisions.is_empty() || item.revisions.len() > 4 * MAX_REVISIONS_PER_ITEM {
+        return Err(bad);
+    }
+    let mut revision_ids = BTreeSet::new();
+    for r in &item.revisions {
+        let content = (r.key.is_some(), r.body.is_some());
+        let sound = content.0 == content.1
+            && !(r.tombstone && content.0)
+            && r.parents.len() <= MAX_PARENTS
+            && r.epoch != 0
+            && revision_ids.insert(r.id.as_str());
+        if !sound {
             return Err(bad);
         }
+    }
+    if heads_of(item).is_empty() {
+        return Err(bad);
     }
     Ok(())
 }
@@ -855,6 +887,8 @@ impl Vault {
         };
         let mut vault = Vault {
             path,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+            record_stamp: None,
             file,
             unlocked: Some(Unlocked {
                 root,
@@ -872,9 +906,65 @@ impl Vault {
         ))
     }
 
-    /// Read a vault file (format 1 or 2; see the module docs for the migration). The vault is locked until `unlock`.
+    /// Create a native record-store vault with one collection. The completed database is published
+    /// exclusively, and there is no legacy file or sidecar. Portable seals stay readable by the old format.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    pub fn create_record_store(
+        path: &Path,
+        password: &str,
+        first_collection: &str,
+        kdf: KdfParams,
+    ) -> Result<(Vault, EmergencyKit)> {
+        let (mut vault, kit) = Self::create_in_memory(password, first_collection, kdf)?;
+        let stamp = record_store::initialize(path, &vault.file)?;
+        vault.path = Some(path.to_path_buf());
+        vault.record_stamp = Some(stamp);
+        Ok((vault, kit))
+    }
+
+    /// Stage a separate record database from this snapshot. The original is never modified and
+    /// the candidate never replaces an existing path. This does not activate the candidate.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    pub fn stage_record_store(&self, candidate: &Path) -> Result<()> {
+        self.ensure_record_current()?;
+        record_store::initialize(candidate, &self.file).map(|_| ())
+    }
+
+    /// Open the portable snapshot or, when enabled, the native record database. The vault is locked until `unlock`.
     /// Opening writes nothing.
     pub fn open(path: &Path) -> Result<Vault> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if record_store::is_record_store(path)? {
+            let (file, stamp) = record_store::read(path, None)?;
+            return Ok(Self::record_snapshot(path, file, stamp));
+        }
+        Self::open_portable(path)
+    }
+
+    /// The trusted owner engine may perform SQLite crash recovery on its existing store.
+    /// This path does not create a database or provide write authority to a provider.
+    #[cfg(feature = "engine")]
+    pub(crate) fn open_owner(path: &Path) -> Result<Vault> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if record_store::is_record_store(path)? {
+            let (file, stamp) = record_store::read_owner(path)?;
+            return Ok(Self::record_snapshot(path, file, stamp));
+        }
+        Self::open_portable(path)
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    fn record_snapshot(path: &Path, file: VaultFile, stamp: record_store::Stamp) -> Vault {
+        Vault {
+            path: Some(path.to_path_buf()),
+            record_stamp: Some(stamp),
+            file,
+            unlocked: None,
+            write_held: false,
+        }
+    }
+
+    fn open_portable(path: &Path) -> Result<Vault> {
         let bytes = match read_bounded(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotFound),
@@ -897,14 +987,17 @@ impl Vault {
         file.kdf.validate()?;
         Ok(Vault {
             path: None,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+            record_stamp: None,
             file,
             unlocked: None,
             write_held: false,
         })
     }
 
-    /// The vault file's bytes: compact JSON of sealed data only, the same content `persist` writes. Works locked.
+    /// Portable sealed JSON, independent of the local storage backend. Works locked.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.ensure_record_current()?;
         serde_json::to_vec(&self.file).map_err(|_| Error::Format("vault file"))
     }
 
@@ -926,11 +1019,29 @@ impl Vault {
     }
 
     pub fn is_unlocked(&self) -> bool {
-        self.unlocked.is_some()
+        self.ensure_record_current().is_ok() && self.unlocked.is_some()
+    }
+
+    #[cfg(feature = "engine")]
+    pub(crate) fn is_invalidated(&self) -> bool {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if let Some(stamp) = &self.record_stamp {
+            return stamp.is_invalidated();
+        }
+        false
+    }
+
+    fn ensure_record_current(&self) -> Result<()> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if let Some(stamp) = &self.record_stamp {
+            stamp.ensure_current()?;
+        }
+        Ok(())
     }
 
     /// Open the key hierarchy. A wrong password, a wrong Secret Key and an altered file all answer `UnlockFailed`.
     pub fn unlock(&mut self, password: &str, secret_key: &SecretKey) -> Result<()> {
+        self.ensure_record_current()?;
         let account = self.file.account.clone();
         let unlock_key = account_unlock_key(
             password,
@@ -950,6 +1061,7 @@ impl Vault {
     /// locked. A vault always has at least one collection (`create` adds it and none can be removed), so that check
     /// always runs.
     pub(crate) fn unlock_with_root(&mut self, root: Key) -> Result<()> {
+        self.ensure_record_current()?;
         let account = self.file.account.clone();
         let mut collections = BTreeMap::new();
         for c in &self.file.collections {
@@ -1334,6 +1446,7 @@ impl Vault {
 
     /// Every readable item's non-secret view, in file order. A deleted or trashed item is not listed.
     pub fn list(&self) -> Result<Vec<ItemSummary>> {
+        self.ensure_record_current()?;
         let mut out = Vec::with_capacity(self.file.items.len());
         for item in &self.file.items {
             if let Some(revision) = primary_live(item) {
@@ -1615,7 +1728,7 @@ impl Vault {
                 None
             }
         };
-        if let Err(e) = self.persist() {
+        if let Err(e) = self.persist_pushed_revision(existing) {
             match previous {
                 Some((at, item)) => {
                     if let Some(slot) = self.file.items.get_mut(at) {
@@ -2072,10 +2185,12 @@ impl Vault {
     // ---- internals ----------------------------------------------------------------------------------------
 
     fn keys(&self) -> Result<&Unlocked> {
+        self.ensure_record_current()?;
         self.unlocked.as_ref().ok_or(Error::Locked)
     }
 
     fn keys_mut(&mut self) -> Result<&mut Unlocked> {
+        self.ensure_record_current()?;
         self.unlocked.as_mut().ok_or(Error::Locked)
     }
 
@@ -2199,6 +2314,24 @@ impl Vault {
         Ok(self.visible(id)?.1.epoch)
     }
 
+    fn persist_pushed_revision(&self, existing: Option<usize>) -> Result<()> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if let (Some(path), Some(stamp)) = (&self.path, &self.record_stamp) {
+            if self.write_held {
+                return Ok(());
+            }
+            let position = existing.unwrap_or_else(|| self.file.items.len().saturating_sub(1));
+            let item = self
+                .file
+                .items
+                .get(position)
+                .ok_or(Error::Unknown("item"))?;
+            return record_store::persist_item(path, position, item, stamp);
+        }
+        let _ = existing;
+        self.persist()
+    }
+
     /// Write the file atomically with owner-only permissions. Only sealed data is written. An in-memory vault
     /// writes nothing.
     fn persist(&self) -> Result<()> {
@@ -2208,6 +2341,10 @@ impl Vault {
         let Some(path) = &self.path else {
             return Ok(());
         };
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if let Some(stamp) = &self.record_stamp {
+            return record_store::persist(path, &self.file, stamp);
+        }
         let bytes =
             serde_json::to_vec_pretty(&self.file).map_err(|_| Error::Format("vault file"))?;
         if bytes.len() > MAX_VAULT_BYTES {

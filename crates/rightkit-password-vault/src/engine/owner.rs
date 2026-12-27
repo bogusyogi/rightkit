@@ -419,7 +419,7 @@ fn result(
 
 #[cfg(test)]
 mod tests {
-    use super::super::adversarial_tests::setup_commands;
+    use super::super::adversarial_tests::{remove_temp_vault, setup_commands};
     use super::*;
 
     fn line(conn: u64) -> Caller<'static> {
@@ -586,7 +586,7 @@ mod tests {
             code(cmds.dispatch("vault.owner.request", &run)).as_deref(),
             Some("forbidden")
         );
-        std::fs::remove_file(path).ok();
+        remove_temp_vault(&path);
         Ok(())
     }
 
@@ -635,7 +635,7 @@ mod tests {
         assert!(busy(ask(9, "vault.owner.request", &read, 2000)));
         ask(9, "vault.owner.request", &read, 2000 + REQUEST_SECONDS)?;
         drop(slot);
-        std::fs::remove_file(path).ok();
+        remove_temp_vault(&path);
         Ok(())
     }
 }

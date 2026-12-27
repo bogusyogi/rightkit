@@ -7,6 +7,43 @@ owner controls.
 **Status: 0.1.1, no independent cryptographic review. Do not store
 anything real with it.** The design follows `docs/pack-v2/02_Architecture.md` D.4, D.9, G.3 and G.4.
 
+## Portable native sync candidate
+
+The optional `native-authority` feature implements a native SQLite roster, ciphertext log and checkpoint authority for
+the existing `rightkit-sync-v2/1` JSON routes. It uses `rightkit-db` and the existing Rust signed-envelope and chain
+code. It does not bind a socket, authenticate users or install itself. A host must authenticate and admit each request,
+derive its app/account scope from that authentication, and impose connection, rate and streaming request caps. The
+authority database is separate from the vault and from deployed Worker databases. There are no vault keys in it; it
+does contain device public keys and sync metadata as well as the sealed bodies.
+
+An immediate transaction binds accepted roster changes, unique operation IDs, log order, checkpoint floors and
+durable commits. An identical retry returns its original position. Conflicting revisions remain separate operations.
+The current TypeScript Worker and Node + SQLite self-host stay the reference and are unchanged. The native slice does
+not implement device sign-in, pairing, recovery, key-wrap records, account erase or compaction and is not a
+drop-in backend. It applies the existing Rust revision-shape check. A refused operation does not advance the log or suppress a later
+stored duplicate or independently valid position in the same batch. Before cutover, compare all other results against
+the real reference server. No transport or cryptographic
+format changes are made.
+
+The v2 attachment component accepts only a verified device principal, rechecks active membership at the upload commit,
+and verifies declared length and ciphertext digest on a bounded private stage before acquiring a writer lock. In native
+schema v3, new attachments live in the authority's private sibling `<database>.sealed-blobs` directory. SQLite contains
+file identity, size, digest, quota and an opaque storage name only. A durable exclusive publish precedes the metadata
+commit. A crash can leave an unreferenced blob, not publish incomplete bytes. Logical delete commits before physical
+unlink; the host's `sweep_orphaned_file_blobs` maintenance may reclaim only unreferenced published names under the same
+writer admission. Stages are never swept by that API; handle abandoned stages when the host is stopped. Use a private
+local filesystem, restrict the service account, never copy just SQLite for a backup, and quiesce the entire authority for
+backup/restore of the database **and** blob directory. Legacy native v2 inline attachments stay readable and deletable
+without a payload rewrite. There is no Worker database migration.
+
+A download opens the immutable generation under active-device admission, then creates a bounded, verified ciphertext
+snapshot without holding the SQLite lock during the external payload read or network response. Identical valid retries
+retain the original upload receipt. Retry admission checks the stored metadata and leaf length; the actual read is what
+checks the sealed bytes again. Damaged content is not silently overwritten. The host must supply request-size/duration limits and bounded upload/download
+concurrency, staging/disk pressure control, authentication and origin policy. The account-only JSON adapter never routes
+attachments; a separate device-scoped adapter already defines the v2 file wire paths. Native listener, production auth and
+real cross-platform restart/backup qualification remain separate; this does not replace the reference Worker/Node host.
+
 ## What it builds on
 
 * `rightkit-identity` (`pairing::{pairing_commit, pairing_code}`): the `rk-pair/1` commit-reveal short-code comparison,

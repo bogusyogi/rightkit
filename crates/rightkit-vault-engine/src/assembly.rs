@@ -168,6 +168,18 @@ pub fn window_methods() -> Vec<&'static str> {
 
 /// The whole program: the arguments decide between the sidecar and the one-shot command line. Ends the process.
 pub fn run(args: Vec<String>, config: &EngineConfig) -> ! {
+    run_with_store(args, config, false)
+}
+
+/// Starts a host whose empty vault slot is populated as a native record database.
+/// Call only after the application has selected an isolated development identity.
+/// Existing portable or record vaults are not rewritten.
+#[cfg(feature = "record-store")]
+pub fn run_dev_record_store(args: Vec<String>, config: &EngineConfig) -> ! {
+    run_with_store(args, config, true)
+}
+
+fn run_with_store(args: Vec<String>, config: &EngineConfig, record_store: bool) -> ! {
     if let Some(code) = without_a_store(&args, config, &mut io::stdout().lock(), &mut io::stderr())
     {
         std::process::exit(code);
@@ -181,7 +193,7 @@ pub fn run(args: Vec<String>, config: &EngineConfig) -> ! {
 
     if args.first().is_none_or(|first| first == "--stdio") {
         let vault = (config.vault)()
-            .and_then(|vault| start_vault(config, &vault, &data))
+            .and_then(|vault| start_vault(config, &vault, &data, record_store))
             .unwrap_or_else(|e| exit_with_error("vault_start", &e, 1));
         watch_session(Arc::clone(&vault.broker), config.name)
             .unwrap_or_else(|e| exit_with_error("session_watch", &e, 1));
@@ -246,15 +258,23 @@ fn vault_commands(
     config: &VaultConfig,
     data: &Path,
     hook: Arc<dyn AgentHook>,
+    _record_store: bool,
 ) -> Result<VaultCommands, String> {
     rightkit_fs::ensure_private_dir(&data.join(config.files.vault_dir))
         .map_err(|e| e.to_string())?;
-    Ok(VaultCommands::new(
+    let vault = VaultCommands::new(
         vault_file(&config.files, data),
         KdfParams::recommended(),
         Box::new(vault_key(config)?),
     )
-    .with_agent(hook))
+    .with_agent(hook);
+    #[cfg(feature = "record-store")]
+    let vault = if _record_store {
+        vault.with_record_store()
+    } else {
+        vault
+    };
+    Ok(vault)
 }
 
 /// Hosts the vault as the per-user local service on the app's suite. Every caller must carry the app's signing
@@ -264,6 +284,7 @@ fn start_broker(
     config: &VaultConfig,
     data: &Path,
     hook: Arc<dyn AgentHook>,
+    record_store: bool,
 ) -> Result<Arc<Broker>, String> {
     let names = &config.broker;
     // The third label: the agent endpoint may call the agent methods only (never decide, pair or reveal).
@@ -276,8 +297,15 @@ fn start_broker(
     )
     .agent_app(names.agent_app)
     // The fourth: the browser native messaging host, `EXTENSION_METHODS` only.
-    .extension_app(names.extension_app);
-    host::start_broker(&config.suite, vault_commands(config, data, hook)?, broker)
+    .extension_app(names.extension_app)
+    // The real window uses the private sidecar channel, never a claimed local service label. Plaintext CLI
+    // request/result is deliberately not served by this assembly; agents use the typed connector endpoint.
+    .stdio_owner(crate::sibling::sibling_file(config.browser.program));
+    host::start_broker(
+        &config.suite,
+        vault_commands(config, data, hook, record_store)?,
+        broker,
+    )
 }
 
 fn sibling(engine: &EngineConfig, names: &SiblingNames, signers: &PeerPolicy) -> SiblingService {
@@ -302,7 +330,12 @@ struct Vault {
 
 /// Puts the engine together. Each feature gets the vault through the hook and adds its methods to the window's
 /// command set alone; what an agent, the command line or the browser may call is the broker's own list.
-fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Result<Vault, String> {
+fn start_vault(
+    engine: &EngineConfig,
+    config: &VaultConfig,
+    data: &Path,
+    record_store: bool,
+) -> Result<Vault, String> {
     let files = &config.files;
     // The standard connectors over the system HTTP transport. No custom connector definitions yet: the owner's
     // trusted store for them does not exist, so the list is empty rather than read from anywhere else.
@@ -319,7 +352,7 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
         data.join(files.ssh_dir),
         config.ssh_pipe_prefix,
     )?;
-    let sync = SyncHost::new(DriverConfig {
+    let sync_config = DriverConfig {
         vault_file: vault_file(files, data),
         settings_dir: data.join(files.sync_dir),
         store: store(&config.credentials.sync)?,
@@ -327,7 +360,15 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
         format_prefix: config.format_prefix.to_string(),
         notice: engine.notice,
         connect: https(),
-    });
+    };
+    #[cfg(feature = "record-store")]
+    let sync = if record_store {
+        SyncHost::new_record_store(sync_config)
+    } else {
+        SyncHost::new(sync_config)
+    };
+    #[cfg(not(feature = "record-store"))]
+    let sync = SyncHost::new(sync_config);
     let workload = WorkloadHost::new(
         data.join(files.workload_dir),
         store(&config.credentials.workload)?,
@@ -348,7 +389,7 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
     // Outermost: it sees every agent call, to tell the browser extension whether an agent is at work.
     inner = browser.hook(hook(passkeys.clone(), inner));
 
-    let broker = start_broker(engine, config, data, inner)?;
+    let broker = start_broker(engine, config, data, inner, record_store)?;
     let siblings = vec![
         browser.start(
             &config.suite,
