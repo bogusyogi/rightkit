@@ -21,11 +21,7 @@
 //! strong and inline code keep their text but not their styling here, because styling them would
 //! need a new mixed-face line renderer; a link shows as `label (address)` and is never activated.
 //! A heading's level 1 and levels 2 to 6 are two distinct sizes (`Role::Title`, `Role::Heading`).
-//! Fixture note: `docs/fixtures/response-ui/markdown-cases.json` (inputs and expected blocks, the
-//! Swift parser as reference) is read by no Rust code and this crate adds no unit test for it; a
-//! journey or the root integration owner compares `parse` against it (cases: `name`, `input`,
-//! `expect`, text of a block being the plain text of its runs, a list item's nested marker being
-//! this file's layout prefix rather than text).
+//! The grammar and the layout are tested in `tests/response_layout.rs`.
 
 use std::collections::HashMap;
 
@@ -33,6 +29,8 @@ use std::collections::HashMap;
 pub const MAX_BYTES: usize = 128 * 1024;
 /// Most structural nodes (blocks, list items, table rows) one document may hold.
 pub const MAX_NODES: usize = 500;
+/// Longest link address, in characters; a longer one stays as typed.
+pub const MAX_ADDRESS: usize = 4096;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -616,6 +614,8 @@ fn merge(runs: Vec<InlineRun>) -> Vec<InlineRun> {
 
 fn inline_into(c: &[char], em: bool, st: bool, link: Option<&str>, out: &mut Vec<InlineRun>) {
     let mut buf = String::new();
+    // Marks with no closing run from some point on: none of their later openers has one either.
+    let mut unclosed: Vec<(char, usize)> = Vec::new();
     let mut i = 0usize;
     while i < c.len() {
         let ch = c[i];
@@ -650,7 +650,16 @@ fn inline_into(c: &[char], em: bool, st: bool, link: Option<&str>, out: &mut Vec
             '*' | '_' => {
                 let run = c[i..].iter().take_while(|x| **x == ch).count();
                 let d = run.min(3);
-                if let Some(end) = find_closer(c, i, ch, d) {
+                let end = if can_open(c, i, ch, d) && !unclosed.contains(&(ch, d)) {
+                    let end = find_closer(c, i + d, ch, d);
+                    if end.is_none() {
+                        unclosed.push((ch, d));
+                    }
+                    end
+                } else {
+                    None
+                };
+                if let Some(end) = end {
                     push_run(out, &buf, em, st, false, link);
                     buf.clear();
                     inline_into(&c[i + d..end], em || d != 2, st || d >= 2, link, out);
@@ -706,17 +715,15 @@ fn find_ticks(c: &[char], from: usize, n: usize) -> Option<usize> {
     None
 }
 
-/// The start of the closing run of `d` copies of `ch` for an opener at `open`.
-fn find_closer(c: &[char], open: usize, ch: char, d: usize) -> Option<usize> {
-    let first = open + d;
-    let next = *c.get(first)?;
-    if next.is_whitespace() {
-        return None;
-    }
-    if ch == '_' && open > 0 && c[open - 1].is_alphanumeric() {
-        return None;
-    }
-    let mut j = first + 1;
+/// Whether the `d` copies of `ch` at `open` may start a stretch of text.
+fn can_open(c: &[char], open: usize, ch: char, d: usize) -> bool {
+    c.get(open + d).is_some_and(|next| !next.is_whitespace())
+        && !(ch == '_' && open > 0 && c[open - 1].is_alphanumeric())
+}
+
+/// The start of the closing run of `d` copies of `ch` for text that starts at `first`.
+fn find_closer(c: &[char], first: usize, ch: char, d: usize) -> Option<usize> {
+    let mut j = first;
     while j + d <= c.len() {
         if c[j] == '`' {
             // Skip a code span so its contents cannot close the emphasis.
@@ -726,7 +733,8 @@ fn find_closer(c: &[char], open: usize, ch: char, d: usize) -> Option<usize> {
         }
         if c[j] == ch {
             let run = c[j..].iter().take_while(|x| **x == ch).count();
-            let closes = run >= d
+            let closes = j > first
+                && run >= d
                 && !c[j - 1].is_whitespace()
                 && (ch != '_' || c.get(j + d).is_none_or(|x| !x.is_alphanumeric()));
             if closes && (d != 1 || run == 1) {
@@ -742,11 +750,16 @@ fn find_closer(c: &[char], open: usize, ch: char, d: usize) -> Option<usize> {
 
 /// `[label](address)` at `open`: the label, the address and the index after it.
 fn link_at(c: &[char], open: usize) -> Option<(&[char], String, usize)> {
-    let close = c[open + 1..].iter().position(|x| *x == ']')? + open + 1;
-    if c[open + 1..close].contains(&'[') || c.get(close + 1) != Some(&'(') {
+    let close = c[open + 1..].iter().position(|x| matches!(x, '[' | ']'))? + open + 1;
+    if c[close] == '[' || c.get(close + 1) != Some(&'(') {
         return None;
     }
-    let end = c[close + 2..].iter().position(|x| *x == ')')? + close + 2;
+    let end = c[close + 2..]
+        .iter()
+        .take(MAX_ADDRESS + 1)
+        .position(|x| *x == ')')?
+        + close
+        + 2;
     let url: String = c[close + 2..end].iter().collect();
     if url.is_empty() || url.chars().any(char::is_whitespace) || !link_target_ok(&url) {
         return None;
