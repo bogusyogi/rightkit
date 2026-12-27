@@ -2,6 +2,7 @@
 // baseline the retirement range starts after. Its id is not c1d80c9d (that would need a 2^32 SHA-1 search), so tests bind the
 // LG-04 rule to this baseline with retirementLedgerFor(); the shipped rule is bound to c1d80c9d.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "../../background-process.mjs";
 
@@ -46,16 +47,14 @@ export function writeFiles(root, files) {
 }
 /** The tree id of `files` in `dir`'s object store (through a throwaway index). */
 function treeOf(dir, files) {
-  const index = path.join(path.resolve(dir), ".git", "fixture-index");
-  fs.rmSync(index, { force: true });
-  const env = { GIT_INDEX_FILE: index };
-  for (const [rel, body] of Object.entries(files)) {
-    const oid = run(dir, ["hash-object", "-w", "--stdin"], { input: body });
-    run(dir, ["update-index", "--add", "--cacheinfo", `100644,${oid},${rel}`], { env });
-  }
-  const tree = run(dir, ["write-tree"], { env });
-  fs.rmSync(index, { force: true });
-  return tree;
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "rk-legion-tree-"));
+  try {
+    writeFiles(work, files);
+    const GIT_DIR = path.join(path.resolve(dir), ".git"), GIT_INDEX_FILE = path.join(work, "..", `${path.basename(work)}.index`);
+    const env = { GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE: work };
+    run(work, ["add", "-A", "-f"], { env });
+    try { return run(work, ["write-tree"], { env }); } finally { fs.rmSync(GIT_INDEX_FILE); }
+  } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 function baselineObjects(dir) {
   const parentTree = treeOf(dir, { ...BASELINE_FILES, [PRE_BASELINE_FILE]: "echo pre-baseline\n" });

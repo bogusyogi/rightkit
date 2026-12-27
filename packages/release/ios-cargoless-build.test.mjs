@@ -1,4 +1,5 @@
 import "./test-support/broker-guard.mjs";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -55,6 +56,7 @@ const iosPackage = (extra = {}) => ({
 });
 
 function git(cwd, ...args) {
+  if (withoutGit(cwd, args)) return "";
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -16,6 +17,7 @@ function fixture() {
   const repo = path.join(base, "repo");
   fs.mkdirSync(repo);
   const git = (...args) => {
+    if (withoutGit(repo, args)) return "";
     const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, ...GIT_ENV } });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
@@ -457,6 +459,7 @@ test("same-commit sync does not preserve staged output directories (Step 1C: sta
   const repo = path.join(base, "repo");
   fs.mkdirSync(repo);
   const git = (...args) => {
+    if (withoutGit(repo, args)) return "";
     const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, ...GIT_ENV } });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();

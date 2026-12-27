@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { execFileSync } from "./background-process.mjs";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -31,6 +32,7 @@ test("preserves an ordinary primary worktree", () => {
 // the exported `assertPrimaryReleaseCheckout`), built entirely from throwaway
 // local Git repos — no network.
 function git(cwd, ...args) {
+  if (withoutGit(cwd, args)) return "";
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 

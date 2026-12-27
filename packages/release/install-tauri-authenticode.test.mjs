@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,7 @@ const ignored = "app/src-tauri/binaries/helper-x86_64-pc-windows-msvc.exe";
 const unignored = "app/src-tauri/resources/unignored.exe";
 const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
 const git = (cwd, ...args) => {
+  if (withoutGit(cwd, args)) return "";
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();

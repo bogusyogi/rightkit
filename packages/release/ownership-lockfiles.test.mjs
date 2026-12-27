@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import test from "node:test";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -17,7 +18,7 @@ const catalog = { schema: 1, version: "1", capabilities: [
 ] };
 function fixture(files, run) {
   const root = mkdtempSync(path.join(os.tmpdir(), "rk-transitive-"));
-  const git = (...args) => { const out = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true }); assert.equal(out.status, 0, out.stderr); return out.stdout.trim(); };
+  const git = (...args) => { if (withoutGit(root, args)) return ""; const out = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true }); assert.equal(out.status, 0, out.stderr); return out.stdout.trim(); };
   try {
     git("init", "-q"); git("remote", "add", "origin", "https://github.com/test/transitive.git");
     for (const [rel, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); writeFileSync(path.join(root, rel), text); }

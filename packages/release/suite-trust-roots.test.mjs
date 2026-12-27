@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ import { RULES as PREFLIGHT_RULES } from "../../scripts/preflight.mjs";
 import { engineRecordStore, licenceKeyPatterns, suiteKeyLiteral, suiteUpdaterKey, updaterKeyPattern } from "./suite-trust-roots.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+const git = (cwd, ...args) => withoutGit(cwd, args) ? "" : execFileSync("git", args, { cwd, encoding: "utf8" });
 
 /** A committed temporary repository, so the rules read what `git ls-files` lists the way a preflight run does. */
 function repo(t, files, { name = "AppRepo" } = {}) {

@@ -2,6 +2,7 @@
 // child. These tests run the real CLI as a process with a spy loaded in front of it: every child spawn is recorded and replaced by a
 // no-op. Not run by `pnpm test` (its glob is the package root only); run it with: node --import ./test-support/broker-guard.mjs --test cli/right-release.test.mjs
 import assert from "node:assert/strict";
+import { withoutGit } from "../test-support/fixture-git.mjs";
 import { execFileSync, spawnSync } from "../background-process.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -39,11 +40,19 @@ const tmpDir = (t, prefix) => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const git = (cwd, ...args) => withoutGit(cwd, args) ? "" : execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 /** An app repository: green by default, red (a package.json script that runs right-release --skip-checks, G17) when asked. */
 function app(t, { red = false } = {}) {
   const repo = tmpDir(t, "rk-cli-app-");
+  fs.cpSync(apps[red] ??= makeApp(red), repo, { recursive: true, preserveTimestamps: true });
+  return repo;
+}
+const apps = {};
+/** Made once; every case gets a copy of its own. */
+function makeApp(red) {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-cli-made-")));
+  process.once("exit", () => fs.rmSync(repo, { recursive: true, force: true }));
   git(repo, "init", "-q");
   for (const [k, v] of [["user.email", "t@example.test"], ["user.name", "t"]]) git(repo, "config", k, v);
   fs.mkdirSync(path.join(repo, "sub"));
