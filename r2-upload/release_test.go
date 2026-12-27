@@ -191,26 +191,38 @@ func TestQAListMatchesThePackagingTool(t *testing.T) {
 	}
 }
 
-// The tool this replaces started at 303 lines and reached 97,000. This one has one job, so it has no dependencies and no other package.
+// The tool these replace started at 303 lines and reached 97,000. Each of these has one job and room for that job only.
 func TestStaysSmall(t *testing.T) {
-	const most = 1350
-	files, _ := filepath.Glob("*.go")
-	commands, _ := filepath.Glob("cmd/*/*.go")
-	lines := 0
-	for _, file := range append(files, commands...) {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
+	for job, folders := range map[string][]string{"right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"}} {
+		const most = 1350
+		lines := 0
+		for _, folder := range folders {
+			files, _ := filepath.Glob(folder + "/*.go")
+			for _, file := range files {
+				if strings.HasSuffix(file, "_test.go") {
+					continue
+				}
+				text, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines += bytes.Count(text, []byte("\n"))
+			}
 		}
-		text, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
+		if lines == 0 || lines > most {
+			t.Errorf("%s has %d lines; the most is %d: remove something, or put it in the Gate or the app", job, lines, most)
 		}
-		lines += bytes.Count(text, []byte("\n"))
 	}
-	if lines > most {
-		t.Errorf("%d lines; the most is %d: remove something, or put it in the Gate or the app", lines, most)
+	mod, err := os.ReadFile("go.mod")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if mod, _ := os.ReadFile("go.mod"); bytes.Contains(mod, []byte("require")) || len(commands) != 1 {
-		t.Error("right-upload has one command and no dependencies")
+	for _, line := range strings.Split(string(mod), "\n") {
+		if strings.HasPrefix(line, "require") && !strings.HasPrefix(line, "require golang.org/x/") {
+			t.Errorf("%q: the only dependency is Go's own cryptography", line)
+		}
+	}
+	if commands, _ := filepath.Glob("cmd/*"); len(commands) != 2 {
+		t.Errorf("there are two commands, not %v", commands)
 	}
 }

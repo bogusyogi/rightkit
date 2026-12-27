@@ -52,6 +52,18 @@ func CheckNoQACode(plan *Plan) error {
 	return nil
 }
 
+// CheckFolderHasNoQACode is the same check on a built app that is not packed yet.
+func CheckFolderHasNoQACode(folder string) error {
+	programs, err := scanFolder(folder, 1)
+	if err == nil && programs == 0 {
+		err = errors.New("found no program inside, so it cannot be checked for QA code")
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(folder), err)
+	}
+	return nil
+}
+
 // scanFile returns how many programs it read.
 func scanFile(path string, depth int) (int, error) {
 	if depth > maxNesting {

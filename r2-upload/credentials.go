@@ -19,6 +19,7 @@ type token struct {
 var tokens = map[string]token{
 	"cloudflare": {[]string{"rightkit-cloudflare-api-token", "CLOUDFLARE_API_TOKEN"}, "cloudflare-api-token.token", "CLOUDFLARE_API_TOKEN"},
 	"release":    {[]string{"rightkit-rightapps-release-token"}, "rightapps-release.token", "RIGHTAPPS_RELEASE_TOKEN"},
+	"updater":    {[]string{"rightsuite-updater-key"}, "", "TAURI_SIGNING_PRIVATE_KEY"},
 }
 
 // ReadToken looks in the Mac keychain, then the protected file (over SSH the keychain is locked), then the environment (how a CI
@@ -46,7 +47,7 @@ func ReadToken(name string) (string, error) {
 			}
 		}
 	}
-	if folder != "" {
+	if folder != "" && want.file != "" {
 		if bytes, err := os.ReadFile(filepath.Join(folder, want.file)); err == nil && strings.TrimSpace(string(bytes)) != "" {
 			return strings.TrimSpace(string(bytes)), nil
 		}

@@ -19,3 +19,35 @@ After a failure, run the same command again: it skips what is already right. A v
 goes over a newer one.
 
 Out of scope, for good: building, Gate results, ownership, signing and notarization. Signing belongs to packaging, which comes before this.
+
+# right-package
+
+Turns a built Mac app into the sealed folder that `right-upload` reads. It builds nothing and uploads nothing.
+
+```
+right-package --app BUILT.app --commit SHA --out FOLDER --check right-package.json    says whether it could start
+right-package --app BUILT.app --commit SHA --out FOLDER right-package.json
+```
+
+It signs a copy of the app from the inside out, has Apple notarize the app and the disk image, makes the updater archive and its
+signature, and checks that signature with the key inside the app, as an installed app will. Everything that can be checked in seconds is
+checked before the first signature. `FOLDER` appears only when the package is complete.
+
+The version, name, processor types and updater key are read from the app. `right-package.json` holds what the app cannot say:
+
+```json
+{
+  "app": "heardright",
+  "provider": "r2-rightapps",
+  "mac": {
+    "installer": "HeardRight_aarch64.dmg",
+    "updater": "HeardRight_aarch64.app.tar.gz",
+    "background": "src-tauri/dmg/background.tiff",
+    "entitlements": { ".": "src-tauri/entitlements.plist" },
+    "identifiers": { "Contents/MacOS/heardright-engine": "app.heardright.engine" }
+  }
+}
+```
+
+On a Mac the certificate, Apple sign-in (`apple-dev-notary`) and updater key come from the keychain. A CI job adds the certificate to a
+keychain and sets `APPLE_API_KEY_PATH`, `APPLE_API_KEY`, `APPLE_API_ISSUER` and `TAURI_SIGNING_PRIVATE_KEY` from secrets.
