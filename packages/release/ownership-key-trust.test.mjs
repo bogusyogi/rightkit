@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { evaluateWindowsAcl, validateTrustRegistry } from "./ownership-approval.mjs";
+import { evaluateWindowsAcl, validateTrustRegistry, verifyRepositoryRegistration } from "./ownership-approval.mjs";
 import { createKeyEvent, keyFingerprint, verifyKeyLog } from "./ownership-key-log.mjs";
 import { __testOnly, mergeRepositoriesFromInstalledRelease, prepareTrustUpdate, REPOSITORY_DRIFT_CODE, REPOSITORY_REGISTRY_MALFORMED_CODE } from "./ownership-key-trust.mjs";
 
@@ -296,7 +296,7 @@ test("seeded ownership-repositories.json validates; the default policy carries n
     ["https://github.com/orthic-labs/stream", "public"],
     ["https://github.com/orthic-labs/sellright", "public"],
     ["https://github.com/bogusyogi/prana", "private"],
-    ["https://github.com/bogusyogi/rightpass", "public"],
+    ["https://github.com/orthic-labs/ward", "public"],
     ["https://github.com/bogusyogi/swiftright", "private"],
     ["https://github.com/bogusyogi/rightkit", "private"],
   ]);
@@ -305,4 +305,17 @@ test("seeded ownership-repositories.json validates; the default policy carries n
   const installed = mergeRepositoriesFromInstalledRelease({ ...policy, repositories: [] }, { firstInstall: true });
   assert.deepEqual(installed.trust.repositories, seeded.repositories);
   assert.deepEqual(installed.warnings, []);
+});
+
+test("Ward uses the shipped exact origin without trusting the retired slug or the design repository", () => {
+  const active = verifyRepositoryRegistration(baseline, "https://github.com/Orthic-Labs/ward.git", { files: ["apple/project.yml"] });
+  assert.equal(active.ok, true);
+  assert.deepEqual(active.registration, {
+    repositoryIdentity: "https://github.com/orthic-labs/ward", roots: ["."], visibility: "public",
+  });
+  for (const other of ["https://github.com/bogusyogi/rightpass", "https://github.com/orthic-labs/rightpass"]) {
+    assert.deepEqual(verifyRepositoryRegistration(baseline, other), {
+      ok: false, problems: ["repository is not registered in protected trust"],
+    });
+  }
 });

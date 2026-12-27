@@ -1163,7 +1163,7 @@
       ]
     },
     {
-      "repositoryIdentity": "https://github.com/bogusyogi/rightpass",
+      "repositoryIdentity": "https://github.com/orthic-labs/ward",
       "dependencies": [
         "cargo:base64ct",
         "cargo:chacha20poly1305",
