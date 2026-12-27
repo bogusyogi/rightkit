@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Speech file requests with explicit English apply N0 before polish. Verbatim & automatic multilingual transcription keep their previous behavior.
+
 ## 0.4.4
 
 - Hosts can reuse a resident microphone stream across recordings & drain the streaming samples on stop.

@@ -500,13 +500,7 @@ fn handle_frame(
                 );
                 return;
             }
-            enqueue(
-                ctx,
-                &rid,
-                PathBuf::from(path),
-                frame.file_options().verbatim,
-                writer,
-            );
+            enqueue(ctx, &rid, PathBuf::from(path), frame.file_options(), writer);
         }
         Ok(ServiceRequest::Status { job_id }) => {
             let mut jobs = ctx.jobs.lock();
@@ -588,7 +582,7 @@ struct Jobs {
 
 struct Job {
     path: PathBuf,
-    verbatim: bool,
+    mode: FileMode,
     progress: Arc<crate::worker::FileProgress>,
     frame: ServiceEnvelope,
     listeners: Vec<Weak<Outbound>>,
@@ -617,7 +611,46 @@ fn broadcast(job: &mut Job) {
     job.last_sent = Instant::now();
 }
 
-fn enqueue(ctx: &Arc<Ctx>, id: &str, path: PathBuf, verbatim: bool, writer: &SharedWriter) {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FileMode {
+    Default,
+    Verbatim,
+    English,
+}
+
+impl FileMode {
+    fn from_options(options: &rightkit_speech_client::FileOptions) -> Self {
+        if options.verbatim {
+            Self::Verbatim
+        } else if options
+            .language
+            .as_deref()
+            .is_some_and(|lang| lang.eq_ignore_ascii_case("en"))
+        {
+            Self::English
+        } else {
+            Self::Default
+        }
+    }
+
+    fn finish(self, mut file: FileTranscript) -> FileTranscript {
+        if self == Self::English {
+            rightkit_dictation_inference::subtitle_export::english_file_n0(&mut file);
+            file.text = crate::text_polish::polish(&file.text);
+        }
+        file
+    }
+}
+
+fn enqueue(
+    ctx: &Arc<Ctx>,
+    id: &str,
+    path: PathBuf,
+    options: rightkit_speech_client::FileOptions,
+    writer: &SharedWriter,
+) {
+    let mode = FileMode::from_options(&options);
+    let verbatim = options.verbatim;
     let mut jobs = ctx.jobs.lock();
     jobs.prune();
     if let Some(job) = jobs.entries.get_mut(id) {
@@ -666,7 +699,7 @@ fn enqueue(ctx: &Arc<Ctx>, id: &str, path: PathBuf, verbatim: bool, writer: &Sha
         id.into(),
         Job {
             path,
-            verbatim,
+            mode,
             progress: Arc::new(crate::worker::FileProgress::default()),
             frame,
             listeners: vec![Arc::downgrade(writer)],
@@ -749,7 +782,7 @@ fn refresh(ctx: &Ctx) {
 
 fn dispatch(ctx: Arc<Ctx>) {
     loop {
-        let (id, path, verbatim, progress) = {
+        let (id, path, mode, progress) = {
             let mut jobs = ctx.jobs.lock();
             jobs.prune();
             let Some(id) = jobs.queue.front().cloned() else {
@@ -757,7 +790,7 @@ fn dispatch(ctx: Arc<Ctx>) {
                 return;
             };
             let job = &jobs.entries[&id];
-            (id, job.path.clone(), job.verbatim, job.progress.clone())
+            (id, job.path.clone(), job.mode, job.progress.clone())
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let runtime = ctx.runtime.clone();
@@ -766,12 +799,15 @@ fn dispatch(ctx: Arc<Ctx>) {
             .spawn(move || {
                 let handle = runtime.lock().worker_handle();
                 let result = handle.and_then(|handle| {
-                    handle.transcribe_file_options(
-                        path,
-                        Arc::new(AtomicBool::new(false)),
-                        progress,
-                        verbatim,
-                    )
+                    handle
+                        .transcribe_file_options(
+                            path,
+                            Arc::new(AtomicBool::new(false)),
+                            progress,
+                            // English uses raw output so N0 runs before the single polish pass.
+                            mode != FileMode::Default,
+                        )
+                        .map(|file| mode.finish(file))
                 });
                 let _ = tx.send(result);
             });
@@ -786,6 +822,7 @@ fn dispatch(ctx: Arc<Ctx>) {
                 }
             },
         };
+        let verbatim = mode == FileMode::Verbatim;
         let lease_error = result
             .as_ref()
             .err()
@@ -828,7 +865,7 @@ fn dispatch(ctx: Arc<Ctx>) {
                 job.frame = error_frame(&id, "model_lease_unavailable", &message, true);
                 job.finished = Some(Instant::now());
                 broadcast(job);
-                tracing::info!(event = "service_file_completed", job_id = %id, failed = true, verbatim = job.verbatim);
+                tracing::info!(event = "service_file_completed", job_id = %id, failed = true, verbatim = (job.mode == FileMode::Verbatim));
             }
         }
         drop(jobs);
@@ -1086,6 +1123,46 @@ mod tests {
             file_error_code("ffmpeg could not read this file: Invalid data"),
             "E_ENGINE"
         );
+    }
+
+    #[test]
+    fn file_language_preserves_other_languages_and_verbatim() {
+        use rightkit_speech_client::{FileOptions, TimedWord};
+        for (lang, verbatim, expected) in [
+            (None, false, FileMode::Default),
+            (Some("de"), false, FileMode::Default),
+            (Some("pt"), false, FileMode::Default),
+            (Some("en"), true, FileMode::Verbatim),
+            (Some("en"), false, FileMode::English),
+        ] {
+            let opts = FileOptions {
+                language: lang.map(str::to_owned),
+                verbatim,
+                ..Default::default()
+            };
+            let request = ServiceEnvelope::file_request_with("r", "t", "/a.wav".into(), &opts);
+            let mode = FileMode::from_options(&request.file_options());
+            assert_eq!(mode, expected);
+            let before = FileTranscript {
+                text: "Um, Umbrella.".into(),
+                words: vec![
+                    TimedWord::new("Um,", 0, 200),
+                    TimedWord::new("Umbrella.", 500, 900),
+                ],
+                srt: "Um, Umbrella.".into(),
+                vtt: "Um, Umbrella.".into(),
+            };
+            let after = mode.finish(before.clone());
+            if expected == FileMode::English {
+                assert_eq!(after.text, "Umbrella.");
+                assert_eq!(after.words, before.words[1..]);
+                for cues in [after.srt, after.vtt] {
+                    assert!(cues.contains("Umbrella.") && !cues.contains("Um,"));
+                }
+            } else {
+                assert_eq!(after, before);
+            }
+        }
     }
 
     #[test]
