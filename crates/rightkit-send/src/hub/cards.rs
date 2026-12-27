@@ -404,6 +404,8 @@ pub struct Model<H: Host> {
     send_baseline: HashSet<String>,
     retry_id: Option<String>,
     send_transfer: Option<String>,
+    /// The request this card's send was written with.
+    send_request: Option<String>,
     send_finished: bool,
     quick: Option<Quick>,
     file_click: Option<(String, Instant)>,
@@ -471,6 +473,7 @@ impl<H: Host> Model<H> {
             send_baseline: HashSet::new(),
             retry_id: None,
             send_transfer: None,
+            send_request: None,
             send_finished: false,
             quick: None,
             file_click: None,
@@ -572,6 +575,7 @@ impl<H: Host> Model<H> {
 
     fn end_send(&mut self) {
         self.send_peer = None;
+        self.send_request = None;
         self.send_transfer = None;
         self.send_finished = false;
     }
@@ -1013,42 +1017,44 @@ impl<H: Host> Model<H> {
             "to": device.fingerprint,
             "paths": file_names,
         });
+        let request = format!(
+            "notch-{}-{}-{}",
+            std::process::id(),
+            wall_ms() as u64,
+            files::next_sequence()
+        );
+        body["requestId"] = request.clone().into();
         if let Some(text) = text.as_deref().filter(|text| !text.is_empty()) {
             body["text"] = text.into();
             if self.host.shelf_enabled() {
-                let request = format!(
-                    "notch-{}-{}-{}",
-                    std::process::id(),
-                    wall_ms() as u64,
-                    files::next_sequence()
-                );
-                body["requestId"] = request.clone().into();
                 if self.sent_text.len() >= SENT_TEXTS {
                     self.sent_text.remove(0);
                 }
                 let end = text.floor_char_boundary(LAST_TEXT_CAP + 4);
                 self.sent_text
-                    .push((request, text[..end].to_owned(), Instant::now()));
+                    .push((request.clone(), text[..end].to_owned(), Instant::now()));
             }
         }
         if clipboard {
             body["clipboard"] = true.into();
         }
         self.write(&command(body));
-        self.begin_sending(device, &paths);
+        self.begin_sending(device, &paths, request);
     }
 
-    fn begin_sending(&mut self, device: &Device, paths: &[PathBuf]) {
+    fn begin_sending(&mut self, device: &Device, paths: &[PathBuf], request: String) {
         if matches!(self.card, Card::Incoming(_)) {
             return;
         }
         self.send_peer = Some(device.clone());
         self.send_summary = Summary::of(paths);
-        self.await_transfer(device.clone());
+        self.await_transfer(device.clone(), Some(request));
     }
 
-    /// Shows the waiting card and watches for the next transfer to appear.
-    fn await_transfer(&mut self, peer: Device) {
+    /// Shows the waiting card and watches for the transfer `request` becomes, or, for a retry or an
+    /// older service, for the next transfer to appear.
+    fn await_transfer(&mut self, peer: Device, request: Option<String>) {
+        self.send_request = request;
         self.send_baseline = self
             .state
             .as_ref()
@@ -1074,7 +1080,16 @@ impl<H: Host> Model<H> {
         let Some(peer) = self.send_peer.clone() else {
             return;
         };
-        if self.send_transfer.is_none() {
+        let request = self.send_request.as_ref().filter(|_| new.names_requests);
+        if let Some(request) = request {
+            // The service may move a request to another transfer, when it changes route.
+            let named = new.send_requests.get(request);
+            if named.is_some() && named != self.send_transfer.as_ref() {
+                self.send_transfer = named.cloned();
+                self.send_finished = false;
+                self.expiry = None;
+            }
+        } else if self.send_transfer.is_none() {
             let started = new
                 .transfers
                 .iter()
@@ -1295,7 +1310,7 @@ impl<H: Host> Model<H> {
         if self.card == Card::Sending {
             if let (Some(id), Some(peer)) = (self.send_transfer.clone(), self.send_peer.clone()) {
                 self.write(&command(serde_json::json!({"command": "retry", "id": id})));
-                self.await_transfer(peer);
+                self.await_transfer(peer, None);
             }
         } else if let Some(id) = self.retry_id.take() {
             self.write(&command(serde_json::json!({"command": "retry", "id": id})));

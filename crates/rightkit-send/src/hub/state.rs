@@ -357,6 +357,8 @@ pub struct State {
     pub incoming: Vec<Incoming>,
     pub transfers: Vec<Transfer>,
     pub send_requests: HashMap<String, String>,
+    /// The service publishes which transfer each request became; an older one does not.
+    pub names_requests: bool,
     pub warnings: Vec<String>,
     pub notice: Option<(u64, String)>,
     pub scanning: bool,
@@ -515,6 +517,7 @@ pub fn parse(bytes: &[u8], max_bytes: usize) -> Option<State> {
                     .collect()
             })
             .unwrap_or_default(),
+        names_requests: root.get("sendRequests").is_some_and(Value::is_object),
         warnings: strings(&root, "warnings"),
         notice: root
             .get("notice")

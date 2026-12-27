@@ -154,3 +154,64 @@ fn a_held_chat_message_is_not_complete() {
     assert!(face.held && !face.complete && face.active);
     assert_eq!(Ring::Idle { problem: true }.face().fraction, None);
 }
+
+fn sending_to_the_other_device(name: &str) -> (Model<Fake>, PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("rk-send-card-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let mut model = Model::new(Fake {
+        dir: Some(dir.clone()),
+        ..Fake::default()
+    });
+    model.apply(fetched(&format!(
+        r#"{{"running":true,"updatedAt":{},"chat":{{"enabled":false}},
+            "devices":[{{"fingerprint":"other","alias":"Other","state":"allow"}}]}}"#,
+        wall_ms()
+    )));
+    model.send_via(Vec::new(), Some("hello".into()), false, None, None);
+    let request = model.send_request.clone().expect("a request");
+    (model, dir, request)
+}
+
+fn shown_transfer(model: &Model<Fake>) -> Option<&str> {
+    match model.prompt() {
+        Some(Prompt::Sending { transfer, .. }) => transfer.as_ref().map(|t| t.id.as_str()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_send_card_shows_its_own_request_and_not_the_newest_send() {
+    let (mut model, dir, request) = sending_to_the_other_device("own");
+    let state = |requests: &str, rows: &str| {
+        fetched(&format!(
+            r#"{{"running":true,"updatedAt":{},"chat":{{"enabled":false}},
+                "sendRequests":{{{requests}}},"transfers":[{rows}]}}"#,
+            wall_ms()
+        ))
+    };
+    let row = |id: &str| {
+        format!(r#"{{"id":"{id}","direction":"send","state":"sending","retryable":false}}"#)
+    };
+    model.apply(state(r#""theirs":"2""#, &row("2")));
+    assert_eq!(shown_transfer(&model), None);
+    let mine = format!(r#""{request}":"1","theirs":"2""#);
+    model.apply(state(&mine, &format!("{},{}", row("1"), row("2"))));
+    assert_eq!(shown_transfer(&model), Some("1"));
+    let moved = format!(r#""{request}":"3","theirs":"2""#);
+    model.apply(state(&moved, &format!("{},{}", row("3"), row("2"))));
+    assert_eq!(shown_transfer(&model), Some("3"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_service_that_names_no_requests_is_followed_by_the_next_send() {
+    let (mut model, dir, _) = sending_to_the_other_device("older");
+    model.apply(fetched(&format!(
+        r#"{{"running":true,"updatedAt":{},"chat":{{"enabled":false}},"transfers":[
+            {{"id":"1","direction":"send","state":"sending","retryable":false}}]}}"#,
+        wall_ms()
+    )));
+    assert_eq!(shown_transfer(&model), Some("1"));
+    let _ = std::fs::remove_dir_all(dir);
+}
