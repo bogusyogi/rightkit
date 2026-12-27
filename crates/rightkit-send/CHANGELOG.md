@@ -2,6 +2,8 @@
 
 ## 0.6.2
 
+- **Changed:** a device the owner has not allowed or named is shown as unconfirmed, held to the unproven limits and saved to the unverified folder, also when it presents a certificate: anyone can make one.
+- Fixed: a stranger who used a new certificate for each request could grow the trust file without end. Undecided records with a certificate now count toward `MAX_UNDECIDED`.
 - Fixed: the notch's send card showed the newest send, whichever program or device it was for. The card now follows the transfer the service names for its own request, also when the service moves it to another route. A retry, and a service that names no requests, still take the next send. `State::names_requests` is new.
 - Fixed: with two sends to one device at the same time, `Hub::send` could follow the other send and report its result, "done" included. It follows only the transfer the hub names for its own request; a hub that names none is still followed by device. Tested on Linux only.
 

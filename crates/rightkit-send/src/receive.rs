@@ -210,7 +210,7 @@ fn prepare_upload(
     // its claimed fingerprint is denied.
     let claimed = normalize(&parsed.info.fingerprint);
     let certified = presented.as_deref().is_some_and(|p| p == claimed);
-    let (state, had_certificate) = {
+    let (state, had_certificate, known) = {
         let mut store = lock(&inner.trust);
         store.observe(
             &claimed,
@@ -223,7 +223,8 @@ fn prepare_upload(
         if state == TrustState::Deny {
             store.refuse(&claimed);
         }
-        (state, store.certificate_proven(&claimed))
+        let known = certified && store.owner_knows(&claimed);
+        (state, store.certificate_proven(&claimed), known)
     };
     if state == TrustState::Deny {
         inner.emit(Event::Changed);
@@ -265,8 +266,9 @@ fn prepare_upload(
 
     // Proof comes in two tiers.
     // * Certificate (`certified`): the sender presented the key behind its
-    //   fingerprint in the handshake. This is identity: it is saved with the
-    //   owner's files, may use the clipboard, and has no size cap.
+    //   fingerprint in the handshake. Anyone can make such a key, so it is identity
+    //   only for a device the owner has allowed or named (`known`): that one is saved
+    //   with the owner's files, may use the clipboard, and has no size cap.
     // * Callback: a sender with no certificate and an Allow record gets one
     //   check, connecting back to the address it called from at the port it
     //   announced. Passing only lets Allow skip the card. A plain TCP forwarder
@@ -275,8 +277,8 @@ fn prepare_upload(
     //   everything else. A record that has ever proved a certificate never
     //   accepts it (a request without the certificate asks), and it never
     //   changes that record's proof.
-    // Anything not certified is held to the unproven limits below.
-    if !certified
+    // Anything not known is held to the unproven limits below.
+    if !known
         && (parsed.files.len() > policy.unproven_max_files || total > policy.unproven_max_bytes)
     {
         let error = Error::Unverified {
@@ -294,8 +296,8 @@ fn prepare_upload(
         }
     }
     let allowed = state == TrustState::Allow && (certified || callback_ok);
-    // Files from a sender without certificate proof never mix with the owner's own.
-    let save_dir = if certified {
+    // Files from a sender the owner does not know never mix with the owner's own.
+    let save_dir = if known {
         config.save_dir.clone()
     } else {
         config.save_dir.join(&policy.unverified_folder)
@@ -328,7 +330,7 @@ fn prepare_upload(
                 })
                 .collect()
         },
-        verified: certified,
+        verified: known,
     };
 
     // Allow skips the card, for text as for files, for a sender that proved its
@@ -431,7 +433,7 @@ fn prepare_upload(
             uploads: 0,
             saved: Vec::new(),
             save_dir,
-            proven: certified,
+            proven: known,
         },
     );
     json(
