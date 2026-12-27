@@ -88,7 +88,7 @@ import { frozenContentProblems, isOwnTestFile, moduleParents, publishedVersions 
 import { repeatedGateTables } from "./ci/gate-tables.mjs";
 import { SIZE_FILE, releaseSizeProblems } from "./ci/release-size.mjs";
 import { ungatedPackages, unrunNodeTests } from "./ci/unrun-node-tests.mjs";
-import { loadTomlParse } from "../packages/release/toml-parser.mjs";
+import { loadTomlParse, rethrowIfTomlLoadError } from "../packages/release/toml-parser.mjs";
 import { COMMAND_TABLE } from "../packages/release/command-table.mjs";
 import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
@@ -99,6 +99,7 @@ import { missingLockEdges } from "./ci/lock-edges.mjs";
 import { parseYaml } from "./ci/workflow-yaml.mjs";
 import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
 import { syncConsumerCopies } from "../packages/release/rightkit-sync.mjs";
+import { generateOwnershipCatalog } from "../packages/release/ownership-catalog.mjs";
 
 // What scripts that call preflight, and its tests, take from it (scripts/retire-rightkit-alias.mjs).
 export { RETIRED_ALIAS_EXEMPT, applyBaseline, baselineKnown, cargoTestTargets, isGeneratedFile, retireAliasText } from "../packages/release/app-check.mjs";
@@ -1081,6 +1082,20 @@ export function consumerCopies({ root, files, sync = syncConsumerCopies }) {
   }
 }
 
+/** G38: the catalog holds what the units declare. Only a release-package test compared them, so a batch that added
+ * packages/relay-worker reached main with a stale catalog and stopped the publication. */
+export function catalogCurrent({ root, files }) {
+  if (!files.some((file) => file === CATALOG_SOURCE || /^(crates|packages|swift)\/[^/]+\/(rightkit-ownership|ownership-declaration)\.json$/.test(file))) return [];
+  const fix = "node packages/release/cli/right-release.mjs ownership --write-manifest (--approve-new-capabilities for a new unit), then commit every copy";
+  try {
+    return `${JSON.stringify(generateOwnershipCatalog(root), null, 2)}\n` === readText(root, CATALOG_SOURCE)
+      ? [] : [{ subject: CATALOG_SOURCE, problem: `${CATALOG_SOURCE} differs from the units' ownership declarations`, fix }];
+  } catch (error) {
+    rethrowIfTomlLoadError(error);
+    return [{ subject: CATALOG_SOURCE, problem: `the ownership catalog could not be generated: ${error.message}`, fix }];
+  }
+}
+
 /** G42: every committed JavaScript test is started by a gate step, and every npm package that can be published has a gate workspace. */
 function nodeTestsRun({ root, files }) {
   if (!files.includes(RIGHTKIT_TREE)) return [];
@@ -1117,7 +1132,7 @@ export const RULES = Object.freeze([
   { id: "build-script-scope", gap: "G35", run: buildScriptScope },
   { id: "class-a-coverage", gap: "G36", run: classACoverage },
   { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
-  { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
+  { id: "consumer-copies", gap: "G38", run: (o) => [...consumerCopies(o), ...catalogCurrent(o)] },
   { id: "breaking-version", gap: "G39", run: breakingVersion },
   { id: "mandatory-floors", gap: "P9", run: mandatoryFloors },
   { id: "node-tests-run", gap: "G42", run: nodeTestsRun },

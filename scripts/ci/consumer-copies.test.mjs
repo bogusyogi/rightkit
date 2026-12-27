@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { consumerCopies } from "../preflight.mjs";
+import { catalogCurrent, consumerCopies } from "../preflight.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FILES = ["packages/release/rightkit-sync.mjs"];
@@ -70,6 +70,14 @@ test("a stale catalog embedded in the crate fails preflight, and a change to its
   const copy = "crates/rightkit-ownership/catalog/ownership-catalog.json";
   fs.appendFileSync(path.join(root, copy), "\n");
   assert.deepEqual(consumerCopies({ root, files: ["packages/release/rightkit-ownership.json"] }).map((p) => p.subject), [copy]);
+});
+
+test("a unit whose declaration is missing from the catalog fails preflight", (t) => {
+  const root = tree(t);
+  const declared = "packages/new-unit/rightkit-ownership.json";
+  assert.deepEqual(catalogCurrent({ root, files: ["scripts/preflight.mjs"] }), []);
+  assert.deepEqual(catalogCurrent({ root: REPO, files: [declared] }), []);
+  assert.deepEqual(catalogCurrent({ root, files: [declared] }).map((p) => p.subject), ["packages/release/rightkit-ownership.json"]);
 });
 
 test("the check never writes the tree it checks", (t) => {

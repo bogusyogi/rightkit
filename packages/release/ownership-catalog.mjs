@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as parseToml } from "smol-toml";
 import { ownershipAvailability } from "./ownership-availability.mjs";
+import { loadTomlParse } from "./toml-parser.mjs";
 
 const releaseRoot = path.dirname(fileURLToPath(import.meta.url));
 export const CATALOG_CONFIG = JSON.parse(readFileSync(new URL("./ownership-catalog-config.json", import.meta.url)));
@@ -40,7 +40,7 @@ export function generateOwnershipCatalog(root) {
       if (!existsSync(file)) continue;
       const declaration = json(file);
       if (declaration.schema !== undefined) throw new Error(`ownership: generated catalog cannot be an owner declaration: ${file}`);
-      const actual = group === "crates" ? parseToml(readFileSync(path.join(dir, "Cargo.toml"), "utf8")).package?.name
+      const actual = group === "crates" ? loadTomlParse()(readFileSync(path.join(dir, "Cargo.toml"), "utf8")).package?.name
         : group === "packages" ? json(path.join(dir, "package.json")).name : existsSync(path.join(dir, "Package.swift")) ? /\bname\s*:\s*"([^"]+)"/.exec(readFileSync(path.join(dir, "Package.swift"), "utf8"))?.[1] : null;
       if (!actual || declaration.package !== actual) throw new Error(`ownership: declaration owner differs from package metadata: ${file}`);
       for (const entry of declaration.capabilities ?? []) {

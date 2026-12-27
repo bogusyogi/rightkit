@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.11
+
+- The embedded catalog has an owner for `@rightkit/relay-worker`.
+
 ## 0.4.10
 - The candidate's catalog.
 - The embedded catalog has owners for `rightkit-stremio`, `rightkit-stream-server` and the current declarations.
