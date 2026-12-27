@@ -16,9 +16,10 @@ final class RightKitOwnWindowHitTests: XCTestCase {
     }
 
     func testABackgroundLookupOverTheAppsOwnWindowIsSafe() async throws {
+        try XCTSkipUnless(AXIsProcessTrusted(), "Accessibility is not granted to the test host")
+        guard let screen = NSScreen.screens.first else { throw XCTSkip("no display") }
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.finishLaunching()
-        let screen = try XCTUnwrap(NSScreen.screens.first)
         let frame = CGRect(x: screen.frame.midX, y: screen.frame.midY, width: 40, height: 40)
         let window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
