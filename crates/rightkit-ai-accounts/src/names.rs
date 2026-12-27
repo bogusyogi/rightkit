@@ -257,10 +257,15 @@ pub fn rename(id: &str, name: &str) -> bool {
         seen: now,
         ..Entry::default()
     });
-    entry.name = clean_name(name);
-    entry.at = now;
+    rename_entry(entry, name, now);
     save(&names);
     true
+}
+
+/// The rename is the newest one even when the other computer's clock, a little ahead, stamped the last.
+fn rename_entry(entry: &mut Entry, name: &str, now: u64) {
+    entry.name = clean_name(name);
+    entry.at = now.max(entry.at.saturating_add(1));
 }
 
 /// The `customName` the notch's account book (`claude-account-usage.json`) holds for `id`.
@@ -500,5 +505,118 @@ mod tests {
         ] {
             assert_eq!(email_base_name(email).as_deref(), Some(name), "{email}");
         }
+    }
+
+    fn uuid(first: char) -> String {
+        format!(
+            "{}-0000-4000-8000-000000000000",
+            first.to_string().repeat(8)
+        )
+    }
+
+    fn entry(name: &str, at: u64, seen: u64) -> Entry {
+        Entry {
+            name: name.to_string(),
+            at,
+            seen,
+        }
+    }
+
+    #[test]
+    fn two_computers_agree_after_they_merge_in_either_order() {
+        let mac = Names::from([
+            (uuid('a'), entry("Work", 5, 30)),
+            (uuid('b'), entry("Same", 7, 0)),
+            (uuid('c'), entry("", 0, 10)),
+        ]);
+        let pc = Names::from([
+            (uuid('a'), entry("Office", 6, 40)),
+            (uuid('b'), entry("Tie", 7, 20)),
+            (uuid('d'), entry("", 9, 5)),
+        ]);
+        let (mut on_mac, mut on_pc) = (mac.clone(), pc.clone());
+        assert!(merge(&mut on_mac, &pc));
+        assert!(merge(&mut on_pc, &mac));
+        assert_eq!(on_mac, on_pc);
+        assert_eq!(on_mac[&uuid('a')], entry("Office", 6, 30));
+        assert_eq!(on_mac[&uuid('b')], entry("Tie", 7, 20));
+        assert_eq!(on_mac.len(), 4);
+        assert!(!merge(&mut on_mac, &on_pc));
+    }
+
+    #[test]
+    fn a_rename_wins_over_one_stamped_by_a_clock_that_runs_ahead() {
+        let now = now_ms();
+        let mut here = Names::from([(uuid('a'), entry("Old", now + 60_000, 1))]);
+        let there = here.clone();
+        rename_entry(
+            here.get_mut(&uuid('a')).expect("the account"),
+            " New\n ",
+            now,
+        );
+        merge(&mut here, &there);
+        assert_eq!(here[&uuid('a')].name, "New");
+        let mut other = there;
+        merge(&mut other, &here);
+        assert_eq!(other[&uuid('a')].name, "New");
+    }
+
+    #[test]
+    fn a_stamp_from_the_future_and_a_key_that_is_no_account_are_dropped() {
+        let far = now_ms() + 3_600_000;
+        let doc = json!({ "schema": 1, "accounts": {
+            uuid('a').to_uppercase(): { "name": "  Kept  ", "at": 1, "seen": 2 },
+            uuid('b'): { "name": "Ahead", "at": far },
+            uuid('c'): { "name": "Ahead", "seen": u64::MAX },
+            "not-an-account": { "name": "No" },
+        }});
+        let names = parse(&doc);
+        assert_eq!(names, Names::from([(uuid('a'), entry("Kept", 1, 2))]));
+        assert_eq!(parse(&to_json(&names)), names);
+        let mut mine = Names::new();
+        assert!(!merge(
+            &mut mine,
+            &Names::from([(uuid('b'), entry("Ahead", far, 0))])
+        ));
+    }
+
+    #[test]
+    fn a_hostile_copy_cannot_grow_the_file() {
+        let many: Names = (0..ACCOUNTS_MAX as u64 + 50)
+            .map(|n| {
+                (
+                    format!("{n:08x}-0000-4000-8000-000000000000"),
+                    entry("x", 1, 1),
+                )
+            })
+            .collect();
+        let mut mine = Names::from([(uuid('f'), entry("Mine", 1, 1))]);
+        merge(&mut mine, &many);
+        assert_eq!(mine.len(), ACCOUNTS_MAX);
+        assert_eq!(mine[&uuid('f')].name, "Mine");
+        assert!(parse(&to_json(&many)).len() <= ACCOUNTS_MAX);
+    }
+
+    #[test]
+    fn an_automatic_letter_follows_the_first_sighting_and_a_rename_shifts_none() {
+        let mut names = Names::from([
+            (uuid('a'), entry("", 1, 30)),
+            (uuid('b'), entry("", 1, 10)),
+            (uuid('c'), entry("", 1, 0)),
+        ]);
+        let labels = |names: &Names| ['a', 'b', 'c', 'e'].map(|c| label_in(names, &uuid(c)));
+        assert_eq!(
+            labels(&names),
+            ["Claude B", "Claude A", "Claude C", "Claude eeeeeeee"]
+        );
+        names.insert(uuid('b'), entry("Work", 2, 10));
+        assert_eq!(
+            labels(&names),
+            ["Claude B", "Work", "Claude C", "Claude eeeeeeee"]
+        );
+        assert_eq!(
+            (letter(25), letter(26)),
+            ("Claude Z".into(), "Claude 27".into())
+        );
     }
 }
