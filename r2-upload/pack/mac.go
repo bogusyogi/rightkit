@@ -213,20 +213,27 @@ func (j *Job) Package() error {
 	return os.Rename(sealed, j.Out)
 }
 
-// notaryAccount gives how to sign in to Apple's notary: the three values a CI job sets, or this Mac's saved sign-in.
-func notaryAccount() ([]string, error) {
+// notaryAccounts lists the ways to sign in to Apple's notary: this Mac's saved sign-in, then the three values a CI job sets.
+// The saved one comes first because a terminal can carry old values that no longer work.
+func notaryAccounts() [][]string {
+	accounts := [][]string{{"--keychain-profile", "apple-dev-notary"}}
 	key, id, issuer := os.Getenv("APPLE_API_KEY_PATH"), os.Getenv("APPLE_API_KEY"), os.Getenv("APPLE_API_ISSUER")
-	account := []string{"--keychain-profile", "apple-dev-notary"}
-	if key != "" || id != "" || issuer != "" {
-		if key == "" || id == "" || issuer == "" {
-			return nil, errors.New("Apple's notary needs APPLE_API_KEY_PATH, APPLE_API_KEY and APPLE_API_ISSUER together")
+	if key != "" && id != "" && issuer != "" {
+		accounts = append(accounts, []string{"--key", key, "--key-id", id, "--issuer", issuer})
+	}
+	return accounts
+}
+
+func notaryAccount() ([]string, error) {
+	var problems error
+	for _, account := range notaryAccounts() {
+		_, err := run(quick, "/usr/bin/xcrun", append([]string{"notarytool", "history", "--output-format", "json"}, account...)...)
+		if err == nil {
+			return account, nil
 		}
-		account = []string{"--key", key, "--key-id", id, "--issuer", issuer}
+		problems = errors.Join(problems, err)
 	}
-	if _, err := run(quick, "/usr/bin/xcrun", append([]string{"notarytool", "history", "--output-format", "json"}, account...)...); err != nil {
-		return nil, fmt.Errorf("Apple's notary does not accept this machine's sign-in: %w", err)
-	}
-	return account, nil
+	return nil, fmt.Errorf("Apple's notary does not accept this machine's sign-in (a CI job sets APPLE_API_KEY_PATH, APPLE_API_KEY and APPLE_API_ISSUER): %w", problems)
 }
 
 // notarize has Apple check a file, and puts Apple's answer in target so a Mac can open it without a network.

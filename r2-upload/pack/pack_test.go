@@ -137,3 +137,18 @@ func TestInstalledAppsAcceptTheUpdater(t *testing.T) {
 		t.Error("a wrong password opened the key")
 	}
 }
+
+// A terminal that still carried a deleted key's path stopped a Mac whose saved sign-in worked.
+func TestSavedNotarySignInComesBeforeTheTerminals(t *testing.T) {
+	t.Setenv("APPLE_API_KEY_PATH", "/gone.p8")
+	t.Setenv("APPLE_API_KEY", "id")
+	t.Setenv("APPLE_API_ISSUER", "issuer")
+	accounts := notaryAccounts()
+	if len(accounts) != 2 || accounts[0][0] != "--keychain-profile" || accounts[1][0] != "--key" {
+		t.Errorf("signs in with %v", accounts)
+	}
+	t.Setenv("APPLE_API_ISSUER", "")
+	if accounts := notaryAccounts(); len(accounts) != 1 {
+		t.Errorf("half of a CI sign-in was used: %v", accounts)
+	}
+}
