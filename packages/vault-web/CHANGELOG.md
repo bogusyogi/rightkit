@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added `WORKER_TRUSTED_TYPE_POLICY` (`"rightkit-worker"`) and `createTrustedWorker(url, options)` (`src/trusted-worker.ts`, accepting `URL | string` such as Vite `?worker&url` imports) to construct dedicated workers with a cached same-origin Trusted Types `TrustedScriptURL` policy under strict `require-trusted-types-for 'script'` CSPs, with validated `URL` fallback when `trustedTypes` is absent.
+
 ## 0.5.0
 
 - Added end-to-end WebAuthn PRF remembered-browser unlock wiring:

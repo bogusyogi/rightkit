@@ -69,3 +69,26 @@ test("the strict preset with no origin allows no network, and refuses a value th
   assert.match(strictStaticPolicy({ connect: [""], comment: "c" }).policies.meta, /connect-src 'none';/);
   assert.throws(() => strictStaticPolicy({ connect: ["https://a.test *"], comment: "c" }), /bad connect origin/);
 });
+
+test("the strict preset allows named trusted-types policies, keeps 'none' when empty, and refuses unsafe names", () => {
+  assert.match(strictStaticPolicy({ trustedTypes: [], comment: "c" }).policies.meta, /require-trusted-types-for 'script'; trusted-types 'none'$/);
+  const { policies, headers } = strictStaticPolicy({
+    connect: ["https://api.example.test"],
+    devConnect: "ws://127.0.0.1:1",
+    trustedTypes: ["rightkit-worker"],
+    comment: "c",
+  });
+  assert.match(policies.meta, /; require-trusted-types-for 'script'; trusted-types rightkit-worker$/);
+  assert.match(policies.header, /; require-trusted-types-for 'script'; trusted-types rightkit-worker; frame-ancestors 'none'$/);
+  assert.doesNotMatch(policies.development, /trusted-types/);
+  assert.equal(headers.rules[0].headers["Content-Security-Policy"], policies.header);
+
+  const two = strictStaticPolicy({ trustedTypes: ["rightkit-worker", "app-policy-2"], comment: "c" });
+  assert.match(two.policies.meta, /; require-trusted-types-for 'script'; trusted-types rightkit-worker app-policy-2$/);
+
+  for (const bad of ["*", "'allow-duplicates'", "'none'", "a b", "a;b", "RightKit", "1worker", "", "-lead"]) {
+    assert.throws(() => strictStaticPolicy({ trustedTypes: [bad], comment: "c" }), /bad trusted-types policy name/);
+  }
+  assert.throws(() => strictStaticPolicy({ trustedTypes: ["rightkit-worker", "rightkit-worker"], comment: "c" }), /duplicate trusted-types policy name/);
+  assert.throws(() => strictStaticPolicy({ trustedTypes: "rightkit-worker", comment: "c" }), /trustedTypes must be an array/);
+});
