@@ -677,7 +677,6 @@ pub(crate) fn current_process_sid_string(path: &Path) -> crate::error::Result<St
 #[cfg(windows)]
 fn open_owner_only_handle(path: &Path, repair: bool) -> crate::error::Result<std::fs::File> {
     use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
 
     #[repr(C)]
@@ -720,7 +719,7 @@ fn open_owner_only_handle(path: &Path, repair: bool) -> crate::error::Result<std
     const FILE_ATTRIBUTE_TAG_INFO: i32 = 9;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide: Vec<u16> = crate::plain::wide_path(path);
     if wide[..wide.len() - 1].contains(&0) {
         return Err(FsError::BadName(path.display().to_string()));
     }
@@ -1410,7 +1409,6 @@ impl Drop for SecurityDescriptor {
 #[cfg(windows)]
 pub(crate) fn create_new_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
     use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
 
     #[repr(C)]
@@ -1444,7 +1442,7 @@ pub(crate) fn create_new_owner_only(path: &Path) -> std::io::Result<std::fs::Fil
         descriptor: descriptor.0,
         inherit_handle: 0,
     };
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide: Vec<u16> = crate::plain::wide_path(path);
     if wide[..wide.len() - 1].contains(&0) {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }
@@ -1620,7 +1618,7 @@ fn create_dir_owner_only(path: &Path) -> std::io::Result<()> {
         maximum_length: child_bytes,
         buffer: child.as_mut_ptr(),
     };
-    let parent_wide: Vec<u16> = parent.as_os_str().encode_wide().chain(Some(0)).collect();
+    let parent_wide: Vec<u16> = crate::plain::wide_path(parent);
     if parent_wide[..parent_wide.len() - 1].contains(&0) {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }

@@ -441,7 +441,7 @@ impl Dir {
     }
 
     fn open_path_once(path: &Path, config: Config, share: u32) -> Result<Self> {
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let wide: Vec<u16> = crate::plain::wide_path(path);
         if wide[..wide.len() - 1].contains(&0) {
             return Err(FsError::BadName(path.display().to_string()));
         }

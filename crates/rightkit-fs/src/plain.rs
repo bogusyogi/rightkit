@@ -16,6 +16,39 @@ pub fn canonicalize_plain(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(plain_path)
 }
 
+/// `path` as a NUL-terminated string for a direct Win32 call. Those calls refuse a path of 260
+/// characters or more unless it has the `\\?\` prefix, which `std::fs` adds by itself; so does this,
+/// for a long path only.
+#[cfg(windows)]
+pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    /// Below 260: a folder may be no longer than this, to leave room for a short name in it.
+    const LONG: usize = 248;
+    let units = |path: &Path| path.as_os_str().encode_wide().collect::<Vec<u16>>();
+    let full = std::path::absolute(path).ok().map(|full| {
+        let text = units(&full);
+        (full, text)
+    });
+    let mut wide = match full {
+        Some((full, text)) if text.len() >= LONG => {
+            let (prefix, rest) = match full.components().next() {
+                Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)) => {
+                    (r"\\?\", text.as_slice())
+                }
+                Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..)) => {
+                    (r"\\?\UNC\", &text[2..])
+                }
+                _ => ("", text.as_slice()),
+            };
+            prefix.encode_utf16().chain(rest.iter().copied()).collect()
+        }
+        _ => units(path),
+    };
+    wide.push(0);
+    wide
+}
+
 /// Drop a leading `\\?\` from a verbatim drive path (`\\?\C:\x` becomes `C:\x`). Anything else,
 /// including `\\?\UNC\...`, device paths and non-UTF-8 paths, is returned unchanged. A pure string
 /// transform: it does not touch the filesystem and behaves the same on every platform, so a path
