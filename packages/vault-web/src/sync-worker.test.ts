@@ -139,6 +139,7 @@ function bindings(probe: Probe): WasmBindings {
         return { acceptBundle: () => "{}", prepare: () => PREPARED, free: () => undefined };
       },
     },
+    vault_open_with_prf: () => fakeCore(),
   };
 }
 

@@ -42,6 +42,7 @@ function fakeBindings(core: VaultCoreHandle, abi = WASM_ABI_VERSION): WasmBindin
         throw new Error("unused in this test");
       },
     },
+    vault_open_with_prf: () => core,
   };
 }
 

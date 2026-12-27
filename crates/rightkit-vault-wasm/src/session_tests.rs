@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 
 use super::Core;
 use crate::error::Code;
+use crate::prf::{canary_open, canary_seal, PrfInput};
 
 type TestRes<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -406,4 +407,197 @@ fn seeds_are_never_revealed_make_a_code_under_either_name_and_survive_an_edit() 
         s.core.totp(&id, 1004.0)?;
     }
     Ok(())
+}
+
+#[test]
+fn prf_seal_open_round_trip_and_refusals() -> TestRes {
+    let mut s = start()?;
+    let (item_id, _rev) = s.save(None, "prf item", 1001.0)?;
+    let account = text(&s.store.meta, "vaultId")?;
+    let device_id = text(&s.store.meta, "deviceId")?;
+    let salt_hex = "ab".repeat(32);
+    let prf_out = [0x42u8; 32];
+    let wrong_out = [0x43u8; 32];
+    let vault_ctx = json!({
+        "version": 1,
+        "account": account,
+        "deviceId": device_id,
+        "credentialId": "cred_test_1",
+        "purpose": "vault",
+    })
+    .to_string();
+    let canary_ctx = json!({
+        "version": 1,
+        "account": account,
+        "deviceId": device_id,
+        "credentialId": "cred_test_1",
+        "purpose": "canary",
+    })
+    .to_string();
+
+    // A freshly created core does not keep the root key for PRF sealing; password + Secret Key open is required.
+    let create_refused = s.core.seal_for_prf(
+        Zeroizing::new(prf_out.to_vec()),
+        &vault_ctx,
+        &salt_hex,
+        None,
+    );
+    ensure(
+        create_refused.err().map(|e| e.code()) == Some(Code::PairOrder),
+        "a created core sealed for PRF without a password open",
+    )?;
+
+    // Open with password + Secret Key, seal PRF envelope and canary, then open with PRF.
+    let opened = reopen(&s.store, &s.kit)?;
+    let envelope = opened.seal_for_prf(
+        Zeroizing::new(prf_out.to_vec()),
+        &vault_ctx,
+        &salt_hex,
+        None,
+    )?;
+    let canary = canary_seal(&PrfInput {
+        output: &prf_out,
+        context_json: &canary_ctx,
+        kdf_salt_hex: &salt_hex,
+    })?;
+    ensure(
+        canary_open(
+            &PrfInput {
+                output: &prf_out,
+                context_json: &canary_ctx,
+                kdf_salt_hex: &salt_hex,
+            },
+            &canary,
+        )?,
+        "canary did not open under matching PRF output",
+    )?;
+    ensure(
+        !canary_open(
+            &PrfInput {
+                output: &wrong_out,
+                context_json: &canary_ctx,
+                kdf_salt_hex: &salt_hex,
+            },
+            &canary,
+        )?,
+        "canary opened under wrong PRF output",
+    )?;
+    // Purpose separation: a vault envelope never opens as a canary.
+    ensure(
+        !canary_open(
+            &PrfInput {
+                output: &prf_out,
+                context_json: &canary_ctx,
+                kdf_salt_hex: &salt_hex,
+            },
+            &envelope,
+        )?,
+        "vault envelope opened as canary",
+    )?;
+
+    let persisted_json = s.store.persisted().to_string();
+    let mut prf_core = Core::open_with_prf(
+        &persisted_json,
+        &PrfInput {
+            output: &prf_out,
+            context_json: &vault_ctx,
+            kdf_salt_hex: &salt_hex,
+        },
+        &envelope,
+    )?;
+    let fetched: Value = serde_json::from_str(&prf_core.get(&item_id)?)?;
+    ensure(
+        text(&fetched, "title")? == "prf item",
+        "PRF-opened core did not read stored item",
+    )?;
+    // A PRF-opened core keeps no root key and cannot seal another PRF record.
+    let reseal = prf_core.seal_for_prf(
+        Zeroizing::new(prf_out.to_vec()),
+        &vault_ctx,
+        &salt_hex,
+        None,
+    );
+    ensure(
+        reseal.err().map(|e| e.code()) == Some(Code::PairOrder),
+        "a PRF-opened core was allowed to seal another PRF record",
+    )?;
+    // A PRF-opened core can still save items and produce deltas.
+    let collection = text(s.store.collections.first().ok_or("no collection")?, "id")?;
+    let draft = json!({
+        "collection": collection,
+        "kind": "login",
+        "title": "saved after prf",
+        "origins": [],
+        "fields": {},
+        "secrets": {},
+    });
+    let saved = prf_core.save(Zeroizing::new(draft.to_string()), 1002.0)?;
+    let saved_val: Value = serde_json::from_str(&saved)?;
+    ensure(
+        text(saved_val.get("item").ok_or("no item")?, "title")? == "saved after prf",
+        "PRF-opened core did not save item",
+    )?;
+
+    // Wrong PRF output and wrong credential context both answer UnlockFailed.
+    let wrong_prf = Core::open_with_prf(
+        &persisted_json,
+        &PrfInput {
+            output: &wrong_out,
+            context_json: &vault_ctx,
+            kdf_salt_hex: &salt_hex,
+        },
+        &envelope,
+    );
+    ensure(
+        wrong_prf.err().map(|e| e.code()) == Some(Code::UnlockFailed),
+        "wrong PRF output was not refused with UnlockFailed",
+    )?;
+    let wrong_ctx = json!({
+        "version": 1,
+        "account": account,
+        "deviceId": device_id,
+        "credentialId": "cred_other",
+        "purpose": "vault",
+    })
+    .to_string();
+    let wrong_cred = Core::open_with_prf(
+        &persisted_json,
+        &PrfInput {
+            output: &prf_out,
+            context_json: &wrong_ctx,
+            kdf_salt_hex: &salt_hex,
+        },
+        &envelope,
+    );
+    ensure(
+        wrong_cred.err().map(|e| e.code()) == Some(Code::UnlockFailed),
+        "wrong credential context was not refused with UnlockFailed",
+    )?;
+
+    // Stale PRF: envelope opens to a root key that cannot unwrap the stored collection key -> StalePrf.
+    let mut stale_persisted = s.store.persisted();
+    let first_col = stale_persisted
+        .get_mut("collections")
+        .and_then(Value::as_array_mut)
+        .and_then(|arr| arr.first_mut())
+        .and_then(Value::as_object_mut)
+        .ok_or("no collection in persisted")?;
+    let key_obj = first_col
+        .get_mut("key")
+        .and_then(Value::as_object_mut)
+        .ok_or("no key object")?;
+    key_obj.insert("c".to_string(), json!("00".repeat(48)));
+    let stale_res = Core::open_with_prf(
+        &stale_persisted.to_string(),
+        &PrfInput {
+            output: &prf_out,
+            context_json: &vault_ctx,
+            kdf_salt_hex: &salt_hex,
+        },
+        &envelope,
+    );
+    ensure(
+        stale_res.err().map(|e| e.code()) == Some(Code::StalePrf),
+        "stale PRF root key was not refused with StalePrf",
+    )
 }

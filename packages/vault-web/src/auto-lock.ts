@@ -3,9 +3,12 @@
 // The app decides what locking means (it ends its own exposures and drops its keys in `lockHere`); this file decides when.
 // The cross-tab message carries the word "lock" and nothing else.
 
+/** Default idle auto-lock timeout for browser vaults (5 minutes). */
+export const DEFAULT_AUTO_LOCK_MS = 5 * 60_000;
+
 export interface AutoLockOptions {
-  /** Lock after this long with no input in this tab. */
-  readonly idleMs: number;
+  /** Lock after this long with no input in this tab. Defaults to `DEFAULT_AUTO_LOCK_MS` (5 minutes). */
+  readonly idleMs?: number;
   /** How often the idle check runs. Defaults to 15 seconds. */
   readonly checkEveryMs?: number;
   /** The BroadcastChannel that carries the lock between tabs. Every tab of one vault passes the same name. */
@@ -34,9 +37,10 @@ const ACTIVITY = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
 /** Start the controller. It runs until `dispose`. */
 export function startAutoLock(options: AutoLockOptions): AutoLock {
+  const idleMs = options.idleMs ?? DEFAULT_AUTO_LOCK_MS;
   let last = Date.now();
   const touch = (): void => { last = Date.now(); };
-  const expired = (): boolean => Date.now() - last > options.idleMs;
+  const expired = (): boolean => Date.now() - last > idleMs;
 
   const channel: BroadcastChannel | undefined = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(options.channel);
 

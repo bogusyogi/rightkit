@@ -26,6 +26,8 @@ export interface VaultErrorCopy {
   /** `unavailable` and `blocked`. */
   readonly storageBlocked: string;
   readonly locked: string;
+  /** `stale_prf`: the stored passkey record no longer matches this vault. */
+  readonly stalePrf?: string;
 }
 
 /** The sentence for an error from the worker. A code with no sentence here keeps the worker's own fixed message. */
@@ -34,6 +36,7 @@ export function describeVaultError(copy: VaultErrorCopy): (error: unknown) => st
     if (!(error instanceof VaultCallError)) return copy.generic;
     switch (error.code) {
       case "unlock_failed": return copy.wrong;
+      case "stale_prf": return copy.stalePrf ?? (error.message || copy.generic);
       case "kdf_unsupported": return copy.kdfUnsupported;
       case "memory": return copy.memory;
       case "unavailable": case "blocked": return copy.storageBlocked;
@@ -92,12 +95,37 @@ export class VaultClient {
     else waiter.reject(new VaultCallError(reply.code, reply.message));
   }
 
-  async call<C extends CommandName>(command: C, params: CommandMap[C]["params"]): Promise<CommandMap[C]["result"]> {
-    const worker = await this.start();
+  /**
+   * `secret` buffers (a PRF output) are transferred to the worker so the UI thread's buffer is detached, and any
+   * remaining bytes are zeroed on every path.
+   */
+  async call<C extends CommandName>(
+    command: C,
+    params: CommandMap[C]["params"],
+    secret: readonly Uint8Array[] = [],
+  ): Promise<CommandMap[C]["result"]> {
+    let worker: Worker;
+    try {
+      worker = await this.start();
+    } catch (error) {
+      for (const b of secret) b.fill(0);
+      throw error;
+    }
     const seq = ++this.seq;
     return new Promise((resolve, reject) => {
       this.waiting.set(seq, { resolve: resolve as (v: unknown) => void, reject });
-      worker.postMessage({ seq, command, params } satisfies WorkerRequest<C>);
+      try {
+        if (secret.length > 0) {
+          worker.postMessage({ seq, command, params } satisfies WorkerRequest<C>, secret.map((b) => b.buffer as ArrayBuffer));
+        } else {
+          worker.postMessage({ seq, command, params } satisfies WorkerRequest<C>);
+        }
+      } catch (error) {
+        this.waiting.delete(seq);
+        reject(error instanceof Error ? error : new VaultCallError("internal", "The vault worker refused the message."));
+      } finally {
+        for (const b of secret) b.fill(0);
+      }
     });
   }
 
