@@ -1636,7 +1636,6 @@ fn create_dirs_durable(dir: &Path, owner_only: bool) -> Result<()> {
 /// and delete so it neither blocks nor is blocked by another holder.
 #[cfg(windows)]
 pub(crate) fn flush_dir_windows(dir: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -1656,7 +1655,7 @@ pub(crate) fn flush_dir_windows(dir: &Path) -> std::io::Result<()> {
     const OPEN_EXISTING: u32 = 3;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide: Vec<u16> = crate::plain::wide_path(dir);
     if wide[..wide.len() - 1].contains(&0) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -1942,13 +1941,12 @@ fn replace_step_captured(
 
 #[cfg(windows)]
 fn move_file_ex(temp: &Path, target: &Path, flags: u32) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     }
-    let from: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
-    let to: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+    let from: Vec<u16> = crate::plain::wide_path(temp);
+    let to: Vec<u16> = crate::plain::wide_path(target);
     // SAFETY: both buffers are NUL-terminated and outlive the call.
     if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
         Err(std::io::Error::last_os_error())

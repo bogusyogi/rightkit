@@ -803,4 +803,21 @@ mod tests {
         let mode = std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tree_whose_paths_pass_260_characters_is_copied() {
+        let root = tempfile::tempdir().unwrap();
+        let deep: std::path::PathBuf =
+            std::iter::repeat_n("a-folder-of-thirty-two-character", 8).collect();
+        let source = root.path().join("source");
+        fs::create_dir_all(source.join(&deep)).unwrap();
+        fs::write(source.join(&deep).join("the-real-index"), b"index").unwrap();
+        for (name, no_overwrite) in [("fresh", true), ("replacing", false)] {
+            let copy = root.path().join(name);
+            copy_tree(&source, &copy, CopyOptions::new(no_overwrite, true)).unwrap();
+            let copied = fs::read(copy.join(&deep).join("the-real-index")).unwrap();
+            assert_eq!(copied, b"index");
+        }
+    }
 }

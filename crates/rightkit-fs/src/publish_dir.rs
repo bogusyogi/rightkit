@@ -560,14 +560,11 @@ fn rename_noreplace_native(src: &Path, dest: &Path) -> Result<()> {
 
 #[cfg(windows)]
 fn rename_noreplace_native(src: &Path, dest: &Path) -> Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     }
-    let wide =
-        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
-    let (wsrc, wdest) = (wide(src), wide(dest));
+    let (wsrc, wdest) = (crate::plain::wide_path(src), crate::plain::wide_path(dest));
     // SAFETY: both buffers are NUL-terminated and outlive the call. Flags 0: no
     // `MOVEFILE_REPLACE_EXISTING` and no `MOVEFILE_COPY_ALLOWED`, so an existing name fails and a
     // move across volumes fails instead of copying.

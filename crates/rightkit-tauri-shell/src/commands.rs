@@ -175,7 +175,16 @@ pub fn rk_shell_window(
     window: Window<Wry>,
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_window").map_err(|e| e.to_string())?;
+    let may_change_state = crate::lifecycle::may_change_state(
+        window.app_handle(),
+        window.is_visible().unwrap_or(false),
+    );
     let r: Result<(), String> = match action.as_str() {
+        "minimize" | "maximize" | "unmaximize" | "toggle-maximize" | "fullscreen"
+            if !may_change_state =>
+        {
+            Ok(())
+        }
         "minimize" => window.minimize().map_err(|e| e.to_string()),
         "maximize" => window.maximize().map_err(|e| e.to_string()),
         "unmaximize" => window.unmaximize().map_err(|e| e.to_string()),
@@ -395,6 +404,12 @@ pub fn rk_shell_set_fullscreen(
     window: Window<Wry>,
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_set_fullscreen").map_err(|e| e.to_string())?;
+    if !crate::lifecycle::may_change_state(
+        window.app_handle(),
+        window.is_visible().unwrap_or(false),
+    ) {
+        return Ok(());
+    }
     window.set_fullscreen(on).map_err(|e| e.to_string())
 }
 

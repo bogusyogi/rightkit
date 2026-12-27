@@ -3,6 +3,7 @@
 
 ## Unreleased (RightPass port)
 
+- Add `rightctl.Suite`: the journeys of a test program share one session, so the owner's data is copied and restored once per run. The app is started again after a failed journey.
 - Add `rightctl.Config.Window`: the window that orders address when they name none, for an app that makes its window at run time.
 - Fix: `appdriver.SetViewport` reads `innerWidth` and `innerHeight`, as the app sends them. It read `width` and `height`, so every real call failed. `owner.SettledViewport` is the one reader.
 - `legalgate.AcceptOwner` and `journeys.RefuseTimeout`. Moved from RightPass. Not compiled.

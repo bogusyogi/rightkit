@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.8
+
+- Fixed (Windows): copying, writing, renaming and private files work on paths of 260 characters and more. The direct Win32 calls now get the `\\?\` form of a long path. A copy of a web profile failed with `The system cannot find the path specified`.
+
 ## 0.5.7
 
 - Fixed (Windows): two threads or processes creating or opening the same private state directory at once could fail with sharing violation 32, because the creator's handle holds `DELETE` until its descriptor is verified. `StateDir::create`, `open` and `child` now wait up to about a second for it. Removing a directory still reports "in use" at once.

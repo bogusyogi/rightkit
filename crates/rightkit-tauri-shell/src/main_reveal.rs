@@ -136,7 +136,9 @@ impl MainReveal {
             first(reason);
         }
         if !restored {
-            if let Some(window) = shell_window(app, label) {
+            if let Some(window) = shell_window(app, label).filter(|window| {
+                crate::lifecycle::may_change_state(app, window.is_visible().unwrap_or(false))
+            }) {
                 if let Err(error) = window.maximize() {
                     eprintln!("[window] maximize failed and was ignored: {error:?}");
                 }

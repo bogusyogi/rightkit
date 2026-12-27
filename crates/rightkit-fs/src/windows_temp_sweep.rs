@@ -6,7 +6,6 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::io;
 use std::mem::{offset_of, size_of};
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -69,7 +68,7 @@ pub(crate) struct Candidate {
 }
 
 fn open_directory(path: &Path) -> Result<File> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide: Vec<u16> = crate::plain::wide_path(path);
     if wide[..wide.len() - 1].contains(&0) {
         return Err(FsError::BadName(path.display().to_string()));
     }

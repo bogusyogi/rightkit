@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.15
+
+- Fix: `right-ctl qa restart` and `qa close` ask the dev app to quit at once. They waited 10 seconds before asking, at every restart and every close. An app that does not quit, or has no window to ask, is ended after 2 more seconds a step, not 10.
+
 ## 0.4.14
 
 - `speech.transcribe` (`right-ctl <app> transcribe <file>`) also answers `srt` and `vtt`, the captions the speech service already returned. Additive.
