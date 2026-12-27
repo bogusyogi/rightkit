@@ -164,6 +164,14 @@
         }
       ]
     },
+    "rightkit-vault-sync": {
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ],
+      "platformsReason": "native-authority creates, replaces, locks and reopens files, and those rules differ between systems; the source names no system, so the reader would check it on Linux only, while Ward ships it on macOS and Windows"
+    },
     "rightkit-tts-qwen": {
       "platforms": [
         "darwin",
