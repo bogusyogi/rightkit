@@ -1,6 +1,6 @@
 # RightKitSwift changelog
 
-## Unreleased
+## 0.16.0 - 2026-12-28
 
 - Breaking (`RightKitVaultProviderFFI`, `RightKitVaultProvider`): `CRightKitVaultProviderFFI` and `RightKitVaultProviderFFI` speak vault provider ABI 6 (`RKVP_ABI_VERSION = 6`, matching `rightkit-vault-provider-ffi` 0.3.0), adding `VaultSyncFFI`, `VaultSyncFFIBridge`, `VaultPairingController`, `VaultRecoveryController`, and single-flight `VaultSyncCoordinator` over `rightkit-vault-sync`.
 
