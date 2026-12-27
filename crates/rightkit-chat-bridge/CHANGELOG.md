@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- `chat send --proof` and `chat reply --proof` take a text of several lines, or one with an apostrophe, from `--stdin` with a quoted here-document (`<<'PROOF'`) or a PowerShell here-string. The sending chat's own open tool call must be exactly that command with exactly that text; anything else is refused and nothing is sent.
+
 ## 0.3.3
 
 - Fixed: a message a linked computer sent over ssh, signed with its pinned key, was shown as "not signed by a linked computer's key" and as an unverified sender when that computer also had a device link. The check now asks the ssh link's key too, for the sender, its permission mode and its trace. A wrong or missing signature is refused or marked as before.

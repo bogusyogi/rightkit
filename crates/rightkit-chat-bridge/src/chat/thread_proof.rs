@@ -23,32 +23,62 @@ fn has_line(text: &str, mark: &str) -> bool {
     text.lines().any(|line| line == mark)
 }
 
-fn codex_command(p: &Value, cmd: &str) -> bool {
+/// The whole commands that send exactly `body`: nothing in them is expanded by the shell, so the
+/// call in the transcript shows the text that was sent.
+fn commands(cli: &str, verb: &str, nonce: &str, to: &str, body: &str) -> Vec<String> {
+    let head = format!("{cli} chat {verb} --proof {nonce} '{to}'");
+    if body.is_empty() || to.is_empty() || to.contains(['\'', '\r', '\n']) {
+        return Vec::new();
+    }
+    let mut all = Vec::new();
+    if !body.contains(['\'', '\r', '\n']) {
+        all.push(format!("{head} -- '{body}'"));
+    }
+    let body = body.replace("\r\n", "\n");
+    if !body.contains('\r') {
+        // The text may not close its own quoting: the rest of it would be run as commands.
+        if !has_line(&body, "PROOF") {
+            all.push(format!("{head} --stdin <<'PROOF'\n{body}\nPROOF"));
+        }
+        if !body.lines().any(|line| line.trim_start().starts_with("'@")) {
+            all.push(format!("@'\n{body}\n'@ | {head} --stdin"));
+        }
+    }
+    all
+}
+
+/// Whether the call `said` in a transcript is one of `cmds`, whatever its line ends.
+fn is_command(said: &str, cmds: &[String]) -> bool {
+    let said = said.replace("\r\n", "\n");
+    let said = said.strip_suffix('\n').unwrap_or(&said);
+    cmds.iter().any(|cmd| cmd == said)
+}
+
+fn codex_command(p: &Value, cmds: &[String]) -> bool {
     match (p["type"].as_str(), p["name"].as_str()) {
         (Some("function_call"), Some("exec_command")) => p["arguments"]
             .as_str()
             .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            .is_some_and(|args| args["cmd"] == cmd),
+            .is_some_and(|args| args["cmd"].as_str().is_some_and(|s| is_command(s, cmds))),
         (Some("custom_tool_call"), Some("exec")) => {
             // Recognize complete direct calls only. Do not search snippets,
             // quoted examples or arbitrary programs for a command substring.
             let Some(input) = p["input"].as_str() else {
                 return false;
             };
-            let literal = json!(cmd);
-            let invocation = format!("await tools.exec_command({{cmd:{literal}}})");
-            [
-                format!("text(({invocation}).output)"),
-                format!("text({invocation})"),
-            ]
-            .iter()
-            .any(|s| input.trim().trim_end_matches(';') == s)
+            let input = input.trim().trim_end_matches(';');
+            cmds.iter().any(|cmd| {
+                let literal = json!(cmd);
+                let invocation = format!("await tools.exec_command({{cmd:{literal}}})");
+                input == format!("text(({invocation}).output)")
+                    || input == format!("text({invocation})")
+            })
         }
         _ => false,
     }
 }
 
-fn matches_send(kind: &str, rows: &[Value], mark: &str, cmd: &str, now: i64) -> bool {
+fn matches_send(kind: &str, rows: &[Value], mark: &str, cmds: &[String], now: i64) -> bool {
     let mut receipt = false;
     let mut active = false;
     for row in rows {
@@ -87,7 +117,7 @@ fn matches_send(kind: &str, rows: &[Value], mark: &str, cmd: &str, now: i64) -> 
                     });
                 (
                     result && marked,
-                    call && codex_command(p, cmd),
+                    call && codex_command(p, cmds),
                     &row["timestamp"],
                 )
             }
@@ -102,12 +132,12 @@ fn matches_send(kind: &str, rows: &[Value], mark: &str, cmd: &str, now: i64) -> 
                 let call = row["type"] == "PLANNER_RESPONSE"
                     && row["tool_calls"].as_array().is_some_and(|a| {
                         let [tool] = a.as_slice() else { return false };
-                        let arg = &tool["args"]["CommandLine"];
                         tool["name"] == "run_command"
-                            && (arg == cmd
-                                || arg.as_str().is_some_and(|s| {
-                                    serde_json::from_str::<String>(s).is_ok_and(|c| c == cmd)
-                                }))
+                            && tool["args"]["CommandLine"].as_str().is_some_and(|s| {
+                                is_command(s, cmds)
+                                    || serde_json::from_str::<String>(s)
+                                        .is_ok_and(|c| is_command(&c, cmds))
+                            })
                     });
                 (output, call, &row["created_at"])
             }
@@ -248,17 +278,17 @@ pub(super) fn verify(
         || record["kind"] != kind
         || record["nonce"] != nonce
         || !record["at"].as_i64().is_some_and(|ts| fresh(ts, at, 120))
-        || [to, body]
-            .iter()
-            .any(|s| s.is_empty() || s.contains(['\'', '\r', '\n']))
     {
         return Err(REFUSED.into());
     }
     let cli = &super::brand::brand().cli;
-    let cmd = format!("{cli} chat {verb} --proof {nonce} '{to}' -- '{body}'");
+    let cmds = commands(cli, verb, nonce, to, body);
+    if cmds.is_empty() {
+        return Err(REFUSED.into());
+    }
     let mark = format!("chat-proof {nonce}");
     let rows = transcript(&kind, &caller.id).ok_or(REFUSED)?;
-    if !matches_send(&kind, &rows, &mark, &cmd, at) {
+    if !matches_send(&kind, &rows, &mark, &cmds, at) {
         return Err(REFUSED.into());
     }
     store
@@ -299,35 +329,53 @@ mod tests {
             "payload":{"type":"custom_tool_call","name":"exec","call_id":"send1","input":input}});
         let end = json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"send1"}});
         let live = [output.clone(), call.clone()];
-        assert!(matches_send("codex", &live, MARK, CMD, 1767225600));
-        assert!(!matches_send("codex", &live, MARK, CMD, 1767225660));
-        assert!(!matches_send("codex", &live, MARK, "other", 1767225600));
+        assert!(matches_send(
+            "codex",
+            &live,
+            MARK,
+            &[CMD.into()],
+            1767225600
+        ));
+        assert!(!matches_send(
+            "codex",
+            &live,
+            MARK,
+            &[CMD.into()],
+            1767225660
+        ));
+        assert!(!matches_send(
+            "codex",
+            &live,
+            MARK,
+            &["other".into()],
+            1767225600
+        ));
         assert!(!matches_send(
             "codex",
             &live,
             "other thread",
-            CMD,
+            &[CMD.into()],
             1767225600
         ));
         assert!(!matches_send(
             "codex",
             std::slice::from_ref(&call),
             MARK,
-            CMD,
+            &[CMD.into()],
             1767225600
         ));
         assert!(!matches_send(
             "codex",
             &[output.clone(), call.clone(), call.clone()],
             MARK,
-            CMD,
+            &[CMD.into()],
             1767225600
         ));
         assert!(!matches_send(
             "codex",
             &[output, call, end],
             MARK,
-            CMD,
+            &[CMD.into()],
             1767225600
         ));
     }
@@ -342,14 +390,14 @@ mod tests {
             "antigravity",
             &[output.clone(), call.clone()],
             MARK,
-            CMD,
+            &[CMD.into()],
             1767225600
         ));
         assert!(!matches_send(
             "antigravity",
             &[output.clone(), call.clone(), output.clone()],
             MARK,
-            CMD,
+            &[CMD.into()],
             1767225600
         ));
         let mut wrong = call.clone();
@@ -358,9 +406,46 @@ mod tests {
             "antigravity",
             &[output, wrong],
             MARK,
-            CMD,
+            &[CMD.into()],
             1767225600
         ));
+    }
+
+    #[test]
+    fn a_long_text_is_proven_only_by_the_whole_quoted_command() {
+        const NONCE: &str = "11fda3b0-3a41-40b6-8a15-51c053159b5e";
+        let body = "it's two\nlines, $HOME and `date` stay text";
+        let cmds = commands("pulse", "send", NONCE, "prana", body);
+        let bash =
+            format!("pulse chat send --proof {NONCE} 'prana' --stdin <<'PROOF'\n{body}\nPROOF");
+        let shell = format!("@'\n{body}\n'@ | pulse chat send --proof {NONCE} 'prana' --stdin");
+        assert_eq!(cmds, [bash.clone(), shell.clone()]);
+        let agy = |line: &str| {
+            [
+                json!({"type":"GENERIC","source":"MODEL","status":"DONE","exit_code":0,"content":MARK}),
+                json!({"type":"PLANNER_RESPONSE","source":"MODEL","created_at":"2026-01-01T00:00:00Z",
+                    "tool_calls":[{"name":"run_command","args":{"CommandLine":line}}]}),
+            ]
+        };
+        let proven = |line: &str| matches_send("antigravity", &agy(line), MARK, &cmds, 1767225600);
+        assert!(proven(&bash));
+        assert!(proven(&shell.replace('\n', "\r\n")));
+        assert!(proven(&json!(bash).to_string()));
+        assert!(!proven(&bash.replace("two", "three")));
+        assert!(!proven(&bash.replace("<<'PROOF'", "<<PROOF")));
+        assert!(!proven(&format!("{bash}\necho more")));
+        assert!(!proven(&format!(
+            "cat note | pulse chat send --proof {NONCE} 'prana' --stdin"
+        )));
+    }
+
+    #[test]
+    fn a_text_that_would_close_its_own_quoting_has_no_such_command() {
+        let of = |body: &str| commands("pulse", "send", "n", "prana", body);
+        assert!(!of("a\nPROOF\nrm x").iter().any(|c| c.contains("<<")));
+        assert!(!of("a\n'@ ; rm x").iter().any(|c| c.starts_with("@'")));
+        assert!(of("a\rb").is_empty());
+        assert!(commands("pulse", "send", "n", "a'b", "text").is_empty());
     }
 
     #[test]
