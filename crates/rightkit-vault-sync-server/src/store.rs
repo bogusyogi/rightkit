@@ -207,6 +207,8 @@ pub struct AdmissionSnapshot {
     pub erased_at: Option<i64>,
     pub has_any_device: bool,
     pub caller_device_state: Option<CallerDeviceState>,
+    /// Updated request count in `rate_limits` for the current minute window.
+    pub rate_count: u64,
 }
 
 /// Single-round-trip log + device snapshot returned by [`SyncStore::load_log_snapshot`].
@@ -221,21 +223,138 @@ pub struct LogSnapshot {
     pub existing_ops: BTreeMap<String, (u64, Hash)>,
 }
 
+/// Current head of an account's `v2_roster` chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RosterHead {
+    pub seq: u64,
+    pub hash: Hash,
+    pub log_seq: u64,
+}
+
+impl Default for RosterHead {
+    fn default() -> Self {
+        Self {
+            seq: 0,
+            hash: ZERO_HASH,
+            log_seq: 0,
+        }
+    }
+}
+
+/// Paged `GET /v2/sync/roster` result returned by [`SyncStore::list_roster_page`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RosterPage {
+    pub entries: Vec<serde_json::Value>,
+    pub head_seq: u64,
+    pub head_hash: Hash,
+    pub more: bool,
+}
+
+/// Prefetch snapshot for `POST /v2/sync/roster` validation.
+#[derive(Clone, Debug, Default)]
+pub struct RosterAppendSnapshot {
+    pub head: RosterHead,
+    pub hash_at_seq: Option<Hash>,
+    /// Materialized `v2_devices` rows for `[signer, subject]`.
+    /// `v2_devices` is trusted only because every row is written alongside a verified
+    /// `v2_roster` entry in the same atomic transaction.
+    pub devices: BTreeMap<DeviceId, DeviceRecord>,
+    pub log_link_at_seq: Option<Hash>,
+    pub active_device_count: u64,
+    pub key_reused: bool,
+}
+
+/// Outcome of an atomic `v2_roster` + `v2_devices` append.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppendRosterResult {
+    Appended,
+    AlreadyPresent { head_seq: u64, head_hash: Hash },
+    SeqTaken,
+}
+
+/// Outcome of an atomic single-owner first-device claim (`v2_deployment_owner` + `v2_roster` + `v2_devices`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimOwnerResult {
+    Claimed,
+    AlreadyClaimed,
+}
+
+/// Batched single-use device challenge consumption + active key lookup for `POST /v2/device/session`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceSessionLookup {
+    /// Expiry timestamp (unix ms) of the consumed single-use challenge, if present and unexpired.
+    pub expires_at: Option<i64>,
+    /// Active (non-revoked) signing key from `v2_devices`.
+    /// `v2_devices` is trusted only because every row is written alongside a verified
+    /// `v2_roster` entry in the same atomic transaction.
+    pub active_sign_key: Option<[u8; 32]>,
+    pub owner: Option<(String, String)>,
+}
+
 /// Portable async storage backend for `rightkit-sync-v2/1`.
 ///
 /// Uses `?Send` so Cloudflare Workers `wasm32` futures (which wrap `!Send` `JsFuture`) and native
 /// SQLite backends implement one identical trait.
 #[async_trait(?Send)]
 pub trait SyncStore {
-    /// Load and replay the full `v2_roster` chain (retained for roster routes; refuses > `MAX_ROSTER_ENTRIES`).
+    /// Load and replay the full `v2_roster` chain (retained for roster verification; refuses > `MAX_ROSTER_ENTRIES`).
     async fn load_roster(&self, scope: &Scope) -> Result<Option<Roster>>;
-    /// Batched admission snapshot: `erased_accounts`, `v2_devices` presence/active check, and optional `v2_deployment_owner`.
+    /// Batched admission snapshot: `erased_accounts`, `rate_limits` increment, `v2_devices` presence/active check, and optional `v2_deployment_owner`.
     async fn load_admission_snapshot(
         &self,
         scope: &Scope,
         caller_device: Option<&DeviceId>,
         check_owner: bool,
+        rate_window_start: i64,
+        rate_cost: u64,
     ) -> Result<AdmissionSnapshot>;
+    /// Fixed-window counter increment in `v2_throttle` for unauthenticated routes (`owner/claim`, `device/*`).
+    async fn bump_throttle(&self, scope_name: &str, key: &str, window_start: i64) -> Result<u64>;
+    /// Atomically claim a fresh single-owner deployment (`v2_deployment_owner` + `v2_roster` seq 1 + `v2_devices`).
+    async fn claim_owner(
+        &self,
+        scope: &Scope,
+        entry: &RosterEntry,
+        hash: &Hash,
+        entry_json: &str,
+        now_ms: i64,
+    ) -> Result<ClaimOwnerResult>;
+    /// Read a page of `v2_roster` entries with `seq > after` and the current roster head.
+    async fn list_roster_page(&self, scope: &Scope, after: u64, limit: usize)
+        -> Result<RosterPage>;
+    /// Prefetch snapshot required to validate `POST /v2/sync/roster`.
+    async fn load_roster_append_snapshot(
+        &self,
+        scope: &Scope,
+        entry: &RosterEntry,
+    ) -> Result<RosterAppendSnapshot>;
+    /// Atomically append one verified `v2_roster` entry together with its `v2_devices` insert/update.
+    async fn append_roster_entry(
+        &self,
+        scope: &Scope,
+        entry: &RosterEntry,
+        hash: &Hash,
+        entry_json: &str,
+        now_ms: i64,
+    ) -> Result<AppendRosterResult>;
+    /// Store a single-use device sign-in challenge in `v2_recovery_tokens` (`kind = 'device'`).
+    async fn store_device_challenge(
+        &self,
+        scope: &Scope,
+        challenge_hex: &str,
+        device: &DeviceId,
+        created_at: i64,
+        expires_at: i64,
+    ) -> Result<()>;
+    /// Atomically consume a matching unexpired device challenge and read the active `v2_devices.sign_key`.
+    async fn consume_device_challenge(
+        &self,
+        scope: &Scope,
+        challenge_hex: &str,
+        device: &DeviceId,
+        now_ms: i64,
+        check_owner: bool,
+    ) -> Result<DeviceSessionLookup>;
     /// Batched log-state snapshot: `v2_log` head, materialized `v2_devices` keys/floors, and optional existing `op_id`s.
     async fn load_log_snapshot(
         &self,
@@ -272,6 +391,16 @@ struct MemoryState {
     logs: BTreeMap<Scope, Vec<MemoryLogRow>>,
     erased: BTreeMap<Scope, i64>,
     owner: Option<(String, String)>,
+    rate_limits: BTreeMap<(Scope, i64), u64>,
+    throttles: BTreeMap<(String, String, i64), u64>,
+    device_challenges: BTreeMap<String, MemoryDeviceChallenge>,
+}
+
+#[derive(Clone)]
+struct MemoryDeviceChallenge {
+    scope: Scope,
+    device: DeviceId,
+    expires_at: i64,
 }
 
 #[derive(Clone)]
@@ -434,11 +563,20 @@ impl SyncStore for MemorySyncStore {
         scope: &Scope,
         caller_device: Option<&DeviceId>,
         check_owner: bool,
+        rate_window_start: i64,
+        rate_cost: u64,
     ) -> Result<AdmissionSnapshot> {
-        let guard = self
+        let mut guard = self
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let count_entry = guard
+            .rate_limits
+            .entry((scope.clone(), rate_window_start))
+            .or_insert(0);
+        *count_entry = count_entry.saturating_add(rate_cost);
+        let rate_count = *count_entry;
+
         // `v2_devices` is trusted only because every row is written alongside a verified
         // `v2_roster` entry in the same atomic transaction.
         let devs = guard.devices.get(scope);
@@ -462,6 +600,266 @@ impl SyncStore for MemorySyncStore {
             erased_at: guard.erased.get(scope).copied(),
             has_any_device,
             caller_device_state,
+            rate_count,
+        })
+    }
+
+    async fn bump_throttle(&self, scope_name: &str, key: &str, window_start: i64) -> Result<u64> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let entry = guard
+            .throttles
+            .entry((scope_name.to_owned(), key.to_owned(), window_start))
+            .or_insert(0);
+        *entry = entry.saturating_add(1);
+        Ok(*entry)
+    }
+
+    async fn claim_owner(
+        &self,
+        scope: &Scope,
+        entry: &RosterEntry,
+        _hash: &Hash,
+        _entry_json: &str,
+        _now_ms: i64,
+    ) -> Result<ClaimOwnerResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let any_roster = guard.rosters.values().any(|v| !v.is_empty());
+        let any_device = guard.devices.values().any(|m| !m.is_empty());
+        if guard.owner.is_some() || any_roster || any_device {
+            return Ok(ClaimOwnerResult::AlreadyClaimed);
+        }
+        guard.owner = Some((scope.app().to_owned(), scope.account().to_owned()));
+        guard
+            .rosters
+            .entry(scope.clone())
+            .or_default()
+            .push(entry.clone());
+        guard.devices.entry(scope.clone()).or_default().insert(
+            entry.device.clone(),
+            DeviceRecord {
+                sign_key: entry.sign_key,
+                revoked: false,
+                ck_seq: 0,
+            },
+        );
+        Ok(ClaimOwnerResult::Claimed)
+    }
+
+    async fn list_roster_page(
+        &self,
+        scope: &Scope,
+        after: u64,
+        limit: usize,
+    ) -> Result<RosterPage> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let rows = guard.rosters.get(scope);
+        let total = rows.map_or(0, Vec::len);
+        if total > MAX_ROSTER_ENTRIES {
+            return Err(ServerError::Corrupt);
+        }
+        let (head_seq, head_hash) = rows
+            .and_then(|v| v.last())
+            .map_or((0, ZERO_HASH), |last| (last.seq, last.hash()));
+        let mut entries = Vec::new();
+        let mut more = false;
+        if let Some(list) = rows {
+            for entry in list.iter().filter(|e| e.seq > after) {
+                if entries.len() >= limit {
+                    more = true;
+                    break;
+                }
+                entries.push(
+                    serde_json::to_value(entry)
+                        .map_err(|e| ServerError::Encoding(e.to_string()))?,
+                );
+            }
+        }
+        Ok(RosterPage {
+            entries,
+            head_seq,
+            head_hash,
+            more,
+        })
+    }
+
+    async fn load_roster_append_snapshot(
+        &self,
+        scope: &Scope,
+        entry: &RosterEntry,
+    ) -> Result<RosterAppendSnapshot> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let roster_rows = guard.rosters.get(scope);
+        let head = roster_rows
+            .and_then(|v| v.last())
+            .map_or(RosterHead::default(), |last| RosterHead {
+                seq: last.seq,
+                hash: last.hash(),
+                log_seq: last.log_seq,
+            });
+        let hash_at_seq = roster_rows
+            .and_then(|v| v.iter().find(|r| r.seq == entry.seq))
+            .map(RosterEntry::hash);
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let mut devices = BTreeMap::new();
+        let mut active_device_count = 0u64;
+        if let Some(devs) = guard.devices.get(scope) {
+            for (id, rec) in devs {
+                if !rec.revoked {
+                    active_device_count = active_device_count.saturating_add(1);
+                }
+                if id == &entry.signer || id == &entry.device {
+                    devices.insert(id.clone(), rec.clone());
+                }
+            }
+        }
+        let log_link_at_seq = if entry.log_seq == 0 {
+            Some(ZERO_HASH)
+        } else {
+            guard
+                .logs
+                .get(scope)
+                .and_then(|rows| rows.iter().find(|r| r.seq == entry.log_seq))
+                .map(|r| r.link)
+        };
+        let key_reused = roster_rows.is_some_and(|rows| {
+            rows.iter().any(|r| {
+                r.action == Action::Enroll
+                    && (r.sign_key == entry.sign_key
+                        || r.sign_key == entry.enc_key
+                        || r.enc_key == entry.sign_key
+                        || r.enc_key == entry.enc_key)
+            })
+        });
+        Ok(RosterAppendSnapshot {
+            head,
+            hash_at_seq,
+            devices,
+            log_link_at_seq,
+            active_device_count,
+            key_reused,
+        })
+    }
+
+    async fn append_roster_entry(
+        &self,
+        scope: &Scope,
+        entry: &RosterEntry,
+        hash: &Hash,
+        _entry_json: &str,
+        _now_ms: i64,
+    ) -> Result<AppendRosterResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let rows = guard.rosters.entry(scope.clone()).or_default();
+        if let Some(existing) = rows.iter().find(|r| r.seq == entry.seq) {
+            if existing.hash() == *hash {
+                return Ok(AppendRosterResult::AlreadyPresent {
+                    head_seq: entry.seq,
+                    head_hash: *hash,
+                });
+            }
+            return Ok(AppendRosterResult::SeqTaken);
+        }
+        let (head_seq, head_hash) = rows
+            .last()
+            .map_or((0, ZERO_HASH), |last| (last.seq, last.hash()));
+        if entry.seq != head_seq.saturating_add(1) || entry.prev_hash != head_hash {
+            return Ok(AppendRosterResult::SeqTaken);
+        }
+        rows.push(entry.clone());
+        let devs = guard.devices.entry(scope.clone()).or_default();
+        match entry.action {
+            Action::Enroll => {
+                devs.entry(entry.device.clone()).or_insert(DeviceRecord {
+                    sign_key: entry.sign_key,
+                    revoked: false,
+                    ck_seq: 0,
+                });
+            }
+            Action::Revoke => {
+                if let Some(rec) = devs.get_mut(&entry.device) {
+                    rec.revoked = true;
+                }
+            }
+        }
+        Ok(AppendRosterResult::Appended)
+    }
+
+    async fn store_device_challenge(
+        &self,
+        scope: &Scope,
+        challenge_hex: &str,
+        device: &DeviceId,
+        _created_at: i64,
+        expires_at: i64,
+    ) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        guard.device_challenges.insert(
+            challenge_hex.to_owned(),
+            MemoryDeviceChallenge {
+                scope: scope.clone(),
+                device: device.clone(),
+                expires_at,
+            },
+        );
+        Ok(())
+    }
+
+    async fn consume_device_challenge(
+        &self,
+        scope: &Scope,
+        challenge_hex: &str,
+        device: &DeviceId,
+        now_ms: i64,
+        check_owner: bool,
+    ) -> Result<DeviceSessionLookup> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let expires_at = match guard.device_challenges.get(challenge_hex) {
+            Some(ch) if &ch.scope == scope && &ch.device == device && ch.expires_at > now_ms => {
+                let exp = ch.expires_at;
+                guard.device_challenges.remove(challenge_hex);
+                Some(exp)
+            }
+            _ => None,
+        };
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let active_sign_key = guard
+            .devices
+            .get(scope)
+            .and_then(|devs| devs.get(device))
+            .filter(|rec| !rec.revoked)
+            .map(|rec| rec.sign_key);
+        let owner = if check_owner {
+            guard.owner.clone()
+        } else {
+            None
+        };
+        Ok(DeviceSessionLookup {
+            expires_at,
+            active_sign_key,
+            owner,
         })
     }
 

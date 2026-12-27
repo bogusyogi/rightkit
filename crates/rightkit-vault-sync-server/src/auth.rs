@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use data_encoding::BASE64URL_NOPAD;
+use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use hmac::{Hmac, KeyInit, Mac};
 use rightkit_vault_sync::DeviceId;
 use serde::Deserialize;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use crate::error::{Result, ServerError};
 
@@ -15,6 +15,8 @@ type HmacSha256 = Hmac<Sha256>;
 pub const AUDIENCE: &str = "rightkit-sync";
 pub const SCOPE: &str = "sync";
 pub const MAX_TOKEN_LIFETIME_S: i64 = 24 * 3600;
+pub const DEVICE_SESSION_TTL_S: i64 = 10 * 60;
+pub const MIN_CLAIM_SECRET_LEN: usize = 32;
 const CLOCK_SKEW_S: i64 = 60;
 
 /// Names accepted for `app` and `account_id`: `[A-Za-z0-9._:@-]{1,128}`.
@@ -242,6 +244,102 @@ pub fn authenticate(
         device,
         erase: false,
     })
+}
+
+fn is_claim_secret_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-')
+}
+
+fn ct_eq_32(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != 32 || b.len() != 32 {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Verify `Authorization: Claim <secret>` against `ENROLMENT_CLAIM_SECRET` using constant-time
+/// SHA-256 digest comparison (matching `packages/sync-worker/src/v2/owner.ts`).
+pub fn verify_claim_secret(auth_header: Option<&str>, configured: Option<&str>) -> Result<()> {
+    let expected = configured.unwrap_or("");
+    if expected.len() < MIN_CLAIM_SECRET_LEN {
+        return Err(ServerError::refused(
+            503,
+            "claim_not_configured",
+            "enrolment claim secret is not configured on this deployment",
+        ));
+    }
+    let header = auth_header.unwrap_or("");
+    let Some(given) = header.strip_prefix("Claim ") else {
+        return Err(ServerError::refused(
+            401,
+            "claim_refused",
+            "valid claim secret required",
+        ));
+    };
+    if !(16..=512).contains(&given.len()) || !given.bytes().all(is_claim_secret_char) {
+        return Err(ServerError::refused(
+            401,
+            "claim_refused",
+            "valid claim secret required",
+        ));
+    }
+    let given_hash = Sha256::digest(given.as_bytes());
+    let expected_hash = Sha256::digest(expected.as_bytes());
+    if !ct_eq_32(given_hash.as_slice(), expected_hash.as_slice()) {
+        return Err(ServerError::refused(
+            401,
+            "claim_refused",
+            "valid claim secret required",
+        ));
+    }
+    Ok(())
+}
+
+/// Truncated SHA-256 address key for per-IP throttling (`v2_throttle`). Never stores raw IP.
+pub fn address_key(client_ip: Option<&str>) -> String {
+    let ip = client_ip.unwrap_or("unknown");
+    let digest = Sha256::digest(format!("rightkit-address|{ip}").as_bytes());
+    let prefix = digest.get(..16).unwrap_or(digest.as_slice());
+    HEXLOWER.encode(prefix)
+}
+
+/// Mint a device-bound HS256 sync JWT matching `packages/sync-worker/src/v2/device.ts` (`mintDeviceToken`).
+pub fn mint_device_token(
+    secret: &str,
+    app: &str,
+    account: &str,
+    device: &DeviceId,
+    now_secs: i64,
+) -> Result<String> {
+    if secret.is_empty() {
+        return Err(ServerError::Encoding(
+            "SYNC_JWT_SECRET is not configured".to_owned(),
+        ));
+    }
+    let head_json = serde_json::to_vec(&serde_json::json!({ "alg": "HS256", "typ": "JWT" }))
+        .map_err(|e| ServerError::Encoding(e.to_string()))?;
+    let body_json = serde_json::to_vec(&serde_json::json!({
+        "sub": account,
+        "app": app,
+        "aud": AUDIENCE,
+        "scp": SCOPE,
+        "dev": device.as_str(),
+        "iat": now_secs,
+        "exp": now_secs.saturating_add(DEVICE_SESSION_TTL_S),
+    }))
+    .map_err(|e| ServerError::Encoding(e.to_string()))?;
+    let h = BASE64URL_NOPAD.encode(&head_json);
+    let p = BASE64URL_NOPAD.encode(&body_json);
+    let input = format!("{h}.{p}");
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+        .map_err(|_| ServerError::Encoding("invalid hmac key".to_owned()))?;
+    mac.update(input.as_bytes());
+    let sig = BASE64URL_NOPAD.encode(&mac.finalize().into_bytes());
+    Ok(format!("{input}.{sig}"))
 }
 
 /// Helper to sign HS256 JWTs in tests and harnesses.
