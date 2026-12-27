@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.14
+
+- `speech.transcribe` (`right-ctl <app> transcribe <file>`) also answers `srt` and `vtt`, the captions the speech service already returned. Additive.
+
 ## 0.4.13
 
 - `right-ctl qa`: a session lock held for a moment (the copy a just-forked child has until it execs) is waited for, up to 2 s, instead of reported as another command running.

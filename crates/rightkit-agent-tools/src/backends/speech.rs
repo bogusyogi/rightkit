@@ -68,8 +68,12 @@ impl Tool for Transcribe {
         watcher_done.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = w.join();
         let r = r.map_err(map)?;
-        Ok(json!({"text": r.transcript.text, "engine": r.engine}))
+        Ok(reply(&r.transcript, json!(r.engine)))
     }
+}
+
+fn reply(transcript: &speech::FileTranscript, engine: Value) -> Value {
+    json!({"text": transcript.text, "srt": transcript.srt, "vtt": transcript.vtt, "engine": engine})
 }
 
 struct Capabilities {
@@ -111,4 +115,23 @@ pub fn speech_tools(suite: &Suite, role: HostRole) -> Vec<Arc<dyn Tool>> {
         }),
         Arc::new(Capabilities { spec: ToolSpec::new("speech.capabilities", "Engines and options the speech service offers.", Effect::Observe, json!({"type": "object", "properties": {}})), root }),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transcript_is_answered_with_its_captions() {
+        let transcript = speech::FileTranscript {
+            text: "hello".into(),
+            srt: "1\n00:00:00,000 --> 00:00:01,000\nhello\n".into(),
+            vtt: "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello\n".into(),
+            words: Vec::new(),
+        };
+        assert_eq!(
+            reply(&transcript, json!("parakeet")),
+            json!({"text": "hello", "srt": transcript.srt, "vtt": transcript.vtt, "engine": "parakeet"})
+        );
+    }
 }
