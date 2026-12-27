@@ -238,9 +238,13 @@ function verifyEvidence(expected, repoRoot, _scanRoot, createCurrent, scope = nu
   try { current = createCurrent(); }
   catch (error) { return { ok: false, reason: error.message }; }
   for (const key of ["repositoryIdentity", "source", "commit", "tree", "catalogDigest", "catalogVersion", "scannerVersion", "approvalsDigest", "keyLogDigest", "keyCheckpoint", "rootFingerprint", "keyAuthority", "visibility", "registrationDigest", "registeredRoots", "contentDigest", "ownershipScopeClosed"]) {
-    const unchanged = key === "registeredRoots" || key === "ownershipScopeClosed" || key === "keyCheckpoint" || key === "keyAuthority"
+    const unchanged = key === "registeredRoots" || key === "ownershipScopeClosed" || key === "keyCheckpoint"
       ? JSON.stringify(expected[key]) === JSON.stringify(current.evidence[key])
-      : expected[key] === current.evidence[key];
+      // The keys are bound by keyLogDigest, keyCheckpoint and rootFingerprint. The authority's commit only says where
+      // they were read, and moves with every unrelated commit to that repository.
+      : key === "keyAuthority"
+        ? expected[key]?.repositoryIdentity === current.evidence[key]?.repositoryIdentity
+        : expected[key] === current.evidence[key];
     if (!unchanged) return { ok: false, reason: `ownership evidence ${key} changed after build` };
   }
   if (!current.ok) return { ok: false, reason: "current ownership scan fails or has incomplete coverage" };
