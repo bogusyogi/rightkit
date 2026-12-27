@@ -12,6 +12,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "../background-process.mjs";
+import { discoverySafeArgs } from "../snapshot-git.mjs";
 
 export const SCAN_EXTENSIONS = new Set([
   ".mjs", ".cjs", ".js", ".jsx", ".mts", ".cts", ".ts", ".tsx", ".sh", ".ps1", ".rs", ".yml", ".yaml", ".py",
@@ -112,7 +113,7 @@ export function scanTree(root, only = null) {
 
 /** The committed and staged files of the checkout at `root`: a draft that Git does not track is not a consumer yet. */
 export function trackedFiles(root) {
-  const listed = spawnSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const listed = spawnSync("git", [...discoverySafeArgs(root), "-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (listed.status !== 0) throw new Error(`git cannot list the files of ${root}: ${listed.stderr || listed.error}`);
   return new Set(listed.stdout.split("\0").filter(Boolean));
 }

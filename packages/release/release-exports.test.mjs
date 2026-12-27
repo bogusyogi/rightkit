@@ -245,6 +245,14 @@ test("a consumer's committed and staged files are read, its untracked drafts are
   writeFileSync(path.join(root, "draft.mjs"), use);
   assert.deepEqual(scanTree(root, trackedFiles(root)).imports.map((entry) => entry.file), ["committed.mjs", "staged.mjs"]);
   assert.equal(scanTree(root).imports.length, 3);
+  // Git's own switch for a folder another account owns, as three app checkouts are on the Windows build machine.
+  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "true";
+  try {
+    assert.notEqual(spawnSync("git", ["-C", root, "ls-files"], { encoding: "utf8" }).status, 0);
+    assert.equal(trackedFiles(root).size, 2);
+  } finally {
+    delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+  }
 });
 
 test("a deep import outside the map is reported, one inside is not", () => {
