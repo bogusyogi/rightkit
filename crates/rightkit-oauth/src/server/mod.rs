@@ -548,7 +548,8 @@ impl ServerAuthFlow {
                 Ok(tokens)
             }
             Err(ServerAuthError::ReauthRequired) => {
-                guard.delete()?;
+                // The grant is dead whether or not its row could be removed.
+                let _ = guard.delete();
                 Err(ServerAuthError::ReauthRequired)
             }
             Err(e) => Err(e),

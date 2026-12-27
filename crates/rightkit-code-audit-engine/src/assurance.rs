@@ -16,6 +16,7 @@ use rightkit_evidence_contracts::{Coverage, ReportStatus, ReportV1, ReportV2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::artifact_evidence::is_rfc3339_utc_second;
 use crate::error::AuditError;
 use crate::execution::ExecutionReport;
 use crate::plan::FrozenPlan;
@@ -235,7 +236,8 @@ impl Waiver {
                 "waiver requires a bound non-empty scope",
             ));
         }
-        if !self.expires_at.ends_with('Z') || !now_rfc3339_utc.ends_with('Z') {
+        // Compared as text below, which orders only times of this one form.
+        if !is_rfc3339_utc_second(&self.expires_at) || !is_rfc3339_utc_second(now_rfc3339_utc) {
             return Err(invalid(
                 format!("{path}.expiresAt"),
                 "waiver expiry and evaluation time must be RFC3339 UTC (...Z)",
@@ -576,6 +578,15 @@ pub fn resolve_obligations(
     Ok(obligations)
 }
 
+/// Provenance is set only by the importer's own verification, never by input.
+pub(crate) fn deserialize_unverified_provenance<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    bool::deserialize(deserializer)?;
+    Ok(false)
+}
+
 /// Evidence offered to discharge one obligation. Identity fields must
 /// match the obligation exactly; kind-specific requirements (complete
 /// coverage, authenticated provenance, verified artifact) are enforced
@@ -603,7 +614,7 @@ pub struct ObligationEvidence {
     pub attested_by: Option<String>,
     /// True only after upstream provenance was cryptographically or
     /// host-verified by the importer (A03/root); A02 never infers it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_unverified_provenance")]
     pub authenticated: bool,
     /// Runtime that produced imported evidence, for reporting only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -950,7 +961,8 @@ pub fn summarize(profile: AuditProfile, obligations: &[ProductionObligation]) ->
         Completion::Complete
     } else if examined == 0 {
         Completion::NotExamined
-    } else if summary.unmet == 0 && summary.deferred == 0 && summary.waived == 0 {
+    } else if summary.unmet == 0 && summary.deferred == 0 && summary.waived == 0 && all_host_proven
+    {
         Completion::Complete
     } else {
         Completion::Partial
@@ -2327,4 +2339,23 @@ pub fn gate_run(
 
 fn invalid(path: impl Into<String>, reason: impl Into<String>) -> AuditError {
     AuditError::Invalid(format!("{}: {}", path.into(), reason.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Probe {
+        #[serde(default, deserialize_with = "deserialize_unverified_provenance")]
+        authenticated: bool,
+    }
+
+    #[test]
+    fn deserialized_authenticated_flag_is_never_true() {
+        let probe: Probe = serde_json::from_str(r#"{"authenticated": true}"#).expect("probe");
+        assert!(!probe.authenticated);
+        let absent: Probe = serde_json::from_str("{}").expect("probe");
+        assert!(!absent.authenticated);
+    }
 }

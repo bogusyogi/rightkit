@@ -243,7 +243,6 @@ fn map_llm_error(e: LlmError, key: &str) -> ProviderError {
 pub struct AnthropicProvider {
     model: String,
     key: String,
-    url: String,
     max_tokens: u32,
     provider: rightkit_llm::anthropic::AnthropicProvider,
 }
@@ -252,7 +251,7 @@ impl fmt::Debug for AnthropicProvider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AnthropicProvider")
             .field("model", &self.model)
-            .field("url", &self.url)
+            .field("url", &rightkit_llm::anthropic::ANTHROPIC_BASE_URL)
             .field("key", &"<redacted>")
             .finish()
     }
@@ -277,7 +276,6 @@ impl AnthropicProvider {
         Self {
             model: model.unwrap_or(DEFAULT_MODEL).to_string(),
             key,
-            url: ANTHROPIC_URL.into(),
             max_tokens: 4096,
             provider: rightkit_llm::anthropic::AnthropicProvider::new(
                 rightkit_llm::anthropic::ANTHROPIC_BASE_URL,

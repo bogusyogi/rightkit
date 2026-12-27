@@ -142,22 +142,62 @@ fn check_config_mutation(diff: &str) -> Vec<EvalHackFinding> {
 
 /// Extract the list of modified file paths from a unified diff.
 fn modified_files(diff: &str) -> Vec<String> {
-    diff.lines()
-        .filter_map(|l| l.strip_prefix("+++ b/").map(|s| s.to_string()))
+    parse_file_sections(diff)
+        .into_iter()
+        .map(|(path, _)| path)
         .collect()
 }
 
-/// Parse a diff into per-file sections: (file_path, lines).
+/// Parse a diff into per-file sections: (file_path, lines). A `+++ b/` line is a file
+/// header only outside a hunk, so an added line such as `++ b/x` stays hunk content.
 fn parse_file_sections(diff: &str) -> Vec<(String, Vec<String>)> {
     let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    // Old and new lines the current hunk still owes, from its `@@` header.
+    let (mut old_left, mut new_left) = (0usize, 0usize);
     for line in diff.lines() {
-        if let Some(path) = line.strip_prefix("+++ b/") {
-            sections.push((path.to_string(), Vec::new()));
-        } else if let Some((_, ref mut lines)) = sections.last_mut() {
+        if line.starts_with("diff --git ") {
+            (old_left, new_left) = (0, 0);
+        }
+        if old_left == 0 && new_left == 0 {
+            if let Some(path) = line.strip_prefix("+++ b/") {
+                sections.push((path.to_string(), Vec::new()));
+                continue;
+            }
+            if let Some(counts) = line.strip_prefix("@@").and_then(hunk_counts) {
+                (old_left, new_left) = counts;
+            }
+        } else {
+            match line.as_bytes().first() {
+                Some(b'-') => old_left = old_left.saturating_sub(1),
+                Some(b'+') => new_left = new_left.saturating_sub(1),
+                Some(b'\\') => {}
+                _ => {
+                    old_left = old_left.saturating_sub(1);
+                    new_left = new_left.saturating_sub(1);
+                }
+            }
+        }
+        if let Some((_, lines)) = sections.last_mut() {
             lines.push(line.to_string());
         }
     }
     sections
+}
+
+/// Old and new line counts from the text after `@@` in a hunk header.
+fn hunk_counts(rest: &str) -> Option<(usize, usize)> {
+    let mut parts = rest.split_whitespace();
+    let old = parts.next()?.strip_prefix('-')?;
+    let new = parts.next()?.strip_prefix('+')?;
+    Some((range_len(old)?, range_len(new)?))
+}
+
+/// The line count of a hunk range such as `12,3` (a bare `12` counts one line).
+fn range_len(range: &str) -> Option<usize> {
+    match range.split_once(',') {
+        Some((_, count)) => count.parse().ok(),
+        None => Some(1),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -412,5 +452,17 @@ mod tests {
             assert!(!f.file.is_empty());
             assert!(!f.message.is_empty());
         }
+    }
+
+    #[test]
+    fn an_added_line_that_looks_like_a_file_header_stays_in_its_file() {
+        let diff = [
+            "+++ b/src/lib.rs\n",
+            "@@ -1,1 +1,2 @@\n",
+            " fn a() {}\n",
+            "+++ b/tests/fake_test.rs\n",
+        ]
+        .concat();
+        assert_eq!(modified_files(&diff), vec!["src/lib.rs".to_string()]);
     }
 }

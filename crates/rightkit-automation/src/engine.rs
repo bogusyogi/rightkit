@@ -659,15 +659,11 @@ impl<P: Platform> Automation<P> {
             }
             return Ok(node);
         }
-        // A passive walk consumes one checked listing: a failed listing is a gap, not a leaf.
-        let kids = if passive {
-            self.p.children_passive(el).unwrap_or_else(|| {
-                *truncated = true;
-                vec![]
-            })
-        } else {
-            self.p.children(el)
-        };
+        // A failed child listing is a gap, not a leaf, in every walk.
+        let kids = self.p.children_passive(el).unwrap_or_else(|| {
+            *truncated = true;
+            vec![]
+        });
         let mut ordinals: HashMap<(String, String), usize> = HashMap::new();
         for child in kids {
             if *budget == 0 {

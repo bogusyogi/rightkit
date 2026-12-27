@@ -206,7 +206,8 @@ impl NemotronModel {
     }
 
     /// Run decoder step.
-    /// Returns: (logits \[vocab_size\], new_state_1, new_state_2)
+    /// Returns: (joiner logits: the vocabulary, then the blank at index `vocab_size`,
+    /// new_state_1, new_state_2); the width is the joiner's output, not checked here.
     pub fn run_decoder(
         &mut self,
         encoder_frame: &Array3<f32>, // [1, hidden_dim, 1]
@@ -226,7 +227,7 @@ impl NemotronModel {
             "input_states_2" => ort::value::Value::from_array(state_2.clone())?
         ])?;
 
-        // logits for others I think you can understand by looking at the error msgs right?
+        // The whole joiner output is kept: the blank sits at index `vocab_size` (nemotron.rs).
         let (_l_shape, l_data) = outputs["outputs"]
             .try_extract_tensor::<f32>()
             .map_err(|e| Error::Model(format!("Failed to extract logits: {e}")))?;

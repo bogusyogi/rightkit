@@ -156,7 +156,7 @@ have=$(ldd --version 2>&1 | head -n 1 | grep -Eo '[0-9]+\.[0-9]+$' || true)
 [ "$(printf '%s\n%s\n' {glibc} "$have" | sort -V | head -n 1)" = {glibc} ] || {{ echo "refused: glibc $have is older than the {glibc} this build needs" >&2; exit 1; }}
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
-curl -fsSL --proto '=https' --tlsv1.2 --max-filesize {size} -o "$d/b.tgz" '{url}'
+curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 1800 --max-filesize {size} -o "$d/b.tgz" '{url}'
 [ "$(wc -c < "$d/b.tgz" | tr -d ' ')" = {size} ] || {{ echo "refused: the download is not {size} bytes" >&2; exit 1; }}
 printf '%s  %s\n' '{sha}' "$d/b.tgz" | sha256sum -c - >/dev/null || {{ echo "refused: the download does not match the digest in this command" >&2; exit 1; }}
 tar -tzf "$d/b.tgz" > "$d/list"

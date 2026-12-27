@@ -1,11 +1,26 @@
 # Changelog
 
 ## 0.7.16
+- Additive, Windows: `win::uia::focused_field_context_for` reads the focused field only while the given process owns the foreground window. Not compiled.
+- Fixed: a failed evidence write is no longer dropped silently: `JsonlEvidence::loss` gives the first error and the number of records lost, and the first failure is printed once. Additive: `EvidenceLoss`. Not compiled.
+- Fixed: a window too large to capture is refused before its pixel buffer is allocated, not wrapped. Not compiled.
+- Fixed: a malformed PNG with a short IHDR chunk returns no image instead of panicking. Not compiled.
+- Fixed: masking a screenshot no longer overwrites a file named like its temporary file. Not compiled.
+- Fixed: a console title that does not fit the buffer is left alone instead of being restored truncated. Not compiled.
+- Fixed: accept_drops refuses a window that belongs to another process. Not compiled.
+- Fixed: a chat record file that is not a regular file, or is over 1 MiB, is not read. Not compiled.
+- Fixed: native_write refuses password, read-only and non-empty fields, as set_value_if_empty does. Not compiled.
+- Fixed: a failed child listing in an active accessibility snapshot marks it truncated, not complete. Not compiled.
+- Fixed: clipboard text with an interior NUL gives the same text in every text format. Not compiled.
+- Fixed: document text over the proof limit is refused instead of cut short. Not compiled.
+- Changed: secret text copies are zeroed in their temporary and system buffers, and the tab search asks UI Automation for tab items only. Not compiled.
 
+- Fixed, not compiled: a message on Windows is sent only to a chat the window names by whole words (`Bob` was accepted in the window of `Bobby`); a failed screen capture no longer deletes the file that was at its path.
 - Security (not compiled), Windows: a requested window is addressed only when the requested process owns it.
 - Security (not compiled), Windows: a field whose password flag cannot be read is treated as a password field.
 - Security (not compiled): `origin_of_url`, which decides where a secret may be typed, reads the URL with the `url` crate (new dependency); unicode hosts are now punycode.
 - Security: `origin_of_url` ends the host at a backslash, as a browser does; `https://evil.example\@good.example/` was read as `good.example`. Not compiled. (audit 022-1)
+- A paste whose clipboard write fails puts the previous text back instead of leaving the clipboard empty. Not compiled.
 
 ## 0.7.15
 - Additive, moved from a host, not compiled: `win::shown_chat::TypingPlan::CLAUDE_DESKTOP`.

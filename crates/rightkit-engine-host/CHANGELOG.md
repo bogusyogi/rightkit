@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- **Security (not compiled):** `call` sends every engine payload on stdin, never on the command line, where other local users can read it.
 - **Security (not compiled):** `Door::serve` takes the request's `params` and hands the engine only what the caller may set: a param `Door::owner_params` reserves for the owner's windows is removed for anyone else. `Request::{dispatch, device}` receive them; act on these, not on the params as received.
 - Additive, moved from a host, not compiled: `door::{Request, Door::serve}`, the order of one request's steps; `Door::identified`; `Door::without_owner_params`. `Door` (new in this version) gains `stream_method` and `owner_params`.
 - Additive, moved from an app, not compiled: `params::init`, the answer to `engine.init`.
@@ -19,6 +20,8 @@
 - Additive: `methods` (`MethodSpec`, `Exposure`, `human`, `internal`, `model`, `methods_are_sound`, `method_table`), a host's published method table. Not compiled here.
 
 - Additive: `params` (`Failure`, `Reply`, `req`, `opt`, `coded`, `out`, `plain`), param reading and reply shaping for a method table. Not compiled here.
+- Fixed: a `--caller` given with no value is refused as a usage error instead of being ignored with its environment fallback. Not compiled.
+- An engine that prints a complete JSON reply and leaves stdout open to a child no longer fails after two seconds. Not compiled.
 
 ## 0.2.2
 

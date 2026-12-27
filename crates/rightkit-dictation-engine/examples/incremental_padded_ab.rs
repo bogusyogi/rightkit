@@ -88,7 +88,13 @@ fn main() -> Result<(), String> {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            let esc = |t: &str| t.replace('\\', "\\\\").replace('"', "\\\"");
+            let esc = |t: &str| {
+                t.replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('\n', "\\n")
+                    .replace('\r', "\\r")
+                    .replace('\t', "\\t")
+            };
             eprintln!(
                 "DUMP\t{}\t{}\t{}",
                 id,

@@ -399,7 +399,7 @@ pub fn decode_rgba(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         let kind = &png[i + 4..i + 8];
         let body = png.get(i + 8..i + 8 + len)?;
         match kind {
-            b"IHDR" => ihdr = Some((body[8], body[9], body[12])),
+            b"IHDR" if body.len() >= 13 => ihdr = Some((body[8], body[9], body[12])),
             b"IDAT" => idat.extend_from_slice(body),
             _ => {}
         }
@@ -559,6 +559,24 @@ mod tests {
             &[0, 0, 0, 255]
         );
         assert!(decode_rgba(b"not a png at all, no header").is_none());
+    }
+
+    #[test]
+    fn short_ihdr_is_refused_not_indexed() {
+        // A 4- or 12-byte IHDR body must give None, never an index panic.
+        for body_len in [4usize, 12] {
+            let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            png.extend_from_slice(&(body_len as u32).to_be_bytes());
+            png.extend_from_slice(b"IHDR");
+            let mut body = vec![0u8; body_len];
+            body[3] = 1; // width 1
+            if body_len >= 8 {
+                body[7] = 1; // height 1, so the size checks pass
+            }
+            png.extend_from_slice(&body);
+            png.extend_from_slice(&[0, 0, 0, 1]);
+            assert!(decode_rgba(&png).is_none());
+        }
     }
 
     #[test]

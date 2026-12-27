@@ -45,15 +45,12 @@ fn main() {
         );
         let cond_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
-        // The two pre-decode gates, exactly as section03.rs runs them.
+        // The two pre-decode gates, timed on their own.
         let t1 = std::time::Instant::now();
-        let _global = rightkit_dictation_core::audio_conditioning::rms(&conditioned);
-        let n_frames = conditioned.len() / 160;
         let _voiced = conditioned
             .chunks(160)
             .filter(|f| rightkit_dictation_core::audio_conditioning::rms(f) > 0.004)
             .count();
-        let _ = n_frames;
         let gates_ms = t1.elapsed().as_secs_f64() * 1000.0;
 
         let t2 = std::time::Instant::now();

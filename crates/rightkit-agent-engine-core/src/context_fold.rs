@@ -265,7 +265,13 @@ pub fn fold_subtrajectory(
 
     let sub_trajectory = messages[start..end].to_vec();
     let folded = store.archive(&sub_trajectory, summary)?;
-    let mut new_messages = Vec::with_capacity(messages.len() - (end - start) + 1);
+    // Pinned messages inside the range stay in the window, right after the fold.
+    let pinned: Vec<TranscriptMessage> = sub_trajectory
+        .iter()
+        .filter(|message| crate::compactor::is_pinned(message))
+        .map(crate::compactor::pinned_outside_its_turn)
+        .collect();
+    let mut new_messages = Vec::with_capacity(messages.len() - (end - start) + 1 + pinned.len());
     new_messages.extend_from_slice(&messages[..start]);
     new_messages.push(TranscriptMessage::Fold {
         id: format!("fold-{subtask_id}"),
@@ -276,6 +282,7 @@ pub fn fold_subtrajectory(
         archive_ref: folded.ref_id.clone(),
         pinned: false,
     });
+    new_messages.extend(pinned);
     new_messages.extend_from_slice(&messages[end..]);
     transcript.replace(new_messages);
     Ok(folded)
@@ -287,5 +294,33 @@ fn message_contains(message: &TranscriptMessage, marker: &str) -> bool {
             content.contains(marker)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod pinned_fold_tests {
+    use super::*;
+
+    #[test]
+    fn a_pinned_message_in_the_folded_range_stays_in_the_transcript() {
+        let mut transcript = Transcript::default();
+        transcript.push_user("start-marker");
+        transcript.push_pinned_user("pinned-memory");
+        transcript.push_user("end-marker");
+        let mut store = FoldStore::new();
+        let folded = fold_subtrajectory(
+            &mut transcript,
+            &mut store,
+            "sub",
+            "start-marker",
+            "end-marker",
+            "summary".into(),
+            0,
+        );
+        assert!(folded.is_ok());
+        assert!(transcript.messages().iter().any(|message| matches!(
+            message,
+            TranscriptMessage::User { content, .. } if content == "pinned-memory"
+        )));
     }
 }

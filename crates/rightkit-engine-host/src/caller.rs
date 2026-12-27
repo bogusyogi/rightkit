@@ -158,6 +158,10 @@ pub fn apply(
         }
         return Ok(None);
     }
+    // A `--caller` with no value is refused, never taken as unset.
+    if flags.caller.as_deref() == Some("") {
+        return Err(EngineError::new("bad_usage", "--caller needs a value"));
+    }
     let name = spec.env_name("CALLER");
     let named = flags
         .caller
@@ -207,5 +211,21 @@ mod tests {
         assert_eq!(argv, ["job", "run", "j1"]);
         assert_eq!(flags.caller.as_deref(), Some("App"));
         assert_eq!(flags.extra_value("--budget"), Some("3"));
+    }
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+
+    #[test]
+    fn a_caller_flag_with_no_value_is_refused_not_ignored() {
+        let spec = EngineSpec::new("demo-engine", "1.0.0");
+        let flags = CallerFlags {
+            caller: Some(String::new()),
+            ..Default::default()
+        };
+        let err = apply(&spec, "job.run", &["job.run"], &flags).unwrap_err();
+        assert_eq!(err.code, "bad_usage");
     }
 }

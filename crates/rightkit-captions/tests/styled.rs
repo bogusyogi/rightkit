@@ -210,3 +210,44 @@ fn rounded_card_boxes_are_disjoint_bands() {
     let first_cue_boxes: Vec<&String> = f.iter().take_while(|x| x.starts_with("drawbox")).collect();
     assert_eq!(first_cue_boxes.len(), 9, "1 middle + 4 bands x 2");
 }
+
+#[test]
+fn an_overlapping_cue_is_moved_after_the_previous_one_not_dropped() {
+    let styles = StyleCatalog::builtin();
+    let zones = SafeZoneCatalog::builtin();
+    let (z, s) = (
+        zones.get("tiktok").unwrap(),
+        styles.get("minimal-lower").unwrap(),
+    );
+    let w = words();
+    let cue = |start_ms, end_ms, text: &str| Cue {
+        start_ms,
+        end_ms,
+        lines: vec![text.into()],
+        first_word: 0,
+        last_word: 0,
+    };
+    let cues = vec![cue(1000, 1000, "first"), cue(1000, 2000, "second")];
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cap-overlap-unit");
+    let font = PathBuf::from("/x/font.ttf");
+    let assets = TitleAssets {
+        font: &font,
+        text_dir: &dir,
+    };
+    let t = CaptionTarget {
+        width: 1080,
+        height: 1920,
+        fps: Fps::new(30, 1).unwrap(),
+        total_frames: 30 * 12,
+    };
+    let (f, files) =
+        styled_caption_filters(&w, &cues, s, z, &Emphasis::default(), &t, &assets).unwrap();
+    let shown = |word: &str| {
+        f.iter().any(|x| x.to_lowercase().contains(word))
+            || files
+                .iter()
+                .any(|t| t.content.to_lowercase().contains(word))
+    };
+    assert!(shown("first"), "first cue missing");
+    assert!(shown("second"), "overlapping cue dropped");
+}

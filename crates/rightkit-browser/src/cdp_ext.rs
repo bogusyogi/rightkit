@@ -112,7 +112,7 @@ impl InterceptedRequest {
 /// Overrides for a continued request. Anything left `None` is unchanged.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContinueOverrides {
-    /// Rewrites the URL without the page seeing it. Not re-checked against the network policy.
+    /// Rewrites the URL without the page seeing it. The network policy checks the new URL too.
     pub url: Option<String>,
     pub method: Option<String>,
     /// Replaces the request headers entirely.

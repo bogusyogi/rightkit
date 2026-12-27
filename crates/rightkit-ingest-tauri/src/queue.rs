@@ -21,10 +21,7 @@ use crate::engine_supervisor::EngineSupervisor;
 pub fn default_ytdlp_cmd() -> Vec<String> {
     vec![installed_ytdlp_path()
         .unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join(host().data_folder)
-                .join("missing-runtime")
-                .join(crate::runtime_paths::ytdlp_binary_name())
+            crate::runtime_paths::missing_program(crate::runtime_paths::ytdlp_binary_name())
         })
         .to_string_lossy()
         .into_owned()]
@@ -141,9 +138,6 @@ impl Queue {
         result
     }
 
-    /// Cancel an in-flight job. Returns `Err(String)` if the engine call
-    /// failed so the caller (Tauri command surface) can surface the error to
-    /// the UI. S-6 queue-error-propagation.
     /// #248: ask the engine to list a signed-in profile and queue one images
     /// job per post. The child jobs arrive as ordinary `JobUpdate` events.
     pub fn submit_profile_images(
@@ -175,6 +169,9 @@ impl Queue {
             .map_err(|e| engine_error_text(&e))
     }
 
+    /// Cancel an in-flight job. Returns `Err(String)` if the engine call
+    /// failed so the caller (Tauri command surface) can surface the error to
+    /// the UI. S-6 queue-error-propagation.
     pub fn cancel(&self, id: String) -> Result<(), String> {
         let result = self
             .supervisor
@@ -254,24 +251,17 @@ impl Queue {
         result
     }
 
-    pub fn snapshot(&self) -> Vec<JobInfo> {
-        match self
-            .supervisor
+    /// Errors are returned, never an empty list: callers keep their last list instead.
+    pub fn snapshot(&self) -> Result<Vec<JobInfo>, String> {
+        self.supervisor
             .call::<Vec<JobInfo>>(EngineRequest::GetSnapshot)
-        {
-            Ok(v) => v,
-            Err(e) => {
-                // S-7 will migrate this eprintln to structured logging; we
-                // intentionally keep the same line so the migration lands in
-                // one place. Snapshot failures are recoverable — the next
-                // call will see whatever the engine has at that point.
+            .map_err(|e| {
                 eprintln!(
                     "[{}] Queue::snapshot failed: {e:?}",
                     crate::shell_config::config().log_family
                 );
-                Vec::new()
-            }
-        }
+                format!("{e:?}")
+            })
     }
 
     pub fn get_history_page(
@@ -288,21 +278,21 @@ impl Queue {
                 limit,
                 sort,
             })
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     /// Slim reply: text preview plus the `variants` list.
     pub fn get_transcript(&self, id: String) -> Result<TranscriptDetail, String> {
         self.supervisor
             .call::<TranscriptDetail>(EngineRequest::GetTranscript { id })
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     /// Every variant in one reply (export path).
     pub fn get_transcript_full(&self, id: String) -> Result<TranscriptDetail, String> {
         self.supervisor
             .call::<TranscriptDetail>(EngineRequest::GetTranscriptFull { id })
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn transcript_variant(
@@ -314,32 +304,32 @@ impl Queue {
             .call::<rightkit_ingest_protocol::TranscriptVariant>(
                 EngineRequest::GetTranscriptVariant { id, kind },
             )
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn get_transcript_row(&self, id: String) -> Result<HistoryRow, String> {
         self.supervisor
             .call::<HistoryRow>(EngineRequest::GetTranscriptRow { id })
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn delete_transcript(&self, id: String) -> Result<(), String> {
         self.supervisor
             .call::<serde_json::Value>(EngineRequest::DeleteTranscript { id })
             .map(|_| ())
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn doctor(&self) -> Result<DoctorReport, String> {
         self.supervisor
             .call::<DoctorReport>(EngineRequest::Doctor)
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn whisper_runtime_status(&self) -> Result<WhisperRuntimeStatus, String> {
         self.supervisor
             .call::<WhisperRuntimeStatus>(EngineRequest::WhisperRuntimeStatus)
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     /// Stop sidecar plus any external tools it spawned during app teardown.

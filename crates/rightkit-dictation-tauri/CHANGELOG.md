@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3
+
+- Fixed: a poisoned backend or runtime lock no longer leaves a deferred engine restart unrun. Not compiled.
+- Fixed: polling the engine info while the engine is down starts one restart at a time. Not compiled.
+- Fixed: a failed surface after a saved settings patch still restarts and syncs the engine, then reports the error. Not compiled.
+- Fixed: a failed watchdog recovery is logged as `transcribe_watchdog_recover_failed`. Not compiled.
+
 ## 0.6.2
 
 - Hosts can set `optional_send_chord` to `""` to skip registering a second send shortcut. The primary shortcuts retain their own conflict reporting on startup and retry.

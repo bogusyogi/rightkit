@@ -34,6 +34,7 @@
 //! `tool_call_id`. `async_inbox.rs` depends on this module's `ResolutionKind`
 //! only for that composition; it does not depend on the registry itself.
 
+use crate::lock_recover::lock_recover;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -142,7 +143,7 @@ impl DeferredToolCallRegistry {
     /// Number of calls currently awaiting resolution. For tests and
     /// diagnostics only.
     pub fn pending_count(&self) -> usize {
-        self.pending.lock().unwrap().len()
+        lock_recover(&self.pending, "deferred_resolution").len()
     }
 
     /// Park a new deferred call under `tool_call_id`. Returns the
@@ -157,7 +158,7 @@ impl DeferredToolCallRegistry {
     ) -> Result<DeferredToolCall, RegisterError> {
         let tool_call_id = tool_call_id.into();
         let (sender, receiver) = oneshot::channel();
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = lock_recover(&self.pending, "deferred_resolution");
         if pending.contains_key(&tool_call_id) {
             return Err(RegisterError::AlreadyPending);
         }
@@ -184,7 +185,7 @@ impl DeferredToolCallRegistry {
         resolution: DeferredResolution,
     ) -> Result<(), ResolveError> {
         let entry = {
-            let mut guard = self.pending.lock().unwrap();
+            let mut guard = lock_recover(&self.pending, "deferred_resolution");
             guard.remove(tool_call_id)
         };
         match entry {
@@ -200,12 +201,12 @@ impl DeferredToolCallRegistry {
     /// waiting and wants the map entry gone). The receiver then observes a
     /// closed channel on await, same as a natural `resolve` race loss.
     pub fn abandon(&self, tool_call_id: &str) {
-        self.pending.lock().unwrap().remove(tool_call_id);
+        lock_recover(&self.pending, "deferred_resolution").remove(tool_call_id);
     }
 
     /// Discard every unresolved call during session retirement.
     pub fn abandon_all(&self) {
-        self.pending.lock().unwrap().clear();
+        lock_recover(&self.pending, "deferred_resolution").clear();
     }
 }
 
@@ -297,5 +298,19 @@ mod tests {
 
         let resolution = deferred.receiver.await.expect("receiver should complete");
         assert!(resolution.content == "a" || resolution.content == "b");
+    }
+
+    #[test]
+    fn a_poisoned_registry_keeps_answering() {
+        let registry = std::sync::Arc::new(DeferredToolCallRegistry::new());
+        let poisoner = std::sync::Arc::clone(&registry);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.pending.lock().unwrap();
+            panic!("poison the registry");
+        })
+        .join();
+        assert_eq!(registry.pending_count(), 0);
+        registry.abandon("missing");
+        registry.abandon_all();
     }
 }

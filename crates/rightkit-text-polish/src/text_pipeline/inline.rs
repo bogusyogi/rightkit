@@ -305,15 +305,7 @@ pub(crate) fn collapse_horizontal_space(text: &str) -> String {
         .into_owned()
 }
 
-/// High-precision discourse-"like" removal. Only two patterns are unambiguous
-/// filler in ASR output, both anchored on punctuation the model actually emits:
-///   1. comma-bracketed:   "it was, like, huge"  -> "it was huge"
-///   2. sentence-initial:  "Like, we should go"  -> "we should go"
-///
-/// Verb/preposition/quotative uses ("I like it", "something like that",
-/// "I was like, no") never match: none of them carry a comma on BOTH sides /
-/// start the sentence with a trailing comma. Un-punctuated fillers are the
-/// LLM lane's job (L1) — deterministic stays precision-first.
+/// Repetition collapse and punctuation spacing only. Word deletion is left to the AI layer.
 pub fn aggressive_speech_cleanup(text: &str) -> String {
     if text.trim().is_empty() {
         return text.to_string();
@@ -339,15 +331,6 @@ pub fn aggressive_speech_cleanup(text: &str) -> String {
     collapse_horizontal_space(&out)
         .trim_matches(|c: char| c.is_whitespace() || c == ',')
         .to_string()
-}
-
-#[allow(dead_code)] // off until the acoustic wake word ships (see deterministic_polish)
-fn strip_boundary_wake_words(text: &str) -> String {
-    let wake = r"(?:zephyr|zephir|zefer|zeffer|zepher|zephar|zephyrs|zeppe|zepper|zeppa|zaffer|zapper|зэфир|зафир|зэфер|зэфэр|завер)";
-    let start = re(&format!(r"(?i)^\s*{wake}[\s,.;:!?-]*"));
-    let end = re(&format!(r"(?i)[\s,.;:!?-]*{wake}\s*$"));
-    let out = start.replace(text, "").into_owned();
-    end.replace(&out, "").trim().to_string()
 }
 
 /// A space after punctuation that runs into a letter, except after a dot inside a word

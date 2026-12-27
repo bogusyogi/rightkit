@@ -330,8 +330,6 @@ struct Index {
 }
 
 impl Index {
-    fn walked(&self) {}
-
     fn len(&self) -> usize {
         self.entries.len()
     }
@@ -346,19 +344,16 @@ impl Index {
 
     /// Every entry. A whole-index walk: not for the write path.
     fn values(&self) -> impl Iterator<Item = &Meta> {
-        self.walked();
         self.entries.values()
     }
 
     /// Every entry. A whole-index walk: not for the write path.
     fn iter(&self) -> impl Iterator<Item = (&String, &Meta)> {
-        self.walked();
         self.entries.iter()
     }
 
     /// Every base name. A whole-index walk: not for the write path.
     fn keys(&self) -> impl Iterator<Item = &String> {
-        self.walked();
         self.entries.keys()
     }
 
@@ -1048,7 +1043,12 @@ impl DiskCache {
         self.index_insert(&mut st, name, len, used, ext);
         let persisted = if pin {
             st.index.set_pinned(name, true);
-            self.persist_pins(&st)
+            let persisted = self.persist_pins(&st);
+            // Not durable, so not pinned: the caller gets the error and no pin survives it.
+            if persisted.is_err() {
+                st.index.set_pinned(name, false);
+            }
+            persisted
         } else {
             Ok(())
         };
@@ -1279,8 +1279,14 @@ impl DiskCache {
             .filter(|n| n.ends_with(&suffix))
             .cloned()
             .collect();
+        let mut any_pinned = false;
         for n in &names {
-            self.remove_entry(&mut st, n);
+            any_pinned |= self
+                .drop_entry(&mut st, n)
+                .is_some_and(|(_, pinned)| pinned);
+        }
+        if any_pinned {
+            let _ = self.persist_pins(&st);
         }
         names.len()
     }
@@ -1295,8 +1301,15 @@ impl DiskCache {
         let mut st = self.lock();
         let names: Vec<String> = st.index.keys().cloned().collect();
         let mut bytes = 0u64;
+        let mut any_pinned = false;
         for n in &names {
-            bytes += self.remove_entry(&mut st, n).unwrap_or(0);
+            if let Some((len, pinned)) = self.drop_entry(&mut st, n) {
+                bytes += len;
+                any_pinned |= pinned;
+            }
+        }
+        if any_pinned {
+            let _ = self.persist_pins(&st);
         }
         st.bytes = 0;
         Cleared {
@@ -1342,13 +1355,20 @@ impl DiskCache {
     /// Drop `name` from the index and delete its file. Returns the freed length if it was indexed.
     /// Callers have already checked `writable`.
     fn remove_entry(&self, st: &mut State, name: &str) -> Option<u64> {
+        let (len, pinned) = self.drop_entry(st, name)?;
+        if pinned {
+            let _ = self.persist_pins(st);
+        }
+        Some(len)
+    }
+
+    /// Like [`Self::remove_entry`] but leaves the pin list to the caller, which persists once.
+    /// Returns the freed length and whether the entry was pinned.
+    fn drop_entry(&self, st: &mut State, name: &str) -> Option<(u64, bool)> {
         let m = st.index.remove(name)?;
         st.bytes = st.bytes.saturating_sub(m.len);
         let _ = fs::remove_file(self.path_for(name, m.ext.as_deref()));
-        if m.pinned {
-            let _ = self.persist_pins(st);
-        }
-        Some(m.len)
+        Some((m.len, m.pinned))
     }
 
     /// Evict LRU entries until `bytes + reserve <= max_bytes`. Each step takes the front of the
@@ -1455,9 +1475,13 @@ impl DiskCache {
             .collect();
         let mut report = MoveReport::default();
         let mut dropped = Vec::new();
+        let mut shards: BTreeSet<PathBuf> = BTreeSet::new();
         for (name, ext) in entries {
             let src = entry_path(&from, &name, ext.as_deref());
             let dst = entry_path(&to, &name, ext.as_deref());
+            if let Some(shard) = src.parent().filter(|shard| *shard != from.as_path()) {
+                shards.insert(shard.to_path_buf());
+            }
             match move_file(&src, &dst, &to, owner_only) {
                 Ok(false) => report.moved += 1,
                 Ok(true) => report.redundant += 1,
@@ -1476,15 +1500,12 @@ impl DiskCache {
         if !dropped.is_empty() {
             let _ = self.persist_pins_at(&st, &to);
         }
-        // Tidy the old root: only what the cache itself created.
+        // Tidy the old root: only the shard directories this move emptied (remove_dir refuses
+        // a non-empty one), never a foreign directory.
         let _ = fs::remove_file(from.join(PIN_FILE));
         let _ = fs::remove_dir(from.join(".tmp"));
-        if let Ok(shards) = fs::read_dir(&from) {
-            for shard in shards.flatten() {
-                if shard.file_name().len() == 2 {
-                    let _ = fs::remove_dir(shard.path());
-                }
-            }
+        for shard in &shards {
+            let _ = fs::remove_dir(shard);
         }
         Ok(report)
     }
@@ -1669,5 +1690,27 @@ mod tests {
             }
             assert_consistent(&index);
         }
+    }
+
+    #[test]
+    fn move_to_tidies_only_the_shards_it_emptied() {
+        let base = tempfile::tempdir().unwrap();
+        let old = base.path().join("old");
+        let cache = DiskCache::open(&old, Config::new(1_000)).unwrap();
+        cache.put(&Key::new(&["entry", "a"]), b"aaaa").unwrap();
+        let shard = fs::read_dir(&old)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.len() == 2)
+            .unwrap();
+        let foreign = if shard == "ab" { "cd" } else { "ab" };
+        fs::create_dir_all(old.join(foreign)).unwrap();
+        cache.move_to(base.path().join("new")).unwrap();
+        assert!(
+            old.join(foreign).is_dir(),
+            "a foreign empty directory stays"
+        );
+        assert!(!old.join(&shard).exists(), "the emptied shard is removed");
     }
 }

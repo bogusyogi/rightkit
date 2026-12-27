@@ -177,3 +177,10 @@ fn format_classification_matches_shared_cases() {
     }
     assert!(checked > 0, "shared classification table has no rows");
 }
+
+#[test]
+fn a_text_read_stops_at_its_limit_even_when_the_file_grew_after_the_size_check() {
+    let bytes = vec![b'a'; super::MAX_TEXT_BYTES as usize + 1];
+    assert!(super::read_capped(&bytes[..], super::MAX_TEXT_BYTES).is_err());
+    assert_eq!(super::read_capped(&bytes[..10], 10).unwrap().len(), 10);
+}

@@ -220,7 +220,9 @@ pub(crate) fn transcribe_windowed(
                 Err(Error::Cancelled) => return Err(stop(InterruptReason::Cancelled, out, lang, windows_done)),
                 Err(e) => return Err(Windowed::Failed(e)),
             };
-            lang = Some(got.language.clone());
+            if !got.language.is_empty() {
+                lang = Some(got.language.clone());
+            }
             let offset_s = start as f32 / SAMPLE_RATE as f32;
             let offset_n = start as u64;
             out.segments.extend(got.segments.into_iter().map(|s| Segment {
@@ -246,7 +248,8 @@ pub(crate) fn transcribe_windowed(
         }
         start = end;
     }
-    out.language = lang.unwrap_or_else(|| "en".into());
+    // Empty when no window was decoded and none was forced: nothing was detected, so nothing is named.
+    out.language = lang.unwrap_or_default();
     Ok(out)
 }
 
@@ -406,6 +409,14 @@ mod tests {
             "exactly the first window is marked first"
         );
         assert!(m.first_windows[0]);
+    }
+
+    #[test]
+    fn empty_audio_under_auto_names_no_language() {
+        let mut m = Fake::default();
+        let out = transcribe_windowed(&mut m, &[], None, DEFAULT, &none()).unwrap();
+        assert!(m.lens.is_empty());
+        assert_eq!(out.language, "");
     }
 
     #[test]

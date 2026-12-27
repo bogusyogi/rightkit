@@ -10,7 +10,7 @@
 //! The attestation (`rightkit.journeys.prebuilt-input/1`, written by `packages/release/qa-journeys-prebuilt.mjs` from the VERIFIED
 //! carried receipt, never from the listing) binds four things:
 //!
-//! * the broker **request id** and the sha256 of the carried request (the receipt's request digest);
+//! * the broker **request id** and the sha256 of the carried request (shape-checked here; the writer takes both from the verified receipt);
 //! * the sha256 of the **listing** bytes: a changed listing is refused (`prebuilt_listing_mismatch`);
 //! * the **command** the carried build ran, which must equal the build the journeys manifest declares: an input that was built by
 //!   another command, or a hidden second build, is refused (`prebuilt_command_mismatch`);

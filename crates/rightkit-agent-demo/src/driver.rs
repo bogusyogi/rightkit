@@ -400,18 +400,29 @@ fn normalise_key(key: &str) -> Result<String, String> {
     {
         return Err("`key` may contain letters, digits, `+` and spaces only".into());
     }
-    const REFUSED: &[&str] = &[
-        "cmd+q",
-        "cmd+w",
-        "cmd+option+esc",
-        "alt+f4",
-        "ctrl+w",
-        "ctrl+alt+delete",
-    ];
-    if k.split(' ').any(|chord| REFUSED.contains(&chord)) {
+    let joined = k.split('+').map(str::trim).collect::<Vec<_>>().join("+");
+    if joined.split(' ').any(refused_chord) {
         return Err("quit and close chords are not available to the demo".into());
     }
     Ok(k)
+}
+
+/// Whether one chord quits or closes: by its key and by the modifier names that mean the same
+/// key on each platform, so `command+q` and `cmd+shift+q` are refused like `cmd+q`.
+fn refused_chord(chord: &str) -> bool {
+    let mut parts: Vec<&str> = chord.split('+').collect();
+    let key = parts.pop().unwrap_or("");
+    let has = |names: &[&str]| parts.iter().any(|m| names.contains(m));
+    let command = has(&["cmd", "command", "meta", "super", "win"]);
+    let control = has(&["ctrl", "control"]);
+    let alt = has(&["alt", "option", "opt"]);
+    match key {
+        "q" | "w" => command || control,
+        "f4" => alt,
+        "esc" | "escape" => command && alt,
+        "delete" | "del" => control && alt,
+        _ => false,
+    }
 }
 
 fn collect(node: &Node, out: &mut Vec<SnapshotElement>, refs: &mut HashMap<String, RefInfo>) {
@@ -472,6 +483,13 @@ mod tests {
     #[test]
     fn quit_and_close_chords_are_refused_and_plain_keys_pass() {
         assert!(normalise_key("cmd+q").is_err());
+        assert!(normalise_key("command+q").is_err());
+        assert!(normalise_key("cmd+shift+q").is_err());
+        assert!(normalise_key("control+w").is_err());
+        assert!(normalise_key("cmd + q").is_err());
+        assert!(normalise_key("cmd +q").is_err());
+        assert!(normalise_key("cmd  +  q").is_err());
+        assert!(normalise_key("ctrl+q").is_err());
         assert!(normalise_key("CMD+W").is_err());
         assert!(normalise_key("enter cmd+q").is_err());
         assert!(normalise_key("cmd+s").is_ok());

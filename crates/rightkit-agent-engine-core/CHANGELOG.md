@@ -1,6 +1,16 @@
 # Changelog
 ## 0.3.0
+- Fixed: `CompactionRolloutLineage::truncate_at` cuts at the fork's own segment, so a session that compacted more than once keeps its later segments up to the fork. Not compiled.
 
+- Fixed: an application that fails on the store or the authority is not kept as a receipt, so the same proposal can be retried; applications run one at a time. Not compiled.
+- Fixed: when the guidance store cannot be re-listed after a commit, every projection reports failed instead of regenerating from pre-mutation records. Not compiled.
+- Fixed: an assurance ledger that cannot be read opens as an error, not as an empty ledger; an empty repository scope allows no path. Not compiled.
+- Fixed: a refine or pinned fold keeps pinned messages in the transcript; preserved tool output has every closing `tool_output` tag escaped. Not compiled.
+- Fixed: transcript messages carry the time they were made, not the placeholder `t`. Not compiled.
+- Fixed: two tool calls with one id in one response no longer both run under that id; an identical repeat is dropped. Not compiled.
+- Changed: the interpreter for Python files is probed once per project root, and each file is hashed once per staleness check. Not compiled.
+
+- Fixed, not compiled: a tool result that is not stored within 30 s stops the turn instead of being sent to the provider; `Conduit::durable_settled` returns whether it settled; a summary keeps an obligation only by its whole id or its text.
 - **Fixed** (not compiled): the required test run has its own budget (10 min, `VerifyBudgets::per_test`; all units 11 min) instead of 15 s, and a host sets the budgets with `host_options::set_verify_budgets`.
 
 - **Security** (not compiled): an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
@@ -51,6 +61,10 @@
 - Requires `rightkit-agent-config` 0.2.0.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 - Requires `rightkit-hooks` 0.4.0.
+- The post-edit observation no longer reports a fan-out as clean when a required verifier produced no verdict, even when another verifier on the same file came back clean. Not compiled.
+- The designer prompt no longer has the agent fetch or install npm packages; uipro-cli and impeccable must already be on the host's PATH. Not compiled.
+- A tripped compaction breaker now stops automatic compaction attempts for the session; manual compaction still runs and a success clears it. Not compiled.
+- With the predating-config option set, a config file that was already broken and is still broken is listed as an optional unavailable check instead of a clean verdict. Not compiled.
 
 ## 0.2.8
 

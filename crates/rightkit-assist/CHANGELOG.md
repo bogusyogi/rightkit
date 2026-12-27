@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.3
+- Fixed: a decision check's date must exist in its month (`2026-02-31` is refused). Not compiled.
+- Fixed: a proposed mail trigger's sender must be an address or `@domain`; a plain word that could never match is refused. Not compiled.
 - Fix, not compiled: `google::found` takes `rightkit_google_apis::discovery::Checked` (from `discover_checked`), not `Discovery`. It dropped `unread`, `left_out` and `listing_full`, so mail a reconcile did not read was passed over with no record.
 - Additive, moved from an app, not compiled: feature `host`, `host_errors::job_error`, an `ApiError` or `ReplayRefusal` as the job error a host answers with. Adds `rightkit-job-queue` with that feature.
 
@@ -25,6 +27,7 @@
 - Source change: `Counts` has a new field, `incomplete`; `Found` and `PollState` have new fields (build `Found` with `..Found::default()`).
 - Additive: `rule_admin`, proposing, approving, disabling and removing standing instructions, what an approval covers, the holdback check and the log-only and brief-key files (same names and shapes).
 - Written, not compiled.
+- A hotel reservation that follows a very deeply nested block in a mail is now found. Not compiled.
 
 ## 0.1.2
 

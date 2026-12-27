@@ -475,8 +475,14 @@ impl DutyState {
                 return;
             }
         };
+        let items = match inbox.list() {
+            Ok(items) => items,
+            Err(error) => {
+                note(DutyNote::RouteFailed(error));
+                return;
+            }
+        };
         *lock(&self.last_routed) = now;
-        let items = inbox.list().unwrap_or_default();
         for (id, decision) in &report.decisions {
             let Some(item) = items.iter().find(|i| i.id == *id) else {
                 continue;

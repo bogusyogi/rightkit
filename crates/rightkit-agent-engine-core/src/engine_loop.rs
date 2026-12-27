@@ -401,10 +401,12 @@ impl SessionEngine {
             // The facts of the previous iteration (tool results) are still on their way to
             // storage; wait for them, so one that cannot be stored stops the turn here and is
             // not sent to the provider first.
-            self.conduit
-                .durable_settled(std::time::Duration::from_secs(5))
+            let settled = self
+                .conduit
+                .durable_settled(std::time::Duration::from_secs(30))
                 .await;
-            if let Some(reason) = self.conduit.persistence_failure() {
+            let unsettled = (!settled).then(|| "a tool result could not be stored in time".into());
+            if let Some(reason) = self.conduit.persistence_failure().or(unsettled) {
                 tracing::error!(%reason, "stopping owned execution: session persistence failed");
                 self.record_session_end(session_span_id.as_deref(), "interrupted", None);
                 return Err(EngineError::Interrupted);

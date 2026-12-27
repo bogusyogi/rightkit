@@ -258,10 +258,17 @@ impl Journal {
             if effect.state != EffectState::Uncertain {
                 continue;
             }
-            if let Ok(done) = self.reconcile_effect(&effect.effect_key, reconciler) {
-                if done.state == EffectState::Reconciled {
-                    settled.push(done);
+            match self.reconcile_effect(&effect.effect_key, reconciler) {
+                Ok(done) => {
+                    if done.state == EffectState::Reconciled {
+                        settled.push(done);
+                    }
                 }
+                Err(error) => self.log(
+                    LogLevel::Warn,
+                    "journal.reconcile_failed",
+                    json!({ "effect_key": effect.effect_key, "code": error.code }),
+                ),
             }
         }
         Ok(settled)

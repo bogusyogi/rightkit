@@ -15,13 +15,15 @@ use rightkit_fs::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 const MAX_ASSET_BYTES: usize = 20 * 1024 * 1024;
 const MAX_MARKDOWN_TARGET_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_INSPECTION_REQUESTS: usize = 128;
+/// Text returned by one inspection call, across all its targets.
+const MAX_INSPECTION_TEXT_BYTES: u64 = 16 * 1024 * 1024;
 const ALLOWED_MIMES: &[&str] = &["png", "jpeg", "webp", "gif", "svg"];
 
 #[derive(Debug, Deserialize)]
@@ -93,9 +95,10 @@ pub fn inspect_markdown_resources(
             .ok_or_else(|| WorkspaceError::Other("no-document-parent".to_string()))?,
     )
     .map_err(|e| WorkspaceError::Io(format!("canonicalize markdown root: {e}")))?;
+    let mut text_budget = MAX_INSPECTION_TEXT_BYTES;
     Ok(requests
         .into_iter()
-        .map(|request| inspect_resource(&root, request, grants))
+        .map(|request| inspect_resource(&root, request, grants, &mut text_budget))
         .collect())
 }
 
@@ -112,6 +115,7 @@ fn inspect_resource(
     root: &Path,
     request: MarkdownResourceRequest,
     grants: &dyn PathGrants,
+    text_budget: &mut u64,
 ) -> MarkdownResourceResult {
     let path_part = split_local_url(&request.raw_url);
     let mut result = MarkdownResourceResult {
@@ -173,13 +177,26 @@ fn inspect_resource(
             result.error = Some("target-too-large".to_string());
             return result;
         }
-        match std::fs::read_to_string(&target) {
-            Ok(text) => result.text = Some(text),
-            Err(_) => {
-                result.error = Some("read-failed".to_string());
-                return result;
-            }
+        // Read at most one byte past the cap, so a file that grew after the stat is still refused.
+        let mut text = String::new();
+        let read = std::fs::File::open(&target).and_then(|file| {
+            file.take(MAX_MARKDOWN_TARGET_BYTES + 1)
+                .read_to_string(&mut text)
+        });
+        if read.is_err() {
+            result.error = Some("read-failed".to_string());
+            return result;
         }
+        if text.len() as u64 > MAX_MARKDOWN_TARGET_BYTES {
+            result.error = Some("target-too-large".to_string());
+            return result;
+        }
+        if text.len() as u64 > *text_budget {
+            result.error = Some("inspection-budget-exhausted".to_string());
+            return result;
+        }
+        *text_budget -= text.len() as u64;
+        result.text = Some(text);
     }
     // Inspection can only extend a file grant for a Markdown document. This
     // prevents this command from becoming a same-folder arbitrary-file grant.
@@ -766,6 +783,48 @@ mod tests {
         );
         assert!(result.is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod inspection_budget_tests {
+    use super::{
+        inspect_markdown_resources, MarkdownResourceRequest, MAX_INSPECTION_TEXT_BYTES,
+        MAX_MARKDOWN_TARGET_BYTES,
+    };
+    use crate::grants::testing::MemoryGrants;
+    use crate::grants::PathGrants;
+
+    #[test]
+    fn one_inspection_returns_no_more_text_than_its_budget() {
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-md-inspect-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let document = dir.join("doc.md");
+        std::fs::write(&document, "# doc").unwrap();
+        let big = "x".repeat(MAX_MARKDOWN_TARGET_BYTES as usize);
+        let mut requests = Vec::new();
+        for n in 0..9 {
+            std::fs::write(dir.join(format!("big-{n}.md")), &big).unwrap();
+            requests.push(MarkdownResourceRequest {
+                raw_url: format!("big-{n}.md"),
+                need_text: true,
+            });
+        }
+        let broker = MemoryGrants::default();
+        let granted = broker.grant_existing_file_path(&document).unwrap();
+        let results = inspect_markdown_resources(&broker, &granted, requests).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let returned: u64 = results
+            .iter()
+            .filter_map(|result| result.text.as_ref())
+            .map(|text| text.len() as u64)
+            .sum();
+        assert!(
+            returned <= MAX_INSPECTION_TEXT_BYTES,
+            "{returned} bytes of text"
+        );
     }
 }
 

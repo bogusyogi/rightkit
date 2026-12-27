@@ -60,9 +60,20 @@ pub fn run(args: CommonArgs) -> CommandResult {
             .map(PathBuf::from)
         })
         .filter(|path| !path.as_os_str().is_empty());
-    let key_ring = resolved_key_dir
-        .as_ref()
-        .and_then(|path| KeyRing::load_dir(path).ok());
+    let key_ring = match resolved_key_dir.as_ref() {
+        None => None,
+        Some(path) => match KeyRing::load_dir(path) {
+            Ok(ring) => Some(ring),
+            // An operation that needs the stores says why they are unavailable.
+            Err(e) if requires_authenticated_stores(operation) => {
+                return Err(CommandError::incomplete(format!(
+                    "key directory {} cannot be loaded: {e}",
+                    path.display()
+                )))
+            }
+            Err(_) => None,
+        },
+    };
     let authenticated = key_ring.is_some();
     let capability =
         JudgmentControlCapability::from_cwd(&cwd, key_ring).map_err(CommandError::incomplete)?;
@@ -87,7 +98,10 @@ fn parse_json_request(argv: &[String]) -> Result<(Value, Option<PathBuf>), Comma
             }
             "--key-dir" => {
                 index += 1;
-                key_dir = argv.get(index).map(PathBuf::from);
+                let value = argv
+                    .get(index)
+                    .ok_or_else(|| CommandError::usage("--key-dir needs a directory"))?;
+                key_dir = Some(PathBuf::from(value));
             }
             flag => {
                 return Err(CommandError::usage(format!(

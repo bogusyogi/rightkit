@@ -27,7 +27,7 @@
 //! - [`WhisperOptions::token_timestamps`] yields per-word timings in
 //!   [`WhisperTranscript::words`]. See the caveats on that field.
 //! - Deadline: [`WhisperOptions::window_deadline`] bounds each window's
-//!   `whisper_full` call. The caller chooses the value; this crate hard-codes none.
+//!   `whisper_full` call. The default is 180 s per window; callers may choose another value.
 //!
 //! ## Caller control (additive)
 //!
@@ -261,10 +261,8 @@ impl DecodeQuality {
 
     /// The decode whisper-cli runs when no `-bs`, `-bo` or `-mc` flag is given.
     ///
-    /// Read from the whisper.cpp sources checked out at
-    /// `genright/.cache/devin-completion-20261006/batch5/pipelines/vendor/whisper.cpp`
-    /// (reports itself as 1.9.4; this crate pins the 1.9.3 ABI, so re-check on a
-    /// version bump). Paths below are relative to that directory:
+    /// Read from upstream whisper.cpp sources; re-check these line references against
+    /// the pinned v1.9.3 tag on a version bump. Paths below are relative to that tree:
     /// - `examples/cli/cli.cpp:44-45`: the CLI's `best_of` / `beam_size` defaults
     ///   are the library's per-strategy defaults, and `cli.cpp:1227` picks beam
     ///   search whenever `beam_size > 1`.
@@ -595,6 +593,9 @@ impl Whisper {
     /// code, `Detected` when `Auto` identified one.
     pub fn reported_language(&self, t: &WhisperTranscript) -> crate::decoder::ReportedLanguage {
         use crate::decoder::{LanguageSource, ReportedLanguage};
+        if t.language.is_empty() {
+            return ReportedLanguage::unknown();
+        }
         let src = match self.options.language {
             Language::Auto => LanguageSource::Detected,
             Language::Code(_) => LanguageSource::Forced,
@@ -729,7 +730,7 @@ impl Whisper {
                 })));
             }
         };
-        self.detected = Some(out.language.clone());
+        self.detected = Some(out.language.clone()).filter(|l| !l.is_empty());
         Ok(assemble_transcript(out, detection))
     }
 }

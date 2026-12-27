@@ -2,7 +2,20 @@
 
 ## 0.7.3
 
+- Fixed: `VectorStore::get` sets `Nearest::score` to NaN instead of a fixed 1.0, which was not a similarity. Not compiled.
+
+- **Fixed:** a cold Core ML function or ONNX graph is built outside the model lock, so warm embeds do not wait behind it. Not compiled.
+- **Fixed:** a Core ML install that fails midway removes its partial folder, and a bundle with a link or other non-file entry is refused. Not compiled.
+- **Fixed:** a Core ML output whose strides reach past its elements is refused before it is read. Not compiled.
+- **Fixed:** an accelerator batch is planned on its padded shape, so it stays within the token budget. Not compiled.
+- **Fixed:** only a low-cosine accelerator parity miss is remembered; non-finite output is retried on the next load. Not compiled.
+- **Fixed:** an unreadable `config.json` is an error, not taken as the EmbeddingGemma 1 family. Not compiled.
+- **Fixed:** `nearest` skips rows of another width instead of failing on the first one. Not compiled.
+- **Fixed:** `cosine_similarity` accumulates in f64, so large components do not give NaN. Not compiled.
+
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+- A failed parity-cache save no longer leaves a temporary file in the cache folder. Not compiled. Not compiled.
+- Nearest-vector queries keep only the best rows instead of sorting every stored row. Not compiled. Not compiled.
 
 ## 0.7.2
 

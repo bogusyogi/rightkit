@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- Fixed, not compiled: `clear_if_unchanged` keeps its hash when the platform clear fails, so a later call can still clear the secret.
 - Tests: the native clipboard test now covers the Windows backend end to end: owner window destroyed after each call, clipboard closed on success and error paths, and a custom format read back (#1479).
 
 ## 0.1.2

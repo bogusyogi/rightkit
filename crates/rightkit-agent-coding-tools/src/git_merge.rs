@@ -139,7 +139,7 @@ impl Tool for GitMergeTool {
                 ToolResult::ok(json!({ "operation": operation, "effect": effect }).to_string())
                     .with_mutations(mutations)
             }
-            Err(error) => ToolResult::error(error),
+            Err(error) => ToolResult::error(error).with_mutations(mutations),
         }
     }
 }

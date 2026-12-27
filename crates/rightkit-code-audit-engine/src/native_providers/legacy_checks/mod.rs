@@ -238,6 +238,17 @@ struct ReportArtifact {
 /// artifact bytes rather than silently truncated into invalid JSON.
 const REPORT_ARTIFACT_LIMIT: usize = 8 * 1024 * 1024;
 
+/// Reads at most `limit` bytes, so an oversized file is never loaded whole.
+fn read_prefix(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(limit as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
 fn read_report_artifact(dir: &Path, source: ReportSource) -> Option<ReportArtifact> {
     let ReportSource::File(names) = source else {
         return None;
@@ -250,7 +261,7 @@ fn read_report_artifact(dir: &Path, source: ReportSource) -> Option<ReportArtifa
         if !meta.file_type().is_file() {
             return None;
         }
-        std::fs::read(&path).ok().map(|bytes| (*name, bytes))
+        read_prefix(&path, REPORT_ARTIFACT_LIMIT + 1).map(|bytes| (*name, bytes))
     })?;
     if bytes.len() > REPORT_ARTIFACT_LIMIT {
         return None;
@@ -1443,6 +1454,7 @@ impl NativeLegacyCheckExecutor {
                             Some(rightkit_evidence_effects::SandboxReceipt {
                                 id: auth.id,
                                 network: auth.network,
+                                network_enabled: auth.network_enabled,
                                 filesystem_scope: auth.filesystem_scope,
                             }),
                             Some(probe_args),
@@ -1816,7 +1828,6 @@ fn sandbox_required_check(check: &str) -> bool {
             | "py_deps_cve"
             | "cargo_audit"
             | "cargo_deny"
-            | "outdated"
             | "cargo_outdated"
     )
 }
@@ -2141,17 +2152,14 @@ fn execution_from_receipt(
         } else if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
             parsed = parse_external_value(input, &value, &mut output);
         }
-        if !parsed {
-            let empty = bytes.iter().all(u8::is_ascii_whitespace);
-            if json_document_required(input.check.as_str(), empty, receipt.exit_code) {
-                // The tool always prints a JSON document and this was not
-                // one (empty or free text): not proven, never a clean pass.
-                output
-                    .coverage_gaps
-                    .push(format!("legacy-tool-output-unparseable:{}", input.check));
-                output.details.insert("findingsCount".into(), Value::Null);
-                parsed = true;
-            }
+        if !parsed && json_document_required(input.check.as_str()) {
+            // The tool always prints a JSON document and this was not
+            // one (empty or free text): not proven, never a clean pass.
+            output
+                .coverage_gaps
+                .push(format!("legacy-tool-output-unparseable:{}", input.check));
+            output.details.insert("findingsCount".into(), Value::Null);
+            parsed = true;
         }
         if !parsed {
             parsed = parse_text_output(input, bytes, &mut output);
@@ -2333,17 +2341,23 @@ fn test_declaration_location(source: Option<&Value>, input: &LegacyCheckInput) -
 }
 
 /// Checks whose tool always prints one JSON document on a healthy run. Empty
-/// or non-JSON output from these is an unparseable result. `outdated` prints
-/// nothing when every package is current, so empty output is only clean there
-/// when the tool also exited 0.
-fn json_document_required(check: &str, empty: bool, exit_code: Option<i32>) -> bool {
-    match check {
-        "dead_code" | "duplication" | "sast" | "ci_lint" | "docker" | "swift_lint"
-        | "js_licenses" | "deps_cve" | "py_deps_cve" | "cargo_audit" | "cargo_unsafe"
-        | "cargo_outdated" => true,
-        "outdated" => !(empty && exit_code == Some(0)),
-        _ => false,
-    }
+/// or non-JSON output from these is an unparseable result.
+fn json_document_required(check: &str) -> bool {
+    matches!(
+        check,
+        "dead_code"
+            | "duplication"
+            | "sast"
+            | "ci_lint"
+            | "docker"
+            | "swift_lint"
+            | "js_licenses"
+            | "deps_cve"
+            | "py_deps_cve"
+            | "cargo_audit"
+            | "cargo_unsafe"
+            | "cargo_outdated"
+    )
 }
 
 fn readable_artifact(
@@ -2357,12 +2371,14 @@ fn readable_artifact(
     // scratch artifacts dir in production; hosts that wire their own sink
     // (tests) may root it at the project instead.
     let path = Path::new(&artifact.path);
+    // One byte past the declared size is enough to reject a longer file.
+    let limit = artifact.bytes.saturating_add(1);
     let bytes = if path.is_absolute() {
-        std::fs::read(path).ok()?
+        read_prefix(path, limit)?
     } else {
         roots
             .iter()
-            .find_map(|root| std::fs::read(root.join(path)).ok())?
+            .find_map(|root| read_prefix(&root.join(path), limit))?
     };
     let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
     (bytes.len() == artifact.bytes && digest == artifact.digest).then_some(bytes)
@@ -2955,15 +2971,16 @@ fn read_denominator(input: &LegacyCheckInput) -> (Vec<(InventoryEntry, String)>,
             // (images, fonts, models) are rejected here anyway, and letting
             // them consume the budget first starved real source files.
             let text = match String::from_utf8(bytes) {
-                Ok(text) => text,
-                Err(error) => {
-                    // A binary asset is accounted as examined but contributes no
-                    // text and no gap. Only a non-UTF-8 source file stays a gap.
-                    if entry.source_file && !error.as_bytes().contains(&0) {
-                        return Err(String::from("source-invalid-utf8"));
-                    }
-                    String::new()
+                // A NUL means UTF-16 or binary bytes, never source text.
+                Ok(text) if entry.source_file && text.contains('\0') => {
+                    return Err(String::from("source-invalid-utf8"));
                 }
+                Ok(text) => text,
+                Err(_) if entry.source_file => {
+                    return Err(String::from("source-invalid-utf8"));
+                }
+                // A binary asset is accounted as examined but contributes no text and no gap.
+                Err(_) => String::new(),
             };
             total = total.saturating_add(text.len() as u64);
             if total > MAX_TOTAL_BYTES {
@@ -3018,7 +3035,10 @@ fn decomposition_review_loc(root: &std::path::Path) -> (u64, &'static str, Vec<S
             }
         }
     }
-    if let Ok(text) = std::fs::read_to_string(root.join(".agent").join("config.json")) {
+    let config_path = root.join(".agent").join("config.json");
+    if let Some(text) = read_prefix(&config_path, REPORT_ARTIFACT_LIMIT + 1)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+    {
         if let Ok(config) = serde_json::from_str::<Value>(&text) {
             if let Some(configured) = config
                 .get("hygiene")

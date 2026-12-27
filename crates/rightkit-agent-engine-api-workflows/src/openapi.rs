@@ -64,7 +64,7 @@ pub fn openapi_v1_schema() -> Value {
         "info": {
             "title": "Workflow Control Plane API",
             "version": "1.0.0",
-            "description": "Autonomous workflow control plane (ADR-0021). Every write endpoint is gated by the workflow feature flag (set `features.workflows_enabled = true` in config to enable); reads are always available but return empty results when the gate is off. Routes call into `RunSupervisor` rather than the pure reducer — see WP-03.",
+            "description": "Autonomous workflow control plane (ADR-0021). Workflow endpoints, reads included, are gated by the workflow feature flag (set `features.workflows_enabled = true` in config to enable); while it is off they answer 423 with code `workflows_feature_locked`. Routes call into `RunSupervisor` rather than the pure reducer — see WP-03.",
             "license": {
                 "name": "Internal"
             }
@@ -977,5 +977,13 @@ mod tests {
             errored["content"]["application/json"]["schema"]["$ref"],
             "#/components/schemas/ApiError"
         );
+    }
+
+    #[test]
+    fn description_states_the_gate_status_the_list_endpoints_declare() {
+        let schema = openapi_v1_schema();
+        let description = schema["info"]["description"].as_str().unwrap_or_default();
+        assert!(!description.contains("empty results"), "{description}");
+        assert!(schema["paths"]["/workflow-inbox"]["get"]["responses"]["423"].is_object());
     }
 }

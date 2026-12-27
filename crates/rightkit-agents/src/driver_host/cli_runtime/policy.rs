@@ -56,6 +56,20 @@ impl Default for CliDelegationPolicy {
     }
 }
 
+impl CliDelegationPolicy {
+    /// Wire names of the configured fields that resolution does not apply yet.
+    pub fn unapplied_fields(&self) -> Vec<&'static str> {
+        let mut fields = Vec::new();
+        if !self.role_routes.is_empty() {
+            fields.push("roleRoutes");
+        }
+        if !self.max_parallel_per_provider.is_empty() {
+            fields.push("maxParallelPerProvider");
+        }
+        fields
+    }
+}
+
 /// A pinned runtime selection that overrides a model hint. Either
 /// provider or backend must be set; both is allowed when the route
 /// names a specific provider and a specific account profile.
@@ -117,6 +131,7 @@ pub struct RejectedRuntimeHint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectedHintReason {
+    NotInRegistry,
     NotInAllowedSet,
     NotReady,
     HintsDisabled,
@@ -277,8 +292,8 @@ impl From<&[CliProviderId]> for RegisteredProviders {
 ///    - default-deny: a child may only spawn another child when
 ///      `policy.max_depth > 1` (the default already permits root →
 ///      child at depth 1, but blocks root → child → grandchild). When
-///      `max_depth <= 1` and `requested.is_some()` is `Some`,
-///      return `PolicyRejection::DepthExceeded`.
+///      `max_depth <= 1` every child request, native fallback included, is
+///      refused with `PolicyRejection`.
 ///    - explicit user instruction cannot override the depth cap; the
 ///      depth cap is the structural safety.
 ///
@@ -304,6 +319,14 @@ pub fn resolve_child_runtime(
         // Even with max_depth > 1, a child may only spawn an
         // explicitly-allowed child.
         if let Some(runtime) = &request.requested {
+            if request.user_instruction.is_none() && !policy.permit_model_provider_hints {
+                return Err(DelegationError::PolicyRejection {
+                    reason: format!(
+                        "model emitted providerHint for {} but permit_model_provider_hints=false",
+                        runtime.provider_id
+                    ),
+                });
+            }
             return reject_or_honor(&runtime.provider_id, request, policy, registered);
         }
         // No requested CLI runtime: route the child through the
@@ -449,7 +472,7 @@ fn reject_or_honor(
     if !registered.contains(provider_id) {
         let hint = RejectedRuntimeHint {
             requested: provider_id.clone(),
-            reason: RejectedHintReason::NotInAllowedSet,
+            reason: RejectedHintReason::NotInRegistry,
         };
         return Err(DelegationError::PolicyRejection {
             reason: format!(
@@ -758,5 +781,62 @@ mod tests {
             .expect_err("codex is registered but not allowed; must reject");
         assert!(matches!(error, DelegationError::PolicyRejection { .. }));
         assert!(error.to_string().contains("allowed_child_providers"));
+    }
+
+    #[test]
+    fn child_model_hint_is_rejected_when_permit_model_provider_hints_is_false() {
+        let mut policy = claude_root_policy();
+        policy.permit_model_provider_hints = false;
+        let registered = claude_codex_registered();
+        let request = DelegateTaskRequest {
+            parent_kind: AgentKind::Child,
+            requested: Some(RequestedRuntime {
+                provider_id: CliProviderId::new("codex"),
+                model_id: None,
+                account_profile_id: "codex/default".into(),
+            }),
+            user_instruction: None,
+        };
+        let error = resolve_child_runtime(&request, &policy, &registered)
+            .expect_err("child model hint must honour permit_model_provider_hints");
+        assert!(matches!(error, DelegationError::PolicyRejection { .. }));
+        assert!(error.to_string().contains("permit_model_provider_hints"));
+    }
+
+    #[test]
+    fn fields_this_runtime_does_not_apply_are_named() {
+        assert!(CliDelegationPolicy::default().unapplied_fields().is_empty());
+        let policy = CliDelegationPolicy {
+            role_routes: BTreeMap::from([(
+                "coder".to_string(),
+                CliRuntimeSelection::Provider {
+                    provider_id: CliProviderId::new("codex"),
+                },
+            )]),
+            max_parallel_per_provider: BTreeMap::from([(CliProviderId::new("codex"), 2)]),
+            ..CliDelegationPolicy::default()
+        };
+        assert_eq!(
+            policy.unapplied_fields(),
+            vec!["roleRoutes", "maxParallelPerProvider"]
+        );
+    }
+
+    #[test]
+    fn unregistered_provider_is_reported_as_not_in_registry() {
+        let policy = claude_root_policy();
+        let registered = claude_codex_registered();
+        let request = DelegateTaskRequest {
+            parent_kind: AgentKind::Root,
+            requested: Some(RequestedRuntime {
+                provider_id: CliProviderId::new("unlisted-provider"),
+                model_id: None,
+                account_profile_id: "unlisted-provider/default".into(),
+            }),
+            user_instruction: None,
+        };
+        let error = resolve_child_runtime(&request, &policy, &registered)
+            .expect_err("unlisted provider must be rejected");
+        assert!(error.to_string().contains("NotInRegistry"));
     }
 }

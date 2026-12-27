@@ -382,6 +382,10 @@ fn setup_with_source_and_limits(name: &str, db_source: &str, limits: &DispatchLi
         &run.join(format!("lens-packets/{ADJUDICATOR_PROVIDER_ID}.json")),
         &serde_json::to_value(&adjudication).unwrap(),
     );
+    write_json(
+        &run.join("facts.json"),
+        &json!({"schemaVersion": 1, "kind": "audit-facts"}),
+    );
     Run { run, adjudication }
 }
 

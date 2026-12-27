@@ -2,12 +2,40 @@
 
 ## 0.4.1 (unpublished)
 
+- Fixed: for a Claude session `ApprovalResolved` could arrive after the result of the turn it unblocked. It now comes before anything the CLI answers.
+- **Breaking:** `RecoveryError` gains a `StorageUnavailable` variant (code `storage_unavailable`, constructor `RecoveryError::storage_unavailable`) for a busy or failed storage read, which was reported as a stale generation. Not compiled.
+- `CliDelegationPolicy::unapplied_fields` names the configured fields resolution does not apply yet (`roleRoutes`, `maxParallelPerProvider`). Not compiled.
+- Fixed (not compiled): an attestation address with a `|` inside one of its fields no longer equals another input's address. Addresses for inputs without `|` are unchanged. Not compiled.
+- Changed (not compiled): a `CliProviderId` read from data is refused unless it is 1-64 ASCII letters, digits, `-`, `_` or `.`; unknown but well-formed ids still load. Not compiled.
+- **Breaking:** `RejectedHintReason` has a new variant `NotInRegistry`; an unregistered provider reports it instead of `NotInAllowedSet`. Not compiled.
+
+- Security (not compiled): a profile label is checked when a profile is read; only an `allow_*` answer approves; a Claude tool rule cannot be an option of the program.
 - Security (not compiled): a Claude launch passes `--setting-sources ""` unless the host names sources, and the delegation policy refuses a launch without it. The CLI's default loads the project's own settings, hooks included. A host that relied on the user's own Claude settings must now name the source (`setting_sources: ["user"]`).
 
 - Fixed (not compiled): the text of a file attached to an ACP prompt is passed to the agent; only its address was.
 
 - Security: the approval pipe's name and key come from the system's random source, not the time-based id generator. Not compiled.
 - `vendor_mcp_pipe` also works on macOS and Linux (a Unix socket in a folder only this user can enter), and reads its variable names from the host's prefix (default `RIGHTKIT`, as before). `VendorMcpHandler::pipe_app` names the Windows pipe (default `coderight`, as before). Moved from `rightkit-agent-server`, which now uses it. Not compiled.
+
+- Fixed (not compiled): a session title with a line break or control character is refused by `session_control_frame` as it is by `rename_session`; both use one title check. Not compiled.
+- Changed (not compiled): forking a Claude session streams the copy to the new file, and listing sessions re-reads only the transcripts that changed. Not compiled.
+- Changed (not compiled): an Antigravity turn registers the host's MCP server once per process instead of probing `agy mcp list` on every turn. Not compiled.
+- Changed (not compiled): a probe's stdout is kept up to 4 MiB and the rest is drained, as stderr already was. Not compiled.
+- Fixed (not compiled): a damaged or old-schema Claude harness binding record is skipped, so the other bindings still list. Not compiled.
+- Fixed (not compiled): a locked Claude launch refuses any extra value after `--allowedTools` or `--tools`, not only the first. Not compiled.
+- Fixed (not compiled): a Claude assistant line's tool calls are read with the same fail-closed parser as the stream. Not compiled.
+- Changed (not compiled): a vendor stdout frame is capped at 64 MiB; a longer line is a `cli_process_frame_too_large` error. Not compiled.
+- Fixed (not compiled): a transcript line that is not UTF-8 is counted in `skipped_lines`, and the rest of the file still counts. Not compiled.
+- Fixed (not compiled): interrupting a child native agent returns `not_supported` instead of reporting success. Not compiled.
+- Fixed (not compiled): the login credential check matches a prefix only at the start of a token, and redaction removes every prefix. Not compiled.
+- Fixed (not compiled): the commandcode `models` probe is bounded by the same budget as the other probes. Not compiled.
+- A child agent's model-emitted provider hint is refused when permit_model_provider_hints is off, as it already is for root agents. Not compiled.
+- The Claude MCP helper token is no longer placed in the Claude process argument list. Not compiled.
+- Cline reports signed out unless its auth status shows a signed-in account. Not compiled.
+- A CLI agent session stays usable after a turn that was dropped before it ended. Not compiled.
+- A Codex resume request now reopens the existing thread instead of starting a new one. Not compiled.
+- The agy host MCP entry is re-pointed when an existing entry launches a different executable. Not compiled.
+- Agy turns cap token counts at the 32-bit maximum instead of wrapping. Not compiled.
 
 ## 0.4.0
 

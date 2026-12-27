@@ -95,13 +95,19 @@ pub(crate) async fn persist_artifacts_snapshot(
     }
 }
 
+/// `Ok(None)` when the daemon has no store; a failed read is an error, not an empty list.
 pub(crate) async fn load_stored_artifacts(
     state: &DaemonState,
     session_id: &str,
-) -> Option<Vec<rightkit_agent_engine_protocol::ArtifactRow>> {
-    let storage = state.storage.as_ref()?;
+) -> Result<Option<Vec<rightkit_agent_engine_protocol::ArtifactRow>>, String> {
+    let Some(storage) = state.storage.as_ref() else {
+        return Ok(None);
+    };
     let store = storage.lock().await;
-    store.list_artifacts(session_id).ok()
+    store
+        .list_artifacts(session_id)
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn stamp_spec_artifact_metadata(
@@ -419,7 +425,7 @@ fn discover_hook_and_command_files(
             let mut risks = scan_declaration_risks(&body);
             if kind == "hook" {
                 risks.push("executable");
-                if !body.contains("timeout") {
+                if !declares_timeout(&body) {
                     risks.push("missing_timeout");
                 }
             }
@@ -641,4 +647,35 @@ fn scan_declaration_risks(body: &str) -> Vec<&'static str> {
 
 fn state_dir_for_discovery() -> Option<std::path::PathBuf> {
     rightkit_agent_config::state_root()
+}
+
+/// True when a line declares a `timeout` key (`timeout:`, `timeout =`, `"timeout":`), not a
+/// comment or a longer word that starts with it.
+fn declares_timeout(body: &str) -> bool {
+    body.lines().any(|line| {
+        let code = line.split("//").next().unwrap_or(line).trim_start();
+        if code.starts_with('#') {
+            return false;
+        }
+        code.match_indices("timeout").any(|(at, _)| {
+            let word_start = !code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+            let after = code[at + "timeout".len()..]
+                .trim_start_matches('"')
+                .trim_start();
+            word_start && (after.starts_with(':') || after.starts_with('='))
+        })
+    })
+}
+
+#[cfg(test)]
+mod hook_timeout_tests {
+    use super::declares_timeout;
+
+    #[test]
+    fn only_a_declared_timeout_key_counts() {
+        assert!(!declares_timeout("# timeout is discussed here"));
+        assert!(!declares_timeout("timeoutMessage: slow"));
+        assert!(declares_timeout("{\"timeout\": 30}"));
+        assert!(declares_timeout("timeout = 30"));
+    }
 }

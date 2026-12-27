@@ -26,6 +26,7 @@
 //! the stream, never recognition wall time. The crate cannot tell real from synthetic
 //! samples, so padding provenance is the caller's to supply.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use super::context_graph::ContextGraph;
@@ -542,7 +543,7 @@ pub(crate) struct TraceState {
     occurrences: u64,
     firings: Vec<FiringTrace>,
     firings_dropped: u64,
-    steps: Vec<StepTrace>,
+    steps: VecDeque<StepTrace>,
     steps_dropped: u64,
     gap_drops: Vec<TraceGapDrop>,
     gap_drops_dropped: u64,
@@ -560,7 +561,7 @@ impl TraceState {
             occurrences: 0,
             firings: Vec::new(),
             firings_dropped: 0,
-            steps: Vec::new(),
+            steps: VecDeque::new(),
             steps_dropped: 0,
             gap_drops: Vec::new(),
             gap_drops_dropped: 0,
@@ -637,14 +638,14 @@ impl TraceState {
                 return false;
             }
             // Rolling: the oldest step makes room (counted above), the newest is kept.
-            self.steps.remove(0);
+            self.steps.pop_front();
         }
         true
     }
 
     pub(crate) fn push_step(&mut self, mut step: StepTrace) {
         step.clock = self.clock;
-        self.steps.push(step);
+        self.steps.push_back(step);
     }
 
     pub(crate) fn push_firing(&mut self, mut firing: FiringTrace) {
@@ -663,7 +664,7 @@ impl TraceState {
             identity: Arc::clone(&self.identity),
             firings: std::mem::take(&mut self.firings),
             firings_dropped: std::mem::take(&mut self.firings_dropped),
-            steps: std::mem::take(&mut self.steps),
+            steps: std::mem::take(&mut self.steps).into(),
             steps_dropped: std::mem::take(&mut self.steps_dropped),
             gap_drops: std::mem::take(&mut self.gap_drops),
             gap_drops_dropped: std::mem::take(&mut self.gap_drops_dropped),

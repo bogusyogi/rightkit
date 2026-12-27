@@ -101,7 +101,7 @@ pub(crate) fn is_editing_command_name(
 
 /// The popup filter text for the command under the cursor, if the caret is
 /// inside the `/name` token. Returns the fragment *with* its `/` because
-/// `CompletionPopup::on_composer_text_change` expects a `/`-prefixed line.
+/// `command_popup::CompletionPopup::on_composer_text_change` expects a `/`-prefixed line.
 pub(crate) fn command_popup_filter_text(first_line: &str, cursor: usize) -> Option<String> {
     let (name, _rest) = command_under_cursor(first_line, cursor)?;
     Some(format!("/{name}"))

@@ -8,6 +8,9 @@ use rightkit_agent_engine_protocol::{
 };
 use std::sync::Arc;
 
+/// The longest a provider may take to answer a self-review before the review is dropped.
+const SELF_REVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 pub struct DaemonSelfReviewFork {
     llm: Arc<dyn LlmClient>,
     conduit: Arc<rightkit_agent_engine_core::conduit::Conduit>,
@@ -72,18 +75,20 @@ impl RestrictedSelfReviewFork for DaemonSelfReviewFork {
             messages.extend(input.transcript.clone());
 
             // Call the LLM
-            let result = llm
-                .complete_with_metadata(
+            let result = tokio::time::timeout(
+                SELF_REVIEW_TIMEOUT,
+                llm.complete_with_metadata(
                     &messages,
                     &LlmRequestMetadata {
                         stable_prefix_key: input.stable_system_cache_key.clone(),
                         ..Default::default()
                     },
-                )
-                .await;
+                ),
+            )
+            .await;
 
             match result {
-                Ok(response)
+                Ok(Ok(response))
                     if !response.text.trim().is_empty()
                         && response.text.trim() != "No proposal" =>
                 {
@@ -132,11 +137,15 @@ impl RestrictedSelfReviewFork for DaemonSelfReviewFork {
                         proposal,
                     });
                 }
-                Ok(_) => {
+                Ok(Ok(_)) => {
                     // No proposal, do nothing
                 }
-                Err(e) => {
-                    eprintln!("Self review error: {}", e);
+                // The provider's error text can carry its response body, so it is not logged.
+                Ok(Err(_)) => {
+                    eprintln!("Self review error: the provider call failed");
+                }
+                Err(_) => {
+                    eprintln!("Self review error: the provider did not answer in time");
                 }
             }
         });

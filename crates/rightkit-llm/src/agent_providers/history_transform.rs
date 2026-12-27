@@ -30,6 +30,26 @@ pub struct TransformTarget<'a> {
     pub accepts_reasoning: bool,
     /// `Some(false)` only when the model is known to take no images; `None` when unknown (images stay).
     pub accepts_images: Option<bool>,
+    /// The provider the route talks to, as `origin_provider` names it; `None` when not named.
+    provider: Option<&'a str>,
+}
+
+impl<'a> TransformTarget<'a> {
+    /// A target that names no provider: reasoning follows the model alone.
+    pub fn new(model: &'a str, accepts_reasoning: bool, accepts_images: Option<bool>) -> Self {
+        Self {
+            model,
+            accepts_reasoning,
+            accepts_images,
+            provider: None,
+        }
+    }
+
+    /// Names the route's provider, so a turn from the same model on another provider drops its reasoning.
+    pub fn with_provider(mut self, provider: &'a str) -> Self {
+        self.provider = Some(provider);
+        self
+    }
 }
 
 /// Apply every repair to `messages` and return the list to put on the wire.
@@ -145,7 +165,11 @@ fn drop_foreign_reasoning(messages: &mut [Value], target: &TransformTarget<'_>) 
             .and_then(|o| o.get("model"))
             .and_then(Value::as_str)
         {
-            origin_model == target.model
+            let origin_name = message
+                .get("origin")
+                .and_then(|o| o.get("provider"))
+                .and_then(Value::as_str);
+            origin_model == target.model && !other_provider(origin_name, target.provider)
         } else {
             last_foreign.is_none_or(|last| index > last)
         };
@@ -156,6 +180,11 @@ fn drop_foreign_reasoning(messages: &mut [Value], target: &TransformTarget<'_>) 
             }
         }
     }
+}
+
+/// True when the origin and the target both name a provider and the two differ.
+fn other_provider(origin: Option<&str>, target: Option<&str>) -> bool {
+    matches!((origin, target), (Some(from), Some(to)) if from != to)
 }
 
 fn is_image_part(part: &Value) -> bool {
@@ -265,4 +294,28 @@ fn close_orphaned_calls(messages: Vec<Value>) -> Vec<Value> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_from_the_same_model_on_another_provider_is_dropped() {
+        let turn = || {
+            vec![json!({
+                "role": "assistant",
+                "content": "answer",
+                "reasoning_content": "earlier thinking",
+                "origin": {"provider": "a.example", "model": "M"}
+            })]
+        };
+        let other = TransformTarget::new("M", true, None).with_provider("b.example");
+        let out = transform_history(turn(), &other);
+        assert!(out[0].get("reasoning_content").is_none());
+
+        let same = TransformTarget::new("M", true, None).with_provider("a.example");
+        let out = transform_history(turn(), &same);
+        assert!(out[0].get("reasoning_content").is_some());
+    }
 }

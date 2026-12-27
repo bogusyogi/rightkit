@@ -10,7 +10,7 @@
 //! caller-owned cache root; the source file is never modified.
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -254,16 +254,16 @@ fn fingerprint(source: &Path, video: bool) -> Result<String, PlaybackError> {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_err(|e| PlaybackError::Runtime(e.to_string()))?;
     Ok(fingerprint_of(
-        &source.as_os_str().to_string_lossy(),
+        source.as_os_str(),
         meta.len(),
         modified.as_nanos(),
         video,
     ))
 }
 
-fn fingerprint_of(path: &str, len: u64, modified_nanos: u128, video: bool) -> String {
+fn fingerprint_of(path: &OsStr, len: u64, modified_nanos: u128, video: bool) -> String {
     let mut material = Vec::with_capacity(path.len() + 8 + 16 + 1);
-    material.extend_from_slice(path.as_bytes());
+    material.extend_from_slice(path.as_encoded_bytes());
     material.extend_from_slice(&len.to_le_bytes());
     material.extend_from_slice(&modified_nanos.to_le_bytes());
     material.push(u8::from(video));
@@ -685,14 +685,32 @@ pub mod tauri_commands {
 #[cfg(test)]
 mod fingerprint_tests {
     use super::fingerprint_of;
+    use std::ffi::OsStr;
 
     #[test]
     fn fingerprint_matches_the_prior_sha256_layout() {
         // SHA-256 of path bytes || len (u64 LE) || mtime nanos (u128 LE) || video flag,
         // computed independently of this crate.
         assert_eq!(
-            fingerprint_of("/a/b.mp4", 1234, 1_700_000_000_123_456_789, true),
+            fingerprint_of(
+                OsStr::new("/a/b.mp4"),
+                1234,
+                1_700_000_000_123_456_789,
+                true
+            ),
             "39fa9637f8b9e7a278274cbd221931765587b7125f626096470edbc04611e5af"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paths_that_differ_only_in_invalid_utf8_have_different_fingerprints() {
+        use std::os::unix::ffi::OsStrExt;
+        let first = OsStr::from_bytes(b"/a/\xff.mp4");
+        let second = OsStr::from_bytes(b"/a/\xfe.mp4");
+        assert_ne!(
+            fingerprint_of(first, 1, 1, true),
+            fingerprint_of(second, 1, 1, true)
         );
     }
 }

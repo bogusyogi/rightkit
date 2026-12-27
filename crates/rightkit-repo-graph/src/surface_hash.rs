@@ -138,7 +138,12 @@ fn line_range(node: &GraphNode, total: usize) -> Option<(usize, usize)> {
 }
 
 fn extension(path: &str) -> &str {
-    path.rsplit('.').next().unwrap_or("")
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name.contains('.') {
+        name.rsplit('.').next().unwrap_or("")
+    } else {
+        ""
+    }
 }
 
 fn visibility(path: &str, line: &str, name: &str) -> String {
@@ -455,6 +460,12 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_dot_in_a_directory_name_is_not_an_extension() {
+        assert_eq!(extension("lib.v2/mod"), "");
+        assert_eq!(extension("lib.v2/mod.rs"), "rs");
+    }
 
     fn node(name: &str, line: u64, end: u64, labels: &[&str]) -> GraphNode {
         GraphNode {

@@ -21,6 +21,9 @@ use rightkit_agent_engine_protocol::TaskNode;
 
 // ─── HarnessTracer ──────────────────────────────────────────────────────────
 
+/// Most entries kept in memory while the trace file cannot be written.
+const MAX_UNWRITTEN: usize = 1_000;
+
 /// Appends JSON-line trace entries for every task result during `run_graph`.
 ///
 /// Files are written to `{traces_dir}/{session_id}.jsonl`. Each line records the
@@ -66,7 +69,7 @@ impl HarnessTracer {
             "turn_ms":       turn_millis,
             "agent_version": result.agent_version,
             "prompt_v":      prompt_version,
-            "ts":            chrono_now_iso(),
+            "ts":            now_rfc3339_utc(),
         });
         self.buf.push(entry);
         if self.buf.len() >= self.flush_every {
@@ -81,19 +84,27 @@ impl HarnessTracer {
         }
         let _ = std::fs::create_dir_all(&self.traces_dir);
         let path = self.traces_dir.join(format!("{}.jsonl", self.session_id));
+        let entries = std::mem::take(&mut self.buf);
         let mut lines = String::new();
-        for entry in self.buf.drain(..) {
-            if let Ok(s) = serde_json::to_string(&entry) {
+        for entry in &entries {
+            if let Ok(s) = serde_json::to_string(entry) {
                 lines.push_str(&s);
                 lines.push('\n');
             }
         }
         if !lines.is_empty() {
-            let _ = rightkit_fs::append_record(
+            let written = rightkit_fs::append_record(
                 &path,
                 lines.as_bytes(),
                 rightkit_fs::AppendOptions::default().durable(false),
             );
+            if let Err(error) = written {
+                // Keep the newest entries so the next flush can retry them.
+                eprintln!("trace write to {} failed: {error}", path.display());
+                self.buf = entries;
+                let excess = self.buf.len().saturating_sub(MAX_UNWRITTEN);
+                self.buf.drain(..excess);
+            }
         }
     }
 }
@@ -104,14 +115,36 @@ impl Drop for HarnessTracer {
     }
 }
 
-fn chrono_now_iso() -> String {
-    // Simple ISO timestamp without external deps.
+/// Current UTC time as RFC 3339, for example `2001-09-09T01:46:40Z`.
+fn now_rfc3339_utc() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    format!("{secs}")
+    rfc3339_utc(secs)
+}
+
+/// Formats Unix seconds as RFC 3339 UTC, using the proleptic Gregorian calendar.
+fn rfc3339_utc(secs: u64) -> String {
+    // Civil-from-days conversion (H. Hinnant's algorithm).
+    let days = i64::try_from(secs / 86_400).unwrap_or(i64::MAX);
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
 }
 
 // ─── DurationAwareRouter ────────────────────────────────────────────────────
@@ -170,19 +203,20 @@ impl DurationAwareRouter {
             return Some(primary);
         }
 
-        candidates.into_iter().max_by(|a, b| {
-            let ra = self
-                .taste
-                .get(&a.role)
+        // Start from the inner router's choice so a tie keeps it, not the last candidate.
+        let score = |agent: &AgentDescriptor| {
+            self.taste
+                .get(&agent.role)
                 .map(|s| bucket_reliability(s, bucket))
-                .unwrap_or(0.5);
-            let rb = self
-                .taste
-                .get(&b.role)
-                .map(|s| bucket_reliability(s, bucket))
-                .unwrap_or(0.5);
-            ra.partial_cmp(&rb).unwrap_or(std::cmp::Ordering::Equal)
-        })
+                .unwrap_or(0.5)
+        };
+        Some(candidates.into_iter().fold(primary, |best, agent| {
+            if score(agent) > score(best) {
+                agent
+            } else {
+                best
+            }
+        }))
     }
 }
 
@@ -203,7 +237,7 @@ fn bucket_reliability(score: &TasteScore, bucket: DurationBucket) -> f64 {
 /// Usage:
 /// ```ignore
 /// let mut harness = EvolutionHarness::new("~/<state-dir>/traces", session_id);
-/// harness.set_active_prompt_version("coder-system", 2);
+/// harness.set_active_prompt_version("coder", 2);
 /// // after each batch result:
 /// harness.record_result(&worker_result, turn_ms);
 /// // at end of run:
@@ -241,7 +275,8 @@ impl EvolutionHarness {
         self
     }
 
-    /// Set the active prompt version for a role.
+    /// Set the active prompt version for a role. `prompt_id` must be the agent's
+    /// role name: `record_result` looks the version up by `WorkerResult::agent`.
     pub fn set_active_prompt_version(&mut self, prompt_id: &str, version: u32) {
         let key = format!("{prompt_id}@v{version}");
         self.active_versions.insert(prompt_id.to_string(), key);

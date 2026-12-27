@@ -285,7 +285,7 @@ if echo "$linkage" | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/
   echo "non-system dynamic dependency in $artifact:" >&2; echo "$linkage" >&2; exit 1
 fi
 configuration="$(grep -m1 '^#define FFMPEG_CONFIGURATION' "$src/config.h" | sed 's/^#define FFMPEG_CONFIGURATION "//; s/"$//')"
-case " $configuration " in *" --enable-gpl "*|*" --enable-nonfree "*) echo "GPL/nonfree configuration" >&2; exit 1 ;; esac
+case " $configuration " in *" --enable-gpl "*|*" --enable-nonfree "*|*" --enable-version3 "*) echo "GPL/nonfree/version3 configuration" >&2; exit 1 ;; esac
 grep -q 'License: LGPL version 2.1 or later' "$src/ffbuild/config.log" 2>/dev/null \
   || grep -q '"LGPL version 2.1 or later"' "$src/config.h" \
   || { echo "configure did not report LGPL 2.1 or later" >&2; exit 1; }

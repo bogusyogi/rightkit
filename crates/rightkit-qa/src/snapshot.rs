@@ -1275,10 +1275,16 @@ fn list_processes(with_paths: bool) -> Result<Vec<Proc>> {
             } else {
                 None
             };
-            Some(Proc {
-                image: comm.to_string(),
-                path,
-            })
+            // Linux cuts `comm` to 15 bytes; the executable's own file name is the image then.
+            let image = if cfg!(target_os = "linux") && comm.len() >= 15 {
+                std::fs::read_link(format!("/proc/{pid}/exe"))
+                    .ok()
+                    .and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .unwrap_or_else(|| comm.to_string())
+            } else {
+                comm.to_string()
+            };
+            Some(Proc { image, path })
         })
         .collect())
 }
@@ -1411,11 +1417,22 @@ fn check_root_sane(path: &Path, managed: &Path, file: bool) -> Result<()> {
     Ok(())
 }
 
-fn resolve_app_dirs(name: &str, flat: bool) -> Result<rightkit_fs::AppDirs> {
-    // The id is built once per run from the config; the leak is a few bytes.
+/// The app name as `'static`, leaked once per distinct name: `AppId` holds a `'static` name.
+fn interned_app_name(name: &str) -> &'static str {
+    static NAMES: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&known) = names.get(name) {
+        return known;
+    }
     let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
+    names.insert(leaked);
+    leaked
+}
+
+fn resolve_app_dirs(name: &str, flat: bool) -> Result<rightkit_fs::AppDirs> {
     let org = (!flat).then_some(rightkit_roots::SUITE_DIR_NAME);
-    let id = rightkit_fs::AppId::new(leaked, org);
+    let id = rightkit_fs::AppId::new(interned_app_name(name), org);
     let dirs = rightkit_fs::AppDirs::resolve(id)
         .map_err(|e| Error(format!("cannot resolve the data folders of {name}: {e}")))?;
     Ok(dirs)
@@ -2483,5 +2500,25 @@ mod image_tests {
     #[test]
     fn an_image_nobody_runs_is_not_running() {
         assert!(!super::image_is_running("rightkit-qa-no-such-image.exe").unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_running_image_with_a_long_name_is_found() {
+        // The test binary's own file name is longer than the 15 bytes `ps` keeps for Linux.
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(super::image_is_running(&name).unwrap(), "{name}");
+    }
+}
+
+#[cfg(test)]
+mod interned_name_tests {
+    #[test]
+    fn an_app_name_is_leaked_once_however_often_it_is_resolved() {
+        let first = super::interned_app_name("rk-intern-check-app");
+        let second = super::interned_app_name("rk-intern-check-app");
+        assert!(std::ptr::eq(first, second));
+        assert_eq!(first, "rk-intern-check-app");
     }
 }

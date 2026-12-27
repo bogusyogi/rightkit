@@ -333,7 +333,10 @@ pub fn is_iso_date(s: &str) -> bool {
     });
     let month = s.get(5..7).and_then(|m| m.parse::<u32>().ok());
     let day = s.get(8..10).and_then(|d| d.parse::<u32>().ok());
-    shape && matches!((month, day), (Some(1..=12), Some(1..=31)))
+    // The calendar day check is the bridge's own, so a removal date means one thing everywhere.
+    shape
+        && matches!((month, day), (Some(1..=12), Some(1..=31)))
+        && super::bridge::parse_day(s).is_ok()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -825,5 +828,18 @@ fn utf8_len(lead: u8) -> usize {
         0xE0..=0xEF => 3,
         0xF0..=0xF7 => 4,
         _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod iso_date_tests {
+    use super::*;
+
+    #[test]
+    fn a_day_past_the_end_of_its_month_is_not_a_date() {
+        assert!(!is_iso_date("2026-02-31"));
+        assert!(!is_iso_date("2026-04-31"));
+        assert!(is_iso_date("2026-02-28"));
+        assert!(is_iso_date("2024-02-29"));
     }
 }

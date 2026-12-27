@@ -1,7 +1,12 @@
 # Changelog
 
 ## 0.2.7
+- Fixed: reading the attention files no longer renames a file the system would not read just now, and a snooze is refused rather than written over one. Not compiled.
+- **Security**: an act whose item id or action label holds a line break is refused when planned and when a signature is checked, so its digest cannot collide with another. Not compiled.
 
+- Fixed: a repeat of any finding a merged inbox item holds is recognised by its facts, so it is not a second item. Not compiled.
+- Fixed: a human request revision whose locator cannot be minted is refused before the request changes. Not compiled.
+- Fixed, not compiled: the default source-trust header is the daemon's, `x-rightkit-agent-source-trust`; under the other name a lowered trust was not seen.
 - **Fixed** (not compiled): a revised human request drops the earlier proof, so a new one can satisfy it.
 - **Fixed** (not compiled): a snooze (and a wake or reopening) reaches the other synced computer; items carry `changedAt`.
 - Removed, from the integration branch only (never published): `inbox_api::{needs_gate, submit_gate}` are removed. The one agent-off refusal is `require_on` in `rightkit-agent-task-journal` (`src/request.rs`).
@@ -23,6 +28,10 @@
 Written, not compiled.
 
 - `model_request::model_request_params`: the closed set of human requests a model may make, with their bounds. Additive.
+- **Fixed**: `PATCH /attention/items/{id}/state` answers 404 for an id with no notification row and writes nothing, instead of adding an empty item. Not compiled.
+- **Fixed**: `PATCH .../state` answers 500 and writes nothing when `notifications.json` is still present but could not be read or set aside; it used to overwrite it with one row. Not compiled.
+- **Fixed**: a snooze date must be a four-digit year and a real day of its month; an impossible date no longer overflows. Not compiled.
+- **Fixed**: a failed notification list in the duty pass is reported as `RouteFailed`, and `lastRoutedAt` is not advanced by that pass. Not compiled.
 
 ## 0.2.6
 

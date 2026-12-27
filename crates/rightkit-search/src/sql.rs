@@ -4,7 +4,7 @@
 //! adds negation for every operator and real OR groups over operators.
 
 use crate::ast::Syntax;
-use crate::fts::{check_limit, Bm25Weights, FtsError};
+use crate::fts::{check_identifier, check_limit, Bm25Weights, FtsError};
 use crate::terms::{OpTerm, Query};
 use crate::values::{now_ms, parse_date_ms, parse_relative_ms, parse_size_bytes};
 use std::fmt;
@@ -273,9 +273,10 @@ impl Compiled {
     /// positive expression [`Compiled::fts_match`]; `where_sql` is appended as the remaining
     /// predicate, and its own placeholders follow. Bind `fts_match` first, then `params` in
     /// order. `None` when the query has no free-text predicate (nothing to rank).
-    /// `fts_table` is the FTS5 table name and `select_list` the columns and expressions.
+    /// `fts_table` must be a plain identifier (`None` otherwise); `select_list` is raw SQL.
     pub fn ranked_select(&self, select_list: &str, fts_table: &str) -> Option<String> {
         self.fts_match.as_ref()?;
+        check_identifier(fts_table).ok()?;
         Some(format!(
             "SELECT {select_list} FROM {fts_table} WHERE {fts_table} MATCH ? AND {} ORDER BY rank",
             self.where_sql
@@ -283,8 +284,9 @@ impl Compiled {
     }
 
     /// [`Compiled::ranked_select`] with join clauses between the FTS table and the `WHERE`, for
-    /// select lists that read columns of another table. `join_sql` is interpolated as written, so
-    /// it must be caller-owned SQL with no placeholders.
+    /// select lists that read columns of another table. `select_list` and `join_sql` are raw SQL
+    /// interpolated as written, so they must be caller-owned with no placeholders; `fts_table`
+    /// must be a plain identifier (`None` otherwise).
     pub fn ranked_join_select(
         &self,
         select_list: &str,
@@ -292,6 +294,7 @@ impl Compiled {
         join_sql: &str,
     ) -> Option<String> {
         self.fts_match.as_ref()?;
+        check_identifier(fts_table).ok()?;
         Some(format!(
             "SELECT {select_list} FROM {fts_table} {join_sql} WHERE {fts_table} MATCH ? AND {} ORDER BY rank",
             self.where_sql

@@ -80,6 +80,8 @@ pub enum DraftFailure {
     NoCredentials,
     Timeout,
     Gmail,
+    /// The creator does not implement this call: a host bug, not a missing sign-in.
+    Unimplemented,
 }
 
 impl DraftFailure {
@@ -88,6 +90,7 @@ impl DraftFailure {
             DraftFailure::NoCredentials => "no_credentials",
             DraftFailure::Timeout => "timeout",
             DraftFailure::Gmail => "gmail_error",
+            DraftFailure::Unimplemented => "internal",
         }
     }
 }
@@ -103,7 +106,7 @@ pub trait DraftCreator: Send + Sync {
     /// its content hash. Creates a draft only: no path to a send. Same
     /// contract as `create`: no database lock held, bounded by a deadline.
     fn forward(&self, _req: &ForwardRequest) -> Result<ForwardCreated, DraftFailure> {
-        Err(DraftFailure::NoCredentials)
+        Err(DraftFailure::Unimplemented)
     }
 
     /// `label`, `archive` and `move`: change label ids on messages in Gmail.
@@ -112,7 +115,7 @@ pub trait DraftCreator: Send + Sync {
     /// whole batches Gmail had already taken.
     fn modify(&self, _req: &ModifyRequest) -> Result<(), ModifyFailure> {
         Err(ModifyFailure {
-            why: DraftFailure::NoCredentials,
+            why: DraftFailure::Unimplemented,
             applied_chunks: 0,
         })
     }
@@ -124,7 +127,7 @@ pub trait DraftCreator: Send + Sync {
 
     /// `attachment`: the bytes of one attachment (at most the file cap).
     fn fetch_attachment(&self, _req: &AttachmentRequest) -> Result<Vec<u8>, DraftFailure> {
-        Err(DraftFailure::NoCredentials)
+        Err(DraftFailure::Unimplemented)
     }
 
     /// The app-owned root exported attachments are written under, if this

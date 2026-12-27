@@ -85,7 +85,7 @@ fn face_center_builds_sendcmd_crop_per_clip() {
     assert!(b.text_files[0]
         .path
         .to_string_lossy()
-        .contains(".reframe-crop-0.cmd"));
+        .contains(".reframe-crop-0-"));
     assert!(b.text_files[0].content.contains("crop@fc0"));
 }
 

@@ -376,7 +376,6 @@ pub fn settings_object(path: &Path) -> Result<Map<String, Value>, ProjectError> 
     Ok(open_settings(path, false)?.get())
 }
 
-/// Finishing defaults the Settings screen saves app-wide. A project's own value wins;
 pub const PROJECT_FONT_KEY: &str = "font";
 pub const PROJECT_FONT_HASH_KEY: &str = "font_blake3";
 
@@ -401,7 +400,18 @@ pub fn project_font(env: &Env, dir: &Path) -> Result<Option<PathBuf>, ProjectErr
             "project font {raw} is on a network path, which is not opened"
         )));
     }
-    let path = PathBuf::from(&raw);
+    // A relative font is read from the project folder, never the engine's working directory.
+    let raw_path = PathBuf::from(&raw);
+    if !raw_path.is_absolute()
+        && raw_path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(bad(format!(
+            "project font {raw} must stay inside the project folder"
+        )));
+    }
+    let path = dir.join(&raw_path);
     let is_font_file = path
         .extension()
         .and_then(|e| e.to_str())
@@ -453,6 +463,17 @@ pub fn settings_error(path: &Path, e: rightkit_app_settings::Error) -> ProjectEr
     }
 }
 
+/// The render record beside an mp4, or the reason it could not be read.
+fn render_record(rp: &Path) -> (Option<Value>, Value) {
+    if !rp.is_file() {
+        return (None, Value::Null);
+    }
+    match read_json::<Value>(rp) {
+        Ok(v) => (Some(v), Value::Null),
+        Err(e) => (None, json!(e.to_string())),
+    }
+}
+
 pub fn renders_list(dir: &Path) -> Result<Value, ProjectError> {
     let p = Project::open(dir, Access::Read)?;
     let renders = p.dir.join("renders");
@@ -478,8 +499,10 @@ pub fn renders_list(dir: &Path) -> Result<Value, ProjectError> {
                     rp.push(".render.json");
                     PathBuf::from(rp)
                 });
-                let record = record
-                    .and_then(|rp| rp.is_file().then(|| read_json::<Value>(&rp).ok()).flatten());
+                let (record, record_error) = match record {
+                    Some(rp) => render_record(&rp),
+                    None => (None, Value::Null),
+                };
                 // Automation's retention.import binds to these flattened fields:
                 // export hash, rendered revision (timeline cursor), duration and the
                 // source↔output time map — same data as `record`, stable shape.
@@ -500,6 +523,7 @@ pub fn renders_list(dir: &Path) -> Result<Value, ProjectError> {
                     "duration_ms": flat.as_ref().map(|f| f["duration_ms"].clone()),
                     "time_map": flat.as_ref().map(|f| f["time_map"].clone()),
                     "record": record,
+                    "record_error": record_error,
                 }));
             }
         }
@@ -542,10 +566,40 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_project_font_is_read_from_the_project_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let bytes = b"not a real face";
+        std::fs::write(temp.path().join("font.ttf"), bytes).unwrap();
+        let hash = rightkit_fs::digest::blake3_bytes(bytes);
+        std::fs::write(
+            temp.path().join("settings.json"),
+            json!({"font": "font.ttf", "font_blake3": hash}).to_string(),
+        )
+        .unwrap();
+        let suite = rightkit_roots::Suite::per_run_temp("video-project-font-rel").unwrap();
+        let env = Env::new("linux", None, suite.app_root("app").unwrap(), None);
+        let found = project_font(&env, temp.path()).unwrap();
+        assert_eq!(found, Some(temp.path().join("font.ttf")));
+    }
+
+    #[test]
     fn a_cancel_needs_a_job_and_says_whether_it_was_running() {
         let reply = cancel_job(&json!({"job": "r1"}), |job| job == "r1").expect("a reply");
         assert_eq!(reply, json!({"job": "r1", "cancelled": true}));
         let error = cancel_job(&json!({}), |_| panic!("nothing to cancel")).unwrap_err();
         assert!(matches!(error, ProjectError::BadInput(m) if m == "missing param: job"));
+    }
+
+    #[test]
+    fn a_truncated_render_record_is_reported_not_dropped() {
+        let temp = tempfile::tempdir().unwrap();
+        let record = temp.path().join("out.mp4.render.json");
+        std::fs::write(&record, r#"{"output_blake3": "ab"#).unwrap();
+        let (value, error) = render_record(&record);
+        assert!(value.is_none());
+        assert!(error.as_str().unwrap().contains("out.mp4.render.json"));
+        let (value, error) = render_record(&temp.path().join("absent.render.json"));
+        assert!(value.is_none());
+        assert!(error.is_null());
     }
 }

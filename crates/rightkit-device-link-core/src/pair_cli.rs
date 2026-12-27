@@ -35,6 +35,8 @@ pub const DEVICE_METHODS: Methods<'static> = Methods {
 pub const UNSEEN_AFTER: Duration = Duration::from_secs(25);
 /// The wait for one join call's answer.
 pub const JOIN_WAIT: Duration = Duration::from_secs(100);
+/// The client-side invite deadline when the queued answer names none.
+const DEFAULT_INVITE_WINDOW_MS: u64 = 10 * 60 * 1000;
 
 /// What a `device` command line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,6 +283,14 @@ fn refused(method: &str, why: Why) -> Stopped {
     }
 }
 
+/// The invite's deadline: the host's `expiresAtMs` (an explicit 0 stays 0), else the default window.
+fn invite_deadline(queued: &Value, now_ms: u64) -> u64 {
+    match queued.get("expiresAtMs").and_then(Value::as_u64) {
+        Some(expires) => expires,
+        None => now_ms.saturating_add(DEFAULT_INVITE_WINDOW_MS),
+    }
+}
+
 fn remaining_seconds(expires_at_ms: Option<u64>) -> Option<u64> {
     let expires = expires_at_ms?;
     let now = u64::try_from(
@@ -320,10 +330,10 @@ impl Pairing<'_> {
         rightkit_crypto::random_fill(&mut bytes).map_err(|_| Stopped::Random)?;
         let id = rightkit_crypto::hex_encode(&bytes);
         let queued = self.ask(request, json!({ "requestId": id }))?;
-        let expires = queued
-            .get("expiresAtMs")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let expires = invite_deadline(&queued, now_ms);
         say(Said::InviteWaiting);
         let asked = join_request::await_answer(
             expires,
@@ -451,5 +461,16 @@ mod tests {
             })
         ));
         assert_eq!(asked.into_inner(), [DEVICE_METHODS.pair_join]);
+    }
+
+    #[test]
+    fn an_invite_without_a_host_deadline_gets_the_default_window_and_an_explicit_zero_stays() {
+        let unset = json!({ "requestId": "x" });
+        assert_eq!(
+            invite_deadline(&unset, 1_000),
+            1_000 + DEFAULT_INVITE_WINDOW_MS
+        );
+        let zero = json!({ "expiresAtMs": 0 });
+        assert_eq!(invite_deadline(&zero, 1_000), 0);
     }
 }

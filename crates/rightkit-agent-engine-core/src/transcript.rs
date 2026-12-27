@@ -25,7 +25,7 @@ impl Transcript {
         let id = self.fresh_id("sys");
         self.messages.push(TranscriptMessage::System {
             id,
-            created_at: "t".into(),
+            created_at: rightkit_agent_engine_protocol::now_iso(),
             content: content.into(),
             pinned: true,
         });
@@ -36,7 +36,7 @@ impl Transcript {
         let id = self.fresh_id("usr");
         self.messages.push(TranscriptMessage::User {
             id,
-            created_at: "t".into(),
+            created_at: rightkit_agent_engine_protocol::now_iso(),
             content: content.into(),
             trust: None,
             pinned: false,
@@ -75,7 +75,7 @@ impl Transcript {
         let id = self.fresh_id("usr");
         self.messages.push(TranscriptMessage::User {
             id,
-            created_at: "t".into(),
+            created_at: rightkit_agent_engine_protocol::now_iso(),
             content: content.into(),
             trust: None,
             pinned: true,
@@ -93,7 +93,7 @@ impl Transcript {
         let id = self.fresh_id("ast");
         self.messages.push(TranscriptMessage::Assistant {
             id,
-            created_at: "t".into(),
+            created_at: rightkit_agent_engine_protocol::now_iso(),
             content: content.into(),
             reasoning_content: reasoning,
             tool_calls,
@@ -156,7 +156,7 @@ impl Transcript {
         let trust = tool_result_trust(tool_name.as_deref().unwrap_or(&tool_call_id), &summary);
         self.messages.push(TranscriptMessage::Tool {
             id,
-            created_at: "t".into(),
+            created_at: rightkit_agent_engine_protocol::now_iso(),
             tool_call_id,
             summary,
             output,
@@ -321,4 +321,22 @@ pub fn loop_warning_nudge(
 /// True for a message pushed by [`Transcript::push_nudge`]: the harness said it, not the person.
 pub fn is_nudge(message: &TranscriptMessage) -> bool {
     matches!(message, TranscriptMessage::User { id, .. } if id.starts_with("nudge-"))
+}
+
+#[cfg(test)]
+mod created_at_tests {
+    use super::*;
+
+    #[test]
+    fn a_pushed_message_records_when_it_was_made() {
+        let mut transcript = Transcript::default();
+        let created = match transcript.push_user("hi") {
+            TranscriptMessage::User { created_at, .. } => created_at.clone(),
+            _ => panic!("push_user made a non-user message"),
+        };
+        // RFC 3339 UTC, as now_iso writes it: YYYY-MM-DDTHH:MM:SSZ.
+        assert_eq!(created.len(), 20);
+        assert_eq!(created.as_bytes()[10], b'T');
+        assert!(created.ends_with('Z'));
+    }
 }

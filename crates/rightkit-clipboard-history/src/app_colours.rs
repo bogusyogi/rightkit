@@ -12,6 +12,8 @@ const MAX_BYTES: usize = 1 << 20;
 pub struct AppColours {
     colours: HashMap<String, u32>,
     loaded: bool,
+    /// The file is there but unreadable or corrupt: it is left alone, not overwritten.
+    keep_file: bool,
 }
 
 impl AppColours {
@@ -40,8 +42,13 @@ impl AppColours {
     ) -> Option<u32> {
         if !self.loaded {
             self.loaded = true;
-            if let Some(bytes) = root.and_then(|root| seal::read(&root.join(FILE))) {
-                self.colours = parse(&bytes);
+            if let Some(root) = root {
+                let path = root.join(FILE);
+                match seal::read(&path).as_deref().map(parse) {
+                    Some(Some(colours)) => self.colours = colours,
+                    // Saving over a file that is there but did not load would lose its contents.
+                    _ => self.keep_file = !matches!(path.try_exists(), Ok(false)),
+                }
             }
         }
         if let Some(colour) = self.colours.get(id) {
@@ -49,25 +56,27 @@ impl AppColours {
         }
         let colour = read()?;
         self.colours.insert(id.to_string(), colour);
-        if let Some(root) = root {
+        if let Some(root) = root.filter(|_| !self.keep_file) {
             let _ = seal::write(&root.join(FILE), write(&self.colours).as_bytes());
         }
         Some(colour)
     }
 }
 
-fn parse(bytes: &[u8]) -> HashMap<String, u32> {
+fn parse(bytes: &[u8]) -> Option<HashMap<String, u32>> {
     if bytes.len() > MAX_BYTES {
-        return HashMap::new();
+        return None;
     }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let Ok(serde_json::Value::Object(members)) = serde_json::from_slice(bytes) else {
-        return HashMap::new();
+        return None;
     };
-    members
-        .into_iter()
-        .filter_map(|(id, value)| Some((id, value.as_str().and_then(browse::rgb_of)?)))
-        .collect()
+    Some(
+        members
+            .into_iter()
+            .filter_map(|(id, value)| Some((id, value.as_str().and_then(browse::rgb_of)?)))
+            .collect(),
+    )
 }
 
 fn write(colours: &HashMap<String, u32>) -> String {
@@ -101,7 +110,22 @@ mod tests {
             (r#"C:\a "b".exe"#.to_string(), 0x01_02_03),
             ("plain".to_string(), 0xFF_00_7F),
         ]);
-        assert_eq!(parse(write(&colours).as_bytes()), colours);
-        assert!(parse(b"[1]").is_empty());
+        assert_eq!(parse(write(&colours).as_bytes()), Some(colours));
+        assert!(parse(b"[1]").is_none());
+    }
+
+    #[test]
+    fn a_corrupt_file_is_not_rewritten() {
+        let root = std::env::temp_dir().join(format!("app-colours-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join(FILE);
+        std::fs::write(&path, b"not json").unwrap();
+        let mut colours = AppColours::default();
+        assert_eq!(
+            colours.colour(Some(&root), "app", || Some(0x01_02_03)),
+            Some(0x01_02_03)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"not json");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

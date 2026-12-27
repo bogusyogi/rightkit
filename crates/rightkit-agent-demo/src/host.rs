@@ -16,9 +16,9 @@ use rightkit_agent_tools::backends::demo::{
     DEMO_SERVICE, MAX_BATCH_STEPS, METHODS,
 };
 use rightkit_agent_tools::{CallContextExt, CLIENT_APP};
-use rightkit_automation::{EvidenceSink, Indicator, Receipt, ResultKind, SessionEvent};
+use rightkit_automation::{DeniedBy, EvidenceSink, Indicator, Receipt, ResultKind, SessionEvent};
 use rightkit_child_process::reveal::{reveal, PathScope};
-use rightkit_contracts::types::record_event::{InputKind, Phase as EventPhase};
+use rightkit_contracts::types::record_event::{DenyReason, InputKind, Phase as EventPhase};
 use rightkit_contracts::types::record_session::BundleStatus;
 use rightkit_credentials::Secret;
 use rightkit_daemon::{Allowlist, CallContext, Hosted, ServiceConfig};
@@ -317,7 +317,11 @@ impl DemoHost {
         let store = self.store();
         if on {
             self.start_service()?;
-            store.set_enabled(true).map_err(|e| e.to_string())?;
+            if let Err(e) = store.set_enabled(true) {
+                // Not saved: the service stops again, so it runs only when the flag is on.
+                self.stop_service();
+                return Err(e.to_string());
+            }
             self.enabled
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         } else {
@@ -644,14 +648,22 @@ impl DemoHost {
         self.require_enabled().map_err(|e| e.message)?;
         let entry = catalog::find(app).ok_or("that app is not in the demo catalog")?;
         let id = session::new_session_id()?;
-        {
-            let g = self.g();
-            if session::next(g.phase, Step::Request).is_none() {
+        // The phase moves to Request under the same lock as the check, so an overlapping call
+        // stops here and never reaches the kill hotkey.
+        let before = {
+            let mut g = self.g();
+            let before = g.phase;
+            let Some(phase) = session::next(before, Step::Request) else {
                 return Err("another demo session is in progress".into());
-            }
-        }
+            };
+            g.phase = phase;
+            before
+        };
         rightkit_automation::reset_kill();
-        kill::arm(&self.app, self)?;
+        if let Err(e) = kill::arm(&self.app, self) {
+            self.g().phase = before;
+            return Err(e);
+        }
         let driver = Arc::new(Driver::new(
             entry,
             Arc::new(Evidence(Arc::downgrade(self))),
@@ -659,9 +671,8 @@ impl DemoHost {
         ));
         {
             let mut g = self.g();
-            let Some(phase) =
-                session::next(g.phase, Step::Request).and_then(|p| session::next(p, Step::Approve))
-            else {
+            let Some(phase) = session::next(g.phase, Step::Approve) else {
+                g.phase = before;
                 drop(g);
                 kill::disarm(&self.app);
                 return Err("another demo session is in progress".into());
@@ -1042,6 +1053,12 @@ impl DemoHost {
                 phase,
                 effect_id: id,
                 admitted: r.result == ResultKind::Done,
+                denied: match r.denied_by {
+                    Some(DeniedBy::Policy | DeniedBy::Admission | DeniedBy::Safety) => {
+                        Some(DenyReason::PermissionDenied)
+                    }
+                    _ => None,
+                },
             });
         }
     }

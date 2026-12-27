@@ -110,8 +110,63 @@ pub(crate) fn mask_file(
         .collect();
     crate::png::fill_rects(w, h, &mut rgba, &px);
     let out = crate::png::encode_rgba(w, h, &rgba).ok_or("PNG re-encode failed")?;
-    let tmp = path.with_extension("redacting");
-    std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    use std::io::Write;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!(
+        "{}.{}.{seq}.redacting",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("capture"),
+        std::process::id()
+    );
+    let tmp = path.with_file_name(name);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(&out));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
     Ok((w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_leaves_a_user_file_named_like_the_temp_file_alone() {
+        let dir = std::env::temp_dir().join(format!("rk-redact-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = dir.join("a.png");
+        let px = vec![200u8; 4 * 4 * 4];
+        std::fs::write(&shot, crate::png::encode_rgba(4, 4, &px).unwrap()).unwrap();
+        let user = dir.join("a.redacting");
+        std::fs::write(&user, b"user data").unwrap();
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 4.0,
+            h: 4.0,
+        };
+        let region = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        let result = mask_file(&shot, window, &[region]);
+        let kept = std::fs::read(&user).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.is_ok());
+        assert_eq!(kept, b"user data");
+    }
 }

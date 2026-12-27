@@ -21,6 +21,11 @@ use super::pyval::{
     is_none_or_empty_str, is_null_or_empty, py_list_repr, py_repr_str, py_str, py_str_or, truthy,
 };
 
+/// A rendered value on one Markdown line: a newline inside it would start a line of its own.
+fn py_line(value: Option<&Value>) -> String {
+    py_str(value).replace(['\r', '\n'], " ")
+}
+
 pub const CLAIM_TYPES: [&str; 18] = [
     "price",
     "feature",
@@ -606,7 +611,7 @@ pub fn render(
         let cites: String = cited.iter().map(|sid| format!("[+{sid}]")).collect();
         lines.push(format!(
             "- {prefix} {} {cites} [confidence: {}] [status: {}]",
-            py_str(claim.get("text")),
+            py_line(claim.get("text")),
             py_str(claim.get("confidence")),
             py_str(claim.get("status")),
         ));
@@ -625,23 +630,23 @@ pub fn render(
             String::new()
         };
         let display = if truthy(evidence.get("title")) {
-            py_str(evidence.get("title"))
+            py_line(evidence.get("title"))
         } else {
-            py_str(evidence.get("url"))
+            py_line(evidence.get("url"))
         };
         let url = match evidence.get("url") {
-            Some(value) => py_str(Some(value)),
+            Some(value) => py_line(Some(value)),
             None => "local".to_string(),
         };
         lines.push(format!(
             "- [{}] {display} — {} — {url} — retrieved {}{disclosure}",
             py_str(evidence.get("id")),
-            py_str(evidence.get("publisher")),
+            py_line(evidence.get("publisher")),
             py_str(evidence.get("retrieved_at")),
         ));
         lines.push(format!(
             "  - locator: {}; suggested_by: {}; cluster: {}",
-            py_str(evidence.get("locator")),
+            py_line(evidence.get("locator")),
             py_str(evidence.get("suggested_by")),
             py_str(evidence.get("independence_cluster")),
         ));
@@ -777,6 +782,15 @@ mod tests {
         assert_eq!(checked.verdicts[0]["verdict"], "downgrade");
         assert_eq!(checked.verdicts[0]["from"], "high");
         assert_eq!(checked.verdicts[0]["to"], "medium");
+    }
+
+    #[test]
+    fn a_newline_in_a_claim_cannot_forge_a_source_line() {
+        let evidence = vec![good_evidence("e1", "https://a.test/1", "alpha body")];
+        let mut claims = vec![claim("c1", "observation", "low", &["e1"])];
+        claims[0]["text"] = json!("x\n- [e9] fake — P — https://x — retrieved 2026-01-01");
+        let text = render(&evidence, &claims, "Brief", "2026-08-02").unwrap();
+        assert!(!text.lines().any(|line| line.starts_with("- [e9]")));
     }
 
     #[test]

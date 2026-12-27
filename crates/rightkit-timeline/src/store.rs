@@ -201,8 +201,9 @@ impl TimelineStore {
         if doc.cursor as usize > doc.revisions.len() {
             return Err(TimelineError::Json("cursor beyond revision log".into()));
         }
+        let cursor = doc.cursor as usize;
         let mut tl = Timeline::new(doc.fps);
-        let mut snapshots = vec![tl.clone()];
+        let mut at_cursor = (cursor == 0).then(|| tl.clone());
         for (i, rev) in doc.revisions.iter().enumerate() {
             let integrity = |detail: &str| TimelineError::Integrity {
                 seq: rev.seq,
@@ -219,22 +220,30 @@ impl TimelineStore {
                 return Err(integrity("timeline hash mismatch"));
             }
             tl = next;
-            snapshots.push(tl.clone());
+            if i + 1 == cursor {
+                at_cursor = Some(tl.clone());
+            }
         }
-        // Verify the recorded inverses actually restore history, then rewind.
+        // Walk back from the final state, keeping one state at a time. Each step must land on
+        // the hash the previous revision recorded (the first must be the empty timeline).
+        let mut state = tl;
         for (i, rev) in doc.revisions.iter().enumerate().rev() {
-            let back = apply_inverse(&snapshots[i + 1], &rev.inverse)?;
-            if back != snapshots[i] {
+            let back = apply_inverse(&state, &rev.inverse)?;
+            let restored = match i {
+                0 => back == Timeline::new(doc.fps),
+                _ => timeline_hash(&back) == doc.revisions[i - 1].result_blake3,
+            };
+            if !restored {
                 return Err(TimelineError::Integrity {
                     seq: rev.seq,
                     detail: "inverse does not restore the previous state".into(),
                 });
             }
+            state = back;
         }
-        let cursor = doc.cursor as usize;
         Ok(Self {
             fps: doc.fps,
-            timeline: snapshots[cursor].clone(),
+            timeline: at_cursor.unwrap_or_else(|| Timeline::new(doc.fps)),
             revisions: doc.revisions,
             cursor,
         })

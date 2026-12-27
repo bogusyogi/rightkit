@@ -142,7 +142,7 @@ fn error_text(body: &[u8], key: &str) -> String {
             }
         })
         .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
-    redact(&msg.chars().take(300).collect::<String>(), key)
+    redact(&msg, key).chars().take(300).collect()
 }
 
 fn map_status(status: u16, text: String) -> ProviderError {
@@ -471,5 +471,13 @@ mod tests {
         let (base, _) = mock(200, "{\"data\":[]}".to_string());
         let e = OpenAi::new(&base).submit(&req(json!({})), KEY).unwrap_err();
         assert!(e.ambiguous && e.code == "bad_response");
+    }
+
+    #[test]
+    fn error_text_redacts_a_key_that_straddles_the_cut() {
+        // 290 filler characters push the key across the 300-character cut.
+        let body = json!({"error": {"message": format!("{}{KEY}", "x".repeat(290))}}).to_string();
+        let text = error_text(body.as_bytes(), KEY);
+        assert!(!text.contains("sk-openai-"), "{text}");
     }
 }

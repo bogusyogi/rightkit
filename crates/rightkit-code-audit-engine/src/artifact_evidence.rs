@@ -499,6 +499,10 @@ pub struct ImportedEvidenceRecord {
     pub evidence_id: String,
     pub claims_digest: String,
     pub kind: ImportKind,
+    #[serde(
+        default,
+        deserialize_with = "crate::assurance::deserialize_unverified_provenance"
+    )]
     pub authenticated: bool,
     pub attestor: String,
     pub trust_root_id: String,
@@ -1077,6 +1081,8 @@ pub struct ExpectedObservation {
 
 /// Per-issuer replay ledger: observation nonces already accepted and the
 /// highest accepted sequence. Only fully verified observations are recorded.
+/// It lives in memory: a caller must keep one ledger per issuer for the
+/// whole replay window, because a fresh ledger admits earlier observations.
 #[derive(Debug, Default)]
 pub struct ObservationLedger {
     state: std::sync::Mutex<LedgerState>,
@@ -1237,8 +1243,8 @@ fn utc_epoch_seconds(value: &str) -> Option<i64> {
 /// and envelope freshness come from [`verify_artifact_evidence`]; this adds
 /// payload binding (deployed artifact, configuration, environment, probes),
 /// payload freshness (`issuedAt` + `maxAgeSeconds`), partial-scope detection
-/// and the per-issuer nonce/monotonic replay ledger. Every mismatch is a named
-/// reason; nothing is satisfied unless all checks pass.
+/// and the in-memory per-issuer nonce/monotonic replay ledger. Every mismatch
+/// is a named reason; nothing is satisfied unless all checks pass.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_runtime_observation(
     envelope: &ArtifactEvidenceEnvelope,
@@ -1457,6 +1463,21 @@ pub fn verify_runtime_observation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_record_refuses_caller_set_authenticated() {
+        let record: ImportedEvidenceRecord = serde_json::from_value(json!({
+            "schemaVersion": 1, "evidenceId": "ev-1", "claimsDigest": "sha256:00",
+            "kind": "test", "authenticated": true,
+            "attestor": "ci", "trustRootId": "root", "verifierId": "v",
+            "outcome": "passed", "repositories": [], "target": "db", "toolchain": "pg15",
+            "artifacts": [], "artifactDigest": "sha256:22", "denominatorDigest": "sha256:11",
+            "examinedScope": [], "missingScope": [], "newlyExecuted": false,
+            "issuedAt": "2024-01-01T00:00:00Z", "freshUntil": "2099-01-01T00:00:00Z"
+        }))
+        .expect("record");
+        assert!(!record.authenticated);
+    }
 
     #[test]
     fn timestamps_require_strict_utc_second_form() {

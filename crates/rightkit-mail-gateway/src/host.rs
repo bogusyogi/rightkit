@@ -227,8 +227,8 @@ impl GatewayHost for Unset {
     fn set_setting(&self, _: &Connection, _: &str, _: &str) -> Result<(), String> {
         Err(UNSET.into())
     }
-    fn html_to_text(&self, html: &str) -> String {
-        html.to_string()
+    fn html_to_text(&self, _: &str) -> String {
+        String::new()
     }
     fn data_dir(&self) -> PathBuf {
         std::env::temp_dir().join("rightkit-agent-gateway-unset")

@@ -201,13 +201,21 @@ fn find_composer(
         ));
     }
     let title = composer.title.trim();
-    if !chat_name.is_empty()
-        && !title.is_empty()
-        && !title.to_lowercase().contains(&chat_name.to_lowercase())
-    {
+    if !chat_name.is_empty() && !title.is_empty() && !names_chat(title, chat_name) {
         return Err("composer not found: the window title does not name this chat".to_string());
     }
     Ok(composer)
+}
+
+/// Whether `title` holds `chat` as whole words: a window of `Bobby` does not name the chat `Bob`.
+fn names_chat(title: &str, chat: &str) -> bool {
+    let (title, chat) = (title.to_lowercase(), chat.trim().to_lowercase());
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    !chat.is_empty()
+        && title.match_indices(&chat).any(|(at, found)| {
+            !word(title[..at].chars().next_back())
+                && !word(title[at + found.len()..].chars().next())
+        })
 }
 
 /// The one composer in `window` as it is now.
@@ -393,5 +401,22 @@ fn settle_after_submit_error(
         SendOutcome::Unknown(format!(
             "{label}'s send button reported an error and the text could not be taken back out"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names_chat;
+
+    #[test]
+    fn a_title_names_a_chat_by_whole_words() {
+        for title in ["Bob", "(2) bob - Chat", "Chat with Bob"] {
+            assert!(names_chat(title, "Bob"), "{title}");
+        }
+        for title in ["Bobby", "Jacob", "Bob2", ""] {
+            assert!(!names_chat(title, "Bob"), "{title}");
+        }
+        assert!(names_chat("Bobby and Bob", "Bob"));
+        assert!(!names_chat("anything", " "));
     }
 }

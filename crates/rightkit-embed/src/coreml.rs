@@ -384,11 +384,26 @@ impl CoreMlEngine {
             .unit_for(bucket)
             .ok_or_else(|| runtime(format!("no compute units for length {bucket}")))?;
         let (embeds, mask) = build_inputs(&self.table, ids, bucket, pad_id)?;
+        let key = (bucket, unit);
+        let loaded = self
+            .models
+            .lock()
+            .map_err(|_| runtime("model mutex poisoned"))?
+            .contains_key(&key);
+        if !loaded {
+            // Compiled outside the lock, so a cold compile does not hold up loaded functions.
+            let function = Loaded(self.load_function(bucket, unit)?);
+            let mut models = self
+                .models
+                .lock()
+                .map_err(|_| runtime("model mutex poisoned"))?;
+            models.entry(key).or_insert(function);
+        }
         let mut models = self
             .models
             .lock()
             .map_err(|_| runtime("model mutex poisoned"))?;
-        let model = &match models.entry((bucket, unit)) {
+        let model = &match models.entry(key) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(Loaded(self.load_function(bucket, unit)?))
@@ -480,7 +495,10 @@ fn compile_into(package: &Path, dest: &Path) -> Result<(), EmbedError> {
     // The compiler writes to a temporary directory, usually on another volume: rename when it
     // is the same volume, copy otherwise.
     if std::fs::rename(&compiled, &staging).is_err() {
-        copy_dir(&compiled, &staging)?;
+        if let Err(e) = copy_dir(&compiled, &staging) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
         let _ = std::fs::remove_dir_all(&compiled);
     }
     match std::fs::rename(&staging, dest) {
@@ -508,6 +526,12 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), EmbedError> {
             copy_dir(&src, &dst)?;
         } else if kind.is_file() {
             std::fs::copy(&src, &dst).map_err(|e| fail(&src, e))?;
+        } else {
+            // A link or other entry would install an incomplete model that fails later.
+            return Err(runtime(format!(
+                "{} is neither a file nor a folder",
+                src.display()
+            )));
         }
     }
     Ok(())
@@ -645,6 +669,14 @@ unsafe fn read_output(array: &MLMultiArray) -> Result<Vec<f32>, EmbedError> {
         .map(|(dim, stride)| dim.saturating_sub(1) * stride)
         .sum::<usize>()
         + 1;
+    // The strides must stay inside the array's elements before the slice is read.
+    let count = usize::try_from(array.count())
+        .map_err(|_| EmbedError::Output("negative element count".into()))?;
+    if reach > count {
+        return Err(EmbedError::Output(format!(
+            "strides reach element {reach} of {count}"
+        )));
+    }
     let pointer = array.dataPointer().as_ptr();
     let dtype = array.dataType();
     let output = |e: String| EmbedError::Output(e);
@@ -667,6 +699,17 @@ unsafe fn read_output(array: &MLMultiArray) -> Result<Vec<f32>, EmbedError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bundle_with_a_link_is_not_installed_as_a_partial_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.bin"), b"x").unwrap();
+        std::os::unix::fs::symlink(src.join("a.bin"), src.join("link")).unwrap();
+        assert!(copy_dir(&src, &d.path().join("dst")).is_err());
+    }
 
     /// A table of `rows` rows where row `r` holds bf16 bits `bits(r)` in every column.
     fn small_table(rows: usize, scale: f32, bits: impl Fn(usize) -> u16) -> TokenTable {

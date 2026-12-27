@@ -1246,6 +1246,7 @@ pub(crate) async fn cleanup_subagent_worktree(parent_workspace: &str, path: &str
 pub(crate) fn open_subagent_worktree_pool(
     parent_workspace: &std::path::Path,
 ) -> Result<rightkit_agent_coding_tools::worktree_pool::WorktreePool, String> {
+    let parent_workspace = &rightkit_fs::plain_path(parent_workspace.to_path_buf());
     let pool_dir = parent_workspace
         .join(rightkit_agent_config::state_dir_name())
         .join("subagent-worktree-pool");
@@ -1318,6 +1319,9 @@ pub(crate) async fn prepare_subagent_workspace(
     let Some(worktree) = &options.worktree else {
         return Ok((parent_workspace.to_string(), None));
     };
+    // Git on Windows makes no worktree at a `\\?\` path.
+    let plain_parent = crate::api_permissions::strip_verbatim_prefix(parent_workspace);
+    let parent_workspace = plain_parent.as_str();
     let path = worktree
         .path
         .clone()
@@ -1433,7 +1437,7 @@ fn resolved_worktree_path(path: &std::path::Path) -> String {
             );
         }
     }
-    path.to_string_lossy().into_owned()
+    crate::api_permissions::strip_verbatim_prefix(&path.to_string_lossy())
 }
 
 /// Where a sub-agent's own worktree goes when the caller names no path: inside the project,

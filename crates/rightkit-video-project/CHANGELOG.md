@@ -2,6 +2,15 @@
 
 ## 0.2.0 (unpublished)
 
+- **Fixed:** a new project is refused once 100 names are taken, instead of being written into an occupied folder. Not compiled.
+- **Fixed:** `storage.status` still lists the cache folders when no absolute home is resolved, and `storage.clear` of a folder with no project.json, or a relative folder, is refused. Not compiled.
+- **Fixed:** a relative project font is read from the project folder, not the engine's working directory; `..` in it is refused. Not compiled.
+- **Fixed:** a project whose copied source names a path outside its folder fails to open as corrupt. Not compiled.
+- **Fixed:** an in-place source under `media/` that is a link is refused, and a name containing `..` is accepted. Not compiled.
+- **Fixed:** cover art is no longer taken for the video in the VFR check, or encoded into the intermediate. Not compiled.
+- **Fixed:** a caption cue outside the transcript words fails the render instead of being dropped silently. Not compiled.
+- **Changed:** the verified-source memo is capped at 4096 entries. Not compiled.
+
 - Security (not compiled): a network or device path named by a project is judged by its text and never stat'ed or opened by `bundle.export` (listed as an external `network_path`), the project font, or caption placement; on Windows looking at one sends that server the person's sign-in.
 - **Fixed (not compiled):** a render that misses the loudness tolerance no longer replaces the older delivery first; the file is checked where it was written.
 
@@ -36,6 +45,8 @@
 - The refusal of a folder that is not a project names the product the host sets with `error::set_product_name`, and none when unset. Not compiled.
 - Additive, moved from CutRight: `transcribe` (feature `transcribe`, the `transcribe` command over `rightkit-transcribe`; the host supplies speech options and wording) and, under `engine-commands`, `waveform` (`rms_envelope`, `media.waveform` peaks and their cache). `engine::check_settings_values` and `engine::source_duration_ms` are the settings store's value rules and the transcript length cap, now public; `finishing::room_tone_on` is new. Requires `rightkit-ffmpeg` 0.3.6. Not compiled.
 - `place`: append, narration, music bed, B-roll splice and silent windows for media under `media/`, with host-named tracks, `short_hash` and `bounded_source_end`. A still refuses a hash that is not 64 hex digits and an image outside `media/`. Not compiled.
+- The renders list reports a render record that cannot be read in a new record_error field instead of silently showing null. Not compiled.
+
 ## 0.1.5 (unpublished)
 - New, moved from CutRight: `relink` (verify every registered source, relink only to identical bytes, append-only history) and, under `engine-commands`, `cmd::project` (`project.init`/`show`, `source.add`, `edit`, `undo`, `redo`, request parsing; the host runs `render` and supplies `ProjectHost`), `cmd::sources` (`source.list`/`verify`/`relink`) and `cmd::projects::m_projects_list` with its card index (adds optional `rightkit-db`). Not compiled.
 - Additive, from a host: `doctor_rows` (feature `doctor-rows`), the `data_dir`, `resource_dir`, `editing_ffmpeg` and `hdr_to_sdr` rows of a video engine's doctor report. Written, not compiled.

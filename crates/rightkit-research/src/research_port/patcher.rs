@@ -404,8 +404,8 @@ fn atomic_replace(path: &Path, contents: &[u8], expected_source: &[u8]) -> std::
         temp_file.set_permissions(permissions)?;
         temp_file.sync_all()?;
         drop(temp_file);
-        // Check again after preparing the temporary file so a concurrent edit
-        // during validation cannot be overwritten by the rename.
+        // Check again after preparing the temporary file; this detects a concurrent
+        // edit, but the rename after it is not atomic with the check.
         if fs::read(path)? != expected_source {
             return Err(std::io::Error::other(
                 "draft changed during patch validation",

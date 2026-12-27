@@ -541,8 +541,9 @@ impl GoogleSession {
         }
     }
 
-    /// Desktop (macOS, Windows) sign-in: loopback + PKCE S256 + `nonce`. `open_browser`
-    /// receives the authorization URL. Prefer [`Self::sign_in_default_browser`] (opens the OS default browser). Nothing is
+    /// Desktop (macOS, Windows) sign-in: loopback + PKCE S256 + `nonce`. `open_browser` receives
+    /// the authorization URL only after it passes `check_authorization_url`. Use
+    /// [`Self::sign_in_default_browser`], which also refuses an embedded webview. Nothing is
     /// stored unless the ID token verifies and the grant is complete.
     pub fn sign_in_loopback(
         &self,
@@ -552,6 +553,7 @@ impl GoogleSession {
         let nonce = crate::random_urlsafe(32)?;
         let client = self.resolver.client();
         let flow = client.begin_loopback_with(&[("nonce", nonce.as_str())])?;
+        crate::browser::check_authorization_url(&flow.request.authorization_url)?;
         open_browser(&flow.request.authorization_url);
         let tokens = client.finish_loopback(flow, timeout)?;
         self.accept(tokens, &nonce)
@@ -614,6 +616,8 @@ impl GoogleSession {
     /// Google answered 401 for `token`: mark the stored access token spent so the next
     /// [`Self::access_token`] refreshes. A different, newer token is left alone.
     pub fn rejected(&self, token: &str) -> Result<(), OAuthError> {
+        // Under the refresh lock: another process may be storing newer tokens right now.
+        let _lock = self.resolver.lock()?;
         if let Some(mut tokens) = self.store.load(&self.account)? {
             if tokens.access_token() == token {
                 tokens.expires_in = Some(Duration::ZERO);

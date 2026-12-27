@@ -217,6 +217,37 @@ fn one_qualifying_window_is_enough_even_with_other_windows_present() {
     assert!(env.meeting_or_share_active);
 }
 
+#[test]
+fn a_chat_app_window_without_a_meeting_title_is_not_a_meeting() {
+    let env = detect(
+        MONITOR,
+        &[
+            win("Slack", "General", rect(0.0, 0.0, 600.0, 500.0)),
+            win(
+                "Microsoft Teams",
+                "Chat | Team",
+                rect(0.0, 0.0, 600.0, 500.0),
+            ),
+        ],
+        "Pulse",
+    );
+    assert_eq!(env, no_detection());
+}
+
+#[test]
+fn a_call_app_window_whose_title_macos_withholds_still_counts() {
+    let seen = |owner: &str| {
+        detect(
+            MONITOR,
+            &[win(owner, "", rect(0.0, 0.0, 600.0, 500.0))],
+            "Pulse",
+        )
+        .meeting_or_share_active
+    };
+    assert!(seen("Microsoft Teams"));
+    assert!(!seen("Slack"));
+}
+
 // ---- preference gates -------------------------------------------------------------------------
 
 fn env_both() -> Environment {

@@ -1,8 +1,8 @@
 //! Presentation-aware presence and Do-Not-Disturb.
 //!
 //! Donor: CodeRight `presence_dnd.rs` (itself a port of Clyde's `environment.rs`): the overlap
-//! thresholds, the meeting/share keyword tables, the preference gates and the manual-DND layering are
-//! kept verbatim. The platform probe is new: on macOS it reads the real on-screen window list from
+//! thresholds, the preference gates and the manual-DND layering are kept verbatim. The platform
+//! probe is new: on macOS it reads the real on-screen window list from
 //! CoreGraphics (`CGWindowListCopyWindowInfo`, owner names need no permission), on other platforms it
 //! reports an empty observation and `controls_supported() == false` instead of inventing state.
 //!
@@ -200,18 +200,10 @@ fn ignore(owner: &str, title: &str, own_name: &str) -> bool {
 
 fn is_meeting(owner: &str, title: &str) -> bool {
     let (o, t) = (owner.to_ascii_lowercase(), title.to_ascii_lowercase());
-    const OWNERS: [&str; 10] = [
-        "zoom",
-        "zoom.us",
-        "microsoft teams",
-        "teams",
-        "webex",
-        "slack",
-        "feishu",
-        "lark",
-        "tencent meeting",
-        "腾讯会议",
-    ];
+    const OWNERS: [&str; 3] = ["zoom.us", "tencent meeting", "腾讯会议"];
+    // These also chat, so a titled window counts only by its title. Without the Screen Recording
+    // permission macOS gives no title, and then the owner is all there is.
+    const CALL_APPS: [&str; 5] = ["zoom", "teams", "webex", "feishu", "lark"];
     const TITLES: [&str; 14] = [
         "zoom meeting",
         "google meet",
@@ -229,6 +221,7 @@ fn is_meeting(owner: &str, title: &str) -> bool {
         "正在共享",
     ];
     OWNERS.iter().any(|k| o.contains(k))
+        || (t.is_empty() && CALL_APPS.iter().any(|k| o.contains(k)))
         || TITLES.iter().any(|k| t.contains(k))
         || t.contains("正在演示")
 }

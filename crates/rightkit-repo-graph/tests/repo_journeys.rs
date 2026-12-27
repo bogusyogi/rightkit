@@ -142,7 +142,10 @@ fn status(root: &Path) -> Value {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
         last = cli::status(root_str(root), Some(30_000)).expect("status");
-        if last["state"] != "unavailable" {
+        // The same load can end the file comparison early, which the receipt says.
+        let cut_short =
+            last["freshnessReceipt"]["staleSources"]["reason"] == "comparison_budget_exhausted";
+        if last["state"] != "unavailable" && !cut_short {
             break;
         }
     }

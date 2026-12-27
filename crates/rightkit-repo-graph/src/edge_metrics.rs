@@ -102,6 +102,9 @@ pub fn gate_failures(
 ) -> Vec<String> {
     let mut failures = Vec::new();
     for (language, score) in scores {
+        if score.counts.true_positive + score.counts.false_negative == 0 {
+            failures.push(format!("{language}: no oracle fixture"));
+        }
         if score.precision < min_precision {
             failures.push(format!(
                 "{language}: precision {:.3} is below {min_precision:.2}",
@@ -147,5 +150,12 @@ mod tests {
         assert!(score.precision.abs() < 1e-9);
         let scores: BTreeMap<_, _> = [("python".to_owned(), score)].into();
         assert_eq!(gate_failures(&scores, 0.95, 0.80).len(), 2);
+    }
+
+    #[test]
+    fn a_language_without_an_oracle_fixture_fails_the_gate() {
+        let predicted: BTreeMap<_, _> = [("go".to_owned(), BTreeSet::new())].into();
+        let scores = score_by_language(&predicted, &BTreeMap::new());
+        assert!(!gate_failures(&scores, RANK5_MIN_PRECISION, RANK5_MIN_RECALL).is_empty());
     }
 }

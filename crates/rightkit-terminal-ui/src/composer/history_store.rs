@@ -60,14 +60,14 @@ impl HistoryStore {
         if let Some(parent) = self.path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        // Appends and compaction of every session share one lock, so a line
-        // appended by another process cannot land between compaction's load
-        // and its rename (and vanish). Without the lock the line is still
-        // appended; only compaction is skipped until a later append holds it.
+        // Appends and compaction share one lock, so no line lands between
+        // compaction's load and rename. The UI thread waits at most 100 ms for it;
+        // without it the line is still appended (a lost race costs one line, a skip
+        // always would) and only compaction waits for a later append.
         let lock = rightkit_fs::FileLock::try_lock_with(
             &self.path.with_extension("jsonl.lock"),
             rightkit_fs::LockKind::default(),
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(100),
         )
         .ok();
         if rightkit_fs::append_record(

@@ -105,6 +105,23 @@ pub fn launch(name: &str, bytes: &[u8]) -> Option<(String, i64)> {
     launch_at(name, u64::from_le_bytes(raw))
 }
 
+/// App names too common to identify an app by the file name it is launched as.
+const GENERIC_STEMS: &[&str] = &[
+    "setup",
+    "install",
+    "installer",
+    "update",
+    "uninstall",
+    "uninst",
+    "unins000",
+    "launcher",
+    "helper",
+    "application",
+    "program",
+    "start",
+    "main",
+];
+
 /// Fills `last_used` for every app UserAssist has a record of. An app matches when a
 /// recorded launch is inside its (unique) install folder, or when the launched
 /// program or shortcut is named exactly like the app.
@@ -116,6 +133,10 @@ pub fn apply(apps: &mut [Installed], launches: &[(String, i64)]) {
     for (path, at) in launches {
         let entry = by_stem.entry(stem(path)).or_insert(*at);
         *entry = (*entry).max(*at);
+    }
+    let mut name_count: HashMap<String, usize> = HashMap::new();
+    for app in apps.iter() {
+        *name_count.entry(norm(&app.entry.name)).or_insert(0) += 1;
     }
     for app in apps.iter_mut() {
         let mut best: Option<i64> = None;
@@ -135,12 +156,63 @@ pub fn apply(apps: &mut [Installed], launches: &[(String, i64)]) {
                 best = Some(best.map_or(*at, |old| old.max(*at)));
             }
         }
+        // A name shared by two apps, or one too common to mean an app, matches no launch by name.
         let name = norm(&app.entry.name);
+        let shared = name_count.get(&name).is_some_and(|count| *count > 1);
         if name.len() >= 3
+            && !shared
+            && !GENERIC_STEMS.contains(&name.as_str())
             && let Some(at) = by_stem.get(&name)
         {
             best = Some(best.map_or(*at, |old| old.max(*at)));
         }
         app.entry.last_used = best;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply;
+    use crate::apps_windows::{AppEntry, Installed};
+
+    fn app(name: &str, folder: &str) -> Installed {
+        Installed {
+            entry: AppEntry {
+                name: name.to_string(),
+                path: folder.to_string(),
+                bundle_id: None,
+                version: None,
+                size_bytes: 0,
+                last_used: None,
+                running: false,
+                protected: None,
+            },
+            uninstall: None,
+            key_name: name.to_string(),
+            publisher: None,
+            folder: Some(folder.to_string()),
+            icon_source: None,
+            run_folder: None,
+        }
+    }
+
+    #[test]
+    fn same_named_apps_in_different_folders_keep_their_own_last_used() {
+        let mut apps = vec![app("Setup", "C:\\Apps\\One"), app("Setup", "C:\\Apps\\Two")];
+        let launches = vec![
+            ("c:\\apps\\one\\setup.exe".to_string(), 100),
+            ("c:\\apps\\two\\setup.exe".to_string(), 200),
+        ];
+        apply(&mut apps, &launches);
+        assert_eq!(apps[0].entry.last_used, Some(100));
+        assert_eq!(apps[1].entry.last_used, Some(200));
+    }
+
+    #[test]
+    fn generic_launch_name_does_not_date_an_unrelated_app() {
+        let mut apps = vec![app("Setup", "C:\\Apps\\One")];
+        let launches = vec![("d:\\other\\setup.exe".to_string(), 300)];
+        apply(&mut apps, &launches);
+        assert_eq!(apps[0].entry.last_used, None);
     }
 }

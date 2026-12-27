@@ -3,14 +3,19 @@
 //! `query.rs::excerpt_around`.
 
 use crate::fold::{fold, folded_len, FoldOptions};
+use crate::fts::check_identifier;
 
 /// Unicode SOH/STX wrap matches; they never occur in real text, so UIs split on them without an HTML parser.
 pub const MATCH_START: char = '\u{1}';
 pub const MATCH_END: char = '\u{2}';
 
 /// SQL expression selecting an FTS5 snippet over all columns of `fts_table`.
-/// The enclosing query must `MATCH` the same table.
+/// The enclosing query must `MATCH` the same table. `fts_table` must be a plain identifier; when
+/// it is not, the empty string comes back and the enclosing statement fails to prepare.
 pub fn fts_snippet_expr(fts_table: &str, max_tokens: u32) -> String {
+    if check_identifier(fts_table).is_err() {
+        return String::new();
+    }
     format!("snippet({fts_table}, -1, '{MATCH_START}', '{MATCH_END}', '...', {max_tokens})")
 }
 

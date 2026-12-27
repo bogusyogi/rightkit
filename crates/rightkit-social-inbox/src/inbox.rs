@@ -25,7 +25,7 @@
 //! that is not the expected shape is one `unparseable` delivery with no events, never an error (an error
 //! would make the platform retry forever).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rightkit_social_publish::calendar_time as time;
 use rightkit_social_publish::util::{bad, in_txn, parse_input, WriteTxn};
@@ -38,8 +38,8 @@ use crate::protocol::{
     INBOX_STATES,
 };
 use crate::webhook::{
-    decode_body, parse_delivery, scrub, signature_invalid, take_secret, verify_signature, Parsed,
-    MAX_BODY_BYTES,
+    decode_body, parse_delivery, scrub, signature_invalid, take_secret, verify_signature, NewEvent,
+    Parsed, MAX_BODY_BYTES,
 };
 use crate::Fail;
 
@@ -311,6 +311,30 @@ fn body_hash(body: &[u8]) -> String {
     rightkit_crypto::hex_encode(&rightkit_crypto::sha256(body))
 }
 
+/// How many events the loop in `store_delivery` inserts. An event whose platform id is already stored, or
+/// repeated earlier in the same body, is skipped there, so it is not counted here.
+fn count_new_events(
+    events: &[NewEvent],
+    mut seen: impl FnMut(&str, &str, Option<&str>) -> Result<bool, Fail>,
+) -> Result<i64, Fail> {
+    let mut repeated: HashSet<(&'static str, String, Option<String>)> = HashSet::new();
+    let mut count = 0_i64;
+    for event in events {
+        if !event.oversize && event.kind != "other" {
+            if let Some(pid) = &event.platform_event_id {
+                let key = (event.kind, pid.clone(), event.recipient.clone());
+                if !repeated.insert(key)
+                    || seen(event.kind, pid.as_str(), event.recipient.as_deref())?
+                {
+                    continue;
+                }
+            }
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 fn store_delivery(
     store: &dyn InboxStore,
     platform: &str,
@@ -332,7 +356,9 @@ fn store_delivery(
             Parsed::Unparseable(why) => ("unparseable", Some(why), None, Vec::new()),
         };
         let body_bytes = i64::try_from(body.len()).unwrap_or(i64::MAX);
-        let event_count = i64::try_from(events.len()).unwrap_or(i64::MAX);
+        let event_count = count_new_events(&events, |kind, pid, recipient| {
+            store.platform_event_seen(platform, kind, pid, recipient)
+        })?;
         store.insert_delivery(&NewDelivery {
             body_sha256: &sha,
             platform,
@@ -497,17 +523,24 @@ pub fn require_human(by: &str) -> Result<String, Fail> {
     }
 }
 
+/// A value outside the state list is malformed input, not a forbidden move.
+fn check_state(state: &str) -> Result<(), Fail> {
+    if INBOX_STATES.contains(&state) {
+        Ok(())
+    } else {
+        Err(bad(format!(
+            "state must be one of {}",
+            INBOX_STATES.join(", ")
+        )))
+    }
+}
+
 /// `inbox.set_state`: a person marks an event `open`, `handled` or `ignored`. Records who and when.
 /// Sends nothing.
 pub fn set_state(store: &dyn InboxStore, input: Value) -> Result<Value, Fail> {
     let req: InboxSetStateInput = parse_input(input, "inbox.set_state")?;
     let by = require_human(&req.by)?;
-    if !INBOX_STATES.contains(&req.state.as_str()) {
-        return Err((
-            "invalid_transition",
-            format!("state must be one of {}", INBOX_STATES.join(", ")),
-        ));
-    }
+    check_state(&req.state)?;
     let note = req.note.trim().to_string();
     if note.chars().count() > MAX_NOTE_CHARS {
         return Err(bad(format!("note is over {MAX_NOTE_CHARS} characters")));
@@ -565,6 +598,33 @@ mod tests {
         assert_eq!(
             body_hash(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn an_unknown_state_is_bad_input() {
+        assert_eq!(check_state("handled"), Ok(()));
+        assert_eq!(check_state("bogus").expect_err("unknown").0, "bad_input");
+    }
+
+    #[test]
+    fn a_repeated_platform_event_id_is_counted_once() {
+        let comment = |pid: &str| NewEvent {
+            recipient: Some("page".into()),
+            recipient_cut: false,
+            kind: "comment",
+            platform_event_id: Some(pid.into()),
+            sender_id: None,
+            text: None,
+            event_time: None,
+            oversize: false,
+            raw_json: "{}".into(),
+        };
+        let events = vec![comment("c1"), comment("c1"), comment("c2")];
+        assert_eq!(count_new_events(&events, |_, _, _| Ok(false)), Ok(2));
+        assert_eq!(
+            count_new_events(&events, |_, pid, _| Ok(pid == "c2")),
+            Ok(1)
         );
     }
 }

@@ -133,6 +133,16 @@ impl WindowsService {
         self.exchange_with(request, password, BUSY_TRIES)
     }
 
+    /// A request that must come back ok: the refusal, or `unknown` when no reply came.
+    fn checked(&self, request: Value, unknown: PhoneError) -> Result<Value, PhoneError> {
+        match self.exchange(request, None) {
+            Ok(reply) if reply.get("ok") == Some(&Value::Bool(true)) => Ok(reply),
+            Ok(reply) => Err(self.refused(&reply)),
+            Err(Exchange::NotSent(e)) => Err(e),
+            Err(Exchange::Unknown) => Err(unknown),
+        }
+    }
+
     fn ping(&'static self) -> Result<Value, Exchange> {
         static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
         let claimed = rightkit_wait::named("the admin ping already in flight").poll_until(
@@ -288,16 +298,7 @@ impl WindowsService {
     }
 
     pub fn enrolled_keys(&self) -> Result<Vec<(String, String, bool)>, PhoneError> {
-        let reply = match self.exchange(json!({ "v": 1, "op": "keys" }), None) {
-            Ok(reply) => reply,
-            Err(Exchange::NotSent(e)) => return Err(e),
-            Err(Exchange::Unknown) => {
-                return Err(self.unanswered());
-            }
-        };
-        if reply.get("ok") != Some(&Value::Bool(true)) {
-            return Err(self.refused(&reply));
-        }
+        let reply = self.checked(json!({ "v": 1, "op": "keys" }), self.unanswered())?;
         let text =
             |k: &Value, key: &str| k.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         Ok(reply
@@ -330,40 +331,22 @@ impl WindowsService {
             "computerId": computer_id, "sig": sig_hex,
             "message": message.iter().map(|b| format!("{b:02x}")).collect::<String>(),
         });
-        let reply = match self.exchange(request, None) {
-            Ok(reply) => reply,
-            Err(Exchange::NotSent(e)) => return Err(e),
-            Err(Exchange::Unknown) => {
-                return Err(PhoneError::retry(
-                    "service_unreachable",
-                    format!(
-                        "the elevated {} service did not answer; nothing was approved",
-                        self.app
-                    ),
-                ));
-            }
-        };
-        if reply.get("ok") == Some(&Value::Bool(true)) {
-            Ok(())
-        } else {
-            Err(self.refused(&reply))
-        }
+        let unknown = PhoneError::retry(
+            "service_unreachable",
+            format!(
+                "the elevated {} service did not answer; nothing was approved",
+                self.app
+            ),
+        );
+        self.checked(request, unknown)?;
+        Ok(())
     }
 
     pub fn owner_keys(&self) -> Result<Option<Vec<OwnerKeyRow>>, PhoneError> {
         if !self.service_image().is_file() {
             return Ok(None);
         }
-        let reply = match self.exchange(json!({ "v": 1, "op": "owner_keys" }), None) {
-            Ok(reply) => reply,
-            Err(Exchange::NotSent(e)) => return Err(e),
-            Err(Exchange::Unknown) => {
-                return Err(self.unanswered());
-            }
-        };
-        if reply.get("ok") != Some(&Value::Bool(true)) {
-            return Err(self.refused(&reply));
-        }
+        let reply = self.checked(json!({ "v": 1, "op": "owner_keys" }), self.unanswered())?;
         let text =
             |k: &Value, key: &str| k.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         Ok(Some(
@@ -527,19 +510,10 @@ impl Elevator for WinElevator {
         argv: &[String],
         cwd: Option<&str>,
     ) -> Result<(Vec<String>, String, String), PhoneError> {
-        let reply = match self.0.exchange(
+        let reply = self.0.checked(
             json!({ "v": 1, "op": "check", "argv": argv, "cwd": cwd }),
-            None,
-        ) {
-            Ok(reply) => reply,
-            Err(Exchange::NotSent(e)) => return Err(e),
-            Err(Exchange::Unknown) => {
-                return Err(self.0.unanswered());
-            }
-        };
-        if reply.get("ok") != Some(&Value::Bool(true)) {
-            return Err(self.0.refused(&reply));
-        }
+            self.0.unanswered(),
+        )?;
         let text = |key: &str| reply.get(key).and_then(Value::as_str).map(str::to_string);
         let argv: Option<Vec<String>> = reply.get("argv").and_then(Value::as_array).map(|a| {
             a.iter()

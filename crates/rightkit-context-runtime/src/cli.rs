@@ -5176,9 +5176,7 @@ pub fn run_cortex_durable_cli_from(argv: &[&str]) -> Result<(), String> {
 }
 
 fn secret_value_looks_credible(value: &str) -> bool {
-    let value = value
-        .trim()
-        .trim_matches(|character: char| matches!(character, '`' | '\'' | '"' | ',' | ';'));
+    let value = value.trim().trim_matches(['`', '\'', '"', ',', ';']);
     if value.is_empty()
         || value.starts_with(['<', '[', '{'])
         || [

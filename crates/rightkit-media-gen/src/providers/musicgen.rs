@@ -393,7 +393,6 @@ mod tokenizer {
                 if best[i] <= NEG / 2.0 {
                     continue;
                 }
-                let mut covered = false;
                 if let Some(ids) = heads.get(&bytes[i]) {
                     for &id in ids {
                         let p = self.pieces[id].0.as_bytes();
@@ -404,7 +403,6 @@ mod tokenizer {
                             continue;
                         }
                         if bytes[i..].starts_with(p) {
-                            covered = true;
                             let j = i + p.len();
                             let score = best[i] + self.pieces[id].1;
                             if score > best[j] {
@@ -415,13 +413,11 @@ mod tokenizer {
                     }
                 }
                 // Byte fallback: always a valid one-byte step.
-                if !covered || true {
-                    if let Some(id) = self.byte_ids[bytes[i] as usize] {
-                        let score = best[i] + self.pieces[id as usize].1;
-                        if score > best[i + 1] {
-                            best[i + 1] = score;
-                            prev[i + 1] = Some((i, id));
-                        }
+                if let Some(id) = self.byte_ids[bytes[i] as usize] {
+                    let score = best[i] + self.pieces[id as usize].1;
+                    if score > best[i + 1] {
+                        best[i + 1] = score;
+                        prev[i + 1] = Some((i, id));
                     }
                 }
             }

@@ -51,10 +51,10 @@ pub fn roster_router_name() -> &'static str {
         .unwrap_or(DEFAULT_ROSTER_ROUTER_NAME)
 }
 
-/// Chooses how a saved checkpoint is applied to a planned graph. `false` (the default) replaces
-/// every planned node with the saved one. `true` adopts a saved node only when it is `Done` and
-/// the planned node has the same title, role, done-when and dependencies, and drops saved outputs
-/// of nodes that did not resume, so a changed plan never inherits stale results. Call once at
+/// Chooses how a saved checkpoint is applied to a planned graph. `true` (the default) adopts a
+/// saved node only when it is `Done` and the planned node has the same title, role, done-when and
+/// dependencies, and drops saved outputs of nodes that did not resume, so a changed plan never
+/// inherits stale results. `false` replaces every planned node with the saved one. Call once at
 /// start-up; returns `false` when one was already set.
 pub fn set_strict_checkpoint_resume(strict: bool) -> bool {
     STRICT_CHECKPOINT_RESUME.set(strict).is_ok()
@@ -62,7 +62,7 @@ pub fn set_strict_checkpoint_resume(strict: bool) -> bool {
 
 /// Whether strict checkpoint resume is in force.
 pub fn strict_checkpoint_resume() -> bool {
-    STRICT_CHECKPOINT_RESUME.get().copied().unwrap_or(false)
+    STRICT_CHECKPOINT_RESUME.get().copied().unwrap_or(true)
 }
 
 /// Chooses the skeletonizer that `handoff_brief` and `repo_map` use. [`SkeletonVariant::Standard`]

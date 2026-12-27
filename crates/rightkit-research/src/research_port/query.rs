@@ -25,10 +25,10 @@ pub fn persist(
     let text = format!("{}\n", query.trim_end());
     fs::create_dir_all(run_dir)?;
     let query_path = run_dir.join("query.md");
-    fs::write(&query_path, &text)?;
+    super::common::atomic_write_text(&query_path, &text)?;
     if let Some(contract) = wrapper_contract {
         let contract_text = format!("{}\n", contract.trim_end());
-        fs::write(run_dir.join("request-contract.md"), contract_text)?;
+        super::common::atomic_write_text(&run_dir.join("request-contract.md"), &contract_text)?;
     }
     let mut hasher = Sha256::new();
     hasher.update(text.as_bytes());

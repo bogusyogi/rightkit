@@ -94,6 +94,14 @@ const MAX_REPLY_ATTEMPTS: u32 = 3;
 /// How far back reply routes are restored on start.
 const ROUTE_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 
+/// A parked queued reply: what the day cutoff needs.
+#[derive(Clone)]
+struct Parked {
+    id: String,
+    ts: u64,
+    device: String,
+}
+
 #[derive(Default)]
 struct State {
     last_error: Option<String>,
@@ -110,6 +118,9 @@ struct State {
     outbound_inflight: HashSet<String>,
     /// Post attempts per queued reply.
     outbound_attempts: HashMap<String, u32>,
+    /// Queued replies that used up their attempts, by file: read once, and not again
+    /// until their day is up.
+    outbound_parked: HashMap<std::path::PathBuf, Parked>,
     /// Reply listeners for stored routes were recreated since the hub started.
     listeners_restored: bool,
     /// Reply-route listener keys from the last scan of the routes folder, with the folder's
@@ -1028,7 +1039,7 @@ fn links_pass(store: &Store) {
                 remote.extend(listing.chats.iter().map(|c| StatusChat {
                     name: c.name.clone(),
                     kind: c.kind.clone(),
-                    status: chat_status(&c.kind, &c.status),
+                    status: c.status.clone(),
                     device: r.link.device.clone(),
                     local: false,
                     cwd: c.cwd.clone(),
@@ -1136,17 +1147,61 @@ fn retry_outbound(store: &Store) {
     // The queue is read, not emptied: a reply stays in its file until it is sent. Taking every
     // file out and writing back the ones not sent was a forced write per waiting reply on
     // every tick, for as long as it waited.
-    let pending = {
+    // A reply that used up its attempts waits for the day cutoff unopened: it is read once.
+    let (pending, parked) = {
         let _lock = outbox();
-        store.outbound()
+        let files = store.outbound_paths();
+        state()
+            .outbound_parked
+            .retain(|file, _| files.contains(file));
+        let mut pending = Vec::new();
+        let mut parked = Vec::new();
+        for file in files {
+            let known = state().outbound_parked.get(&file).cloned();
+            if let Some(entry) = known {
+                parked.push(entry);
+                continue;
+            }
+            let Some(env) = store.outbound_at(&file) else {
+                continue;
+            };
+            let tries = state().outbound_attempts.get(&env.id).copied().unwrap_or(0);
+            if tries >= MAX_REPLY_ATTEMPTS {
+                let entry = Parked {
+                    id: env.id.clone(),
+                    ts: env.ts,
+                    device: env.to.device.clone(),
+                };
+                state().outbound_parked.insert(file, entry.clone());
+                parked.push(entry);
+            } else {
+                pending.push(env);
+            }
+        }
+        pending.sort_by_key(|env: &Envelope| env.ts);
+        (pending, parked)
     };
     // Attempt counts of replies no longer queued (posted, or their file removed) are dropped, so
     // the map holds at most the queued replies, not every reply that ever failed (issue #501).
     {
-        let queued: HashSet<&str> = pending.iter().map(|env| env.id.as_str()).collect();
+        let queued: HashSet<String> = pending
+            .iter()
+            .map(|env| env.id.clone())
+            .chain(parked.iter().map(|entry| entry.id.clone()))
+            .collect();
         state()
             .outbound_attempts
             .retain(|id, _| queued.contains(id.as_str()));
+    }
+    let now = super::envelope::now_ms();
+    for entry in &parked {
+        if now.saturating_sub(entry.ts) > super::ENVELOPE_MAX_AGE_MS {
+            note(format!(
+                "Gave up sending a reply to {}: it is more than a day old.",
+                entry.device
+            ));
+            unqueue_reply(store, &entry.id);
+        }
     }
     let began = Instant::now();
     for env in pending {
@@ -1360,6 +1415,12 @@ pub fn on_local_reply(reply: ReplyMessage) {
 struct WorkerSlot;
 
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
+/// Control request threads running: the reader's cap, so a burst never starts a thread each.
+static CONTROL_THREADS: AtomicUsize = AtomicUsize::new(0);
+/// The answer to a request the hub has no room for.
+fn busy_answer() -> Value {
+    json!({"ok": true, "status": "unknown", "detail": "hub busy, try again"})
+}
 
 impl WorkerSlot {
     fn take() -> Option<WorkerSlot> {
@@ -1433,7 +1494,7 @@ fn handle_control_inner(request: &Request) -> Value {
         return json!({"ok": true, "status": "refused", "detail": detail});
     }
     let Some(_slot) = WorkerSlot::take() else {
-        return json!({"ok": true, "status": "unknown", "detail": "hub busy, try again"});
+        return busy_answer();
     };
     match request.op.as_str() {
         "deliver" => {
@@ -1538,7 +1599,7 @@ fn receive_request(store: &Store, request: &Request) -> Value {
 
 // ---- status ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusLink {
     pub device: String,
@@ -1553,7 +1614,7 @@ pub struct StatusLink {
 }
 
 /// One chat as the page lists it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusChat {
     pub name: String,
@@ -1572,12 +1633,6 @@ pub struct StatusChat {
     pub unread: usize,
     /// Messages the inbox size cap dropped before they were read (chats here only).
     pub evicted: u64,
-}
-
-/// Claude: busy/idle from its registry. Codex: active when its thread was written to in the
-/// last ten minutes, else idle (the roster decides; no open-chat registry exists).
-fn chat_status(_kind: &str, status: &str) -> String {
-    status.to_string()
 }
 
 /// What the hub's page shows.
@@ -1601,11 +1656,31 @@ pub fn status_fingerprint() -> u64 {
     let snapshot = current_snapshot();
     let state = state();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{:?}", snapshot.as_ref().map(|s| &s.sessions)).hash(&mut hasher);
-    format!("{:?}", state.remote_chats).hash(&mut hasher);
-    format!("{:?}", state.link_state).hash(&mut hasher);
+    snapshot.is_some().hash(&mut hasher);
+    for session in snapshot.iter().flat_map(|s| s.sessions.iter()) {
+        hash_local_session(session, &mut hasher);
+    }
+    state.remote_chats.hash(&mut hasher);
+    state.link_state.hash(&mut hasher);
     state.last_error.hash(&mut hasher);
     hasher.finish()
+}
+
+/// Hashes every field of one local chat, so a change `status` shows always moves the fingerprint.
+fn hash_local_session(session: &LocalSession, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    session.id.hash(hasher);
+    session.kind.hash(hasher);
+    session.name.hash(hasher);
+    session.cwd.hash(hasher);
+    session.status.hash(hasher);
+    session.updated_ms.hash(hasher);
+    session.liveness.hash(hasher);
+    session.pid.hash(hasher);
+    session.messaging_socket.hash(hasher);
+    session.peer_protocol.hash(hasher);
+    session.entrypoint.hash(hasher);
+    session.raw.to_string().hash(hasher);
 }
 
 pub fn status() -> Status {
@@ -1625,7 +1700,7 @@ pub fn status() -> Status {
             StatusChat {
                 name: s.name.clone(),
                 kind: s.kind.clone(),
-                status: chat_status(&s.kind, &s.status),
+                status: s.status.clone(),
                 device: alias.clone(),
                 local: true,
                 cwd: s.cwd.clone(),
@@ -1726,17 +1801,32 @@ pub(super) fn control_pass<H: ControlHost>(
     }
     host.stage(3);
     for request in taken.requests {
-        let (host, store) = (host.clone(), open.clone());
-        std::thread::spawn(move || {
-            let reply =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle_control(&request)))
-                    .unwrap_or_else(|_| {
-                        host.handler_panicked();
-                        json!({"ok": false, "error": H::HANDLER_FAILED})
-                    });
-            control::reply(&store, &request.id, &reply);
+        let (thread_host, thread_store, thread_request) =
+            (host.clone(), open.clone(), request.clone());
+        let started = spawn_bounded(
+            &CONTROL_THREADS,
+            MAX_CONTROL_WORKERS,
+            "chat-control",
+            move || {
+                let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handle_control(&thread_request)
+                }))
+                .unwrap_or_else(|_| {
+                    thread_host.handler_panicked();
+                    json!({"ok": false, "error": H::HANDLER_FAILED})
+                });
+                control::reply(&thread_store, &thread_request.id, &reply);
+                thread_host.replied();
+            },
+        );
+        if !started {
+            // No thread is free, so the reader answers busy itself, as `handle_control` would.
+            if request.op == "deliver" {
+                control::settle_unkept(open, &request);
+            }
+            control::reply(open, &request.id, &busy_answer());
             host.replied();
-        });
+        }
     }
     taken
         .error

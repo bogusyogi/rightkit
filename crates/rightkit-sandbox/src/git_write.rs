@@ -107,7 +107,13 @@ pub fn run_git_write(
     let required = required(&filters);
     let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let command = |folder: &Path| {
-        SandboxCommand::new(&git)
+        let command = SandboxCommand::new(&git);
+        let command = if cfg!(windows) {
+            command.env("GIT_CONFIG_GLOBAL", nowhere)
+        } else {
+            command
+        };
+        command
             .args(["-c", "core.fsmonitor=false", "-c"])
             .arg(format!("core.hooksPath={nowhere}"))
             .args(as_arguments(&listed))
@@ -173,8 +179,9 @@ fn finished(
     output
 }
 
-/// Windows: an app container cannot read the user's own git settings, and git goes on without them. The
-/// ones that decide what lands in the files, as `config` lists them.
+/// Windows: an app container cannot read the user's own git settings, and git stops at a settings file it
+/// can see and not read, so [`run_git_write`] names no such file. The ones that decide what lands in the
+/// files, as `config` lists them.
 fn settings_out_of_reach(folder: &Path, timeout: Duration) -> io::Result<Vec<u8>> {
     if !cfg!(windows) {
         return Ok(Vec::new());

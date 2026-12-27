@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Fixed: the `Debug` output of `PublishDriveInput` prints its bearer token as `<redacted>`. Not compiled.
+- Fixed: an account id of `.` or `..` is refused, so it is never stored as a pacing key or used as a URL path segment. Not compiled.
 - Civil time zones come from `rightkit_time::zones`; `rightkit-time` 0.1.6 or newer. Not compiled. (RightKit audit F)
 - Security (not compiled): base URLs, media URLs and the LinkedIn upload-token rule read hosts with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); Instagram's host check no longer passes `localhost.`.
 
@@ -11,6 +13,7 @@
 - Breaking: `machine::step_once`, `machine::reconcile_once` and `drive::run` take `&dyn PublishGate` and ask the text gate and the claim check again immediately before every write; `step_once` and `reconcile_once` now call `require_role` first; `platforms::youtube::send` and `platforms::tiktok::send`, which wrote with neither, are crate-private. Not compiled.
 - Security: error text goes through `rightkit_logs::redact_json_pairs_with_marker` instead of an own copy, which missed a token after a quote that opened nothing. Not compiled.
 - Added (#1497): `lookup::lookup_unknown` (`publish.lookup_unknown`) reads the recent posts of an `outcome_unknown` X, Mastodon, Threads, Facebook or LinkedIn job and answers `found`, `not_found`, `ambiguous` or `lookup_failed`. It never creates and never changes the job; `publish.resolve_unknown` records the outcome. Listing endpoints are the documented ones, unverified against live accounts.
+- TikTok video URLs must be https with a public host; plain http is accepted only for a loopback dev endpoint. Not compiled.
 
 ## 0.2.1
 

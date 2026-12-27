@@ -73,15 +73,11 @@
 //!
 //! # Gaps (out of allowlist for this lane)
 //!
-//! - Nothing yet calls `PendingCredentialRequests::insert` to actually raise a
-//!   request, and no `ProtocolEvent::CredentialRequested` /
-//!   `CredentialResolved` pair exists yet (parallel to
-//!   `ToolApprovalRequested` / `ToolApprovalResolved` in
-//!   `rightkit_agent_engine_protocol`) to announce one over the wire. Raising a request
-//!   from a running tool, and emitting those events, requires touching
-//!   `engine_permission_flow.rs`, `engine_tool_dispatch_approval.rs`, the
-//!   protocol crate, and `mobile_runtime/src/ffi.rs` — none of which are in
-//!   this lane's allowlist.
+//! - `engine_tool_dispatch_execute.rs` raises a request with
+//!   `PendingCredentialRequests::insert` and emits the `CredentialRequested` and
+//!   `CredentialResolved` events, but nothing in this crate calls [`record_requested`] or
+//!   [`record_outcome`], so no decision-log row is written. Wiring them needs a decision log
+//!   the engine does not own yet.
 //! - The actual "does the running tool have the credential it needs" check —
 //!   i.e. where a tool would detect the gap and call into this module instead
 //!   of just failing — is not implemented here; that requires touching each

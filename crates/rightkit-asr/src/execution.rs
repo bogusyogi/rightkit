@@ -235,7 +235,11 @@ impl ModelConfig {
                 let mut coreml = CoreML::default().with_compute_units(ComputeUnits::CPUAndGPU);
 
                 if let Some(cache_dir) = &self.coreml_cache_dir {
-                    coreml = coreml.with_model_cache_dir(cache_dir.to_string_lossy());
+                    // A lossy path would send compiled models to a different folder.
+                    let dir = cache_dir.to_str().ok_or_else(|| {
+                        crate::error::Error::Config("the CoreML cache directory is not valid UTF-8".into())
+                    })?;
+                    coreml = coreml.with_model_cache_dir(dir);
                 }
 
                 builder.with_execution_providers([

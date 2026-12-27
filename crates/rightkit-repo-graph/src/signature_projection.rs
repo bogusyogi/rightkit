@@ -177,7 +177,7 @@ pub fn project_symbol_signatures(
         .collect();
 
     rows.sort_by(|a, b| {
-        // `localeCompare(String(value))` is the legacy ordering contract.
+        // Byte order of `String(value)` is the ordering contract, not `localeCompare`.
         // The final id tie-break makes equal path/name rows deterministic
         // even when provider node order changes.
         let a_path = js_string(a.get("path").unwrap_or(&Value::Null));

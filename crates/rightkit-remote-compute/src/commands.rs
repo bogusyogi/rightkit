@@ -223,7 +223,7 @@ fn worker_action_locked(
     };
 
     // Budget gate: refuse billable transitions once the recorded spend reaches
-    // the worker's cap (0 = uncapped record-keeping only).
+    // the worker's cap (0 = uncapped). Advisory: spend is the caller's cost_usd; rental.rs enforces the limit.
     let over_budget = |w: &Value| {
         let b = w["budget_usd"].as_f64().unwrap_or(0.0);
         b > 0.0 && w["accrued_usd"].as_f64().unwrap_or(0.0) >= b
@@ -514,7 +514,15 @@ fn worker_action_locked(
                         })
                         .unwrap_or_default();
                     rental::destroyed_gone(&mut w, &iid, how);
-                    let settlement = rental::settle(ctx, &mut w)?;
+                    let settlement = match rental::settle(ctx, &mut w) {
+                        Ok(settlement) => settlement,
+                        Err(e) => {
+                            // The confirmed-gone record is kept even when settling fails.
+                            workers[idx] = w;
+                            save_workers(ctx, &workers)?;
+                            return Err(e);
+                        }
+                    };
                     worker_event(
                         &mut w,
                         "resolve_destroy",

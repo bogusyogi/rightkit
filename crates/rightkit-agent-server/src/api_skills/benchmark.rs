@@ -53,7 +53,9 @@ async fn run_skill_proposal_benchmark_handler(
             let report = state
                 .benchmark_role(&role, &model, &goal, repeats, &session_id)
                 .await;
-            crate::api_benchmarks::record_benchmark_history(&state, &report).await;
+            crate::api_benchmarks::record_benchmark_history(&state, &report)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             let score = report.success_rate();
             let benchmark_id = body
                 .benchmark_id

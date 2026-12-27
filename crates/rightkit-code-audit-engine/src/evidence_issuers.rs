@@ -1,6 +1,9 @@
 //! Host-owned issuer enrollment and Ed25519 provenance verification for
 //! imported artifact evidence.
 //!
+//! Issuer enrollment is not available on Windows: its file permissions cannot be
+//! verified there, so no issuer loads and imported authenticated evidence is refused.
+//!
 //! `<state root>/audit-evidence-issuers.json` (0600, owner-only parent,
 //! outside every audited root, same hardening as `host_owner`) binds an issuer
 //! id to an Ed25519 public key and the repositories, workflows and subjects it
@@ -296,5 +299,5 @@ fn read_trusted(path: &Path, audited: &[PathBuf]) -> Result<Vec<u8>, String> {
 
 #[cfg(not(unix))]
 fn read_trusted(_path: &Path, _audited: &[PathBuf]) -> Result<Vec<u8>, String> {
-    Err("issuer enrollment permissions cannot be verified on this platform".into())
+    Err("issuer enrollment is not available on Windows".into())
 }

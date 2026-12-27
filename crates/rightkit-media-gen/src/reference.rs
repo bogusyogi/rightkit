@@ -75,7 +75,10 @@ pub fn save_png_in(dir: &Path, input: &Value) -> Result<Value, GenError> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let path = dir.join(format!("{stamp}-{name}"));
+    let path = dir.join(format!(
+        "{stamp}-{}-{name}",
+        rightkit_logs::identity::random_uuid()
+    ));
     std::fs::create_dir_all(dir).map_err(|e| GenError::new("io_error", e.to_string()))?;
     rightkit_fs::atomic_write(&path, &bytes)
         .map_err(|e| GenError::new("io_error", e.to_string()))?;
@@ -113,6 +116,18 @@ mod tests {
         assert_eq!(sanitise_name("../../etc/pass wd.png"), "pass_wd.png");
         assert_eq!(sanitise_name("C:\\x\\..\\.."), "reference.png");
         assert_eq!(sanitise_name(""), "reference.png");
+    }
+
+    #[test]
+    fn same_name_saves_never_share_a_path() {
+        let dir = scratch("same");
+        let mut png = PNG_SIGNATURE.to_vec();
+        png.extend_from_slice(b"rest");
+        let input = json!({"png_base64": b64(&png), "name": "mask.png"});
+        let a = save_png_in(&dir, &input).unwrap();
+        let b = save_png_in(&dir, &input).unwrap();
+        assert_ne!(a["path"], b["path"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

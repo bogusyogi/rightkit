@@ -47,6 +47,7 @@ impl RunBreaker {
     /// unwritable state file is an error, never an admission.
     pub fn admit(&self, path: &Path, now_ms: i64) -> Result<Admission, String> {
         let _guard = self.lock();
+        let _file = lock_file(path)?;
         let mut state = load(path)?;
         state
             .starts
@@ -85,8 +86,27 @@ impl RunBreaker {
 
     pub fn reset(&self, path: &Path) -> Result<(), String> {
         let _guard = self.lock();
+        let _file = lock_file(path)?;
         save(path, &State::default())
     }
+}
+
+/// An inter-process lock on a file that stays beside the state file, so two processes cannot both admit.
+fn lock_file(path: &Path) -> Result<std::fs::File, String> {
+    if let Some(dir) = path.parent() {
+        rightkit_fs::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(std::path::PathBuf::from(name))
+        .map_err(|e| e.to_string())?;
+    file.lock().map_err(|e| e.to_string())?;
+    Ok(file)
 }
 
 fn load(path: &Path) -> Result<State, String> {

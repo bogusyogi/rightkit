@@ -1,6 +1,19 @@
 # Changelog
 ## 0.3.0
 
+- Fixed: `claude_homes` reads `policy.json` under the same 1 MiB cap as the offline-reply proof; an oversized file lists no extra homes. Not compiled.
+- Fixed: a damaged Claude open-chats file is an error that `remember` refuses to overwrite, and `remember` is locked across its read and write. Not compiled.
+- Fixed: a Codex wake claims its one-turn marker with an exclusive create, so two deliveries to one idle thread cannot both start a turn. Not compiled.
+- Fixed: a Codex capability probe no longer holds the cache lock, so other Codex deliveries do not wait behind it. Not compiled.
+- Fixed: the Codex app socket connect is bounded by the discovery budget. Not compiled.
+- Fixed: the account home or a filesystem root is never taken as a chat's folder from a hook payload's working folder. Not compiled.
+- Fixed: a link whose listing poll panicked is listed as failed, not dropped. Not compiled.
+- Fixed: a damaged delivery record refuses the delivery instead of being rewritten empty. Not compiled.
+- Fixed: a `policy.json` with a byte-order mark is read, not treated as untrusted. Not compiled.
+- Fixed: acknowledging an unreadable inbox does not move the read cursor. Not compiled.
+- Fixed: two first runs in one folder share one session id. Not compiled.
+- Changed: a long transcript's cold read keeps only the values within its entry budget. Not compiled.
+
 - **Fixed** (not compiled): an installed and approved Codex plugin was always reported as not installed; the table names were compared with quotes the reader had removed.
 - Additive, moved from an app, not compiled: `chat::cli::run` records an Antigravity chat itself (`antigravity::register_host`) before any command, warning under `CliHost::program` (the brand command by default).
 - Additive, moved from a host, not compiled: `chat::cross_user::engine_call_or`, the cross-user call with its fall back to the local engine.
@@ -48,6 +61,11 @@
 - Fix (bogusyogi/rightkit#2469): the "no chat matches" error no longer quotes the name twice.
 - Fix (bogusyogi/rightkit#2469): a restarted named chat is matched by its listed title, profile label included, not the raw registry name. An unnamed chat is still refused: its title is only the folder name, which any other unnamed chat there shares.
 - Fix: `Store::reply_routes_since` returns nothing, instead of panicking, for a time the system cannot represent.
+- A burst of more than 64 chat requests at once gets a busy answer from the hub instead of each starting a thread. Not compiled.
+- Plugin folder discovery now agrees with plugin health: a plugin installed only from a marketplace folder is found, and a linked plugin list is ignored. Not compiled.
+- Linking a computer gives up after one 60-second wait across all its command candidates, not one wait per candidate. Not compiled.
+- A linked-computers list that cannot be read is logged instead of silently counting as no linked computers. Not compiled.
+- Reading unread chat messages now reports an unreadable inbox file as an error instead of as no messages. Not compiled. Not compiled.
 
 ## 0.2.17
 

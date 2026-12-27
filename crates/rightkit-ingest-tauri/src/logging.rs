@@ -9,7 +9,7 @@
 //! subscriber coexist without panicking.
 //!
 //! The stderr/protocol contract lives in `engine_supervisor.rs`
-//! (`stderr_loop`); this module is shell-only.
+//! (`log_stderr_line`); this module is shell-only.
 
 use std::io;
 use std::path::Path;

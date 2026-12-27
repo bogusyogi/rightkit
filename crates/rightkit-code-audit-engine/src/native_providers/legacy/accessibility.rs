@@ -9,6 +9,7 @@ use super::common::{
     denominator, finding, has_ascii_case_insensitive, line_at, occurrences_ascii_case_insensitive,
     source_files, ProviderInput,
 };
+use crate::inventory::{InventoryDenominator, InventoryEntry};
 
 const EXTENSIONS: &[&str] = &[
     "html", "htm", "jsx", "tsx", "vue", "svelte", "astro", "css", "scss", "sass", "less",
@@ -163,12 +164,12 @@ fn scan_file(
             line_at(text, offset),
         );
     }
+    let lower = text.to_ascii_lowercase();
     for (start, end) in tag_ranges(text, "button") {
         let open = &text[start..end];
         if has_attr(open, &["aria-label", "aria-labelledby", "title"]) {
             continue;
         }
-        let lower = text.to_ascii_lowercase();
         let close = lower[end..]
             .find("</button>")
             .map(|index| end + index)
@@ -313,11 +314,20 @@ pub fn run_accessibility_suite(
     input: &ProviderInput<'_>,
 ) -> Result<serde_json::Value, crate::error::AuditError> {
     let selected = denominator(input)?;
-    let (files, mut gaps) = source_files(input, &selected);
+    let (files, gaps) = source_files(input, &selected);
+    Ok(suite_analysis(&selected, &files, gaps))
+}
+
+/// The suite over files already read for `selected`; `gaps` are the read gaps.
+fn suite_analysis(
+    selected: &InventoryDenominator,
+    files: &[(InventoryEntry, String)],
+    mut gaps: Vec<String>,
+) -> serde_json::Value {
     let mut findings = Vec::new();
     let mut locations = BTreeMap::new();
     let mut scanned = Vec::new();
-    for (entry, text) in &files {
+    for (entry, text) in files {
         if !is_source(&entry.path) || is_non_dom(&entry.path, text) {
             continue;
         }
@@ -328,9 +338,7 @@ pub fn run_accessibility_suite(
         gaps.push("accessibility-denominator-zero".into());
     }
     findings.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(
-        json!({"provider":"accessibility.internal-suite", "phase":"static-source", "applicable":!scanned.is_empty(), "required":!scanned.is_empty(), "status":if findings.is_empty(){"pass"}else{"fail"}, "complete":gaps.is_empty(), "coverage":{"expectedFiles":selected.entries.len(),"scannedFiles":scanned.len(),"scanned":scanned}, "findings":findings, "coverageGaps":gaps, "degradation":[] }),
-    )
+    json!({"provider":"accessibility.internal-suite", "phase":"static-source", "applicable":!scanned.is_empty(), "required":!scanned.is_empty(), "status":if findings.is_empty(){"pass"}else{"fail"}, "complete":gaps.is_empty(), "coverage":{"expectedFiles":selected.entries.len(),"scannedFiles":scanned.len(),"scanned":scanned}, "findings":findings, "coverageGaps":gaps, "degradation":[] })
 }
 
 pub fn execute(
@@ -338,6 +346,7 @@ pub fn execute(
 ) -> Result<rightkit_evidence_contracts::ProviderResult, crate::error::AuditError> {
     let selected = denominator(input)?;
     let (files, mut gaps) = source_files(input, &selected);
+    let analysis = suite_analysis(&selected, &files, gaps.clone());
     let mut findings = Vec::new();
     let mut locations = BTreeMap::new();
     for (entry, text) in &files {
@@ -350,7 +359,7 @@ pub fn execute(
     }
     findings.sort_by(|left, right| left.id.cmp(&right.id));
     let mut details = super::common::details_for_findings(&findings, &locations);
-    details.insert("analysis".into(), run_accessibility_suite(input)?);
+    details.insert("analysis".into(), analysis);
     let complete = gaps.is_empty() && files.len() == selected.entries.len();
     super::common::result(
         input,

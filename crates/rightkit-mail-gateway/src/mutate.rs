@@ -16,7 +16,7 @@ use std::collections::HashSet;
 /// Threads one request may change.
 pub const MAX_THREADS: usize = 50;
 /// Thread changes one agent may make per rolling hour.
-/// (Changes are serialised per process; see `gate_effects::hold_mutation`.)
+/// (Changes are serialised per process; see `gate_effects::hold_mutation_for`.)
 pub const HOURLY_LIMIT: i64 = 200;
 const ID_MAX: usize = 200;
 const LABELS_MAX: usize = 10;

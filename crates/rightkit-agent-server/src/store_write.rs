@@ -114,7 +114,8 @@ where
 /// file in between, the bytes written are exactly `value`'s, as before.
 ///
 /// A file that no longer parses is set aside first, as at load. A lock still busy after
-/// [`STORE_LOCK_WAIT`] is an error and nothing is written.
+/// [`STORE_LOCK_WAIT`], a file that cannot be read and changes that cannot be merged are errors, and
+/// nothing is written.
 pub(crate) fn write_shared_store<T>(path: &Path, label: &str, value: &T) -> Result<(), String>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
@@ -127,6 +128,12 @@ where
             .get(path)
             .cloned();
         // Read through `T`, so all three sides are in `T`'s own JSON form and compare exactly.
+        // A file that is there and cannot be read holds changes nobody has seen: nothing is written.
+        if let Err(error) = std::fs::read(path) {
+            if error.kind() != io::ErrorKind::NotFound {
+                return Err(format!("the store on disk could not be read: {error}"));
+            }
+        }
         let theirs =
             load_or_set_aside::<T>(path).and_then(|on_disk| serde_json::to_value(on_disk).ok());
         let merged = match theirs {
@@ -135,8 +142,9 @@ where
                 match serde_json::from_value::<T>(merged) {
                     Ok(merged) => Some(merged),
                     Err(error) => {
-                        tracing::warn!(file = %path.display(), %error, "changes of another process could not be merged into this store; saving this process's copy");
-                        None
+                        return Err(format!(
+                            "changes of another process could not be merged into this store: {error}"
+                        ));
                     }
                 }
             }
@@ -231,14 +239,18 @@ fn merge_own_list_changes(
     if let (Some(base_ids), Some(our_ids), Some(their_ids)) =
         (record_ids(base), record_ids(ours), record_ids(theirs))
     {
-        let by_id = |ids: &[&str], list: &[serde_json::Value], id: &str| {
-            ids.iter()
-                .position(|known| *known == id)
-                .map(|at| list[at].clone())
-        };
+        // Each id's position is found once, not by a scan per record.
+        let base_at: std::collections::HashMap<&str, usize> =
+            base_ids.iter().copied().zip(0..).collect();
+        let our_at: std::collections::HashMap<&str, usize> =
+            our_ids.iter().copied().zip(0..).collect();
+        let their_held: std::collections::HashSet<&str> = their_ids.iter().copied().collect();
+        let by_id = |at: &std::collections::HashMap<&str, usize>,
+                     list: &[serde_json::Value],
+                     id: &str| { at.get(id).map(|&index| list[index].clone()) };
         for (their_record, id) in theirs.iter().zip(&their_ids) {
-            let in_base = by_id(&base_ids, base, id);
-            match by_id(&our_ids, ours, id) {
+            let in_base = by_id(&base_at, base, id);
+            match by_id(&our_at, ours, id) {
                 Some(our_record) => {
                     merged.push(merge_own_changes(
                         in_base.as_ref(),
@@ -255,12 +267,12 @@ fn merge_own_list_changes(
             }
         }
         for (our_record, id) in ours.iter().zip(&our_ids) {
-            if their_ids.contains(id) {
+            if their_held.contains(id) {
                 continue;
             }
             // Not on disk: written when this process added or changed it; left removed when
             // another process removed it and this one had not touched it.
-            if by_id(&base_ids, base, id).as_ref() != Some(our_record) {
+            if by_id(&base_at, base, id).as_ref() != Some(our_record) {
                 merged.push(our_record.clone());
             }
         }

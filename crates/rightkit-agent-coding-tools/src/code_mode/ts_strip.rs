@@ -293,6 +293,29 @@ struct Stripper<'a> {
     src: &'a str,
     toks: Vec<Tok>,
     ranges: Vec<(usize, usize)>,
+    /// Closing token of each opener, found once so `matching` is a lookup.
+    pairs: Vec<Option<usize>>,
+}
+
+/// Closing token index of every `(`, `[` or `{`, in one pass with a stack.
+fn bracket_pairs(src: &str, toks: &[Tok]) -> Vec<Option<usize>> {
+    let mut pairs = vec![None; toks.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (i, tok) in toks.iter().enumerate() {
+        if tok.kind != Kind::Punct {
+            continue;
+        }
+        match &src[tok.start..tok.end] {
+            "(" | "[" | "{" => open.push(i),
+            ")" | "]" | "}" => {
+                if let Some(opener) = open.pop() {
+                    pairs[opener] = Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    pairs
 }
 
 impl<'a> Stripper<'a> {
@@ -331,6 +354,9 @@ impl<'a> Stripper<'a> {
 
     /// Index of the bracket matching the opener at `open`.
     fn matching(&self, open: usize) -> Option<usize> {
+        if self.is_kind(open, Kind::Punct) && matches!(self.text(open), "(" | "[" | "{") {
+            return self.pairs.get(open).copied().flatten();
+        }
         let mut depth = 0i32;
         let mut i = open;
         while i < self.toks.len() {
@@ -782,10 +808,12 @@ impl<'a> Stripper<'a> {
 /// Erase TypeScript type syntax from `source`, returning plain JavaScript.
 pub fn strip_typescript(source: &str) -> Result<String, String> {
     let toks = lex(source).map_err(|error| format!("TypeScript subset: {error}"))?;
+    let pairs = bracket_pairs(source, &toks);
     let mut stripper = Stripper {
         src: source,
         toks,
         ranges: Vec::new(),
+        pairs,
     };
     stripper.run();
     stripper.render()

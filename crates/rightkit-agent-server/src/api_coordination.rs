@@ -1,15 +1,21 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::Json,
     routing::{delete, get},
     Router,
 };
 use rightkit_agent_skills::{CommandAction, CommandResult};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::api::{lock_recover, DaemonState};
 use crate::api_permissions::enforce_trusted_source_authority;
+use crate::api_stores::MessageHistoryRow;
+
+/// Rows per GET /messages page when no limit is given; a larger limit is capped.
+const DEFAULT_MESSAGE_PAGE: usize = 100;
+const MAX_MESSAGE_PAGE: usize = 500;
 
 pub fn coordination_routes() -> Router<DaemonState> {
     Router::new()
@@ -81,7 +87,9 @@ pub(crate) fn coordination_openapi_components() -> Map<String, Value> {
             "required": ["messageStorePath", "messages"],
             "properties": {
                 "messageStorePath": {"type": "string"},
-                "messages": {"type": "array", "items": {"$ref": "#/components/schemas/MessageHistoryRow"}}
+                "messages": {"type": "array", "items": {"$ref": "#/components/schemas/MessageHistoryRow"}},
+                "total": {"type": "integer", "minimum": 0},
+                "nextOffset": {"type": ["integer", "null"], "minimum": 0}
             },
             "additionalProperties": false
         }),
@@ -126,17 +134,54 @@ async fn list_teams_handler(State(state): State<DaemonState>) -> Json<serde_json
     }))
 }
 
-async fn list_messages_handler(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+#[derive(Debug, Deserialize)]
+struct MessagesQuery {
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+/// One newest-first page of the history: the total row count, the page's rows and the offset of
+/// the next page (`None` on the last page).
+fn message_page(
+    held: &[MessageHistoryRow],
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> (usize, Vec<MessageHistoryRow>, Option<usize>) {
+    let mut messages: Vec<&MessageHistoryRow> = held.iter().collect();
+    messages.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    let total = messages.len();
+    let limit = limit
+        .unwrap_or(DEFAULT_MESSAGE_PAGE)
+        .clamp(1, MAX_MESSAGE_PAGE);
+    let start = offset.unwrap_or(0).min(total);
+    let page: Vec<MessageHistoryRow> = messages
+        .into_iter()
+        .skip(start)
+        .take(limit)
+        .cloned()
+        .collect();
+    let next = (start + page.len() < total).then_some(start + page.len());
+    (total, page, next)
+}
+
+async fn list_messages_handler(
+    State(state): State<DaemonState>,
+    Query(query): Query<MessagesQuery>,
+) -> Json<serde_json::Value> {
     // Also picks up messages another process recorded since this one last read the file.
     crate::api_stores::refresh_message_history_store(
         &state.message_store_path,
         &state.message_history,
     );
-    let mut messages = lock_recover(&state.message_history, "state.message_history").clone();
-    messages.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    let (total, messages, next_offset) = {
+        let held = lock_recover(&state.message_history, "state.message_history");
+        message_page(&held, query.limit, query.offset)
+    };
     Json(serde_json::json!({
         "messageStorePath": state.message_store_path,
         "messages": messages,
+        "total": total,
+        "nextOffset": next_offset,
     }))
 }
 
@@ -219,9 +264,10 @@ pub fn render_messages_command(state: &DaemonState) -> CommandResult {
         &state.message_store_path,
         &state.message_history,
     );
-    let mut messages = lock_recover(&state.message_history, "state.message_history").clone();
-    messages.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    let total = messages.len();
+    let (total, messages, _) = {
+        let held = lock_recover(&state.message_history, "state.message_history");
+        message_page(&held, None, None)
+    };
     let mut output = format!(
         "**Messages:** {total} recorded\nStore: {}",
         state.message_store_path.display()
@@ -255,5 +301,39 @@ fn command_ok(output: impl Into<String>) -> CommandResult {
         success: true,
         output: output.into(),
         action: CommandAction::None,
+    }
+}
+
+#[cfg(test)]
+mod message_page_tests {
+    use super::*;
+
+    fn row(n: usize) -> MessageHistoryRow {
+        MessageHistoryRow {
+            id: format!("m{n}"),
+            created_at: format!("2026-01-01T00:00:{n:05}"),
+            from_session_id: "s".into(),
+            target_session_id: None,
+            channel: "c".into(),
+            message: "hi".into(),
+            delivery_status: "delivered".into(),
+            delivered_session_ids: Vec::new(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_large_history_is_served_one_bounded_page_at_a_time() {
+        let held: Vec<MessageHistoryRow> = (0..10_000).map(row).collect();
+        let (total, page, next) = message_page(&held, None, None);
+        assert_eq!(total, 10_000);
+        assert_eq!(page.len(), DEFAULT_MESSAGE_PAGE);
+        assert_eq!(page[0].id, "m9999");
+        assert_eq!(next, Some(DEFAULT_MESSAGE_PAGE));
+        let (_, last, end) = message_page(&held, Some(usize::MAX), Some(9_950));
+        assert_eq!(last.len(), 50);
+        assert_eq!(end, None);
+        let (_, capped, _) = message_page(&held, Some(100_000), None);
+        assert_eq!(capped.len(), MAX_MESSAGE_PAGE);
     }
 }

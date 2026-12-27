@@ -97,4 +97,19 @@ impl ProjectionRegistry {
             })
             .collect()
     }
+
+    /// Every projection applicable to `kind`, each marked failed with `error`. Used when the
+    /// records cannot be read, so no projection reports a result built from stale records.
+    pub fn fail_for(&self, kind: GuidanceKind, error: &str) -> Vec<ProjectionOutcome> {
+        self.projections
+            .iter()
+            .filter(|p| p.applies_to().map_or(true, |k| k == kind))
+            .map(|p| ProjectionOutcome {
+                projection_id: p.projection_id().to_string(),
+                result: ProjectionResult::Failed {
+                    error: error.to_string(),
+                },
+            })
+            .collect()
+    }
 }

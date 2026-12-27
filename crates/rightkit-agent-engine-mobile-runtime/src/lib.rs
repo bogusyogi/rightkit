@@ -250,6 +250,27 @@ struct MobileGoalState {
     watchdog: rightkit_agent_orchestration::coding::watchdog::RunWatchdog,
 }
 
+/// Puts a goal back to the state it had before an audit, if the audit's future is dropped.
+struct AuditingReset<'a> {
+    goal: &'a Mutex<Option<MobileGoalState>>,
+    goal_text: String,
+    previous: String,
+}
+
+impl Drop for AuditingReset<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .goal
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(state) = state.as_mut() {
+            if state.status.goal == self.goal_text && state.status.state == "auditing" {
+                state.status.state = std::mem::take(&mut self.previous);
+            }
+        }
+    }
+}
+
 /// Complete user-visible briefing. Pinned knowledge is copied from this
 /// session's transcript; model output never invents it.
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
@@ -456,6 +477,11 @@ impl MobileRuntime {
         if config.session_id.trim().is_empty() {
             return Err(RuntimeError::Config("sessionId must not be empty".into()));
         }
+        // The id names files under storageDir, so it must not carry a path. `:` stays: branch ids hold it.
+        let id = config.session_id.as_str();
+        if id.contains(['/', '\\', '\0']) || id == "." || id == ".." {
+            return Err(RuntimeError::Config("sessionId must not be a path".into()));
+        }
 
         let checkpoint = config
             .checkpoint_json
@@ -495,6 +521,18 @@ impl MobileRuntime {
             ));
         } else {
             tools.remove("wasm_compute");
+        }
+        // The engine dispatches by name, so the registry needs the same filter as the schema.
+        let unsupported: Vec<String> = tools
+            .all()
+            .iter()
+            .filter(|tool| {
+                !is_mobile_supported_tool(tool.name(), github_configured, cloudflare_configured)
+            })
+            .map(|tool| tool.name().to_string())
+            .collect();
+        for name in &unsupported {
+            tools.remove(name);
         }
         let tools = Arc::new(tools);
         let session_id = config.session_id.clone();
@@ -580,9 +618,10 @@ impl MobileRuntime {
         let checkpoint_high_water = checkpoint
             .as_ref()
             .map_or(0, |value| value.high_water.max(0));
+        // An unreadable journal must not read as empty: its sequences could be reused.
         let journal_high_water = journal
             .replay(0)
-            .unwrap_or_default()
+            .map_err(|error| RuntimeError::Config(format!("could not read journal: {error}")))?
             .into_iter()
             .filter_map(|event| match event.kind {
                 journal::JournalEventKind::ProtocolEvent { conduit_seq } => Some(conduit_seq),
@@ -880,12 +919,19 @@ impl MobileRuntime {
                 // Events first: what is waiting is mirrored before the turn publishes more.
                 biased;
                 received = live.recv() => {
-                    unmirrored += match received {
-                        ConduitReceive::Event(_) => 1,
-                        ConduitReceive::Lagged { missed } => missed,
+                    let outcome_published = match received {
+                        ConduitReceive::Event(event) => {
+                            unmirrored += 1;
+                            matches!(event, ProtocolEvent::ToolResultAdded { .. })
+                        }
+                        ConduitReceive::Lagged { missed } => {
+                            unmirrored += missed;
+                            false
+                        }
                         ConduitReceive::Closed => break,
                     };
-                    if unmirrored >= BATCH {
+                    // A tool outcome is an applied effect: it is mirrored now, not at the next batch.
+                    if outcome_published || unmirrored >= BATCH {
                         self.journal_new_events();
                         unmirrored = 0;
                     }
@@ -1255,7 +1301,7 @@ impl MobileRuntime {
 
     /// Run a bounded autonomous progress audit against live transcript state.
     pub async fn audit_goal(&self) -> Result<MobileGoalStatus, RuntimeError> {
-        let (goal, watchdog) = {
+        let (goal, watchdog, previous) = {
             let mut state = self
                 .goal
                 .lock()
@@ -1271,8 +1317,14 @@ impl MobileRuntime {
                     "goal audit is already in progress".into(),
                 ));
             }
-            state.status.state = "auditing".to_string();
-            (state.status.goal.clone(), state.watchdog.clone())
+            let previous = std::mem::replace(&mut state.status.state, "auditing".to_string());
+            (state.status.goal.clone(), state.watchdog.clone(), previous)
+        };
+        // A dropped audit (its task cancelled) must not leave the goal stuck as auditing.
+        let _reset = AuditingReset {
+            goal: &self.goal,
+            goal_text: goal.clone(),
+            previous,
         };
         let report = async {
             let context = {
@@ -1857,6 +1909,19 @@ mod tests {
     }
 
     #[test]
+    fn a_session_id_that_names_a_path_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for id in ["../escape", "a/b", "a\\b", ".", ".."] {
+            let mut cfg = config(dir.path().to_path_buf());
+            cfg.session_id = id.into();
+            assert!(
+                matches!(MobileRuntime::new(cfg), Err(RuntimeError::Config(_))),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
     fn runtime_starts_and_offers_only_portable_tools() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = MobileRuntime::new(config(dir.path().to_path_buf())).unwrap();
@@ -2128,5 +2193,39 @@ mod long_turn_journal_tests {
             })
             .count();
         assert_eq!(mirrored, 600);
+    }
+
+    #[tokio::test]
+    async fn a_tool_outcome_is_journalled_before_the_turn_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = MobileRuntime::new(tests::config(dir.path().to_path_buf())).unwrap();
+        let turn = async {
+            runtime.conduit.emit(|seq| ProtocolEvent::ToolResultAdded {
+                session_id: "s".into(),
+                seq,
+                created_at: String::new(),
+                result: rightkit_agent_engine_protocol::TranscriptMessage::Tool {
+                    id: "result".into(),
+                    created_at: String::new(),
+                    tool_call_id: "call-1".into(),
+                    summary: "ok".into(),
+                    output: None,
+                    trust: None,
+                    is_error: false,
+                    pinned: false,
+                    process_id: None,
+                },
+            });
+            tokio::task::yield_now().await;
+            let events = runtime.journal.lock().unwrap().replay(0).unwrap();
+            assert!(
+                events.iter().any(|event| matches!(
+                    event.kind,
+                    crate::journal::JournalEventKind::EffectApplied { .. }
+                )),
+                "the applied effect waited for the turn to end"
+            );
+        };
+        runtime.mirroring(turn).await;
     }
 }

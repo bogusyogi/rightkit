@@ -18,16 +18,6 @@
 //! hold an `ObservedVersion` directly rather than a session-scoped read
 //! receipt, and that want a single call which captures-checks-writes
 //! atomically under one path lock.
-//!
-//! NOTE (integration): this module must be declared with `pub mod
-//! file_version_guard;` in `engine/crates/tools/src/lib.rs` before other
-//! files in this crate can reference `crate::file_version_guard::*`. That
-//! line is outside this lane's exclusive file allowlist and is
-//! intentionally left for the integration owner — see the dispatch report
-//! for this lane.
-//!
-//! Wanted verification (not run in this lane): `rustright cargo test
-//! --manifest-path engine/Cargo.toml -p host_tools file_version_guard`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

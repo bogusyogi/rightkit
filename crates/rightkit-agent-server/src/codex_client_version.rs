@@ -19,7 +19,15 @@ pub(crate) const FALLBACK_VERSION: &str = "0.159.2";
 const REGISTRY_URL: &str = "https://registry.npmjs.org/@openai/codex/latest";
 const CACHE_FILE: &str = "codex-client-version.json";
 const FRESH_FOR_SECS: u64 = 24 * 60 * 60;
+/// A failed fetch is not retried this soon, so each request does not wait for it again.
+const RETRY_AFTER_FAILURE_SECS: u64 = 10 * 60;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct CacheEntry {
+    version: String,
+    fetched_at: u64,
+    failed_at: Option<u64>,
+}
 
 fn cache_path() -> Option<PathBuf> {
     // Same `~/.{app}/state` directory as `model-selection.json`.
@@ -82,40 +90,107 @@ where
         return value.to_string();
     }
     let cached = cache.and_then(read_cache);
-    if let Some((version, fetched_at)) = &cached {
-        if now.saturating_sub(*fetched_at) < FRESH_FOR_SECS {
-            return version.clone();
+    if let Some(entry) = &cached {
+        if now.saturating_sub(entry.fetched_at) < FRESH_FOR_SECS {
+            return entry.version.clone();
+        }
+        if entry
+            .failed_at
+            .is_some_and(|failed| now.saturating_sub(failed) < RETRY_AFTER_FAILURE_SECS)
+        {
+            return entry.version.clone();
         }
     }
     match fetch().await {
         Ok(version) if !version.trim().is_empty() => {
             let version = version.trim().to_string();
             if let Some(path) = cache {
-                write_cache(path, &version, now);
+                write_cache(
+                    path,
+                    &serde_json::json!({ "version": version, "fetched_at": now }),
+                );
             }
             version
         }
-        _ => cached
-            .map(|(version, _)| version)
-            .unwrap_or_else(|| FALLBACK_VERSION.to_string()),
+        _ => {
+            let (stale, fetched_at) = match cached {
+                Some(entry) => (entry.version, entry.fetched_at),
+                None => (FALLBACK_VERSION.to_string(), 0),
+            };
+            if let Some(path) = cache {
+                write_cache(
+                    path,
+                    &serde_json::json!({
+                        "version": stale,
+                        "fetched_at": fetched_at,
+                        "failed_at": now,
+                    }),
+                );
+            }
+            stale
+        }
     }
 }
 
-fn read_cache(path: &Path) -> Option<(String, u64)> {
+fn read_cache(path: &Path) -> Option<CacheEntry> {
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
     let version = value.get("version")?.as_str()?.trim().to_string();
     let fetched_at = value.get("fetched_at")?.as_u64()?;
-    (!version.is_empty()).then_some((version, fetched_at))
+    // Optional: caches written before a failure was recorded have no `failed_at`.
+    let failed_at = value.get("failed_at").and_then(serde_json::Value::as_u64);
+    (!version.is_empty()).then_some(CacheEntry {
+        version,
+        fetched_at,
+        failed_at,
+    })
 }
 
-fn write_cache(path: &Path, version: &str, now: u64) {
+fn write_cache(path: &Path, body: &serde_json::Value) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let body = serde_json::json!({ "version": version, "fetched_at": now });
     // The cache is advisory, but a failed write is recorded, never ignored.
     if let Err(error) = crate::store_write::write_store_file(path, body.to_string().as_bytes()) {
         tracing::warn!(path = %path.display(), %error, "could not write the codex client version cache");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    const NOW: u64 = 1_000_000;
+
+    #[tokio::test]
+    async fn a_failed_fetch_is_not_repeated_on_the_next_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CACHE_FILE);
+        let calls = Cell::new(0u32);
+        let first = resolve_with(None, Some(&path), NOW, || {
+            calls.set(calls.get() + 1);
+            async { Err::<String, String>("registry down".to_string()) }
+        })
+        .await;
+        let second = resolve_with(None, Some(&path), NOW + 60, || {
+            calls.set(calls.get() + 1);
+            async { Err::<String, String>("registry down".to_string()) }
+        })
+        .await;
+        assert_eq!(calls.get(), 1, "the second call must not fetch again");
+        assert_eq!(first, FALLBACK_VERSION);
+        assert_eq!(second, FALLBACK_VERSION);
+        let third = resolve_with(None, Some(&path), NOW + RETRY_AFTER_FAILURE_SECS, || {
+            calls.set(calls.get() + 1);
+            async { Err::<String, String>("registry down".to_string()) }
+        })
+        .await;
+        assert_eq!(
+            calls.get(),
+            2,
+            "a fetch is retried once the failure is old enough"
+        );
+        assert_eq!(third, FALLBACK_VERSION);
     }
 }

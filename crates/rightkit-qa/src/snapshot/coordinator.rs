@@ -4,6 +4,18 @@ use owner::schema2::{self, Operation};
 
 pub(super) fn validate(marker: &Marker) -> Result<()> {
     let p = &marker.owner_progress;
+    // Restore and discard remove under the snapshot folder, so its location is checked for every protocol.
+    if !single_component(&marker.app)
+        || !single_component(&marker.snapshot_id)
+        || !Path::new(&marker.snapshot_dir).is_absolute()
+        || Path::new(&marker.snapshot_dir)
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return err(
+            "marker names a snapshot location outside the snapshot folder; marker retained",
+        );
+    }
     if marker.credential_protocol == CredentialProtocol::Schema1 {
         if p.snapshot_requested
             || p.credentials_restored
@@ -16,13 +28,7 @@ pub(super) fn validate(marker: &Marker) -> Result<()> {
         }
         return Ok(());
     }
-    if !single_component(&marker.app)
-        || !single_component(&marker.snapshot_id)
-        || !Path::new(&marker.snapshot_dir).is_absolute()
-        || Path::new(&marker.snapshot_dir)
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
-        || marker.credential_owner.is_none()
+    if marker.credential_owner.is_none()
         || marker.credentials.is_empty()
         || (marker.credentials_sha256.is_some() && !p.snapshot_requested)
         || ((p.credentials_restored || !p.roots_verified.is_empty() || p.android_verified)

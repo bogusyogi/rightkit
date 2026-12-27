@@ -154,19 +154,32 @@ pub(super) fn run_with(
             names.join(", ")
         ));
     }
-    let mut needles: Vec<(String, &str)> = forbid
+    let mut needles: Vec<(String, String)> = forbid
         .iter()
         .enumerate()
-        .map(|(i, t)| (format!("forbidden text #{}", i + 1), t.as_str()))
+        .map(|(i, t)| (format!("forbidden text #{}", i + 1), t.clone()))
         .collect();
     if forbid_held {
         needles.extend(
             held.iter()
-                .map(|(label, value)| (format!("held secret ({label})"), value.as_str())),
+                .map(|(label, value)| (format!("held secret ({label})"), value.clone())),
         );
     }
+    // A JSON log writes a quote, backslash or control character escaped, so the escaped form is searched too.
+    let escaped: Vec<(String, String)> = needles
+        .iter()
+        .filter_map(|(label, needle)| {
+            let json = serde_json::to_string(needle).ok()?;
+            let inner = json.get(1..json.len() - 1)?.to_string();
+            (inner.as_str() != needle.as_str()).then(|| (format!("{label} (escaped)"), inner))
+        })
+        .collect();
+    needles.extend(escaped);
     for (number, line) in text.lines().enumerate() {
-        if let Some((label, _)) = needles.iter().find(|(_, needle)| line.contains(*needle)) {
+        if let Some((label, _)) = needles
+            .iter()
+            .find(|(_, needle)| line.contains(needle.as_str()))
+        {
             let name = event_name(line).unwrap_or_else(|| "unparsed line".to_string());
             return err(format!(
                 "{label} appears in {} on line {} (event {name})",

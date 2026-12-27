@@ -222,6 +222,10 @@ pub fn apply_proposal(
     receipt_log: &dyn ApplicationReceiptLog,
 ) -> ApplicationReceipt {
     let receipt_id = derived_receipt_id(proposal);
+    // One application at a time, so a replay cannot run between another's check and record.
+    let _serial = APPLY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     // Replay dedup: an identical proposal already processed returns the
     // cached receipt rather than re-running the pipeline.
@@ -230,8 +234,22 @@ pub fn apply_proposal(
     }
 
     let receipt = apply_proposal_inner(proposal, store, authority, projections, receipt_id);
-    receipt_log.record(receipt.clone());
+    // A transient failure is not kept, so the same proposal can be retried.
+    if !is_transient(&receipt.outcome) {
+        receipt_log.record(receipt.clone());
+    }
     receipt
+}
+
+static APPLY_LOCK: Mutex<()> = Mutex::new(());
+
+fn is_transient(outcome: &ApplicationOutcome) -> bool {
+    matches!(
+        outcome,
+        ApplicationOutcome::Rejected {
+            rejection: RejectionKind::StoreError { .. } | RejectionKind::AuthorityDenied { .. },
+        }
+    )
 }
 
 fn apply_proposal_inner(
@@ -306,14 +324,9 @@ fn apply_proposal_inner(
     }
 
     match proposal.mutation_kind {
-        MutationKind::Refine => apply_refine(
-            proposal,
-            store,
-            projections,
-            &records,
-            owners.narrowest,
-            receipt_id,
-        ),
+        MutationKind::Refine => {
+            apply_refine(proposal, store, projections, owners.narrowest, receipt_id)
+        }
         MutationKind::Append => apply_append(
             proposal,
             store,
@@ -329,7 +342,6 @@ fn apply_refine(
     proposal: &SealedRemediationProposalV1,
     store: &dyn GuidanceStore,
     projections: &ProjectionRegistry,
-    records: &[GuidanceRecord],
     narrowest: Option<&GuidanceRecord>,
     receipt_id: String,
 ) -> ApplicationReceipt {
@@ -442,7 +454,6 @@ fn apply_refine(
         proposal,
         store,
         projections,
-        records,
         receipt_id,
         stored.guidance_id.clone(),
         stored.digest.clone(),
@@ -568,7 +579,6 @@ fn apply_append(
         proposal,
         store,
         projections,
-        records,
         receipt_id,
         stored.guidance_id.clone(),
         stored.digest.clone(),
@@ -581,20 +591,17 @@ fn finish_applied(
     proposal: &SealedRemediationProposalV1,
     store: &dyn GuidanceStore,
     projections: &ProjectionRegistry,
-    pre_mutation_records: &[GuidanceRecord],
     receipt_id: String,
     guidance_id: String,
     digest: String,
 ) -> ApplicationReceipt {
     let surface = proposal.intervention_target.surface;
-    // Regenerate from the freshest observable surface; fall back to the
-    // pre-mutation snapshot only if the store cannot be re-listed (the store
-    // failure itself never hides the successful commit — regeneration
-    // failure is recorded per-projection, not raised as an error here).
-    let post_records = store
-        .list()
-        .unwrap_or_else(|_| pre_mutation_records.to_vec());
-    let outcomes = projections.regenerate_for(surface, &post_records);
+    // Regenerate from the post-commit surface. A failed re-list does not hide the commit; every
+    // projection is then recorded as failed instead of built from pre-mutation records.
+    let outcomes = match store.list() {
+        Ok(post_records) => projections.regenerate_for(surface, &post_records),
+        Err(e) => projections.fail_for(surface, &format!("store re-list failed after commit: {e}")),
+    };
 
     ApplicationReceipt {
         receipt_id,
@@ -612,4 +619,21 @@ fn finish_applied(
 
 fn section_delta_detail(e: &SectionDeltaError) -> String {
     e.to_string()
+}
+
+#[cfg(test)]
+mod transient_tests {
+    use super::*;
+
+    #[test]
+    fn store_and_authority_failures_are_not_kept_as_receipts() {
+        let rejected = |rejection| ApplicationOutcome::Rejected { rejection };
+        assert!(is_transient(&rejected(RejectionKind::StoreError {
+            detail: "blip".into()
+        })));
+        assert!(is_transient(&rejected(RejectionKind::AuthorityDenied {
+            reason: "not yet approved".into()
+        })));
+        assert!(!is_transient(&rejected(RejectionKind::Duplicate)));
+    }
 }

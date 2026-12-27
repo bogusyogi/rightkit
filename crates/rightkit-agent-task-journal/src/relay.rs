@@ -97,7 +97,9 @@ pub fn run_relay(
 
 /// Whether the phone's signature over a relayed run has expired.
 pub fn relay_expired(params: &Value) -> bool {
-    relay_task::expired(params, u64::try_from(crate::now_ms()).unwrap_or(0))
+    // A clock that reads before 1970 proves nothing, so the signature counts as lapsed.
+    let now = crate::now_ms();
+    now <= 0 || relay_task::expired(params, u64::try_from(now).unwrap_or(0))
 }
 
 /// The check of a relayed task, at submission and again at the run.

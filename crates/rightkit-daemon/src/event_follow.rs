@@ -37,7 +37,8 @@ impl EventFollow {
         mut handle: impl FnMut(&Value, &mut Self) -> Result<(), E>,
         mut failed: impl FnMut(&E),
     ) {
-        for _ in 0..retry.tries {
+        // A frame is always handed over at least once, even with `tries: 0`.
+        for _ in 0..retry.tries.max(1) {
             match handle(frame, self) {
                 Ok(()) => break,
                 Err(error) => {
@@ -87,6 +88,26 @@ mod tests {
         );
         assert_eq!(tries, 3);
         assert_eq!(follow.params(&["a"]), json!({"topics": ["a"], "after": 7}));
+    }
+
+    #[test]
+    fn zero_tries_still_hands_the_frame_over_once() {
+        let mut follow = EventFollow::default();
+        let mut handled = 0;
+        let retry = Retry {
+            tries: 0,
+            pause: Duration::ZERO,
+        };
+        follow.deliver(
+            &json!({"next": 7}),
+            retry,
+            |_, _| {
+                handled += 1;
+                Ok::<(), ()>(())
+            },
+            |()| {},
+        );
+        assert_eq!(handled, 1);
     }
 
     #[test]

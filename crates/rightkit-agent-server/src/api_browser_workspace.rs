@@ -60,6 +60,7 @@ mod services;
 mod types;
 
 pub use services::daemon_browser_workspace_routes;
+pub(crate) use services::forget_browser_session;
 
 pub use openapi::{
     browser_workspace_openapi_components, browser_workspace_openapi_request_schema,
@@ -67,8 +68,5 @@ pub use openapi::{
 };
 
 // =============================================================================
-// Tests (deterministic + gated-live). Not run in this lane — Agent 4 owns
-// test execution. The `#[cfg(test)] mod tests` block here documents the
-// deterministic unit checks; the gated-live block exercises the full
-// workspace surface against a real Chrome process.
+// Tests: none in this file.
 // =============================================================================

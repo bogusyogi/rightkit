@@ -152,4 +152,37 @@ impl Embedder for HashEmbedder {
     fn dim(&self) -> usize {
         self.dim
     }
+
+    // The 256-dim identity stays the stored one; other sizes must not share it.
+    fn pipeline_fingerprint(&self) -> crate::PipelineFingerprint {
+        if self.dim == 256 {
+            return crate::PipelineFingerprint::hash_embedder();
+        }
+        crate::PipelineFingerprint::compute(
+            0,
+            "",
+            "",
+            &format!("hash-{}", self.dim),
+            "mean",
+            true,
+            1,
+        )
+    }
+}
+
+#[cfg(test)]
+mod dim_fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn a_hash_embedder_of_another_size_has_its_own_fingerprint() {
+        assert_ne!(
+            HashEmbedder::with_dim(64).pipeline_fingerprint(),
+            HashEmbedder::new().pipeline_fingerprint()
+        );
+        assert_eq!(
+            HashEmbedder::new().pipeline_fingerprint(),
+            crate::PipelineFingerprint::hash_embedder()
+        );
+    }
 }

@@ -304,9 +304,13 @@ pub fn discover(dirs: &[PathBuf]) -> Result<Vec<PathBuf>> {
             out.push(d.clone());
             continue;
         }
-        let Ok(rd) = std::fs::read_dir(d) else {
-            continue;
-        };
+        // A configured directory that cannot be read would silently run fewer scenarios.
+        let rd = std::fs::read_dir(d).map_err(|e| {
+            Error(format!(
+                "cannot read scenario directory {}: {e}",
+                d.display()
+            ))
+        })?;
         for e in rd.flatten() {
             let p = e.path();
             if p.file_name()
@@ -846,6 +850,22 @@ pub(crate) fn ps(p: &Map<String, Value>, k: &str) -> Result<String> {
         .map(String::from)
         .ok_or_else(|| Error(format!("step needs string '{k}'")))
 }
+/// A capture name is one plain file name, so the capture stays in the log folder.
+fn capture_name(name: String) -> Result<String> {
+    let safe = !name.is_empty()
+        && !name.starts_with('.')
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'));
+    if safe {
+        Ok(name)
+    } else {
+        Err(Error(format!(
+            "capture name {name:?} must be a plain file name with no folder in it"
+        )))
+    }
+}
+
 pub(crate) fn ps_opt(p: &Map<String, Value>, k: &str) -> Option<String> {
     pv(p, k).and_then(Value::as_str).map(String::from)
 }
@@ -1650,7 +1670,9 @@ fn exec(
             let mut out = a11y::focus_ring_verdict(&probe);
             if pb(p, "screenshot") {
                 ensure_capture_allowed(ctx.kind, &ctx.scenario, "ui_focus_ring screenshot")?;
-                let name = ps_opt(p, "name").unwrap_or_else(|| format!("focus-{:02}", ctx.step_no));
+                let name = capture_name(
+                    ps_opt(p, "name").unwrap_or_else(|| format!("focus-{:02}", ctx.step_no)),
+                )?;
                 let path = ctx.log_dir.join(format!("{name}.png"));
                 let png = ctx.ui()?.screenshot_png()?;
                 media::png_size_bytes(&png, &path)?;
@@ -1665,7 +1687,9 @@ fn exec(
             .command(&ps(p, "name")?, pv(p, "args").unwrap_or(&Value::Null)),
         "ui_screenshot" => {
             ensure_capture_allowed(ctx.kind, &ctx.scenario, "ui_screenshot")?;
-            let name = ps_opt(p, "name").unwrap_or_else(|| format!("shot-{:02}", ctx.step_no));
+            let name = capture_name(
+                ps_opt(p, "name").unwrap_or_else(|| format!("shot-{:02}", ctx.step_no)),
+            )?;
             let path = ctx.log_dir.join(format!("{name}.png"));
             let png = ctx.ui()?.screenshot_png()?;
             let size = media::png_size_bytes(&png, &path)?;
@@ -1749,9 +1773,14 @@ fn exec(
                 .and_then(Value::as_array)
                 .map(|a| {
                     a.iter()
-                        .filter_map(|i| i.as_u64().map(|i| i as usize))
-                        .collect()
+                        .map(|i| {
+                            i.as_u64().map(|i| i as usize).ok_or_else(|| {
+                                Error("ui_eval_in_frame: every frame entry must be a non-negative integer".into())
+                            })
+                        })
+                        .collect::<Result<Vec<usize>>>()
                 })
+                .transpose()?
                 .unwrap_or_default();
             page::eval_in_frame(ctx.ui()?, &frame, &ps(p, "js")?)
         }
@@ -1764,4 +1793,30 @@ fn exec(
 #[cfg(feature = "browser")]
 pub(crate) mod params {
     pub(crate) use super::{dur, pb, pf_or, ps, ps_opt, pv};
+}
+
+#[cfg(test)]
+mod capture_and_discover_tests {
+    use super::*;
+
+    #[test]
+    fn a_capture_name_is_one_file_name() {
+        assert!(capture_name("shot-01".into()).is_ok());
+        assert!(capture_name("login before.1".into()).is_ok());
+        assert!(capture_name("../x".into()).is_err());
+        assert!(capture_name("a/b".into()).is_err());
+        assert!(capture_name("..".into()).is_err());
+        assert!(capture_name(String::new()).is_err());
+    }
+
+    #[test]
+    fn an_unreadable_scenario_directory_fails_discovery() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let missing =
+            std::env::temp_dir().join(format!("rk-no-scenarios-{}-{nanos}", std::process::id()));
+        assert!(discover(&[missing]).is_err());
+    }
 }

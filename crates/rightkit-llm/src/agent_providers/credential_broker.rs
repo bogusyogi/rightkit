@@ -299,8 +299,7 @@ pub struct ProviderCredentialConfig {
     /// `Environment` leg: env var names checked in order, independent of
     /// anything stored.
     pub env_vars: Vec<String>,
-    /// `SecureStore` leg: OS-keychain key name. Defaults to `provider_id`
-    /// when configured with `Some(None)`... callers pass the explicit name.
+    /// `SecureStore` leg: OS-keychain key name, set by `with_secure_store_key`.
     pub secure_store_key: Option<String>,
     /// `Command` leg: the operator-authored command string.
     pub command: Option<String>,
@@ -409,6 +408,9 @@ pub struct BrokerRecord {
     /// Provider-scoped model availability learned from subscription auth.
     pub available_model_ids: Vec<String>,
     pub subscription_eligibility: SubscriptionEligibility,
+    /// Set only when the credential store could not be read: `configured: false` is then unknown, not signed-out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store_unreadable: Option<bool>,
 }
 
 /// The broker itself: one daemon-owned resolution seam over every
@@ -561,11 +563,13 @@ impl CredentialBroker {
         signal: AuthSignal,
     ) -> Result<Option<BrokerResolution>, AuthError> {
         let result = self.resolve_inner(provider_id, signal).await;
-        if let Err(error) = &result {
-            if let Some(config) = self.providers.get(provider_id) {
-                if config.has_subscription() {
-                    let state = if error.code == AuthErrorCode::OAuth {
-                        if is_revocation(error) {
+        match &result {
+            Err(error) => {
+                // Only a sign-in failure says anything about the stored sign-in; other
+                // failures (a missing resolver, a command) leave its state alone.
+                if let Some(config) = self.providers.get(provider_id) {
+                    if config.has_subscription() && error.code == AuthErrorCode::OAuth {
+                        let state = if is_revocation(error) {
                             // The provider itself rejected the refresh token
                             // as no longer valid (invalid_grant / 401 / 403):
                             // distinct from a transient refresh failure —
@@ -575,13 +579,30 @@ impl CredentialBroker {
                             AuthState::RefreshFailed {
                                 message: "provider token refresh failed".to_string(),
                             }
-                        }
-                    } else {
-                        AuthState::Expired
-                    };
-                    self.set_auth_state(provider_id, state);
+                        };
+                        self.set_auth_state(provider_id, state);
+                    }
                 }
             }
+            Ok(Some(resolution))
+                if matches!(
+                    resolution.source,
+                    CredentialSourceKind::SupportedSubscriptionOAuth
+                ) =>
+            {
+                // A working sign-in supersedes an earlier failure.
+                let mut states = self
+                    .auth_states
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if matches!(
+                    states.get(provider_id),
+                    Some(AuthState::RefreshFailed { .. } | AuthState::Revoked | AuthState::Expired)
+                ) {
+                    states.remove(provider_id);
+                }
+            }
+            Ok(_) => {}
         }
         result
     }
@@ -750,6 +771,7 @@ impl CredentialBroker {
                     account_fingerprint: None,
                     available_model_ids: Vec::new(),
                     subscription_eligibility: config.subscription_eligibility(),
+                    store_unreadable: Some(true),
                 })
             }
             result => result,
@@ -784,17 +806,18 @@ impl CredentialBroker {
                             // the field stays for the response schema.
                             available_model_ids: Vec::new(),
                             subscription_eligibility: eligibility,
+                            store_unreadable: None,
                         });
                     }
                 }
             }
         }
 
-        let resolution = self.resolve(provider_id, signal).await?;
+        let source = self.status_source(provider_id, signal).await?;
         Ok(BrokerRecord {
             provider_id: provider_id.to_string(),
-            configured: resolution.is_some(),
-            source: resolution.as_ref().map(|r| r.source),
+            configured: source.is_some(),
+            source,
             subscription_auth_state: if config.has_subscription() {
                 Some(
                     self.auth_state(provider_id)
@@ -806,7 +829,64 @@ impl CredentialBroker {
             account_fingerprint: None,
             available_model_ids: Vec::new(),
             subscription_eligibility: eligibility,
+            store_unreadable: None,
         })
+    }
+
+    /// The first source that configures `provider_id`, found without running a configured command:
+    /// a `Command` source counts as configured by its existence alone.
+    async fn status_source(
+        &self,
+        provider_id: &str,
+        signal: AuthSignal,
+    ) -> Result<Option<CredentialSourceKind>, AuthError> {
+        let config = self.provider(provider_id)?;
+
+        // 1. SupportedSubscriptionOAuth (a stored sign-in was already reported by the caller).
+        #[cfg(feature = "agent_providers-os-keyring")]
+        {
+            if let Some(leg) = &config.subscription {
+                if leg.eligibility.enabled_in_core() {
+                    signal.check()?;
+                    if leg.resolve(&signal).await?.is_some() {
+                        return Ok(Some(CredentialSourceKind::SupportedSubscriptionOAuth));
+                    }
+                }
+            }
+        }
+
+        // 3. Environment.
+        if !config.env_vars.is_empty() {
+            signal.check()?;
+            for var in &config.env_vars {
+                if self.auth_context.env(var).await.is_some() {
+                    return Ok(Some(CredentialSourceKind::Environment));
+                }
+            }
+        }
+
+        // 4. SecureStore: the existence check reads the store and drops the value.
+        if let Some(key_name) = &config.secure_store_key {
+            signal.check()?;
+            if let Some(resolution) = self.resolve_host_key(provider_id, key_name)? {
+                return Ok(Some(resolution.source));
+            }
+        }
+
+        // 5. Command: configured is enough, the command is not run to report status.
+        if config.command.is_some() {
+            return Ok(Some(CredentialSourceKind::Command));
+        }
+
+        // 6. Extension.
+        if let Some(extension) = &config.extension {
+            signal.check()?;
+            if extension.resolve(provider_id).await?.is_some() {
+                return Ok(Some(CredentialSourceKind::Extension));
+            }
+        }
+
+        Ok(None)
     }
 
     /// List every registered provider's non-secret status, sorted by
@@ -840,7 +920,13 @@ impl CredentialBroker {
                     )
                 });
         }
-        let key_name = config.secure_store_key.as_deref().unwrap_or(provider_id);
+        // Without a configured key name nothing reads or deletes what would be written.
+        let Some(key_name) = config.secure_store_key.as_deref() else {
+            return Err(AuthError::new(
+                AuthErrorCode::Provider,
+                format!("provider {provider_id} has no secure store key to replace"),
+            ));
+        };
         self.key_store
             .set(&self.key_store_service, key_name, value)
             .map_err(|error| {

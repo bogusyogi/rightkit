@@ -1,5 +1,6 @@
 //! npm outdated completion is a reconciliation, never inference from `{}`.
-//! Every operation uses the existing SDK & network-allowed, project-write-denied sandbox.
+//! Probes run in the macOS sandbox (network allowed, project writes denied);
+//! elsewhere, or for owner-scoped runs, the executor refuses them.
 use super::*;
 
 // Duplicate keys are ambiguous input, including conflicting declarations in
@@ -159,7 +160,7 @@ fn frozen_root(input: &LegacyCheckInput, gaps: &mut Vec<String>) -> Option<(Valu
     if !meta.is_file() || meta.file_type().is_symlink() {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = read_prefix(&path, REPORT_ARTIFACT_LIMIT)?;
     let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
     if entry.digest.as_deref() != Some(digest.as_str()) {
         return None;
@@ -277,6 +278,7 @@ async fn probe(
                 sandbox = Some(rightkit_evidence_effects::SandboxReceipt {
                     id: auth.id,
                     network: auth.network,
+                    network_enabled: auth.network_enabled,
                     filesystem_scope: auth.filesystem_scope,
                 });
             }

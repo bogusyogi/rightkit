@@ -29,12 +29,22 @@ impl ReceiptStore {
     }
 
     fn read_lines(&self) -> Vec<String> {
-        fs::read_to_string(&self.receipts_path)
-            .unwrap_or_default()
+        self.try_read_lines().unwrap_or_default()
+    }
+
+    /// The lines, none for a store with no file yet. Any other read failure is an error: a chain that
+    /// cannot be read must not be continued as if it were empty.
+    fn try_read_lines(&self) -> Result<Vec<String>, String> {
+        let text = match fs::read_to_string(&self.receipts_path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(error.to_string()),
+        };
+        Ok(text
             .lines()
             .filter(|line| !line.is_empty())
             .map(str::to_owned)
-            .collect()
+            .collect())
     }
 
     pub fn list(&self) -> Vec<Value> {
@@ -53,8 +63,15 @@ impl ReceiptStore {
         out
     }
 
+    /// [`Self::try_append`] for a caller that cannot go on without the receipt: panics when it fails.
     pub fn append(&self, record: &Value) -> Value {
-        let lines = self.read_lines();
+        self.try_append(record)
+            .unwrap_or_else(|error| panic!("receipt not written: {error}"))
+    }
+
+    /// Append `record` to the chain. An error means that no complete receipt was written.
+    pub fn try_append(&self, record: &Value) -> Result<Value, String> {
+        let lines = self.try_read_lines()?;
         let next_sequence = lines.len() + 1;
         let prev_digest = if let Some(last) = lines.last() {
             let entry = serde_json::from_str::<Value>(last).unwrap_or(Value::Null);
@@ -74,10 +91,10 @@ impl ReceiptStore {
             .create(true)
             .append(true)
             .open(&self.receipts_path)
-            .map_err(|error| error.to_string())
-            .unwrap();
-        let line = serde_json::to_string(&entry).unwrap_or_default();
-        let _ = writeln!(file, "{line}");
+            .map_err(|error| error.to_string())?;
+        let line = serde_json::to_string(&entry).map_err(|error| error.to_string())?;
+        file.write_all(format!("{line}\n").as_bytes())
+            .map_err(|error| error.to_string())?;
         let _ = fs::write(
             &self.head_path,
             serde_json::to_string(&json!({
@@ -86,11 +103,11 @@ impl ReceiptStore {
             }))
             .unwrap_or_default(),
         );
-        json!({
+        Ok(json!({
             "sequence": next_sequence,
             "recordDigest": record_digest,
             "prevDigest": prev_digest,
-        })
+        }))
     }
 
     pub fn verify_chain(&self) -> Value {

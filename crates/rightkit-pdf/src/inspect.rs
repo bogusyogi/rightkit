@@ -7,7 +7,7 @@
 //!
 //! Every wire/model type this file builds against (`PdfPageGraph`, `PdfTextIsland`,
 //! `PdfSourceLocator`, `PdfSourceSpan`, `Matrix`, `TextState`, `PositionedGlyph`,
-//! `TextStateFont`, digest helpers, `PdfEditError`) is owned by `pdf_model.rs` — this file only
+//! `TextStateFont`, digest helpers, `PdfEditError`) is owned by `model.rs` — this file only
 //! produces values of those types; it defines no new wire shape.
 //!
 //! Deliberate scope/judgment calls not fully pinned by §5.2/§5.3 (see final dispatch report for
@@ -234,6 +234,7 @@ pub(crate) fn load_pdf(bytes: &[u8]) -> Result<Document, lopdf::Error> {
 /// [`MAX_PAGE_CONTENT_BYTES`] and [`MAX_CONTENT_TOKENS_PER_PAGE`]). Every place that expands page
 /// content - inspection, composition, the isolation wrapper's balance count - charges one of these
 /// **before** it allocates, so repeated references to one stream cannot multiply the work.
+/// Callers make one per page, except the text reader, which keeps one for its whole document.
 #[derive(Debug)]
 pub(crate) struct ContentBudget {
     bytes: usize,
@@ -1862,6 +1863,8 @@ fn parse_cid_widths_within(
             let mut i = 0usize;
             'entries: while i < items.len() {
                 if object_number(items[i]).is_none() {
+                    // A malformed entry drops every later width, so the table is not complete.
+                    complete = false;
                     break;
                 }
                 if i + 1 >= items.len() {
@@ -1896,9 +1899,11 @@ fn parse_cid_widths_within(
                             break;
                         }
                         let Some(c_last) = object_number(items[i + 1]) else {
+                            complete = false;
                             break;
                         };
                         let Some(wv) = object_number(items[i + 2]) else {
+                            complete = false;
                             break;
                         };
                         // `c_first c_last w`: clamp the range to the CID space (at most 65 536
@@ -2286,7 +2291,7 @@ fn hex_to_unicode_string(tok: &str) -> String {
 /// local to this module (not [`crate::model::PaintedBounds`]'s exact shape, which is
 /// `pub(crate)`-visible but not part of the wire graph) since only [`may_join`]'s
 /// `has_intervening_painted_content` consumes it here; §8's layout-collision reuse of the same
-/// inventory belongs to `pdf_compose.rs`, which will build its own from the same walker inputs.
+/// inventory belongs to `compose.rs`, which will build its own from the same walker inputs.
 struct PaintedBoundsEntry {
     page: u32,
     bounds: PdfRect,
@@ -3197,7 +3202,6 @@ fn build_spans(run: &[PositionedGlyph]) -> Vec<PdfSourceSpan> {
             {
                 last.glyph_end = addr.glyph_end;
                 last.expected_text.push_str(&glyph.unicode);
-                last.expected_digest = expected_text_digest(&last.expected_text);
                 continue;
             }
         }
@@ -3209,8 +3213,12 @@ fn build_spans(run: &[PositionedGlyph]) -> Vec<PdfSourceSpan> {
             glyph_start: addr.glyph_start,
             glyph_end: addr.glyph_end,
             expected_text: glyph.unicode.clone(),
-            expected_digest: expected_text_digest(&glyph.unicode),
+            expected_digest: String::new(),
         });
+    }
+    // Hashed once per span: hashing while merging would cost the square of a long run.
+    for span in &mut spans {
+        span.expected_digest = expected_text_digest(&span.expected_text);
     }
     spans
 }
@@ -4754,6 +4762,26 @@ mod tests {
             60_000,
             "the CIDs 0..60000 are the only ones in the array"
         );
+    }
+
+    #[test]
+    fn a_malformed_w_entry_makes_the_widths_incomplete() {
+        // `2 /Bad` is not a range: the widths after it are dropped, so the table is not complete.
+        let doc = Document::with_version("1.7");
+        let font = cid_font_with_w(vec![
+            Object::Integer(1),
+            Object::Array(vec![Object::Integer(500)]),
+            Object::Integer(2),
+            Object::Name(b"Bad".to_vec()),
+            Object::Integer(3),
+            Object::Integer(4),
+            Object::Integer(600),
+        ]);
+        let (_, widths, complete, _) =
+            parse_cid_widths_within(&doc, &font, MAX_CID_WIDTH_ASSIGNMENTS);
+        assert!(!complete);
+        assert_eq!(widths.get(&1), Some(&500.0));
+        assert!(!widths.contains_key(&3));
     }
 
     #[test]

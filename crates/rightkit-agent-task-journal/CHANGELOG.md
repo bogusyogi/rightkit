@@ -1,6 +1,15 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed: a failing change query is a store error, so a push no longer reports a failing store as reached. Not compiled.
+- Fixed: two processes on one run-start breaker file can no longer both admit past the burst or hourly limit; the admit takes an inter-process file lock. Not compiled.
+- Fixed: the MCP shim exits nonzero when its stdio server fails, instead of 0. Not compiled.
+- Fixed: a run's scratch folder is kept while the run holds its live mark, even when it stays quiet for an hour. Not compiled.
+- Fixed: a superseded executor's heartbeat returns false while the task waits, as its tool events already do. Not compiled.
+- Fixed: parked task files refuse a task id that is not a plain name, so none is written outside the store folder. Not compiled.
+- Fixed: `resume_context` reports `callsAlreadyMade` as `"unknown"` when a receipt cannot be read or parsed. Not compiled.
+- Fixed: a relayed request is refused as expired when the clock reads before 1970. Not compiled.
+- Fixed: `Journal::erase` keeps each mandate's spent budget, so an erase does not reset the cap. Not compiled.
 - Additive, moved from an app, not compiled: `answer_run::answer_kept`, `answer_once` that keeps the exchange and words `no_provider` with the host's setup text.
 - Moved from a host, not compiled: `suite::{check_submit, Submit}`, with `Runs::{check_request, check_act, check_ask, check_engine, check_relay}` (every `Runs` implementer adds them), and `SwitchedWork::{record_wait, record_answered}`.
 - Additive, moved from a host, not compiled: `require_on` (the `agent_off` refusal) and `text_result`.
@@ -36,6 +45,9 @@
 - Additive: `owner_thread::OwnerThread`, posting, reading and linking the owner's thread, and the paged task list.
 - New dependency `rightkit-crypto`; `rightkit-fs` with `fs`.
 - Written, not compiled.
+- An effect row this build cannot read no longer stops the reconciliation of the other effects when the journal opens. Not compiled.
+- A failed reconciliation of a held effect is now logged as a warning with its effect key and error code. Not compiled.
+- A tool pick whose request or tool list is too large is refused instead of being recorded. Not compiled.
 
 ## 0.1.3
 

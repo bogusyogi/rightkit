@@ -1,26 +1,17 @@
 //! Seed list of the six allowed CLI providers.
 //!
-//! PR 1 of the architecture plan. PR 1 only registers descriptors
-//! for the six providers so the registry can be queried for them;
-//! the actual `CliProviderAdapter` trait objects for Claude and
-//! Codex are migrated from the existing bridge in PR 6, and the
-//! new providers (Grok, Cursor, Cline, Command Code) are wired in
-//! by PRs 8–11.
+//! Registers a descriptor for each of the six providers so the registry can be queried for
+//! them. The adapters and transports are installed by [`seed_registry`].
 //!
-//! [`seed_registry`] installs the Claude and Codex adapters
-//! **and** their matching transports (PR 6), the Cline adapter
-//! (PR 9), the Grok adapter (PR 8), the Cursor adapter (PR 10),
-//! and the Command Code adapter plus its matching ResumableNdjson
-//! transport (PR 11). The Command Code adapter is default-off —
-//! the registry's readiness gate refuses to launch it until the
-//! activation acceptance criteria pass — but the trait objects
-//! are registered so dispatch resolution works. Grok and Cursor
-//! share the ACP transport with Cline; the transport registration
-//! is PR 7's job.
+//! [`seed_registry`] installs the Claude and Codex adapters **and** their matching transports,
+//! the Cline, Grok and Cursor adapters on the shared ACP transport, and the Command Code adapter
+//! plus its ResumableNdjson transport. The Command Code adapter is default-off: the registry's
+//! readiness gate refuses to launch it until the activation acceptance criteria pass, but its
+//! trait objects are registered so dispatch resolution works. The ACP transport is registered
+//! once for Grok, Cursor and Cline.
 //!
-//! [`seed_registry`] installs both halves of the open contract
-//! for every wired provider so the daemon can resolve them the
-//! moment it comes up.
+//! [`seed_registry`] installs both halves of the open contract for every wired provider so the
+//! daemon can resolve them the moment it comes up.
 
 use std::sync::{Arc, LazyLock};
 

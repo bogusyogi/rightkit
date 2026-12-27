@@ -204,7 +204,11 @@ impl GitHubClient {
         self.target_guard.ensure_allowed().await?;
         let url = format!(
             "{}/repos/{}/{}/contents/{}?ref={}",
-            self.base_url, owner, repo, path, ref_
+            self.base_url,
+            percent_encode(owner, false),
+            percent_encode(repo, false),
+            percent_encode(path, true),
+            percent_encode(ref_, false)
         );
 
         let resp = self.call(Request::get(&url)).await?;
@@ -229,7 +233,9 @@ impl GitHubClient {
         self.target_guard.ensure_allowed().await?;
         let url = format!(
             "{}/repos/{}/{}/pulls?state=open&per_page=100",
-            self.base_url, owner, repo
+            self.base_url,
+            percent_encode(owner, false),
+            percent_encode(repo, false)
         );
 
         let resp = self.call(Request::get(&url)).await?;
@@ -262,7 +268,10 @@ impl GitHubClient {
         self.target_guard.ensure_allowed().await?;
         let url = format!(
             "{}/repos/{}/{}/issues/{}/comments",
-            self.base_url, owner, repo, pr_number
+            self.base_url,
+            percent_encode(owner, false),
+            percent_encode(repo, false),
+            pr_number
         );
 
         let payload = serde_json::json!({ "body": body });
@@ -282,7 +291,10 @@ impl GitHubClient {
         self.target_guard.ensure_allowed().await?;
         let url = format!(
             "{}/repos/{}/{}/pulls/{}/files?per_page=100",
-            self.base_url, owner, repo, pr_number
+            self.base_url,
+            percent_encode(owner, false),
+            percent_encode(repo, false),
+            pr_number
         );
 
         let resp = self.call(Request::get(&url)).await?;
@@ -304,6 +316,20 @@ impl GitHubClient {
     }
 }
 
+/// Percent-encodes one URL component; `/` stays only when `keep_slash` is set (a file path).
+fn percent_encode(value: &str, keep_slash: bool) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (byte as char).to_string()
+            }
+            b'/' if keep_slash => "/".to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
 /// Simple base64 decoder (no external dep needed — uses basic alphabet).
 fn base64_decode(input: &str) -> Result<String, ProviderError> {
     // Use the base64 alphabet manually
@@ -313,7 +339,15 @@ fn base64_decode(input: &str) -> Result<String, ProviderError> {
         lookup[b as usize] = i as u8;
     }
 
-    let bytes: Vec<u8> = input.bytes().filter(|&b| b != b'=').collect();
+    let mut bytes: Vec<u8> = Vec::with_capacity(input.len());
+    for b in input.bytes().filter(|&b| b != b'=') {
+        if !alphabet.contains(&b) {
+            return Err(ProviderError::Provider(
+                "base64 content has a character outside the standard alphabet".to_string(),
+            ));
+        }
+        bytes.push(b);
+    }
     let mut out = Vec::new();
 
     let mut i = 0;
@@ -360,6 +394,17 @@ mod tests {
         let cleaned: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
         let decoded = base64_decode(&cleaned).unwrap();
         assert_eq!(decoded, "hello");
+    }
+
+    #[test]
+    fn a_non_alphabet_base64_character_is_an_error() {
+        assert!(base64_decode("a-b_").is_err());
+    }
+
+    #[test]
+    fn a_path_or_ref_with_reserved_characters_is_percent_encoded() {
+        assert_eq!(percent_encode("a#b/c d.rs", true), "a%23b/c%20d.rs");
+        assert_eq!(percent_encode("feature/x?y", false), "feature%2Fx%3Fy");
     }
 
     #[tokio::test]

@@ -113,7 +113,7 @@ bootstrap, which provides this grant for its managed root, is outside this repos
 refused (a standard user on `C:\Users`) is skipped only when the readable DACL confirms the container lacks the
 access, and the token's bypass-traverse privilege reaches the grants below it. The deepest skipped ancestor is
 exported as `GIT_CEILING_DIRECTORIES` unless the caller sets it. Grants and the image lease
-still fail the launch; one-shot `spawn` stays strict.
+still fail the launch; one-shot `spawn` skips such an ancestor too (0.7.3).
 
 Windows-only `sweep_stale_appcontainer_ancestor_aces(path: &std::path::Path) ->
 Result<usize, SandboxError>` removes stale explicit allow ACEs on physical

@@ -150,7 +150,7 @@ mod resume_state_tests {
     async fn a_resumed_session_goes_on_in_its_isolation_worktree() {
         install_profile();
         let scratch = tempfile::tempdir().expect("scratch");
-        let root = scratch.path().canonicalize().expect("canonical");
+        let root = rightkit_fs::canonicalize_plain(scratch.path()).expect("canonical");
         git(&root, &["init", "-q"]);
         git(&root, &["commit", "-q", "--allow-empty", "-m", "initial"]);
         let id = "resume-in-worktree";

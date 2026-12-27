@@ -37,15 +37,19 @@ impl PermissionCache {
         ttl: Duration,
         read: impl FnOnce() -> PermissionStates,
     ) -> PermissionStates {
-        let mut cached = self.cached.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((at, was_nearby, rows)) = *cached
-            && was_nearby == nearby
-            && at.elapsed() < ttl
         {
-            return rows;
+            let cached = self.cached.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((at, was_nearby, rows)) = *cached
+                && was_nearby == nearby
+                && at.elapsed() < ttl
+            {
+                return rows;
+            }
         }
+        // The read runs outside the lock so a slow read does not hold up other queries.
         let rows = read();
-        *cached = Some((Instant::now(), nearby, rows));
+        *self.cached.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((Instant::now(), nearby, rows));
         self.attention.store(
             rows.notifications == "needsApproval" || rows.firewall == "needsApproval",
             Ordering::Relaxed,
@@ -326,6 +330,11 @@ mod mac {
         }
     }
 
+    /// Whether `path` does not exist. A path behind a folder the account cannot read is not known to be missing.
+    pub(super) fn path_missing(path: &str) -> bool {
+        std::fs::metadata(path).is_err_and(|e| e.kind() != ErrorKind::PermissionDenied)
+    }
+
     fn stale_grants(home: &Path, own: &OwnGrants<'_>) -> Vec<StaleApp> {
         let mut rows = read_db(&home.join(USER_DB).to_string_lossy());
         rows.extend(read_db(SYSTEM_DB));
@@ -342,7 +351,7 @@ mod mac {
                 if row.client_type == 0 {
                     !bundle_installed(home, &row.client, &mut folder_ids, &mut ls_dump)
                 } else {
-                    row.client.starts_with('/') && !Path::new(&row.client).exists()
+                    row.client.starts_with('/') && path_missing(&row.client)
                 }
             });
             if !stale {
@@ -594,7 +603,7 @@ pub fn open_local_network_settings() -> Result<(), String> {
 
 #[cfg(test)]
 mod attention_tests {
-    use super::PermissionCache;
+    use super::{PermissionCache, PermissionStates};
     use std::sync::atomic::Ordering;
 
     #[test]
@@ -609,5 +618,58 @@ mod attention_tests {
         cache.attention.store(false, Ordering::Relaxed);
         assert!(cache.attention_changed(&mut seen));
         assert!(!seen);
+    }
+
+    fn rows(notifications: &'static str) -> PermissionStates {
+        PermissionStates {
+            startup: "off",
+            notifications,
+            firewall: "off",
+        }
+    }
+
+    #[test]
+    fn a_slow_read_does_not_block_another_query() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let cache = &PermissionCache::new();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                cache.read(false, Duration::from_secs(60), || {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.recv();
+                    rows("granted")
+                })
+            });
+            let _ = started_rx.recv();
+            s.spawn(move || {
+                let got = cache.read(true, Duration::from_secs(60), || rows("off"));
+                let _ = done_tx.send(got);
+            });
+            let got = done_rx.recv_timeout(Duration::from_secs(5)).ok();
+            let _ = release_tx.send(());
+            assert_eq!(got, Some(rows("off")));
+        });
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod stale_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_path_behind_an_unreadable_folder_is_not_reported_missing() {
+        let root = std::env::temp_dir().join(format!("rightkit-perm-{}", std::process::id()));
+        let locked = root.join("locked");
+        let app = locked.join("App.app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let missing = super::mac::path_missing(&app.to_string_lossy());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!missing);
     }
 }

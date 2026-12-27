@@ -109,7 +109,7 @@ impl WakeSwitches {
 }
 
 /// What a message does to `session` while the chat is idle, per harness: "wake" when the host app starts
-/// a turn in it (its switch is on and this the host app has a way to), "queue" when the message waits
+/// a turn in it (its switch is on and the host app has a way to), "queue" when the message waits
 /// for the chat's next prompt or tool call (the switch is off, the chat is in a Claude profile
 /// The host app cannot open, or the harness has no supported wake entry: Muse, Claude B), "" for a chat
 /// that is not idle. It is the roster's promise, not a receipt: delivery still looks again, and

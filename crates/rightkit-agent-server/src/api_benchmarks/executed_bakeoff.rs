@@ -35,6 +35,7 @@ const MAX_VERIFIER_ARGS: usize = 32;
 const MAX_VERIFIER_ARG_BYTES: usize = 4 * 1024;
 const VERIFIER_TIMEOUT_SECONDS: u64 = 120;
 const RESPONSE_ARTIFACT_NAME: &str = "response";
+const VERIFIER_COMMAND_ARTIFACT: &str = "verifier-command";
 const RESPONSE_DEFECT_ID: &str = "response_mismatch";
 
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -134,7 +135,8 @@ pub(crate) struct ExecutedRunArtifact {
     pub(crate) case_nonce: String,
     pub(crate) role: String,
     pub(crate) completed: bool,
-    pub(crate) deadline: bool,
+    /// The run's observed cost went over the request's cost limit.
+    pub(crate) budget: bool,
     pub(crate) input_tokens: Option<u64>,
     pub(crate) cached_input_tokens: Option<u64>,
     pub(crate) output_tokens: Option<u64>,
@@ -150,7 +152,7 @@ pub(crate) struct ExecutedBakeoffRuntimeConfig {
     /// executors share.
     run_artifacts: Arc<std::sync::Mutex<BTreeMap<(String, String), ExecutedRunArtifact>>>,
     task_case_nonces: BTreeMap<String, String>,
-    run_directory_id: u64,
+    run_directory_id: String,
     workspace_root: String,
     task_workspace_roots: BTreeMap<String, String>,
     coding_verifiers: BTreeMap<String, RuntimeCodingVerifier>,
@@ -353,7 +355,7 @@ pub(crate) async fn run_live_executed_bakeoff(
     let runtime_config = ExecutedBakeoffRuntimeConfig {
         run_artifacts: run_artifacts.clone(),
         task_case_nonces,
-        run_directory_id: RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed),
+        run_directory_id: rightkit_agent_engine_protocol::uuid_v7(),
         workspace_root: body.workspace_root,
         task_workspace_roots,
         coding_verifiers,
@@ -1041,7 +1043,7 @@ async fn record_run_artifact(
         .get(request.task_id.as_str())
         .cloned()
         .unwrap_or_else(|| request.task_id.as_str().to_string());
-    let mut lines = Vec::new();
+    let mut trace = RunTraceWriter::open(state, config, &case_nonce, role);
     let (mut input, mut cached, mut output) = (0i64, 0i64, 0i64);
     let mut reported = false;
     if let Some(storage) = state.storage.clone() {
@@ -1070,18 +1072,18 @@ async fn record_run_artifact(
                         output += output_tokens;
                     }
                 }
-                lines.push(row.payload_json);
+                trace.write_line(&row.payload_json);
             }
         }
     }
-    let trace_path = write_run_trace(state, config, &case_nonce, role, &lines);
+    let trace_path = trace.finish();
     let tokens = |value: i64| reported.then(|| value.max(0) as u64);
     let cost = record.observed_cost_usd;
     let artifact = ExecutedRunArtifact {
         case_nonce: case_nonce.clone(),
         role: role.to_string(),
-        completed: !matches!(record.execution_failure, Some(FailureKind::Aborted)),
-        deadline: request.cost_limit_usd.is_some_and(|limit| cost > limit),
+        completed: record.execution_failure.is_none() && coding_verifier_passed(record),
+        budget: request.cost_limit_usd.is_some_and(|limit| cost > limit),
         input_tokens: tokens(input),
         cached_input_tokens: tokens(cached),
         output_tokens: tokens(output),
@@ -1092,13 +1094,78 @@ async fn record_run_artifact(
         .insert((case_nonce, role.to_string()), artifact);
 }
 
-fn write_run_trace(
+/// False when the run's coding verifier command reported a failure; a run without one passes.
+fn coding_verifier_passed(record: &ExecutionRecord) -> bool {
+    !record
+        .artifacts
+        .iter()
+        .any(|artifact| artifact.name == VERIFIER_COMMAND_ARTIFACT && artifact.body != "success")
+}
+
+/// Streams one run's raw events into its trace file as they are read. The file is created new
+/// (never overwritten) and, on Unix, readable only by its owner.
+struct RunTraceWriter {
+    path: Option<PathBuf>,
+    file: Option<std::io::BufWriter<std::fs::File>>,
+}
+
+impl RunTraceWriter {
+    fn open(
+        state: &DaemonState,
+        config: &ExecutedBakeoffRuntimeConfig,
+        case_nonce: &str,
+        role: &str,
+    ) -> Self {
+        let Some(path) = run_trace_path(state, config, case_nonce, role) else {
+            return Self {
+                path: None,
+                file: None,
+            };
+        };
+        let file = match create_trace_file(&path) {
+            Ok(file) => Some(std::io::BufWriter::new(file)),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "bakeoff trace file not written");
+                None
+            }
+        };
+        Self {
+            path: Some(path),
+            file,
+        }
+    }
+
+    fn write_line(&mut self, line: &str) {
+        use std::io::Write;
+        let (Some(file), Some(path)) = (self.file.as_mut(), self.path.as_ref()) else {
+            return;
+        };
+        if let Err(error) = writeln!(file, "{line}") {
+            tracing::warn!(path = %path.display(), %error, "bakeoff trace write failed");
+            self.file = None;
+        }
+    }
+
+    fn finish(self) -> Option<String> {
+        use std::io::Write;
+        let mut file = self.file?;
+        let path = self.path?;
+        match file.flush() {
+            Ok(()) => Some(path.to_string_lossy().to_string()),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "bakeoff trace file not written");
+                None
+            }
+        }
+    }
+}
+
+fn run_trace_path(
     state: &DaemonState,
     config: &ExecutedBakeoffRuntimeConfig,
     case_nonce: &str,
     role: &str,
-    lines: &[String],
-) -> Option<String> {
+) -> Option<PathBuf> {
     let state_root = Path::new(&state.database_path)
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())?;
@@ -1113,27 +1180,36 @@ fn write_run_trace(
             })
             .collect::<String>()
     };
-    let directory = state_root
-        .join("bakeoff-runs")
-        .join(config.run_directory_id.to_string());
-    let path = directory.join(format!(
-        "{}-{}.events.jsonl",
-        file_safe(case_nonce),
-        file_safe(role)
-    ));
-    let mut body = lines.join("\n");
-    if !body.is_empty() {
-        body.push('\n');
-    }
-    let written = std::fs::create_dir_all(&directory).and_then(|_| std::fs::write(&path, body));
-    match written {
-        Ok(()) => Some(path.to_string_lossy().to_string()),
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "bakeoff trace file not written");
-            None
-        }
-    }
+    Some(
+        state_root
+            .join("bakeoff-runs")
+            .join(&config.run_directory_id)
+            .join(format!(
+                "{}-{}.events.jsonl",
+                file_safe(case_nonce),
+                file_safe(role)
+            )),
+    )
 }
+
+fn create_trace_file(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    private_file_options(&mut options);
+    options.open(path)
+}
+
+#[cfg(unix)]
+fn private_file_options(options: &mut std::fs::OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600);
+}
+
+#[cfg(not(unix))]
+fn private_file_options(_options: &mut std::fs::OpenOptions) {}
 
 fn create_bakeoff_parent(
     state: &DaemonState,
@@ -1324,7 +1400,17 @@ impl BakeoffWorktree {
 
 impl Drop for BakeoffWorktree {
     fn drop(&mut self) {
+        // Drop cannot await the managed helper: remove the registration synchronously first,
+        // so error paths leave no entry in the user's repository, then the directory.
+        // After `cleanup` the directory is gone and there is nothing left to do.
         if self.path.exists() {
+            let _ = rightkit_child_process::command_std("git")
+                .arg("-C")
+                .arg(&self.repository_root)
+                .args(["worktree", "remove", "--force"])
+                .arg(&self.path)
+                .stdin(std::process::Stdio::null())
+                .output();
             let _ = std::fs::remove_dir_all(&self.path);
         }
     }
@@ -1346,23 +1432,22 @@ async fn execution_artifacts(
         .command
         .split_first()
         .ok_or_else(|| "coding verifier command is empty".to_string())?;
-    let passed = match tokio::time::timeout(
-        Duration::from_secs(VERIFIER_TIMEOUT_SECONDS),
-        super::run_managed_command(super::ManagedCommandSpec {
+    let passed = match super::run_managed_command_bounded(
+        super::ManagedCommandSpec {
             program: program.to_string(),
             argv: args.iter().map(|arg| (*arg).to_string()).collect(),
             cwd: workspace.to_path_buf(),
             env: Vec::new(),
-        }),
+        },
+        Some(Duration::from_secs(VERIFIER_TIMEOUT_SECONDS)),
     )
     .await
     {
-        Ok(Ok((status, _))) => status == 0,
-        Ok(Err(_)) => false,
+        Ok((status, _)) => status == 0,
         Err(_) => false,
     };
     let mut artifacts = vec![ExecutionArtifact {
-        name: "verifier-command".to_string(),
+        name: VERIFIER_COMMAND_ARTIFACT.to_string(),
         body: if passed { "success" } else { "failure" }.to_string(),
         produced_by_tool_call_id: None,
     }];
@@ -1414,19 +1499,8 @@ impl Drop for BakeoffSessionGuard {
         let ids = descendant_session_ids(&self.state, &self.parent_id);
         lock_recover(&self.state.deleted_session_ids, "deleted_session_ids")
             .extend(ids.iter().cloned());
-        let removed = {
-            let mut sessions = lock_recover(&self.state.sessions, "sessions");
-            ids.iter()
-                .filter_map(|session_id| sessions.remove(session_id))
-                .collect::<Vec<_>>()
-        };
-        for live in removed {
-            if let Some(tx) = &live.interrupt_tx {
-                let _ = tx.send(true);
-            }
-            lock_recover(&live.pending_questions, "session.pending_questions").clear();
-            lock_recover(&live.pending_plans, "session.pending_plans").clear();
-        }
+        let ids_vec: Vec<String> = ids.iter().cloned().collect();
+        crate::api_clients::stop_live_sessions(&self.state, &ids_vec, true);
         if let Some(storage) = self.state.storage.clone() {
             let deferred_storage = storage.clone();
             if let Ok(store) = storage.try_lock() {
@@ -1653,11 +1727,12 @@ pub(crate) fn insert_executed_bakeoff_openapi_components(schemas: &mut Map<Strin
             "required": ["suiteNamespace", "workspaceRoot", "candidateRoles", "baselineRole", "tasks"],
             "properties": {
                 "suiteNamespace": {"type": "string", "minLength": 1, "maxLength": 128},
-                "workspaceRoot": {"type": "string", "minLength": 1},
+                "workspaceRoot": {"type": "string", "minLength": 1, "description": "Git workspace. Each candidate and baseline is evaluated at its committed HEAD; uncommitted edits are not evaluated."},
                 "candidateRoles": {"type": "array", "minItems": 2, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 64}},
                 "baselineRole": {"type": "string", "minLength": 1, "maxLength": 64},
                 "tasks": {"type": "array", "minItems": 1, "maxItems": MAX_TASKS, "items": {"$ref": "#/components/schemas/ExecutedBakeoffTask"}},
                 "gate": {"$ref": "#/components/schemas/ExecutedBakeoffGate"},
+                "membraneComparison": {"type": ["object", "null"], "description": "Optional exact host bindings for the membrane projection. Absent means the membrane comparison is refused."},
                 "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_SECONDS, "default": DEFAULT_TIMEOUT_SECONDS}
             },
             "additionalProperties": false
@@ -1667,8 +1742,10 @@ pub(crate) fn insert_executed_bakeoff_openapi_components(schemas: &mut Map<Strin
         "ExecutedBakeoffResponse".to_string(),
         json!({
             "type": "object",
-            "required": ["report", "decision"],
+            "required": ["report", "decision", "membraneComparison", "runs"],
             "properties": {
+                "membraneComparison": {"description": "Membrane projection of the executed runs, or a refused or unavailable status object."},
+                "runs": {"type": "array", "items": {"type": "object"}, "description": "One artifact per executed (task, role), with its completed and budget flags."},
                 "report": {
                     "type": "object",
                     "description": format!("Sanitized {app}.executed-bakeoff.v1 report. It omits prompts, expected digests, and artifact bodies.", app = crate::host_identity::app())
@@ -1686,4 +1763,35 @@ pub(crate) fn insert_executed_bakeoff_openapi_components(schemas: &mut Map<Strin
             "additionalProperties": false
         }),
     );
+}
+
+#[cfg(test)]
+mod openapi_contract_tests {
+    use super::*;
+
+    #[test]
+    fn the_executed_bakeoff_schemas_name_every_field_the_daemon_reads_and_writes() {
+        let mut schemas = serde_json::Map::new();
+        insert_executed_bakeoff_openapi_components(&mut schemas);
+        let request = &schemas["ExecutedBakeoffRequest"]["properties"];
+        for field in [
+            "suiteNamespace",
+            "workspaceRoot",
+            "candidateRoles",
+            "baselineRole",
+            "tasks",
+            "gate",
+            "membraneComparison",
+            "timeoutSeconds",
+        ] {
+            assert!(request.get(field).is_some(), "request schema lacks {field}");
+        }
+        let response = &schemas["ExecutedBakeoffResponse"]["properties"];
+        for field in ["report", "decision", "membraneComparison", "runs"] {
+            assert!(
+                response.get(field).is_some(),
+                "response schema lacks {field}"
+            );
+        }
+    }
 }

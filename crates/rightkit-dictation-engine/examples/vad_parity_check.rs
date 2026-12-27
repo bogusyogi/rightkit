@@ -4,6 +4,7 @@
 //! CoreML `.mlmodelc`, once at the ONNX model (ORT, bundled dylib) — with
 //! identical 512-sample framing, and compares per-frame decisions.
 //!
+//!   RIGHTKIT_VAD_MODEL_DIR=<dir with silero_vad_16k.mlmodelc and silero_vad_16k_op15.onnx> \
 //!   RIGHTKIT_VAD_ORT_DYLIB=<path/to/libonnxruntime.dylib> \
 //!     cargo run --release --example vad_parity_check -- <wav> [<wav>...]
 //!
@@ -53,9 +54,11 @@ fn main() {
     let wavs: Vec<String> = std::env::args().skip(1).collect();
     assert!(!wavs.is_empty(), "usage: vad_parity_check <wav> [<wav>...]");
 
-    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/resources/vad");
-    let coreml = base.join("silero_vad_16k.mlmodelc");
-    let onnx = base.join("silero_vad_16k_op15.onnx");
+    let Some(model_dir) = std::env::var_os("RIGHTKIT_VAD_MODEL_DIR").map(PathBuf::from) else {
+        panic!("set RIGHTKIT_VAD_MODEL_DIR to the dir holding silero_vad_16k.mlmodelc and silero_vad_16k_op15.onnx");
+    };
+    let coreml = model_dir.join("silero_vad_16k.mlmodelc");
+    let onnx = model_dir.join("silero_vad_16k_op15.onnx");
     assert!(coreml.is_dir(), "missing {}", coreml.display());
     assert!(onnx.is_file(), "missing {}", onnx.display());
 

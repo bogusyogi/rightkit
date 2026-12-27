@@ -213,6 +213,9 @@ pub(crate) fn workspace_tasks_path(root: &FsPath) -> PathBuf {
         .join("tasks.json")
 }
 
+/// Largest tasks file read whole on each task route call.
+const MAX_TASKS_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 pub(crate) fn load_workspace_task_records(
     root: &FsPath,
 ) -> Result<HashMap<String, rightkit_agent_coding_tools::task_tools::TaskRecord>, String> {
@@ -220,7 +223,33 @@ pub(crate) fn load_workspace_task_records(
     if !path.exists() {
         return Ok(HashMap::new());
     }
+    let size = std::fs::metadata(&path)
+        .map(|meta| meta.len())
+        .map_err(|e| format!("failed to read tasks '{}': {e}", path.display()))?;
+    if size > MAX_TASKS_FILE_BYTES {
+        return Err(format!(
+            "tasks '{}' exceeds {MAX_TASKS_FILE_BYTES} bytes",
+            path.display()
+        ));
+    }
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("failed to read tasks '{}': {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("invalid tasks '{}': {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tasks_file_size_tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_tasks_file_is_refused_before_it_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = workspace_tasks_path(dir.path());
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_TASKS_FILE_BYTES + 1).unwrap();
+        assert!(load_workspace_task_records(dir.path()).is_err());
+    }
 }

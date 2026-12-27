@@ -18,6 +18,8 @@ use crate::Fail;
 
 /// Longest slug accepted (campaign, variant and UTM values).
 pub const SLUG_MAX: usize = 64;
+/// Longest stored `source_note`, in bytes.
+pub const SOURCE_NOTE_MAX: usize = 1024;
 /// `utm_medium` when the policy names none.
 pub const DEFAULT_MEDIUM: &str = "social";
 
@@ -364,6 +366,16 @@ fn link_not_found(link_id: &str) -> Fail {
     )
 }
 
+/// A caller's link id must have the shape `link.create` makes; other text is refused before the store.
+fn checked_link_id(id: &str) -> Result<String, Fail> {
+    let id = id.trim();
+    if is_link_id(id) {
+        Ok(id.to_string())
+    } else {
+        Err(bad("link_id is not a link id"))
+    }
+}
+
 /// Names one link: by its id, or by the inputs it was derived from. Exactly one must be given.
 fn resolve_link_id(
     store: &dyn LinksStore,
@@ -374,7 +386,7 @@ fn resolve_link_id(
     match (link_id, key) {
         (Some(id), None) => {
             non_empty(id, "link_id")?;
-            Ok(id.trim().to_string())
+            checked_link_id(id)
         }
         (None, Some(k)) => {
             slug(&k.campaign_id, "campaign_id")?;
@@ -637,6 +649,11 @@ fn link_record_visit(store: &dyn LinksStore, input: Value) -> Result<Value, Fail
     let visit_id = req.visit_id.trim().to_string();
     non_empty(&visit_id, "visit_id")?;
     let source_note = req.source_note.trim().to_string();
+    if source_note.len() > SOURCE_NOTE_MAX {
+        return Err(bad(format!(
+            "source_note must be at most {SOURCE_NOTE_MAX} bytes"
+        )));
+    }
     let visited_at = req
         .visited_at
         .as_deref()
@@ -733,6 +750,13 @@ mod tests {
             link_id_of("v", "c", "a", "camp", "var", "x", "https://example.com/b")
         );
         assert!(is_link_id(&a) && !is_link_id("lnk_0123"));
+    }
+
+    #[test]
+    fn a_caller_link_id_must_have_the_created_shape() {
+        let a = link_id_of("v", "c", "a", "camp", "var", "x", "https://example.com/");
+        assert!(checked_link_id("x").is_err());
+        assert_eq!(checked_link_id(&format!(" {a} ")).ok(), Some(a));
     }
 
     #[test]

@@ -487,7 +487,12 @@ fn a_hundred_kib_file_is_chunked_on_line_boundaries_with_full_line_coverage() {
         ingest_fixture(&env, item, part_result(item, json!([])), "upheld");
     }
     let recomputed = recompute_run(&env.run).unwrap();
-    assert_eq!(recomputed.report.status, ReportStatus::Clean);
+    assert_eq!(
+        recomputed.report.status,
+        ReportStatus::Clean,
+        "{:?}",
+        recomputed.report.gaps
+    );
 }
 
 #[test]

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
+- Fixed, not compiled: a replay whose input and output are one file is refused; it emptied the file.
+
 ## 0.4.0
 
 - Breaking: the re-exported runtime and inference modules come from `rightkit-dictation-runtime` 0.4.0 and `rightkit-dictation-inference` 0.3.0.

@@ -387,6 +387,7 @@ impl FileIdentity {
 
 /// `true` when `a` and `b` name the same file, by [`FileIdentity`]. When either identity cannot be
 /// established the answer is `true`: the source recheck then runs, which is the safe direction.
+#[cfg(test)]
 pub(crate) fn same_file(a: &str, b: &str) -> bool {
     match (
         FileIdentity::try_of(Path::new(a)),
@@ -486,6 +487,30 @@ fn commit_with<R>(
 where
     R: FnOnce(&str) -> Result<Vec<u8>, PdfEditError>,
 {
+    commit_locked(
+        store,
+        token,
+        target,
+        read_source,
+        |path, _source, _result, bytes| publish(path, bytes),
+    )
+}
+
+/// The commit every staged save runs, for the app's own writer too: lock the destination, refuse a
+/// split over its source, recheck the source, let `replace` write the candidate under that lock,
+/// then invalidate the staged tokens of every file the write touched. `replace` gets the resolved
+/// destination, the source path, the consumed result and the candidate bytes.
+pub(crate) fn commit_locked<R, W>(
+    store: &PdfSaveTokenStore,
+    token: &str,
+    target: Option<&Path>,
+    read_source: R,
+    replace: W,
+) -> Result<PdfCommitResult, CommitError>
+where
+    R: FnOnce(&str) -> Result<Vec<u8>, PdfEditError>,
+    W: FnOnce(&Path, &str, &PdfCommitResult, &[u8]) -> Result<(), CommitError>,
+{
     // The destination is known before the token is touched: the explicit target, else the source
     // path the token was staged against. An unknown token has nothing to serialise on.
     let destination: PathBuf = match target {
@@ -514,15 +539,18 @@ where
         }
     }
 
-    let (_source, bytes, result) = resolve_commit_with(
+    let (source, bytes, result) = resolve_commit_with(
         store,
         token,
         target.map(|p| p.to_string_lossy().into_owned()),
-        same_file,
+        // Compares identities, never the lossy target name, so a non-UTF-8 hard link is still seen.
+        |source: &str, _target: &str| {
+            FileIdentity::try_of(Path::new(source)).map_or(true, |s| s.same_file(&identity))
+        },
         read_source,
     )?;
     // Replace the resolved file, never a symlink that points at it.
-    let published = publish(&identity.path, &bytes);
+    let published = replace(identity.path.as_path(), source.as_str(), &result, &bytes);
 
     // The destination now holds the candidate - also when only a step after the replacement failed
     // (`Replaced`). Any other token staged against bytes that are gone must not be able to commit
@@ -760,6 +788,36 @@ mod tests {
             fs::hard_link(&file, &linked).expect("hard link");
             assert!(canonical.same_file(&identity_of(&linked)));
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Linux only: macOS file systems refuse a name that is not valid UTF-8.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_non_utf8_hard_link_target_is_recognised_as_the_source() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = scratch("non-utf8-link");
+        let source_path = dir.join("A.pdf");
+        let source = build_pdf(b"BT /F1 12 Tf 72 700 Td (Source) Tj ET");
+        fs::write(&source_path, &source).expect("write source");
+        let link = dir.join(OsStr::from_bytes(b"\xff.pdf"));
+        fs::hard_link(&source_path, &link).expect("hard link");
+        let candidate = build_pdf(b"BT /F1 12 Tf 72 700 Td (Candidate) Tj ET");
+        let store = PdfSaveTokenStore::default();
+        let tokens = stage_all(&store, &source_path, &source, &[candidate]);
+
+        // The source changes after staging; the hard link shares its file, so it changed too.
+        let changed = build_pdf(b"BT /F1 12 Tf 72 700 Td (Changed) Tj ET");
+        fs::write(&source_path, &changed).expect("change source");
+
+        let result = commit_pdf_save(&store, &tokens[0], Some(&link));
+        assert!(
+            matches!(result, Err(CommitError::Edit(PdfEditError::WriteConflict))),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(&source_path).expect("read"), changed);
         let _ = fs::remove_dir_all(&dir);
     }
 

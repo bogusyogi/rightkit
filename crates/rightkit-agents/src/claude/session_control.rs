@@ -153,7 +153,8 @@ pub fn session_control_frame(request_id: &str, control: &SessionControl) -> Resu
             json!({"subtype": "cancel_async_message", "message_uuid": message_uuid})
         }
         SessionControl::RenameSession { title } => {
-            named("title", title)?;
+            let title = crate::claude_sessions::session_title(title)
+                .ok_or_else(|| "title must be 1 to 256 bytes on one line".to_string())?;
             json!({"subtype": "rename_session", "title": title})
         }
     };
@@ -197,4 +198,17 @@ pub fn interrupt_cancel_queued_frame(request_id: &str) -> String {
         request_id,
         json!({"subtype": "interrupt", "cancel_queued": true}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rename_title_with_a_line_break_is_refused() {
+        let control = SessionControl::RenameSession {
+            title: "a\nb".into(),
+        };
+        assert!(session_control_frame("id", &control).is_err());
+    }
 }

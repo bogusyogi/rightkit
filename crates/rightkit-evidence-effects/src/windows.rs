@@ -38,9 +38,9 @@ use windows_sys::Win32::{
         },
         Pipes::CreatePipe,
         Threading::{
-            CreateProcessW, GetExitCodeProcess, ResumeThread, CREATE_NEW_PROCESS_GROUP,
-            CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
-            STARTF_USESTDHANDLES, STARTUPINFOW,
+            CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess,
+            CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
+            CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
         },
     },
 };
@@ -294,6 +294,8 @@ fn configure_job() -> Result<Handle, EffectError> {
 }
 
 fn spawn_child(launch: &ProcessLaunch) -> Result<ChildHandles, EffectError> {
+    // Pipes are created and inherited only while this lock is held, so no other spawn inherits them.
+    let console = CONSOLE.lock().unwrap_or_else(PoisonError::into_inner);
     let attrs = windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
         nLength: size_of::<windows_sys::Win32::Security::SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: null_mut(),
@@ -335,7 +337,6 @@ fn spawn_child(launch: &ProcessLaunch) -> Result<ChildHandles, EffectError> {
     // A stop request reaches only processes on the sender's console. So the child shares the one this
     // process has; without one it gets its own, which has no window. Neither shows a new window.
     // A child that shares it can also read its input and write to it past the captured output.
-    let console = CONSOLE.lock().unwrap_or_else(PoisonError::into_inner);
     let shares_console = has_console();
     let window = if shares_console { 0 } else { CREATE_NO_WINDOW };
     let created = unsafe {
@@ -361,10 +362,13 @@ fn spawn_child(launch: &ProcessLaunch) -> Result<ChildHandles, EffectError> {
     let process = Handle::new(info.hProcess)?;
     let thread = Handle::new(info.hThread)?;
     if unsafe { AssignProcessToJobObject(job.raw(), process.raw()) } == 0 {
+        let error = last_error("assign process to job");
+        // The child is still suspended and outside the job: end it directly.
         unsafe {
+            TerminateProcess(process.raw(), 1);
             TerminateJobObject(job.raw(), 1);
         }
-        return Err(last_error("assign process to job"));
+        return Err(error);
     }
     if unsafe { ResumeThread(thread.raw()) } == u32::MAX {
         unsafe {

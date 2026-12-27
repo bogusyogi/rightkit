@@ -35,7 +35,8 @@ impl ServiceKey {
         }
     }
 
-    /// A deterministic non-secret diagnostic id for logs and snapshots.
+    /// A non-secret diagnostic id for logs and snapshots, stable within one
+    /// build only: std does not fix the DefaultHasher algorithm across releases.
     pub fn diagnostic_id(&self) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.hash(&mut hasher);
@@ -142,12 +143,13 @@ impl<T> SharedServiceRegistry<T> {
             });
         }
         if entries.len() >= self.max_instances {
-            let snapshot = entries
-                .iter()
-                .next()
-                .map(|(entry_key, entry)| entry.snapshot(entry_key.clone()))
-                .expect("nonzero max check requires a registry entry");
-            return Err(snapshot);
+            // The refusal names the requested key, which has no instance.
+            return Err(ResourceSnapshot {
+                key,
+                leases: 0,
+                generation: 0,
+                idle_for: Duration::ZERO,
+            });
         }
         let entry = Arc::new(Entry {
             value: Arc::new(create()),
@@ -180,7 +182,7 @@ impl<T> SharedServiceRegistry<T> {
     }
 
     /// Bump `key`'s lease epoch (generation) in place, WITHOUT touching the
-    /// entry's `value` or lease count. San-pattern lease-epoch retention: a
+    /// entry's `value` or lease count. Lease-epoch retention: a
     /// config reload must be observable to callers that revalidate against
     /// `current_epoch` (e.g. the MCP shared single-flight pool) while the
     /// already-dialed connection stays retained rather than being torn down
@@ -213,5 +215,19 @@ impl<T> SharedServiceRegistry<T> {
             entries.remove(key);
         }
         evict
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_limit_refuses_instead_of_panicking() {
+        let registry = SharedServiceRegistry::<u8>::new(0);
+        let key = ServiceKey::new("kind", ServiceScope::Daemon, "fp");
+        let refused = registry.acquire(key.clone(), || 1);
+        assert!(refused.is_err());
+        assert_eq!(refused.err().unwrap().key, key);
     }
 }

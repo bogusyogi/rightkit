@@ -70,10 +70,13 @@ pub(crate) async fn run_terminal_bench_task(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let workspace_root =
-        std::env::temp_dir().join(format!("tbench-{}-{}", body.task_id, timestamp));
-
-    std::fs::create_dir_all(&workspace_root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    // A fresh private directory with a random name, so no one can plant a link at the path.
+    let prefix = format!("tbench-{}-", body.task_id);
+    let workspace = tempfile::Builder::new()
+        .prefix(&prefix)
+        .tempdir()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let workspace_root = workspace.path().to_path_buf();
 
     for (name, content) in &task.setup_files {
         let path = workspace_root.join(name);
@@ -99,30 +102,39 @@ pub(crate) async fn run_terminal_bench_task(
         parent.as_deref(),
     );
 
-    let agent_output = match state
-        .spawn(
+    let agent_output = match tokio::time::timeout(
+        std::time::Duration::from_secs(DEFAULT_TIMEOUT_SECONDS),
+        state.spawn(
             &body.agent,
             &task.prompt,
             &bench_session_id,
             rightkit_agent_coding_tools::SubagentSpawnOptions::default(),
-        )
-        .await
+        ),
+    )
+    .await
     {
-        Ok(out) => out,
-        Err(e) => format!("(agent error: {e})"),
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => format!("(agent error: {e})"),
+        Err(_) => "(agent error: timed out)".to_string(),
     };
 
-    let (status, verify_output) =
-        super::managed_verification_shell_command(&task.verify_command, &workspace_root)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let verified = tokio::time::timeout(
+        std::time::Duration::from_secs(VERIFIER_TIMEOUT_SECONDS),
+        super::managed_verification_shell_command(&task.verify_command, &workspace_root),
+    )
+    .await;
+    crate::api_clients::terminate_sessions(state, std::slice::from_ref(&bench_session_id));
+    let (status, verify_output, verify_stderr) = match verified {
+        Ok(Ok(out)) => out,
+        Ok(Err(_)) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+        Err(_) => (-1, String::new(), "verification timed out".to_string()),
+    };
     let success = status == 0;
-    let verify_error = String::new();
-
-    let cleanup_workspace = workspace_root.clone();
-    tokio::spawn(async move {
-        let _ = std::fs::remove_dir_all(cleanup_workspace);
-    });
+    let verify_error = if success {
+        String::new()
+    } else {
+        verify_stderr
+    };
 
     let report = rightkit_agent_orchestration::coding::BenchmarkReport::new(
         &body.agent,
@@ -138,7 +150,9 @@ pub(crate) async fn run_terminal_bench_task(
         verify_output: Some(bounded_benchmark_output(verify_output.clone())),
         verify_error: Some(bounded_benchmark_output(verify_error.clone())),
     };
-    record_benchmark_history_with_detail(state, &report, Some(detail)).await;
+    record_benchmark_history_with_detail(state, &report, Some(detail))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     Ok(serde_json::json!({
         "role": report.role,

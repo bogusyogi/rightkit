@@ -108,6 +108,9 @@ fn run_registry() -> &'static Mutex<HashMap<RunKey, Arc<Mutex<CloudRunState>>>> 
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Most events kept per run; the oldest are dropped first, cursors keep rising.
+const MAX_RUN_EVENTS: usize = 10_000;
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -264,7 +267,19 @@ pub fn append_run_event(
         payload,
         created_at_unix_ms: now_ms(),
     });
+    if guard.events.len() > MAX_RUN_EVENTS {
+        let excess = guard.events.len() - MAX_RUN_EVENTS;
+        guard.events.drain(..excess);
+    }
     Some(next_cursor)
+}
+
+/// Drop every run of `session_id`; call it when the session is torn down.
+pub fn retire_runs(session_id: &str) {
+    let mut registry = run_registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    registry.retain(|(sid, _, _), _| sid != session_id);
 }
 
 /// Record that the client attached/detached. The run's `status` reflects
@@ -437,21 +452,8 @@ pub fn disclosure_for(target: ExecutionTarget) -> ExecutionTargetDisclosure {
 }
 
 // ---------------------------------------------------------------------
-// Integration gaps (out of this lane's file allowlist):
-//
-// - This module is not declared in `engine/crates/tools/src/lib.rs`
-//   (`pub mod cloud_workspace;`), so nothing outside this file can `use` it
-//   yet.
-// - No tool wraps these functions for registration in
-//   `engine/crates/tools/src/registry/registry_impl.rs`, so the agent loop
-//   cannot call "provision a cloud workspace" / "start a cloud run" /
-//   "get target disclosure" as a tool today.
-// - `engine_tool_dispatch_concurrent.rs` dispatches *local* tool-call
-//   futures only; it has no SSE/long-poll client for a *remote* cloud
-//   endpoint's event stream to reconnect. `resume_events_since` is the
-//   resumption primitive such a client would call with its last-seen
-//   cursor — wiring an actual transport onto it is a follow-up once one
-//   exists.
+// Not registered as an agent tool: the agent loop cannot call these functions.
+// The server crate exposes them over HTTP.
 // ---------------------------------------------------------------------
 
 #[cfg(test)]
@@ -643,5 +645,41 @@ mod run_tests {
 
         let snap = run_snapshot(session_id, ExecutionTarget::Cloud, "run-4").expect("run exists");
         assert_eq!(snap.status, CloudRunStatus::Completed);
+    }
+
+    #[test]
+    fn a_run_keeps_its_newest_events_and_retire_drops_the_session_runs() {
+        let session_id = "sess-run-retire";
+        let ws = record_workspace(
+            session_id,
+            ExecutionTarget::Cloud,
+            &config(),
+            CloudWorkspaceStatus::Ready,
+        );
+        start_run(
+            session_id,
+            ExecutionTarget::Cloud,
+            "run-retire",
+            &ws.workspace_id,
+        );
+        let mut last = 0u64;
+        for n in 0..(MAX_RUN_EVENTS as u64 + 5) {
+            last = append_run_event(
+                session_id,
+                ExecutionTarget::Cloud,
+                "run-retire",
+                "tick",
+                serde_json::json!({"n": n}),
+            )
+            .expect("run exists");
+        }
+        let snap =
+            run_snapshot(session_id, ExecutionTarget::Cloud, "run-retire").expect("run exists");
+        assert_eq!(snap.last_cursor, last);
+        let kept = resume_events_since(session_id, ExecutionTarget::Cloud, "run-retire", 0);
+        assert_eq!(kept.len(), MAX_RUN_EVENTS);
+
+        retire_runs(session_id);
+        assert!(run_snapshot(session_id, ExecutionTarget::Cloud, "run-retire").is_none());
     }
 }

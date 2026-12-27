@@ -135,7 +135,10 @@ impl BindingResumeGuard for CliRecoveryGuard {
             let guard = match self.storage.try_lock() {
                 Ok(guard) => guard,
                 Err(_) => {
-                    return Err(RecoveryError::process_generation_stale(binding_id, 0, 0));
+                    return Err(RecoveryError::storage_unavailable(
+                        binding_id,
+                        "storage is busy",
+                    ));
                 }
             };
             match guard.get_driver_binding(binding_id) {
@@ -143,8 +146,11 @@ impl BindingResumeGuard for CliRecoveryGuard {
                 Ok(None) => {
                     return Err(RecoveryError::process_generation_stale(binding_id, 0, 0));
                 }
-                Err(_error) => {
-                    return Err(RecoveryError::process_generation_stale(binding_id, 0, 0));
+                Err(error) => {
+                    return Err(RecoveryError::storage_unavailable(
+                        binding_id,
+                        error.to_string(),
+                    ));
                 }
             }
         };
@@ -212,20 +218,20 @@ pub async fn walk_active_bindings_at_startup(
     storage: &SharedStorage,
     live_generations: &LiveGenerationTable,
     live_epoch: &LiveContextEpoch,
-) -> Vec<ResumeWalkOutcome> {
+) -> Result<Vec<ResumeWalkOutcome>, String> {
     let rows = {
         let guard = storage.lock().await;
-        match guard.list_active_driver_bindings() {
-            Ok(rows) => rows,
-            Err(error) => {
-                eprintln!("[serve] recovery walk failed: {error}");
-                return Vec::new();
-            }
-        }
+        guard
+            .list_active_driver_bindings()
+            .map_err(|error| error.to_string())?
     };
     let snapshots: Vec<BindingSnapshot> = rows
         .into_iter()
         .map(IntoRecoverySnapshot::into_recovery_snapshot)
         .collect();
-    walk_active_bindings_for_resume(&snapshots, &live_generations.snapshot(), live_epoch)
+    Ok(walk_active_bindings_for_resume(
+        &snapshots,
+        &live_generations.snapshot(),
+        live_epoch,
+    ))
 }

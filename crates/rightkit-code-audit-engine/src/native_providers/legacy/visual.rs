@@ -72,13 +72,14 @@ fn case_key(value: &Value) -> String {
         .join("|")
 }
 
-fn expected_cases(spec: &Value) -> Vec<Value> {
+/// `None` when the cross product exceeds the cap: a truncated matrix is never judged complete.
+fn expected_cases(spec: &Value) -> Option<Vec<Value>> {
     if let Some(cases) = spec
         .get("expected")
         .and_then(|value| value.get("cases"))
         .and_then(Value::as_array)
     {
-        return cases.clone();
+        return Some(cases.clone());
     }
     let expected = spec.get("expected").and_then(Value::as_object);
     let mut rows = vec![Value::Object(Default::default())];
@@ -103,17 +104,19 @@ fn expected_cases(spec: &Value) -> Vec<Value> {
                 object.insert(key.into(), value.clone());
                 next.push(Value::Object(object));
                 if next.len() > 10_000 {
-                    return next;
+                    return None;
                 }
             }
         }
         rows = next;
     }
-    rows
+    Some(rows)
 }
 
 pub fn build_coverage_matrix(spec: &Value) -> Value {
-    let expected = expected_cases(spec);
+    let Some(expected) = expected_cases(spec) else {
+        return json!({"expectedCount":null,"coveredCount":0,"missingCount":null,"complete":false,"cases":[],"gaps":["visual-matrix-too-large"]});
+    };
     let captures = spec
         .get("captures")
         .and_then(Value::as_array)
@@ -481,8 +484,11 @@ struct RuntimeVisualCase {
 }
 
 fn runtime_visual_cases(inputs: &Value) -> Vec<RuntimeVisualCase> {
-    let width = inputs.get("width").and_then(Value::as_u64).unwrap_or(1280) as u32;
-    let height = inputs.get("height").and_then(Value::as_u64).unwrap_or(800) as u32;
+    // A viewport outside u32 is never truncated into another size; its cases stay unproven.
+    let width = u32::try_from(inputs.get("width").and_then(Value::as_u64).unwrap_or(1280));
+    let height = u32::try_from(inputs.get("height").and_then(Value::as_u64).unwrap_or(800));
+    let viewport_ok = width.is_ok() && height.is_ok();
+    let (width, height) = (width.unwrap_or(0), height.unwrap_or(0));
     let mut cases = vec![RuntimeVisualCase {
         index: 0,
         label: "entry".into(),
@@ -492,7 +498,7 @@ fn runtime_visual_cases(inputs: &Value) -> Vec<RuntimeVisualCase> {
             .map(ToOwned::to_owned),
         width,
         height,
-        unsupported: false,
+        unsupported: !viewport_ok,
     }];
     if let Some(surfaces) = inputs.get("surfaces").and_then(Value::as_array) {
         for (index, surface) in surfaces.iter().enumerate() {
@@ -509,7 +515,7 @@ fn runtime_visual_cases(inputs: &Value) -> Vec<RuntimeVisualCase> {
                     .map(ToOwned::to_owned),
                 width,
                 height,
-                unsupported: false,
+                unsupported: !viewport_ok,
             });
         }
     }
@@ -865,7 +871,7 @@ pub fn audit_visual_artifacts(input: &ProviderInput<'_>, spec: &Value) -> Value 
     }
     gaps.extend(rows.iter().filter(|row| row.get("status").and_then(Value::as_str)==Some("unproven")).map(|row| json!({"kind":row.get("reason").and_then(Value::as_str).unwrap_or("capture-missing"),"captureId":row.get("id")})));
     gaps.extend(rows.iter().filter(|row| row.get("status").and_then(Value::as_str)==Some("captured-no-baseline")).map(|row| json!({"kind":"visual-review-or-baseline-required","captureId":row.get("id")})));
-    json!({"schemaVersion":1,"kind":"audit-visual-result","status":if !findings.is_empty(){"fail"}else if unproven{"unproven"}else{"pass"},"complete":!unproven,"reviewRequired":review,"coverage":coverage,"denominator":{"kind":"visual-artifacts","expected":expected_cases(spec).len(),"examined":rows.iter().filter(|row|row.get("status").and_then(Value::as_str)!=Some("unproven")).count()},"captures":rows,"findings":findings,"coverageGaps":gaps})
+    json!({"schemaVersion":1,"kind":"audit-visual-result","status":if !findings.is_empty(){"fail"}else if unproven{"unproven"}else{"pass"},"complete":!unproven,"reviewRequired":review,"coverage":coverage,"denominator":{"kind":"visual-artifacts","expected":expected_cases(spec).map_or(0, |cases| cases.len()),"examined":rows.iter().filter(|row|row.get("status").and_then(Value::as_str)!=Some("unproven")).count()},"captures":rows,"findings":findings,"coverageGaps":gaps})
 }
 
 /// Findings plus their evidence, location, title and message maps.
@@ -893,13 +899,18 @@ fn projected_findings(analysis: &Value, spec_digest: &str) -> ProjectedFindings 
             .get("title")
             .and_then(Value::as_str)
             .unwrap_or("visual");
+        // The analysis id is per capture, so a regression keeps its identity when captures move.
+        let identity = item
+            .get("id")
+            .and_then(Value::as_str)
+            .map_or_else(|| format!("{title}\0{}", index + 1), str::to_owned);
         let finding = finding(
             "visual.regression",
             item.get("severity")
                 .and_then(Value::as_str)
                 .unwrap_or("medium"),
-            title,
-            index + 1,
+            &identity,
+            0,
         );
         if let Some(mut value) = item.get("evidence").cloned() {
             if let Some(object) = value.as_object_mut() {
@@ -1154,6 +1165,31 @@ pub fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn oversized_expected_matrix_has_no_count_and_is_never_complete() {
+        let routes: Vec<String> = (0..101).map(|i| format!("/r{i}")).collect();
+        let states: Vec<String> = (0..100).map(|i| format!("s{i}")).collect();
+        let spec = json!({"expected": {"routes": routes, "states": states}});
+        let matrix = build_coverage_matrix(&spec);
+        assert!(matrix["expectedCount"].is_null());
+        assert_eq!(matrix["complete"], json!(false));
+    }
+
+    #[test]
+    fn out_of_range_viewport_is_unsupported_not_truncated() {
+        let cases = runtime_visual_cases(&json!({"width": 4294968577u64}));
+        assert!(cases[0].unsupported);
+    }
+
+    #[test]
+    fn regression_identity_ignores_its_position_in_the_list() {
+        let first = json!({"id":"capture-a","title":"A","severity":"medium"});
+        let second = json!({"id":"capture-b","title":"B","severity":"medium"});
+        let alone = projected_findings(&json!({"findings":[second.clone()]}), "sha256:x").0;
+        let moved = projected_findings(&json!({"findings":[first, second]}), "sha256:x").0;
+        assert_eq!(alone[0].id.to_string(), moved[1].id.to_string());
+    }
+
     use crate::{
         execution::ProviderExecutor,
         inventory::{InventoryEntry, InventoryEnvelope},

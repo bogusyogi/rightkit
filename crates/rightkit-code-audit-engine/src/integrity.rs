@@ -32,6 +32,17 @@ pub fn sign(plan: &AuditPlan, key: &[u8]) -> Result<String, AuditError> {
     ))
 }
 
+/// Compares without an early exit on the first differing byte.
+fn same_signature(expected: &str, actual: &str) -> bool {
+    let (left, right) = (expected.as_bytes(), actual.as_bytes());
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
 fn hex_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -47,7 +58,7 @@ pub fn verify(
         return Err(AuditError::SourceDrift("audit plan digest mismatch".into()));
     }
     match (signature, key) {
-        (Some(value), Some(secret)) if sign(plan, secret)? == value => Ok(()),
+        (Some(value), Some(secret)) if same_signature(&sign(plan, secret)?, value) => Ok(()),
         (None, None) => Ok(()),
         _ => Err(AuditError::Invalid(
             "audit plan HMAC verification failed".into(),
@@ -319,5 +330,17 @@ pub fn plan_signing_key_for_run(run_dir: &std::path::Path) -> Result<Vec<u8>, Au
         PlanKeyResolution::Unverifiable { reason } => Err(AuditError::Invalid(format!(
             "unverifiable-signature: {reason}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_signature;
+
+    #[test]
+    fn signature_compare_requires_every_byte_and_length() {
+        assert!(same_signature("hmac-sha256:ab", "hmac-sha256:ab"));
+        assert!(!same_signature("hmac-sha256:ab", "hmac-sha256:ac"));
+        assert!(!same_signature("hmac-sha256:ab", "hmac-sha256:a"));
     }
 }

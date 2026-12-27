@@ -6,9 +6,26 @@ use crate::rules::{Context, Parameter, Rule, RuleError, Value};
 
 /// A set of rules that resolves effective editing parameters for a context.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawMatrix")]
 pub struct RuleMatrix {
+    rules: Vec<Rule>,
+}
+
+/// The stored shape. Deserialising a `RuleMatrix` validates it, as `add` does.
+#[derive(Deserialize)]
+struct RawMatrix {
     #[serde(default)]
     rules: Vec<Rule>,
+}
+
+impl TryFrom<RawMatrix> for RuleMatrix {
+    type Error = RuleError;
+
+    fn try_from(raw: RawMatrix) -> Result<Self, RuleError> {
+        let matrix = RuleMatrix { rules: raw.rules };
+        matrix.validate()?;
+        Ok(matrix)
+    }
 }
 
 /// The winning value for one parameter.
@@ -675,13 +692,13 @@ mod tests {
         );
         assert!(matrix.validate().is_ok());
 
-        // Deserialisation does not run `add`, so validate must catch duplicates there.
+        // Loading refuses a repeated id by itself.
         let json = r#"{"rules":[
             {"id":"x","scope":{"kind":"project","name":"p1"},"effect":{"parameter":"pad_before_ms","value":{"type":"int","value":1}},"provenance":{"set_by":"a","set_at":"t"}},
             {"id":"x","scope":{"kind":"project","name":"p1"},"effect":{"parameter":"pad_after_ms","value":{"type":"int","value":2}},"provenance":{"set_by":"a","set_at":"t"}}
         ]}"#;
-        let loaded: RuleMatrix = serde_json::from_str(json).unwrap();
-        assert_eq!(loaded.validate(), Err(RuleError::DuplicateId("x".into())));
+        let refused = serde_json::from_str::<RuleMatrix>(json).unwrap_err();
+        assert_eq!(refused.to_string(), "rule x is defined twice");
     }
 
     #[test]
@@ -760,5 +777,29 @@ mod tests {
         assert_eq!(r.priority, 0);
         assert_eq!(r.provenance.note, None);
         assert!(matrix.validate().is_ok());
+    }
+
+    #[test]
+    fn a_deserialised_matrix_is_validated() {
+        let bad = RuleMatrix {
+            rules: vec![rule(
+                "",
+                Scope::Project("p1".into()),
+                Parameter::PadBeforeMs,
+                pad(1),
+            )],
+        };
+        let text = serde_json::to_string(&bad).unwrap();
+        assert!(serde_json::from_str::<RuleMatrix>(&text).is_err());
+
+        let good = RuleMatrix::from_rules(vec![rule(
+            "p",
+            Scope::Project("p1".into()),
+            Parameter::PadBeforeMs,
+            pad(1),
+        )])
+        .unwrap();
+        let text = serde_json::to_string(&good).unwrap();
+        assert_eq!(serde_json::from_str::<RuleMatrix>(&text).unwrap(), good);
     }
 }

@@ -943,6 +943,10 @@ pub fn state_is_current(state: &AppState) -> bool {
     engine_sidecar().is_none_or(|sidecar| sidecar.state.emission_permits(state))
 }
 
+/// One restart of the engine at a time, however often the footer polls while it is down.
+static ENGINE_INFO_RESTART: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Lock-free `RuntimeApp::engine_info()` for the sidecar runtime
 /// (audit §2.1 — the Hub footer's `get_engine_info` must never queue behind
 /// prewarm's model load or its under-lock config/vocab sync).
@@ -957,15 +961,29 @@ pub fn state_is_current(state: &AppState) -> bool {
 /// `APP` init — callers fall back to the locked path.
 pub fn engine_info_lock_free() -> Option<EngineInfoResult> {
     let sidecar = engine_sidecar()?;
-    if crate::settings::onboarding_complete() && !sidecar.supervisor.is_running() {
+    if crate::settings::onboarding_complete()
+        && !sidecar.supervisor.is_running()
+        && ENGINE_INFO_RESTART
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    {
         let sidecar = sidecar.clone();
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("engine-info-restart".to_string())
             .spawn(move || {
                 if let Err(err) = sidecar.ensure_started() {
                     crate::telemetry::log_message("engine_info_restart_error", &err);
                 }
+                ENGINE_INFO_RESTART.store(false, std::sync::atomic::Ordering::Release);
             });
+        if spawned.is_err() {
+            ENGINE_INFO_RESTART.store(false, std::sync::atomic::Ordering::Release);
+        }
     }
     let engine_version = sidecar
         .engine_version

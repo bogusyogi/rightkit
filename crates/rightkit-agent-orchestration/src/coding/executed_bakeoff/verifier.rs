@@ -46,7 +46,10 @@ impl Verifier for ArtifactDigestVerifier {
             }
         }
 
-        let passed = execution.execution_failure.is_none() && confirmed_defects.is_empty();
+        // An empty contract states no acceptance rule, so it cannot prove a pass.
+        let passed = !contract.required_artifacts.is_empty()
+            && execution.execution_failure.is_none()
+            && confirmed_defects.is_empty();
         Ok(VerificationVerdict {
             passed,
             failure_kind: if passed {

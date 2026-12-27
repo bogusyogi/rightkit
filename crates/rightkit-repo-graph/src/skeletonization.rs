@@ -253,6 +253,9 @@ const MIN_STEM_PREFIX: usize = 5;
 /// matches "authentication").
 fn is_task_relevant(name: &str, task_terms: &[String]) -> bool {
     let lower = name.to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
     task_terms.iter().any(|t| {
         if lower.contains(t.as_str()) || t.contains(lower.as_str()) {
             return true;
@@ -298,6 +301,30 @@ fn node_name(node: Node, src: &str) -> String {
         .to_string()
 }
 
+/// What the task text is compared with. An impl block and a `const` have no name of their own: the
+/// type and trait, or the declared names, stand in.
+fn relevance_name(node: Node, src: &str) -> String {
+    let field = |node: Node, field: &str| {
+        node.child_by_field_name(field)
+            .and_then(|n| n.utf8_text(src.as_bytes()).ok())
+            .unwrap_or("")
+            .to_string()
+    };
+    match node.kind() {
+        "impl_item" => format!("{} {}", field(node, "type"), field(node, "trait"))
+            .trim()
+            .to_string(),
+        "lexical_declaration" => node
+            .named_children(&mut node.walk())
+            .map(|child| field(child, "name"))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim()
+            .to_string(),
+        _ => node_name(node, src),
+    }
+}
+
 fn process_rust_node(
     src: &str,
     node: Node,
@@ -308,7 +335,7 @@ fn process_rust_node(
         "function_item" | "struct_item" | "enum_item" | "trait_item" | "impl_item" | "mod_item"
         | "type_item" | "const_item" | "static_item" => {
             let name = node_name(node, src);
-            let relevant = is_task_relevant(&name, task_terms);
+            let relevant = is_task_relevant(&relevance_name(node, src), task_terms);
 
             if relevant {
                 // Keep full body.
@@ -410,7 +437,7 @@ fn process_js_node(
     match kind {
         "function_declaration" | "class_declaration" | "lexical_declaration" => {
             let name = node_name(node, src);
-            let relevant = is_task_relevant(&name, task_terms);
+            let relevant = is_task_relevant(&relevance_name(node, src), task_terms);
 
             if relevant {
                 let text = node.utf8_text(src.as_bytes()).ok()?.to_string();
@@ -436,5 +463,28 @@ fn process_js_node(
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{skeletonize_for_task, DEFAULT_SIZE_THRESHOLD};
+    use std::path::Path;
+
+    #[test]
+    fn an_impl_block_the_task_does_not_name_is_stubbed() {
+        let mut src = String::from(
+            "impl Widget {\n    fn spin(&self) -> u32 {\n        let marker_body = 41;\n        marker_body + 1\n    }\n}\n",
+        );
+        while src.len() <= DEFAULT_SIZE_THRESHOLD {
+            src.push_str("// padding line for the size threshold\n");
+        }
+        let result =
+            skeletonize_for_task(Path::new("lib.rs"), &src, "parser", DEFAULT_SIZE_THRESHOLD);
+        assert!(result.output.contains("impl Widget"));
+        assert!(!result.output.contains("marker_body"));
+        let named =
+            skeletonize_for_task(Path::new("lib.rs"), &src, "widget", DEFAULT_SIZE_THRESHOLD);
+        assert!(named.output.contains("marker_body"));
     }
 }

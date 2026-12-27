@@ -170,6 +170,7 @@ pub fn tool_server_spec<'a>(
 pub struct RunScratch {
     dir: PathBuf,
     removed: fn(std::io::Result<()>),
+    live: Option<std::fs::File>,
 }
 
 impl RunScratch {
@@ -180,8 +181,16 @@ impl RunScratch {
                 claude_cli::sweep_stale_runs(root);
                 rightkit_fs::ensure_private_dir(&dir)
             })
-            .map_err(|e| TaskError::new("agent_failed", format!("scratch folder: {e}")));
-        made.map(|_| RunScratch { dir, removed })
+            .map_err(|e| TaskError::new("agent_failed", format!("scratch folder: {e}")))
+            .and_then(|_| {
+                claude_cli::hold_live_mark(&dir)
+                    .map_err(|e| TaskError::new("agent_failed", format!("scratch folder: {e}")))
+            });
+        made.map(|live| RunScratch {
+            dir,
+            removed,
+            live: Some(live),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -191,6 +200,8 @@ impl RunScratch {
 
 impl Drop for RunScratch {
     fn drop(&mut self) {
+        // The lock goes first: Windows will not remove a folder with an open file in it.
+        self.live.take();
         (self.removed)(rightkit_fs::remove_tree_fully(&self.dir));
     }
 }

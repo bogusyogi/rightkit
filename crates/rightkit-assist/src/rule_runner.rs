@@ -413,7 +413,11 @@ pub fn checked_trigger(trigger: &Trigger) -> Result<(), String> {
         Trigger::Check { check_id } if plain_id(check_id) => Ok(()),
         Trigger::Check { .. } => Err("a check is named by a plain id".to_string()),
         Trigger::Mail { sender, .. } => match sender {
-            Some(pattern) if !plain_text(pattern, 254) || pattern.contains(char::is_whitespace) => {
+            Some(pattern)
+                if !plain_text(pattern, 254)
+                    || pattern.contains(char::is_whitespace)
+                    || !pattern.contains('@') =>
+            {
                 Err("a sender is an address or @domain".to_string())
             }
             _ => Ok(()),
@@ -828,4 +832,20 @@ pub fn raise_run<S: AssistStore, E: From<AcceptError>>(
         }
     };
     Ok(run_result(run.recipe, raised))
+}
+
+#[cfg(test)]
+mod trigger_tests {
+    use super::*;
+
+    #[test]
+    fn a_sender_must_be_an_address_or_a_domain() {
+        let mail = |sender: &str| Trigger::Mail {
+            category: None,
+            sender: Some(sender.to_string()),
+        };
+        assert!(checked_trigger(&mail("boss")).is_err());
+        assert!(checked_trigger(&mail("boss@work.example")).is_ok());
+        assert!(checked_trigger(&mail("@work.example")).is_ok());
+    }
 }

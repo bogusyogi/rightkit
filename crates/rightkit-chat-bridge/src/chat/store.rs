@@ -41,9 +41,9 @@ pub const RECEIPT_CAP: usize = 500;
 pub const RECEIPT_FILES_CAP: usize = 500;
 /// A receipt list not written for this long is removed.
 pub const RECEIPT_FILE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-/// Refused held message ids kept per chat.
 /// The chats that have been handed a host app Chat message (a JSON set of chat ids).
 const CHATS_MET_FILE: &str = "chats-met.json";
+/// Refused held message ids kept per chat.
 const REFUSED_CAP: usize = 1_000;
 /// At most this many undelivered replies wait in the outbound queue.
 const OUTBOUND_CAP: usize = 1_000;
@@ -258,7 +258,13 @@ struct DeliveryRecord {
 
 /// Whether a process with this pid runs.
 fn process_alive(pid: u32) -> bool {
-    let Ok(mut system) = sysinfo::System::new() else {
+    // One handle for the process: each call refreshes only its own pid.
+    static SYSTEM: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
+    let mut guard = SYSTEM.lock().unwrap_or_else(|p| p.into_inner());
+    if guard.is_none() {
+        *guard = sysinfo::System::new().ok();
+    }
+    let Some(system) = guard.as_mut() else {
         return false;
     };
     let target = sysinfo::Pid::from_u32(pid);
@@ -487,6 +493,21 @@ fn read_value<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
 /// `read_value` for a JSON list.
 fn read_records<T: DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
     read_value(path)
+}
+
+/// `read_records` for a delivery record, which is not a cache: a file that does not parse is an
+/// error, so a rewrite never forgets the ids that already reached the chat.
+fn read_delivery_records<T: DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
+    match read_bytes(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {e}", path.display()),
+            )
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Every readable line of a JSON-lines file; lines that do not parse are skipped. A missing
@@ -761,10 +782,16 @@ fn read_policy(path: &Path) -> std::sync::Arc<PolicyFile> {
 /// The parsed file, and whether reading it failed (an error other than not-found).
 fn read_policy_file(path: &Path) -> (PolicyFile, bool) {
     match read_bytes(path) {
-        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
-            Ok(serde_json::Value::Object(map)) => (PolicyFile::Object(map), false),
-            _ => (PolicyFile::Untrusted, false),
-        },
+        Ok(bytes) => {
+            // A byte-order mark from a Windows editor is not a reason to switch every chat off.
+            let text = bytes
+                .strip_prefix("\u{feff}".as_bytes())
+                .unwrap_or(bytes.as_slice());
+            match serde_json::from_slice::<serde_json::Value>(text) {
+                Ok(serde_json::Value::Object(map)) => (PolicyFile::Object(map), false),
+                _ => (PolicyFile::Untrusted, false),
+            }
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => (PolicyFile::Absent, false),
         Err(_) => (PolicyFile::Untrusted, true),
     }
@@ -1060,7 +1087,7 @@ impl Store {
         let _guard = self.lock(&path)?;
         // Idempotent on the message id (checked under this inbox lock): an id already in the
         // inbox, or with a delivery record, is not written again. Returns 0 when skipped.
-        // Unreadable lines or cursor are an error: the file is rewritten from them at the cap.
+        // An unreadable file or cursor is an error; lines that do not parse are dropped at the cap.
         let entries: Vec<InboxEntry> = try_read_jsonl(&path)?;
         if entries.iter().any(|e| e.env.id == env.id) || self.has_delivery_record(session, &env.id)
         {
@@ -1156,7 +1183,7 @@ impl Store {
         let path = self.inbox_path(session);
         let _guard = self.lock(&path)?;
         let mut cursor: Cursor = read_value(&self.cursor_path(session))?;
-        let entries = Self::read_lines(&path);
+        let entries: Vec<InboxEntry> = try_read_jsonl(&path)?;
         let newest = entries.iter().map(|e| e.seq).max().unwrap_or(cursor.read);
         // Acknowledgement advances the cursor across all entries, including a `since` filter.
         let acknowledged: Vec<String> = if ack {
@@ -1192,7 +1219,7 @@ impl Store {
         let _guard = self.lock(&path)?;
         let mut cursor: Cursor = read_value(&self.cursor_path(session))?;
         if up_to_seq > cursor.read {
-            let newly_read: Vec<InboxEntry> = Self::read_lines(&path)
+            let newly_read: Vec<InboxEntry> = try_read_jsonl::<InboxEntry>(&path)?
                 .into_iter()
                 .filter(|e| e.seq > cursor.read && e.seq <= up_to_seq)
                 .collect();
@@ -1475,14 +1502,16 @@ impl Store {
     }
 
     pub fn links(&self) -> Vec<Link> {
-        read_bytes(&self.links_path())
-            .ok()
-            .and_then(|bytes| {
-                serde_json::from_slice(&bytes)
-                    .map_err(|_| log_bad_links())
-                    .ok()
-            })
-            .unwrap_or_default()
+        let read = match read_bytes(&self.links_path()) {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
+            Err(_) => None,
+        };
+        // A file that is there but gives no list is logged, never taken for "no computers linked".
+        read.unwrap_or_else(|| {
+            log_bad_links();
+            Vec::new()
+        })
     }
 
     pub fn save_links(&self, links: &[Link]) -> io::Result<()> {
@@ -1553,6 +1582,11 @@ impl Store {
             .root
             .join("sessions")
             .join(format!("cwd-{:016x}.id", fnv(cwd)));
+        if let Some(parent) = path.parent() {
+            secure_chain(parent)?;
+        }
+        // Held across the read and the create, so two first runs in one folder share one id.
+        let _lock = lock_target(&path)?;
         match read_bytes(&path) {
             Ok(bytes) => {
                 let id = String::from_utf8_lossy(&bytes).trim().to_string();
@@ -1565,9 +1599,6 @@ impl Store {
             Err(e) => return Err(e),
         }
         let id = format!("{kind}-{}", super::random_hex(8));
-        if let Some(parent) = path.parent() {
-            secure_chain(parent)?;
-        }
         rightkit_fs::atomic_write_with_options(
             &path,
             rightkit_fs::AtomicWriteOptions {
@@ -1706,7 +1737,7 @@ impl Store {
         let path = self.delivered_path(session);
         let _guard = self.lock(&path)?;
         let now = now_ms();
-        let mut records: Vec<DeliveryRecord> = read_records(&path)?;
+        let mut records: Vec<DeliveryRecord> = read_delivery_records(&path)?;
         records.retain(|r| now.saturating_sub(r.ts) < DELIVERED_MAX_AGE_MS);
         let hash = payload_hash(env);
         let hit = records.iter().position(|r| r.id == env.id);
@@ -1803,7 +1834,7 @@ impl Store {
     ) -> io::Result<()> {
         let path = self.delivered_path(session);
         let _guard = self.lock(&path)?;
-        let mut records: Vec<DeliveryRecord> = read_records(&path)?;
+        let mut records: Vec<DeliveryRecord> = read_delivery_records(&path)?;
         let Some(record) = records.iter_mut().find(|r| r.id == msg_id) else {
             return Ok(());
         };
@@ -2072,34 +2103,47 @@ impl Store {
     /// `remove_outbound`. A file that cannot be read is left for the next pass; one that reads
     /// but is no envelope is renamed to `.unreadable`, which the queue neither counts nor reads.
     pub fn outbound(&self) -> Vec<Envelope> {
-        let mut out: Vec<Envelope> = Vec::new();
-        for file in json_files(&self.outbound_dir()) {
-            let Ok(bytes) = read_bytes(&file) else {
-                static LOGGED: std::sync::Once = std::sync::Once::new();
-                LOGGED.call_once(|| {
-                    super::sendlog::event(
-                        rightkit_logs::Level::Warn,
-                        "chat.reply.unreadable",
-                        serde_json::json!({}),
-                    );
-                });
-                continue;
-            };
-            match serde_json::from_slice::<Envelope>(&bytes) {
-                Ok(env) => out.push(env),
-                Err(_) => {
-                    if fs::rename(&file, file.with_extension("unreadable")).is_ok() {
-                        super::sendlog::event(
-                            rightkit_logs::Level::Warn,
-                            "chat.reply.set_aside",
-                            serde_json::json!({}),
-                        );
-                    }
-                }
-            }
-        }
+        let mut out: Vec<Envelope> = self
+            .outbound_paths()
+            .iter()
+            .filter_map(|file| self.outbound_at(file))
+            .collect();
         out.sort_by_key(|e| e.ts);
         out
+    }
+
+    /// The queued reply files, by path; none is read.
+    pub fn outbound_paths(&self) -> Vec<PathBuf> {
+        json_files(&self.outbound_dir())
+    }
+
+    /// One queued envelope, read from its file. `None` when the file cannot be read (it is left
+    /// for the next pass) or is no envelope (it is set aside).
+    pub fn outbound_at(&self, file: &Path) -> Option<Envelope> {
+        let Ok(bytes) = read_bytes(file) else {
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                super::sendlog::event(
+                    rightkit_logs::Level::Warn,
+                    "chat.reply.unreadable",
+                    serde_json::json!({}),
+                );
+            });
+            return None;
+        };
+        match serde_json::from_slice::<Envelope>(&bytes) {
+            Ok(env) => Some(env),
+            Err(_) => {
+                if fs::rename(file, file.with_extension("unreadable")).is_ok() {
+                    super::sendlog::event(
+                        rightkit_logs::Level::Warn,
+                        "chat.reply.set_aside",
+                        serde_json::json!({}),
+                    );
+                }
+                None
+            }
+        }
     }
 
     /// Take one envelope out of the queue (it was sent, or is no longer wanted).
@@ -2288,15 +2332,10 @@ impl Store {
 
     /// Extra Claude config folders listed by hand (`policy.json` key `claudeHomes`, a list of
     /// paths to `.claude` folders), read in addition to the `~/ClaudeProfiles/*/.claude` default.
+    /// Read under the byte cap of `claude_homes_bounded`: an oversized policy file lists none.
     pub fn claude_homes(&self) -> Vec<PathBuf> {
-        read_json::<serde_json::Value>(&self.policy_path())
-            .and_then(|v| v["claudeHomes"].as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .collect()
+        // No entry cap here: only the byte cap bounds this read.
+        self.claude_homes_bounded(usize::MAX).unwrap_or_default()
     }
 
     /// `claude_homes` for a proof that must not trust an unbounded input: the policy file is opened
@@ -2606,6 +2645,29 @@ pub(in crate::chat) mod read_fault_tests {
         }
     }
 
+    #[test]
+    fn a_policy_file_with_a_byte_order_mark_is_read() {
+        let (scratch, _store) = Scratch::new("policy-bom");
+        let path = scratch.0.join("policy.json");
+        fs::write(&path, b"\xEF\xBB\xBF{\"enabled\":true}").expect("policy file");
+
+        match read_policy_file(&path).0 {
+            PolicyFile::Object(map) => assert_eq!(map["enabled"], true),
+            _ => panic!("the policy file was read as untrusted"),
+        }
+    }
+
+    #[test]
+    fn a_damaged_delivery_record_refuses_a_delivery_instead_of_forgetting_it() {
+        let (_scratch, store) = Scratch::new("damaged-delivery");
+        let path = store.delivered_path("s-1");
+        fs::create_dir_all(path.parent().expect("a folder")).expect("delivered folder");
+        fs::write(&path, b"{").expect("damaged record");
+
+        assert!(store.begin_delivery("s-1", &message()).is_err());
+        assert_eq!(fs::read(&path).expect("record kept"), b"{");
+    }
+
     /// A folder where the file belongs: reading it fails, and not as "not found".
     fn unreadable(path: &Path) {
         fs::create_dir_all(path).expect("folder in place of the file");
@@ -2689,6 +2751,32 @@ pub(in crate::chat) mod read_fault_tests {
     }
 
     #[test]
+    fn an_unreadable_inbox_file_is_an_error_for_unread_messages() {
+        let (_scratch, store) = Scratch::new("inbox-unread");
+        unreadable(&store.inbox_path("s-3"));
+        assert!(store.take_unread_ack("s-3", None, true).is_err());
+    }
+
+    #[test]
+    fn two_first_runs_in_one_folder_share_one_id() {
+        let (_scratch, store) = Scratch::new("cwd-id");
+        let (first, second) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| store.cwd_session_id("/work/project", "claude"));
+            let b = scope.spawn(|| store.cwd_session_id("/work/project", "claude"));
+            (a.join().expect("first run"), b.join().expect("second run"))
+        });
+        assert_eq!(first.expect("first id"), second.expect("second id"));
+    }
+
+    #[test]
+    fn an_unreadable_inbox_does_not_move_the_cursor() {
+        let (_scratch, store) = Scratch::new("inbox-ack");
+        unreadable(&store.inbox_path("s-3"));
+        assert!(store.ack_inbox("s-3", 1).is_err());
+        assert!(!store.cursor_path("s-3").exists(), "the cursor moved");
+    }
+
+    #[test]
     fn an_unreadable_receipt_cursor_is_an_error() {
         let (_scratch, store) = Scratch::new("receipts");
         unreadable(&store.receipt_cursor_path("s-1"));
@@ -2730,5 +2818,30 @@ pub(in crate::chat) mod read_fault_tests {
             store.peek_delivery("s-2", &env),
             Delivery::Done { state, .. } if state == "held"
         ));
+    }
+
+    #[test]
+    fn an_oversized_policy_file_lists_no_extra_claude_homes() {
+        let (scratch, store) = Scratch::new("policy-homes-size");
+        let padded = format!(
+            "{{\"claudeHomes\":[\"/tmp/extra/.claude\"],\"pad\":\"{}\"}}",
+            "x".repeat(5 * 1024 * 1024)
+        );
+        fs::write(scratch.0.join("chat").join("policy.json"), padded).expect("policy file");
+        assert!(store.claude_homes().is_empty());
+    }
+
+    #[test]
+    fn a_policy_file_within_the_cap_lists_its_claude_homes() {
+        let (scratch, store) = Scratch::new("policy-homes-listed");
+        fs::write(
+            scratch.0.join("chat").join("policy.json"),
+            r#"{"claudeHomes":["/tmp/extra/.claude",""]}"#,
+        )
+        .expect("policy file");
+        assert_eq!(
+            store.claude_homes(),
+            vec![PathBuf::from("/tmp/extra/.claude")]
+        );
     }
 }

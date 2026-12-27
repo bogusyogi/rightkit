@@ -29,13 +29,13 @@ pub const MAX_NAME_CHARS: usize = 1_024;
 pub enum FormsHostError {
     #[error("nothing to fill: no field values were given")]
     NothingToWrite,
-    #[error("too many field values ({0}); the limit is 5000")]
+    #[error("too many field values ({0}); the limit is {max}", max = MAX_VALUES)]
     TooManyValues(usize),
-    #[error("a field name is empty or longer than 1024 characters")]
+    #[error("a field name is empty or longer than {max} characters", max = MAX_NAME_CHARS)]
     BadName,
     #[error("field {0:?} is given more than once")]
     Duplicate(String),
-    #[error("the value for field {0:?} is longer than 20000 characters")]
+    #[error("the value for field {0:?} is longer than {max} characters", max = MAX_VALUE_CHARS)]
     ValueTooLong(String),
     #[error("the value for field {0:?} lists too many options")]
     TooManyChoices(String),
@@ -204,4 +204,28 @@ fn read_back(bytes: &[u8], values: &[(String, FieldValue)]) -> Result<(), FormsH
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_limit_messages_state_the_checked_constants() {
+        let values = FormsHostError::TooManyValues(MAX_VALUES + 1).to_string();
+        assert!(
+            values.contains(&format!("limit is {MAX_VALUES}")),
+            "{values}"
+        );
+        let name = FormsHostError::BadName.to_string();
+        assert!(
+            name.contains(&format!("{MAX_NAME_CHARS} characters")),
+            "{name}"
+        );
+        let value = FormsHostError::ValueTooLong("f".into()).to_string();
+        assert!(
+            value.contains(&format!("{MAX_VALUE_CHARS} characters")),
+            "{value}"
+        );
+    }
 }

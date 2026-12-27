@@ -545,7 +545,10 @@ impl FrozenSnapshot {
             &dirty_digest,
             &gaps,
         )?;
-        let cache = StateDir::create(&cache_root.join("audit-snapshots")).map_err(io)?;
+        let cache = rightkit_fs::transient::retry_transient_fs(|| {
+            StateDir::create(&cache_root.join("audit-snapshots"))
+        })
+        .map_err(io)?;
         // Content-addressed immutable object: the same sealed content always
         // lands at the same location, so the frozen plan (which records the
         // location) seals to the same digest across runs. An existing object is
@@ -1164,7 +1167,9 @@ pub fn record_completed(
     validate_completed_report(&bytes)?;
     validate_report_binding(&bytes, plan_digest, &snapshot.manifest.key)?;
     let root = &snapshot.manifest.scope.source_root;
-    let audit = StateDir::create(&root.join(".audit")).map_err(io)?;
+    let audit =
+        rightkit_fs::transient::retry_transient_fs(|| StateDir::create(&root.join(".audit")))
+            .map_err(io)?;
     let state = crate::source_cache::cache_child(&audit, "state").map_err(io)?;
     let _writer = rightkit_fs::FileLock::acquire(
         &state.path().join("history.lock"),

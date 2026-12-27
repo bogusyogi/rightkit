@@ -163,7 +163,6 @@ pub fn build_short(
     let src_dur = source.duration;
     let lo = floor_frame(fps, proposal.clip_start_ms);
     let hi = ceil_frame(fps, proposal.clip_end_ms).min(fps.snap(src_dur).max(Ticks::ZERO));
-    let hi = if hi <= lo { src_dur } else { hi };
     if hi <= lo {
         return Err(ShortsError::Invalid("empty clip range".into()));
     }
@@ -275,6 +274,15 @@ pub fn build_short(
         proposal.id,
         group.id.trim_start_matches("autocut-")
     );
+    // The id becomes the render's file name, so it stays a plain stem.
+    if !variant_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err(ShortsError::Invalid(format!(
+            "variant id {variant_id:?} is not a plain file stem"
+        )));
+    }
     let deliverable = matches!(opts.reframe, ReframeState::Approved { .. });
     let request = ShortRenderRequest {
         preset: opts.preset,
@@ -299,4 +307,86 @@ pub fn build_short(
         request,
         output_frames,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ShortsError;
+    use crate::propose::Proposal;
+    use crate::{propose_shorts, ProposeInput, ShortsProfile};
+    use rightkit_timeline::{Fps, SourceId, SourceInfo, Ticks};
+    use rightkit_transcript::{EndSource, ModelRef, Span, Transcript, Word, LEGACY_SCHEMA};
+
+    /// The synthetic talk of trim.rs: a word every 500 ms, and its first proposal.
+    fn fixture() -> (Transcript, Proposal) {
+        let words: Vec<Word> = "Here is the first complete thought about the garden, and it runs for a good while before the whole story finally comes to a proper end today."
+            .split_whitespace()
+            .cycle()
+            .take(56)
+            .enumerate()
+            .map(|(i, text)| Word {
+                text: text.into(),
+                start_ms: i as u64 * 500,
+                end_ms: i as u64 * 500 + 450,
+                confidence: Some(0.9),
+                end_source: EndSource::Model,
+            })
+            .collect();
+        let duration_ms = words.len() as u64 * 500;
+        let transcript = Transcript {
+            schema: LEGACY_SCHEMA.into(),
+            source_blake3: "ab".repeat(32),
+            language: "en".into(),
+            duration_ms,
+            vad: vec![Span {
+                start_ms: 0,
+                end_ms: duration_ms,
+            }],
+            words,
+            model: ModelRef {
+                id: "synthetic".into(),
+                revision: "1".into(),
+                backend: "synthetic".into(),
+            },
+        };
+        let proposal = propose_shorts(
+            &ProposeInput::new(&transcript),
+            &ShortsProfile::default(),
+            1,
+        )
+        .unwrap()
+        .proposals
+        .remove(0);
+        (transcript, proposal)
+    }
+
+    fn source() -> SourceInfo {
+        SourceInfo {
+            id: SourceId::new("ab".repeat(32)).unwrap(),
+            duration: Ticks::from_millis(28_000),
+            video: None,
+            has_audio: true,
+        }
+    }
+
+    #[test]
+    fn an_empty_clip_range_is_refused_not_widened_to_the_source() {
+        let (tr, mut p) = fixture();
+        // 1000 ms is a frame boundary at 30 fps, so the clip range is empty.
+        p.clip_start_ms = 1_000;
+        p.clip_end_ms = 1_000;
+        let fps = Fps::new(30, 1).unwrap();
+        let result = build_short(&p, &tr, &source(), fps, &ShortOptions::default(), None);
+        assert!(matches!(result, Err(ShortsError::Invalid(_))));
+    }
+
+    #[test]
+    fn a_proposal_id_that_is_not_a_plain_file_stem_is_refused() {
+        let (tr, mut p) = fixture();
+        p.id = "../escape".into();
+        let fps = Fps::new(30, 1).unwrap();
+        let result = build_short(&p, &tr, &source(), fps, &ShortOptions::default(), None);
+        assert!(matches!(result, Err(ShortsError::Invalid(_))));
+    }
 }

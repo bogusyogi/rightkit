@@ -188,8 +188,10 @@ pub fn is_owner_role(record: &PairedDevice, rule: &str, role: MemberRole) -> boo
 
 /// Whether the paired computer `record` may use chat here, and by which rule. Ok("owner"): the
 /// owner's own computer, one the owner check admitted (`admit`, a trusted owner-check key, an
-/// endorsement) or joined through an owner-check token (`grant_pair`), and the owner has not taken `admit` from it. Ok("grant"): an unexpired `reversible`
-/// grant. Otherwise the reason it is refused. Pairing alone grants nothing.
+/// endorsement) or joined through an owner-check token (`grant_pair`), and the owner has not taken
+/// `admit` from it; or any active guest, which chat counts as a full member (#492). Ok("grant"):
+/// an unexpired `reversible` grant. Otherwise the reason it is refused. Pairing alone grants
+/// nothing.
 pub fn authorize(record: &PairedDevice, now_ms: u64) -> Result<&'static str, String> {
     if !record.is_active() {
         return Err("that device is no longer paired".to_string());

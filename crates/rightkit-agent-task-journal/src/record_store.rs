@@ -5,7 +5,7 @@
 //!   device is still an active paired device and not a guest. A peer that is unknown, revoked or a
 //!   guest reads nothing (empty changes, head 0, no body) and writes nothing. When the paired devices
 //!   cannot be read the same holds for a peer, and the carrier gets the error (`changes`, `body`).
-//! * Failures. `body` and `put` answer `MeshError::Store` when the journal's database fails, so the
+//! * Failures. `changes`, `body` and `put` answer `MeshError::Store` when the journal's database fails, so the
 //!   carrier tries again; a record the journal refuses by rule is `MeshError::Malformed`.
 //! * What may sync. Only the collections in [`SYNC_COLLECTIONS`]: thread, message, task, claim,
 //!   human request, approval, mandate, effect, schedule, instruction, device and grant. Credentials,
@@ -91,21 +91,19 @@ impl JournalRecordStore {
         limit: usize,
     ) -> Result<Vec<Change>, MeshError> {
         self.admit(peer, collection)?;
-        Ok(self
+        let records = self
             .journal
             .record_changes_since(collection, since, limit)
-            .map(|records| {
-                records
-                    .into_iter()
-                    .map(|record| Change {
-                        seq: record.change_seq,
-                        id: record.record_id,
-                        version: record.version,
-                        deleted: record.tombstone,
-                    })
-                    .collect()
+            .map_err(|error| MeshError::Store(error.to_string()))?;
+        Ok(records
+            .into_iter()
+            .map(|record| Change {
+                seq: record.change_seq,
+                id: record.record_id,
+                version: record.version,
+                deleted: record.tombstone,
             })
-            .unwrap_or_default())
+            .collect())
     }
 
     /// `None` when there is no such live record.

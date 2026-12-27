@@ -163,79 +163,32 @@ impl CohereModel {
         let pos_ref = ort::value::TensorRef::<i64>::from_array_view(position_ids.view())?;
         let enc_ref =
             ort::value::TensorRef::<f32>::from_array_view(encoder_out.hidden_states.view())?;
-
-        let dk0 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_k[0].view())?;
-        let dv0 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_v[0].view())?;
-        let ek0 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_k[0].view())?;
-        let ev0 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_v[0].view())?;
-        let dk1 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_k[1].view())?;
-        let dv1 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_v[1].view())?;
-        let ek1 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_k[1].view())?;
-        let ev1 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_v[1].view())?;
-        let dk2 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_k[2].view())?;
-        let dv2 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_v[2].view())?;
-        let ek2 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_k[2].view())?;
-        let ev2 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_v[2].view())?;
-        let dk3 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_k[3].view())?;
-        let dv3 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_v[3].view())?;
-        let ek3 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_k[3].view())?;
-        let ev3 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_v[3].view())?;
-        let dk4 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_k[4].view())?;
-        let dv4 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_v[4].view())?;
-        let ek4 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_k[4].view())?;
-        let ev4 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_v[4].view())?;
-        let dk5 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_k[5].view())?;
-        let dv5 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_v[5].view())?;
-        let ek5 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_k[5].view())?;
-        let ev5 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_v[5].view())?;
-        let dk6 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_k[6].view())?;
-        let dv6 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_v[6].view())?;
-        let ek6 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_k[6].view())?;
-        let ev6 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_v[6].view())?;
-        let dk7 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_k[7].view())?;
-        let dv7 = ort::value::TensorRef::<f32>::from_array_view(past_kv.decoder_v[7].view())?;
-        let ek7 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_k[7].view())?;
-        let ev7 = ort::value::TensorRef::<f32>::from_array_view(past_kv.encoder_v[7].view())?;
-
-        let outputs = self.decoder.run(ort::inputs!(
+        let mut inputs = ort::inputs!(
             "input_ids" => tokens_ref,
             "attention_mask" => attn_ref,
             "position_ids" => pos_ref,
             "num_logits_to_keep" => ort::value::Value::from_array(num_logits)?,
             "encoder_hidden_states" => enc_ref,
-            "past_key_values.0.decoder.key" => dk0,
-            "past_key_values.0.decoder.value" => dv0,
-            "past_key_values.0.encoder.key" => ek0,
-            "past_key_values.0.encoder.value" => ev0,
-            "past_key_values.1.decoder.key" => dk1,
-            "past_key_values.1.decoder.value" => dv1,
-            "past_key_values.1.encoder.key" => ek1,
-            "past_key_values.1.encoder.value" => ev1,
-            "past_key_values.2.decoder.key" => dk2,
-            "past_key_values.2.decoder.value" => dv2,
-            "past_key_values.2.encoder.key" => ek2,
-            "past_key_values.2.encoder.value" => ev2,
-            "past_key_values.3.decoder.key" => dk3,
-            "past_key_values.3.decoder.value" => dv3,
-            "past_key_values.3.encoder.key" => ek3,
-            "past_key_values.3.encoder.value" => ev3,
-            "past_key_values.4.decoder.key" => dk4,
-            "past_key_values.4.decoder.value" => dv4,
-            "past_key_values.4.encoder.key" => ek4,
-            "past_key_values.4.encoder.value" => ev4,
-            "past_key_values.5.decoder.key" => dk5,
-            "past_key_values.5.decoder.value" => dv5,
-            "past_key_values.5.encoder.key" => ek5,
-            "past_key_values.5.encoder.value" => ev5,
-            "past_key_values.6.decoder.key" => dk6,
-            "past_key_values.6.decoder.value" => dv6,
-            "past_key_values.6.encoder.key" => ek6,
-            "past_key_values.6.encoder.value" => ev6,
-            "past_key_values.7.decoder.key" => dk7,
-            "past_key_values.7.decoder.value" => dv7,
-            "past_key_values.7.encoder.key" => ek7,
-            "past_key_values.7.encoder.value" => ev7,
-        ))?;
+        );
+        let layers = past_kv
+            .decoder_k
+            .iter()
+            .zip(&past_kv.decoder_v)
+            .zip(&past_kv.encoder_k)
+            .zip(&past_kv.encoder_v);
+        for (layer, (((dk, dv), ek), ev)) in layers.enumerate() {
+            let caches = [
+                ("decoder.key", dk),
+                ("decoder.value", dv),
+                ("encoder.key", ek),
+                ("encoder.value", ev),
+            ];
+            for (role, cache) in caches {
+                let value = ort::value::TensorRef::<f32>::from_array_view(cache.view())?;
+                inputs.push((format!("past_key_values.{layer}.{role}").into(), value.into()));
+            }
+        }
+        let outputs = self.decoder.run(inputs)?;
 
         // logits: [1, n_positions, vocab_size]. With num_logits_to_keep=1
         // n_positions is 1, but we slice the last position defensively in

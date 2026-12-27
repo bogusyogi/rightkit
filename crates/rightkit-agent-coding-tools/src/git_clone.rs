@@ -10,6 +10,7 @@ use rightkit_agent_policy::{
     CapabilityClass, PermissionDecision, PermissionEngine, PermissionMode,
 };
 use serde_json::{json, Value};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -67,8 +68,28 @@ impl Tool for GitCloneTool {
             ));
         }
 
-        let cancel_rx = ctx.cancel_rx.clone();
-        match clone(&args, ctx, cancel_rx) {
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        if let Some(mut rx) = ctx.cancel_rx.clone() {
+            let flag = cancel_flag.clone();
+            tokio::spawn(async move {
+                if rx.changed().await.is_ok() && *rx.borrow() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            });
+        }
+        let worker_args = args.clone();
+        let workspace_root = ctx.workspace_root.clone();
+        let github_token = ctx.github_token.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            clone(
+                &worker_args,
+                &workspace_root,
+                github_token.as_deref(),
+                cancel_flag,
+            )
+        })
+        .await;
+        match outcome.unwrap_or_else(|error| Err(format!("Clone task failed: {error}"))) {
             Ok(effect) => ToolResult::ok(
                 json!({
                     "operation": "clone",
@@ -108,43 +129,55 @@ fn validate_https_url(raw: &str) -> Result<String, String> {
     Ok(format!("https://{authority_and_path}"))
 }
 
+/// Whether `url` is an HTTPS GitHub address, the only place the GitHub token may be sent.
+fn is_github_url(url: &str) -> bool {
+    url.starts_with("https://github.com/") || url.starts_with("https://api.github.com/")
+}
+
 fn callbacks(
     remote_url: &str,
     github_token: Option<&str>,
-    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+    cancel_flag: Arc<AtomicBool>,
 ) -> RemoteCallbacks<'static> {
     let github_token = github_token
-        .filter(|_| {
-            remote_url.starts_with("https://github.com/")
-                || remote_url.starts_with("https://api.github.com/")
-        })
+        .filter(|_| is_github_url(remote_url))
         .map(str::to_owned);
     let mut callbacks = RemoteCallbacks::new();
-    callbacks.credentials(move |_url, _username, allowed| {
-        if allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT) {
+    callbacks.credentials(move |url, _username, allowed| {
+        if allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT) && is_github_url(url) {
             if let Some(token) = github_token.as_deref() {
                 return git2::Cred::userpass_plaintext("x-access-token", token);
             }
         }
         git2::Cred::default()
     });
-    let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    if let Some(mut rx) = cancel_rx {
-        let flag = cancel_flag.clone();
-        tokio::spawn(async move {
-            if rx.changed().await.is_ok() && *rx.borrow() {
-                flag.store(true, Ordering::SeqCst);
-            }
-        });
-    }
     callbacks.transfer_progress(move |_progress| !cancel_flag.load(Ordering::SeqCst));
     callbacks
 }
 
+/// Removes a failed clone: the directory itself when this call created it, else only what the
+/// clone wrote into a directory that was empty before.
+fn discard_partial_clone(destination: &Path, created: bool) {
+    if created {
+        let _ = std::fs::remove_dir_all(destination);
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(destination) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let _ = match entry.file_type() {
+                Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(&path),
+                _ => std::fs::remove_file(&path),
+            };
+        }
+    }
+}
+
 fn clone(
     args: &Value,
-    ctx: &ToolContext,
-    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+    workspace_root: &Path,
+    github_token: Option<&str>,
+    cancel_flag: Arc<AtomicBool>,
 ) -> Result<Value, String> {
     let raw_url = args["remote_url"]
         .as_str()
@@ -153,12 +186,12 @@ fn clone(
         .ok_or_else(|| "git_clone requires exact 'remote_url'.".to_string())?;
     let remote_url = validate_https_url(raw_url)?;
     let requested = args["repo_path"].as_str().unwrap_or(".");
-    let destination = crate::read_file::resolve_in_workspace(requested, &ctx.workspace_root)?;
-    let canonical_root = ctx
-        .workspace_root
+    let destination = crate::read_file::resolve_in_workspace(requested, workspace_root)?;
+    let canonical_root = workspace_root
         .canonicalize()
-        .unwrap_or_else(|_| ctx.workspace_root.clone());
+        .unwrap_or_else(|_| workspace_root.to_path_buf());
 
+    let created_destination = !destination.exists();
     if destination.exists() {
         let has_entries = destination
             .read_dir()
@@ -187,11 +220,7 @@ fn clone(
     }
 
     let mut fetch = FetchOptions::new();
-    fetch.remote_callbacks(callbacks(
-        &remote_url,
-        ctx.github_token.as_deref(),
-        cancel_rx,
-    ));
+    fetch.remote_callbacks(callbacks(&remote_url, github_token, cancel_flag));
     let mut builder = RepoBuilder::new();
     builder.fetch_options(fetch);
     if let Some(branch) = args["branch"]
@@ -206,7 +235,7 @@ fn clone(
         Err(error) => {
             // Cleanup after failure: never leave a half-populated directory
             // behind for the caller to mistake for a usable clone.
-            let _ = std::fs::remove_dir_all(&destination);
+            discard_partial_clone(&destination, created_destination);
             return Err(format!("Clone failed: {error}"));
         }
     };
@@ -251,6 +280,32 @@ mod tests {
             .await;
         assert!(result.is_error);
         assert!(result.content.contains("not empty"));
+    }
+
+    #[test]
+    fn only_github_https_addresses_get_the_token() {
+        assert!(is_github_url("https://github.com/example/example.git"));
+        assert!(is_github_url(
+            "https://api.github.com/repos/example/example"
+        ));
+        assert!(!is_github_url(
+            "https://github.com.example.test/example.git"
+        ));
+        assert!(!is_github_url("https://evil.example.test/github.com/x.git"));
+        assert!(!is_github_url("http://github.com/example/example.git"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_clone_into_the_workspace_root_keeps_the_root() {
+        let workspace = tempfile::tempdir().unwrap();
+        let result = GitCloneTool
+            .execute(
+                json!({"remote_url": "https://127.0.0.1:9/none.git"}),
+                &ctx(workspace.path(), PermissionMode::Bypass),
+            )
+            .await;
+        assert!(result.is_error);
+        assert!(workspace.path().is_dir());
     }
 
     #[tokio::test]

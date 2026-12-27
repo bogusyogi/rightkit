@@ -82,9 +82,12 @@ impl FfmpegCommand {
         self
     }
 
-    /// `-i <path>`.
+    /// `-i <path>`; only local files and pipes are opened, not `concat:` or URLs. Newer ffmpeg
+    /// reads `-` through its `fd:` protocol.
     pub fn input(&mut self, value: impl AsRef<Path>) -> &mut Self {
-        self.text("-i").path(value)
+        self.texts(["-protocol_whitelist", "file,pipe,fd"])
+            .text("-i")
+            .path(value)
     }
 
     /// Machine-readable progress on stdout (`-progress pipe:1`, one block per 250 ms).
@@ -347,5 +350,19 @@ mod tests {
             )),
             ["-y", "-i", "a.mkv", "b.mkv"]
         );
+    }
+
+    #[test]
+    fn input_allows_only_local_files_and_pipes() {
+        let mut c = FfmpegCommand::base("error");
+        c.input("a.wav");
+        let args = texts(&c);
+        let whitelist = args
+            .iter()
+            .position(|a| a == "-protocol_whitelist")
+            .unwrap();
+        let input = args.iter().position(|a| a == "-i").unwrap();
+        assert!(whitelist < input);
+        assert_eq!(args[whitelist + 1], "file,pipe,fd");
     }
 }

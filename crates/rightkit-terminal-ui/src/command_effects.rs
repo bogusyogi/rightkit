@@ -11,7 +11,7 @@
 //! What each effect truthfully does is intentionally left to the host
 //! (`tui_host.rs`), which owns the session/turn state these effects act on
 //! (the daemon session handle, the transcript, the undo/redo ledger). This
-//! module's job is only to make the seven verbs distinct, named, and
+//! module's job is only to make the five verbs distinct, named, and
 //! resolvable -- so no two of them can silently collapse into the same
 //! behavior the way an unmanaged ad-hoc match arm easily would.
 
@@ -76,7 +76,8 @@ pub(crate) fn resolve_interactive_effect(query: &str) -> Option<&'static Interac
         .find(|spec| spec.aliases.iter().any(|alias| *alias == normalized))
 }
 
-/// One of the seven truthful command-effect verbs. `/quit`, `/exit`, `/q`
+/// One of the five truthful command-effect verbs (`/clear` and `/cls` are
+/// aliases of `/new`). `/quit`, `/exit`, `/q`
 /// stay composer-level intents (`composer::Intent::Quit`) and are
 /// deliberately **not** part of this enum -- docs/canon/daemon-master-canon-atoms.md's preservation column
 /// for I5 keeps them as-is.

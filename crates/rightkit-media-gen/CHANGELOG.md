@@ -2,6 +2,17 @@
 
 ## 0.3.0
 
+- Fixed: Nano Banana refuses an unlisted `aspect` (e.g. 16:10) with `invalid_request` instead of sending 1:1; the `17:22` alias is gone. Not compiled.
+- Fixed: a Nano Banana JSON reply over 1 MiB fails as `bad_response`; downloads keep their 1 GiB cap. Not compiled.
+- Fixed: an API error message from OpenAI, Nano Banana or Replicate or WaveSpeed is redacted before it is cut to 300 characters, so a key across the cut no longer leaks. Not compiled.
+- Fixed: the Real-ESRGAN doctor reports a binary ready only when it prints its usage text and does not exit 126 or 127. Not compiled.
+- Fixed: a Replicate model of `.` or `..` segments is refused. Not compiled.
+- Fixed: two reference masks saved with the same name in one millisecond get different files. Not compiled.
+- Fixed: two concurrent route-preference saves are merged in one transaction, so neither field is lost. Not compiled.
+- Fixed: a generate call whose job runner does not start returns `runner_unavailable` instead of waiting on the job. Not compiled.
+- Fixed: an Internet Archive item is `cleared` only with a Creative Commons or public-domain licence URL. Not compiled.
+- Fixed: a `%` or `_` in an asset id no longer matches every job's result. Not compiled.
+
 - **Fixed** (not compiled): a stock picture whose download failed is tried again when the run is resumed; its page was counted as done.
 
 - Fixed, not compiled, money: a caller's `params.estimate_usd` of almost nothing passed every spend cap. It now counts no lower than the model's table price, and on Higgsfield, which has none, no lower than the provider's quote (asked for a new job, not on a dry run).
@@ -38,6 +49,8 @@
 - Security: a path named by a caller is refused from its text when it is a network or device path (two leading slashes in any mix), before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. Covers `asset.import`, `asset.delete`, the avatar and lip-sync inputs, the voice clone, import, batch and export paths, the local Blender and local image inputs, and every upload to fal storage. A drive path in its long form (`\\?\C:\..`), as this crate itself returns on Windows, stays accepted.
 - New `caller_path`: the check, for crates that take paths for this one.
 - When ONNX Runtime cannot be configured, the music and lipsync errors now say why instead of only that it is not installed.
+- Upscaling no longer leaves an empty scratch folder in the temp folder after every run. Not compiled.
+- On Windows a resident process no longer keeps serving a library database that was replaced at the same path. Not compiled.
 
 ## 0.2.4
 

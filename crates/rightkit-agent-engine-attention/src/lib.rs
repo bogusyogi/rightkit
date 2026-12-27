@@ -101,7 +101,7 @@ impl Default for AttentionConfig {
     fn default() -> Self {
         Self {
             state_dir: ".rightkit".to_string(),
-            source_trust_header: "x-rightkit-source-trust".to_string(),
+            source_trust_header: "x-rightkit-agent-source-trust".to_string(),
             default_source: "agent".to_string(),
         }
     }
@@ -298,16 +298,18 @@ fn ensure_attention_dir(workspace_root: &str) -> Result<std::path::PathBuf, Stri
     Ok(dir)
 }
 
-/// Reads a JSON state file. A missing file is `None`. A file that exists but
-/// cannot be read or parsed is damaged: it is set aside (see
-/// [`set_aside_damaged`]) before `None` is returned, so the default the caller
-/// starts with is never saved over the only copy (orchestration rules 23, 33).
+/// Reads a JSON state file. A missing file is `None`. A file whose text is not UTF-8 or does not
+/// parse is damaged: it is set aside (see [`set_aside_damaged`]) before `None` is returned
+/// (orchestration rules 23, 33). A file the system would not read just now is `None` and stays
+/// where it is; a caller that writes afterwards reads through [`read_for_update`].
 fn read_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => {
-            set_aside_damaged(path);
+        Err(error) => {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                set_aside_damaged(path);
+            }
             return None;
         }
     };
@@ -349,10 +351,17 @@ fn set_aside_damaged(path: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }
 
-/// The notification rows stored in `notifications.json`: empty when the file is
-/// missing, and a damaged file is set aside first.
-fn read_notification_rows(path: &std::path::Path) -> Vec<Value> {
-    read_json::<Vec<Value>>(path).unwrap_or_default()
+/// A state file read to be changed and written back: the default when the file is missing, and a
+/// damaged file is set aside first. A file that is still there after that (it could not be read or
+/// set aside) is an error, so nothing is written over it.
+fn read_for_update<T: Default + serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+) -> Result<T, String> {
+    match read_json::<T>(path) {
+        Some(value) => Ok(value),
+        None if path.exists() => Err(format!("'{}' could not be read", path.display())),
+        None => Ok(T::default()),
+    }
 }
 
 static ATTENTION_STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -408,7 +417,7 @@ struct SnoozeMap {
 /// read-modify-write of `snooze.json`, so two concurrent snoozes cannot lose each other's update.
 fn snooze_id(workspace_root: &str, id: &str, until: &str) -> Result<(), String> {
     let _guard = lock_attention_state();
-    let mut map = read_json::<SnoozeMap>(&snooze_path(workspace_root)).unwrap_or_default();
+    let mut map = read_for_update::<SnoozeMap>(&snooze_path(workspace_root))?;
     map.by_id.insert(id.to_string(), until.to_string());
     write_json(&snooze_path(workspace_root), &map)
 }
@@ -417,7 +426,7 @@ fn snooze_id(workspace_root: &str, id: &str, until: &str) -> Result<(), String> 
 /// of `snooze.json`.
 fn unsnooze_id(workspace_root: &str, id: &str) -> Result<(), String> {
     let _guard = lock_attention_state();
-    let mut map = read_json::<SnoozeMap>(&snooze_path(workspace_root)).unwrap_or_default();
+    let mut map = read_for_update::<SnoozeMap>(&snooze_path(workspace_root))?;
     map.by_id.remove(id);
     write_json(&snooze_path(workspace_root), &map)
 }
@@ -564,7 +573,10 @@ fn parse_snooze_until(text: &str) -> Option<i64> {
         d.next()?.parse().ok()?,
         d.next()?.parse().ok()?,
     );
-    if d.next().is_some() {
+    if d.next().is_some() || !(0..=9999).contains(&y) || !(1..=12).contains(&m) {
+        return None;
+    }
+    if !(1..=days_in_month(y, m)).contains(&day) {
         return None;
     }
     let (clock, offset_secs) = if let Some(clock) = rest.strip_suffix(['Z', 'z']) {
@@ -593,13 +605,7 @@ fn parse_snooze_until(text: &str) -> Option<i64> {
         t.next()?.parse().ok()?,
         t.next()?.parse().ok()?,
     );
-    if t.next().is_some()
-        || !(1..=12).contains(&m)
-        || !(1..=31).contains(&day)
-        || h > 23
-        || mi > 59
-        || sec > 60
-    {
+    if t.next().is_some() || h < 0 || mi < 0 || sec < 0 || h > 23 || mi > 59 || sec > 60 {
         return None;
     }
     // Days from civil (Howard Hinnant).
@@ -610,6 +616,16 @@ fn parse_snooze_until(text: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Some(days * 86_400 + h * 3_600 + mi * 60 + sec - offset_secs)
+}
+
+/// The days of `month` in `year` (Gregorian).
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// Whether a stored snooze still holds at `now_secs`. A snooze whose end has
@@ -637,7 +653,8 @@ fn build_attention_items_at(
     let notifications_path = std::path::PathBuf::from(workspace_root)
         .join(&config().state_dir)
         .join("notifications.json");
-    let mut rows: Vec<Value> = read_notification_rows(&notifications_path);
+    let mut rows: Vec<Value> =
+        read_for_update::<Vec<Value>>(&notifications_path).unwrap_or_default();
     // A row held through quiet hours carries `releaseAt` (Unix seconds); it is not an item until then.
     let now = u64::try_from(now_secs).unwrap_or_default();
     rows.retain(|row| {
@@ -1207,5 +1224,20 @@ mod tests {
         assert_eq!(counts.needs_input, 1);
         assert_eq!(counts.failed, 1);
         assert_eq!(counts.snoozed, 1);
+    }
+
+    #[test]
+    fn snooze_until_refuses_impossible_dates_and_years() {
+        assert_eq!(
+            parse_snooze_until("99999999999999999-01-01T00:00:00Z"),
+            None
+        );
+        assert_eq!(parse_snooze_until("2026-02-31T00:00:00Z"), None);
+        assert_eq!(parse_snooze_until("2026-04-31T00:00:00Z"), None);
+        assert_eq!(parse_snooze_until("2025-02-29T00:00:00Z"), None);
+        assert_eq!(
+            parse_snooze_until("2024-02-29T00:00:00Z"),
+            Some(1_709_164_800)
+        );
     }
 }

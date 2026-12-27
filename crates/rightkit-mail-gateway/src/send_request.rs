@@ -161,6 +161,7 @@ pub fn status(
             "type_blocked" => "type_blocked",
             "not_permitted" => "not_permitted",
             "unknown_outcome" => "unknown_outcome",
+            "store_failed" => "store_failed",
             _ => "file_unreadable",
         })),
         _ if kind == kinds::DELETE => Err(AgentError::TrashFailed(match reason.as_str() {

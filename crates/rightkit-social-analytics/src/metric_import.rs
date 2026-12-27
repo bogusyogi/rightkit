@@ -13,7 +13,7 @@
 use rightkit_social_publish::calendar_time as time;
 use rightkit_social_publish::protocol::PublishRemote;
 use rightkit_social_publish::util::{
-    bad, db_err, internal, parse_input, require_channel, to_value, WriteTxn,
+    bad, db_err, in_txn, internal, parse_input, require_channel, to_value, WriteTxn,
 };
 use serde_json::{json, Value};
 
@@ -24,7 +24,7 @@ use crate::protocol::{
     MetricImportValue, Scope,
 };
 use crate::Fail;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Methods that write. A dry run reports them and writes nothing.
 pub const WRITE_METHODS: &[&str] = &["metric_import.commit"];
@@ -374,14 +374,22 @@ fn check(
     let default_observed = time::format_instant(now);
     let post_column = csv.header[post_idx].as_str();
     let observed_name = observed_idx.map(|i| csv.header[i].as_str());
+    // Posts are indexed once, so each row is a lookup rather than a scan of every post.
+    let mut by_post: BTreeMap<(String, String), Vec<&PublishedPost>> = BTreeMap::new();
+    for p in &posts {
+        by_post
+            .entry((p.platform.to_string(), p.post_id.to_string()))
+            .or_default()
+            .push(p);
+    }
     let mut rows = Vec::with_capacity(csv.records.len());
     for (n, record) in csv.records.iter().enumerate() {
         let row = (n + 1) as i64;
         let post_id = record[post_idx].trim().to_string();
-        let matches: Vec<&PublishedPost> = posts
-            .iter()
-            .filter(|p| p.platform == platform && p.post_id == post_id)
-            .collect();
+        let matches: Vec<&PublishedPost> = by_post
+            .get(&(platform.to_string(), post_id.clone()))
+            .cloned()
+            .unwrap_or_default();
         let job_id = match matches.as_slice() {
             [only] => Some(only.job_id.clone()),
             [] => {
@@ -544,32 +552,34 @@ fn commit(store: &dyn MetricImportStore, input: Value) -> Result<Value, Fail> {
     if csv.records.is_empty() {
         return Err(bad("csv has no data rows"));
     }
-    let checked = check(store, &req.scope, &platform, &csv, &req.mapping, now)?;
-    if !checked.problems.is_empty() {
-        return Err(("import_invalid", invalid_summary(&checked.problems)));
-    }
-    // With no problem every row has its job and its instant; a missing one is an internal fault, not data.
-    let mut stored = Vec::with_capacity(checked.rows.len());
-    for row in &checked.rows {
-        let (Some(job_id), Some(observed_at)) = (row.job_id.as_deref(), row.observed_at.as_deref())
-        else {
-            return Err(internal("a checked row has no job or observation instant"));
+    // The check and the writes share one transaction, so a job unpublished or re-posted after the check
+    // cannot be stored against a stale match.
+    let record = in_txn(store, || {
+        let checked = check(store, &req.scope, &platform, &csv, &req.mapping, now)?;
+        if !checked.problems.is_empty() {
+            return Err(("import_invalid", invalid_summary(&checked.problems)));
+        }
+        // With no problem every row has its job and its instant; a missing one is an internal fault, not data.
+        let mut stored = Vec::with_capacity(checked.rows.len());
+        for row in &checked.rows {
+            let (Some(job_id), Some(observed_at)) =
+                (row.job_id.as_deref(), row.observed_at.as_deref())
+            else {
+                return Err(internal("a checked row has no job or observation instant"));
+            };
+            stored.push((row, job_id, observed_at));
+        }
+        let observations: i64 = checked.rows.iter().map(|r| r.values.len() as i64).sum();
+        let record = MetricImportRecord {
+            scope: req.scope.clone(),
+            import_id: req.import_id.clone(),
+            platform: platform.clone(),
+            source_note: source_note.clone(),
+            source: SOURCE.to_string(),
+            created_at: time::format_instant(now),
+            rows_written: checked.rows.len() as i64,
+            observations_written: observations,
         };
-        stored.push((row, job_id, observed_at));
-    }
-    let observations: i64 = checked.rows.iter().map(|r| r.values.len() as i64).sum();
-    let record = MetricImportRecord {
-        scope: req.scope.clone(),
-        import_id: req.import_id.clone(),
-        platform,
-        source_note,
-        source: SOURCE.to_string(),
-        created_at: time::format_instant(now),
-        rows_written: checked.rows.len() as i64,
-        observations_written: observations,
-    };
-
-    store.write_txn(&mut || {
         store.insert_import(&record, &request)?;
         for (row, job_id, observed_at) in &stored {
             for value in &row.values {
@@ -586,7 +596,7 @@ fn commit(store: &dyn MetricImportStore, input: Value) -> Result<Value, Fail> {
                 )?;
             }
         }
-        Ok(())
+        Ok(record)
     })?;
     to_value(&MetricImportCommitOutput {
         import: record,

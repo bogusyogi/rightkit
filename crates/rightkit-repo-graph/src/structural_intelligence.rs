@@ -153,6 +153,13 @@ pub struct StructuralIntelligenceSummary {
     pub tests: Vec<StructuralTest>,
     pub mro: Vec<MroRow>,
     pub frontiers: Vec<StructuralFrontier>,
+    /// Unresolved edges past the existing-frontier cap; zero when every one is listed.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub frontiers_omitted: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 fn normalize_path(value: &str) -> String {
@@ -594,12 +601,10 @@ fn declaration_frontier(
     }
 }
 
-fn existing_frontiers(generation: &GraphGeneration) -> Vec<StructuralFrontier> {
+fn existing_frontiers(generation: &GraphGeneration) -> (Vec<StructuralFrontier>, usize) {
     let mut rows = Vec::new();
+    let mut omitted = 0usize;
     for edge in &generation.edges {
-        if rows.len() >= MAX_EXISTING_FRONTIERS {
-            break;
-        }
         if edge.target.is_some() {
             continue;
         }
@@ -610,6 +615,10 @@ fn existing_frontiers(generation: &GraphGeneration) -> Vec<StructuralFrontier> {
             .and_then(Value::as_bool)
             == Some(true)
         {
+            continue;
+        }
+        if rows.len() >= MAX_EXISTING_FRONTIERS {
+            omitted += 1;
             continue;
         }
         let first = edge.evidence.first();
@@ -648,7 +657,7 @@ fn existing_frontiers(generation: &GraphGeneration) -> Vec<StructuralFrontier> {
             .and_then(Value::as_str)
             .map(str::to_owned);
         rows.push(StructuralFrontier {
-            id: format!("frontier:{}", safe(&edge.id)),
+            id: frontier_id(&edge.id),
             source: Some(edge.source.clone()),
             source_path: first
                 .and_then(|evidence| evidence.get("path"))
@@ -679,7 +688,19 @@ fn existing_frontiers(generation: &GraphGeneration) -> Vec<StructuralFrontier> {
                 .unwrap_or_default(),
         });
     }
-    rows
+    (rows, omitted)
+}
+
+/// `frontier:` plus the sanitised edge id; a truncated id gets a hash of the full id, so two long
+/// ids that share a prefix stay distinct.
+fn frontier_id(edge_id: &str) -> String {
+    let short = safe(edge_id);
+    let full = UNSAFE_ID.replace_all(edge_id, "-");
+    if full.trim_matches('-').chars().count() <= 120 {
+        return format!("frontier:{short}");
+    }
+    let digest = rightkit_fs::digest::sha256_bytes(edge_id.as_bytes());
+    format!("frontier:{short}-{}", &digest[..16])
 }
 
 struct Hierarchy {
@@ -1125,7 +1146,7 @@ pub fn augment_graph_generation(
     let generation_id = generation.generation_id.clone();
     let index = SymbolIndex::new(generation);
     let mut edges: Vec<GraphEdge> = Vec::new();
-    let mut frontiers = existing_frontiers(generation);
+    let (mut frontiers, frontiers_omitted) = existing_frontiers(generation);
     let mut hierarchy: Vec<Hierarchy> = Vec::new();
     let mut patches: HashMap<String, NodePatch> = HashMap::new();
     for file in files {
@@ -1272,5 +1293,20 @@ pub fn augment_graph_generation(
         tests,
         mro,
         frontiers,
+        frontiers_omitted,
+    }
+}
+
+#[cfg(test)]
+mod frontier_id_tests {
+    use super::*;
+
+    #[test]
+    fn long_edge_ids_with_one_prefix_keep_distinct_frontier_ids() {
+        let prefix = "e".repeat(130);
+        let left = frontier_id(&format!("{prefix}-a"));
+        let right = frontier_id(&format!("{prefix}-b"));
+        assert_ne!(left, right);
+        assert_eq!(frontier_id("short.id"), "frontier:short.id");
     }
 }

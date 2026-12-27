@@ -658,14 +658,16 @@ impl DaemonState {
             // Capture a fine-tuning trajectory for successful runs (export is
             // GDS-filtered, so only the best become training examples).
             if r.success {
-                self.trajectories.record(&crate::trajectory::Trajectory {
+                if let Err(error) = self.trajectories.record(&crate::trajectory::Trajectory {
                     role: r.agent.clone(),
                     model,
                     prompt: goal.to_string(),
                     output: r.output.clone(),
                     gds,
                     agent_version: r.agent_version.clone(),
-                });
+                }) {
+                    tracing::warn!(%error, "fine-tuning trajectory not recorded");
+                }
             }
 
             // Feed any staged rollout for this role; auto-roll-back on degradation.

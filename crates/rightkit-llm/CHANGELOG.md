@@ -2,7 +2,23 @@
 
 ## 0.9.1 (unpublished)
 
+- **Breaking:** `BrokerRecord` has a new optional field `store_unreadable`, set when the credential store could not be read; `configured` is unchanged. `TransformTarget` has a new private field: build it with `TransformTarget::new`.
+- Fixed: reasoning from the same model served by another provider is dropped from the request, not kept. Not compiled.
+- Fixed: a failed credential command or a missing resolver no longer marks a signed-out subscription as expired; a working sign-in clears an earlier failure. Not compiled.
+- Fixed: `replace_secure_store_key` refuses a provider with no secure store key, instead of saving a key nothing reads. Not compiled.
+- Fixed: a key whose write cannot be read back is undone, and the error says whether the previous key is still in place. Not compiled.
+- Fixed: GitHub requests percent-encode owner, repo, path and ref; base64 content with a character outside the standard alphabet is an error. Not compiled.
+- Fixed: a dotenv value wrapped in quotes is saved so it reads back unchanged. Not compiled.
+- Fixed: a route's routing order is stable for equal priorities, and a refusal reason redacts the token after `Bearer`. Not compiled.
+- Fixed: a reasoning-block file no longer grows on each re-remembered key. Not compiled.
+- Fixed: the replay recorder keeps usage counts (`max_tokens` and similar), refuses scenario names that leave the corpus directory, and redacts credential keys in recorded error bodies; a fixture that fails to load is no longer overwritten. Not compiled.
+- Fixed: an `http://[::1]` base URL reaches the egress guard instead of the https refusal. Not compiled.
+- Security (not compiled): a plugin endpoint must use https unless it is on this computer, and more spellings of a secret header are refused.
 - The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths). Not compiled.
+- **Breaking:** ProviderHostOptions::ALL no longer turns on forward_malformed_tool_calls or surface_cut_tool_calls; set them explicitly. Not compiled.
+- list_status reports a configured command credential source without running the command, and no longer fails when no command resolver is wired. Not compiled.
+- An error body of exactly 64 KiB is no longer shown as truncated. Not compiled.
+- The Command Code sign-in asks for its first answer, which can be an API key, through a secret prompt. Not compiled.
 
 ## 0.9.0
 - Fixed: a chat-completions reply that the provider ended with an error (an `error` object or `finish_reason: "error"`) was accepted as a finished answer. It is now an error; streamed text stays with the caller, and an unstreamed reply returns it in `IncompleteOutput`. Not compiled.

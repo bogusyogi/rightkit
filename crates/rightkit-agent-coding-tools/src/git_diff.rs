@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 pub struct GitDiffTool;
 
 const MAX_DIFF_BYTES: usize = 100 * 1024;
+/// Files above this size are reported as binary, so libgit2 does not load them whole.
+const MAX_DIFF_FILE_BYTES: i64 = 1024 * 1024;
 
 #[async_trait::async_trait]
 impl Tool for GitDiffTool {
@@ -57,7 +59,8 @@ impl Tool for GitDiffTool {
         let mut opts = DiffOptions::new();
         opts.include_untracked(true)
             .recurse_untracked_dirs(true)
-            .show_untracked_content(true);
+            .show_untracked_content(true)
+            .max_size(MAX_DIFF_FILE_BYTES);
         if let Some(paths) = args["paths"].as_array() {
             if paths.is_empty() {
                 return ToolResult::error("'paths' must not be empty when supplied.");
@@ -158,5 +161,29 @@ mod tests {
         assert!(!result.is_error, "{}", result.content);
         assert!(result.content.contains("new.txt"), "{}", result.content);
         assert!(result.content.contains("+hello"), "{}", result.content);
+    }
+
+    #[tokio::test]
+    async fn git_diff_does_not_print_a_large_untracked_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+        let tree_id = repo.index().unwrap().write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        std::fs::write(dir.path().join("big.txt"), "MARKER\n".repeat(300_000)).unwrap();
+
+        let ctx = ToolContext::new(
+            "s-large-untracked",
+            dir.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let result = GitDiffTool.execute(json!({}), &ctx).await;
+
+        assert!(!result.is_error, "{}", result.content);
+        assert!(result.content.contains("big.txt"), "{}", result.content);
+        assert!(!result.content.contains("+MARKER"), "{}", result.content);
     }
 }

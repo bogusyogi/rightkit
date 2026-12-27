@@ -55,17 +55,26 @@ pub(crate) async fn collect_probe_streams(
     label: &str,
 ) -> Result<(i32, Vec<u8>, Vec<u8>), String> {
     const STDERR_CAP: usize = 64 * 1024;
+    const STDOUT_CAP: usize = 4 * 1024 * 1024;
     let work = async {
         let mut stdout = child.take_stdout();
         let mut stderr = child.take_stderr();
         let read_stdout = async {
-            let mut bytes = Vec::new();
+            let mut kept = Vec::new();
             if let Some(stream) = stdout.as_mut() {
-                tokio::io::AsyncReadExt::read_to_end(stream, &mut bytes)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let read = tokio::io::AsyncReadExt::read(stream, &mut buffer)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if read == 0 {
+                        break;
+                    }
+                    let room = STDOUT_CAP.saturating_sub(kept.len());
+                    kept.extend_from_slice(&buffer[..read.min(room)]);
+                }
             }
-            Ok::<_, String>(bytes)
+            Ok::<_, String>(kept)
         };
         let read_stderr = async {
             let mut kept = Vec::new();

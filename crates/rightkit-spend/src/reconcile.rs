@@ -293,10 +293,11 @@ fn invoice_of(conn: &Connection, invoice_ref: &str) -> Result<Option<Invoice>> {
 fn settled_in(conn: &Connection, provider: &str, from: i64, to: i64) -> Result<i64> {
     let sql = format!(
         "SELECT {RESERVATION_COLUMNS} FROM spend_reservations \
-         WHERE created_at >= ?1 AND created_at <= ?2 ORDER BY seq"
+         WHERE created_at >= ?1 AND created_at <= ?2 \
+         AND (route_id = ?3 OR substr(route_id, 1, length(?3) + 1) = ?3 || '/') ORDER BY seq"
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![from, to], reservation_from_row)?;
+    let rows = stmt.query_map(params![from, to, provider], reservation_from_row)?;
     let mut total: i64 = 0;
     for res in rows {
         let res = res?;
@@ -458,11 +459,12 @@ fn reconcile_invoice_impl(
         let sql = format!(
             "SELECT {RESERVATION_COLUMNS} FROM spend_reservations \
              WHERE created_at >= ?1 AND created_at <= ?2 \
+             AND (route_id = ?3 OR substr(route_id, 1, length(?3) + 1) = ?3 || '/') \
              AND seq NOT IN (SELECT seq FROM spend_invoice_lines) ORDER BY seq"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(
-            params![input.period_from, input.period_to],
+            params![input.period_from, input.period_to, provider],
             reservation_from_row,
         )?;
         for res in rows {

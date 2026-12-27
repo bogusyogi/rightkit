@@ -11,7 +11,13 @@
 //! docs/pending/performance.md. A scenario with no observable value is rendered
 //! "not measured" -- never a fabricated number.
 
-use axum::{extract::State, response::Json, routing::post, Router};
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Json,
+    routing::post,
+    Router,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -21,6 +27,7 @@ use rightkit_agent_telemetry::MeasurementObservation;
 use super::soak_driver::{drive_soak, SoakDriveConfig};
 use super::soak_harness::{SoakConfig, SoakHarness};
 use crate::api::{now_millis, DaemonState};
+use crate::api_permissions::enforce_trusted_source_authority;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,20 +114,33 @@ fn process_rss_bytes() -> Option<u64> {
 const MAX_WORKERS: usize = 256;
 const MAX_DURATION_SECS: u64 = 24 * 60 * 60;
 
+/// A soak worker runs in an existing local folder, judged the way the other benchmark routes judge one.
+fn soak_workspace_root(raw: &str) -> Result<String, StatusCode> {
+    let path = std::path::Path::new(raw.trim());
+    if raw.trim().is_empty() || crate::api_stores::is_unknown_network_root(raw) || !path.is_dir() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    std::fs::canonicalize(path)
+        .map(|path| path.to_string_lossy().to_string())
+        .map_err(|_| StatusCode::BAD_REQUEST)
+}
+
 async fn run_soak_handler(
     State(state): State<DaemonState>,
+    headers: HeaderMap,
     Json(request): Json<SoakRunRequest>,
-) -> Json<Value> {
+) -> Result<Json<Value>, StatusCode> {
+    enforce_trusted_source_authority(&headers)?;
     let started_at = now_millis() as u64;
 
     // Each worker is a real session tree: neither their number nor their time is open-ended.
     if let Some(drive) = &request.drive_real_workers {
         if drive.worker_count > MAX_WORKERS || drive.duration_secs > MAX_DURATION_SECS {
-            return Json(json!({
+            return Ok(Json(json!({
                 "error": format!(
                     "a soak drives at most {MAX_WORKERS} workers for at most {MAX_DURATION_SECS} seconds"
                 ),
-            }));
+            })));
         }
     }
 
@@ -132,9 +152,9 @@ async fn run_soak_handler(
             match scenario_from_label(label) {
                 Some(scenario) => scenarios.push(scenario),
                 None => {
-                    return Json(json!({
+                    return Ok(Json(json!({
                         "error": format!("unknown scenario `{label}`"),
-                    }))
+                    })))
                 }
             }
         }
@@ -143,7 +163,7 @@ async fn run_soak_handler(
 
     let config = match config {
         Ok(config) => config,
-        Err(error) => return Json(json!({ "error": format!("{error:?}") })),
+        Err(error) => return Ok(Json(json!({ "error": format!("{error:?}") }))),
     };
 
     // A real worker drive replaces the caller-supplied passthrough counters
@@ -155,11 +175,12 @@ async fn run_soak_handler(
             Some(drive) => {
                 // The drive awaits the whole bounded window (seconds in tests,
                 // hours for a real soak) without occupying a worker thread.
+                let workspace_root = soak_workspace_root(&drive.workspace_root)?;
                 let state_for_drive = state.clone();
                 let drive_config = SoakDriveConfig {
                     worker_count: drive.worker_count,
                     duration: std::time::Duration::from_secs(drive.duration_secs),
-                    workspace_root: drive.workspace_root.clone(),
+                    workspace_root,
                 };
                 let outcome = drive_soak(&state_for_drive, &drive_config).await;
                 (
@@ -191,7 +212,7 @@ async fn run_soak_handler(
             completed_workers,
             ownership_violations,
         )) {
-            return Json(json!({ "error": format!("{error:?}") }));
+            return Ok(Json(json!({ "error": format!("{error:?}") })));
         }
     }
 
@@ -208,7 +229,7 @@ async fn run_soak_handler(
         .iter()
         .filter(|receipt| receipt.observed)
         .count();
-    Json(json!({
+    Ok(Json(json!({
         "schemaVersion": report.schema_version,
         "runId": report.run_id,
         "status": format!("{:?}", report.status),
@@ -219,9 +240,26 @@ async fn run_soak_handler(
             rightkit_agent_telemetry::measurement::MeasurementReceipt::render_performance_markdown(
                 &report.receipts,
             ),
-    }))
+    })))
 }
 
 pub(crate) fn soak_routes() -> Router<DaemonState> {
     Router::new().route("/runtime/soak", post(run_soak_handler))
+}
+
+#[cfg(test)]
+mod workspace_root_tests {
+    use super::*;
+
+    #[test]
+    fn soak_workspace_must_be_an_existing_local_folder() {
+        let folder = std::env::temp_dir();
+        assert!(soak_workspace_root(&folder.to_string_lossy()).is_ok());
+        let missing = folder.join("rightkit-soak-missing-workspace-for-test");
+        assert_eq!(
+            soak_workspace_root(&missing.to_string_lossy()),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(soak_workspace_root("  "), Err(StatusCode::BAD_REQUEST));
+    }
 }

@@ -4,19 +4,33 @@ use crate::plugin_signature::{read_record, SignatureStatus};
 use std::path::{Path, PathBuf};
 
 pub fn default_plugin_dir() -> PathBuf {
-    // An explicit directory is already the catalog root; only home-derived
-    // defaults need the plugins suffix.
-    if let Some(dir) = std::env::var_os(rightkit_agent_config::env_name("PLUGIN_DIR")) {
-        return PathBuf::from(dir);
+    try_default_plugin_dir().unwrap_or_else(|error| {
+        eprintln!("rightkit: {error}");
+        std::process::exit(2)
+    })
+}
+
+/// The plugin directory, or why there is none. Library callers decide what a failure means.
+pub fn try_default_plugin_dir() -> Result<PathBuf, String> {
+    plugin_dir_from(
+        std::env::var_os(rightkit_agent_config::env_name("PLUGIN_DIR")),
+        rightkit_agent_config::state_root(),
+    )
+}
+
+/// An explicit directory is already the catalog root; only home-derived defaults get the
+/// plugins suffix. A relative or empty value would resolve against the working directory, so
+/// it is ignored, and no state root means no fallback location.
+fn plugin_dir_from(
+    explicit: Option<std::ffi::OsString>,
+    state_root: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(dir) = explicit.map(PathBuf::from).filter(|dir| dir.is_absolute()) {
+        return Ok(dir);
     }
-    // No fallback location: a missing state root fails, it never redirects plugins into the
-    // working directory.
-    rightkit_agent_config::state_root()
-        .unwrap_or_else(|| {
-            eprintln!("rightkit: cannot continue without a state directory; refusing to fall back");
-            std::process::exit(2)
-        })
-        .join("plugins")
+    state_root
+        .map(|root| root.join("plugins"))
+        .ok_or_else(|| "cannot continue without a state directory; refusing to fall back".into())
 }
 
 pub fn plugin_manifest_json(
@@ -96,7 +110,7 @@ pub fn plugin_manifest_json_with_provenance(
 
 #[cfg(test)]
 mod tests {
-    use super::marketplace_path_from;
+    use super::{marketplace_path_from, plugin_dir_from};
 
     #[test]
     fn a_marketplace_is_never_taken_from_the_current_directory() {
@@ -114,5 +128,23 @@ mod tests {
             marketplace_path_from(None, Some(root.clone())),
             Some(root.join("marketplace.json"))
         );
+    }
+
+    #[test]
+    fn an_empty_or_relative_plugin_dir_is_never_the_working_directory() {
+        let root = std::env::temp_dir().join("rk-api-integrations-state");
+        for relative in ["", "plugins", "./plugins"] {
+            assert_eq!(
+                plugin_dir_from(Some(relative.into()), Some(root.clone())),
+                Ok(root.join("plugins")),
+                "{relative:?}"
+            );
+        }
+        let absolute = std::env::temp_dir().join("rk-api-integrations-plugins");
+        assert_eq!(
+            plugin_dir_from(Some(absolute.clone().into_os_string()), Some(root.clone())),
+            Ok(absolute)
+        );
+        assert!(plugin_dir_from(None, None).is_err());
     }
 }

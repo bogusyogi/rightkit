@@ -257,6 +257,19 @@ pub struct TrustStore {
     hold: bool,
 }
 
+/// Where an unparsable file is set aside: `.bad`, then `.bad.1`, `.bad.2`, ..., so an older
+/// copy, which may hold owner decisions, is never replaced.
+fn set_aside_path(path: &Path) -> PathBuf {
+    let bad = path.with_extension("json.bad");
+    if !bad.exists() {
+        return bad;
+    }
+    (1..)
+        .map(|n| path.with_extension(format!("json.bad.{n}")))
+        .find(|candidate| !candidate.exists())
+        .unwrap_or(bad)
+}
+
 impl TrustStore {
     /// The records in `directory`.
     ///
@@ -288,7 +301,7 @@ impl TrustStore {
             Ok(bytes) => match serde_json::from_slice::<Stored>(&bytes) {
                 Ok(stored) => store.adopt(stored),
                 Err(_) => {
-                    let _ = std::fs::rename(&path, &bad);
+                    let _ = std::fs::rename(&path, set_aside_path(&path));
                     let _ = store.save();
                 }
             },
@@ -366,7 +379,7 @@ impl TrustStore {
                     }
                 }
                 Err(_) => {
-                    let _ = std::fs::rename(&self.path, self.path.with_extension("json.bad"));
+                    let _ = std::fs::rename(&self.path, set_aside_path(&self.path));
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -644,6 +657,24 @@ mod tests {
         ));
         let path = dir.join("nearby_devices.json");
         (TrustStore::load(&path), dir)
+    }
+
+    #[test]
+    fn a_second_unparsable_file_does_not_replace_the_first_set_aside() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-send-trust-{}",
+            crate::proto::random_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("nearby_devices.json");
+        std::fs::write(path.with_extension("json.bad"), b"older owner decisions").unwrap();
+        std::fs::write(&path, b"not json").unwrap();
+        let _ = TrustStore::load(&path);
+        let kept: Vec<Vec<u8>> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        assert!(kept.iter().any(|bytes| bytes == b"older owner decisions"));
     }
 
     /// A list that cannot be read is never overwritten: an explicit change fails while it

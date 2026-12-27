@@ -146,7 +146,7 @@ pub fn standard_permission_options() -> Vec<PermissionOption> {
 /// and unrecognized option ids) denies — fail-closed on ambiguity.
 pub fn outcome_to_approval(outcome: &RequestPermissionOutcome) -> bool {
     match outcome {
-        RequestPermissionOutcome::Selected(selected) => selected.option_id.starts_with("allow"),
+        RequestPermissionOutcome::Selected(selected) => selected.option_id.starts_with("allow_"),
         RequestPermissionOutcome::Cancelled => false,
     }
 }

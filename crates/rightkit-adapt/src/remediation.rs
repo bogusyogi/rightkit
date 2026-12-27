@@ -1058,42 +1058,54 @@ pub fn target_for_issue_family(family: &str) -> InterventionTarget {
 }
 
 /// Production mining emits sealed, non-actionable review proposals for each
-/// recurring issue. Missing timestamps are retained as an explicit omission:
-/// no fabricated observation time is introduced into a sealed record.
+/// recurring issue. See [`seal_review_proposals_with_omissions`] for the issues left out.
 pub fn seal_review_proposals(
     issues: &[crate::insights::InsightIssueV1],
 ) -> Vec<SealedRemediationProposalV1> {
-    issues
-        .iter()
-        .filter_map(|issue| {
-            let at = issue.last_seen.as_deref().or(issue.first_seen.as_deref())?;
-            let target = target_for_issue_family(&issue.family);
-            let text = format!(
-                "Review {} remediation: {}",
-                issue.family, issue.canonical_description
-            );
-            let proposal = RemediationProposalV1::build_with_target(
-                &issue.issue_id,
-                &issue.family,
-                RemediationEffect::GuardrailAddition,
-                target,
-                &text,
-                Vec::new(),
-            );
-            SealedRemediationProposalV1::seal(
-                &proposal,
-                REVIEW_REMEDIATION_EFFECT_BOUNDARY,
-                REVIEW_REMEDIATION_HONESTY_LIMIT,
-                REVIEW_REMEDIATION_ADMISSION_POLICY,
-                REVIEW_REMEDIATION_REDACTION_CONTRACT,
-                None,
-                Vec::new(),
-                "adapt_mine",
-                at,
-            )
-            .ok()
-        })
-        .collect()
+    seal_review_proposals_with_omissions(issues).0
+}
+
+/// As [`seal_review_proposals`], plus the ids of issues that got no proposal: an issue without
+/// a timestamp (no fabricated observation time is introduced) or one whose seal failed.
+pub fn seal_review_proposals_with_omissions(
+    issues: &[crate::insights::InsightIssueV1],
+) -> (Vec<SealedRemediationProposalV1>, Vec<String>) {
+    let mut sealed = Vec::new();
+    let mut omitted = Vec::new();
+    for issue in issues {
+        let Some(at) = issue.last_seen.as_deref().or(issue.first_seen.as_deref()) else {
+            omitted.push(issue.issue_id.clone());
+            continue;
+        };
+        let target = target_for_issue_family(&issue.family);
+        let text = format!(
+            "Review {} remediation: {}",
+            issue.family, issue.canonical_description
+        );
+        let proposal = RemediationProposalV1::build_with_target(
+            &issue.issue_id,
+            &issue.family,
+            RemediationEffect::GuardrailAddition,
+            target,
+            &text,
+            Vec::new(),
+        );
+        match SealedRemediationProposalV1::seal(
+            &proposal,
+            REVIEW_REMEDIATION_EFFECT_BOUNDARY,
+            REVIEW_REMEDIATION_HONESTY_LIMIT,
+            REVIEW_REMEDIATION_ADMISSION_POLICY,
+            REVIEW_REMEDIATION_REDACTION_CONTRACT,
+            None,
+            Vec::new(),
+            "adapt_mine",
+            at,
+        ) {
+            Ok(value) => sealed.push(value),
+            Err(_) => omitted.push(issue.issue_id.clone()),
+        }
+    }
+    (sealed, omitted)
 }
 
 /// Maximum length of a caller-supplied regression-case summary. The summary
@@ -1159,4 +1171,45 @@ pub fn regression_case_proposal(
         at,
     )
     .map_err(RemediationError::Seal)
+}
+
+#[cfg(test)]
+mod review_omission_tests {
+    use super::*;
+    use crate::insights::{InsightIssueV1, IssueState};
+
+    fn issue(issue_id: String, last_seen: Option<&str>) -> InsightIssueV1 {
+        InsightIssueV1 {
+            schema_version: crate::insights::INSIGHT_ISSUE_SCHEMA.to_string(),
+            issue_id,
+            family: "ignored_tool_failure".to_string(),
+            recurrence_signature: "sig".to_string(),
+            canonical_description: "the tool failed and was ignored".to_string(),
+            applicability: Default::default(),
+            episode_ids: Vec::new(),
+            recurrence_count: 2,
+            distinct_sessions: 1,
+            first_seen: last_seen.map(str::to_owned),
+            last_seen: last_seen.map(str::to_owned),
+            confidence: 0.5,
+            state: IssueState::Observed,
+            candidate_mechanisms: Vec::new(),
+            mitigation_links: Vec::new(),
+            recurrence_after_mitigation: 0,
+            honesty_limit: crate::insights::HONESTY_LIMIT.to_string(),
+        }
+    }
+
+    #[test]
+    fn issue_without_timestamp_is_listed_as_omitted() {
+        let untimed_id = format!("ii_{}", "b".repeat(64));
+        let timed_id = format!("ii_{}", "a".repeat(64));
+        let issues = [
+            issue(untimed_id.clone(), None),
+            issue(timed_id, Some("2026-01-01T00:00:00Z")),
+        ];
+        let (sealed, omitted) = seal_review_proposals_with_omissions(&issues);
+        assert_eq!(omitted, vec![untimed_id]);
+        assert_eq!(sealed.len(), 1);
+    }
 }

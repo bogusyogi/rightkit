@@ -18,3 +18,17 @@ export function repeatedGateTables(text) {
   }
   return out;
 }
+
+/** The features Gate builds and tests a crate with (`features` under its [workspace.<crate>]), or [] when it names none. */
+export function gateFeatures(text, crate) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim() === `[workspace.${crate}]`);
+  if (start < 0) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^\s*\[/.test(line));
+  const line = (end < 0 ? rest : rest.slice(0, end)).find((entry) => /^\s*features\s*=/.test(entry));
+  if (line === undefined) return [];
+  const value = /^\s*features\s*=\s*"([^"]*)"\s*(?:#.*)?$/.exec(line);
+  if (!value) throw new Error(`.gate.toml [workspace.${crate}] features must be one line of comma-separated names in double quotes`);
+  return value[1].split(",").map((name) => name.trim()).filter(Boolean);
+}

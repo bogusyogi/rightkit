@@ -612,6 +612,13 @@ impl<P: Platform> Automation<P> {
             return Err(fail(Why::ClipboardLossy));
         }
         let Some(staged) = self.p.clip_write(text) else {
+            // The write empties the clipboard before it can fail: put the text back if it is empty.
+            let change = self.p.clip_change();
+            let emptied =
+                (self.p.clip_snapshot()).is_some_and(|now| now.lossless && now.text.is_none());
+            if emptied {
+                self.p.clip_restore(&snap, change);
+            }
             return Err(fail(Why::ClipboardUnavailable));
         };
         let restore = |p: &Self| {

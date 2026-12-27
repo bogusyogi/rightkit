@@ -148,8 +148,9 @@ build = [
   { systems = ["windows"], cmd = "cargo build --locked --release -p rightkit-credentials --bin rightkit-credentials", outputs = ["release/rightkit-credentials.exe"] },
 ]
 
+# On Windows the control server needs one wv2 feature; the others leave it unused.
 [workspace.rightkit-qa]
-features = "control,in-app-shot"
+features = "control,in-app-shot,wv2-0_39"
 extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
@@ -375,7 +376,15 @@ features = "diagnostics,window-errors"
 features = "execution"
 
 [workspace.rightkit-daemon]
-features = "app-client,engine-cli,remote-loopback"
+features = "app-client,engine-cli,lan-discovery,remote-loopback"
+
+# The retriever and the benchmark reports, with their tests, are behind features that are off by default.
+
+[workspace.rightkit-memory-core]
+features = "embed"
+
+[workspace.rightkit-agent-server]
+features = "benchmarks"
 
 [workspace.rightkit-agent-task-contract]
 features = "cli"

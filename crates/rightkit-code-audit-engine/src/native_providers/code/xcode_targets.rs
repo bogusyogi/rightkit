@@ -29,9 +29,10 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::artifact_evidence::{
-    verify_artifact_evidence, ArtifactBinding, ArtifactEvidenceEnvelope, CommandBinding,
-    EvidenceOutcome, ExpectedEvidence, ImportKind, ImportVerdict, ImportedEvidenceRecord,
-    ProvenanceVerifier, ReplayPolicy, RepositoryBinding, RetainedArtifact, TrustEnrollment,
+    is_rfc3339_utc_second, verify_artifact_evidence, ArtifactBinding, ArtifactEvidenceEnvelope,
+    CommandBinding, EvidenceOutcome, ExpectedEvidence, ImportKind, ImportVerdict,
+    ImportedEvidenceRecord, ProvenanceVerifier, ReplayPolicy, RepositoryBinding, RetainedArtifact,
+    TrustEnrollment,
 };
 use crate::error::AuditError;
 
@@ -1255,7 +1256,8 @@ fn platform_sdks(settings: &BTreeMap<String, String>) -> BTreeSet<String> {
         Some("auto") | None => {}
         Some(single) => {
             sdks.insert(single.to_string());
-            if single == "iphoneos" {
+            // Xcode's default platform list is used only when the target sets none.
+            if single == "iphoneos" && !settings.contains_key("SUPPORTED_PLATFORMS") {
                 sdks.insert("iphonesimulator".into());
             }
         }
@@ -1569,6 +1571,10 @@ pub fn evaluate_static(
             None => gaps.push(gap(
                 "deployment-target-missing",
                 format!("target `{name}` has no effective {deployment_key}"),
+            )),
+            Some(deployment) if deployment.contains("$(") => gaps.push(gap(
+                "deployment-target-unresolved",
+                format!("target `{name}` {deployment_key} `{deployment}` is an unresolved macro"),
             )),
             Some(deployment) => {
                 if let Some(os) = &obligation.destination.os {
@@ -1963,7 +1969,12 @@ pub fn link_evidence(
             record.missing_scope.join(", "),
         ));
     }
-    if record.fresh_until.as_str() < now_rfc3339_utc {
+    if !is_rfc3339_utc_second(&record.fresh_until) || !is_rfc3339_utc_second(now_rfc3339_utc) {
+        gaps.push(gap(
+            "invalid-freshness-timestamp",
+            format!("fresh until {}", record.fresh_until),
+        ));
+    } else if record.fresh_until.as_str() <= now_rfc3339_utc {
         gaps.push(gap(
             "evidence-stale",
             format!("fresh until {}", record.fresh_until),
@@ -2718,6 +2729,12 @@ fn discharge_host_executed(
             _ => gaps.push(gap("artifact-substitution", artifact.path.clone())),
         }
     }
+    if receipt.outcome == EvidenceOutcome::Passed && receipt.build_run.exit_code != Some(0) {
+        gaps.push(gap(
+            "host-receipt-outcome-inconsistent",
+            "receipt says passed but the owner build run did not exit 0",
+        ));
+    }
     if !gaps.is_empty() {
         gaps.sort();
         gaps.dedup();
@@ -3102,6 +3119,12 @@ pub fn parse_periphery_json(
         gaps.push(gap(
             "periphery-build-evidence-missing",
             "no linked scheme build evidence",
+        ));
+    }
+    if items.len() > MAX_FINDINGS {
+        gaps.push(gap(
+            "periphery-output-truncated",
+            format!("{} findings", items.len()),
         ));
     }
     let mut candidates = Vec::new();

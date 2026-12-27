@@ -216,7 +216,18 @@ pub type NamedSnapshotRow = (String, String, String, String, String, i64);
 pub fn read_named_snapshots(path: &Path) -> Vec<NamedSnapshotRow> {
     open_store_read_only(path)
         .and_then(|conn| Ok(query_named_snapshots(&conn)?))
-        .map(|rows| rows.into_iter().filter_map(Result::ok).collect())
+        .map(|rows| {
+            let mut kept = Vec::new();
+            for row in rows {
+                match row {
+                    Ok(row) => kept.push(row),
+                    Err(error) => {
+                        stderr_line!("blueprint store.named_snapshot_unreadable: {error}")
+                    }
+                }
+            }
+            kept
+        })
         .unwrap_or_default()
 }
 
@@ -676,6 +687,19 @@ pub fn replace_document_projection(
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0);
     let tx = conn.transaction()?;
+    // Checked in the transaction: a projection of an older generation must not land on a newer one.
+    let stored = read_generation_envelope(&tx)?;
+    if let Some(observed) = stored
+        .as_ref()
+        .and_then(|envelope| envelope.generation_id())
+    {
+        if observed != generation_id {
+            return Err(StoreError::GenerationMismatch {
+                expected: generation_id.to_owned(),
+                observed: observed.to_owned(),
+            });
+        }
+    }
     replace_document_rows(&tx, &generation, generation_id)?;
     tx.execute(
         "DELETE FROM generation WHERE key = '__membraneDocumentRows'",

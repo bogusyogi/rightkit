@@ -274,8 +274,18 @@ fn now_ms() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 
+/// Largest record file that is read; a real record is a few hundred bytes.
+const MAX_RECORD_BYTES: u64 = 1 << 20;
+
 fn chat_shown(record_file: &str, since_ms: f64) -> bool {
     if record_file.is_empty() {
+        return false;
+    }
+    // Only a regular file of a plausible size is read: a pipe would block the serve thread.
+    let Ok(meta) = std::fs::metadata(record_file) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
         return false;
     }
     std::fs::read(record_file)
@@ -380,6 +390,18 @@ fn app_window(exe: &str) -> Option<HWND> {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+
+    #[test]
+    fn a_huge_record_file_is_not_read() {
+        let path = std::env::temp_dir().join(format!("rk-record-test-{}.json", std::process::id()));
+        let mut body = b"{\"lastFocusedAt\": 1e15, \"pad\": \"".to_vec();
+        body.resize(2 * 1024 * 1024, b' ');
+        body.extend_from_slice(b"\"}");
+        std::fs::write(&path, &body).unwrap();
+        let shown = chat_shown(path.to_str().unwrap(), 0.0);
+        let _ = std::fs::remove_file(&path);
+        assert!(!shown);
+    }
 
     #[test]
     fn claude_desktop_takes_only_its_own_continue_links() {

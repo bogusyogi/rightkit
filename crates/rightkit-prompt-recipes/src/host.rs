@@ -36,7 +36,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Map, Value};
 
@@ -103,10 +103,13 @@ struct Installed {
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
 static LIBRARIES_LOADED: AtomicBool = AtomicBool::new(false);
+// Joins the in-use check of `set_options` with the install, and the load mark with the lookup.
+static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 /// Install the host's options once. A refused call installs nothing, so the host may correct the
 /// options and call again; once a call succeeds, later calls get [`HostOptionsError::AlreadySet`].
 pub fn set_options(options: HostOptions) -> Result<(), HostOptionsError> {
+    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     if INSTALLED.get().is_some() {
         return Err(HostOptionsError::AlreadySet);
     }
@@ -218,11 +221,12 @@ pub(crate) fn report_node_depends_on() -> bool {
 /// overlaid JSON when the host gave a patch for it, else `parse` of the embedded `src`. Marks
 /// libraries as in use.
 pub(crate) fn load_library(key: &str, parse: impl FnOnce() -> Value) -> Value {
-    LIBRARIES_LOADED.store(true, Ordering::SeqCst);
-    match INSTALLED.get().and_then(|i| i.merged.get(key)) {
-        Some(v) => v.clone(),
-        None => parse(),
-    }
+    let overlaid = {
+        let _guard = INSTALL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        LIBRARIES_LOADED.store(true, Ordering::SeqCst);
+        INSTALLED.get().and_then(|i| i.merged.get(key)).cloned()
+    };
+    overlaid.unwrap_or_else(parse)
 }
 
 fn embedded(key: &str) -> Option<Value> {

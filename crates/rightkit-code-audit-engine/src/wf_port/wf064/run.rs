@@ -11,7 +11,7 @@
 use crate::wf_port::wf064::common::sha256_str;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 #[error("--out must stay under the run-owned .audit scope ({scope_root}); received {target}")]
@@ -46,7 +46,21 @@ pub fn assert_run_owned_out_scope(root: &Path, out_dir: &Path) -> Result<PathBuf
 /// and lexically normal; no symlink resolution).
 fn pathdiff_lexical(from: &Path, to: &Path) -> Option<String> {
     let from_comps: Vec<_> = from.components().collect();
-    let to_comps: Vec<_> = to.components().collect();
+    // Fold `..` lexically so `a/../../b` cannot hide an escape.
+    let mut to_comps: Vec<Component<'_>> = Vec::new();
+    for comp in to.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(to_comps.last(), Some(Component::Normal(_))) {
+                    to_comps.pop();
+                } else {
+                    to_comps.push(comp);
+                }
+            }
+            other => to_comps.push(other),
+        }
+    }
     let common = from_comps
         .iter()
         .zip(to_comps.iter())
@@ -184,11 +198,11 @@ pub fn aggregate_security_candidates(
     let mut order: Vec<String> = Vec::new();
     let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
     for candidate in candidates {
+        // Key on the id's JSON text so numeric and string ids stay distinct.
         let id = candidate
             .get("id")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
+            .map(|v| v.to_string())
+            .unwrap_or_default();
         if !by_id.contains_key(&id) {
             order.push(id.clone());
         }
@@ -330,6 +344,22 @@ mod tests {
         assert!(assert_run_owned_out_scope(root, Path::new("/repo/.audit")).is_err());
         assert!(assert_run_owned_out_scope(root, Path::new("/repo/other")).is_err());
         assert!(assert_run_owned_out_scope(root, Path::new("/elsewhere")).is_err());
+    }
+
+    #[test]
+    fn out_scope_refuses_parent_components_that_leave_the_scope() {
+        let root = Path::new("/repo");
+        assert!(assert_run_owned_out_scope(root, Path::new("/repo/.audit/a/../../b")).is_err());
+        assert!(assert_run_owned_out_scope(root, Path::new("/repo/.audit/a/../run1")).is_ok());
+    }
+
+    #[test]
+    fn candidates_with_numeric_ids_are_not_merged() {
+        let plan =
+            json!({"providers": [{"id": "security.secrets", "producesSecurityCandidates": true}]});
+        let internal = json!({"candidates": [{"id": 1}, {"id": 2}]});
+        let out = aggregate_security_candidates(&plan, &internal, &[]).unwrap();
+        assert_eq!(out["candidates"].as_array().unwrap().len(), 2);
     }
 
     #[test]

@@ -88,12 +88,15 @@ pub async fn copy_document(
 }
 
 #[tauri::command]
-pub fn revoke_path(path: String, app: AppHandle) -> Result<(), WorkspaceError> {
-    let broker = app.state::<PathBroker>();
-    document_io::revoke_path(broker.inner(), &path)?;
-    app.state::<MarkdownRemoteImages>()
-        .revoke_closed_document(broker.inner());
-    Ok(())
+pub async fn revoke_path(path: String, app: AppHandle) -> Result<(), WorkspaceError> {
+    blocking(move || {
+        let broker = app.state::<PathBroker>();
+        document_io::revoke_path(broker.inner(), &path)?;
+        app.state::<MarkdownRemoteImages>()
+            .revoke_closed_document(broker.inner());
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -126,11 +129,17 @@ pub async fn file_fingerprint(
 }
 
 #[tauri::command]
-pub fn watch_file(app: AppHandle, path: String) -> Result<(), WorkspaceError> {
-    document_io::watch_file(app.state::<PathBroker>().inner(), &AppWatcher(&app), &path)
+pub async fn watch_file(app: AppHandle, path: String) -> Result<(), WorkspaceError> {
+    blocking(move || {
+        document_io::watch_file(app.state::<PathBroker>().inner(), &AppWatcher(&app), &path)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn watch_files(app: AppHandle, paths: Vec<String>) -> Result<(), WorkspaceError> {
-    document_io::watch_files(app.state::<PathBroker>().inner(), &AppWatcher(&app), &paths)
+pub async fn watch_files(app: AppHandle, paths: Vec<String>) -> Result<(), WorkspaceError> {
+    blocking(move || {
+        document_io::watch_files(app.state::<PathBroker>().inner(), &AppWatcher(&app), &paths)
+    })
+    .await
 }

@@ -216,10 +216,10 @@ fn wait_code_rejects_a_bad_state_and_a_denied_consent_and_honours_cancel() {
     let server = MockServer::start(|_, _| token_ok());
     let oauth = OAuthClient::new(config(&server), client()).unwrap();
 
-    // Wrong state: StateMismatch, and the code is never returned.
+    // Only a wrong state until the deadline: StateMismatch, and the code is never returned.
     let flow = oauth.begin_loopback().unwrap();
     let port = port_of(&flow.request.redirect_uri);
-    let handle = thread::spawn(move || flow.wait_code(Duration::from_secs(10), None));
+    let handle = thread::spawn(move || flow.wait_code(Duration::from_secs(1), None));
     get(port, "/oauth/callback?code=stolen&state=wrong");
     assert!(matches!(
         handle.join().unwrap(),
@@ -229,7 +229,7 @@ fn wait_code_rejects_a_bad_state_and_a_denied_consent_and_honours_cancel() {
     // Missing state is a mismatch too.
     let flow = oauth.begin_loopback().unwrap();
     let port = port_of(&flow.request.redirect_uri);
-    let handle = thread::spawn(move || flow.wait_code(Duration::from_secs(10), None));
+    let handle = thread::spawn(move || flow.wait_code(Duration::from_secs(1), None));
     get(port, "/oauth/callback?code=stolen");
     assert!(matches!(
         handle.join().unwrap(),

@@ -887,7 +887,15 @@ fn sync_root(
         if erased {
             continue;
         }
-        let bytes = super::resolve::confined_bytes(&root, &relative).map_err(|e| e.to_string())?;
+        // The length is checked against the bytes still allowed, so an oversized file is never read.
+        let bytes =
+            super::resolve::confined_bytes_within(&root, &relative, budget.remaining_bytes())
+                .map_err(|error| match error {
+                    super::resolve::ResolveError::BudgetExhausted => {
+                        "ledger_source_byte_budget_exhausted".to_owned()
+                    }
+                    other => other.to_string(),
+                })?;
         budget.charge_bytes(bytes.len())?;
         hashed += 1;
         let hash = digest(&bytes);

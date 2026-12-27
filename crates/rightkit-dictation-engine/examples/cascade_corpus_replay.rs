@@ -10,8 +10,6 @@
 fn main() -> Result<(), String> {
     use std::path::PathBuf;
 
-    use rightkit_text_polish::text_pipeline::parse_control_command;
-
     const SAMPLE_RATE: usize = 16_000;
     // Offline audio advances in 50 ms blocks after wake; production starts each
     // probe after 40 ms wall time once at least 50 ms fresh audio exists.
@@ -72,7 +70,6 @@ fn main() -> Result<(), String> {
             eprintln!("cadence replay progress: checked={}/{total}", index + 1);
         }
     }
-    let _ = parse_control_command; // linked via replay_clip
     Ok(())
 }
 
