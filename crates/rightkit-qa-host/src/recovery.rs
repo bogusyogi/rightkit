@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 const MANIFEST: &str = "manifest.json";
 const LIVE_APP_USED: &str = "live-app-used";
@@ -201,19 +201,26 @@ fn is_transient_move_lock(error: &FsError) -> bool {
     }
 }
 
+/// How long a folder that exiting processes still hold is waited for. Five seconds was too short on
+/// a busy computer, and a restore that gives up leaves the test's data in place of the owner's.
+const RELEASE_WAIT: Duration = Duration::from_secs(60);
+
 fn move_folder(from: &Path, to: &Path) -> Result<(), String> {
-    const MAX_ATTEMPTS: usize = 50;
+    move_folder_within(from, to, RELEASE_WAIT)
+}
+
+fn move_folder_within(from: &Path, to: &Path, wait: Duration) -> Result<(), String> {
     const RETRY_WAIT: Duration = Duration::from_millis(100);
-    for attempt in 0..MAX_ATTEMPTS {
+    let deadline = Instant::now() + wait;
+    loop {
         match migrate_dir(from, to) {
             Ok(_) => return Ok(()),
-            Err(e) if cfg!(windows) && attempt + 1 < MAX_ATTEMPTS && is_transient_move_lock(&e) => {
+            Err(e) if cfg!(windows) && is_transient_move_lock(&e) && Instant::now() < deadline => {
                 std::thread::sleep(RETRY_WAIT);
             }
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err(format!("timed out moving {}", from.display()))
 }
 
 fn remove(folder: &Path) -> Result<(), String> {
@@ -528,6 +535,35 @@ mod tests {
         assert!(!is_transient_move_lock(&FsError::NotADirectory(
             PathBuf::from("live")
         )));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_with_an_open_file_moves_once_the_file_is_released() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let (live, aside) = (root.path().join("live"), root.path().join("aside"));
+        fs::create_dir_all(live.join("webview2")).unwrap();
+        let file = live.join("webview2").join("lock");
+        fs::write(&file, b"held").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        assert!(move_folder_within(&live, &aside, Duration::ZERO).is_err());
+        assert!(live.exists() && !aside.exists());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(held);
+        });
+        move_folder(&live, &aside).unwrap();
+        release.join().unwrap();
+        assert!(!live.exists());
+        assert_eq!(
+            fs::read(aside.join("webview2").join("lock")).unwrap(),
+            b"held"
+        );
     }
 
     #[test]
