@@ -15,6 +15,14 @@ function device() {
 
 const owner = device();
 const second = device();
+// The request the device link host signs with the seed of 32 bytes 7 (its own test,
+// `crates/rightkit-device-link-host/src/relay_access/tests.rs`, holds the same values).
+const HOST_REQUEST = {
+  key: "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+  body: '[{"allowed":true,"at":1700000000000,"id":"abababababababababababababababababababababababababababababababab","until":null}]',
+  signature:
+    "a9ff31358bfa5460b4eb632a9ab9138c76ecf24a1d9d98e2563e57b535d8c8ba2b836cb22178e7e32662a5466fb78a04c1748fb6bbedf6c344dbc0e2a4fc9005",
+};
 let relay;
 let base;
 
@@ -23,7 +31,7 @@ before(async () => {
     workers: [
       {
         configPath: new URL("../wrangler.toml", import.meta.url),
-        vars: { OWNERS: `${owner.id},${second.id}` },
+        vars: { OWNERS: `${owner.id},${second.id},${HOST_REQUEST.key}` },
       },
     ],
   });
@@ -132,6 +140,17 @@ test("only an owner device, for this address, can change the list", async () => 
   assert.equal((await change(list, { host: "other.example" })).status, 403);
   assert.equal((await change([{ ...list[0], at: Date.now() + 3_600_000 }])).status, 400);
   assert.equal((await open(guest)).answer[0], 3);
+});
+
+test("the device link host's own signed request is taken", async () => {
+  const send = (body) =>
+    relay.fetch("https://relay.example/access", {
+      method: "POST",
+      body,
+      headers: { "x-relay-key": HOST_REQUEST.key, "x-relay-signature": HOST_REQUEST.signature },
+    });
+  assert.equal((await send(HOST_REQUEST.body.replace("true", "false"))).status, 403);
+  assert.ok((await send(HOST_REQUEST.body)).ok);
 });
 
 test("a second connection of one device takes over, and the first gets its turn back", async () => {
