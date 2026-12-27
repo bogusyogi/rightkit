@@ -2816,7 +2816,7 @@
       "pkId": "PK15",
       "id": "ci/consumers/rightkit-automation/src/main.rs",
       "files": {
-        "Cargo.toml": "64e823ece49a7276761e72668c84c2f1fee17764f814db47e11afb0681e9d4c8",
+        "Cargo.toml": "5abb69cca175908b8f51340ef6e11382f386537a2c750eb1a3ad31e6f9101579",
         "README.md": "c0762e3a1609a37bca539212d8cdbcb1d3fd9e9620d44d542d4303935a465a70",
         "src/main.rs": "b5730ec4bf6a4680eb13b5c794332c4c085887863332d8c74ef2be659604bcff"
       }

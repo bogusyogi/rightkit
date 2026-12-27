@@ -27,7 +27,7 @@ static PLATFORM_CONFIRMATION: std::sync::atomic::AtomicBool =
 /// Select a clipboard receipt on Windows and a receipt plus editor readback on
 /// macOS. Call once during host setup, before the first delivery. Other hosts
 /// continue to accept the first supported evidence of a paste.
-/// For ordinary paste only, macOS permits an unreadable field when target checks
+/// For ordinary paste only, macOS and Windows permit an unreadable field when target checks
 /// pass (it could be a password field). Known secure fields remain blocked.
 /// Windows accepts matching native focus if the UIA identity probe drops out.
 /// Enter and streaming keep their strict evidence requirements.
@@ -36,7 +36,7 @@ pub fn use_platform_paste_confirmation() {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn platform_confirmation() -> bool {
+pub(super) fn platform_confirmation() -> bool {
     PLATFORM_CONFIRMATION.load(std::sync::atomic::Ordering::Acquire)
 }
 
@@ -661,6 +661,16 @@ fn log_settle(host: &DeliveryHost, check: &str, ok: bool, retries: u8) {
 }
 
 #[cfg(target_os = "macos")]
+fn paste_pin_current(pin: &rightkit_automation::desktop::macos::FocusPin) -> bool {
+    use rightkit_automation::desktop::macos;
+    if platform_confirmation() {
+        macos::stop_focus_pin_is_current_for_ordinary_paste(pin)
+    } else {
+        macos::stop_focus_pin_is_current(pin)
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn macos_target_ready_for_input(
     host: &DeliveryHost,
     target: &TargetSnapshot,
@@ -677,7 +687,7 @@ pub fn macos_target_ready_for_input(
                         && live.window_handle.is_some()
                         && live.window_handle == target.window_handle
                 })
-                && rightkit_automation::desktop::macos::stop_focus_pin_is_current(pin)
+                && paste_pin_current(pin)
         },
     )
 }
@@ -841,9 +851,7 @@ pub fn insert_transcript_tracked(
         let Some(pin) = retained_pin else {
             return Err(CopyFallbackReason::FocusChanged);
         };
-        let (current, retries) = settle_transient_macos(host, || {
-            rightkit_automation::desktop::macos::stop_focus_pin_is_current(pin)
-        });
+        let (current, retries) = settle_transient_macos(host, || paste_pin_current(pin));
         log_settle(host, "retained_pin_current", current, retries);
         if !current {
             return Err(CopyFallbackReason::FocusChanged);
@@ -1063,7 +1071,9 @@ pub fn insert_transcript_tracked(
                 SecureEvidence::Probed(retained_pin.map_or_else(
                     || {
                         target.process_id.and_then(|pid| {
-                            focused_field_security_with_retry_macos(host, pid as i32)
+                            rightkit_automation::desktop::macos::focused_field_is_secure_for_pid(
+                                pid as i32,
+                            )
                         })
                     },
                     rightkit_automation::desktop::macos::focused_field_is_secure_for_pin,
@@ -1753,14 +1763,14 @@ pub fn insert_transcript_tracked(
         *clipboard = abandon_stage_windows(host, generation, &promised, "modifiers_held");
         return Err(Refusal::InputBusy.fallback_reason());
     }
-    // The evidence gate is the last thing before the write: a fresh secure sample (unknown
-    // refuses; a pane under `RequireEvidence` has no source and refuses; under
+    // The evidence gate is the last thing before the write: a fresh secure sample (ordinary
+    // platform paste may lack a password property; a pane under `RequireEvidence` has no source and refuses; under
     // `NotApplicableWhenPaneConfirmed` it is the named `NotApplicableByHostPolicy`), a fresh
     // control comparison at the bound level (for a pane: a fresh `PanePreflight::Current` of the
     // bound pane, and for any terminal window a bound pane at all, taken inside this sampling),
     // and a last sample of the modifier keys.
     let gate_started = Instant::now();
-    let permit = match authorize_evidence(
+    let permit = match authorize_with_policy(
         WriteKind::PasteKeystroke,
         evidence_budget,
         || windows_secure_evidence(host, stop_target),
@@ -1775,6 +1785,7 @@ pub fn insert_transcript_tracked(
             )
         },
         gated_writes::modifiers_quiet,
+        platform_confirmation() && pane_pin.is_none(),
     ) {
         Ok(permit) => permit,
         Err(refusal) => {

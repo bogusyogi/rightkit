@@ -7,7 +7,7 @@ use super::entry::{DispatchError, DispatchResult};
 use rightkit_automation::win::{send_input_batch, RawInput, RawKey};
 
 #[cfg(target_os = "windows")]
-const MODIFIER_RELEASE_DRAIN_MS: u64 = 30;
+const MODIFIER_SETTLE_CAP_MS: u64 = 400;
 
 // ---------------------------------------------------------------------------
 // Key sequence — list of chord strings sent in order via SendInput
@@ -420,72 +420,21 @@ fn is_extended_vk(vk: u16) -> bool {
     )
 }
 
-/// Release any modifier the USER is still physically holding for legacy direct
-/// callers. `send_chord` deliberately does not do a separate pre-release:
-/// splitting the key-up and chord into separate SendInput calls regressed
-/// Alt+Tab while RAlt PTT was held. Chord dispatch prefixes any modifier key-ups
-/// into the same SendInput batch instead, and logs the physical async state so
-/// shell-hotkey leaks are diagnosable from events.jsonl.
+/// Wait for physical modifiers to lift before dispatching synthetic input.
+/// Physical user keys are never released or re-pressed by command dispatch.
 #[cfg(target_os = "windows")]
-pub(super) fn release_held_modifiers() -> Result<usize, DispatchError> {
-    release_held_modifiers_for_chord("direct")
-}
-
-#[cfg(target_os = "windows")]
-fn release_held_modifiers_for_chord(chord: &str) -> Result<usize, DispatchError> {
-    let started = std::time::Instant::now();
-    let pre_release_async_modifiers = ModifierAsyncSnapshot::capture();
-    let ups = held_modifier_keyups(&pre_release_async_modifiers);
-    if ups.is_empty() {
-        return Ok(0);
-    }
-
-    let sent = send_raw(&ups);
-    let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-    let chord_label = telemetry_chord_label(chord);
-    let ts_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0);
-    let ok = sent as usize == ups.len();
-    super::entry::append_command_dispatch_event(&serde_json::json!({
-        "event": "shortcut_modifier_release",
-        "schema_version": 1,
-        "ts_ms": ts_ms,
-        "chord": chord_label,
-        "count": ups.len(),
-        "sent": sent,
-        "drain_ms": MODIFIER_RELEASE_DRAIN_MS,
-        "elapsed_ms": elapsed_ms,
-        "ok": ok,
-        "pre_release_async_modifiers": pre_release_async_modifiers.to_json(),
-    }));
-    if !ok {
-        tracing::warn!(
-            sent,
-            expected = ups.len(),
-            chord = %chord_label,
-            "SendInput did not release all held modifiers before injected chord"
-        );
+pub(super) fn settle_modifiers() -> Result<(), DispatchError> {
+    let settle = crate::gated_writes::settle_modifiers(MODIFIER_SETTLE_CAP_MS);
+    if settle.still_held {
         return Err(DispatchError::new(
-            "E_SENDINPUT",
+            "E_INPUT_BUSY",
             format!(
-                "SendInput released {}/{} held modifiers before {}",
-                sent,
-                ups.len(),
-                chord_label
+                "physical modifier keys remained held after {} ms",
+                settle.waited_ms
             ),
         ));
     }
-    tracing::debug!(
-        count = ups.len(),
-        elapsed_ms,
-        chord = %chord_label,
-        "Released held modifiers with physical scancode key-ups before injected chord"
-    );
-    // Let the key-ups drain through the input queue before the chord goes in.
-    std::thread::sleep(std::time::Duration::from_millis(MODIFIER_RELEASE_DRAIN_MS));
-    Ok(ups.len())
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -508,33 +457,6 @@ fn telemetry_chord_label(chord: &str) -> String {
         label.push_str("...");
     }
     label
-}
-
-#[cfg(target_os = "windows")]
-fn held_modifier_keyups(snapshot: &ModifierAsyncSnapshot) -> Vec<RawInput> {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
-    };
-
-    // Walk both sides explicitly and emit physical scan-code key-ups. Plain
-    // virtual-key key-ups do not reliably clear right Alt/AltGr for shell
-    // shortcuts; right Alt and right Ctrl must carry the extended-key bit.
-    let mut ups = Vec::new();
-    for (vk, down) in [
-        (VK_LCONTROL, snapshot.lctrl),
-        (VK_RCONTROL, snapshot.rctrl),
-        (VK_LSHIFT, snapshot.lshift),
-        (VK_RSHIFT, snapshot.rshift),
-        (VK_LMENU, snapshot.lalt),
-        (VK_RMENU, snapshot.ralt),
-        (VK_LWIN, snapshot.lwin),
-        (VK_RWIN, snapshot.rwin),
-    ] {
-        if down {
-            ups.push(key_input(vk, true, true));
-        }
-    }
-    ups
 }
 
 #[cfg(target_os = "windows")]
@@ -732,13 +654,9 @@ fn send_chord_with_input_mode(
     forced_use_scancode: Option<bool>,
     nullifier: Option<ChordNullifier>,
 ) -> Result<(), DispatchError> {
+    settle_modifiers()?;
     let pre_release_async_modifiers = ModifierAsyncSnapshot::capture();
-    let batch = build_chord_inputs(
-        chord,
-        forced_use_scancode,
-        nullifier,
-        held_modifier_keyups(&pre_release_async_modifiers),
-    )?;
+    let batch = build_chord_inputs(chord, forced_use_scancode, nullifier)?;
     let input_count = batch.inputs.len();
     let parts: Vec<&str> = chord.split('+').map(|s| s.trim()).collect();
     if parts.is_empty() {
@@ -774,13 +692,6 @@ fn send_chord_with_input_mode(
             format!("SendInput sent {}/{} events", sent, input_count),
         ));
     }
-    if batch.modifier_keyup_count > 0 {
-        tracing::debug!(
-            count = batch.modifier_keyup_count,
-            chord,
-            "Prefixed held-modifier scancode key-ups into injected chord"
-        );
-    }
     Ok(())
 }
 
@@ -789,7 +700,6 @@ fn build_chord_inputs(
     chord: &str,
     forced_use_scancode: Option<bool>,
     nullifier: Option<ChordNullifier>,
-    modifier_keyups: Vec<RawInput>,
 ) -> Result<ChordInputBatch, DispatchError> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN, VK_SNAPSHOT};
 
@@ -825,14 +735,14 @@ fn build_chord_inputs(
         key_vk == VK_SNAPSHOT || vks.iter().any(|&vk| vk == VK_LWIN || vk == VK_RWIN);
     let use_scancode = forced_use_scancode.unwrap_or(default_use_scancode);
 
-    // Press all keys in order, then release in reverse
-    let modifier_keyup_count = modifier_keyups.len();
+    // Press requested keys in order, then release in reverse. Physical user
+    // modifiers are deliberately not part of this synthetic batch.
+    let modifier_keyup_count = 0;
     let nullifier_count = if nullifier.is_some() { 2 } else { 0 };
     let mut inputs = Vec::with_capacity(modifier_keyup_count + vks.len() * 2 + nullifier_count);
     if let Some(nullifier) = nullifier {
         inputs.push(nullifier_input(nullifier, false));
     }
-    inputs.extend(modifier_keyups);
     for &vk in &vks {
         inputs.push(key_input(vk, false, use_scancode));
     }
@@ -958,7 +868,7 @@ pub(super) fn key_vk(name: &str) -> Option<u16> {
 
 #[cfg(target_os = "windows")]
 pub(super) fn dispatch_launch_app(name: &str) -> DispatchResult {
-    release_held_modifiers()?;
+    settle_modifiers()?;
     // `name` is already a validated launch target from `app_launch::resolve`:
     // either a curated alias value ("chrome", "ms-settings:") or the .lnk PATH of
     // an installed Start-Menu app the live scan matched. Curated aliases re-map for

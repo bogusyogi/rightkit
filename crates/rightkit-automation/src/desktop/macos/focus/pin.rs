@@ -256,6 +256,13 @@ impl FocusPinMiss {
     }
 }
 
+fn role_permits_pin(secure: Option<bool>, allow_unknown_role: bool) -> bool {
+    match secure {
+        Some(secure) => !secure,
+        None => allow_unknown_role,
+    }
+}
+
 /// Capture exact system focus, its owning window, and owning process at a
 /// recording-stop boundary. Unknown or secure roles are rejected so delivery
 /// cannot write to a destination whose security state is unproven.
@@ -266,9 +273,21 @@ pub fn capture_stop_focus_pin() -> Result<FocusPin, FocusPinMiss> {
     capture_focus_pin_detailed()
 }
 
+/// Stop capture for ordinary paste. Unknown AX roles are policy-deferred; a
+/// positive secure role is still rejected by the pin and final evidence gate.
+pub fn capture_stop_focus_pin_for_ordinary_paste() -> Result<FocusPin, FocusPinMiss> {
+    capture_focus_pin_detailed_with_role_policy(true)
+}
+
 /// Same capture as [`capture_stop_focus_pin`], but on failure reports which check
 /// rejected the focus so callers can log the cause instead of inferring it.
 pub fn capture_focus_pin_detailed() -> Result<FocusPin, FocusPinMiss> {
+    capture_focus_pin_detailed_with_role_policy(false)
+}
+
+fn capture_focus_pin_detailed_with_role_policy(
+    allow_unknown_role: bool,
+) -> Result<FocusPin, FocusPinMiss> {
     unsafe {
         if AXIsProcessTrusted() == 0 {
             return Err(FocusPinMiss::NotTrusted);
@@ -354,9 +373,9 @@ pub fn capture_focus_pin_detailed() -> Result<FocusPin, FocusPinMiss> {
         }
         let element_role = ax_string(element_ref, "AXRole");
         let element_subrole = ax_string(element_ref, "AXSubrole");
-        if secure_state_for_roles(element_role.as_deref(), element_subrole.as_deref())
-            != Some(false)
-        {
+        let secure_state =
+            secure_state_for_roles(element_role.as_deref(), element_subrole.as_deref());
+        if !role_permits_pin(secure_state, allow_unknown_role) {
             // Content-free: role strings only, never titles or text.
             eprintln!(
                 "focus_pin_role_rejected root_role={} role={} subrole={}",
@@ -441,6 +460,14 @@ pub(in crate::desktop::macos) unsafe fn focus_pin_window_matches(
 }
 
 pub(in crate::desktop::macos) fn focus_pin_is_current(pin: &FocusPin) -> bool {
+    focus_pin_is_current_with_role_policy(pin, false)
+}
+
+pub fn stop_focus_pin_is_current_for_ordinary_paste(pin: &FocusPin) -> bool {
+    focus_pin_is_current_with_role_policy(pin, true)
+}
+
+fn focus_pin_is_current_with_role_policy(pin: &FocusPin, allow_unknown_role: bool) -> bool {
     unsafe {
         if !focus_pin_running_identity_matches(pin) || frontmost_pid() != Some(pin.pid) {
             return false;
@@ -455,11 +482,11 @@ pub(in crate::desktop::macos) fn focus_pin_is_current(pin: &FocusPin) -> bool {
         if ax_element_pid(current_ref) != Some(pin.pid) || current != pin.element {
             return false;
         }
-        if secure_state_for_roles(
+        let secure_state = secure_state_for_roles(
             ax_string(current_ref, "AXRole").as_deref(),
             ax_string(current_ref, "AXSubrole").as_deref(),
-        ) != Some(false)
-        {
+        );
+        if !role_permits_pin(secure_state, allow_unknown_role) {
             return false;
         }
         focus_pin_window_matches(current_ref, pin.pid, &pin.window)
@@ -616,3 +643,16 @@ mod tests {
 
 #[cfg(test)]
 mod app_restored_tests;
+
+#[cfg(test)]
+mod paste_role_tests {
+    use super::role_permits_pin;
+    #[test]
+    fn only_ordinary_paste_can_defer_unknown_role_and_never_a_password() {
+        for defer in [true, false] {
+            assert!(!role_permits_pin(Some(true), defer));
+            assert!(role_permits_pin(Some(false), defer));
+            assert_eq!(role_permits_pin(None, defer), defer);
+        }
+    }
+}
