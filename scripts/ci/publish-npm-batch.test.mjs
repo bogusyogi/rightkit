@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { main, orderPackages, passedNpmChecks, readNpmAt, REPOSITORY, WORKFLOW } from "./publish-npm-batch.mjs";
-import { commit, git, repo } from "./fixture-repo.mjs";
+import { commit, git, objectFile, repo } from "./fixture-repo.mjs";
 
 
 const T0 = Date.parse("2026-12-26T10:00:00Z");
@@ -312,7 +312,7 @@ test("a run that never ends within the poll limit stops the batch: it is held an
 test("readNpmAt: a folder listing that git cannot read is a refusal that names git, not an empty set of packages", () => {
   const { root, sha } = repoWith({ a: {} });
   const tree = git(root, ["rev-parse", `${sha}:packages`]);
-  fs.rmSync(path.join(root, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+  fs.rmSync(objectFile(root, tree));
   assert.throws(() => readNpmAt(root, sha), /git ls-tree .* packages\/ failed/);
 });
 

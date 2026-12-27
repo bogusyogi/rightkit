@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as checkSystems from "./check-systems.mjs";
-import { gitFile, knownRed, loadFiles, resolveCommit as commitOf } from "./publish-batch.mjs";
+import { gitFile, knownRed, listFiles, loadFiles, resolveCommit as commitOf } from "./publish-batch.mjs";
 import { githubGet } from "./github-read.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -49,24 +49,16 @@ function git(root, args) {
   return result.stdout;
 }
 
-const listings = new Map();
-/** Every file of the commit with this full sha; callers only read the set. */
-function filesAt(root, commit) {
-  const key = JSON.stringify([root, commit]);
-  if (!listings.has(key)) listings.set(key, new Set(git(root, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter(Boolean)));
-  return listings.get(key);
-}
-
 /** The full sha of `commit` in this checkout; throws when it is not a commit of it. */
-export function resolveCommit(root, commit) {
+export function resolveCommit(root, commit, files = []) {
   if (!COMMIT.test(commit)) throw new Error(`not a full commit sha: ${JSON.stringify(commit)}`);
-  try { return commitOf(root, commit); } catch { throw new Error(`not a commit of this checkout: ${commit}`); }
+  try { return commitOf(root, commit, files); } catch { throw new Error(`not a commit of this checkout: ${commit}`); }
 }
 
 /** The workspace packages at one commit: folder -> { name, deps } for every packages/<folder>/package.json. */
 function workspacePackages(root, commit) {
   const packages = new Map();
-  const folders = git(root, ["ls-tree", "-d", "--name-only", commit, "packages/"]).split("\n").filter(Boolean);
+  const folders = [...listFiles(root, commit)].filter((file) => /^packages\/[^/]+\/package\.json$/.test(file)).map((file) => path.posix.dirname(file));
   loadFiles(root, commit, ["ci/known-red.json", ...folders.map((folder) => `${folder}/package.json`)]);
   for (const folder of folders) {
     const text = gitFile(root, commit, `${folder}/package.json`);
@@ -109,7 +101,7 @@ const RUNS = /\bnode\s+([^\s"'`;|&)]+\.(?:mjs|js|cjs))\b/g;
  * path of those, followed as publish-proof follows the imports of its scripts. Files are read at the commit, not in the checkout.
  */
 export function outsideReads(root, commit, entries = [PACK_SCRIPT]) {
-  const tracked = filesAt(root, commit);
+  const tracked = listFiles(root, commit);
   const found = new Set();
   const seen = new Set();
   const stack = [...entries];
@@ -150,7 +142,7 @@ function resolveImport(tracked, file, name) {
  * through every import to the end (an outside file's own imports are followed too). Read at the commit, not in the checkout.
  */
 export function packageReads(root, commit, packageDir) {
-  const tracked = filesAt(root, commit);
+  const tracked = listFiles(root, commit);
   const found = new Set();
   const seen = new Set();
   const stack = [...tracked].filter((file) => file.startsWith(`${packageDir}/`) && SOURCE_FILE.test(file));
@@ -183,6 +175,11 @@ export function npmStartDifferences(root, head, commit, dirs) {
 /** The first difference that counts between two commits for one package, or null when nothing that counts differs. */
 export function countingDifference(root, from, to, packageDir) {
   const changed = git(root, ["diff", "--name-only", "--no-renames", from, to]).split("\n").filter(Boolean);
+  // One read of each commit: the package manifests, the scripts the packing may reach, and the package's own sources.
+  for (const commit of [from, to]) {
+    loadFiles(root, commit, [...listFiles(root, commit)].filter((file) => /^packages\/[^/]+\/package\.json$/.test(file)
+      || (SOURCE_FILE.test(file) && !file.endsWith(".test.mjs") && (file.startsWith("scripts/") || file.startsWith(`${packageDir}/`)))));
+  }
   const folders = new Set([...neededFolders(root, from, packageDir), ...neededFolders(root, to, packageDir)]);
   const outside = new Set([
     ...outsideReads(root, from), ...outsideReads(root, to),
@@ -217,7 +214,7 @@ export async function proveNpmPackage({ root = ROOT, commit, packageDir, runIds,
   if (runIds.length === 0 || runIds.some((id) => !/^\d+$/.test(id))) throw new Error(`run ids must be numbers: ${JSON.stringify(runIds)}`);
   if (!token) throw new Error("no GitHub token: set GITHUB_TOKEN, which reads the checks");
   if (!repo) throw new Error("no repository: set GITHUB_REPOSITORY");
-  const sha = resolveCommit(root, commit);
+  const sha = resolveCommit(root, commit, [`${packageDir}/package.json`, "ci/known-red.json"]);
   // A package the commit's ci/known-red.json lists is no publication, whatever checks passed: the reason is the entry's.
   const manifest = gitFile(root, sha, `${packageDir}/package.json`);
   const name = manifest === null ? "" : JSON.parse(manifest).name ?? "";

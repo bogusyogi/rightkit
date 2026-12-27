@@ -2,22 +2,15 @@
 // and nothing that counts may differ between the tested commit and the one to publish. Each case builds a real git repository with real
 // commits; the GitHub API is a local server that answers as the real one does, refusals included.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { checkJobName, countingDifference, main, outsideReads, proveNpmPackage, WORKFLOW } from "./publish-npm-proof.mjs";
-import { commit, repo } from "./fixture-repo.mjs";
+import { checkout, commit, git, objectFile, repo } from "./fixture-repo.mjs";
 
 const REPO = "bogusyogi/rightkit";
 const PKG = "packages/fx-npm";
-
-function git(dir, ...args) {
-  const result = spawnSync("git", ["-C", dir, "-c", "user.name=stand-in", "-c", "user.email=stand-in@example.invalid", ...args], { encoding: "utf8" });
-  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-}
 
 const BASE = {
   "package.json": JSON.stringify({ name: "root", private: true }),
@@ -172,9 +165,9 @@ test("refused: a difference that counts, between the tested commit and the one t
 test("refused: the tools a check ran with differ from the commit it tested (its head branch changed scripts/ci)", async () => {
   const { dir, tested } = repository();
   const wanted = commit(dir, { "docs/readme.md": "two\n" }, "docs");
-  git(dir, "checkout", "-q", "-b", "fix-tools", tested);
+  checkout(dir, "fix-tools", tested);
   const branch = commit(dir, { "scripts/ci/tool.mjs": "export const t = 3;\n" }, "branch tools");
-  git(dir, "checkout", "-q", "main");
+  checkout(dir, "main");
   await assert.rejects(prove(dir, wanted, { 7: checkRun(tested, { head_sha: branch }) }), /scripts\/ci\/tool\.mjs/);
 });
 
@@ -285,8 +278,8 @@ test("accepted: the check's job is on the second page of a run's jobs", async ()
 test("refused: git that cannot read a tested commit's tree refuses the run with git's failure", async () => {
   const { dir, tested } = repository();
   const wanted = docsCommit(dir);
-  const tree = git(dir, "rev-parse", `${tested}^{tree}`);
-  fs.rmSync(path.join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+  const tree = git(dir, ["rev-parse", `${tested}^{tree}`]);
+  fs.rmSync(objectFile(dir, tree));
   await assert.rejects(prove(dir, wanted, { 7: checkRun(tested) }), (error) => {
     assert.match(error.message, /^packages\/fx-npm: no passed check on [0-9a-f]{40} for linux:\ngit diff failed: \S/);
     return true;
