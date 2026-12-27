@@ -18,6 +18,8 @@ import {
 } from '../../dist/selfhost/backup.js';
 import { openStore } from '../../dist/selfhost/wiring.js';
 import { serve } from '../../dist/selfhost/server.js';
+import { SqliteD1 } from '../../dist/selfhost/sqlite-d1.js';
+import { applyMigrations, readMigrations } from '../../dist/selfhost/migrate.js';
 import {
   ALL_STATE_TABLES,
   assertCloudflareTargetEmpty,
@@ -26,6 +28,7 @@ import {
   cmdRestore,
   exportCloudflareTables,
   loadAppConfig,
+  parseD1Results,
   renderSingleOwnerWranglerToml,
   resolveWranglerBin,
   runWrangler,
@@ -449,13 +452,14 @@ test('cf-deploy executes pinned wrangler via process.execPath with shell:false a
   assert.deepEqual(echoed, trickyArgs);
 });
 
-test('exportCloudflareTables pages D1 tables across multiple pages and handles >1.5 MiB payloads without ENOBUFS', async (t) => {
+test('exportCloudflareTables pages D1 tables by keyset rowid (>1.5 MiB without ENOBUFS) and checks COUNT(*)', async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-paged-d1-'));
   t.after(() => rm(workDir, { recursive: true, force: true }));
 
   // Build 25 rows of ~70 KiB each (~1.75 MiB total, exceeding Node's default 1 MiB maxBuffer if unpaged).
   const bigChunk = 'x'.repeat(70 * 1024);
   const fakeRows = Array.from({ length: 25 }, (_, i) => ({
+    __rk_export_rowid: (i + 1) * 10, // sparse monotonic rowids to verify keyset cursoring (not offset!)
     app: 'ward',
     account_id: 'owner-1',
     seq: i + 1,
@@ -479,14 +483,21 @@ test('exportCloudflareTables pages D1 tables across multiple pages and handles >
 const args = process.argv.slice(2);
 const cmdIdx = args.indexOf('--command');
 const sql = args[cmdIdx + 1] ?? '';
-const m = /^SELECT \\* FROM ([a-z0-9_]+) ORDER BY .+ LIMIT (\\d+) OFFSET (\\d+);$/.exec(sql);
-if (!m) { console.error('unexpected sql: ' + sql); process.exit(2); }
-const [, table, limitStr, offsetStr] = m;
+const rows = JSON.parse(readFileSync(${JSON.stringify(dataPath)}, 'utf8'));
+const countMatch = /^SELECT COUNT\\(\\*\\) AS n FROM ([a-z0-9_]+);$/.exec(sql);
+if (countMatch) {
+  const table = countMatch[1];
+  process.stdout.write(JSON.stringify([{ success: true, results: [{ n: table === 'v2_log' ? rows.length : 0 }] }]));
+  process.exit(0);
+}
+const pageMatch = /^SELECT rowid AS __rk_export_rowid, \\* FROM ([a-z0-9_]+) WHERE rowid > (\\d+) ORDER BY rowid ASC LIMIT (\\d+);$/.exec(sql);
+if (!pageMatch) { console.error('unexpected sql: ' + sql); process.exit(2); }
+const [, table, lastStr, limitStr] = pageMatch;
+const last = Number(lastStr);
 const limit = Number(limitStr);
-const offset = Number(offsetStr);
-const all = table === 'v2_log' ? JSON.parse(readFileSync(${JSON.stringify(dataPath)}, 'utf8')) : [];
-const page = all.slice(offset, offset + limit);
-process.stdout.write(JSON.stringify([{ results: page }]));
+const all = table === 'v2_log' ? rows : [];
+const page = all.filter((r) => r.__rk_export_rowid > last).slice(0, limit);
+process.stdout.write(JSON.stringify([{ success: true, results: page }]));
 `,
   );
 
@@ -505,9 +516,191 @@ process.stdout.write(JSON.stringify([{ results: page }]));
     tables.v2_log.map((r) => r.seq),
     Array.from({ length: 25 }, (_, i) => i + 1),
   );
-  // 25 rows with pageSize=5 must make 6 paged calls (offsets 0, 5, 10, 15, 20, 25 -> empty page terminates).
-  const v2LogCalls = calls.filter((a) => a.includes('--command') && a[a.indexOf('--command') + 1].includes('FROM v2_log '));
-  assert.equal(v2LogCalls.length, 6);
+  // Helper column __rk_export_rowid must be stripped from every exported row.
+  assert.equal(tables.v2_log.some((r) => '__rk_export_rowid' in r), false);
+  // 25 rows with pageSize=5 must make 6 keyset page queries + 1 COUNT(*) verification query.
+  const v2LogPageCalls = calls.filter((a) => a.includes('--command') && a[a.indexOf('--command') + 1].includes('FROM v2_log WHERE rowid >'));
+  assert.equal(v2LogPageCalls.length, 6);
+
+  // Count mismatch between paged rows and SELECT COUNT(*) fails closed.
+  assert.throws(
+    () =>
+      exportCloudflareTables({
+        configOutPath: join(workDir, 'wrangler.generated.toml'),
+        pageSize: 5,
+        execWrangler: (args) => {
+          const sql = args[args.indexOf('--command') + 1];
+          if (sql.startsWith('SELECT COUNT(*) AS n FROM v2_log')) {
+            return JSON.stringify([{ success: true, results: [{ n: 3 }] }]);
+          }
+          if (sql.startsWith('SELECT COUNT(*)')) {
+            return JSON.stringify([{ success: true, results: [{ n: 0 }] }]);
+          }
+          return JSON.stringify([{ success: true, results: [] }]);
+        },
+      }),
+    /export count mismatch for v2_log/,
+  );
+});
+
+test('exportCloudflareTables and R2 listing fail closed on unexpected D1 replies or truncated R2 without cursor', async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-fail-closed-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  for (const badReply of ['not-json', '{}', '[]', JSON.stringify([{ success: false, results: [] }]), JSON.stringify([{ success: true }])]) {
+    assert.throws(() => parseD1Results(badReply, 'test'), Error);
+    assert.throws(
+      () =>
+        exportCloudflareTables({
+          configOutPath: join(workDir, 'wrangler.generated.toml'),
+          execWrangler: () => badReply,
+        }),
+      Error,
+    );
+  }
+
+  // Truncated R2 listing without a continuation cursor must fail closed instead of printing backedUp: true.
+  const cfgPath = join(workDir, 'app.json');
+  await writeFile(cfgPath, JSON.stringify({ schema: 'rightkit-sync-cf-config/1', productName: 'Ward', appId: 'ward' }));
+  const appConfig = loadAppConfig(cfgPath);
+  const stateDir = join(workDir, 'state');
+  await mkdir(stateDir, { recursive: true });
+  await writeFile(
+    join(stateDir, 'deployment.json'),
+    JSON.stringify({ workerName: 'ward-sync-api', r2BucketName: 'ward-sync-blobs' }),
+  );
+  const outDir = join(workDir, 'out');
+
+  await assert.rejects(
+    () =>
+      cmdBackup(
+        appConfig,
+        { mode: 'cloudflare', 'state-dir': stateDir, out: outDir },
+        {
+          env: { CLOUDFLARE_API_TOKEN: 'tok', CLOUDFLARE_ACCOUNT_ID: 'acct' },
+          execWrangler: (args) => {
+            const sql = args[args.indexOf('--command') + 1];
+            if (sql.startsWith('SELECT COUNT(*)')) return JSON.stringify([{ success: true, results: [{ n: 0 }] }]);
+            return JSON.stringify([{ success: true, results: [] }]);
+          },
+          fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              result: [{ key: 'ward/owner/v2-files/01' }],
+              result_info: { is_truncated: true },
+            }),
+          }),
+        },
+      ),
+    /truncated without a continuation cursor/,
+  );
+  await assert.rejects(() => readFile(join(outDir, 'manifest.json')));
+});
+
+test('v2_throttle and rate_limits rows alone do not block selfhost or cloudflare restore', async (t) => {
+  assert.equal(ALL_STATE_TABLES.length, 11);
+  assert.equal(ALL_STATE_TABLES.includes('v2_throttle'), false);
+  assert.equal(ALL_STATE_TABLES.includes('rate_limits'), false);
+
+  const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-throttle-restore-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  const srcData = join(workDir, 'src');
+  const backupDir = join(workDir, 'backup');
+  const dstData = join(workDir, 'dst');
+
+  const src = await startCustomServer(t, srcData);
+  const root = await newDevice();
+  const rootEntry = await rosterEntry({
+    account: 'owner-acct',
+    seq: 1,
+    action: 'enroll',
+    device: root.device,
+    signKey: root.signKey,
+    encKey: root.encKey,
+    signer: root.device,
+    signerPriv: root.privateKey,
+  });
+  await src.call('POST', '/v2/owner/claim', {
+    headers: { authorization: `Claim ${CLAIM_SECRET}` },
+    body: { entry: rootEntry.json },
+  });
+  await src.close();
+  await exportSelfhostBackup({ dataDir: srcData, outDir: backupDir });
+
+  // Pre-seed target SQLite DB with ephemeral v2_throttle and rate_limits rows (as if strangers hit the fresh URL).
+  await mkdir(dstData, { recursive: true });
+  const dstDb = new SqliteD1(join(dstData, 'shard-0.sqlite'));
+  applyMigrations(dstDb, await readMigrations(MIGRATIONS_DIR), T0);
+  dstDb.raw
+    .prepare("INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until) VALUES ('ip_owner_claim', 'stranger', 0, 1, 0, 0)")
+    .run();
+  dstDb.raw
+    .prepare("INSERT INTO rate_limits (app, account_id, window_start, count) VALUES ('ward', 'stranger', 0, 1)")
+    .run();
+  dstDb.close();
+
+  // Selfhost restore succeeds cleanly despite v2_throttle and rate_limits rows.
+  const restored = await restoreSelfhostBackup({ backupDir, dataDir: dstData, migrationsDir: MIGRATIONS_DIR, nowMs: T0 });
+  assert.equal(restored.tables.v2_deployment_owner.rows, 1);
+
+  // Cloudflare emptiness check succeeds over the 11 durable tables (ignoring v2_throttle and rate_limits).
+  assert.doesNotThrow(() =>
+    assertCloudflareTargetEmpty({
+      configOutPath: join(workDir, 'wrangler.generated.toml'),
+      execWrangler: (args) => {
+        const sql = args[args.indexOf('--command') + 1];
+        assert.ok(!sql.includes('v2_throttle'));
+        assert.ok(!sql.includes('rate_limits'));
+        return JSON.stringify([{ success: true, results: ALL_STATE_TABLES.map((tbl) => ({ tbl, n: 0 })) }]);
+      },
+    }),
+  );
+});
+
+test('deploy with --database-id against a claimed/live DB and fresh stateDir refuses before any secret put', async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-dbid-live-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  const cfgPath = join(workDir, 'app.json');
+  await writeFile(cfgPath, JSON.stringify({ schema: 'rightkit-sync-cf-config/1', productName: 'Ward', appId: 'ward' }));
+  const appConfig = loadAppConfig(cfgPath);
+  const freshStateDir = join(workDir, 'lost-and-recreated-state');
+
+  const calls = [];
+  await assert.rejects(
+    () =>
+      cmdDeploy(
+        appConfig,
+        {
+          domain: 'example.com',
+          'state-dir': freshStateDir,
+          'database-id': '22222222-2222-2222-2222-222222222222',
+        },
+        {
+          execWrangler: (args) => {
+            calls.push(args);
+            if (args[0] === 'd1' && args[1] === 'execute' && args.includes('--command')) {
+              return JSON.stringify([
+                {
+                  success: true,
+                  results: ALL_STATE_TABLES.map((tbl) => ({ tbl, n: tbl === 'v2_deployment_owner' ? 1 : 0 })),
+                },
+              ]);
+            }
+            return '';
+          },
+        },
+      ),
+    /v2_deployment_owner=1/,
+  );
+
+  // Zero `secret put` calls and zero `deploy` calls must have executed.
+  assert.equal(calls.filter((a) => a[0] === 'secret' && a[1] === 'put').length, 0);
+  assert.equal(calls.filter((a) => a[0] === 'deploy').length, 0);
+  await assert.rejects(() => readFile(join(freshStateDir, 'deployment.json')));
 });
 
 test('cloudflare backup fails closed when CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is missing', async (t) => {

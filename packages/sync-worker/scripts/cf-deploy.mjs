@@ -36,16 +36,19 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 export const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
 
 export const BACKUP_TABLE_SPECS = [
-  { name: 'v2_deployment_owner', orderBy: 'singleton ASC', pageSize: 200 },
-  { name: 'v2_roster', orderBy: 'app ASC, account_id ASC, seq ASC', pageSize: 200 },
-  { name: 'v2_devices', orderBy: 'app ASC, account_id ASC, device ASC', pageSize: 200 },
-  { name: 'v2_log', orderBy: 'app ASC, account_id ASC, seq ASC', pageSize: 10 },
-  { name: 'v2_recovery', orderBy: 'app ASC, account_id ASC', pageSize: 200 },
-  { name: 'zones', orderBy: 'app ASC, account_id ASC, zone ASC', pageSize: 200 },
-  { name: 'records', orderBy: 'app ASC, account_id ASC, zone ASC, name ASC', pageSize: 10 },
-  { name: 'erased_accounts', orderBy: 'app ASC, account_id ASC', pageSize: 200 },
+  { name: 'v2_deployment_owner', orderBy: 'singleton ASC', sortKeys: ['singleton'], pageSize: 200 },
+  { name: 'v2_roster', orderBy: 'app ASC, account_id ASC, seq ASC', sortKeys: ['app', 'account_id', 'seq'], pageSize: 200 },
+  { name: 'v2_devices', orderBy: 'app ASC, account_id ASC, device ASC', sortKeys: ['app', 'account_id', 'device'], pageSize: 200 },
+  { name: 'v2_log', orderBy: 'app ASC, account_id ASC, seq ASC', sortKeys: ['app', 'account_id', 'seq'], pageSize: 10 },
+  { name: 'v2_recovery', orderBy: 'app ASC, account_id ASC', sortKeys: ['app', 'account_id'], pageSize: 200 },
+  { name: 'zones', orderBy: 'app ASC, account_id ASC, zone ASC', sortKeys: ['app', 'account_id', 'zone'], pageSize: 200 },
+  { name: 'records', orderBy: 'app ASC, account_id ASC, zone ASC, name ASC', sortKeys: ['app', 'account_id', 'zone', 'name'], pageSize: 10 },
+  { name: 'erased_accounts', orderBy: 'app ASC, account_id ASC', sortKeys: ['app', 'account_id'], pageSize: 200 },
 ];
 
+// Durable/session state tables checked for emptiness before restore or --database-id deploy.
+// Intentionally excludes v2_throttle and rate_limits because unauthenticated requests to a fresh
+// deployment write throttle rows and must never block a legitimate restore.
 export const ALL_STATE_TABLES = [
   'v2_deployment_owner',
   'v2_roster',
@@ -55,10 +58,8 @@ export const ALL_STATE_TABLES = [
   'v2_pair_slots',
   'v2_pair_messages',
   'v2_recovery_tokens',
-  'v2_throttle',
   'zones',
   'records',
-  'rate_limits',
   'erased_accounts',
 ];
 
@@ -399,7 +400,8 @@ export async function cmdDeploy(appConfig, flags, deps = {}) {
 
   ensureStateDir(plan.stateDir);
 
-  let databaseId = typeof flags['database-id'] === 'string' ? flags['database-id'].trim() : '';
+  const providedDatabaseId = typeof flags['database-id'] === 'string' ? flags['database-id'].trim() : '';
+  let databaseId = providedDatabaseId;
   if (!databaseId) {
     console.log(`Creating D1 database ${plan.d1DatabaseName}...`);
     const created = execWrangler(['d1', 'create', plan.d1DatabaseName], { capture: true });
@@ -431,6 +433,12 @@ export async function cmdDeploy(appConfig, flags, deps = {}) {
 
   console.log('Applying D1 migrations to DB_0 (remote)...');
   execWrangler(['d1', 'migrations', 'apply', 'DB_0', '--remote', '--config', configOutPath]);
+
+  // When reusing an existing --database-id (for example after losing --state-dir), verify the database
+  // is empty BEFORE uploading secrets so SYNC_JWT_SECRET is never overwritten on a live/claimed deployment.
+  if (providedDatabaseId) {
+    assertCloudflareTargetEmpty({ configOutPath, execWrangler });
+  }
 
   const jwtSecret = randomBytes(32).toString('hex');
   const claimSecret = randomBytes(32).toString('hex');
@@ -614,33 +622,95 @@ async function loadBackupModule() {
 }
 
 /**
- * Page every durable table out of Cloudflare D1 in bounded chunks so large logs never hit ENOBUFS.
+ * Strictly validate a `wrangler d1 execute --json` response and return its `results` array.
+ * Fails closed on non-JSON, empty/malformed envelopes, `success: false`, or missing `results`.
+ */
+export function parseD1Results(raw, context) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`unexpected non-JSON D1 response during ${context}`);
+  }
+  if (!Array.isArray(parsed) || parsed.length < 1 || !parsed[0] || typeof parsed[0] !== 'object') {
+    throw new Error(`unexpected D1 response shape during ${context}`);
+  }
+  if (parsed[0].success === false) {
+    throw new Error(`D1 query failed during ${context}`);
+  }
+  if (!Array.isArray(parsed[0].results)) {
+    throw new Error(`D1 response missing results array during ${context}`);
+  }
+  return parsed[0].results;
+}
+
+function compareRowsByKeys(keys) {
+  return (a, b) => {
+    for (const k of keys) {
+      const av = a[k];
+      const bv = b[k];
+      if (av === bv) continue;
+      if (typeof av === 'number' && typeof bv === 'number') return av - bv;
+      const as = String(av ?? '');
+      const bs = String(bv ?? '');
+      if (as < bs) return -1;
+      if (as > bs) return 1;
+    }
+    return 0;
+  };
+}
+
+/**
+ * Page every durable table out of Cloudflare D1 using monotonic `rowid` keyset pagination (avoiding OFFSET
+ * skipping) with bounded per-page stdout captures, then verify the exported row count matches `SELECT COUNT(*)`.
  */
 export function exportCloudflareTables({ configOutPath, pageSize, execWrangler = runWrangler }) {
   const tables = {};
   for (const spec of BACKUP_TABLE_SPECS) {
     const limit = Number.isSafeInteger(pageSize) && pageSize > 0 ? pageSize : spec.pageSize;
     const rows = [];
-    let offset = 0;
+    let lastRowid = 0;
     for (;;) {
-      const sql = `SELECT * FROM ${spec.name} ORDER BY ${spec.orderBy} LIMIT ${limit} OFFSET ${offset};`;
+      const sql = `SELECT rowid AS __rk_export_rowid, * FROM ${spec.name} WHERE rowid > ${lastRowid} ORDER BY rowid ASC LIMIT ${limit};`;
       const raw = execWrangler(
         ['d1', 'execute', 'DB_0', '--remote', '--json', '--config', configOutPath, '--command', sql],
         { capture: true, maxBuffer: DEFAULT_MAX_BUFFER },
       );
-      const parsed = JSON.parse(raw);
-      const page = Array.isArray(parsed) ? (parsed[0]?.results ?? []) : [];
-      rows.push(...page);
+      const page = parseD1Results(raw, `export ${spec.name}`);
+      for (const row of page) {
+        const rid = Number(row?.__rk_export_rowid);
+        if (!Number.isSafeInteger(rid) || rid <= lastRowid) {
+          throw new Error(`non-monotonic rowid during export of ${spec.name}`);
+        }
+        lastRowid = rid;
+        const clean = { ...row };
+        delete clean.__rk_export_rowid;
+        rows.push(clean);
+      }
       if (page.length < limit) break;
-      offset += page.length;
     }
+    // Verify exported row count matches the table count so concurrent mutations never produce a silently partial backup.
+    const countRaw = execWrangler(
+      ['d1', 'execute', 'DB_0', '--remote', '--json', '--config', configOutPath, '--command', `SELECT COUNT(*) AS n FROM ${spec.name};`],
+      { capture: true },
+    );
+    const countResults = parseD1Results(countRaw, `count ${spec.name}`);
+    const expectedCount = Number(countResults[0]?.n);
+    if (!Number.isSafeInteger(expectedCount) || expectedCount < 0) {
+      throw new Error(`unexpected COUNT(*) result for ${spec.name}`);
+    }
+    if (expectedCount !== rows.length) {
+      throw new Error(`export count mismatch for ${spec.name}: exported ${rows.length} rows but table reports ${expectedCount}; retry backup`);
+    }
+    rows.sort(compareRowsByKeys(spec.sortKeys));
     tables[spec.name] = rows;
   }
   return tables;
 }
 
 /**
- * Query every state table in Cloudflare D1 and refuse restore if ANY table holds rows.
+ * Query every durable/session state table in Cloudflare D1 and refuse if ANY table holds rows.
+ * Excludes ephemeral throttle/rate-limit tables so stray requests to a fresh deployment do not block restore.
  */
 export function assertCloudflareTargetEmpty({ configOutPath, execWrangler = runWrangler }) {
   const sql = `${ALL_STATE_TABLES.map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS n FROM ${t}`).join(' UNION ALL ')};`;
@@ -648,20 +718,19 @@ export function assertCloudflareTargetEmpty({ configOutPath, execWrangler = runW
     ['d1', 'execute', 'DB_0', '--remote', '--json', '--config', configOutPath, '--command', sql],
     { capture: true },
   );
-  const parsed = JSON.parse(raw);
-  const rows = Array.isArray(parsed) ? (parsed[0]?.results ?? []) : [];
+  const rows = parseD1Results(raw, 'target emptiness check');
   const counts = new Map();
   for (const row of rows) {
     if (typeof row?.tbl === 'string') counts.set(row.tbl, Number(row.n));
   }
   for (const table of ALL_STATE_TABLES) {
     if (!counts.has(table) || !Number.isSafeInteger(counts.get(table))) {
-      throw new Error(`could not verify emptiness of target Cloudflare D1 table ${table}; refusing restore`);
+      throw new Error(`could not verify emptiness of target Cloudflare D1 table ${table}; refusing operation`);
     }
   }
   const nonEmpty = ALL_STATE_TABLES.filter((table) => counts.get(table) > 0).map((table) => `${table}=${counts.get(table)}`);
   if (nonEmpty.length > 0) {
-    throw new Error(`target Cloudflare D1 database is not empty (${nonEmpty.join(', ')}); restore requires a fresh deployment`);
+    throw new Error(`target Cloudflare D1 database is not empty (${nonEmpty.join(', ')}); requires a fresh deployment`);
   }
 }
 
@@ -753,13 +822,29 @@ export async function cmdBackup(_appConfig, flags, deps = {}) {
       throw new Error(`failed to list R2 objects for backup (HTTP ${res.status})`);
     }
     const payload = await res.json();
-    const objects = Array.isArray(payload?.result) ? payload.result : (payload?.result?.objects ?? []);
+    if (!payload || typeof payload !== 'object' || payload.success === false) {
+      throw new Error('R2 object listing reported failure; refusing partial backup');
+    }
+    const objects = Array.isArray(payload.result) ? payload.result : payload.result?.objects;
+    if (!Array.isArray(objects)) {
+      throw new Error('unexpected R2 object listing response shape; refusing partial backup');
+    }
     for (const obj of objects) {
       if (typeof obj?.key === 'string' && obj.key) blobKeys.add(obj.key);
     }
-    const nextCursor = payload?.result_info?.cursor;
-    if (!payload?.result_info?.is_truncated || !nextCursor) break;
-    cursor = nextCursor;
+    const isTruncated = Boolean(payload.result_info?.is_truncated);
+    const nextCursor = typeof payload.result_info?.cursor === 'string' ? payload.result_info.cursor.trim() : '';
+    if (isTruncated) {
+      if (!nextCursor) {
+        throw new Error('R2 object listing was truncated without a continuation cursor; refusing partial backup');
+      }
+      if (nextCursor === cursor) {
+        throw new Error('R2 object listing returned a repeated continuation cursor; refusing partial backup');
+      }
+      cursor = nextCursor;
+      continue;
+    }
+    break;
   }
 
   const blobs = [];

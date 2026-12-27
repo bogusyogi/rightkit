@@ -85,10 +85,8 @@ export const ALL_STATE_TABLES: readonly string[] = [
   'v2_pair_slots',
   'v2_pair_messages',
   'v2_recovery_tokens',
-  'v2_throttle',
   'zones',
   'records',
-  'rate_limits',
   'erased_accounts',
 ] as const;
 
