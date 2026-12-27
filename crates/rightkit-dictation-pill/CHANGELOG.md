@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.4.0 (unpublished)
+## 0.4.1
+
+- Requires `rightkit-overlay-win` 0.1.10: a long answer with unclosed marks no longer freezes the card.
+
+## 0.4.0
 
 - Tests for the gate order of `clip_flow::request_card` and for no scheduled reveal before the host has an app handle. Not run.
 - Additive, moved from an app (bogusyogi/rightkit#2960): `bars::bar_height`, `bars::centered` and `fullscreen_win::Probe::DICTATION_PILL`. Not compiled.
