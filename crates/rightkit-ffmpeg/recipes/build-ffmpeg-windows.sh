@@ -298,9 +298,9 @@ if [ "$variant" = export-ass-zimg ] && [ "$tool" = ffmpeg ]; then
   for f in zscale tonemap overlay loudnorm drawtext freezedetect blackdetect ebur128 silencedetect \
       lut3d signalstats astats pad colorspace amix tpad colorbalance colortemperature lutrgb lutyuv \
       adelay transpose highpass alimiter subtitles ass scale; do
-    grep -qE "^ [A-Z.]{3} $f " "$ev/filters.txt" || { echo "required filter $f is missing" >&2; exit 1; }
+    grep -qE "^ [A-Z.]{2,3} $f " "$ev/filters.txt" || { echo "required filter $f is missing" >&2; exit 1; }
   done
-  grep -qE "^ [A-Z.]{3} eq " "$ev/filters.txt" && { echo "GPL-only filter eq is present" >&2; exit 1; }
+  grep -qE "^ [A-Z.]{2,3} eq " "$ev/filters.txt" && { echo "GPL-only filter eq is present" >&2; exit 1; }
   for e in h264_mf aac png; do
     grep -qE "^ [A-Z.]{6} $e " "$ev/encoders.txt" || { echo "required encoder $e is missing" >&2; exit 1; }
   done
