@@ -1169,6 +1169,13 @@ extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/sync-worker/package.json", "packages/sync-worker/pnpm-lock.yaml", "packages/sync-worker/pnpm-workspace.yaml"] }]
 tests = ["pnpm run typecheck", "pnpm run test", "pnpm run test:selfhost"]
 
+[workspace.relay-worker]
+dir = "packages/relay-worker"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/relay-worker/package.json", "packages/relay-worker/pnpm-lock.yaml", "packages/relay-worker/pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck", "pnpm run test"]
+
 [workspace.release-package]
 dir = "packages/release"
 kind = "node"

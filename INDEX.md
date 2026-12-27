@@ -312,7 +312,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-win-ui` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | win32-ui-toolkit | Win32 UI toolkit: RAII window and GDI wrappers, software canvas, GDI surface and text painter, vector glyphs, shell file icons. Empty on other systems. |
 | `rightkit-workflow` | crates.io | 0.2.5 | 0.2.4 | 0.2.5 | staged, not yet published | scenario-runtime | Shared scenario interpreter and durable state machine for the RightKit scenario runtime (RK8): perform separated from observe_until, idempotency keys, append-only fsync journal, leases with fencing tokens, cooperative cancellation, retake replay, and a remote worker transport trait boundary |
 
-## npm packages (55)
+## npm packages (56)
 
 | Package | Registry | Source | Published | Staged | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|---|
@@ -355,6 +355,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/qa` | npm | 0.8.0 | 0.7.0 | 0.8.0 | staged, not yet published | rightkit-qa-journeys | qa-evidence | Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps. |
 | `@rightkit/qa-chrome` | npm | 0.2.0 | 0.1.12 | 0.2.0 | staged, not yet published | rightkit-qa-chrome | browser-qa | Zero-dependency Chrome for Testing resolver, launcher and graceful close for Right Suite QA harnesses. |
 | `@rightkit/react-shell` | npm | 0.9.5 | 0.9.2 | 0.9.5 | staged, not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
+| `@rightkit/relay-worker` | private | 0.1.0 | none recorded |  | private |  |  | Cloudflare Worker and Durable Object that carry the iroh relay protocol (iroh-relay-v1 and v2) for one owner's devices, with an access list the owner's computers sign. |
 | `@rightkit/release` | npm | 0.6.120-rc.60 | 0.6.120-rc.51 | 0.6.120-rc.60 | staged, not yet published | right-release, rightkit-gate, rightkit-linux-setup | release-tooling | Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution. |
 | `@rightkit/send-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | send-ui | Nearby sharing UI for rightkit-send: devices, incoming requests, transfers and per-device trust, over the crate's JSON command surface. |
 | `@rightkit/settings-ui` | npm | 0.9.2 | 0.8.2 | 0.9.2 | staged, not yet published |  | settings-ui | Settings panel frame, search and standard sections (appearance, updates, license, legal, diagnostics, models, API keys, about) persisted through rightkit-app-settings. The panel shell and primitives (/core) need only React. |
