@@ -1,10 +1,14 @@
 //! Cloudflare Workers `#[event(fetch)]` glue over [`rightkit_vault_sync_server::SyncService`].
 
 use futures_util::StreamExt;
+#[cfg(feature = "crypto-selftest")]
 use rightkit_vault_sync_server::{
-    check_strict_ed25519_inputs, ed25519_strict_vectors, AdmittedRoute, Ed25519Verifier,
-    HttpResponse, ServerError, ServiceConfig, SyncService, MAX_BODY_BYTES,
+    check_strict_ed25519_inputs, ed25519_strict_vectors, Ed25519Verifier,
 };
+use rightkit_vault_sync_server::{
+    AdmittedRoute, HttpResponse, ServerError, ServiceConfig, SyncService, MAX_BODY_BYTES,
+};
+#[cfg(feature = "crypto-selftest")]
 use serde::Serialize;
 use worker::{event, Context, Date, Env, Headers, Method, Request, Response, Result};
 
@@ -43,6 +47,7 @@ fn into_worker_response(resp: HttpResponse) -> Result<Response> {
         .with_headers(headers))
 }
 
+#[cfg(feature = "crypto-selftest")]
 #[derive(Serialize)]
 struct SelfTestVectorOutcome {
     name: &'static str,
@@ -54,6 +59,7 @@ struct SelfTestVectorOutcome {
     error: Option<String>,
 }
 
+#[cfg(feature = "crypto-selftest")]
 #[derive(Serialize)]
 struct SelfTestResponse {
     ok: bool,
@@ -62,6 +68,7 @@ struct SelfTestResponse {
     results: Vec<SelfTestVectorOutcome>,
 }
 
+#[cfg(feature = "crypto-selftest")]
 async fn run_ed25519_selftest() -> Result<Response> {
     let verifier = WebCryptoEd25519Verifier::new();
     let vectors = ed25519_strict_vectors();
@@ -163,7 +170,7 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     let path = url.path().to_owned();
     let query = url.query().map(str::to_owned);
 
-    // Internal WebCrypto parity self-test; disabled (404) unless ENABLE_CRYPTO_SELFTEST=1.
+    #[cfg(feature = "crypto-selftest")]
     if method == "GET"
         && path.trim_end_matches('/') == "/__selftest/ed25519"
         && env

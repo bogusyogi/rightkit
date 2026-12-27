@@ -41,6 +41,22 @@ fn is_canonical_s(s: &[u8; 32]) -> bool {
     lt_le_32(s, &GROUP_ORDER_L)
 }
 
+/// Strict canonical public-key pre-check shared between native `ed25519-dalek` and Cloudflare WebCrypto.
+///
+/// Rejects non-canonical public-key encodings (`y >= p`), off-curve points, and all small-order
+/// torsion keys. Note that this is intentionally stricter than `ed25519-dalek 3.0.0`'s ZIP-215
+/// `VerifyingKey::from_bytes`, which reduces `y mod p`. Device enrolment (`POST /v2/sync/roster`)
+/// must also apply this check so no device can enrol with a key that cannot pass push verification.
+pub fn check_strict_ed25519_pubkey(pub_key: &[u8; 32]) -> bool {
+    if !is_canonical_y(pub_key) {
+        return false;
+    }
+    let Ok(vk) = VerifyingKey::from_bytes(pub_key) else {
+        return false;
+    };
+    !vk.is_weak()
+}
+
 /// Strict canonical pre-check shared between native `ed25519-dalek` and Cloudflare WebCrypto.
 ///
 /// Rejects:
@@ -48,16 +64,10 @@ fn is_canonical_s(s: &[u8; 32]) -> bool {
 /// - non-canonical signature `R` encodings (`y >= p`), off-curve `R`, and small-order `R` points
 /// - non-canonical signature scalars (`S >= L`)
 ///
-/// Running this pure-Rust check before WebCrypto ensures WebCrypto accepts the exact same strict
-/// subset as `ed25519-dalek::VerifyingKey::verify_strict` with canonical point encoding.
+/// Running this pure-Rust check before both `DalekVerifier` and `WebCryptoEd25519Verifier` ensures
+/// native and Workers enforce identical canonical RFC 8032 + non-small-order acceptance rules.
 pub fn check_strict_ed25519_inputs(pub_key: &[u8; 32], sig: &[u8; 64]) -> bool {
-    if !is_canonical_y(pub_key) {
-        return false;
-    }
-    let Ok(vk) = VerifyingKey::from_bytes(pub_key) else {
-        return false;
-    };
-    if vk.is_weak() {
+    if !check_strict_ed25519_pubkey(pub_key) {
         return false;
     }
 
@@ -71,13 +81,7 @@ pub fn check_strict_ed25519_inputs(pub_key: &[u8; 32], sig: &[u8; 64]) -> bool {
         return false;
     };
 
-    if !is_canonical_y(&r_bytes) {
-        return false;
-    }
-    let Ok(r_vk) = VerifyingKey::from_bytes(&r_bytes) else {
-        return false;
-    };
-    if r_vk.is_weak() {
+    if !check_strict_ed25519_pubkey(&r_bytes) {
         return false;
     }
 
@@ -180,11 +184,11 @@ pub fn ed25519_strict_vectors() -> Vec<Ed25519StrictVector> {
         0x03, 0x7a,
     ];
 
-    // Non-canonical y >= p encodings: y = p and y = p + 2 (reduces mod p to on-curve y = 2).
+    // Non-canonical y >= p encodings: y = p and y = p + 3 (reduces mod p to on-curve non-weak y = 3).
     let pk_y_eq_p = FIELD_PRIME_P;
-    let mut pk_y_p_plus_2 = FIELD_PRIME_P;
-    if let Some(first) = pk_y_p_plus_2.first_mut() {
-        *first = 0xef;
+    let mut pk_y_p_plus_3 = FIELD_PRIME_P;
+    if let Some(first) = pk_y_p_plus_3.first_mut() {
+        *first = 0xf0;
     }
 
     // Non-canonical S >= L: S = L and S = valid_S + L.
@@ -262,8 +266,8 @@ pub fn ed25519_strict_vectors() -> Vec<Ed25519StrictVector> {
             expected_precheck: false,
         },
         Ed25519StrictVector {
-            name: "non_canonical_pk_y_p_plus_2",
-            pub_key: pk_y_p_plus_2,
+            name: "non_canonical_pk_y_p_plus_3",
+            pub_key: pk_y_p_plus_3,
             message: msg.clone(),
             signature: valid_sig,
             expected_valid: false,
@@ -324,6 +328,13 @@ mod tests {
         let vectors = ed25519_strict_vectors();
         assert_eq!(vectors.len(), 14);
         for v in vectors {
+            if v.name == "non_canonical_pk_y_p_plus_3" {
+                // Confirm y = p + 3 is on-curve and non-weak under ZIP-215 (ed25519-dalek 3.0.0),
+                // proving check_strict_ed25519_pubkey enforces canonical y < p beyond ZIP-215.
+                let zip215_vk = VerifyingKey::from_bytes(&v.pub_key)?;
+                assert!(!zip215_vk.is_weak());
+                assert!(!check_strict_ed25519_pubkey(&v.pub_key));
+            }
             let pre = check_strict_ed25519_inputs(&v.pub_key, &v.signature);
             assert_eq!(pre, v.expected_precheck, "precheck mismatch for {}", v.name);
             let actual = block_on(verifier.verify_strict(&v.pub_key, &v.message, &v.signature))?;

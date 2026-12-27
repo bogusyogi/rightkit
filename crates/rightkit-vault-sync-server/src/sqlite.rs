@@ -113,8 +113,14 @@ impl SqliteSyncStore {
         })
     }
 
-    /// Seed a roster entry and matching `v2_devices` projection row (used in Step 1 tests).
-    pub fn seed_roster_entry(&self, scope: &Scope, entry: &RosterEntry, now_ms: i64) -> Result<()> {
+    /// Seed a roster entry and matching `v2_devices` projection row (test-only helper).
+    #[cfg(test)]
+    pub(crate) fn seed_roster_entry(
+        &self,
+        scope: &Scope,
+        entry: &RosterEntry,
+        now_ms: i64,
+    ) -> Result<()> {
         let conn = self.lock_conn()?;
         let hash = encode_hash_hex(&entry.hash());
         let prev = encode_hash_hex(&entry.prev_hash);
@@ -178,7 +184,8 @@ impl SqliteSyncStore {
     }
 
     /// Seed an `erased_accounts` marker (unix ms) for SQLite admission parity tests.
-    pub fn seed_erased_at(&self, scope: &Scope, erased_at_ms: i64) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn seed_erased_at(&self, scope: &Scope, erased_at_ms: i64) -> Result<()> {
         let conn = self.lock_conn()?;
         conn.execute(
             "INSERT INTO erased_accounts (app, account_id, erased_at)
@@ -191,7 +198,8 @@ impl SqliteSyncStore {
     }
 
     /// Seed the `v2_deployment_owner` singleton row for SQLite single-owner parity tests.
-    pub fn seed_deployment_owner(
+    #[cfg(test)]
+    pub(crate) fn seed_deployment_owner(
         &self,
         app: &str,
         account_id: &str,
@@ -209,8 +217,9 @@ impl SqliteSyncStore {
         Ok(())
     }
 
-    /// Update a device's checkpoint floor `ck_seq` in `v2_devices`.
-    pub fn seed_floor(&self, scope: &Scope, device: &DeviceId, ck_seq: u64) -> Result<()> {
+    /// Update a device's checkpoint floor `ck_seq` in `v2_devices` (test-only helper).
+    #[cfg(test)]
+    pub(crate) fn seed_floor(&self, scope: &Scope, device: &DeviceId, ck_seq: u64) -> Result<()> {
         let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE v2_devices SET ck_seq = ?4
@@ -228,7 +237,8 @@ impl SqliteSyncStore {
 
     /// Mark a device revoked directly in `v2_devices` (`revoked_seq IS NOT NULL`) to verify
     /// that push, pull, and admission enforce revocation from the materialized `v2_devices` table.
-    pub fn revoke_device_row(
+    #[cfg(test)]
+    pub(crate) fn revoke_device_row(
         &self,
         scope: &Scope,
         device: &DeviceId,
@@ -979,6 +989,62 @@ mod tests {
             erased_err.pointer("/error/code"),
             Some(&serde_json::json!("token_revoked"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_toctou_append_rejects_device_revoked_after_snapshot(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        const NOW_MS: i64 = 1_700_000_000_000;
+
+        let store = SqliteSyncStore::open_in_memory()?;
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let dev = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, &RosterEntry::bootstrap("alice", &dev), NOW_MS)?;
+
+        // 1. Snapshot observes the device as active at head seq 0.
+        let snap = block_on(store.load_log_snapshot(&scope, &[]))?;
+        assert_eq!(snap.head.seq, 0);
+        assert_eq!(snap.devices.get(dev.id()).map(|d| d.revoked), Some(false));
+
+        let op = SignedOp::create(
+            &dev,
+            OpDraft {
+                account: "alice",
+                counter: 1,
+                collection: "vault",
+                item: "toctou-item",
+                parents: Vec::new(),
+                kind: OpKind::Put,
+                key_epoch: 1,
+                roster_seq: 1,
+                ciphertext: b"toctou-ciphertext".to_vec(),
+            },
+        )?;
+        let row = NewLogRow {
+            seq: 1,
+            op_id: op.op_id.clone(),
+            link: rightkit_vault_sync::chain_link(&ZERO_HASH, 1, &op.envelope_hash()),
+            prev_link: ZERO_HASH,
+            device: dev.id().clone(),
+            size_bytes: u64::try_from(op.ciphertext.len())?,
+            bytes_cum: u64::try_from(op.ciphertext.len())?,
+            op_meta_json: crate::store::encode_stored_op_meta(&op)?,
+            ciphertext: op.ciphertext.clone(),
+            created_at: NOW_MS + 2,
+        };
+
+        // 2. Concurrent revocation lands in `v2_devices` AFTER `load_log_snapshot` and BEFORE `append_log_row`.
+        store.revoke_device_row(&scope, dev.id(), 2, NOW_MS + 1)?;
+
+        // 3. Atomic SQL guard (`EXISTS (... AND revoked_seq IS NULL)`) refuses the append and persists 0 rows.
+        let res = block_on(store.append_log_row(&scope, &row))?;
+        assert_eq!(res, AppendRowResult::DeviceRevoked);
+
+        let head = block_on(store.load_log_head(&scope))?;
+        assert_eq!(head.seq, 0);
+        let page = block_on(store.read_log_page(&scope, 0, 10))?;
+        assert!(page.is_empty());
         Ok(())
     }
 }

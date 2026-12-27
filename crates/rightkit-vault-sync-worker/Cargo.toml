@@ -15,6 +15,11 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Compile-time gate for the internal GET /__selftest/ed25519 WebCrypto parity harness; omitted from default builds.
+crypto-selftest = []
+
 [dependencies]
 rightkit-vault-sync-server = { version = "0.1.0", path = "../rightkit-vault-sync-server", default-features = false }
 
