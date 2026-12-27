@@ -41,6 +41,9 @@ type Config struct {
 	AppExe string
 	// EvidenceRoot receives one sub-folder per journey, holding its screenshots.
 	EvidenceRoot string
+	// Window is the label of the app's page that orders address. Set it for an app that makes its window at run time: with
+	// no window declared the dev entry looks for "main". An order that names its own window keeps it.
+	Window string
 	// Visible shows the app's window. Without it the app runs hidden.
 	Visible bool
 	// PrivateSelectors keeps the selector of a failed order, a WaitFor or Click among them, out of its error, for a
@@ -318,6 +321,23 @@ type step struct {
 	Params map[string]any `json:"params"`
 }
 
+// addressed is steps with the configured window named in each order that names none. The caller's params are not changed.
+func (c Config) addressed(steps []step) []step {
+	if c.Window == "" {
+		return steps
+	}
+	out := make([]step, 0, len(steps))
+	for _, one := range steps {
+		if _, named := one.Params["window"]; !named {
+			params := map[string]any{"window": c.Window}
+			maps.Copy(params, one.Params)
+			one.Params = params
+		}
+		out = append(out, one)
+	}
+	return out
+}
+
 // Do sends one order of the dev entry (key, drag, wheel, set_viewport, dom with styles, errors and so
 // on) and returns its result. A refusal is an error, not a failed test; it names no typed text.
 func (s *Session) Do(method string, params map[string]any) (json.RawMessage, error) {
@@ -327,7 +347,7 @@ func (s *Session) Do(method string, params map[string]any) (json.RawMessage, err
 	if err := s.config.refuseNever([]step{{method, params}}); err != nil {
 		return nil, err
 	}
-	answer, err := qa(s.config, "do", nil, []step{{method, params}})
+	answer, err := qa(s.config, "do", nil, s.config.addressed([]step{{method, params}}))
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", method, s.describe(params), err)
 	}

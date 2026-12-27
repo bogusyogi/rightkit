@@ -3,6 +3,7 @@
 
 ## Unreleased (RightPass port)
 
+- Add `rightctl.Config.Window`: the window that orders address when they name none, for an app that makes its window at run time.
 - Fix: `appdriver.SetViewport` reads `innerWidth` and `innerHeight`, as the app sends them. It read `width` and `height`, so every real call failed. `owner.SettledViewport` is the one reader.
 - `legalgate.AcceptOwner` and `journeys.RefuseTimeout`. Moved from RightPass. Not compiled.
 - `owner.LaunchHidden`, `owner.RequireHealth` and `owner.InstalledEngine`; `rightctl.(*Session).RequireHealth`, `rightctl.SessionFolder` and `rightctl.AppPid`; `vaultscreen.RequireNoVault`; `installed.CommandLine`, `installed.EndedClean` and `installed.StartSidecar`; new package `testrun` (run lock, owner-data guard, proved run folder). Moved from RightPass. Not compiled.
