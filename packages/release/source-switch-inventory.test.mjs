@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { RULES, COMPILE_TIER_IDS, UNREADABLE, readJsLiteral, runRules } from "./app-check.mjs";
+import { handoffFindings } from "./release-switch-scan.mjs";
 
 const rule = RULES.find((r) => r.id === "source-switch-inventory");
 const inventory = (switches = []) => JSON.stringify({ schema: 1, app: "demo", switches });
@@ -90,4 +91,33 @@ test("readJsLiteral reads data and marks code it does not run", () => {
   assert.equal(value[UNREADABLE], true, "a spread or shorthand entry marks the object");
   assert.equal(readJsLiteral("'a' + b", 0), UNREADABLE);
   assert.equal(readJsLiteral("{ a: 1", 0), UNREADABLE, "an unclosed literal");
+});
+
+test("a handoff done by rightkit-device-link-core is seen at the app's own two lines, and nothing near them passes", () => {
+  const use = "use rightkit_device_link_core::phone_service;";
+  const good = { use, field: "askpass_env: ASKPASS,", take: "admin_cli::take_askpass_nonce(&arguments, ASKPASS)" };
+  const check = (over = {}) => {
+    const { use: head, field, take } = { ...good, ...over };
+    const { root } = tree({
+      "src/phone.rs": `${head}\nconst ASKPASS: &str = "DEMO_ASKPASS";\n\n\n\nstatic N: Names = Names {\n    ${field}\n};\n`,
+      "src/admin.rs": `${head}\n\n\n\nfn run() {\n    let taken = ${take};\n}\n`,
+    });
+    const doc = { switches: [{ name: "DEMO_ASKPASS", class: "S7", channel: "env", handoff: { nameConst: "src/phone.rs:2", setBy: "src/phone.rs:7", clearedAt: "src/admin.rs:6" } }] };
+    try { return handoffFindings(doc, root).length; } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  };
+  assert.equal(check(), 0);
+  assert.equal(check({ use: "use another_crate::phone_service;" }), 2, "another crate's names prove nothing");
+  assert.equal(check({ field: "askpass_tag: ASKPASS," }), 1, "another field");
+  assert.equal(check({ field: "askpass_env: OTHER, // ASKPASS" }), 1, "another variable in the field");
+  assert.equal(check({ take: "admin_cli::take_askpass_nonce(&arguments, OTHER); // ASKPASS" }), 1, "another variable in the call");
+  assert.equal(check({ take: "admin_cli::route(ASKPASS)" }), 1, "another call");
+});
+
+test("rightkit-device-link-core really sets the handoff on the child and removes it as it reads it", () => {
+  const source = (name) => fs.readFileSync(new URL(`../../crates/rightkit-device-link-core/src/${name}`, import.meta.url), "utf8");
+  assert.match(source("phone_admin.rs"), /\.env\(names\.askpass_env, &nonce\)/);
+  const cli = source("admin_cli.rs");
+  const at = cli.indexOf("pub fn take_askpass_nonce(");
+  assert.ok(at > 0);
+  assert.match(cli.slice(at, cli.indexOf("\n}", at)), /remove_var\(variable\)/);
 });
