@@ -37,6 +37,8 @@ pub mod error;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod identity;
+/// Deterministic cross-target Known-Answer Test (KAT) vectors (native and `wasm32`).
+pub mod kat;
 pub mod keydist;
 #[cfg(feature = "mirror")]
 pub mod mirror;

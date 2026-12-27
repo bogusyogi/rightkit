@@ -87,6 +87,45 @@ fn disk_error<T>(_: T) -> Error {
     Error::Io("record store SQLite operation failed".into())
 }
 
+// SQLite extended result codes (sqlite3.h) for read-only hot-journal refusal.
+const SQLITE_READONLY_RECOVERY: i32 = 264;
+const SQLITE_READONLY_ROLLBACK: i32 = 776;
+
+pub(super) fn rollback_journal_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push("-journal");
+    PathBuf::from(os)
+}
+
+fn is_readonly_recovery_sqlite(err: &rightkit_db::rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rightkit_db::rusqlite::Error::SqliteFailure(ffi_err, _)
+            if ffi_err.extended_code == SQLITE_READONLY_RECOVERY
+                || ffi_err.extended_code == SQLITE_READONLY_ROLLBACK
+    )
+}
+
+fn has_rollback_journal(path: &Path) -> bool {
+    std::fs::symlink_metadata(rollback_journal_path(path)).is_ok()
+}
+
+pub(super) fn readonly_db_error(path: &Path, err: rightkit_db::DbError) -> Error {
+    if matches!(&err, rightkit_db::DbError::Sqlite(inner) if is_readonly_recovery_sqlite(inner))
+        || has_rollback_journal(path)
+    {
+        return Error::Io(crate::RECOVERY_REQUIRED_REASON.into());
+    }
+    disk_error(err)
+}
+
+pub(super) fn readonly_sql_error(path: &Path, err: rightkit_db::rusqlite::Error) -> Error {
+    if is_readonly_recovery_sqlite(&err) || has_rollback_journal(path) {
+        return Error::Io(crate::RECOVERY_REQUIRED_REASON.into());
+    }
+    disk_error(err)
+}
+
 fn connect(path: &Path, stage: bool) -> Result<Connection> {
     let mut opts = DbOptions::new(path);
     opts.journal = JournalSelect::Delete;
@@ -126,13 +165,20 @@ pub(super) fn is_record_store(path: &Path) -> Result<bool> {
     }
 }
 
-fn verify_schema(conn: &Connection) -> Result<()> {
+fn map_sql_error(readonly_path: Option<&Path>, err: rightkit_db::rusqlite::Error) -> Error {
+    match readonly_path {
+        Some(path) => readonly_sql_error(path, err),
+        None => disk_error(err),
+    }
+}
+
+fn verify_schema(conn: &Connection, readonly_path: Option<&Path>) -> Result<()> {
     let app: i64 = conn
         .pragma_query_value(None, "application_id", |row| row.get(0))
-        .map_err(disk_error)?;
+        .map_err(|err| map_sql_error(readonly_path, err))?;
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
-        .map_err(disk_error)?;
+        .map_err(|err| map_sql_error(readonly_path, err))?;
     if app != APP_ID || version != SCHEMA {
         return Err(Error::Format("record store schema"));
     }
@@ -155,8 +201,8 @@ pub(super) struct Stamp {
     size: AtomicUsize,
 }
 
-fn header(conn: &Connection) -> Result<(VaultFile, Stamp)> {
-    verify_schema(conn)?;
+fn header(conn: &Connection, readonly_path: Option<&Path>) -> Result<(VaultFile, Stamp)> {
+    verify_schema(conn, readonly_path)?;
     let (id, generation, bytes): (String, i64, Option<Vec<u8>>) = conn
         .query_row(
             "SELECT store_id, generation, CASE WHEN length(header) <= ?1 THEN header END
@@ -164,7 +210,7 @@ fn header(conn: &Connection) -> Result<(VaultFile, Stamp)> {
             [MAX_HEADER_BYTES as i64],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
-        .map_err(disk_error)?;
+        .map_err(|err| map_sql_error(readonly_path, err))?;
     let bytes = bytes.ok_or(Error::Format("record store header too large"))?;
     let file: super::RawVaultFile =
         serde_json::from_slice(&bytes).map_err(|_| Error::Format("record store header"))?;
@@ -240,8 +286,10 @@ fn read_item(
 }
 
 pub(super) fn read(path: &Path, id: Option<&str>) -> Result<(VaultFile, Stamp)> {
-    let conn = DbOptions::new(path).open_read_only().map_err(disk_error)?;
-    read_connected(conn, id)
+    let conn = DbOptions::new(path)
+        .open_read_only()
+        .map_err(|err| readonly_db_error(path, err))?;
+    read_connected(conn, id, Some(path))
 }
 
 #[cfg(feature = "root-key")]
@@ -260,12 +308,16 @@ pub(super) fn read_candidates(
     expected: Option<(&str, i64)>,
 ) -> Result<VaultFile> {
     const MAX_SEALED_BYTES: usize = 2 * 1024 * 1024;
-    let mut conn = DbOptions::new(path).open_read_only().map_err(disk_error)?;
-    if rightkit_db::journal_mode(&conn).map_err(disk_error)? != "delete" {
+    let mut conn = DbOptions::new(path)
+        .open_read_only()
+        .map_err(|err| readonly_db_error(path, err))?;
+    if rightkit_db::journal_mode(&conn).map_err(|err| readonly_db_error(path, err))? != "delete" {
         return Err(Error::Format("record store rollback journal required"));
     }
-    let snapshot = conn.transaction().map_err(disk_error)?;
-    let (mut file, stamp) = header(&snapshot)?;
+    let snapshot = conn
+        .transaction()
+        .map_err(|err| readonly_sql_error(path, err))?;
+    let (mut file, stamp) = header(&snapshot, Some(path))?;
     if expected.is_some_and(|value| value != (&*stamp.id, stamp.generation.load(Ordering::Acquire)))
     {
         return Err(Error::Format("chooser index stale generation"));
@@ -305,18 +357,27 @@ pub(super) fn read_candidates(
 
 /// The owner engine can let SQLite recover a hot rollback journal before loading its
 /// authorized local store. Native provider and desktop read-only callers never use this path.
-#[cfg(feature = "engine")]
 pub(super) fn read_owner(path: &Path) -> Result<(VaultFile, Stamp)> {
     let conn = connect(path, false)?;
-    read_connected(conn, None)
+    read_connected(conn, None, None)
 }
 
-fn read_connected(mut conn: Connection, id: Option<&str>) -> Result<(VaultFile, Stamp)> {
-    if rightkit_db::journal_mode(&conn).map_err(disk_error)? != "delete" {
+fn read_connected(
+    mut conn: Connection,
+    id: Option<&str>,
+    readonly_path: Option<&Path>,
+) -> Result<(VaultFile, Stamp)> {
+    let mode = rightkit_db::journal_mode(&conn).map_err(|err| match readonly_path {
+        Some(path) => readonly_db_error(path, err),
+        None => disk_error(err),
+    })?;
+    if mode != "delete" {
         return Err(Error::Format("record store rollback journal required"));
     }
-    let snapshot = conn.transaction().map_err(disk_error)?;
-    let (mut file, stamp) = header(&snapshot)?;
+    let snapshot = conn
+        .transaction()
+        .map_err(|err| map_sql_error(readonly_path, err))?;
+    let (mut file, stamp) = header(&snapshot, readonly_path)?;
     let mut size = encode_header(&file)?.len();
     if let Some(id) = id {
         let collection: Option<String> = snapshot
@@ -564,7 +625,7 @@ fn persist_current(path: &Path, file: &VaultFile, stamp: &Stamp) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(disk_error)?;
-    verify_schema(&tx)?;
+    verify_schema(&tx, None)?;
     let bytes = encode_header(file)?;
     let rows = tx.execute(
         "UPDATE vault_header SET generation = ?1, header = ?2 WHERE slot = 1 AND generation = ?3 AND store_id = ?4",
@@ -581,12 +642,13 @@ fn persist_current(path: &Path, file: &VaultFile, stamp: &Stamp) -> Result<()> {
 }
 
 /// Commit the only changed item; caller's sealed header and unrelated items stay untouched.
+/// Returns `(previous_generation, new_generation)` on success.
 pub(super) fn persist_item(
     path: &Path,
     position: usize,
     item: &StoredItem,
     stamp: &Stamp,
-) -> Result<()> {
+) -> Result<(i64, i64)> {
     stamp.ensure_current()?;
     let written = persist_item_current(path, position, item, stamp);
     if written.is_err() {
@@ -600,7 +662,7 @@ fn persist_item_current(
     position: usize,
     item: &StoredItem,
     stamp: &Stamp,
-) -> Result<()> {
+) -> Result<(i64, i64)> {
     validate_item(item)?;
     let previous = stamp.generation.load(Ordering::Relaxed);
     let generation = previous.checked_add(1).ok_or(Error::Conflict)?;
@@ -612,7 +674,7 @@ fn persist_item_current(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(disk_error)?;
-    verify_schema(&tx)?;
+    verify_schema(&tx, None)?;
     let rows = tx.execute(
         "UPDATE vault_header SET generation = ?1 WHERE slot = 1 AND generation = ?2 AND store_id = ?3",
         params![generation, previous, &stamp.id],
@@ -640,7 +702,7 @@ fn persist_item_current(
     tx.commit().map_err(disk_error)?;
     stamp.size.store(size, Ordering::Relaxed);
     stamp.generation.store(generation, Ordering::Relaxed);
-    Ok(())
+    Ok((previous, generation))
 }
 
 #[cfg(test)]
@@ -866,6 +928,217 @@ mod tests {
         let mut reader = VaultItemReader::open(&db, &selected.id)?;
         reader.unlock("synthetic fixture", &kit.secret_key)?;
         assert_eq!(reader.summary()?.title, "selected");
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn hot_rollback_journal_refuses_read_only_opens_and_recovers_only_via_owner() -> Result<()> {
+        let f = Fixture::create()?;
+        let live = f.path("live.vault");
+        let crashed = f.path("crashed.vault");
+        let crashed_journal = rollback_journal_path(&crashed);
+        let (mut vault, kit) = Vault::create_record_store(
+            &live,
+            "synthetic fixture",
+            "Personal",
+            KdfParams::minimum(),
+        )?;
+        let collection = vault.collections()?.remove(0).id;
+        let saved = vault.save(draft(&collection, None, "committed before crash"), 1)?;
+        let committed_bytes = vault.to_bytes()?;
+        #[cfg(feature = "root-key")]
+        let root_key = *vault.export_root_key()?.expose();
+        drop(vault);
+
+        // Capture a real SQLite DELETE-mode hot rollback journal from an uncommitted transaction
+        // whose dirty pages spilled to disk before rollback.
+        {
+            let mut conn = connect(&live, false)?;
+            conn.pragma_update(None, "cache_size", 1)
+                .map_err(disk_error)?;
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Exclusive)
+                .map_err(disk_error)?;
+            tx.execute(
+                "UPDATE vault_header SET generation = generation + 1 WHERE slot = 1",
+                [],
+            )
+            .map_err(disk_error)?;
+            // Insert enough uncommitted payload to force pager spill into both DB and rollback journal.
+            let spill = vec![b'x'; 16 * 1024];
+            for idx in 0..8 {
+                let item_id = format!("item_spill_{idx}");
+                tx.execute(
+                    "INSERT INTO vault_items (id, position, collection) VALUES (?1, ?2, ?3)",
+                    params![&item_id, 100 + idx, &collection],
+                )
+                .map_err(disk_error)?;
+                tx.execute(
+                    "INSERT INTO vault_revisions (item_id, id, position, envelope) VALUES (?1, ?2, 0, ?3)",
+                    params![&item_id, format!("rev_spill_{idx}"), &spill],
+                )
+                .map_err(disk_error)?;
+            }
+            let live_journal = rollback_journal_path(&live);
+            assert!(
+                live_journal.exists(),
+                "SQLite DELETE transaction must have created a rollback journal"
+            );
+            std::fs::copy(&live, &crashed).map_err(disk_error)?;
+            std::fs::copy(&live_journal, &crashed_journal).map_err(disk_error)?;
+            drop(tx);
+        }
+
+        let db_before = std::fs::read(&crashed).map_err(disk_error)?;
+        let journal_before = std::fs::read(&crashed_journal).map_err(disk_error)?;
+        assert!(
+            journal_before.starts_with(&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]),
+            "captured journal must carry the SQLite hot rollback journal header"
+        );
+
+        // Read-only opens must fail closed with the exact recovery message and leave files untouched.
+        let open_err = Vault::open(&crashed)
+            .err()
+            .ok_or(Error::Format("expected recovery error"))?;
+        assert!(
+            open_err.needs_owner_recovery(),
+            "unexpected error: {open_err}"
+        );
+        assert_eq!(std::fs::read(&crashed).map_err(disk_error)?, db_before);
+        assert_eq!(
+            std::fs::read(&crashed_journal).map_err(disk_error)?,
+            journal_before
+        );
+
+        let reader_err = VaultItemReader::open(&crashed, &saved.id)
+            .err()
+            .ok_or(Error::Format("expected recovery error"))?;
+        assert!(reader_err.needs_owner_recovery());
+        assert_eq!(std::fs::read(&crashed).map_err(disk_error)?, db_before);
+        assert_eq!(
+            std::fs::read(&crashed_journal).map_err(disk_error)?,
+            journal_before
+        );
+
+        #[cfg(feature = "root-key")]
+        {
+            let cand_err = crate::read_login_candidates(
+                &crashed,
+                &[saved.id.as_str()],
+                crate::RootKey::from_bytes(&root_key),
+            )
+            .err()
+            .ok_or(Error::Format("expected recovery error"))?;
+            assert!(cand_err.needs_owner_recovery());
+            assert_eq!(std::fs::read(&crashed).map_err(disk_error)?, db_before);
+            assert_eq!(
+                std::fs::read(&crashed_journal).map_err(disk_error)?,
+                journal_before
+            );
+        }
+
+        // Missing paths must never be created by read-only or owner opens.
+        let missing = f.path("never-created.vault");
+        assert!(matches!(Vault::open(&missing), Err(Error::NotFound)));
+        assert!(matches!(
+            VaultItemReader::open(&missing, &saved.id),
+            Err(Error::NotFound)
+        ));
+        assert!(matches!(Vault::open_owner(&missing), Err(Error::NotFound)));
+        assert!(!missing.exists());
+
+        // Only the owner open may recover the hot rollback journal.
+        let mut recovered = Vault::open_owner(&crashed)?;
+        assert!(!crashed_journal.exists());
+        assert_eq!(recovered.to_bytes()?, committed_bytes);
+        recovered.unlock("synthetic fixture", &kit.secret_key)?;
+        let items = recovered.list()?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items.first().map(|i| i.title.as_str()),
+            Some("committed before crash")
+        );
+
+        // After owner recovery, read-only opens succeed again.
+        let mut reader = VaultItemReader::open(&crashed, &saved.id)?;
+        reader.unlock("synthetic fixture", &kit.secret_key)?;
+        assert_eq!(reader.summary()?.title, "committed before crash");
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn concurrent_owner_write_with_active_rollback_journal_does_not_fail_readonly_open(
+    ) -> Result<()> {
+        let f = Fixture::create()?;
+        let db = f.path("active-write.vault");
+        let (mut vault, kit) =
+            Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
+        let collection = vault.collections()?.remove(0).id;
+        let saved = vault.save(draft(&collection, None, "concurrent read target"), 1)?;
+        #[cfg(feature = "root-key")]
+        let root_key = *vault.export_root_key()?.expose();
+        drop(vault);
+
+        // Hold an active DELETE-mode EXCLUSIVE write transaction with a live rollback journal
+        // on disk while read-only opens begin, then commit cleanly inside SQLite's busy timeout.
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
+        let writer_db = db.clone();
+        let writer = std::thread::spawn(move || -> Result<()> {
+            let mut conn = connect(&writer_db, false)?;
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Exclusive)
+                .map_err(disk_error)?;
+            tx.execute(
+                "UPDATE vault_header SET generation = generation + 1 WHERE slot = 1",
+                [],
+            )
+            .map_err(disk_error)?;
+            if !rollback_journal_path(&writer_db).exists() {
+                let _ = ready_tx.send(Err(Error::Format("expected active rollback journal")));
+                return Err(Error::Format("expected active rollback journal"));
+            }
+            let _ = ready_tx.send(Ok(()));
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            tx.commit().map_err(disk_error)?;
+            Ok(())
+        });
+
+        ready_rx
+            .recv()
+            .map_err(|_| Error::Format("writer thread exited early"))??;
+        assert!(
+            rollback_journal_path(&db).exists(),
+            "active rollback journal must exist when read-only open begins"
+        );
+
+        // Read-only open must wait for the active owner write via busy_timeout rather than
+        // misclassifying the transient rollback journal as an unrecovered crash.
+        let mut opened = Vault::open(&db)?;
+        writer
+            .join()
+            .map_err(|_| Error::Format("writer thread panicked"))??;
+        assert!(!rollback_journal_path(&db).exists());
+        opened.unlock("synthetic fixture", &kit.secret_key)?;
+        assert_eq!(opened.get(&saved.id)?.title, "concurrent read target");
+
+        let mut reader = VaultItemReader::open(&db, &saved.id)?;
+        reader.unlock("synthetic fixture", &kit.secret_key)?;
+        assert_eq!(reader.summary()?.title, "concurrent read target");
+        #[cfg(feature = "root-key")]
+        {
+            let candidates = crate::read_login_candidates(
+                &db,
+                &[saved.id.as_str()],
+                crate::RootKey::from_bytes(&root_key),
+            )?;
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(
+                candidates.first().map(|c| c.title.as_str()),
+                Some("concurrent read target")
+            );
+        }
         Ok(())
     }
 }

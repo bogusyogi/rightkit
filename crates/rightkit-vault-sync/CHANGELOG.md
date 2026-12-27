@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: join and recovery restore flows prepare immutable storage artifacts before touching keychain or sync state, record a crash-reconcilable install intent marker, and roll back partial sync/keychain/vault state on interrupted install before retrying.
+- Additive: cross-target (`native` and `wasm32`) deterministic Known-Answer Test (`kat`) module and test suite covering recovery key canonicalization, lookup IDs, Ed25519 recovery proofs, X25519 key wraps, collection metadata envelopes, and enrolment transcript binding.
+
 ## 0.1.9
 
 - Additive: opt-in native SQLite authority (`feature = "native-authority"`, `native_authority::NativeAuthority`) with staged encrypted attachment storage, active-device admission, exact length/digest checks, quotas, transactional deletion, and v1 authority-only schema upgrade.

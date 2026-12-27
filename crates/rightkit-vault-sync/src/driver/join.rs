@@ -172,6 +172,7 @@ fn begin(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
             "this device already has a vault; remove it before joining another account",
         ));
     }
+    host.reconcile_interrupted_install()?;
     let invitation = match optional(params, "invitation") {
         Some(text) => Some(
             Invitation::parse(text)
@@ -670,13 +671,11 @@ impl Join {
                 "a vault appeared on this device while joining",
             ));
         }
+        host.reconcile_interrupted_install()?;
+
+        // Compute every in-memory artifact and stage the native vault before mutating keychain or sync state.
         let file = vault.to_bytes().map_err(vault_refusal)?;
-        let prepared = host.prepare_native_restore(&file)?;
-        let key_store = |e: String| refuse("key_store", e);
         let encoded = Zeroizing::new(base64_encode(self.seeds.as_slice()));
-        host.store
-            .set_str(DEVICE_KEY_ACCOUNT, &encoded)
-            .map_err(|e| key_store(e.to_string()))?;
         let (sign_seed, enc_seed) = seeds_of(&self.seeds)?;
         let keys = DeviceKeys::from_seeds(sign_seed, enc_seed).map_err(sync_refusal)?;
         let client = SyncClient::join(
@@ -694,15 +693,45 @@ impl Join {
             client.snapshot(),
         )
         .map_err(|m| refuse("state", m))?;
-        rightkit_fs::atomic::atomic_write_private(&host.snapshot_path, &state)
-            .map_err(|e| refuse("state", format!("the sync state could not be written: {e}")))?;
-        host.secret_key
-            .save(secret.expose_bytes())
-            .map_err(key_store)?;
-        if let Some(dir) = host.vault_path.parent() {
-            rightkit_fs::ensure_private_dir(dir).map_err(|e| refuse("state", e.to_string()))?;
+        let prepared = host.prepare_native_restore(&file)?;
+
+        let key_store = |e: String| refuse("key_store", e);
+        let rollback = |wrote_keys: bool, wrote_state: bool, wrote_secret: bool| {
+            if wrote_state {
+                let _ = std::fs::remove_file(&host.snapshot_path);
+            }
+            if wrote_keys {
+                let _ = host.store.delete(DEVICE_KEY_ACCOUNT);
+            }
+            if wrote_secret {
+                let _ = host.secret_key.clear();
+            }
+            host.clear_install_intent();
+        };
+
+        host.begin_install_intent("join", &self.account)?;
+        if let Err(e) = host.store.set_str(DEVICE_KEY_ACCOUNT, &encoded) {
+            rollback(false, false, false);
+            return Err(key_store(e.to_string()));
         }
-        host.install_portable_vault(&file, prepared)?;
+        if let Err(e) = rightkit_fs::atomic::atomic_write_private(&host.snapshot_path, &state) {
+            rollback(true, false, false);
+            return Err(refuse(
+                "state",
+                format!("the sync state could not be written: {e}"),
+            ));
+        }
+        if let Err(e) = host.secret_key.save(secret.expose_bytes()) {
+            rollback(true, true, false);
+            return Err(key_store(e));
+        }
+        if let Err(failure) = host.install_portable_vault(&file, prepared) {
+            if !failure.uncertain_publish {
+                rollback(true, true, true);
+            }
+            return Err(failure.error);
+        }
+        host.clear_install_intent();
         vault.lock();
 
         let unlocked = host.vault_handle().is_some_and(|handle| {

@@ -73,6 +73,8 @@ impl VaultItemReader {
                 path: None,
                 #[cfg(feature = "record-store")]
                 record_stamp: None,
+                #[cfg(all(feature = "record-store", feature = "root-key"))]
+                chooser_index: None,
                 file,
                 unlocked: None,
                 write_held: false,

@@ -13,14 +13,17 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [features]
 default = []
-# Host opt-in: create records for new vaults. Portable backup/import remains supported.
-record-store = ["assembly", "rightkit-password-vault/record-store", "rightkit-vault-sync/record-store"]
+# Compatibility alias: `assembly` enables the native SQLite record store as the sole default for fresh vaults.
+record-store = ["assembly"]
 # `assembly`: the whole engine process (stdio sidecar and one-shot command line) and the window's method list.
+# Fresh vaults always use the native SQLite record store; portable backup/import remains supported.
 assembly = [
     "rightkit-password-vault/os-keystore",
     "rightkit-password-vault/protected-unlock",
+    "rightkit-password-vault/record-store",
     # `contract` takes the command line's statuses and exit codes from `client`.
     "rightkit-password-vault/client",
+    "rightkit-vault-sync/record-store",
     "dep:rightkit-agent-tools",
     "dep:rightkit-crash",
     "dep:rightkit-credentials",
