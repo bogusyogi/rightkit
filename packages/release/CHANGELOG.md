@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.120-rc.56
+
+- Fix: sealing or uploading a Mac release could refuse a clean disk image, or miss a forbidden surface in one, because its compressed bytes were searched. On a Mac the image is now opened and the app inside is scanned, with the same rules and the same devtools allowance. An image that cannot be opened, or holds no app, is refused.
+
 ## 0.6.120-rc.55
 
 - Fix: an upload refused a sealed release ("ownership evidence keyAuthority changed after build") after any commit to the repository that holds the shared approval keys, also one that left the keys alone. The upload now compares that repository's identity; the keys themselves stay bound by the key log digest, its checkpoint and the root fingerprint.
