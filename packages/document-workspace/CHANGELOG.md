@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Fixed: catch rejected `explorerWatchDir` / `explorerUnwatchDir` promises when restoring persisted expanded sidebar folders that no longer exist on disk, preventing `unhandledrejection` page errors.
+
 ## 0.4.2
 
 - Fixed: formatting tables replaced the document with the formatted text from before the formatter had loaded, losing what was typed meanwhile.

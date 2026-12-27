@@ -1,13 +1,13 @@
 use rightkit_fs::{
     copy_tree, ensure_private_dir, migrate_dir, remove_tree, write_private_file, CopyOptions,
-    RemoveOptions,
+    FsError, RemoveOptions,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 const MANIFEST: &str = "manifest.json";
 const LIVE_APP_USED: &str = "live-app-used";
@@ -188,8 +188,32 @@ fn differences(expected: &Tree, found: &Tree) -> Vec<String> {
         .collect()
 }
 
+/// On Windows, exiting WebView2 (`msedgewebview2.exe`) child processes can hold directory handles
+/// under `webview2/` briefly after the dev app's main process exits, returning `ERROR_ACCESS_DENIED`
+/// (5) or `ERROR_SHARING_VIOLATION` (32) on rename.
+fn is_transient_move_lock(error: &FsError) -> bool {
+    match error {
+        FsError::Io { source, .. } => {
+            source.kind() == io::ErrorKind::PermissionDenied
+                || matches!(source.raw_os_error(), Some(5 | 32))
+        }
+        _ => false,
+    }
+}
+
 fn move_folder(from: &Path, to: &Path) -> Result<(), String> {
-    migrate_dir(from, to).map(drop).map_err(|e| e.to_string())
+    const MAX_ATTEMPTS: usize = 50;
+    const RETRY_WAIT: Duration = Duration::from_millis(100);
+    for attempt in 0..MAX_ATTEMPTS {
+        match migrate_dir(from, to) {
+            Ok(_) => return Ok(()),
+            Err(e) if cfg!(windows) && attempt + 1 < MAX_ATTEMPTS && is_transient_move_lock(&e) => {
+                std::thread::sleep(RETRY_WAIT);
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err(format!("timed out moving {}", from.display()))
 }
 
 fn remove(folder: &Path) -> Result<(), String> {
@@ -482,6 +506,28 @@ mod tests {
 
     fn newest_in_file(folder: &Path) -> Option<i64> {
         fs::read_to_string(folder.join("newest")).ok()?.parse().ok()
+    }
+
+    #[test]
+    fn transient_move_lock_classifies_access_denied_and_sharing_violation() {
+        let denied = FsError::Io {
+            path: PathBuf::from("live"),
+            source: io::Error::new(io::ErrorKind::PermissionDenied, "access denied"),
+        };
+        assert!(is_transient_move_lock(&denied));
+        let sharing = FsError::Io {
+            path: PathBuf::from("live"),
+            source: io::Error::from_raw_os_error(32),
+        };
+        assert!(is_transient_move_lock(&sharing));
+        let missing = FsError::Io {
+            path: PathBuf::from("live"),
+            source: io::Error::new(io::ErrorKind::NotFound, "missing"),
+        };
+        assert!(!is_transient_move_lock(&missing));
+        assert!(!is_transient_move_lock(&FsError::NotADirectory(
+            PathBuf::from("live")
+        )));
     }
 
     #[test]
