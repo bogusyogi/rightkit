@@ -4,8 +4,9 @@ Portable async server core for `rightkit-sync-v2/1`, shared by both the Cloudfla
 
 ## Step 1 Vertical Slice
 
-- Async `?Send` `SyncStore` trait (compatible with Cloudflare Workers `JsFuture` and native SQLite).
-- `SyncService<S>` two-phase admission + execution router (`admit_route` before body read, then `execute_route`) for:
+- Async `?Send` `SyncStore` trait (compatible with Cloudflare Workers `JsFuture` and native SQLite) with batched `load_admission_snapshot` and `load_log_snapshot` queries over materialized `v2_devices` rows (avoiding per-request `v2_roster` replays).
+- Async `?Send` `Ed25519Verifier` trait with shared strict canonical + small-order input pre-checks (`check_strict_ed25519_inputs`), native `DalekVerifier`, and shared parity test vectors (`ed25519_strict_vectors`).
+- `SyncService<S, V>` two-phase admission + execution router (`admit_route` before body read, then `execute_route`) for:
   - `GET /v2/sync/health`
   - `POST /v2/sync/log/push`
   - `GET /v2/sync/log`

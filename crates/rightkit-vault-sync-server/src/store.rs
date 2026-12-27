@@ -5,7 +5,9 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use data_encoding::HEXLOWER;
-use rightkit_vault_sync::{DeviceId, Hash, OpKind, Roster, RosterEntry, SignedOp, ZERO_HASH};
+use rightkit_vault_sync::{
+    Action, DeviceId, Hash, OpKind, Roster, RosterEntry, SignedOp, ZERO_HASH,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Scope;
@@ -177,13 +179,69 @@ pub fn encode_hash_hex(hash: &Hash) -> String {
 
 pub const MAX_ROSTER_ENTRIES: usize = 1_024;
 
+/// Admission state of the caller's device in `v2_devices`.
+///
+/// `v2_devices` is trusted only because every row is written alongside a verified
+/// `v2_roster` entry in the same atomic transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallerDeviceState {
+    Active,
+    RevokedOrUnknown,
+}
+
+/// Materialized per-device public signing key, revocation state, and checkpoint floor from `v2_devices`.
+///
+/// `v2_devices` is trusted only because every row is written alongside a verified
+/// `v2_roster` entry in the same atomic transaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceRecord {
+    pub sign_key: [u8; 32],
+    pub revoked: bool,
+    pub ck_seq: u64,
+}
+
+/// Single-round-trip admission snapshot returned by [`SyncStore::load_admission_snapshot`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdmissionSnapshot {
+    pub owner: Option<(String, String)>,
+    pub erased_at: Option<i64>,
+    pub has_any_device: bool,
+    pub caller_device_state: Option<CallerDeviceState>,
+}
+
+/// Single-round-trip log + device snapshot returned by [`SyncStore::load_log_snapshot`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogSnapshot {
+    pub head: LogHead,
+    /// Materialized devices read from `v2_devices`.
+    /// `v2_devices` is trusted only because every row is written alongside a verified
+    /// `v2_roster` entry in the same atomic transaction.
+    pub devices: BTreeMap<DeviceId, DeviceRecord>,
+    /// Already-committed `(seq, link)` entries matching candidate `op_id`s prefetched for a push.
+    pub existing_ops: BTreeMap<String, (u64, Hash)>,
+}
+
 /// Portable async storage backend for `rightkit-sync-v2/1`.
 ///
 /// Uses `?Send` so Cloudflare Workers `wasm32` futures (which wrap `!Send` `JsFuture`) and native
 /// SQLite backends implement one identical trait.
 #[async_trait(?Send)]
 pub trait SyncStore {
+    /// Load and replay the full `v2_roster` chain (retained for roster routes; refuses > `MAX_ROSTER_ENTRIES`).
     async fn load_roster(&self, scope: &Scope) -> Result<Option<Roster>>;
+    /// Batched admission snapshot: `erased_accounts`, `v2_devices` presence/active check, and optional `v2_deployment_owner`.
+    async fn load_admission_snapshot(
+        &self,
+        scope: &Scope,
+        caller_device: Option<&DeviceId>,
+        check_owner: bool,
+    ) -> Result<AdmissionSnapshot>;
+    /// Batched log-state snapshot: `v2_log` head, materialized `v2_devices` keys/floors, and optional existing `op_id`s.
+    async fn load_log_snapshot(
+        &self,
+        scope: &Scope,
+        candidate_op_ids: &[String],
+    ) -> Result<LogSnapshot>;
     async fn load_log_head(&self, scope: &Scope) -> Result<LogHead>;
     async fn load_floors(&self, scope: &Scope) -> Result<BTreeMap<DeviceId, u64>>;
     async fn load_link_at(&self, scope: &Scope, seq: u64) -> Result<Option<Hash>>;
@@ -209,6 +267,7 @@ pub struct MemorySyncStore {
 #[derive(Default)]
 struct MemoryState {
     rosters: BTreeMap<Scope, Vec<RosterEntry>>,
+    devices: BTreeMap<Scope, BTreeMap<DeviceId, DeviceRecord>>,
     floors: BTreeMap<Scope, BTreeMap<DeviceId, u64>>,
     logs: BTreeMap<Scope, Vec<MemoryLogRow>>,
     erased: BTreeMap<Scope, i64>,
@@ -230,13 +289,65 @@ impl MemorySyncStore {
         Self::default()
     }
 
-    /// Seed a roster entry directly (used by Step 1 tests before roster HTTP routes are ported).
+    /// Seed a roster entry and mirror its materialized `v2_devices` row (atomic pair).
     pub fn seed_roster_entry(&self, scope: &Scope, entry: RosterEntry) -> Result<()> {
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let dev_id = entry.device.clone();
+        let sign_key = entry.sign_key;
+        let action = entry.action;
         guard.rosters.entry(scope.clone()).or_default().push(entry);
+        let devs = guard.devices.entry(scope.clone()).or_default();
+        match action {
+            Action::Enroll => {
+                devs.entry(dev_id).or_insert(DeviceRecord {
+                    sign_key,
+                    revoked: false,
+                    ck_seq: 0,
+                });
+            }
+            Action::Revoke => {
+                if let Some(rec) = devs.get_mut(&dev_id) {
+                    rec.revoked = true;
+                } else {
+                    devs.insert(
+                        dev_id,
+                        DeviceRecord {
+                            sign_key,
+                            revoked: true,
+                            ck_seq: 0,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Seed or overwrite a materialized `v2_devices` record directly (for testing `v2_devices` lookup paths).
+    pub fn seed_device_record(
+        &self,
+        scope: &Scope,
+        device: DeviceId,
+        record: DeviceRecord,
+    ) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let ck_seq = record.ck_seq;
+        guard
+            .devices
+            .entry(scope.clone())
+            .or_default()
+            .insert(device.clone(), record);
+        guard
+            .floors
+            .entry(scope.clone())
+            .or_default()
+            .insert(device, ck_seq);
         Ok(())
     }
 
@@ -246,6 +357,11 @@ impl MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if let Some(devs) = guard.devices.get_mut(scope) {
+            if let Some(rec) = devs.get_mut(&device) {
+                rec.ck_seq = floor;
+            }
+        }
         guard
             .floors
             .entry(scope.clone())
@@ -313,6 +429,84 @@ impl SyncStore for MemorySyncStore {
         Self::build_roster(scope, entries)
     }
 
+    async fn load_admission_snapshot(
+        &self,
+        scope: &Scope,
+        caller_device: Option<&DeviceId>,
+        check_owner: bool,
+    ) -> Result<AdmissionSnapshot> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let devs = guard.devices.get(scope);
+        let has_any_device = devs.is_some_and(|m| !m.is_empty());
+        let caller_device_state = caller_device.map(|dev| {
+            let active = devs
+                .and_then(|m| m.get(dev))
+                .is_some_and(|rec| !rec.revoked);
+            if active {
+                CallerDeviceState::Active
+            } else {
+                CallerDeviceState::RevokedOrUnknown
+            }
+        });
+        Ok(AdmissionSnapshot {
+            owner: if check_owner {
+                guard.owner.clone()
+            } else {
+                None
+            },
+            erased_at: guard.erased.get(scope).copied(),
+            has_any_device,
+            caller_device_state,
+        })
+    }
+
+    async fn load_log_snapshot(
+        &self,
+        scope: &Scope,
+        candidate_op_ids: &[String],
+    ) -> Result<LogSnapshot> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let head =
+            guard
+                .logs
+                .get(scope)
+                .and_then(|rows| rows.last())
+                .map_or(LogHead::default(), |last| LogHead {
+                    seq: last.seq,
+                    link: last.link,
+                    bytes_cum: last.bytes_cum,
+                });
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let devices = guard.devices.get(scope).cloned().unwrap_or_default();
+        if devices.len() > MAX_ROSTER_ENTRIES {
+            return Err(ServerError::Corrupt);
+        }
+        let mut existing_ops = BTreeMap::new();
+        if !candidate_op_ids.is_empty() {
+            if let Some(rows) = guard.logs.get(scope) {
+                for id in candidate_op_ids {
+                    if let Some(found) = rows.iter().find(|r| r.op_id == *id) {
+                        existing_ops.insert(id.clone(), (found.seq, found.link));
+                    }
+                }
+            }
+        }
+        Ok(LogSnapshot {
+            head,
+            devices,
+            existing_ops,
+        })
+    }
+
     async fn load_log_head(&self, scope: &Scope) -> Result<LogHead> {
         let guard = self
             .inner
@@ -370,15 +564,13 @@ impl SyncStore for MemorySyncStore {
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
 
-        // Check active device on roster atomically inside the lock.
-        let roster = match guard.rosters.get(scope) {
-            Some(entries) => Self::build_roster(scope, entries)?,
-            None => None,
-        };
-        if roster
-            .as_ref()
-            .and_then(|r| r.device(&row.device))
-            .is_some_and(|d| d.revoked.is_some())
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        if guard
+            .devices
+            .get(scope)
+            .and_then(|m| m.get(&row.device))
+            .is_some_and(|d| d.revoked)
         {
             return Ok(AppendRowResult::DeviceRevoked);
         }
@@ -449,10 +641,9 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
-        Ok(guard
-            .rosters
-            .get(scope)
-            .is_some_and(|entries| !entries.is_empty()))
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        Ok(guard.devices.get(scope).is_some_and(|m| !m.is_empty()))
     }
 
     async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {

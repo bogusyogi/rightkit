@@ -2,11 +2,14 @@
 
 use futures_util::StreamExt;
 use rightkit_vault_sync_server::{
-    AdmittedRoute, HttpResponse, ServerError, ServiceConfig, SyncService, MAX_BODY_BYTES,
+    check_strict_ed25519_inputs, ed25519_strict_vectors, AdmittedRoute, Ed25519Verifier,
+    HttpResponse, ServerError, ServiceConfig, SyncService, MAX_BODY_BYTES,
 };
+use serde::Serialize;
 use worker::{event, Context, Date, Env, Headers, Method, Request, Response, Result};
 
 use crate::d1_store::D1SyncStore;
+use crate::webcrypto::WebCryptoEd25519Verifier;
 
 fn method_name(method: Method) -> &'static str {
     match method {
@@ -37,6 +40,82 @@ fn into_worker_response(resp: HttpResponse) -> Result<Response> {
     }
     Ok(Response::from_bytes(resp.body)?
         .with_status(resp.status)
+        .with_headers(headers))
+}
+
+#[derive(Serialize)]
+struct SelfTestVectorOutcome {
+    name: &'static str,
+    expected: bool,
+    actual: Option<bool>,
+    precheck: bool,
+    passed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SelfTestResponse {
+    ok: bool,
+    passed: usize,
+    total: usize,
+    results: Vec<SelfTestVectorOutcome>,
+}
+
+async fn run_ed25519_selftest() -> Result<Response> {
+    let verifier = WebCryptoEd25519Verifier::new();
+    let vectors = ed25519_strict_vectors();
+    let total = vectors.len();
+    let mut passed = 0usize;
+    let mut results = Vec::with_capacity(total);
+
+    for v in vectors {
+        let precheck = check_strict_ed25519_inputs(&v.pub_key, &v.signature);
+        match verifier
+            .verify_strict(&v.pub_key, &v.message, &v.signature)
+            .await
+        {
+            Ok(actual) => {
+                let ok = actual == v.expected_valid && precheck == v.expected_precheck;
+                if ok {
+                    passed = passed.saturating_add(1);
+                }
+                results.push(SelfTestVectorOutcome {
+                    name: v.name,
+                    expected: v.expected_valid,
+                    actual: Some(actual),
+                    precheck,
+                    passed: ok,
+                    error: None,
+                });
+            }
+            Err(err) => {
+                results.push(SelfTestVectorOutcome {
+                    name: v.name,
+                    expected: v.expected_valid,
+                    actual: None,
+                    precheck,
+                    passed: false,
+                    error: Some(err.to_string()),
+                });
+            }
+        }
+    }
+
+    let ok = passed == total;
+    let payload = SelfTestResponse {
+        ok,
+        passed,
+        total,
+        results,
+    };
+    let body = serde_json::to_vec(&payload)
+        .unwrap_or_else(|_| br#"{"ok":false,"passed":0,"total":0,"results":[]}"#.to_vec());
+    let headers = Headers::new();
+    headers.set("content-type", "application/json; charset=utf-8")?;
+    headers.set("cache-control", "no-store")?;
+    Ok(Response::from_bytes(body)?
+        .with_status(if ok { 200 } else { 500 })
         .with_headers(headers))
 }
 
@@ -79,18 +158,30 @@ async fn read_bounded_body(
 
 #[event(fetch)]
 pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let method = method_name(req.method());
+    let url = req.url()?;
+    let path = url.path().to_owned();
+    let query = url.query().map(str::to_owned);
+
+    // Internal WebCrypto parity self-test; disabled (404) unless ENABLE_CRYPTO_SELFTEST=1.
+    if method == "GET"
+        && path.trim_end_matches('/') == "/__selftest/ed25519"
+        && env
+            .var("ENABLE_CRYPTO_SELFTEST")
+            .ok()
+            .is_some_and(|v| v.to_string().trim() == "1")
+    {
+        return run_ed25519_selftest().await;
+    }
+
     let config = match build_config(&env) {
         Ok(cfg) => cfg,
         Err(err) => return into_worker_response(HttpResponse::from_error(&err)),
     };
     let db = env.d1("DB_0")?;
     let store = D1SyncStore::new(db);
-    let service = SyncService::new(store, config);
+    let service = SyncService::with_verifier(store, config, WebCryptoEd25519Verifier::new());
 
-    let method = method_name(req.method());
-    let url = req.url()?;
-    let path = url.path().to_owned();
-    let query = url.query().map(str::to_owned);
     let authorization = req.headers().get("authorization").ok().flatten();
     let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
 

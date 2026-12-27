@@ -14,6 +14,7 @@
 )]
 
 pub mod auth;
+pub mod crypto;
 pub mod error;
 pub mod service;
 #[cfg(feature = "sqlite")]
@@ -21,6 +22,10 @@ pub mod sqlite;
 pub mod store;
 
 pub use auth::{authenticate, valid_name, Principal, Scope, AUDIENCE, MAX_TOKEN_LIFETIME_S, SCOPE};
+pub use crypto::{
+    check_strict_ed25519_inputs, ed25519_strict_vectors, DalekVerifier, Ed25519StrictVector,
+    Ed25519Verifier,
+};
 pub use error::{Result, ServerError};
 pub use service::{
     AdmittedRoute, HealthResponse, HttpRequest, HttpResponse, LogOutcome, LogWrite, ServiceConfig,
@@ -31,6 +36,7 @@ pub use service::{
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteSyncStore;
 pub use store::{
-    decode_hash_hex, decode_stored_op, encode_hash_hex, encode_stored_op_meta, AppendRowResult,
-    LogHead, MemorySyncStore, NewLogRow, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
+    decode_hash_hex, decode_stored_op, encode_hash_hex, encode_stored_op_meta, AdmissionSnapshot,
+    AppendRowResult, CallerDeviceState, DeviceRecord, LogHead, LogSnapshot, MemorySyncStore,
+    NewLogRow, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
 };

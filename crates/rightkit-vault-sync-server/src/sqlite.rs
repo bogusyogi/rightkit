@@ -16,8 +16,9 @@ use crate::auth::Scope;
 use crate::error::{Result, ServerError};
 use crate::service::MAX_SEQUENCE;
 use crate::store::{
-    decode_hash_hex, decode_stored_op, encode_hash_hex, AppendRowResult, LogHead, NewLogRow,
-    StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
+    decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRowResult,
+    CallerDeviceState, DeviceRecord, LogHead, LogSnapshot, NewLogRow, StoredLogRow, SyncStore,
+    MAX_ROSTER_ENTRIES,
 };
 
 /// Schema subset from `packages/sync-worker/migrations/` (`0002`, `0003`, `0005`).
@@ -176,6 +177,80 @@ impl SqliteSyncStore {
         Ok(())
     }
 
+    /// Seed an `erased_accounts` marker (unix ms) for SQLite admission parity tests.
+    pub fn seed_erased_at(&self, scope: &Scope, erased_at_ms: i64) -> Result<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO erased_accounts (app, account_id, erased_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (app, account_id) DO UPDATE SET erased_at = excluded.erased_at",
+            params![scope.app(), scope.account(), erased_at_ms],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Seed the `v2_deployment_owner` singleton row for SQLite single-owner parity tests.
+    pub fn seed_deployment_owner(
+        &self,
+        app: &str,
+        account_id: &str,
+        root_device: &DeviceId,
+        claimed_at_ms: i64,
+    ) -> Result<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO v2_deployment_owner (singleton, app, account_id, root_device, claimed_at)
+             VALUES (1, ?1, ?2, ?3, ?4)
+             ON CONFLICT (singleton) DO UPDATE SET app = excluded.app, account_id = excluded.account_id",
+            params![app, account_id, root_device.as_str(), claimed_at_ms],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Update a device's checkpoint floor `ck_seq` in `v2_devices`.
+    pub fn seed_floor(&self, scope: &Scope, device: &DeviceId, ck_seq: u64) -> Result<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE v2_devices SET ck_seq = ?4
+             WHERE app = ?1 AND account_id = ?2 AND device = ?3",
+            params![
+                scope.app(),
+                scope.account(),
+                device.as_str(),
+                to_sql_i64(ck_seq)?
+            ],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Mark a device revoked directly in `v2_devices` (`revoked_seq IS NOT NULL`) to verify
+    /// that push, pull, and admission enforce revocation from the materialized `v2_devices` table.
+    pub fn revoke_device_row(
+        &self,
+        scope: &Scope,
+        device: &DeviceId,
+        revoked_seq: u64,
+        revoked_at_ms: i64,
+    ) -> Result<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE v2_devices SET revoked_seq = ?4, revoked_at = ?5
+             WHERE app = ?1 AND account_id = ?2 AND device = ?3",
+            params![
+                scope.app(),
+                scope.account(),
+                device.as_str(),
+                to_sql_i64(revoked_seq)?,
+                revoked_at_ms,
+            ],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
     fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.conn
             .lock()
@@ -263,6 +338,151 @@ impl SyncStore for SqliteSyncStore {
             current.apply(&entry).map_err(|_| ServerError::Corrupt)?;
         }
         Ok(roster)
+    }
+
+    async fn load_admission_snapshot(
+        &self,
+        scope: &Scope,
+        caller_device: Option<&DeviceId>,
+        check_owner: bool,
+    ) -> Result<AdmissionSnapshot> {
+        let conn = self.lock_conn()?;
+        let erased_at: Option<i64> = conn
+            .query_row(
+                "SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let dev_param = caller_device.map_or("", DeviceId::as_str);
+        let (known, active): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*) AS known,
+                        COALESCE(SUM(CASE WHEN device = ?3 AND revoked_seq IS NULL THEN 1 ELSE 0 END), 0) AS active
+                 FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account(), dev_param],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        let owner = if check_owner {
+            conn.query_row(
+                "SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?
+        } else {
+            None
+        };
+
+        let caller_device_state = caller_device.map(|_| {
+            if active > 0 {
+                CallerDeviceState::Active
+            } else {
+                CallerDeviceState::RevokedOrUnknown
+            }
+        });
+
+        Ok(AdmissionSnapshot {
+            owner,
+            erased_at,
+            has_any_device: known > 0,
+            caller_device_state,
+        })
+    }
+
+    async fn load_log_snapshot(
+        &self,
+        scope: &Scope,
+        candidate_op_ids: &[String],
+    ) -> Result<LogSnapshot> {
+        let conn = self.lock_conn()?;
+        let head = Self::read_head_locked(&conn, scope)?;
+
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let limit = i64::try_from(MAX_ROSTER_ENTRIES)
+            .map_err(|_| ServerError::Corrupt)?
+            .saturating_add(1);
+        let mut dev_stmt = conn
+            .prepare(
+                "SELECT device, sign_key, revoked_seq, ck_seq FROM v2_devices
+                 WHERE app = ?1 AND account_id = ?2 LIMIT ?3",
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let mut dev_rows = dev_stmt
+            .query(params![scope.app(), scope.account(), limit])
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let mut devices = BTreeMap::new();
+        let mut count = 0usize;
+        while let Some(row) = dev_rows
+            .next()
+            .map_err(|e| ServerError::Storage(e.to_string()))?
+        {
+            count = count.saturating_add(1);
+            if count > MAX_ROSTER_ENTRIES {
+                return Err(ServerError::Corrupt);
+            }
+            let dev_str = row
+                .get::<_, String>(0)
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            let sign_key_hex = row
+                .get::<_, String>(1)
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            let revoked_seq = row
+                .get::<_, Option<i64>>(2)
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            let ck_seq = from_sql_u64(
+                row.get::<_, i64>(3)
+                    .map_err(|e| ServerError::Storage(e.to_string()))?,
+            )?;
+            let dev = DeviceId::parse(&dev_str).map_err(|_| ServerError::Corrupt)?;
+            let sign_key = decode_hash_hex(&sign_key_hex)?;
+            devices.insert(
+                dev,
+                DeviceRecord {
+                    sign_key,
+                    revoked: revoked_seq.is_some(),
+                    ck_seq,
+                },
+            );
+        }
+
+        let mut existing_ops = BTreeMap::new();
+        if !candidate_op_ids.is_empty() {
+            let mut op_stmt = conn
+                .prepare(
+                    "SELECT seq, link FROM v2_log
+                     WHERE app = ?1 AND account_id = ?2 AND op_id = ?3",
+                )
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            for op_id in candidate_op_ids {
+                if let Some((seq, link_hex)) = op_stmt
+                    .query_row(params![scope.app(), scope.account(), op_id], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .optional()
+                    .map_err(|e| ServerError::Storage(e.to_string()))?
+                {
+                    existing_ops.insert(
+                        op_id.clone(),
+                        (from_sql_u64(seq)?, decode_hash_hex(&link_hex)?),
+                    );
+                }
+            }
+        }
+
+        Ok(LogSnapshot {
+            head,
+            devices,
+            existing_ops,
+        })
     }
 
     async fn load_log_head(&self, scope: &Scope) -> Result<LogHead> {
@@ -596,6 +816,169 @@ mod tests {
         assert_eq!(page.ops.first().map(|o| &o.op), Some(&op1));
         assert_eq!(page.head_seq, 1);
         assert!(!page.more);
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_batched_admission_and_v2_devices_revocation_parity(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::auth::mint_test_jwt;
+        use crate::service::HttpRequest;
+
+        const SECRET: &str = "sqlite-test-secret-0123456789abcdef";
+        const NOW_S: i64 = 1_700_000_000;
+        const NOW_MS: i64 = NOW_S * 1000;
+
+        let store = SqliteSyncStore::open_in_memory()?;
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, &RosterEntry::bootstrap("alice", &d1), NOW_MS)?;
+        // Enroll d2 directly in v2_devices via a roster entry, then revoke ONLY in v2_devices
+        // (without adding a v2_roster revoke row) to prove push/pull/admission trust v2_devices.
+        let mut enroll_d2 = RosterEntry::bootstrap("alice", &d2);
+        enroll_d2.seq = 2;
+        store.seed_roster_entry(&scope, &enroll_d2, NOW_MS)?;
+        store.revoke_device_row(&scope, d2.id(), 3, NOW_MS)?;
+        store.seed_floor(&scope, d1.id(), 0)?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.single_owner = true;
+        let svc = SyncService::new(store, cfg);
+
+        let mint = |account: &str, dev: Option<&DeviceId>, iat: i64| -> Result<String> {
+            let mut claims = serde_json::json!({
+                "sub": account,
+                "app": "ward",
+                "aud": "rightkit-sync",
+                "scp": "sync",
+                "iat": iat,
+                "exp": iat + 3600,
+            });
+            if let Some(d) = dev {
+                if let Some(obj) = claims.as_object_mut() {
+                    obj.insert("dev".to_owned(), serde_json::json!(d.as_str()));
+                }
+            }
+            Ok(format!("Bearer {}", mint_test_jwt(SECRET, &claims)?))
+        };
+
+        // 1. Single-owner unclaimed -> 403 deployment_unclaimed.
+        let d1_auth = mint("alice", Some(d1.id()), NOW_S)?;
+        let unclaimed = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(d1_auth.clone()),
+            body: b"{}".to_vec(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(unclaimed.status, 403);
+
+        // 2. Claim deployment for ("ward", "alice"); bob gets 403 owner_mismatch.
+        svc.store()
+            .seed_deployment_owner("ward", "alice", d1.id(), NOW_MS)?;
+        let bob_auth = mint("bob", None, NOW_S)?;
+        let wrong_owner = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(bob_auth),
+            body: b"{}".to_vec(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(wrong_owner.status, 403);
+
+        // 3. Device-less token refused with 401 device_token_needed once v2_devices has rows.
+        let deviceless = mint("alice", None, NOW_S)?;
+        let need_dev = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(deviceless),
+            body: b"{}".to_vec(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(need_dev.status, 401);
+
+        // 4. Device revoked ONLY in v2_devices is refused on admission (401 device_revoked),
+        //    on push (permanent device_revoked outcome), AND on pull (409 device_revoked).
+        let d2_auth = mint("alice", Some(d2.id()), NOW_S)?;
+        let d2_admit = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(d2_auth),
+            body: b"{}".to_vec(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(d2_admit.status, 401);
+        let d2_err: serde_json::Value = serde_json::from_slice(&d2_admit.body)?;
+        assert_eq!(
+            d2_err.pointer("/error/code"),
+            Some(&serde_json::json!("device_revoked"))
+        );
+
+        let d2_op = SignedOp::create(
+            &d2,
+            OpDraft {
+                account: "alice",
+                counter: 1,
+                collection: "vault",
+                item: "i-rev",
+                parents: Vec::new(),
+                kind: OpKind::Put,
+                key_epoch: 1,
+                roster_seq: 2,
+                ciphertext: b"revoked-op".to_vec(),
+            },
+        )?;
+        let d2_push = block_on(svc.push_log(
+            &scope,
+            &[PushItem {
+                seq: 1,
+                prev_link: ZERO_HASH,
+                op: d2_op,
+            }],
+            NOW_MS,
+        ))?;
+        assert!(matches!(
+            d2_push.outcomes.first(),
+            Some(LogOutcome::Rejected {
+                permanent: true,
+                code: "device_revoked",
+                ..
+            })
+        ));
+
+        let d2_pull = block_on(svc.pull_log(&scope, 0, 10, Some(d2.id())));
+        assert!(matches!(
+            d2_pull,
+            Err(ServerError::Refused {
+                status: 409,
+                code: "device_revoked",
+                ..
+            })
+        ));
+
+        // 5. Erased account marker in SQLite refuses tokens with iat * 1000 <= erased_at.
+        svc.store().seed_erased_at(&scope, NOW_MS)?;
+        let erased_push = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            query: None,
+            authorization: Some(d1_auth),
+            body: b"{}".to_vec(),
+            now_ms: NOW_MS,
+        }));
+        assert_eq!(erased_push.status, 401);
+        let erased_err: serde_json::Value = serde_json::from_slice(&erased_push.body)?;
+        assert_eq!(
+            erased_err.pointer("/error/code"),
+            Some(&serde_json::json!("token_revoked"))
+        );
         Ok(())
     }
 }

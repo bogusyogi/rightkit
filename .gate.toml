@@ -151,6 +151,12 @@ kind = "node"
 cmd = "node scripts/mesh-ffi-header.mjs"
 reads = ["scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "swift/RightKitSwift"]
 
+[[check]]
+id = "vault-sync-worker-packager"
+kind = "node"
+cmd = "node --test crates/rightkit-vault-sync-worker/scripts/package-worker.test.mjs"
+reads = ["crates/rightkit-vault-sync-worker/scripts"]
+
 [workspace.host-tools]
 dir = "."
 kind = "cargo"

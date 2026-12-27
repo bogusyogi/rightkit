@@ -10,8 +10,9 @@ use async_trait::async_trait;
 use js_sys::Uint8Array;
 use rightkit_vault_sync::{DeviceId, Hash, Roster, RosterEntry, ZERO_HASH};
 use rightkit_vault_sync_server::{
-    decode_hash_hex, decode_stored_op, encode_hash_hex, AppendRowResult, LogHead, NewLogRow,
-    Result, Scope, ServerError, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
+    decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRowResult,
+    CallerDeviceState, DeviceRecord, LogHead, LogSnapshot, NewLogRow, Result, Scope, ServerError,
+    StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
@@ -213,6 +214,28 @@ struct OwnerRow {
     account_id: String,
 }
 
+#[derive(Deserialize)]
+struct AdmitDeviceRow {
+    known: D1U64,
+    active: D1U64,
+}
+
+#[derive(Deserialize)]
+struct DeviceKeyRow {
+    device: String,
+    sign_key: String,
+    #[serde(default)]
+    revoked_seq: Option<D1U64>,
+    ck_seq: D1U64,
+}
+
+#[derive(Deserialize)]
+struct ExistingOpRow {
+    op_id: String,
+    seq: D1U64,
+    link: String,
+}
+
 #[async_trait(?Send)]
 impl SyncStore for D1SyncStore {
     async fn load_roster(&self, scope: &Scope) -> Result<Option<Roster>> {
@@ -248,6 +271,212 @@ impl SyncStore for D1SyncStore {
             current.apply(&entry).map_err(|_| ServerError::Corrupt)?;
         }
         Ok(roster)
+    }
+
+    async fn load_admission_snapshot(
+        &self,
+        scope: &Scope,
+        caller_device: Option<&DeviceId>,
+        check_owner: bool,
+    ) -> Result<AdmissionSnapshot> {
+        let erased_stmt = self
+            .db
+            .prepare("SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let dev_param = caller_device.map_or("", DeviceId::as_str);
+        let devices_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS known,
+                        COALESCE(SUM(CASE WHEN device = ?3 AND revoked_seq IS NULL THEN 1 ELSE 0 END), 0) AS active
+                 FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(dev_param),
+            ])
+            .map_err(d1_err)?;
+
+        let mut stmts = Vec::with_capacity(if check_owner { 3 } else { 2 });
+        stmts.push(erased_stmt);
+        stmts.push(devices_stmt);
+        if check_owner {
+            stmts
+                .push(self.db.prepare(
+                    "SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1",
+                ));
+        }
+
+        let results = self.db.batch(stmts).await.map_err(d1_err)?;
+
+        let erased_rows: Vec<ErasedRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let erased_at = erased_rows
+            .into_iter()
+            .next()
+            .map(|r| i64::try_from(r.erased_at.0).map_err(|_| ServerError::Corrupt))
+            .transpose()?;
+
+        let dev_rows: Vec<AdmitDeviceRow> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let (known, active) = dev_rows
+            .into_iter()
+            .next()
+            .map_or((0, 0), |r| (r.known.0, r.active.0));
+
+        let owner = if check_owner {
+            let owner_rows: Vec<OwnerRow> = results
+                .get(2)
+                .ok_or(ServerError::Corrupt)?
+                .results()
+                .map_err(d1_err)?;
+            owner_rows.into_iter().next().map(|r| (r.app, r.account_id))
+        } else {
+            None
+        };
+
+        let caller_device_state = caller_device.map(|_| {
+            if active > 0 {
+                CallerDeviceState::Active
+            } else {
+                CallerDeviceState::RevokedOrUnknown
+            }
+        });
+
+        Ok(AdmissionSnapshot {
+            owner,
+            erased_at,
+            has_any_device: known > 0,
+            caller_device_state,
+        })
+    }
+
+    async fn load_log_snapshot(
+        &self,
+        scope: &Scope,
+        candidate_op_ids: &[String],
+    ) -> Result<LogSnapshot> {
+        let head_stmt = self
+            .db
+            .prepare(
+                "SELECT seq, link, bytes_cum FROM v2_log
+                 WHERE app = ?1 AND account_id = ?2 ORDER BY seq DESC LIMIT 1",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let limit = u64::try_from(MAX_ROSTER_ENTRIES.saturating_add(1))
+            .map_err(|_| ServerError::Corrupt)?;
+        let dev_stmt = self
+            .db
+            .prepare(
+                "SELECT device, sign_key, revoked_seq, ck_seq FROM v2_devices
+                 WHERE app = ?1 AND account_id = ?2 LIMIT ?3",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_u64(limit)?,
+            ])
+            .map_err(d1_err)?;
+
+        let has_candidates = !candidate_op_ids.is_empty();
+        let mut stmts = Vec::with_capacity(if has_candidates { 3 } else { 2 });
+        stmts.push(head_stmt);
+        stmts.push(dev_stmt);
+        if has_candidates {
+            let ids_json = serde_json::to_string(candidate_op_ids)
+                .map_err(|e| ServerError::Encoding(e.to_string()))?;
+            let dup_stmt = self
+                .db
+                .prepare(
+                    "SELECT op_id, seq, link FROM v2_log
+                     WHERE app = ?1 AND account_id = ?2
+                       AND op_id IN (SELECT value FROM json_each(?3))",
+                )
+                .bind(&[
+                    JsValue::from_str(scope.app()),
+                    JsValue::from_str(scope.account()),
+                    JsValue::from_str(&ids_json),
+                ])
+                .map_err(d1_err)?;
+            stmts.push(dup_stmt);
+        }
+
+        let results = self.db.batch(stmts).await.map_err(d1_err)?;
+
+        let head_rows: Vec<HeadRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let head = match head_rows.into_iter().next() {
+            Some(row) => LogHead {
+                seq: row.seq.0,
+                link: decode_hash_hex(&row.link)?,
+                bytes_cum: row.bytes_cum.0,
+            },
+            None => LogHead::default(),
+        };
+
+        let dev_rows: Vec<DeviceKeyRow> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if dev_rows.len() > MAX_ROSTER_ENTRIES {
+            return Err(ServerError::Corrupt);
+        }
+        let mut devices = BTreeMap::new();
+        for row in dev_rows {
+            let dev = DeviceId::parse(&row.device).map_err(|_| ServerError::Corrupt)?;
+            let sign_key = decode_hash_hex(&row.sign_key)?;
+            devices.insert(
+                dev,
+                DeviceRecord {
+                    sign_key,
+                    revoked: row.revoked_seq.is_some(),
+                    ck_seq: row.ck_seq.0,
+                },
+            );
+        }
+
+        let mut existing_ops = BTreeMap::new();
+        if has_candidates {
+            let dup_rows: Vec<ExistingOpRow> = results
+                .get(2)
+                .ok_or(ServerError::Corrupt)?
+                .results()
+                .map_err(d1_err)?;
+            for row in dup_rows {
+                existing_ops.insert(row.op_id, (row.seq.0, decode_hash_hex(&row.link)?));
+            }
+        }
+
+        Ok(LogSnapshot {
+            head,
+            devices,
+            existing_ops,
+        })
     }
 
     async fn load_log_head(&self, scope: &Scope) -> Result<LogHead> {

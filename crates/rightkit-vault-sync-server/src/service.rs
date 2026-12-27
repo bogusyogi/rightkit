@@ -3,16 +3,18 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ed25519_dalek::{Signature, VerifyingKey};
 use rightkit_vault_sync::{
-    chain_link, DeviceId, Hash, OpKind, OpPage, PushItem, ServerOp, SignedOp, MAX_CIPHERTEXT,
-    ZERO_HASH,
+    chain_link, DeviceId, Hash, OpKind, OpPage, PushItem, ServerOp, MAX_CIPHERTEXT, ZERO_HASH,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{authenticate, Principal, Scope};
+use crate::crypto::{DalekVerifier, Ed25519Verifier};
 use crate::error::{Result, ServerError, WireErrorBody, WireErrorInner};
-use crate::store::{encode_stored_op_meta, AppendRowResult, LogHead, NewLogRow, SyncStore};
+use crate::store::{
+    encode_stored_op_meta, AppendRowResult, CallerDeviceState, LogHead, LogSnapshot, NewLogRow,
+    SyncStore,
+};
 
 pub const PROTOCOL_V2: &str = "rightkit-sync-v2/1";
 pub const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
@@ -216,15 +218,30 @@ impl HttpResponse {
     }
 }
 
-/// Portable `rightkit-sync-v2/1` server over any [`SyncStore`].
-pub struct SyncService<S: SyncStore> {
+/// Portable `rightkit-sync-v2/1` server over any [`SyncStore`] and [`Ed25519Verifier`].
+pub struct SyncService<S: SyncStore, V: Ed25519Verifier = DalekVerifier> {
     store: S,
     config: ServiceConfig,
+    verifier: V,
 }
 
-impl<S: SyncStore> SyncService<S> {
+impl<S: SyncStore> SyncService<S, DalekVerifier> {
     pub fn new(store: S, config: ServiceConfig) -> Self {
-        Self { store, config }
+        Self {
+            store,
+            config,
+            verifier: DalekVerifier,
+        }
+    }
+}
+
+impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
+    pub fn with_verifier(store: S, config: ServiceConfig, verifier: V) -> Self {
+        Self {
+            store,
+            config,
+            verifier,
+        }
     }
 
     pub fn store(&self) -> &S {
@@ -337,11 +354,28 @@ impl<S: SyncStore> SyncService<S> {
             ));
         }
 
-        let roster = self.store.load_roster(scope).await?;
-        let floors = self.store.load_floors(scope).await?;
-        let mut head = self.store.load_log_head(scope).await?;
-        let account_floor = floors.values().copied().max().unwrap_or(0);
-        if head.seq < account_floor {
+        let candidate_op_ids: Vec<String> = parsed
+            .iter()
+            .filter_map(|entry| match entry {
+                ParsedPushItem::Valid(item) => Some(item.op.op_id.clone()),
+                ParsedPushItem::Invalid(_, _) => None,
+            })
+            .collect();
+
+        // Single batched snapshot: `v2_log` head + materialized `v2_devices` + existing `op_id`s.
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let mut snapshot = self
+            .store
+            .load_log_snapshot(scope, &candidate_op_ids)
+            .await?;
+        let account_floor = snapshot
+            .devices
+            .values()
+            .map(|d| d.ck_seq)
+            .max()
+            .unwrap_or(0);
+        if snapshot.head.seq < account_floor {
             return Err(ServerError::refused(
                 409,
                 "log_behind_checkpoint",
@@ -355,15 +389,8 @@ impl<S: SyncStore> SyncService<S> {
         for entry in parsed {
             let outcome = match entry {
                 ParsedPushItem::Valid(item) => {
-                    self.push_one(
-                        scope,
-                        roster.as_ref(),
-                        &mut head,
-                        &mut seen_ids,
-                        item,
-                        now_ms,
-                    )
-                    .await?
+                    self.push_one(scope, &mut snapshot, &mut seen_ids, item, now_ms)
+                        .await?
                 }
                 ParsedPushItem::Invalid(code, message) => rejected(true, code, message),
             };
@@ -372,16 +399,15 @@ impl<S: SyncStore> SyncService<S> {
 
         Ok(LogWrite {
             outcomes,
-            head_seq: head.seq,
-            head_link: head.link,
+            head_seq: snapshot.head.seq,
+            head_link: snapshot.head.link,
         })
     }
 
     async fn push_one(
         &self,
         scope: &Scope,
-        roster: Option<&rightkit_vault_sync::Roster>,
-        head: &mut LogHead,
+        snapshot: &mut LogSnapshot,
         seen_ids: &mut BTreeSet<String>,
         item: &PushItem,
         now_ms: i64,
@@ -413,7 +439,7 @@ impl<S: SyncStore> SyncService<S> {
         if seen_ids.contains(&op.op_id) {
             return Ok(rejected(true, "invalid_op", "op repeated within one push"));
         }
-        if let Some((server_seq, link)) = self.store.find_op_by_id(scope, &op.op_id).await? {
+        if let Some(&(server_seq, link)) = snapshot.existing_ops.get(&op.op_id) {
             return Ok(LogOutcome::Duplicate { server_seq, link });
         }
         seen_ids.insert(op.op_id.clone());
@@ -425,23 +451,33 @@ impl<S: SyncStore> SyncService<S> {
                 "op is for another account",
             ));
         }
-        let Some(device) = roster.and_then(|r| r.device(&op.device)) else {
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let Some(device) = snapshot.devices.get(&op.device) else {
             return Ok(rejected(
                 false,
                 "device_unknown",
                 "device is not in the roster",
             ));
         };
-        if device.revoked.is_some() {
+        if device.revoked {
             return Ok(rejected(true, "device_revoked", "device was revoked"));
         }
-        if !verify_op_signature(&device.sign_key, op) {
+        let Ok(sig_bytes): core::result::Result<[u8; 64], _> = op.signature.as_slice().try_into()
+        else {
+            return Ok(rejected(true, "bad_signature", "signature does not verify"));
+        };
+        let verified = self
+            .verifier
+            .verify_strict(&device.sign_key, &op.signing_bytes(), &sig_bytes)
+            .await?;
+        if !verified {
             return Ok(rejected(true, "bad_signature", "signature does not verify"));
         }
         if item.seq == 0 || item.seq > MAX_SEQUENCE {
             return Ok(rejected(true, "invalid_op", "seq is out of range"));
         }
-        if item.seq != head.seq.saturating_add(1) || item.prev_link != head.link {
+        if item.seq != snapshot.head.seq.saturating_add(1) || item.prev_link != snapshot.head.link {
             return Ok(rejected(
                 false,
                 "chain_mismatch",
@@ -450,7 +486,8 @@ impl<S: SyncStore> SyncService<S> {
         }
 
         let size_bytes = u64::try_from(op.ciphertext.len()).map_err(|_| ServerError::Corrupt)?;
-        let used = head
+        let used = snapshot
+            .head
             .bytes_cum
             .checked_add(size_bytes)
             .ok_or(ServerError::Corrupt)?;
@@ -465,12 +502,12 @@ impl<S: SyncStore> SyncService<S> {
             ));
         }
 
-        let link = chain_link(&head.link, item.seq, &op.envelope_hash());
+        let link = chain_link(&snapshot.head.link, item.seq, &op.envelope_hash());
         let new_row = NewLogRow {
             seq: item.seq,
             op_id: op.op_id.clone(),
             link,
-            prev_link: head.link,
+            prev_link: snapshot.head.link,
             device: op.device.clone(),
             size_bytes,
             bytes_cum: used,
@@ -481,25 +518,31 @@ impl<S: SyncStore> SyncService<S> {
 
         match self.store.append_log_row(scope, &new_row).await? {
             AppendRowResult::Accepted => {
-                *head = LogHead {
+                snapshot.head = LogHead {
                     seq: item.seq,
                     link,
                     bytes_cum: used,
                 };
+                snapshot
+                    .existing_ops
+                    .insert(op.op_id.clone(), (item.seq, link));
                 Ok(LogOutcome::Accepted {
                     server_seq: item.seq,
                     link,
                 })
             }
             AppendRowResult::Duplicate { server_seq, link } => {
-                *head = self.store.load_log_head(scope).await?;
+                snapshot.head = self.store.load_log_head(scope).await?;
+                snapshot
+                    .existing_ops
+                    .insert(op.op_id.clone(), (server_seq, link));
                 Ok(LogOutcome::Duplicate { server_seq, link })
             }
             AppendRowResult::DeviceRevoked => {
                 Ok(rejected(true, "device_revoked", "device was revoked"))
             }
             AppendRowResult::ChainMismatch { head: fresh } => {
-                *head = fresh;
+                snapshot.head = fresh;
                 Ok(rejected(
                     false,
                     "chain_mismatch",
@@ -533,9 +576,17 @@ impl<S: SyncStore> SyncService<S> {
         }
         let capped_limit = limit.min(MAX_LOG_PAGE);
 
-        let head = self.store.load_log_head(scope).await?;
-        let floors = self.store.load_floors(scope).await?;
-        let account_floor = floors.values().copied().max().unwrap_or(0);
+        // Single batched snapshot: `v2_log` head + materialized `v2_devices` keys/floors.
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let snapshot = self.store.load_log_snapshot(scope, &[]).await?;
+        let head = snapshot.head;
+        let account_floor = snapshot
+            .devices
+            .values()
+            .map(|d| d.ck_seq)
+            .max()
+            .unwrap_or(0);
         if head.seq < account_floor {
             return Err(ServerError::refused(
                 409,
@@ -545,12 +596,7 @@ impl<S: SyncStore> SyncService<S> {
         }
 
         if let Some(dev) = device {
-            let roster = self.store.load_roster(scope).await?;
-            if roster
-                .as_ref()
-                .and_then(|r| r.device(dev))
-                .is_some_and(|rec| rec.revoked.is_some())
-            {
+            if snapshot.devices.get(dev).is_some_and(|rec| rec.revoked) {
                 return Err(ServerError::refused(
                     409,
                     "device_revoked",
@@ -609,7 +655,9 @@ impl<S: SyncStore> SyncService<S> {
             return Err(ServerError::Corrupt);
         }
 
-        let floor = device.and_then(|d| floors.get(d).copied()).unwrap_or(0);
+        let floor = device
+            .and_then(|d| snapshot.devices.get(d).map(|rec| rec.ck_seq))
+            .unwrap_or(0);
 
         Ok(OpPage {
             ops,
@@ -633,7 +681,18 @@ impl<S: SyncStore> SyncService<S> {
                     ));
                 }
             }
-            let Some((owner_app, owner_account)) = self.store.load_deployment_owner().await? else {
+        }
+
+        // Single batched admission read (`erased_accounts`, `v2_devices`, optional `v2_deployment_owner`).
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let snap = self
+            .store
+            .load_admission_snapshot(scope, principal.device.as_ref(), self.config.single_owner)
+            .await?;
+
+        if self.config.single_owner {
+            let Some((owner_app, owner_account)) = snap.owner else {
                 return Err(ServerError::refused(
                     403,
                     "deployment_unclaimed",
@@ -649,7 +708,7 @@ impl<S: SyncStore> SyncService<S> {
             }
         }
 
-        if let Some(erased_at) = self.store.load_erased_at(scope).await? {
+        if let Some(erased_at) = snap.erased_at {
             if erased_at >= principal.iat.saturating_mul(1000) {
                 return Err(ServerError::refused(
                     401,
@@ -659,32 +718,24 @@ impl<S: SyncStore> SyncService<S> {
             }
         }
 
-        match principal.device.as_ref() {
-            Some(dev) => {
-                let roster = self.store.load_roster(scope).await?;
-                let active = roster
-                    .as_ref()
-                    .and_then(|r| r.device(dev))
-                    .is_some_and(|rec| rec.revoked.is_none());
-                if !active {
-                    return Err(ServerError::refused(
-                        401,
-                        "device_revoked",
-                        "this device is not on the account",
-                    ));
-                }
-            }
+        match snap.caller_device_state {
+            Some(CallerDeviceState::Active) => Ok(()),
+            Some(CallerDeviceState::RevokedOrUnknown) => Err(ServerError::refused(
+                401,
+                "device_revoked",
+                "this device is not on the account",
+            )),
             None => {
-                if self.store.has_any_device(scope).await? {
+                if snap.has_any_device {
                     return Err(ServerError::refused(
                         401,
                         "device_token_needed",
                         "sign in with the device key",
                     ));
                 }
+                Ok(())
             }
         }
-        Ok(())
     }
 
     /// Match route + method and run authentication and admission BEFORE reading any request body.
@@ -799,17 +850,6 @@ const fn rejected(permanent: bool, code: &'static str, message: &'static str) ->
         code,
         message,
     }
-}
-
-fn verify_op_signature(sign_key: &[u8; 32], op: &SignedOp) -> bool {
-    let Ok(key) = VerifyingKey::from_bytes(sign_key) else {
-        return false;
-    };
-    let Ok(raw): core::result::Result<[u8; 64], _> = op.signature.as_slice().try_into() else {
-        return false;
-    };
-    key.verify_strict(&op.signing_bytes(), &Signature::from_bytes(&raw))
-        .is_ok()
 }
 
 fn decode_hex_nibble(b: u8) -> Option<u8> {
@@ -953,8 +993,9 @@ pub(crate) fn block_on<F: core::future::Future>(fut: F) -> F::Output {
 mod tests {
     use super::*;
     use crate::auth::mint_test_jwt;
-    use crate::store::MemorySyncStore;
-    use rightkit_vault_sync::{DeviceKeys, OpDraft, PairingProof, RosterEntry};
+    use crate::store::{DeviceRecord, MemorySyncStore};
+    use async_trait::async_trait;
+    use rightkit_vault_sync::{DeviceKeys, OpDraft, PairingProof, RosterEntry, SignedOp};
 
     const SECRET: &str = "test-sync-jwt-secret-0123456789abcdef";
     const NOW_MS: i64 = 1_700_000_000_000;
@@ -1848,6 +1889,265 @@ mod tests {
         }
         let roster_res = block_on(over_store.load_roster(&over_scope));
         assert!(matches!(roster_res, Err(ServerError::Corrupt)));
+        Ok(())
+    }
+
+    #[test]
+    fn revoked_device_in_v2_devices_refused_on_admission_push_and_pull(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d_active = DeviceKeys::generate()?;
+        let d_revoked = DeviceKeys::generate()?;
+
+        // Seed ONLY materialized v2_devices records (no v2_roster rows) to prove push/pull/admission
+        // enforce keys and revocation through the materialized v2_devices path.
+        store.seed_device_record(
+            &scope,
+            d_active.id().clone(),
+            DeviceRecord {
+                sign_key: d_active.sign_public(),
+                revoked: false,
+                ck_seq: 0,
+            },
+        )?;
+        store.seed_device_record(
+            &scope,
+            d_revoked.id().clone(),
+            DeviceRecord {
+                sign_key: d_revoked.sign_public(),
+                revoked: true,
+                ck_seq: 0,
+            },
+        )?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+
+        // 1. Revoked device token refused at admission with 401 device_revoked (GET and POST).
+        let rev_auth = bearer("alice", "ward", Some(d_revoked.id()))?;
+        for (method, path) in [("GET", "/v2/sync/log"), ("POST", "/v2/sync/log/push")] {
+            let resp = block_on(svc.handle_request(HttpRequest {
+                method: method.to_owned(),
+                path: path.to_owned(),
+                query: None,
+                authorization: Some(rev_auth.clone()),
+                body: b"{not-json".to_vec(),
+                now_ms: NOW_MS,
+            }));
+            assert_eq!(resp.status, 401);
+            let body: serde_json::Value = serde_json::from_slice(&resp.body)?;
+            assert_eq!(
+                body.pointer("/error/code"),
+                Some(&serde_json::json!("device_revoked"))
+            );
+        }
+
+        // 2. Push signed by revoked device yields permanent device_revoked outcome.
+        let rev_op = make_op(&d_revoked, "alice", 1, "item-rev", b"sealed")?;
+        let push_res = block_on(svc.push_log(
+            &scope,
+            &[PushItem {
+                seq: 1,
+                prev_link: ZERO_HASH,
+                op: rev_op,
+            }],
+            NOW_MS,
+        ))?;
+        assert!(matches!(
+            push_res.outcomes.first(),
+            Some(LogOutcome::Rejected {
+                permanent: true,
+                code: "device_revoked",
+                ..
+            })
+        ));
+        assert_eq!(push_res.head_seq, 0);
+
+        // 3. Pull specifying revoked device query parameter yields 409 device_revoked.
+        let pull_res = block_on(svc.pull_log(&scope, 0, 10, Some(d_revoked.id())));
+        assert!(matches!(
+            pull_res,
+            Err(ServerError::Refused {
+                status: 409,
+                code: "device_revoked",
+                ..
+            })
+        ));
+
+        // 4. Active device in v2_devices succeeds on push and pull without any v2_roster replay.
+        let ok_op = make_op(&d_active, "alice", 1, "item-ok", b"sealed-ok")?;
+        let ok_push = block_on(svc.push_log(
+            &scope,
+            &[PushItem {
+                seq: 1,
+                prev_link: ZERO_HASH,
+                op: ok_op,
+            }],
+            NOW_MS,
+        ))?;
+        assert!(matches!(
+            ok_push.outcomes.first(),
+            Some(LogOutcome::Accepted { server_seq: 1, .. })
+        ));
+        let ok_pull = block_on(svc.pull_log(&scope, 0, 10, Some(d_active.id())))?;
+        assert_eq!(ok_pull.ops.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn admission_enforced_on_push_before_body_parsing(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        store.seed_device_record(
+            &scope,
+            d1.id().clone(),
+            DeviceRecord {
+                sign_key: d1.sign_public(),
+                revoked: false,
+                ck_seq: 0,
+            },
+        )?;
+        store.seed_device_record(
+            &scope,
+            d2.id().clone(),
+            DeviceRecord {
+                sign_key: d2.sign_public(),
+                revoked: true,
+                ck_seq: 0,
+            },
+        )?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.single_owner = true;
+        let svc = SyncService::new(store, cfg);
+
+        let d1_auth = bearer("alice", "ward", Some(d1.id()))?;
+        let d2_auth = bearer("alice", "ward", Some(d2.id()))?;
+        let deviceless_auth = bearer("alice", "ward", None)?;
+        let bob_auth = bearer("bob", "ward", None)?;
+
+        let push_invalid_body = |auth: String| {
+            block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/sync/log/push".to_owned(),
+                query: None,
+                authorization: Some(auth),
+                body: b"{not-json".to_vec(),
+                now_ms: NOW_MS,
+            }))
+        };
+
+        // 1. Unclaimed single-owner -> 403 deployment_unclaimed (not 400 bad_json).
+        let r1 = push_invalid_body(d1_auth.clone());
+        assert_eq!(r1.status, 403);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&r1.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("deployment_unclaimed"))
+        );
+
+        // 2. Claimed owner -> wrong account gets 403 owner_mismatch.
+        svc.store().seed_deployment_owner("ward", "alice")?;
+        let r2 = push_invalid_body(bob_auth);
+        assert_eq!(r2.status, 403);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&r2.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("owner_mismatch"))
+        );
+
+        // 3. Device-less token -> 401 device_token_needed.
+        let r3 = push_invalid_body(deviceless_auth);
+        assert_eq!(r3.status, 401);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&r3.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("device_token_needed"))
+        );
+
+        // 4. Revoked device token -> 401 device_revoked.
+        let r4 = push_invalid_body(d2_auth);
+        assert_eq!(r4.status, 401);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&r4.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("device_revoked"))
+        );
+
+        // 5. Erased account -> 401 token_revoked.
+        svc.store().seed_erased_at(&scope, NOW_MS)?;
+        let r5 = push_invalid_body(d1_auth);
+        assert_eq!(r5.status, 401);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&r5.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("token_revoked"))
+        );
+        Ok(())
+    }
+
+    struct UnavailableVerifier;
+
+    #[async_trait(?Send)]
+    impl Ed25519Verifier for UnavailableVerifier {
+        async fn verify_strict(
+            &self,
+            _pub_key: &[u8; 32],
+            _msg: &[u8],
+            _sig: &[u8; 64],
+        ) -> Result<bool> {
+            Err(ServerError::Refused {
+                status: 503,
+                code: "ed25519_unavailable",
+                message: "WebCrypto Ed25519 verification is unavailable",
+            })
+        }
+    }
+
+    #[test]
+    fn verifier_error_fails_closed_without_storing_ops(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store.seed_device_record(
+            &scope,
+            d1.id().clone(),
+            DeviceRecord {
+                sign_key: d1.sign_public(),
+                revoked: false,
+                ck_seq: 0,
+            },
+        )?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let svc = SyncService::with_verifier(
+            store,
+            ServiceConfig::new(SECRET, apps),
+            UnavailableVerifier,
+        );
+
+        let op1 = make_op(&d1, "alice", 1, "item-1", b"sealed")?;
+        let res = block_on(svc.push_log(
+            &scope,
+            &[PushItem {
+                seq: 1,
+                prev_link: ZERO_HASH,
+                op: op1,
+            }],
+            NOW_MS,
+        ));
+        assert!(matches!(
+            res,
+            Err(ServerError::Refused {
+                status: 503,
+                code: "ed25519_unavailable",
+                ..
+            })
+        ));
+        // Nothing was persisted when verification errored.
+        let head = block_on(svc.store().load_log_head(&scope))?;
+        assert_eq!(head.seq, 0);
         Ok(())
     }
 }
