@@ -921,7 +921,7 @@
     "rightkit-device": "0.5.4",
     "rightkit-device-link": "0.1.0",
     "rightkit-device-link-core": "0.2.0",
-    "rightkit-device-link-host": "0.1.0",
+    "rightkit-device-link-host": "0.1.1",
     "rightkit-device-link-types": "0.1.5",
     "rightkit-dictation-app-runtime": "0.4.0",
     "rightkit-dictation-command-host": "0.4.4",
@@ -1039,7 +1039,7 @@
     "rightkit-reddit-reader": "0.1.0",
     "rightkit-reframe": "0.3.1",
     "rightkit-remote-compute": "0.3.0",
-    "rightkit-remote-gateway": "0.2.0",
+    "rightkit-remote-gateway": "0.2.1",
     "rightkit-remote-run": "0.1.0",
     "rightkit-repo-graph": "0.5.0",
     "rightkit-repo-graph-grammars": "0.1.1",
@@ -2813,7 +2813,8 @@
       "0.1.8",
       "0.1.9",
       "0.1.10",
-      "0.1.11"
+      "0.1.11",
+      "0.2.0"
     ],
     "rightkit-repo-graph": [
       "0.3.2",
@@ -3212,6 +3213,9 @@
     ],
     "rightkit-evidence-governance": [
       "0.1.1"
+    ],
+    "rightkit-device-link-host": [
+      "0.1.0"
     ]
   }
 }

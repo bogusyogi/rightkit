@@ -75,13 +75,13 @@
 //! in memory per path and only the appended bytes are read (`tail`, #449). Each message is cut to
 //! `MAX_CHARS` characters.
 //!
-//! `stamp_for` reuses these readers on the SENDING side: every message the host app sends from
-//! a chat carries that chat's newest 3 user turns (`envelope::UserWords`, at most 1024 bytes
+//! `stamp_for` reuses these readers on the SENDING side: while the owner has turned the stamp on,
+//! every message the host app sends from a chat carries that chat's newest 3 user turns (`envelope::UserWords`, at most 1024 bytes
 //! each, 3 KiB in all) as the envelope's `said` field, filled from the transcript and never from
 //! message text, so a receiver can read the user's exact words with no lookup, also for a relay
 //! that `said <message-id>` cannot follow. A same-computer chat can check any other local chat
 //! with `said claude:<id>`, `codex:<id>`, `muse:<id>` or a bare id (`said` below). Policy key
-//! `stampUserWords` (default on) turns the stamp off.
+//! `stampUserWords` (default off) turns the stamp on.
 //!
 //! The Chat switch applies: with Chat off on a computer nothing is read there.
 

@@ -49,9 +49,15 @@ fn share_refusal() -> Refusal {
     Refusal::new("app_blocked", "nothing is opened from a network share")
 }
 
+/// Whether `app` names a program by where its file is, so it may be any file on the disk rather
+/// than an app the computer has registered.
+fn by_file_path(app: &str) -> bool {
+    app.to_ascii_lowercase().ends_with(".exe") && app.contains(['\\', '/'])
+}
+
 /// `apps.launch`. `args`: `app` (an app id). For the gateway the first call for an app answers
 /// `approval_required` and the call is repeated after the user approved it in the host app; the local
-/// door opens the app at once.
+/// door opens an app at once, and asks the same way for a program named by its file path.
 pub fn launch(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
     // Nothing types, launches or takes focus while the user holds the screen (spot takeover, #355).
     super::screen::user_in_control()?;
@@ -90,7 +96,7 @@ pub fn launch(settings: &Settings, origin: Origin, args: &Value) -> Result<Value
     if hard_floor(&target) || settings.app_blocked(&target) {
         return Err(blocked());
     }
-    if origin == Origin::Gateway {
+    if origin == Origin::Gateway || by_file_path(app) {
         let family = format!("launch:{}", app.to_lowercase());
         if !approvals::session_active_held(origin, &family)? {
             return Err(approvals::request_session_held(
@@ -611,7 +617,20 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::on_share;
+    use super::{by_file_path, on_share};
+
+    #[test]
+    fn a_program_named_by_its_file_is_told_from_an_installed_app() {
+        assert!(by_file_path(r"C:\Users\me\Downloads\setup.EXE"));
+        assert!(by_file_path("C:/tools/run.exe"));
+        for app in [
+            "spotify.exe",
+            "com.apple.Notes",
+            "Microsoft.Notes_8wekyb3d8bbwe!App",
+        ] {
+            assert!(!by_file_path(app), "{app}");
+        }
+    }
 
     #[test]
     fn a_program_on_a_share_is_seen_from_its_path() {

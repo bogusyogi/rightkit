@@ -2460,9 +2460,10 @@ impl Store {
     }
 
     /// Whether a message this computer sends carries the user's latest turns from the sending
-    /// chat's transcript (`said::stamp_for`, #400; `policy.json` key `stampUserWords`; on when absent).
+    /// chat's transcript (`said::stamp_for`, #400; `policy.json` key `stampUserWords`; off when absent:
+    /// words are sent only by an owner who turned it on).
     pub fn stamp_user_words(&self) -> bool {
-        self.policy_flag("stampUserWords", true)
+        self.policy_flag("stampUserWords", false)
     }
 
     /// Turn the stamp of the user's typed words into messages on or off on this computer.
@@ -2701,6 +2702,14 @@ pub(in crate::chat) mod read_fault_tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_users_words_are_stamped_only_after_the_owner_turns_it_on() {
+        let (_scratch, store) = Scratch::new("stamp-default");
+        assert!(!store.stamp_user_words());
+        store.set_stamp_user_words(true).expect("the policy file");
+        assert!(store.stamp_user_words());
     }
 
     #[test]
