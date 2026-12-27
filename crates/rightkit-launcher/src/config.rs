@@ -263,7 +263,11 @@ pub fn expand(body: &str, snippets: &[Snippet], visiting: &[String]) -> String {
         match target {
             Some(target) => {
                 let mut deeper = visiting.to_vec();
-                let own = if target.name.is_empty() { &target.keyword } else { &target.name };
+                let own = if target.name.is_empty() {
+                    &target.keyword
+                } else {
+                    &target.name
+                };
                 deeper.push(own.to_lowercase());
                 output.push_str(&expand(&target.body, snippets, &deeper));
             }
