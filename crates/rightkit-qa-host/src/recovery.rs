@@ -280,6 +280,20 @@ impl Recovery {
         Ok(file)
     }
 
+    /// Runs the guard's `work` under the guard lock and notes its failure before the lock is released, so whoever waits
+    /// for the lock reads the reason. The result is the guard's exit code: 1 is a noted failure, 2 one that was not noted.
+    pub fn guarded(&self, work: impl FnOnce() -> Result<(), String>) -> i32 {
+        let lock = self.guard_lock();
+        let done = lock.as_ref().map_err(String::clone).and_then(|_| work());
+        match done {
+            Ok(()) => 0,
+            Err(problem) => match self.note(&problem) {
+                Ok(()) => 1,
+                Err(_) => 2,
+            },
+        }
+    }
+
     pub fn note(&self, problem: &str) -> Result<(), String> {
         let path = self.folder.join(PROBLEM);
         fs::write(&path, problem).map_err(at(&path))
@@ -564,6 +578,26 @@ mod tests {
             fs::read(aside.join("webview2").join("lock")).unwrap(),
             b"held"
         );
+    }
+
+    #[test]
+    fn whoever_waits_for_the_guard_reads_why_it_failed() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = recovery(root.path());
+        let (held, is_held) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let guard = scope.spawn(|| {
+                recovery.guarded(|| {
+                    held.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    Err("the folder is held".to_string())
+                })
+            });
+            is_held.recv().unwrap();
+            let _lock = recovery.guard_lock().unwrap();
+            assert_eq!(recovery.problem(), "the folder is held");
+            assert_eq!(guard.join().unwrap(), 1);
+        });
     }
 
     #[test]

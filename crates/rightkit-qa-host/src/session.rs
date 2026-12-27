@@ -140,21 +140,14 @@ pub fn start_guard_outside_the_app_tree(app: u32) -> i32 {
 }
 
 pub fn guard<A: QaApp>(app: u32) -> i32 {
-    match watch::<A>(app) {
-        Ok(()) => 0,
-        Err(problem) => match recovery::<A>().note(&problem) {
-            Ok(()) => 1,
-            Err(_) => 2,
-        },
-    }
+    A::use_production_data();
+    let recovery = recovery::<A>();
+    recovery.guarded(|| watch::<A>(app, &recovery))
 }
 
-fn watch<A: QaApp>(app: u32) -> Result<(), String> {
-    A::use_production_data();
+fn watch<A: QaApp>(app: u32, recovery: &Recovery) -> Result<(), String> {
     let app = NonZeroU32::new(app).ok_or("no app to guard")?;
     let app = AdoptedIdentity::capture(app).map_err(|error| error.to_string())?;
-    let recovery = recovery::<A>();
-    let _lock = recovery.guard_lock()?;
     println!("{GUARD_READY}");
     std::io::stdin()
         .read_to_end(&mut Vec::new())
@@ -162,7 +155,7 @@ fn watch<A: QaApp>(app: u32) -> Result<(), String> {
     if let Some(app) = app {
         wait_until_gone(&app)?;
     }
-    guard_restarted_apps(&recovery, NEXT_APP_WAIT, &live_app_runs::<A>)?;
+    guard_restarted_apps(recovery, NEXT_APP_WAIT, &live_app_runs::<A>)?;
     if !recovery.pending() {
         return Ok(());
     }
