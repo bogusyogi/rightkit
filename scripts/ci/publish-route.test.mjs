@@ -45,7 +45,7 @@ test("crate units are read once per owning workspace and sit at crates/<x>, neve
   const dir = checkout(t);
   const answer = metadataOf(dir);
   const cwds = [];
-  const spawn = (command, args, options) => { cwds.push(path.relative(dir, options.cwd) || "."); return { status: 0, stdout: JSON.stringify(answer(options.cwd)) }; };
+  const spawn = (command, args, options) => { cwds.push(path.relative(dir, options.cwd).replaceAll("\\", "/") || "."); return { status: 0, stdout: JSON.stringify(answer(options.cwd)) }; };
   const perCrate = readCrateMetadata(dir, spawn);
   assert.deepEqual(cwds, [".", "crates/rightkit-mesh-ffi"]);
   assert.deepEqual([...perCrate].map(([name, c]) => [name, c.dir, c.workspace, c.lock]), [

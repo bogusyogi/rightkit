@@ -24,7 +24,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const checkout = path.join(dir, "app");
   fs.mkdirSync(checkout);
-  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull };
+  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
   const git = (...args) => execFileSync("git", args, { cwd: checkout, env });
   git("init", "-q");
   fs.copyFileSync(input, path.join(checkout, "app.json"));

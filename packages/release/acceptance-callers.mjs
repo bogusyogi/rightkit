@@ -68,6 +68,7 @@ export const APP_CALLERS = Object.freeze({
     "scripts/ci/publish.mjs": "a comment",
     "scripts/ci/rightkit-dispatch.mjs": "reads the qualification receipt the gate writes",
     "scripts/ci/rk-pipeline.mjs": "reads the qualification receipt the gate writes",
+    "scripts/ci/rk-release-canary-leg-fixtures.mjs": "writes the fake gate that the canary leg's tests run",
     "scripts/ci/rk-release-canary-leg.mjs": "asks --route and --help (open review item: the route probe is not in the acceptance run)",
     "scripts/ci/rk-release-canary.mjs": "judges --route answers",
     "scripts/ci/run-deterministic-scans.mjs": "imports externalInputs from the gate",
