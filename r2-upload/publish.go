@@ -24,19 +24,21 @@ type Service struct {
 	Cloudflare string
 	API        string
 	Public     string
+	GitHub     string
+	GH         func(args ...string) ([]byte, error)
 	Token      func(name string) (string, error)
 	Wait       func(time.Duration)
 }
 
 func NewService() *Service {
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("unexpected redirect") }}
+	client := &http.Client{CheckRedirect: followGitHub}
 	return &Service{Client: client, R2: "https://" + account + ".r2.cloudflarestorage.com", Cloudflare: "https://api.cloudflare.com/client/v4",
-		API: apiOrigin, Public: publicBase, Token: ReadToken, Wait: time.Sleep}
+		API: apiOrigin, Public: publicBase, GitHub: gitHub, GH: runGH, Token: ReadToken, Wait: time.Sleep}
 }
 
 // Result says what is, or would be, uploaded.
 type Result struct {
-	Status string   `json:"status"` // would-publish, already-published or published
+	Status string   `json:"status"` // would-publish, already-published, published, or a draft that waits for the other system
 	Upload []string `json:"upload"` // the keys whose bytes differ from the package
 	ID     string   `json:"registrationId,omitempty"`
 }
@@ -61,6 +63,9 @@ type live struct {
 func (s *Service) Publish(plan *Plan, apply bool) (*Result, error) {
 	if err := CheckNoQACode(plan); err != nil {
 		return nil, fmt.Errorf("not uploaded: %w", err)
+	}
+	if plan.Repository != "" {
+		return s.publishGitHub(plan, apply)
 	}
 	token, err := s.Token("cloudflare")
 	if err != nil {
@@ -243,17 +248,17 @@ func (s *Service) checkDownloads(plan *Plan) error {
 		return nil
 	}
 	for _, object := range plan.Objects {
-		if err := s.checkDownload(object); err != nil {
+		if err := s.checkDownloadAt(s.Public+"/"+escapePath(object.Key), object.SHA256); err != nil {
 			return fmt.Errorf("the public download of %s is wrong: %w", object.Key, err)
 		}
 	}
 	return nil
 }
 
-func (s *Service) checkDownload(object Object) error {
+func (s *Service) checkDownloadAt(address, want string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Public+"/"+escapePath(object.Key), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return err
 	}
@@ -270,7 +275,7 @@ func (s *Service) checkDownload(object Object) error {
 	if _, err := io.Copy(sum, response.Body); err != nil {
 		return err
 	}
-	if hex.EncodeToString(sum.Sum(nil)) != object.SHA256 {
+	if hex.EncodeToString(sum.Sum(nil)) != want {
 		return errors.New("it is not the packaged file")
 	}
 	return nil

@@ -1,6 +1,6 @@
 # right-upload
 
-Puts one packaged Mac or Windows release on R2 and registers it with the update service.
+Puts one packaged Mac or Windows release on R2 and registers it with the update service, or puts a public app on GitHub Releases.
 
 ```
 right-upload --tier patch|update SEALED-FOLDER            reads only: says what it would upload
@@ -17,6 +17,20 @@ on a Mac or Windows machine from the keychain or the RightKit credentials folder
 
 After a failure, run the same command again: it skips what is already right. A version that is live is never replaced, and an older one never
 goes over a newer one.
+
+## GitHub Releases
+
+A public app says so in `right-package.json`, and then needs neither R2 nor the update service:
+
+```json
+"provider": "github-releases",
+"repository": "Orthic-Labs/viewright"
+```
+
+Its tier is `patch`, because everything there is public. The files go into the release `v<version>`, with a `latest.json` that installed apps
+read at `https://github.com/<repository>/releases/latest/download/latest.json`. The release stays a draft, which customers do not see, until
+every system in `right-package.json` is in it: run the tool on the Mac and on the Windows machine, in any order, and the second one makes it
+public. It uses the machine's `gh` sign-in; a CI job sets `GH_TOKEN`.
 
 Out of scope, for good: building, Gate results, ownership, signing and notarization. Signing belongs to packaging, which comes before this.
 

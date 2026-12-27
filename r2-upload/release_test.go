@@ -98,13 +98,12 @@ func TestPlanRefusesWhatIsNotAFinishedR2Release(t *testing.T) {
 		"test package": func(m map[string]any) {
 			m["rightkitRegistry"] = map[string]any{"snapshot": map[string]any{"inRepoSources": []string{"x"}}}
 		},
-		"not released through R2": func(m map[string]any) {
-			m["distribution"] = map[string]any{"provider": "github-releases"}
-		},
-		"is not under demo/": func(m map[string]any) { routes(m, "patch")["key"] = "other/installers/mac/current/App.app.tar.gz" },
-		"carries a version":  func(m map[string]any) { routes(m, "patch")["key"] = "demo/installers/mac/current/App_1.2.3.app.tar.gz" },
-		"updater platform":   func(m map[string]any) { routes(m, "patch")["platform"] = "windows-x86_64" },
-		"signature file":     func(m map[string]any) { routes(m, "patch")["signature"] = "gone.sig" },
+		"it is r2-rightapps or github-releases": func(m map[string]any) { m["distribution"] = map[string]any{"provider": "elsewhere"} },
+		"is not owner/name":                     func(m map[string]any) { m["distribution"] = map[string]any{"provider": "github-releases"} },
+		"is not under demo/":                    func(m map[string]any) { routes(m, "patch")["key"] = "other/installers/mac/current/App.app.tar.gz" },
+		"carries a version":                     func(m map[string]any) { routes(m, "patch")["key"] = "demo/installers/mac/current/App_1.2.3.app.tar.gz" },
+		"updater platform":                      func(m map[string]any) { routes(m, "patch")["platform"] = "windows-x86_64" },
+		"signature file":                        func(m map[string]any) { routes(m, "patch")["signature"] = "gone.sig" },
 	} {
 		_, err := NewPlan(sealed(t, "1.2.3", program, edit), Patch, "", now)
 		refused(t, err, want)
@@ -194,8 +193,8 @@ func TestQAListMatchesThePackagingTool(t *testing.T) {
 // The tool these replace started at 303 lines and reached 97,000. Each of these has one job and room for that job only.
 func TestStaysSmall(t *testing.T) {
 	for job, folders := range map[string][]string{"right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"}} {
-		// right-package has a Mac half and a Windows half.
-		most := map[string]int{"right-upload": 1400, "right-package": 1800}[job]
+		// right-upload has two destinations, R2 and GitHub Releases; right-package has a Mac half and a Windows half.
+		most := map[string]int{"right-upload": 1700, "right-package": 1800}[job]
 		lines := 0
 		for _, folder := range folders {
 			files, _ := filepath.Glob(folder + "/*.go")
