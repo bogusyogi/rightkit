@@ -4252,7 +4252,7 @@
       "pkId": "PK141",
       "id": "ci/consumers/rightkit-dictation-command-host/src/main.rs",
       "files": {
-        "Cargo.toml": "54cf22ad3cc97a258c6635056716a8f5bcdf58e17b68f0a5d0ad3a6da0934e0f",
+        "Cargo.toml": "b911c17fdc485bcd43218a44931a3046627a89c4f794db4f4d365227f4e18e80",
         "README.md": "87bb5a18330267d23b7bacf026a37a70d5f5cb642dfb28ebd1ee1e89d8ea7f93",
         "src/main.rs": "bf1d1a83945e1844dc0a41762e23bb4a42794fcc0201041be7202d32a882f59d"
       },
@@ -4290,7 +4290,7 @@
       "pkId": "PK145",
       "id": "ci/consumers/rightkit-dictation-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "02e9a9046189cbb2e5501329405deb127ce66ddeca592d045449b6c0efaaaee8",
+        "Cargo.toml": "fee90ee214bc30ccc356b2d4c18d9e6f67cb6ddebf82f5eb2b7fa441357c976d",
         "README.md": "5c5d15313087a1644b9180193a9ad68f0277b0445d710e5330ed40833cea7f6b",
         "src/main.rs": "a0034cee9bf7df975f1593bb7e83fc7b60ff0af3547e9391c5de79170179a493"
       },
@@ -4642,7 +4642,7 @@
       "pkId": "PK181",
       "id": "ci/consumers/rightkit-dictation-tauri/src/main.rs",
       "files": {
-        "Cargo.toml": "b743abd660e6fde0e34ee64d605ede257187db08b2f1ce379eeaea063a14571d",
+        "Cargo.toml": "d99823ae06de2314893b42512b240b931b9782961bfb2acb8cf66f4b40ad3bcd",
         "README.md": "8661cfeda25868fcb2fa8fb45d287871c199938ee460067b6aa73f3bc8c43f8b",
         "src/main.rs": "9534ab2c932c7e1e017e8d5f1f189ba151614981e4926be88a238f4f51d5c756"
       },

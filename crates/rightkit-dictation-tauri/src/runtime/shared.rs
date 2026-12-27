@@ -806,9 +806,6 @@ fn pending_start_token() -> Option<Arc<PendingStart>> {
         .map(Arc::clone)
 }
 
-/// Send one `capture_seal` for `(attempt, session)` cut at `released`, and wait (bounded) for the
-/// engine's ack status (`sealed`, `held`, `noop`, `unavailable`, ...); `None` when no engine
-/// answered (no sidecar, not running, no reply in time).
 static RESIDENT_ACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Pair with the engine's resident capture mode before registering shortcuts.
@@ -826,6 +823,9 @@ fn normalize_seal(status: &str, resident: bool) -> &'static str {
     }
 }
 
+/// Send one `capture_seal` for `(attempt, session)` cut at `released`, and wait (bounded) for the
+/// engine's ack status (`sealed`, `held`, `noop`, `unavailable`, ...); `None` when no engine
+/// answered (no sidecar, not running, no reply in time).
 fn send_capture_seal(
     target: (u64, Option<String>),
     released: OriginalReleaseMark,
