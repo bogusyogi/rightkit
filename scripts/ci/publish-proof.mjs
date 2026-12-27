@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { systemsFor } from "./check-systems.mjs";
-import { gitFile, readWorkspace, redKeys, resolveCommit } from "./publish-batch.mjs";
+import { gitFile, loadFiles, readWorkspace, redKeys, resolveCommit } from "./publish-batch.mjs";
 import { githubGet } from "./github-read.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -172,7 +172,9 @@ function treeFiles(root, commit, dir) {
 function folderTexts(root, commits, dir) {
   const texts = [];
   for (const commit of commits) {
-    for (const file of treeFiles(root, commit, dir)) texts.push(gitFile(root, commit, file) ?? "");
+    const files = treeFiles(root, commit, dir);
+    loadFiles(root, commit, files);
+    for (const file of files) texts.push(gitFile(root, commit, file) ?? "");
   }
   return texts;
 }
@@ -363,6 +365,7 @@ function checkClosure(root, commits, job) {
     files.set(file, depth);
     if (TEST_FILE.test(file)) continue;
     for (const commit of commits) {
+      loadFiles(root, commit, [file, ...queue.map(([name]) => name)]);
       const text = gitFile(root, commit, file);
       if (text === null) continue;
       const code = withoutComments(file, text);

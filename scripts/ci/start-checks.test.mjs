@@ -1,39 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 import { main, neededFirst, npmNeededFirst, openCrates, openPackages, RUN_LIMIT } from "./start-checks.mjs";
 import { readWorkspace } from "./publish-batch.mjs";
 import { readNpmAt } from "./publish-npm-batch.mjs";
+import { commit, git, repo } from "./fixture-repo.mjs";
 
-const made = [];
-after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
-
-function git(cwd, args) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.trim();
-}
-
-/** Writes files into the repository and commits them on the current branch; returns the new commit. */
-function commit(dir, files, message = "change") {
-  for (const [file, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    fs.writeFileSync(path.join(dir, file), text);
-  }
-  git(dir, ["add", "-A"]);
-  git(dir, ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message]);
-  return git(dir, ["rev-parse", "HEAD"]);
-}
-
-function repo(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "start-checks-"));
-  made.push(dir);
-  git(dir, ["init", "-q", "-b", "main"]);
-  return { dir, sha: commit(dir, files, "base") };
-}
 
 const base = {
   "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
