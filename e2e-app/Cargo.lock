@@ -6144,7 +6144,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.14"
+version = "0.4.15"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -7023,7 +7023,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "block2",
  "libc",
