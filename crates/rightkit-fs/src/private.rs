@@ -1618,7 +1618,7 @@ fn create_dir_owner_only(path: &Path) -> std::io::Result<()> {
         maximum_length: child_bytes,
         buffer: child.as_mut_ptr(),
     };
-    let parent_wide: Vec<u16> = crate::plain::wide_path(parent);
+    let parent_wide: Vec<u16> = crate::plain::wide_path(&parent);
     if parent_wide[..parent_wide.len() - 1].contains(&0) {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }
