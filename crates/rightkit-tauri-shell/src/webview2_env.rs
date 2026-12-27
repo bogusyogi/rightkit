@@ -19,6 +19,8 @@
 //! app choice.
 
 use std::path::{Component, Path, PathBuf};
+#[cfg(any(windows, test))]
+use std::time::{Duration, Instant};
 
 use crate::ShellError;
 
@@ -222,6 +224,54 @@ fn check_argument(argument: &str) -> Result<(), ShellError> {
     Ok(())
 }
 
+/// How long a start waits for the WebView2 processes of the app's last run to end.
+#[cfg(windows)]
+const PROFILE_RELEASE_LIMIT: Duration = Duration::from_secs(10);
+
+/// Waits until no WebView2 process holds this app's profile: the folder in
+/// [`ENV_USER_DATA_FOLDER`], or else `default_folder`. Returns at once when it is free, and after
+/// ten seconds in any case, when WebView2 itself decides.
+#[cfg(windows)]
+pub(crate) fn wait_for_released_profile(default_folder: &Path) {
+    let folder = std::env::var_os(ENV_USER_DATA_FOLDER)
+        .filter(|folder| !folder.is_empty())
+        .map_or_else(|| default_folder.to_path_buf(), PathBuf::from);
+    let lock = folder.join("EBWebView").join("lockfile");
+    if !released_within(PROFILE_RELEASE_LIMIT, || profile_lock_is_held(&lock)) {
+        eprintln!("webview2: the profile is still in use after the wait; starting anyway");
+    }
+}
+
+/// WebView2 opens this file for itself alone and Windows deletes it when its last process ends.
+#[cfg(windows)]
+fn profile_lock_is_held(lock: &Path) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5; // the file is being deleted
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock)
+    {
+        Ok(_) => false,
+        Err(error) => matches!(
+            error.raw_os_error(),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        ),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn released_within(limit: Duration, mut held: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + limit;
+    while held() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,6 +336,37 @@ mod tests {
         }
         let long = format!("--{}", "a".repeat(MAX_ARGUMENT_BYTES));
         assert!(plan(&ProfileEnv::new().arg(long)).is_err());
+    }
+
+    #[test]
+    fn a_held_profile_is_waited_for_and_a_free_one_is_not() {
+        let mut looks = 0;
+        assert!(released_within(Duration::from_secs(5), || {
+            looks += 1;
+            looks < 3
+        }));
+        assert_eq!(looks, 3);
+        assert!(released_within(Duration::ZERO, || false));
+        assert!(!released_within(Duration::ZERO, || true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_profile_lock_another_handle_owns_counts_as_held() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("lockfile");
+        assert!(!profile_lock_is_held(&lock));
+        let owner = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(&lock)
+            .unwrap();
+        assert!(profile_lock_is_held(&lock));
+        drop(owner);
+        assert!(!profile_lock_is_held(&lock));
     }
 
     #[test]
