@@ -1,14 +1,13 @@
 //! This computer as the joiner: by a code typed against another computer's endpoint id, or by
 //! redeeming a join command.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rightkit_fs::digest::hex;
 use rightkit_mesh::SyncMesh;
-use rightkit_mesh::devicelink::GuestPass;
 use rightkit_mesh::devicelink::guest_duty::device_label as device_name;
 use rightkit_mesh::devicelink::host_support::host_record_relay;
 use rightkit_mesh::devicelink::join_token::{JoinToken, redeem_relay};
@@ -16,7 +15,9 @@ use rightkit_mesh::devicelink::pair_session;
 use rightkit_mesh::devicelink::relay_repair::RelayRepair;
 use rightkit_mesh::devicelink::transport::{JoinPrompt, MeshJoinResult};
 use rightkit_mesh::devicelink::wire::unhex;
+use rightkit_mesh::devicelink::{GuestPass, key_fingerprint};
 use rightkit_mesh::pair_stream::{TokenJoinError, join_with_code, join_with_token};
+use rightkit_remote_gateway::{Origin, approvals};
 use serde_json::{Value, json};
 
 use crate::consts::{CODE_VERDICT_WAIT, MESH_JOIN_PROMPT_WAIT};
@@ -28,6 +29,86 @@ use crate::settings::{keep_learned_relay, learned_relay, relay_setting};
 use crate::shared::{Core, JoinSlot, Shared};
 use crate::util::{lock, now_ms};
 
+/// The approval's tool name; each join is answered on its own.
+const JOIN_ACT: &str = "device.join";
+/// How long one call waits for the owner. With the join's own wait it stays inside the caller's.
+const JOIN_OWNER_WAIT: Duration = Duration::from_secs(40);
+const JOIN_OWNER_LOOK: Duration = Duration::from_millis(250);
+
+/// The join the owner was last asked about here: what it is bound to and the request's id.
+static JOIN_ASKED: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// Whether the owner confirms a join on this computer. The computer that is joined becomes one of
+/// the owner's, and its own owner check says nothing about whose computer it is. A headless Linux
+/// box with no way to prove its owner has nobody to ask.
+fn join_needs_owner() -> bool {
+    cfg!(any(target_os = "macos", windows)) || approvals::local_proof()
+}
+
+fn asked_id(message: &str) -> Option<String> {
+    let (_, rest) = message.split_once("(request ")?;
+    let (id, _) = rest.split_once(')')?;
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// Asks the owner to confirm joining the computer with key `host`, and waits up to `wait`. The
+/// answer is used up by the join it was given for: `pairing` tells two joins of one host apart.
+fn owner_confirms_join(host: &[u8; 32], pairing: &[u8], wait: Duration) -> Result<(), HostError> {
+    let bind = approvals::bind_of(&[JOIN_ACT.as_bytes(), host, pairing]);
+    let asked = lock(&JOIN_ASKED)
+        .clone()
+        .filter(|(to, _)| *to == bind)
+        .map(|(_, id)| id);
+    let id = match asked {
+        Some(id) => id,
+        None => {
+            let refusal = approvals::request_act_held(
+                Origin::Local,
+                JOIN_ACT,
+                &bind,
+                &format!(
+                    "join this computer to another one (key {}). It becomes one of your computers: its chats can message yours. Approve only if you started this",
+                    key_fingerprint(host)
+                ),
+            );
+            let Some(id) = asked_id(&refusal.message) else {
+                return Err(HostError::new(refusal.code, refusal.message));
+            };
+            *lock(&JOIN_ASKED) = Some((bind.clone(), id.clone()));
+            id
+        }
+    };
+    let until = Instant::now() + wait;
+    loop {
+        let state = approvals::serve_outcome(&id)
+            .map_err(|e| HostError::new(e.code, e.message))?
+            .state;
+        if state == "pending" && Instant::now() < until {
+            std::thread::sleep(JOIN_OWNER_LOOK);
+            continue;
+        }
+        if state == "pending" {
+            return Err(HostError::new(
+                "approval_required",
+                "confirm on this computer's screen that it may join, then run the same command again",
+            ));
+        }
+        *lock(&JOIN_ASKED) = None;
+        return match state.as_str() {
+            "approved" => approvals::take_act_held(Origin::Local, JOIN_ACT, &bind, &id)
+                .map_err(|e| HostError::new(e.code, e.message)),
+            "denied" => Err(HostError::new(
+                "denied",
+                "joining was refused on this computer",
+            )),
+            _ => Err(HostError::new(
+                "approval_expired",
+                "nobody confirmed the join on this computer in time; run the command again",
+            )),
+        };
+    }
+}
+
 impl Shared {
     pub(crate) fn pair_join(self: &Arc<Self>, params: &Value) -> Result<Value, HostError> {
         let host_text = str_param(params, "host")?;
@@ -37,6 +118,9 @@ impl Shared {
             .ok_or_else(|| {
                 HostError::params("`host` is the other computer's endpoint id (64 hex characters)")
             })?;
+        if join_needs_owner() {
+            owner_confirms_join(&host_key, b"code", Duration::ZERO)?;
+        }
         let core = self.core()?;
         let relay = relay_setting(&self.p);
         let mesh = self.ensure_mesh(&core, relay.as_deref(), false, false)?;
@@ -148,6 +232,9 @@ impl Shared {
     pub(crate) fn join_redeem(self: &Arc<Self>, params: &Value) -> Result<Value, HostError> {
         let token = JoinToken::parse(str_param(params, "token")?)
             .map_err(|_| HostError::params(self.p.say(Say::NotAJoinToken)))?;
+        if join_needs_owner() {
+            owner_confirms_join(&token.endpoint, &token.pairing_id, JOIN_OWNER_WAIT)?;
+        }
         let core = self.core()?;
         let (relay, enrol_with) =
             redeem_relay(relay_setting(&self.p), token.relay.as_deref(), || {
@@ -297,5 +384,47 @@ impl Shared {
         lock(&self.mesh_up).remove(&device_id);
         self.mail_now();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod owner_confirms_tests {
+    use std::time::Duration;
+
+    use rightkit_remote_gateway::approvals;
+
+    use super::{JOIN_ACT, owner_confirms_join};
+
+    const HOST: [u8; 32] = [7; 32];
+    const OTHER: [u8; 32] = [8; 32];
+
+    fn ask(host: &[u8; 32]) -> String {
+        owner_confirms_join(host, b"first", Duration::ZERO)
+            .expect_err("the owner has not answered")
+            .code
+            .to_string()
+    }
+
+    fn waiting() -> approvals::Item {
+        approvals::pending_held()
+            .expect("the engine's record")
+            .into_iter()
+            .find(|item| item.scope == JOIN_ACT)
+            .expect("a join is waiting")
+    }
+
+    #[test]
+    fn a_join_goes_on_once_for_the_computer_the_owner_confirmed() {
+        approvals::mark_engine_process();
+        assert_eq!(ask(&HOST), "approval_required");
+        let shown = waiting();
+        let digest = approvals::item_digest(&shown);
+        assert!(approvals::decide_held(&shown.id, true, &digest).is_err());
+        assert_eq!(ask(&HOST), "approval_required");
+
+        assert!(approvals::decide_held_verified(&shown.id, &digest).expect("the owner's answer"));
+        owner_confirms_join(&HOST, b"first", Duration::ZERO).expect("confirmed");
+        assert_eq!(ask(&HOST), "approval_required");
+        assert_eq!(ask(&OTHER), "approval_required");
     }
 }
