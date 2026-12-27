@@ -44,6 +44,8 @@ export const DEVICE_CHALLENGE_TTL_MS = 2 * 60_000;
 export const DEVICE_SESSION_TTL_S = 10 * 60;
 export const DEVICE_IP_PER_MIN = 60;
 export const DEVICE_ACCOUNT_PER_MIN = 60;
+/** Single-owner deployment first-device claim attempts per client IP per minute. */
+export const CLAIM_IP_PER_MIN = 10;
 
 export const RECOVERY_CHALLENGE_TTL_MS = 2 * 60_000;
 export const RECOVERY_SESSION_TTL_MS = 15 * 60_000;

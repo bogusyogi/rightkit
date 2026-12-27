@@ -31,28 +31,50 @@ export async function admit(
   nowMs: number,
   options: AdmitOptions = {},
 ): Promise<void> {
+  const cfg = config(env);
+  if (cfg.deploymentMode === 'single-owner' && cfg.ownerAccountId !== undefined && p.accountId !== cfg.ownerAccountId) {
+    throw new HttpError(403, 'owner_mismatch', 'account is not the owner of this deployment');
+  }
   const db = await shardFor(env, p);
   const windowStart = Math.floor(nowMs / RATE_WINDOW_MS) * RATE_WINDOW_MS;
-  const devices =
-    p.device !== undefined || options.deviceOnly || options.erase
-      ? [
-          db
-            .prepare(
-              `SELECT COUNT(*) AS known, COALESCE(SUM(device = ?3 AND revoked_seq IS NULL), 0) AS active
-               FROM v2_devices WHERE app = ?1 AND account_id = ?2`,
-            )
-            .bind(p.app, p.accountId, p.device ?? ''),
-        ]
-      : [];
-  const results = await db.batch([
+  const statements: D1PreparedStatement[] = [
     db.prepare('SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2').bind(p.app, p.accountId),
-    db.prepare(
-      `INSERT INTO rate_limits (app, account_id, window_start, count) VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT (app, account_id, window_start) DO UPDATE SET count = count + excluded.count
-       RETURNING count`,
-    ).bind(p.app, p.accountId, windowStart, cost),
-    ...devices,
-  ]);
+    db
+      .prepare(
+        `INSERT INTO rate_limits (app, account_id, window_start, count) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (app, account_id, window_start) DO UPDATE SET count = count + excluded.count
+         RETURNING count`,
+      )
+      .bind(p.app, p.accountId, windowStart, cost),
+  ];
+  let deviceIdx = -1;
+  if (p.device !== undefined || options.deviceOnly || options.erase) {
+    deviceIdx = statements.length;
+    statements.push(
+      db
+        .prepare(
+          `SELECT COUNT(*) AS known, COALESCE(SUM(device = ?3 AND revoked_seq IS NULL), 0) AS active
+           FROM v2_devices WHERE app = ?1 AND account_id = ?2`,
+        )
+        .bind(p.app, p.accountId, p.device ?? ''),
+    );
+  }
+  let ownerIdx = -1;
+  if (cfg.deploymentMode === 'single-owner') {
+    ownerIdx = statements.length;
+    statements.push(db.prepare('SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1'));
+  }
+  const results = await db.batch(statements);
+
+  if (ownerIdx >= 0) {
+    const owner = results[ownerIdx]!.results[0] as { app: string; account_id: string } | undefined;
+    if (!owner) {
+      throw new HttpError(403, 'deployment_unclaimed', 'this single-owner deployment must be claimed before use');
+    }
+    if (owner.app !== p.app || owner.account_id !== p.accountId) {
+      throw new HttpError(403, 'owner_mismatch', 'account is not the owner of this deployment');
+    }
+  }
 
   const erased = (results[0]!.results[0] as { erased_at: number } | undefined)?.erased_at;
   if (p.erase && !options.erase) throw new HttpError(403, 'erase_only', 'this token only deletes the account');
@@ -60,7 +82,7 @@ export async function admit(
     throw new HttpError(401, 'token_revoked', 'account was erased; sign in again');
   }
 
-  const list = results[2]?.results[0] as { known: number; active: number } | undefined;
+  const list = deviceIdx >= 0 ? (results[deviceIdx]?.results[0] as { known: number; active: number } | undefined) : undefined;
   if (list && options.erase) {
     // A retried erase may have removed the device list already; then nothing is left that a device could lose.
     const allowed = list.known === 0 ? p.device === undefined || erased !== undefined : p.erase === true || list.active > 0;
@@ -71,7 +93,7 @@ export async function admit(
   }
 
   const count = (results[1]!.results[0] as { count: number } | undefined)?.count ?? cost;
-  if (count > config(env).rateLimitPerMinute) {
+  if (count > cfg.rateLimitPerMinute) {
     const retryAfter = Math.max(1, Math.ceil((windowStart + RATE_WINDOW_MS - nowMs) / 1000));
     event('sync.rate_limited', { app: p.app, retry_after_s: retryAfter });
     throw new HttpError(429, 'rate_limited', 'too many requests', retryAfter);

@@ -98,12 +98,14 @@ test('migrations apply once per shard, are recorded, and a failing one leaves th
     const migrations = await readMigrations(MIGRATIONS_DIR);
     assert.deepEqual(
       migrations.map((m) => m.name.slice(0, 4)),
-      ['0001', '0002', '0003', '0004'],
+      ['0001', '0002', '0003', '0004', '0005'],
     );
-    assert.equal(applyMigrations(db, migrations, 1).length, 4);
+    assert.equal(applyMigrations(db, migrations, 1).length, 5);
     assert.deepEqual(applyMigrations(db, migrations, 2), []);
-    const tables = db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'v2_log'").all();
-    assert.equal(tables.length, 1);
+    const tables = db.raw
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('v2_log', 'v2_deployment_owner')")
+      .all();
+    assert.equal(tables.length, 2);
 
     const broken = [{ name: '9999_broken.sql', sql: 'CREATE TABLE half_done (a INTEGER); THIS IS NOT SQL;' }];
     assert.throws(() => applyMigrations(db, broken, 3), /9999_broken\.sql did not apply/);

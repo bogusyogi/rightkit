@@ -9,6 +9,7 @@ import { ed25519Available } from './ed25519.js';
 import { routeFiles } from './files.js';
 import { MAX_OP_CIPHERTEXT_BYTES, MAX_PUSH_CIPHERTEXT_BYTES, PROTOCOL_V2 } from './limits.js';
 import { pullLog, pushLog } from './log.js';
+import { routeOwner } from './owner.js';
 import { routePair } from './pair.js';
 import { routeRecovery } from './recovery.js';
 import { appendRoster, listRoster } from './roster.js';
@@ -21,7 +22,16 @@ function method(req: Request, ...allowed: string[]): void {
 
 /** True for every path this module owns. */
 export function isV2Path(path: string): boolean {
-  return path === '/v2/sync' || path.startsWith('/v2/sync/') || path.startsWith('/v2/pair/') || path.startsWith('/v2/recovery/') || path.startsWith('/v2/device/') || path === '/v2/files' || path.startsWith('/v2/files/');
+  return (
+    path === '/v2/sync' ||
+    path.startsWith('/v2/sync/') ||
+    path.startsWith('/v2/owner/') ||
+    path.startsWith('/v2/pair/') ||
+    path.startsWith('/v2/recovery/') ||
+    path.startsWith('/v2/device/') ||
+    path === '/v2/files' ||
+    path.startsWith('/v2/files/')
+  );
 }
 
 /**
@@ -57,8 +67,9 @@ async function requireEd25519IfConfigured(env: Env): Promise<void> {
 }
 
 export async function routeV2(req: Request, env: Env, path: string, url: URL, nowMs: number): Promise<Response> {
-  // Every v2 write (pairing, recovery, sync) is refused on a non-loopback host while signatures are only recorded.
+  // Every v2 write (pairing, recovery, sync, owner claim) is refused on a non-loopback host while signatures are only recorded.
   if (req.method !== 'GET') assertDevWriteHost(env, url);
+  if (path.startsWith('/v2/owner/')) return routeOwner(req, env, path, nowMs);
   if (path.startsWith('/v2/pair/')) return routePair(req, env, path, url, nowMs);
   if (path.startsWith('/v2/device/')) return routeDevice(req, env, path, nowMs);
   if (path.startsWith('/v2/recovery/')) return routeRecovery(req, env, path, url, nowMs);
