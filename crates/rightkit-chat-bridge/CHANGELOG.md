@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Fixed: a message a linked computer sent over ssh, signed with its pinned key, was shown as "not signed by a linked computer's key" and as an unverified sender when that computer also had a device link. The check now asks the ssh link's key too, for the sender, its permission mode and its trace. A wrong or missing signature is refused or marked as before.
+
 ## 0.3.2
 
 - Codex and Antigravity can prove a single text send or reply with a one-use challenge from `chat peers --proof`. The sending harness must record both the challenge result and a fresh, open call for the exact command. Explicit proof failure sends nothing. Plain commands keep their prior trust level.

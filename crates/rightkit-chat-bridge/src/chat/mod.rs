@@ -1373,6 +1373,28 @@ fn forged_sender_detail(store: &Store, env: &Envelope) -> Option<String> {
     forged_by(&link, twin.as_ref(), |l| signed_by(store, l, env))
 }
 
+/// Pick the key that verified this envelope. A paired device can receive an
+/// SSH fallback under its mesh name. Only its resolved, pinned SSH link can
+/// attest the post, never another machine with the same display name.
+fn pinned_signer<'a>(
+    link: &'a links::Link,
+    twin: Option<&'a links::Link>,
+    signed: impl Fn(&links::Link) -> bool,
+) -> Option<&'a links::Link> {
+    std::iter::once(link)
+        .chain(twin)
+        .find(|l| l.chat_key.is_some() && signed(l))
+}
+
+fn signing_link(store: &Store, link: &links::Link, env: &Envelope) -> Option<links::Link> {
+    let twin = links::twin_of(store, link).filter(|ssh| {
+        ssh.device_id
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case(&env.from.device_id))
+    });
+    pinned_signer(link, twin.as_ref(), |l| signed_by(store, l, env)).cloned()
+}
+
 /// `forged_sender_detail`'s verdict for a computer's `link` (the device link when it has one)
 /// and its ssh `twin`. Only an ssh link pins a chat key (a device link carries none). When one is
 /// pinned, a post signed by none of the pinned keys is refused. When none is, the post is let
@@ -1384,11 +1406,8 @@ fn forged_by(
     twin: Option<&links::Link>,
     signed: impl Fn(&links::Link) -> bool,
 ) -> Option<String> {
-    let pinned: Vec<&links::Link> = std::iter::once(link)
-        .chain(twin)
-        .filter(|l| l.chat_key.is_some())
-        .collect();
-    let refused = !pinned.is_empty() && !pinned.into_iter().any(signed);
+    let pinned = link.chat_key.is_some() || twin.is_some_and(|l| l.chat_key.is_some());
+    let refused = pinned && pinned_signer(link, twin, signed).is_none();
     refused.then(|| {
         brand::branded(&format!(
             "this message claims to be from \"{}\", a linked computer, but is not signed by its \
@@ -1407,7 +1426,10 @@ fn forged_by(
 /// when its host app proved the sending chat from its process (`Envelope::verified`) and that
 /// The host app is this computer's or verified; only then are the user's stamped words shown.
 pub fn origin_of(env: &Envelope) -> envelope::Origin {
-    let store = Store::open_default().ok();
+    origin_in(Store::open_default().ok().as_ref(), env)
+}
+
+fn origin_in(store: Option<&Store>, env: &Envelope) -> envelope::Origin {
     let claimed = env.from.device.trim().to_string();
     // Arrived over the device link: the engine stamped the sender's name and id from the mesh's
     // authenticated stream (`mesh::serve`), so no chat key is needed to believe the machine.
@@ -1417,14 +1439,12 @@ pub fn origin_of(env: &Envelope) -> envelope::Origin {
     let linked = if meshed {
         None
     } else {
-        store.as_ref().and_then(|store| {
-            sender_link(store, env).map(|link| (signed_by(store, &link, env), link.device))
+        store.and_then(|store| {
+            sender_link(store, env)
+                .map(|link| (signing_link(store, &link, env).is_some(), link.device))
         })
     };
-    let from_here = !meshed
-        && store
-            .as_ref()
-            .is_some_and(|store| claims_this_computer(store, env));
+    let from_here = !meshed && store.is_some_and(|store| claims_this_computer(store, env));
     let (machine, unverified) = if meshed {
         (Some(claimed), !mesh_trusted)
     } else {
@@ -1461,15 +1481,21 @@ pub fn origin_of(env: &Envelope) -> envelope::Origin {
 }
 
 pub(crate) fn sender_mode(env: &Envelope) -> Option<&'static str> {
+    sender_mode_in(Store::open_default().ok().as_ref(), env)
+}
+
+fn sender_mode_in(store: Option<&Store>, env: &Envelope) -> Option<&'static str> {
     let mode = envelope::known_mode(&env.mode)?;
-    if env.from.harness != "claude" || !origin_of(env).sender_verified {
+    if env.from.harness != "claude" || !origin_in(store, env).sender_verified {
         return None;
     }
     let meshed = !env.mesh.is_empty() && env.mesh == env.from.device_id;
     if !meshed {
-        let store = Store::open_default().ok()?;
-        if let Some(link) = sender_link(&store, env) {
-            let input = env.mode_signing_input(&local_device_id(&store));
+        let store = store?;
+        if let Some(link) = sender_link(store, env) {
+            // The same key must sign the envelope and the permission mode.
+            let link = signing_link(store, &link, env)?;
+            let input = env.mode_signing_input(&local_device_id(store));
             if !key_verifies(&link, &input, &env.mode_sig) {
                 return None;
             }
@@ -4915,7 +4941,7 @@ pub(super) fn receive_found(
     let mut repeat = false;
     if let Some(link) = sender_link(store, env) {
         let trusted_mesh = !env.mesh.is_empty() && env.mesh == env.from.device_id && env.mesh_owner;
-        if trusted_mesh || signed_by(store, &link, env) {
+        if trusted_mesh || signing_link(store, &link, env).is_some() {
             trace::remote(store, &env.id, &link.device);
         }
     }
@@ -5652,6 +5678,10 @@ mod forged_tests {
     /// A receiver whose ssh link to the sender pins the sender's device id and chat key, and a
     /// post from that sender, signed for the receiver when `signed`.
     fn linked_pair(name: &str, signed: bool) -> (Store, Envelope) {
+        linked_pair_with_mode(name, signed, "")
+    }
+
+    fn linked_pair_with_mode(name: &str, signed: bool, mode: &str) -> (Store, Envelope) {
         let sender = fresh(&format!("{name}-from"));
         let receiver = fresh(&format!("{name}-to"));
         let mut to_sender = link("Mac", "mac.local", chat_public_key(&sender).as_deref());
@@ -5674,6 +5704,9 @@ mod forged_tests {
         .expect("envelope");
         let mut to_receiver = link("Dell", "dell", None);
         to_receiver.device_id = Some(local_device_id(&receiver));
+        let mut env = env;
+        env.verified = !mode.is_empty();
+        env.mode = mode.to_string();
         let env = if signed {
             seal(&sender, &to_receiver, env)
         } else {
@@ -5784,6 +5817,40 @@ mod forged_tests {
                 })
                 .collect();
         });
+    }
+
+    #[test]
+    fn a_signed_ssh_fallback_keeps_its_sender_and_separate_mode_proof() {
+        let (receiver, mut env) = linked_pair_with_mode("fallback-signed", true, "prompting");
+        paired(&[("mesh-fallback", "Mac")]);
+        let named = sender_link(&receiver, &env).expect("linked sender");
+        assert_eq!(mesh::mesh_id(&named), Some("mesh-fallback"));
+        assert_eq!(forged_sender_detail(&receiver, &env), None);
+        let origin = origin_in(Some(&receiver), &env);
+        assert!(!origin.unverified);
+        assert!(origin.sender_verified);
+        assert_eq!(sender_mode_in(Some(&receiver), &env), Some("prompting"));
+        env.mode = "bypass".to_string();
+        assert_eq!(sender_mode_in(Some(&receiver), &env), None);
+        env.body.push('!');
+        assert!(!origin_in(Some(&receiver), &env).sender_verified);
+        assert_eq!(receive(&receiver, &env).state, ReceiptState::Refused);
+        paired(&[]);
+    }
+
+    #[test]
+    fn a_twin_without_a_pinned_key_cannot_vouch_for_a_chat() {
+        let (receiver, env) = linked_pair_with_mode("fallback-unpinned", true, "prompting");
+        let mut links = receiver.links();
+        links[0].chat_key = None;
+        receiver.save_links(&links).expect("links");
+        paired(&[("mesh-unpinned", "Mac")]);
+        assert_eq!(forged_sender_detail(&receiver, &env), None);
+        let origin = origin_in(Some(&receiver), &env);
+        assert!(origin.unverified);
+        assert!(!origin.sender_verified);
+        assert_eq!(sender_mode_in(Some(&receiver), &env), None);
+        paired(&[]);
     }
 
     #[test]

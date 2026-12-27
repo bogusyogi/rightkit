@@ -382,6 +382,35 @@ mod tests {
     }
 
     #[test]
+    fn a_second_thread_cannot_consume_the_first_threads_challenge() {
+        let root = std::env::temp_dir().join(super::super::new_trace_id());
+        let store = Store::new(&root);
+        let mut caller = Caller {
+            id: "first".into(),
+            name: "worker".into(),
+            reply_socket: None,
+            detected: false,
+        };
+        remember(Some(("first", "codex")));
+        let first = issue(&store, &caller).unwrap();
+        let nonce = first.strip_prefix("chat-proof ").unwrap();
+        caller.id = "second".into();
+        remember(Some(("second", "codex")));
+        let second = issue(&store, &caller).unwrap();
+        assert_ne!(first, second);
+        assert!(verify(&store, &caller, "trace", "send", nonce, "peer", "text").is_err());
+        assert!(take("trace", "second").is_none());
+        for (thread, mark) in [("first", first), ("second", second)] {
+            let record: Value = store
+                .read_record(&store.record_path(FOLDER, thread))
+                .unwrap();
+            assert_eq!(record["nonce"], mark.strip_prefix("chat-proof ").unwrap());
+        }
+        remember(None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn new_challenge_replaces_the_previous_one_and_consumption_is_exclusive() {
         let root = std::env::temp_dir().join(super::super::new_trace_id());
         let store = Store::new(&root);
