@@ -24,7 +24,7 @@ use crate::store::{
     encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState,
     ClaimOwnerResult, CompleteRecoveryEnrollInput, LogHead, LogSnapshot, NewLogRow,
     OpenPairSlotResult, PairSlotRow, PostPairMessageInput, PostPairMessageResult,
-    PutCheckpointResult, RecoveryLockRow, RegisterRecoveryInput, RegisterRecoveryResult, SyncStore,
+    PutCheckpointResult, RegisterRecoveryInput, RegisterRecoveryResult, SyncStore,
     MAX_ROSTER_ENTRIES,
 };
 use crate::webauthn::{
@@ -61,7 +61,7 @@ pub const DEFAULT_RECOVERY_APP: &str = "rightpass";
 pub const PAIR_TTL_MS: i64 = 10 * 60_000;
 pub const PAIR_LINGER_MS: i64 = 60_000;
 pub const PAIR_MAX_MESSAGES: u64 = 8;
-pub const PAIR_MAX_BODY_CHARS: usize = 512 * 1024;
+pub const PAIR_MAX_BODY_BYTES: usize = 512 * 1024;
 pub const PAIR_MAX_REQUEST_BYTES: usize = 1_100_000;
 pub const PAIR_OPEN_MAX_BODY_BYTES: usize = 1024;
 pub const PAIR_IP_PER_MIN: u64 = 120;
@@ -73,11 +73,7 @@ pub const PAIR_REQUEST_PER_ACCOUNT: u64 = 10;
 pub const RECOVERY_CHALLENGE_TTL_MS: i64 = 2 * 60_000;
 pub const RECOVERY_SESSION_TTL_MS: i64 = 15 * 60_000;
 pub const RECOVERY_IP_PER_MIN: u64 = 30;
-pub const RECOVERY_ACCOUNT_PER_MIN: u64 = 20;
 pub const RECOVERY_MAX_STEP: u64 = 10_000;
-pub const RECOVERY_LOCK_AFTER: u64 = 5;
-pub const RECOVERY_LOCK_BASE_MS: i64 = 60_000;
-pub const RECOVERY_LOCK_MAX_MS: i64 = 24 * 3_600_000;
 pub const RECOVERY_SMALL_BODY_BYTES: usize = 16 * 1024;
 pub const RECOVERY_META_BYTES: usize = 64 * 1024;
 pub const RECOVERY_REGISTER_BYTES: usize = 128 * 1024;
@@ -2047,7 +2043,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 "unknown message kind",
             ));
         }
-        if msg_body.encode_utf16().count() > PAIR_MAX_BODY_CHARS {
+        if msg_body.len() > PAIR_MAX_BODY_BYTES {
             return Err(ServerError::refused(
                 413,
                 "body_too_large",
@@ -2175,52 +2171,8 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         Ok(PairDeleteResponse { deleted: true })
     }
 
-    async fn recovery_gate(&self, scope: &Scope, now_ms: i64) -> Result<Option<RecoveryLockRow>> {
-        let gate = self
-            .store
-            .recovery_gate(scope, rate_window_start(now_ms))
-            .await?;
-        if gate.count > RECOVERY_ACCOUNT_PER_MIN {
-            return Err(ServerError::rate_limited(retry_after_seconds(now_ms)));
-        }
-        if let Some(lock) = gate.lock {
-            if lock.until > now_ms {
-                let remaining = lock.until.saturating_sub(now_ms).max(1);
-                let retry = u64::try_from(remaining.saturating_add(999).div_euclid(1000))
-                    .unwrap_or(1)
-                    .max(1);
-                return Err(ServerError::rate_limited(retry));
-            }
-        }
-        Ok(gate.lock)
-    }
-
-    async fn fail_recovery(
-        &self,
-        scope: &Scope,
-        prior: Option<RecoveryLockRow>,
-        now_ms: i64,
-    ) -> Result<ServerError> {
-        let quiet =
-            prior.is_some_and(|p| p.last_failure_ms < now_ms.saturating_sub(RECOVERY_LOCK_MAX_MS));
-        let strikes = match prior {
-            Some(p) if !quiet => p.strikes.saturating_add(1),
-            _ => 1,
-        };
-        let until = if strikes >= RECOVERY_LOCK_AFTER {
-            let exp =
-                u32::try_from(strikes.saturating_sub(RECOVERY_LOCK_AFTER).min(20)).unwrap_or(20);
-            let factor = 1i64.checked_shl(exp).unwrap_or(i64::MAX);
-            let dur = RECOVERY_LOCK_BASE_MS
-                .saturating_mul(factor)
-                .min(RECOVERY_LOCK_MAX_MS);
-            now_ms.saturating_add(dur)
-        } else {
-            0
-        };
-        self.store
-            .record_recovery_failure(scope, now_ms, strikes, until)
-            .await?;
+    async fn fail_recovery(&self, scope: &Scope, now_ms: i64) -> Result<ServerError> {
+        let _ = self.store.record_recovery_failure(scope, now_ms).await?;
         Ok(ServerError::refused(
             401,
             "recovery_failed",
@@ -2288,12 +2240,14 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
     }
 
     fn decoy_webauthn_id(&self, account: &str) -> Result<String> {
-        let secret = if self.config.jwt_secret.is_empty() {
-            "rightkit-decoy-fallback"
-        } else {
-            self.config.jwt_secret.as_str()
-        };
-        let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+        if self.config.jwt_secret.is_empty() {
+            return Err(ServerError::refused(
+                503,
+                "auth_not_configured",
+                "SYNC_JWT_SECRET is not configured on this deployment",
+            ));
+        }
+        let mut mac = HmacSha256::new_from_slice(self.config.jwt_secret.as_bytes())
             .map_err(|_| ServerError::Storage("hmac init failed".to_owned()))?;
         mac.update(format!("rightpass-webauthn-decoy|{account}").as_bytes());
         Ok(BASE64URL_NOPAD.encode(&mac.finalize().into_bytes()))
@@ -2418,7 +2372,6 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             ));
         };
         let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
-        self.recovery_gate(&scope, now_ms).await?;
 
         let challenge = random_hex_32()?;
         let expires_at = now_ms.saturating_add(RECOVERY_CHALLENGE_TTL_MS);
@@ -2441,7 +2394,6 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
     ) -> Result<RecoveryWebAuthnChallengeResponse> {
         let (account, _) = parse_recovery_account_body(body)?;
         let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
-        self.recovery_gate(&scope, now_ms).await?;
 
         let challenge = random_hex_32()?;
         let expires_at = now_ms.saturating_add(RECOVERY_CHALLENGE_TTL_MS);
@@ -2511,7 +2463,6 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         };
 
         let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
-        let prior = self.recovery_gate(&scope, now_ms).await?;
 
         let taken = self
             .store
@@ -2532,10 +2483,10 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             .verify_strict(verify_key, msg.as_bytes(), verify_sig)
             .await?;
         let Some(t) = taken else {
-            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+            return Err(self.fail_recovery(&scope, now_ms).await?);
         };
         if !ok {
-            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+            return Err(self.fail_recovery(&scope, now_ms).await?);
         }
         self.mint_recovery_session(&scope, t.row.generation, now_ms)
             .await
@@ -2562,27 +2513,38 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         let assertion = parse_assertion(obj.get("assertion"))?;
 
         let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
-        let prior = self.recovery_gate(&scope, now_ms).await?;
 
         let Some(taken) = self
             .store
             .consume_recovery_challenge(&scope, "webauthn", challenge, "", now_ms)
             .await?
         else {
-            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+            let _ = self
+                .verifier
+                .verify_strict(&DUMMY_VERIFY_KEY, challenge.as_bytes(), &DUMMY_SIGNATURE)
+                .await?;
+            return Err(self.fail_recovery(&scope, now_ms).await?);
         };
         let mut creds: Vec<StoredCredential> = serde_json::from_str(&taken.row.webauthn)
             .map_err(|e| ServerError::Encoding(e.to_string()))?;
         let Some(pos) = creds.iter().position(|c| c.id == assertion.id) else {
-            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+            let _ = self
+                .verifier
+                .verify_strict(&DUMMY_VERIFY_KEY, challenge.as_bytes(), &DUMMY_SIGNATURE)
+                .await?;
+            return Err(self.fail_recovery(&scope, now_ms).await?);
         };
         let Some(cred) = creds.get(pos) else {
-            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+            let _ = self
+                .verifier
+                .verify_strict(&DUMMY_VERIFY_KEY, challenge.as_bytes(), &DUMMY_SIGNATURE)
+                .await?;
+            return Err(self.fail_recovery(&scope, now_ms).await?);
         };
         let Some(new_counter) =
             verify_webauthn_assertion(&self.verifier, cred, challenge, &assertion).await?
         else {
-            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+            return Err(self.fail_recovery(&scope, now_ms).await?);
         };
         if let Some(cred_mut) = creds.get_mut(pos) {
             cred_mut.sign_count = new_counter;
@@ -5642,6 +5604,26 @@ mod tests {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             DalekVerifier.verify_strict(pub_key, msg, sig).await
         }
+
+        async fn webauthn_spki_importable(
+            &self,
+            alg: crate::crypto::WebAuthnAlg,
+            spki: &[u8],
+        ) -> Result<bool> {
+            DalekVerifier.webauthn_spki_importable(alg, spki).await
+        }
+
+        async fn verify_webauthn_spki(
+            &self,
+            alg: crate::crypto::WebAuthnAlg,
+            spki: &[u8],
+            msg: &[u8],
+            sig: &[u8],
+        ) -> Result<bool> {
+            DalekVerifier
+                .verify_webauthn_spki(alg, spki, msg, sig)
+                .await
+        }
     }
 
     #[test]
@@ -6487,7 +6469,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_full_flow_replay_purge_non_canonical_lockout_and_dummy_verify(
+    fn recovery_full_flow_replay_purge_non_canonical_and_no_lockout_dos(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
@@ -6604,44 +6586,29 @@ mod tests {
         assert_eq!(miss.status, 401);
         assert_eq!(calls.load(Ordering::SeqCst), before_calls + 1);
 
-        // 4. Four more failures (5 total strikes) trigger lockout (429 + Retry-After) on the next attempt.
-        for i in 0..4 {
+        // 4. Stranger floods 25 failed proofs across distinct IPs: failures are counted per account,
+        //    but NEVER lock out or block the owner from fetching a challenge or opening a valid session!
+        for i in 1..=25u32 {
             let f = block_on(svc.handle_request(HttpRequest {
                 method: "POST".to_owned(),
                 path: "/v2/recovery/session".to_owned(),
                 origin: ORIGIN.to_owned(),
-                client_ip: Some("198.51.100.40".to_owned()),
+                client_ip: Some(format!("198.51.101.{i}")),
                 body: serde_json::to_vec(&serde_json::json!({
                     "account": "alice",
                     "lookup": lookup,
                     "challenge": HEXLOWER.encode(&[0x11u8; 32]),
                     "signature": HEXLOWER.encode(&[0x22u8; 64]),
                 }))?,
-                now_ms: NOW_MS + 100 * (i + 1),
+                now_ms: NOW_MS + i64::from(i) * 10,
                 ..HttpRequest::default()
             }));
             assert_eq!(f.status, 401);
         }
-        let locked = block_on(svc.handle_request(HttpRequest {
-            method: "POST".to_owned(),
-            path: "/v2/recovery/challenge".to_owned(),
-            origin: ORIGIN.to_owned(),
-            client_ip: Some("198.51.100.40".to_owned()),
-            body: serde_json::to_vec(&serde_json::json!({
-                "account": "alice",
-                "lookup": lookup,
-            }))?,
-            now_ms: NOW_MS + 1_000,
-            ..HttpRequest::default()
-        }));
-        assert_eq!(locked.status, 429);
-        assert!(locked
-            .headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
+        assert_eq!(svc.store().recovery_failure_count(&scope)?, 26);
 
-        // 5. After lockout expires, challenge -> valid signed proof -> session -> bundle -> enroll.
-        let after_lock = NOW_MS + RECOVERY_LOCK_BASE_MS + 5_000;
+        // 5. Immediately in the same minute, the owner's valid recovery kit STILL succeeds (200)!
+        let owner_ts = NOW_MS + 1_000;
         let ch = block_on(svc.handle_request(HttpRequest {
             method: "POST".to_owned(),
             path: "/v2/recovery/challenge".to_owned(),
@@ -6651,7 +6618,7 @@ mod tests {
                 "account": "alice",
                 "lookup": lookup,
             }))?,
-            now_ms: after_lock,
+            now_ms: owner_ts,
             ..HttpRequest::default()
         }));
         assert_eq!(ch.status, 200);
@@ -6681,10 +6648,11 @@ mod tests {
             origin: ORIGIN.to_owned(),
             client_ip: Some("198.51.100.41".to_owned()),
             body: sess_body.clone(),
-            now_ms: after_lock + 1_000,
+            now_ms: owner_ts + 1_000,
             ..HttpRequest::default()
         }));
         assert_eq!(sess.status, 200);
+        assert_eq!(svc.store().recovery_failure_count(&scope)?, 0);
         let sess_json: serde_json::Value = serde_json::from_slice(&sess.body)?;
         assert_eq!(sess_json.get("scope"), Some(&serde_json::json!("recovery")));
         let rec_token = sess_json
@@ -6693,6 +6661,40 @@ mod tests {
             .ok_or("missing token")?
             .to_owned();
 
+        // Single IP flooding > RECOVERY_IP_PER_MIN is still throttled with 429 + Retry-After.
+        for _ in 0..RECOVERY_IP_PER_MIN {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/recovery/challenge".to_owned(),
+                origin: ORIGIN.to_owned(),
+                client_ip: Some("198.51.100.99".to_owned()),
+                body: serde_json::to_vec(&serde_json::json!({
+                    "account": "alice",
+                    "lookup": lookup,
+                }))?,
+                now_ms: owner_ts + 1_050,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 200);
+        }
+        let ip_limited = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/challenge".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("198.51.100.99".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": lookup,
+            }))?,
+            now_ms: owner_ts + 1_050,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ip_limited.status, 429);
+        assert!(ip_limited
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
+
         // Replaying the consumed challenge fails with 401.
         let replay = block_on(svc.handle_request(HttpRequest {
             method: "POST".to_owned(),
@@ -6700,7 +6702,7 @@ mod tests {
             origin: ORIGIN.to_owned(),
             client_ip: Some("198.51.100.41".to_owned()),
             body: sess_body,
-            now_ms: after_lock + 1_100,
+            now_ms: owner_ts + 1_100,
             ..HttpRequest::default()
         }));
         assert_eq!(replay.status, 401);
@@ -6711,7 +6713,7 @@ mod tests {
             path: "/v2/recovery/bundle".to_owned(),
             authorization: Some(format!("Bearer {rec_token}")),
             client_ip: Some("198.51.100.41".to_owned()),
-            now_ms: after_lock + 2_000,
+            now_ms: owner_ts + 2_000,
             ..HttpRequest::default()
         }));
         assert_eq!(bundle.status, 200);
@@ -6737,7 +6739,7 @@ mod tests {
                 "statement": { "recovered": true },
                 "newVerifier": HEXLOWER.encode(&non_canonical_y_p_plus_3),
             }))?,
-            now_ms: after_lock + 3_000,
+            now_ms: owner_ts + 3_000,
             ..HttpRequest::default()
         }));
         assert_eq!(bad_nv.status, 400);
@@ -6752,7 +6754,7 @@ mod tests {
                 "statement": { "recovered": true },
                 "newVerifier": HEXLOWER.encode(&rec_v1.sign_public()),
             }))?,
-            now_ms: after_lock + 3_100,
+            now_ms: owner_ts + 3_100,
             ..HttpRequest::default()
         }));
         assert_eq!(reuse_nv.status, 422);
@@ -6768,7 +6770,7 @@ mod tests {
                 "statement": { "recovered": true },
                 "newVerifier": HEXLOWER.encode(&rec_v2.sign_public()),
             }))?,
-            now_ms: after_lock + 3_200,
+            now_ms: owner_ts + 3_200,
             ..HttpRequest::default()
         }));
         assert_eq!(enrolled.status, 201);
@@ -6784,13 +6786,13 @@ mod tests {
             path: "/v2/recovery/bundle".to_owned(),
             authorization: Some(format!("Bearer {rec_token}")),
             client_ip: Some("198.51.100.41".to_owned()),
-            now_ms: after_lock + 3_300,
+            now_ms: owner_ts + 3_300,
             ..HttpRequest::default()
         }));
         assert_eq!(old_tok.status, 401);
 
         // Expired challenges are purged when a later challenge is issued.
-        let ch_old_ts = after_lock + RECOVERY_LOCK_BASE_MS + 10_000;
+        let ch_old_ts = owner_ts + RECOVERY_CHALLENGE_TTL_MS + 10_000;
         let _ = block_on(svc.handle_request(HttpRequest {
             method: "POST".to_owned(),
             path: "/v2/recovery/challenge".to_owned(),
@@ -6991,6 +6993,940 @@ mod tests {
             ..HttpRequest::default()
         }));
         assert_eq!(s3.status, 200);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_webauthn_challenge_fails_closed_503_when_jwt_secret_empty(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new("", apps);
+        cfg.recovery_app = "ward".to_owned();
+        let svc = SyncService::new(MemorySyncStore::new(), cfg);
+
+        let resp = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/challenge".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.60".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "account": "alice" }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(resp.status, 503);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&resp.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("auth_not_configured"))
+        );
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn recovery_webauthn_survives_stranger_failure_flood_and_runs_dummy_verify(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use p256::ecdsa::{signature::Signer as _, Signature as P256Sig, SigningKey};
+        use p256::pkcs8::EncodePublicKey as _;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let rec_v = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.recovery_app = "ward".to_owned();
+        let svc = SyncService::with_verifier(
+            store,
+            cfg,
+            CountingVerifier {
+                calls: Arc::clone(&calls),
+            },
+        );
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        let sk = SigningKey::from_slice(&[0x7cu8; 32])?;
+        let spki = sk.verifying_key().to_public_key_der()?;
+        let cred_id = "cred-dos-test-1";
+        let rp_id = "vault.example.com";
+        let rp_origin = "https://vault.example.com";
+        let reg = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(auth),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&rec_v.sign_public()),
+                "meta": { "v": 1 },
+                "generation": 1,
+                "webauthn": [{
+                    "id": cred_id,
+                    "publicKey": BASE64URL_NOPAD.encode(spki.as_bytes()),
+                    "alg": -7,
+                    "rpId": rp_id,
+                    "origin": rp_origin,
+                }],
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reg.status, 200);
+
+        // Stranger floods 25 failed WebAuthn sessions across distinct IPs; each missing challenge
+        // executes dummy verify_strict and increments per-account failure count.
+        let calls_before = calls.load(Ordering::SeqCst);
+        let fake_assertion = serde_json::json!({
+            "id": "unknown-cred",
+            "clientDataJSON": "e30",
+            "authenticatorData": "AAAA",
+            "signature": "AAAA",
+        });
+        for i in 1..=25u32 {
+            let f = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/recovery/webauthn/session".to_owned(),
+                origin: "https://sync.example.com".to_owned(),
+                client_ip: Some(format!("198.51.102.{i}")),
+                body: serde_json::to_vec(&serde_json::json!({
+                    "account": "alice",
+                    "challenge": HEXLOWER.encode(&[0x44u8; 32]),
+                    "assertion": fake_assertion,
+                }))?,
+                now_ms: NOW_MS + i64::from(i) * 10,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(f.status, 401);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), calls_before + 25);
+        assert_eq!(svc.store().recovery_failure_count(&scope)?, 25);
+
+        // Unknown credential on a real consumed challenge ALSO runs dummy verify_strict.
+        let ch_unk = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/challenge".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.61".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "account": "alice" }))?,
+            now_ms: NOW_MS + 500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ch_unk.status, 200);
+        let ch_unk_hex = serde_json::from_slice::<serde_json::Value>(&ch_unk.body)?
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing challenge")?
+            .to_owned();
+        let unk_resp = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/session".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.61".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "challenge": ch_unk_hex,
+                "assertion": fake_assertion,
+            }))?,
+            now_ms: NOW_MS + 600,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(unk_resp.status, 401);
+        assert_eq!(calls.load(Ordering::SeqCst), calls_before + 26);
+
+        // Immediately after 26 failures, the owner's valid passkey STILL opens a recovery session (200)!
+        let ch_ok = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/challenge".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.62".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "account": "alice" }))?,
+            now_ms: NOW_MS + 700,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ch_ok.status, 200);
+        let ch_ok_hex = serde_json::from_slice::<serde_json::Value>(&ch_ok.body)?
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing challenge")?
+            .to_owned();
+        let ch_bytes = HEXLOWER.decode(ch_ok_hex.as_bytes())?;
+        let cdj = serde_json::to_vec(&serde_json::json!({
+            "type": "webauthn.get",
+            "challenge": BASE64URL_NOPAD.encode(&ch_bytes),
+            "origin": rp_origin,
+        }))?;
+        let rp_hash: [u8; 32] = Sha256::digest(rp_id.as_bytes()).into();
+        let mut auth_data = Vec::with_capacity(37);
+        auth_data.extend_from_slice(&rp_hash);
+        auth_data.push(0x05);
+        auth_data.extend_from_slice(&1u32.to_be_bytes());
+        let cdj_hash: [u8; 32] = Sha256::digest(&cdj).into();
+        let mut msg = Vec::with_capacity(auth_data.len() + 32);
+        msg.extend_from_slice(&auth_data);
+        msg.extend_from_slice(&cdj_hash);
+        let sig: P256Sig = sk.sign(&msg);
+        let raw_bytes: [u8; 64] = sig
+            .to_bytes()
+            .as_slice()
+            .try_into()
+            .map_err(|_| "bad p256 sig len")?;
+        let der_sig = crate::webauthn::encode_der_p256(&raw_bytes);
+
+        let ok = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/session".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.62".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "challenge": ch_ok_hex,
+                "assertion": {
+                    "id": cred_id,
+                    "clientDataJSON": BASE64URL_NOPAD.encode(&cdj),
+                    "authenticatorData": BASE64URL_NOPAD.encode(&auth_data),
+                    "signature": BASE64URL_NOPAD.encode(&der_sig),
+                },
+            }))?,
+            now_ms: NOW_MS + 800,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ok.status, 200);
+        assert_eq!(svc.store().recovery_failure_count(&scope)?, 0);
+        Ok(())
+    }
+
+    struct StaleCheckpointStore(MemorySyncStore);
+
+    #[async_trait(?Send)]
+    impl SyncStore for StaleCheckpointStore {
+        async fn load_roster(&self, scope: &Scope) -> Result<Option<rightkit_vault_sync::Roster>> {
+            self.0.load_roster(scope).await
+        }
+        async fn load_admission_snapshot(
+            &self,
+            scope: &Scope,
+            caller_device: Option<&DeviceId>,
+            check_owner: bool,
+            rate_window_start: i64,
+            rate_cost: u64,
+        ) -> Result<crate::store::AdmissionSnapshot> {
+            self.0
+                .load_admission_snapshot(
+                    scope,
+                    caller_device,
+                    check_owner,
+                    rate_window_start,
+                    rate_cost,
+                )
+                .await
+        }
+        async fn bump_throttle(&self, s: &str, k: &str, w: i64) -> Result<u64> {
+            self.0.bump_throttle(s, k, w).await
+        }
+        async fn claim_owner(
+            &self,
+            scope: &Scope,
+            entry: &RosterEntry,
+            hash: &Hash,
+            entry_json: &str,
+            now_ms: i64,
+        ) -> Result<ClaimOwnerResult> {
+            self.0
+                .claim_owner(scope, entry, hash, entry_json, now_ms)
+                .await
+        }
+        async fn list_roster_page(
+            &self,
+            scope: &Scope,
+            after: u64,
+            limit: usize,
+        ) -> Result<crate::store::RosterPage> {
+            self.0.list_roster_page(scope, after, limit).await
+        }
+        async fn load_roster_append_snapshot(
+            &self,
+            scope: &Scope,
+            entry: &RosterEntry,
+        ) -> Result<crate::store::RosterAppendSnapshot> {
+            self.0.load_roster_append_snapshot(scope, entry).await
+        }
+        async fn append_roster_entry(
+            &self,
+            scope: &Scope,
+            entry: &RosterEntry,
+            hash: &Hash,
+            entry_json: &str,
+            now_ms: i64,
+        ) -> Result<AppendRosterResult> {
+            self.0
+                .append_roster_entry(scope, entry, hash, entry_json, now_ms)
+                .await
+        }
+        async fn store_device_challenge(
+            &self,
+            scope: &Scope,
+            challenge_hex: &str,
+            device: &DeviceId,
+            created_at: i64,
+            expires_at: i64,
+        ) -> Result<()> {
+            self.0
+                .store_device_challenge(scope, challenge_hex, device, created_at, expires_at)
+                .await
+        }
+        async fn consume_device_challenge(
+            &self,
+            scope: &Scope,
+            challenge_hex: &str,
+            device: &DeviceId,
+            now_ms: i64,
+            check_owner: bool,
+        ) -> Result<crate::store::DeviceSessionLookup> {
+            self.0
+                .consume_device_challenge(scope, challenge_hex, device, now_ms, check_owner)
+                .await
+        }
+        async fn load_log_snapshot(
+            &self,
+            scope: &Scope,
+            candidate_op_ids: &[String],
+        ) -> Result<LogSnapshot> {
+            self.0.load_log_snapshot(scope, candidate_op_ids).await
+        }
+        async fn load_log_head(&self, scope: &Scope) -> Result<LogHead> {
+            self.0.load_log_head(scope).await
+        }
+        async fn load_floors(&self, scope: &Scope) -> Result<BTreeMap<DeviceId, u64>> {
+            self.0.load_floors(scope).await
+        }
+        async fn load_link_at(&self, scope: &Scope, seq: u64) -> Result<Option<Hash>> {
+            self.0.load_link_at(scope, seq).await
+        }
+        async fn find_op_by_id(&self, scope: &Scope, op_id: &str) -> Result<Option<(u64, Hash)>> {
+            self.0.find_op_by_id(scope, op_id).await
+        }
+        async fn append_log_row(&self, scope: &Scope, row: &NewLogRow) -> Result<AppendRowResult> {
+            self.0.append_log_row(scope, row).await
+        }
+        async fn read_log_page(
+            &self,
+            scope: &Scope,
+            after: u64,
+            limit: usize,
+        ) -> Result<Vec<crate::store::StoredLogRow>> {
+            self.0.read_log_page(scope, after, limit).await
+        }
+        async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>> {
+            self.0.load_erased_at(scope).await
+        }
+        async fn has_any_device(&self, scope: &Scope) -> Result<bool> {
+            self.0.has_any_device(scope).await
+        }
+        async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
+            self.0.load_deployment_owner().await
+        }
+        async fn load_checkpoint_prefetch(
+            &self,
+            scope: &Scope,
+            cp: &SignedCheckpoint,
+        ) -> Result<crate::store::CheckpointPrefetch> {
+            self.0.load_checkpoint_prefetch(scope, cp).await
+        }
+        async fn put_checkpoint(
+            &self,
+            _scope: &Scope,
+            _cp: &SignedCheckpoint,
+            _body_json: &str,
+            _now_ms: i64,
+        ) -> Result<PutCheckpointResult> {
+            Ok(PutCheckpointResult::Stale)
+        }
+        async fn list_checkpoints(
+            &self,
+            scope: &Scope,
+        ) -> Result<Vec<crate::store::StoredCheckpointRow>> {
+            self.0.list_checkpoints(scope).await
+        }
+        async fn open_pair_slot(
+            &self,
+            scope: &Scope,
+            slot: &str,
+            secret_hash: &Hash,
+            now_ms: i64,
+            expires_at: i64,
+        ) -> Result<OpenPairSlotResult> {
+            self.0
+                .open_pair_slot(scope, slot, secret_hash, now_ms, expires_at)
+                .await
+        }
+        async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>> {
+            self.0.get_pair_slot(slot).await
+        }
+        async fn post_pair_message(
+            &self,
+            input: PostPairMessageInput<'_>,
+        ) -> Result<PostPairMessageResult> {
+            self.0.post_pair_message(input).await
+        }
+        async fn get_pair_slot_and_messages(
+            &self,
+            slot: &str,
+            after: u64,
+            limit: u64,
+        ) -> Result<(Option<PairSlotRow>, Vec<crate::store::PairMessageRow>)> {
+            self.0.get_pair_slot_and_messages(slot, after, limit).await
+        }
+        async fn shorten_pair_slot_expiry(&self, slot: &str, new_expires_at: i64) -> Result<()> {
+            self.0.shorten_pair_slot_expiry(slot, new_expires_at).await
+        }
+        async fn delete_pair_slot(&self, slot: &str) -> Result<()> {
+            self.0.delete_pair_slot(slot).await
+        }
+        async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+            self.0.record_recovery_failure(scope, now_ms).await
+        }
+        async fn store_recovery_challenge(
+            &self,
+            scope: &Scope,
+            kind: &str,
+            challenge_hex: &str,
+            lookup: &str,
+            created_at: i64,
+            expires_at: i64,
+        ) -> Result<Option<String>> {
+            self.0
+                .store_recovery_challenge(
+                    scope,
+                    kind,
+                    challenge_hex,
+                    lookup,
+                    created_at,
+                    expires_at,
+                )
+                .await
+        }
+        async fn consume_recovery_challenge(
+            &self,
+            scope: &Scope,
+            kind: &str,
+            challenge_hex: &str,
+            lookup: &str,
+            now_ms: i64,
+        ) -> Result<Option<crate::store::RecoveryChallengeConsumed>> {
+            self.0
+                .consume_recovery_challenge(scope, kind, challenge_hex, lookup, now_ms)
+                .await
+        }
+        async fn update_recovery_webauthn(&self, scope: &Scope, webauthn_json: &str) -> Result<()> {
+            self.0.update_recovery_webauthn(scope, webauthn_json).await
+        }
+        async fn store_recovery_session(
+            &self,
+            scope: &Scope,
+            token_hash_hex: &str,
+            generation: u64,
+            now_ms: i64,
+            expires_at: i64,
+        ) -> Result<()> {
+            self.0
+                .store_recovery_session(scope, token_hash_hex, generation, now_ms, expires_at)
+                .await
+        }
+        async fn lookup_recovery_session(
+            &self,
+            app: &str,
+            token_hash_hex: &str,
+            now_ms: i64,
+        ) -> Result<Option<crate::store::RecoverySessionRow>> {
+            self.0
+                .lookup_recovery_session(app, token_hash_hex, now_ms)
+                .await
+        }
+        async fn load_recovery_bundle(
+            &self,
+            scope: &Scope,
+        ) -> Result<crate::store::RecoveryBundleData> {
+            self.0.load_recovery_bundle(scope).await
+        }
+        async fn load_recovery_row(
+            &self,
+            scope: &Scope,
+        ) -> Result<Option<crate::store::RecoveryRow>> {
+            self.0.load_recovery_row(scope).await
+        }
+        async fn claim_recovery_enroll(
+            &self,
+            scope: &Scope,
+            generation: u64,
+            now_ms: i64,
+        ) -> Result<bool> {
+            self.0
+                .claim_recovery_enroll(scope, generation, now_ms)
+                .await
+        }
+        async fn release_recovery_enroll(
+            &self,
+            scope: &Scope,
+            generation: u64,
+            claimed_at: i64,
+        ) -> Result<()> {
+            self.0
+                .release_recovery_enroll(scope, generation, claimed_at)
+                .await
+        }
+        async fn complete_recovery_enroll(
+            &self,
+            scope: &Scope,
+            input: CompleteRecoveryEnrollInput<'_>,
+        ) -> Result<u64> {
+            self.0.complete_recovery_enroll(scope, input).await
+        }
+        async fn register_recovery(
+            &self,
+            scope: &Scope,
+            input: RegisterRecoveryInput<'_>,
+        ) -> Result<RegisterRecoveryResult> {
+            self.0.register_recovery(scope, input).await
+        }
+    }
+
+    #[test]
+    fn checkpoint_counter_zero_and_store_stale_race_mapping(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let inner = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        inner.seed_roster_entry(&scope, root.clone())?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let svc = SyncService::new(
+            StaleCheckpointStore(inner),
+            ServiceConfig::new(SECRET, apps),
+        );
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // 1. counter == 0 refused with 400 bad_checkpoint.
+        let cp0 = make_signed_checkpoint(
+            &d1,
+            "alice",
+            0,
+            (0, ZERO_HASH),
+            (1, root.hash()),
+            [0x11u8; 32],
+        );
+        let r0 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/checkpoints".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({ "checkpoint": cp0 }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r0.status, 400);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&r0.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("bad_checkpoint"))
+        );
+
+        // 2. Concurrent store race (`PutCheckpointResult::Stale`) maps to 409 checkpoint_stale.
+        let cp1 = make_signed_checkpoint(
+            &d1,
+            "alice",
+            1,
+            (0, ZERO_HASH),
+            (1, root.hash()),
+            [0x11u8; 32],
+        );
+        let r1 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/checkpoints".to_owned(),
+            authorization: Some(auth),
+            body: serde_json::to_vec(&serde_json::json!({ "checkpoint": cp1 }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r1.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&r1.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("checkpoint_stale"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pair_and_route_validation_errors_and_utf8_byte_limit(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        let slot = "0123456789abcdef0123456789abcdef";
+        let secret_bytes = [0x31u8; 16];
+        let secret_hex = HEXLOWER.encode(&secret_bytes);
+        let secret_hash_hex = {
+            let mut h = Sha256::new();
+            h.update(secret_bytes);
+            let d: [u8; 32] = h.finalize().into();
+            HEXLOWER.encode(&d)
+        };
+        let open = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}"),
+            authorization: Some(auth.clone()),
+            client_ip: Some("198.51.100.70".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "secretHash": secret_hash_hex }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open.status, 201);
+
+        let error_code =
+            |resp: &HttpResponse| -> core::result::Result<String, Box<dyn std::error::Error>> {
+                Ok(serde_json::from_slice::<serde_json::Value>(&resp.body)?
+                    .pointer("/error/code")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned())
+            };
+
+        // 1. bad_slot (non-hex and wrong length).
+        for bad_path in ["/v2/pair/not-a-valid-slot", "/v2/pair/abcd/messages"] {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: bad_path.to_owned(),
+                authorization: Some(auth.clone()),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 400);
+            assert_eq!(error_code(&r)?, "bad_slot");
+        }
+
+        // 2. bad_kind (unknown kind AND approver sending kind="request").
+        let r_unk = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "approver",
+                "kind": "bogus",
+                "body": "x",
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_unk.status, 400);
+        assert_eq!(error_code(&r_unk)?, "bad_kind");
+
+        let r_req_approver = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "approver",
+                "kind": "request",
+                "body": "x",
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_req_approver.status, 400);
+        assert_eq!(error_code(&r_req_approver)?, "bad_kind");
+
+        // 3. bad_sender (approver sends from="new" AND new device sends from="approver").
+        let r_sender1 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "new",
+                "kind": "offer",
+                "body": "x",
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_sender1.status, 400);
+        assert_eq!(error_code(&r_sender1)?, "bad_sender");
+
+        let r_sender2 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(format!("Pair {secret_hex}")),
+            client_ip: Some("198.51.100.71".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "approver",
+                "kind": "offer",
+                "body": "x",
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_sender2.status, 400);
+        assert_eq!(error_code(&r_sender2)?, "bad_sender");
+
+        // 4. bad_cursor on pairing, log, and roster routes.
+        for path in [
+            format!("/v2/pair/{slot}/messages"),
+            "/v2/sync/log".to_owned(),
+            "/v2/sync/roster".to_owned(),
+        ] {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "GET".to_owned(),
+                path,
+                query: Some("after=notanumber".to_owned()),
+                authorization: Some(auth.clone()),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 400);
+            assert_eq!(error_code(&r)?, "bad_cursor");
+        }
+
+        // 5. body_too_large on multi-byte UTF-8 pair body: 200,000 '€' chars = 200,000 UTF-16 units
+        //    (<= 512 KiB) but 600,000 UTF-8 bytes (> PAIR_MAX_BODY_BYTES = 524,288) -> 413 body_too_large!
+        let multibyte = "€".repeat(200_000);
+        assert!(multibyte.encode_utf16().count() <= PAIR_MAX_BODY_BYTES);
+        assert!(multibyte.len() > PAIR_MAX_BODY_BYTES);
+        let r_utf8 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "approver",
+                "kind": "offer",
+                "body": multibyte,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_utf8.status, 413);
+        assert_eq!(error_code(&r_utf8)?, "body_too_large");
+
+        // 6. body_too_large on raw request bodies exceeding route caps.
+        let r_cp_big = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/checkpoints".to_owned(),
+            authorization: Some(auth.clone()),
+            body: vec![b' '; CHECKPOINT_POST_MAX_BODY_BYTES + 1],
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_cp_big.status, 413);
+        assert_eq!(error_code(&r_cp_big)?, "body_too_large");
+
+        let r_open_big = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/pair/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+            authorization: Some(auth),
+            client_ip: Some("198.51.100.72".to_owned()),
+            body: vec![b' '; PAIR_OPEN_MAX_BODY_BYTES + 1],
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r_open_big.status, 413);
+        assert_eq!(error_code(&r_open_big)?, "body_too_large");
+        Ok(())
+    }
+
+    #[test]
+    fn pair_rate_limits_enforce_ip_open_and_request_caps(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let mut auths = Vec::new();
+        for idx in 0..30u32 {
+            let acct = format!("user{idx}");
+            let scope = Scope::for_authenticated_principal("ward", &acct)?;
+            let d = DeviceKeys::generate()?;
+            store.seed_roster_entry(&scope, RosterEntry::bootstrap(&acct, &d))?;
+            auths.push((acct, bearer(&acct, "ward", Some(d.id()))?));
+        }
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+
+        let secret_bytes = [0x55u8; 16];
+        let secret_hex = HEXLOWER.encode(&secret_bytes);
+        let secret_hash_hex = {
+            let mut h = Sha256::new();
+            h.update(secret_bytes);
+            let d: [u8; 32] = h.finalize().into();
+            HEXLOWER.encode(&d)
+        };
+        let open_body = serde_json::to_vec(&serde_json::json!({ "secretHash": secret_hash_hex }))?;
+
+        // 1. PAIR_OPEN_PER_IP (20/min) across distinct accounts from one IP -> 21st returns 429.
+        for i in 0..PAIR_OPEN_PER_IP {
+            let idx = usize::try_from(i)?;
+            let (_, auth) = auths.get(idx).ok_or("missing auth")?;
+            let slot = format!("{:032x}", 0x1000 + i);
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: format!("/v2/pair/{slot}"),
+                authorization: Some(auth.clone()),
+                client_ip: Some("198.51.100.80".to_owned()),
+                body: open_body.clone(),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 201);
+        }
+        let (_, auth20) = auths.get(20).ok_or("missing auth 20")?;
+        let open_ip_429 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{:032x}", 0x1999u32),
+            authorization: Some(auth20.clone()),
+            client_ip: Some("198.51.100.80".to_owned()),
+            body: open_body.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open_ip_429.status, 429);
+
+        // 2. PAIR_OPEN_PER_ACCOUNT (10/min) across distinct IPs for one account -> 11th returns 429.
+        let (_, acct_auth) = auths.get(21).ok_or("missing auth 21")?;
+        for i in 0..PAIR_OPEN_PER_ACCOUNT {
+            let slot = format!("{:032x}", 0x2000 + i);
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: format!("/v2/pair/{slot}"),
+                authorization: Some(acct_auth.clone()),
+                client_ip: Some(format!("198.51.110.{i}")),
+                body: open_body.clone(),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 201);
+        }
+        let open_acct_429 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{:032x}", 0x2999u32),
+            authorization: Some(acct_auth.clone()),
+            client_ip: Some("198.51.110.99".to_owned()),
+            body: open_body.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open_acct_429.status, 429);
+
+        // 3. PAIR_IP_PER_MIN (120/min) for unauthenticated `Pair` calls from one IP -> 121st returns 429.
+        let poll_slot = format!("{:032x}", 0x2000u32);
+        for _ in 0..PAIR_IP_PER_MIN {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "GET".to_owned(),
+                path: format!("/v2/pair/{poll_slot}/messages"),
+                authorization: Some(format!("Pair {secret_hex}")),
+                client_ip: Some("198.51.100.81".to_owned()),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 200);
+        }
+        let pair_ip_429 = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/pair/{poll_slot}/messages"),
+            authorization: Some(format!("Pair {secret_hex}")),
+            client_ip: Some("198.51.100.81".to_owned()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(pair_ip_429.status, 429);
+
+        // 4. PAIR_REQUEST_PER_IP (10/min) across distinct accounts/slots from one IP -> 11th returns 429.
+        let req_body = serde_json::to_vec(&serde_json::json!({
+            "from": "new",
+            "kind": "request",
+            "body": "hello",
+        }))?;
+        for i in 0..PAIR_REQUEST_PER_IP {
+            let slot = format!("{:032x}", 0x1000 + i);
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: format!("/v2/pair/{slot}/messages"),
+                authorization: Some(format!("Pair {secret_hex}")),
+                client_ip: Some("198.51.100.82".to_owned()),
+                body: req_body.clone(),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 201);
+        }
+        let req_ip_429 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{:032x}/messages", 0x1000 + PAIR_REQUEST_PER_IP),
+            authorization: Some(format!("Pair {secret_hex}")),
+            client_ip: Some("198.51.100.82".to_owned()),
+            body: req_body.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(req_ip_429.status, 429);
+
+        // 5. PAIR_REQUEST_PER_ACCOUNT (10/min) across distinct IPs for one account's slots -> 11th returns 429.
+        //    Open 11th slot for user21 in a fresh minute window, then send 11 requests from distinct IPs in that window.
+        let t2 = NOW_MS + RATE_WINDOW_MS * 2;
+        let (_, acct22_auth) = auths.get(22).ok_or("missing auth 22")?;
+        // Open 10 slots in window t2 + 1 slot in window t2 + RATE_WINDOW_MS so all 11 slots are live!
+        for i in 0..PAIR_OPEN_PER_ACCOUNT {
+            let slot = format!("{:032x}", 0x3000 + i);
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: format!("/v2/pair/{slot}"),
+                authorization: Some(acct22_auth.clone()),
+                client_ip: Some(format!("198.51.120.{i}")),
+                body: open_body.clone(),
+                now_ms: t2,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 201);
+        }
+        let t3 = t2 + RATE_WINDOW_MS;
+        let slot11 = format!("{:032x}", 0x3000 + PAIR_OPEN_PER_ACCOUNT);
+        let r11 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot11}"),
+            authorization: Some(acct22_auth.clone()),
+            client_ip: Some("198.51.120.99".to_owned()),
+            body: open_body,
+            now_ms: t3,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(r11.status, 201);
+
+        for i in 0..PAIR_REQUEST_PER_ACCOUNT {
+            let slot = format!("{:032x}", 0x3000 + i);
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: format!("/v2/pair/{slot}/messages"),
+                authorization: Some(format!("Pair {secret_hex}")),
+                client_ip: Some(format!("198.51.121.{i}")),
+                body: req_body.clone(),
+                now_ms: t3 + 100,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 201);
+        }
+        let req_acct_429 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot11}/messages"),
+            authorization: Some(format!("Pair {secret_hex}")),
+            client_ip: Some("198.51.121.99".to_owned()),
+            body: req_body,
+            now_ms: t3 + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(req_acct_429.status, 429);
+        assert!(req_acct_429
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
         Ok(())
     }
 }

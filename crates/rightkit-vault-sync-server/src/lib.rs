@@ -44,11 +44,10 @@ pub use service::{
     DEVICE_SMALL_BODY_BYTES, MAX_ACTIVE_DEVICES, MAX_BATCH, MAX_BODY_BYTES, MAX_CHECKPOINT_BYTES,
     MAX_LOG_PAGE, MAX_OP_CIPHERTEXT_BYTES, MAX_PUSH_CIPHERTEXT_BYTES, MAX_ROSTER_ENTRY_BYTES,
     MAX_ROSTER_PAGE, MAX_SEQUENCE, PAGE_BYTE_BUDGET, PAIR_IP_PER_MIN, PAIR_LINGER_MS,
-    PAIR_MAX_BODY_CHARS, PAIR_MAX_MESSAGES, PAIR_MAX_REQUEST_BYTES, PAIR_OPEN_MAX_BODY_BYTES,
+    PAIR_MAX_BODY_BYTES, PAIR_MAX_MESSAGES, PAIR_MAX_REQUEST_BYTES, PAIR_OPEN_MAX_BODY_BYTES,
     PAIR_OPEN_PER_ACCOUNT, PAIR_OPEN_PER_IP, PAIR_REQUEST_PER_ACCOUNT, PAIR_REQUEST_PER_IP,
-    PAIR_TTL_MS, PROTOCOL_V2, RATE_WINDOW_MS, RECOVERY_ACCOUNT_PER_MIN, RECOVERY_BUNDLE_MAX_CHARS,
-    RECOVERY_CHALLENGE_TTL_MS, RECOVERY_ENROLL_BYTES, RECOVERY_IP_PER_MIN, RECOVERY_LOCK_AFTER,
-    RECOVERY_LOCK_BASE_MS, RECOVERY_LOCK_MAX_MS, RECOVERY_MAX_STATEMENTS, RECOVERY_MAX_STEP,
+    PAIR_TTL_MS, PROTOCOL_V2, RATE_WINDOW_MS, RECOVERY_BUNDLE_MAX_CHARS, RECOVERY_CHALLENGE_TTL_MS,
+    RECOVERY_ENROLL_BYTES, RECOVERY_IP_PER_MIN, RECOVERY_MAX_STATEMENTS, RECOVERY_MAX_STEP,
     RECOVERY_META_BYTES, RECOVERY_REGISTER_BYTES, RECOVERY_SESSION_TTL_MS,
     RECOVERY_SMALL_BODY_BYTES, RECOVERY_STATEMENT_BYTES, ROSTER_POST_MAX_BODY_BYTES,
 };
@@ -60,10 +59,9 @@ pub use store::{
     CheckpointPrefetch, ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord,
     DeviceSessionLookup, LogHead, LogSnapshot, MemorySyncStore, NewLogRow, OpenPairSlotResult,
     PairMessageRow, PairSlotRow, PostPairMessageInput, PostPairMessageResult, PutCheckpointResult,
-    RecoveryBundleData, RecoveryChallengeConsumed, RecoveryGateResult, RecoveryLockRow,
-    RecoveryRow, RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult,
-    RosterAppendSnapshot, RosterHead, RosterPage, StoredCheckpointRow, StoredLogRow, SyncStore,
-    MAX_ROSTER_ENTRIES,
+    RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow,
+    RegisterRecoveryInput, RegisterRecoveryResult, RosterAppendSnapshot, RosterHead, RosterPage,
+    StoredCheckpointRow, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
 };
 pub use webauthn::{
     der_to_raw_p256, parse_assertion, validate_webauthn_credentials, verify_webauthn_assertion,

@@ -17,9 +17,9 @@ use rightkit_vault_sync_server::{
     ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup, LogHead,
     LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow, PairSlotRow, PostPairMessageInput,
     PostPairMessageResult, PutCheckpointResult, RecoveryBundleData, RecoveryChallengeConsumed,
-    RecoveryGateResult, RecoveryLockRow, RecoveryRow, RecoverySessionRow, RegisterRecoveryInput,
-    RegisterRecoveryResult, Result, RosterAppendSnapshot, RosterHead, RosterPage, Scope,
-    ServerError, StoredCheckpointRow, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
+    RecoveryRow, RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult, Result,
+    RosterAppendSnapshot, RosterHead, RosterPage, Scope, ServerError, StoredCheckpointRow,
+    StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
@@ -349,10 +349,8 @@ struct PairMsgRow {
 }
 
 #[derive(Deserialize)]
-struct LockD1Row {
+struct StrikesRow {
     strikes: D1U64,
-    until: D1U64,
-    count: D1U64,
 }
 
 #[derive(Deserialize)]
@@ -1955,79 +1953,21 @@ impl SyncStore for D1SyncStore {
         Ok(())
     }
 
-    async fn recovery_gate(&self, scope: &Scope, window_start: i64) -> Result<RecoveryGateResult> {
-        let key = format!("{}|{}", scope.app(), scope.account());
-        let rate_stmt = self
-            .db
-            .prepare(
-                "INSERT INTO v2_throttle (scope, key, window_start, count) VALUES ('acct_recovery', ?1, ?2, 1)
-                 ON CONFLICT (scope, key, window_start) DO UPDATE SET count = count + 1
-                 RETURNING count",
-            )
-            .bind(&[JsValue::from_str(&key), d1_i64(window_start)?])
-            .map_err(d1_err)?;
-        let lock_stmt = self
-            .db
-            .prepare(
-                "SELECT strikes, until, count FROM v2_throttle
-                 WHERE scope = 'rec_lock' AND key = ?1 AND window_start = 0",
-            )
-            .bind(&[JsValue::from_str(&key)])
-            .map_err(d1_err)?;
-
-        let results = self
-            .db
-            .batch(vec![rate_stmt, lock_stmt])
-            .await
-            .map_err(d1_err)?;
-        let count_rows: Vec<RateCountRow> = results
-            .first()
-            .ok_or(ServerError::Corrupt)?
-            .results()
-            .map_err(d1_err)?;
-        let count = count_rows.into_iter().next().map_or(1, |r| r.count.0);
-
-        let lock_rows: Vec<LockD1Row> = results
-            .get(1)
-            .ok_or(ServerError::Corrupt)?
-            .results()
-            .map_err(d1_err)?;
-        let lock = match lock_rows.into_iter().next() {
-            Some(r) => Some(RecoveryLockRow {
-                strikes: r.strikes.0,
-                until: d1_to_i64(r.until)?,
-                last_failure_ms: d1_to_i64(r.count)?,
-            }),
-            None => None,
-        };
-        Ok(RecoveryGateResult { count, lock })
-    }
-
-    async fn record_recovery_failure(
-        &self,
-        scope: &Scope,
-        now_ms: i64,
-        strikes: u64,
-        until: i64,
-    ) -> Result<()> {
+    async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
         let key = format!("{}|{}", scope.app(), scope.account());
         let stmt = self
             .db
             .prepare(
                 "INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until)
-                 VALUES ('rec_lock', ?1, 0, ?2, ?3, ?4)
+                 VALUES ('rec_lock', ?1, 0, ?2, 1, 0)
                  ON CONFLICT (scope, key, window_start)
-                 DO UPDATE SET count = excluded.count, strikes = excluded.strikes, until = excluded.until",
+                 DO UPDATE SET count = excluded.count, strikes = v2_throttle.strikes + 1, until = 0
+                 RETURNING strikes",
             )
-            .bind(&[
-                JsValue::from_str(&key),
-                d1_i64(now_ms)?,
-                d1_u64(strikes)?,
-                d1_i64(until)?,
-            ])
+            .bind(&[JsValue::from_str(&key), d1_i64(now_ms)?])
             .map_err(d1_err)?;
-        stmt.run().await.map_err(d1_err)?;
-        Ok(())
+        let found: Option<StrikesRow> = stmt.first(None).await.map_err(d1_err)?;
+        Ok(found.map_or(1, |r| r.strikes.0))
     }
 
     async fn store_recovery_challenge(

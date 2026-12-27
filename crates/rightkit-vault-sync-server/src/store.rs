@@ -390,21 +390,6 @@ pub struct RecoveryRow {
     pub webauthn: String,
 }
 
-/// Lockout state row (`v2_throttle` with `scope = 'rec_lock'`, `window_start = 0`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RecoveryLockRow {
-    pub strikes: u64,
-    pub until: i64,
-    pub last_failure_ms: i64,
-}
-
-/// Result of per-account recovery rate + lockout gate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RecoveryGateResult {
-    pub count: u64,
-    pub lock: Option<RecoveryLockRow>,
-}
-
 /// Result of consuming a single-use recovery challenge (`kind = 'challenge' | 'webauthn'`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveryChallengeConsumed {
@@ -577,14 +562,7 @@ pub trait SyncStore {
     async fn shorten_pair_slot_expiry(&self, slot: &str, new_expires_at: i64) -> Result<()>;
     async fn delete_pair_slot(&self, slot: &str) -> Result<()>;
     // Recovery & WebAuthn
-    async fn recovery_gate(&self, scope: &Scope, window_start: i64) -> Result<RecoveryGateResult>;
-    async fn record_recovery_failure(
-        &self,
-        scope: &Scope,
-        now_ms: i64,
-        strikes: u64,
-        until: i64,
-    ) -> Result<()>;
+    async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64>;
     async fn store_recovery_challenge(
         &self,
         scope: &Scope,
@@ -665,7 +643,7 @@ struct MemoryState {
     pair_messages: BTreeMap<String, Vec<PairMessageRow>>,
     recovery: BTreeMap<Scope, MemoryRecoveryRow>,
     recovery_tokens: BTreeMap<String, MemoryRecoveryToken>,
-    recovery_locks: BTreeMap<Scope, RecoveryLockRow>,
+    recovery_failures: BTreeMap<Scope, (u64, i64)>,
 }
 
 #[derive(Clone, Default)]
@@ -854,6 +832,15 @@ impl MemorySyncStore {
             .values()
             .filter(|t| t.kind == kind)
             .count())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recovery_failure_count(&self, scope: &Scope) -> Result<u64> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard.recovery_failures.get(scope).map_or(0, |&(n, _)| n))
     }
 
     fn build_roster(scope: &Scope, entries: &[RosterEntry]) -> Result<Option<Roster>> {
@@ -1665,42 +1652,18 @@ impl SyncStore for MemorySyncStore {
         Ok(())
     }
 
-    async fn recovery_gate(&self, scope: &Scope, window_start: i64) -> Result<RecoveryGateResult> {
+    async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
-        let key = format!("{}|{}", scope.app(), scope.account());
         let entry = guard
-            .throttles
-            .entry(("acct_recovery".to_owned(), key, window_start))
-            .or_insert(0);
-        *entry = entry.saturating_add(1);
-        let count = *entry;
-        let lock = guard.recovery_locks.get(scope).copied();
-        Ok(RecoveryGateResult { count, lock })
-    }
-
-    async fn record_recovery_failure(
-        &self,
-        scope: &Scope,
-        now_ms: i64,
-        strikes: u64,
-        until: i64,
-    ) -> Result<()> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
-        guard.recovery_locks.insert(
-            scope.clone(),
-            RecoveryLockRow {
-                strikes,
-                until,
-                last_failure_ms: now_ms,
-            },
-        );
-        Ok(())
+            .recovery_failures
+            .entry(scope.clone())
+            .or_insert((0, now_ms));
+        entry.0 = entry.0.saturating_add(1);
+        entry.1 = now_ms;
+        Ok(entry.0)
     }
 
     async fn store_recovery_challenge(
@@ -1808,7 +1771,7 @@ impl SyncStore for MemorySyncStore {
                 expires_at,
             },
         );
-        guard.recovery_locks.remove(scope);
+        guard.recovery_failures.remove(scope);
         Ok(())
     }
 

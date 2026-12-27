@@ -23,9 +23,9 @@ use crate::store::{
     ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup, LogHead,
     LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow, PairSlotRow, PostPairMessageInput,
     PostPairMessageResult, PutCheckpointResult, RecoveryBundleData, RecoveryChallengeConsumed,
-    RecoveryGateResult, RecoveryLockRow, RecoveryRow, RecoverySessionRow, RegisterRecoveryInput,
-    RegisterRecoveryResult, RosterAppendSnapshot, RosterHead, RosterPage, StoredCheckpointRow,
-    StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
+    RecoveryRow, RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult,
+    RosterAppendSnapshot, RosterHead, RosterPage, StoredCheckpointRow, StoredLogRow, SyncStore,
+    MAX_ROSTER_ENTRIES,
 };
 
 /// Schema subset from `packages/sync-worker/migrations/` (`0001`..`0005`).
@@ -1809,70 +1809,21 @@ impl SyncStore for SqliteSyncStore {
         Ok(())
     }
 
-    async fn recovery_gate(&self, scope: &Scope, window_start: i64) -> Result<RecoveryGateResult> {
-        let mut conn = self.lock_conn()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
+    async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+        let conn = self.lock_conn()?;
         let key = format!("{}|{}", scope.app(), scope.account());
-        let count_i64: i64 = tx
+        let strikes: i64 = conn
             .query_row(
-                "INSERT INTO v2_throttle (scope, key, window_start, count) VALUES ('acct_recovery', ?1, ?2, 1)
-                 ON CONFLICT (scope, key, window_start) DO UPDATE SET count = count + 1
-                 RETURNING count",
-                params![key, window_start],
+                "INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until)
+                 VALUES ('rec_lock', ?1, 0, ?2, 1, 0)
+                 ON CONFLICT (scope, key, window_start)
+                 DO UPDATE SET count = excluded.count, strikes = v2_throttle.strikes + 1, until = 0
+                 RETURNING strikes",
+                params![key, now_ms],
                 |r| r.get::<_, i64>(0),
             )
             .map_err(|e| ServerError::Storage(e.to_string()))?;
-        let lock_row: Option<(i64, i64, i64)> = tx
-            .query_row(
-                "SELECT strikes, until, count FROM v2_throttle
-                 WHERE scope = 'rec_lock' AND key = ?1 AND window_start = 0",
-                params![key],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, i64>(2)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        tx.commit()
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        let lock = match lock_row {
-            Some((strikes, until, last_failure_ms)) => Some(RecoveryLockRow {
-                strikes: from_sql_u64(strikes)?,
-                until,
-                last_failure_ms,
-            }),
-            None => None,
-        };
-        Ok(RecoveryGateResult {
-            count: from_sql_u64(count_i64)?,
-            lock,
-        })
-    }
-
-    async fn record_recovery_failure(
-        &self,
-        scope: &Scope,
-        now_ms: i64,
-        strikes: u64,
-        until: i64,
-    ) -> Result<()> {
-        let conn = self.lock_conn()?;
-        let key = format!("{}|{}", scope.app(), scope.account());
-        conn.execute(
-            "INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until)
-             VALUES ('rec_lock', ?1, 0, ?2, ?3, ?4)
-             ON CONFLICT (scope, key, window_start)
-             DO UPDATE SET count = excluded.count, strikes = excluded.strikes, until = excluded.until",
-            params![key, now_ms, to_sql_i64(strikes)?, until],
-        )
-        .map_err(|e| ServerError::Storage(e.to_string()))?;
-        Ok(())
+        from_sql_u64(strikes)
     }
 
     async fn store_recovery_challenge(
@@ -3454,6 +3405,471 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(&enr.body)?.get("generation"),
             Some(&serde_json::json!(2))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_put_checkpoint_sql_guards_refuse_revoked_regression_and_stale_counter(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = SqliteSyncStore::open_in_memory()?;
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        store.seed_roster_entry(&scope, &root, 1_700_000_000_000)?;
+
+        let make_cp = |counter: u64, server_seq: u64, heads_byte: u8| {
+            let mut cp = SignedCheckpoint {
+                account: "alice".to_owned(),
+                device: d1.id().clone(),
+                counter,
+                server_seq,
+                chain_link: ZERO_HASH,
+                roster_seq: 1,
+                roster_hash: root.hash(),
+                heads_digest: [heads_byte; 32],
+                signature: Vec::new(),
+            };
+            cp.signature = d1.sign(&cp.signing_bytes());
+            cp
+        };
+
+        // Initial commit at counter=2, server_seq=5 succeeds.
+        let cp_init = make_cp(2, 5, 0x11);
+        let init_json = serde_json::to_string(&cp_init)?;
+        assert_eq!(
+            block_on(store.put_checkpoint(&scope, &cp_init, &init_json, 1_700_000_000_100))?,
+            PutCheckpointResult::Updated
+        );
+
+        // 1. SQL guard `ck_counter < ?4`: lower counter (1 < 2) and differing equal counter (2 == 2) return Stale.
+        let cp_lower = make_cp(1, 5, 0x22);
+        let lower_json = serde_json::to_string(&cp_lower)?;
+        assert_eq!(
+            block_on(store.put_checkpoint(&scope, &cp_lower, &lower_json, 1_700_000_000_200))?,
+            PutCheckpointResult::Stale
+        );
+        let cp_fork = make_cp(2, 5, 0x33);
+        let fork_json = serde_json::to_string(&cp_fork)?;
+        assert_eq!(
+            block_on(store.put_checkpoint(&scope, &cp_fork, &fork_json, 1_700_000_000_200))?,
+            PutCheckpointResult::Stale
+        );
+
+        // 2. SQL guard `ck_seq <= ?5`: higher counter (3 > 2) with regressed seq (4 < 5) returns Stale.
+        let cp_reg = make_cp(3, 4, 0x44);
+        let reg_json = serde_json::to_string(&cp_reg)?;
+        assert_eq!(
+            block_on(store.put_checkpoint(&scope, &cp_reg, &reg_json, 1_700_000_000_300))?,
+            PutCheckpointResult::Stale
+        );
+
+        // 3. SQL guard `revoked_seq IS NULL`: once device row is revoked, advancing counter+seq returns Stale.
+        store.revoke_device_row(&scope, d1.id(), 2, 1_700_000_000_350)?;
+        let cp_after_rev = make_cp(4, 6, 0x55);
+        let rev_json = serde_json::to_string(&cp_after_rev)?;
+        assert_eq!(
+            block_on(store.put_checkpoint(&scope, &cp_after_rev, &rev_json, 1_700_000_000_400))?,
+            PutCheckpointResult::Stale
+        );
+
+        // Verify stored checkpoint remained at counter=2, seq=5.
+        let prefetch = block_on(store.load_checkpoint_prefetch(&scope, &cp_after_rev))?;
+        let dev = prefetch.device.ok_or("missing device")?;
+        assert_eq!(dev.ck_counter, 2);
+        assert_eq!(dev.ck_seq, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_concurrent_recovery_enroll_allows_exactly_one_winner(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::auth::mint_device_token;
+        use crate::service::HttpRequest;
+        use data_encoding::HEXLOWER;
+        use rightkit_vault_sync::PairingProof;
+        use std::sync::Barrier;
+
+        const SECRET: &str = "sqlite-rec-enroll-race-secret-0123456789";
+        const NOW_MS: i64 = 1_700_000_000_000;
+        const ORIGIN: &str = "https://sqlite.example.com";
+
+        let temp = TempDbDir::new("recovery-enroll-race")?;
+        let path = temp.db_path();
+        let store_a = SqliteSyncStore::open(&path)?;
+        let store_b = SqliteSyncStore::open(&path)?;
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let d3 = DeviceKeys::generate()?;
+        let rec1 = DeviceKeys::generate()?;
+        let rec_new_a = DeviceKeys::generate()?;
+        let rec_new_b = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        store_a.seed_roster_entry(&scope, &root, NOW_MS)?;
+
+        let make_svc = |s: SqliteSyncStore| {
+            let mut apps = BTreeSet::new();
+            apps.insert("ward".to_owned());
+            let mut cfg = ServiceConfig::new(SECRET, apps);
+            cfg.recovery_app = "ward".to_owned();
+            SyncService::new(s, cfg)
+        };
+        let svc_a = make_svc(store_a);
+        let svc_b = make_svc(store_b);
+
+        // Register recovery verifier & open one recovery session.
+        let tok = mint_device_token(SECRET, "ward", "alice", d1.id(), NOW_MS / 1000)?;
+        let reg = block_on(svc_a.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(format!("Bearer {tok}")),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&rec1.sign_public()),
+                "meta": { "v": 1 },
+                "generation": 1,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reg.status, 200);
+
+        let lookup = HEXLOWER.encode(&[0x44u8; 32]);
+        let ch = block_on(svc_a.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/challenge".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("203.0.113.20".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "account": "alice", "lookup": lookup }))?,
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ch.status, 200);
+        let ch_j: serde_json::Value = serde_json::from_slice(&ch.body)?;
+        let ch_hex = ch_j
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing challenge")?;
+        let ch_exp = ch_j
+            .get("expiresAt")
+            .and_then(serde_json::Value::as_i64)
+            .ok_or("missing expiresAt")?;
+        let msg = format!(
+            "rightpass-recovery/1 proof\0rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}"
+        );
+        let sig = rec1.sign(msg.as_bytes());
+        let sess = block_on(svc_a.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/session".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("203.0.113.20".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": lookup,
+                "challenge": ch_hex,
+                "signature": HEXLOWER.encode(&sig),
+            }))?,
+            now_ms: NOW_MS + 200,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(sess.status, 200);
+        let rec_tok = serde_json::from_slice::<serde_json::Value>(&sess.body)?
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing token")?
+            .to_owned();
+
+        let make_enr = |sub: &DeviceKeys, nonce_byte: u8| {
+            let mut e = RosterEntry {
+                account: "alice".to_owned(),
+                seq: 2,
+                prev_hash: root.hash(),
+                action: Action::Enroll,
+                device: sub.id().clone(),
+                sign_key: sub.sign_public(),
+                enc_key: sub.enc_public(),
+                signer: d1.id().clone(),
+                log_seq: 0,
+                log_link: ZERO_HASH,
+                pairing: Some(PairingProof {
+                    nonce_new: [nonce_byte; 16],
+                    nonce_approver: [nonce_byte; 16],
+                }),
+                signature: Vec::new(),
+                subject_signature: Vec::new(),
+            };
+            e.sign(&d1);
+            e.countersign(sub);
+            e
+        };
+        let body_a = serde_json::to_vec(&serde_json::json!({
+            "entry": make_enr(&d2, 2),
+            "statement": { "branch": "a" },
+            "newVerifier": HEXLOWER.encode(&rec_new_a.sign_public()),
+        }))?;
+        let body_b = serde_json::to_vec(&serde_json::json!({
+            "entry": make_enr(&d3, 3),
+            "statement": { "branch": "b" },
+            "newVerifier": HEXLOWER.encode(&rec_new_b.sign_public()),
+        }))?;
+
+        let barrier = Barrier::new(2);
+        let (r_a, r_b) = std::thread::scope(|s| {
+            let t1 = s.spawn(|| {
+                barrier.wait();
+                block_on(svc_a.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/recovery/enroll".to_owned(),
+                    authorization: Some(format!("Bearer {rec_tok}")),
+                    client_ip: Some("203.0.113.21".to_owned()),
+                    body: body_a.clone(),
+                    now_ms: NOW_MS + 500,
+                    ..HttpRequest::default()
+                }))
+            });
+            let t2 = s.spawn(|| {
+                barrier.wait();
+                block_on(svc_b.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/recovery/enroll".to_owned(),
+                    authorization: Some(format!("Bearer {rec_tok}")),
+                    client_ip: Some("203.0.113.22".to_owned()),
+                    body: body_b.clone(),
+                    now_ms: NOW_MS + 500,
+                    ..HttpRequest::default()
+                }))
+            });
+            (t1.join(), t2.join())
+        });
+
+        let resp1 = r_a.map_err(|_| "enroll thread A panicked")?;
+        let resp2 = r_b.map_err(|_| "enroll thread B panicked")?;
+        let mut statuses = [resp1.status, resp2.status];
+        statuses.sort_unstable();
+        assert_eq!(statuses, [201, 403]);
+        let loser_body = if resp1.status == 403 {
+            &resp1.body
+        } else {
+            &resp2.body
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(loser_body)?.pointer("/error/code"),
+            Some(&serde_json::json!("recovery_consumed"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_concurrent_recovery_challenge_allows_exactly_one_winner(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::auth::mint_device_token;
+        use crate::service::HttpRequest;
+        use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
+        use p256::ecdsa::{signature::Signer as _, Signature as P256Sig, SigningKey};
+        use p256::pkcs8::EncodePublicKey as _;
+        use sha2::{Digest, Sha256};
+        use std::sync::Barrier;
+
+        const SECRET: &str = "sqlite-rec-ch-race-secret-0123456789abcd";
+        const NOW_MS: i64 = 1_700_000_000_000;
+        const ORIGIN: &str = "https://sqlite.example.com";
+
+        let temp = TempDbDir::new("recovery-challenge-race")?;
+        let path = temp.db_path();
+        let store_a = SqliteSyncStore::open(&path)?;
+        let store_b = SqliteSyncStore::open(&path)?;
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let rec1 = DeviceKeys::generate()?;
+        store_a.seed_roster_entry(&scope, &RosterEntry::bootstrap("alice", &d1), NOW_MS)?;
+
+        let make_svc = |s: SqliteSyncStore| {
+            let mut apps = BTreeSet::new();
+            apps.insert("ward".to_owned());
+            let mut cfg = ServiceConfig::new(SECRET, apps);
+            cfg.recovery_app = "ward".to_owned();
+            SyncService::new(s, cfg)
+        };
+        let svc_a = make_svc(store_a);
+        let svc_b = make_svc(store_b);
+
+        let sk = SigningKey::from_slice(&[0x6bu8; 32])?;
+        let spki = sk.verifying_key().to_public_key_der()?;
+        let cred_id = "cred-sqlite-race-1";
+        let rp_id = "vault.example.com";
+        let rp_origin = "https://vault.example.com";
+
+        let tok = mint_device_token(SECRET, "ward", "alice", d1.id(), NOW_MS / 1000)?;
+        let reg = block_on(svc_a.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(format!("Bearer {tok}")),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&rec1.sign_public()),
+                "meta": { "v": 1 },
+                "generation": 1,
+                "webauthn": [{
+                    "id": cred_id,
+                    "publicKey": BASE64URL_NOPAD.encode(spki.as_bytes()),
+                    "alg": -7,
+                    "rpId": rp_id,
+                    "origin": rp_origin,
+                }],
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reg.status, 200);
+
+        // 1. Two threads race on one Ed25519 recovery proof challenge -> exactly one 200 and one 401 recovery_failed.
+        let lookup = HEXLOWER.encode(&[0x77u8; 32]);
+        let ch = block_on(svc_a.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/challenge".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("203.0.113.30".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "account": "alice", "lookup": lookup }))?,
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ch.status, 200);
+        let ch_j: serde_json::Value = serde_json::from_slice(&ch.body)?;
+        let ch_hex = ch_j
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing challenge")?;
+        let ch_exp = ch_j
+            .get("expiresAt")
+            .and_then(serde_json::Value::as_i64)
+            .ok_or("missing expiresAt")?;
+        let msg = format!(
+            "rightpass-recovery/1 proof\0rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}"
+        );
+        let sig = rec1.sign(msg.as_bytes());
+        let sess_body = serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "lookup": lookup,
+            "challenge": ch_hex,
+            "signature": HEXLOWER.encode(&sig),
+        }))?;
+
+        let barrier1 = Barrier::new(2);
+        let (r1, r2) = std::thread::scope(|s| {
+            let t1 = s.spawn(|| {
+                barrier1.wait();
+                block_on(svc_a.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/recovery/session".to_owned(),
+                    origin: ORIGIN.to_owned(),
+                    client_ip: Some("203.0.113.31".to_owned()),
+                    body: sess_body.clone(),
+                    now_ms: NOW_MS + 200,
+                    ..HttpRequest::default()
+                }))
+            });
+            let t2 = s.spawn(|| {
+                barrier1.wait();
+                block_on(svc_b.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/recovery/session".to_owned(),
+                    origin: ORIGIN.to_owned(),
+                    client_ip: Some("203.0.113.32".to_owned()),
+                    body: sess_body.clone(),
+                    now_ms: NOW_MS + 200,
+                    ..HttpRequest::default()
+                }))
+            });
+            (t1.join(), t2.join())
+        });
+        let resp1 = r1.map_err(|_| "proof thread A panicked")?;
+        let resp2 = r2.map_err(|_| "proof thread B panicked")?;
+        let mut st = [resp1.status, resp2.status];
+        st.sort_unstable();
+        assert_eq!(st, [200, 401]);
+
+        // 2. Two threads race on one WebAuthn recovery challenge -> exactly one 200 and one 401 recovery_failed.
+        let wa_ch = block_on(svc_a.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/challenge".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("203.0.113.33".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "account": "alice" }))?,
+            now_ms: NOW_MS + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(wa_ch.status, 200);
+        let wa_hex = serde_json::from_slice::<serde_json::Value>(&wa_ch.body)?
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing wa challenge")?
+            .to_owned();
+        let wa_bytes = HEXLOWER.decode(wa_hex.as_bytes())?;
+        let cdj = serde_json::to_vec(&serde_json::json!({
+            "type": "webauthn.get",
+            "challenge": BASE64URL_NOPAD.encode(&wa_bytes),
+            "origin": rp_origin,
+        }))?;
+        let rp_hash: [u8; 32] = Sha256::digest(rp_id.as_bytes()).into();
+        let mut auth_data = Vec::with_capacity(37);
+        auth_data.extend_from_slice(&rp_hash);
+        auth_data.push(0x05);
+        auth_data.extend_from_slice(&1u32.to_be_bytes());
+        let cdj_hash: [u8; 32] = Sha256::digest(&cdj).into();
+        let mut signed = Vec::with_capacity(auth_data.len() + 32);
+        signed.extend_from_slice(&auth_data);
+        signed.extend_from_slice(&cdj_hash);
+        let wa_sig: P256Sig = sk.sign(&signed);
+        let raw_bytes: [u8; 64] = wa_sig
+            .to_bytes()
+            .as_slice()
+            .try_into()
+            .map_err(|_| "bad p256 sig len")?;
+        let der = crate::webauthn::encode_der_p256(&raw_bytes);
+        let wa_body = serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "challenge": wa_hex,
+            "assertion": {
+                "id": cred_id,
+                "clientDataJSON": BASE64URL_NOPAD.encode(&cdj),
+                "authenticatorData": BASE64URL_NOPAD.encode(&auth_data),
+                "signature": BASE64URL_NOPAD.encode(&der),
+            },
+        }))?;
+
+        let barrier2 = Barrier::new(2);
+        let (w1, w2) = std::thread::scope(|s| {
+            let t1 = s.spawn(|| {
+                barrier2.wait();
+                block_on(svc_a.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/recovery/webauthn/session".to_owned(),
+                    origin: ORIGIN.to_owned(),
+                    client_ip: Some("203.0.113.34".to_owned()),
+                    body: wa_body.clone(),
+                    now_ms: NOW_MS + 400,
+                    ..HttpRequest::default()
+                }))
+            });
+            let t2 = s.spawn(|| {
+                barrier2.wait();
+                block_on(svc_b.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/recovery/webauthn/session".to_owned(),
+                    origin: ORIGIN.to_owned(),
+                    client_ip: Some("203.0.113.35".to_owned()),
+                    body: wa_body.clone(),
+                    now_ms: NOW_MS + 400,
+                    ..HttpRequest::default()
+                }))
+            });
+            (t1.join(), t2.join())
+        });
+        let wresp1 = w1.map_err(|_| "wa thread A panicked")?;
+        let wresp2 = w2.map_err(|_| "wa thread B panicked")?;
+        let mut wst = [wresp1.status, wresp2.status];
+        wst.sort_unstable();
+        assert_eq!(wst, [200, 401]);
         Ok(())
     }
 }

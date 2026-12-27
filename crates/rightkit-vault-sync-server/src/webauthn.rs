@@ -109,6 +109,10 @@ pub fn der_to_raw_p256(der: &[u8]) -> Option<[u8; 64]> {
     idx = idx.checked_add(1)?;
     if len == 0x81 {
         len = usize::from(*der.get(idx)?);
+        // DER requires minimal length encoding: 0x81 is only valid for lengths >= 0x80.
+        if len < 0x80 {
+            return None;
+        }
         idx = idx.checked_add(1)?;
     } else if len >= 0x80 {
         return None;
@@ -125,20 +129,39 @@ pub fn der_to_raw_p256(der: &[u8]) -> Option<[u8; 64]> {
         let l = usize::from(*der.get(*pos)?);
         *pos = pos.checked_add(1)?;
         let end = pos.checked_add(l)?;
-        if l == 0 || end > der.len() {
+        if l == 0 || l >= 0x80 || end > der.len() {
             return None;
         }
-        let mut slice = der.get(*pos..end)?;
+        let slice = der.get(*pos..end)?;
         *pos = end;
-        while let Some((&0u8, rest)) = slice.split_first() {
-            slice = rest;
+
+        // ASN.1 DER INTEGER rules for non-negative P-256 coordinates:
+        // 1. Refuse negative integers (high bit set on the leading byte).
+        let first = *slice.first()?;
+        if (first & 0x80) != 0 {
+            return None;
         }
-        if slice.len() > 32 {
+        // 2. Refuse non-minimal leading 0x00 padding: a leading 0x00 is only permitted
+        //    for single-byte zero or when the immediately following byte has bit 0x80 set.
+        let magnitude = if let Some((&0x00, rest)) = slice.split_first() {
+            if rest.is_empty() {
+                slice
+            } else {
+                let second = *rest.first()?;
+                if (second & 0x80) == 0 {
+                    return None;
+                }
+                rest
+            }
+        } else {
+            slice
+        };
+        if magnitude.len() > 32 {
             return None;
         }
         let mut out = [0u8; 32];
-        let offset = 32usize.checked_sub(slice.len())?;
-        out.get_mut(offset..)?.copy_from_slice(slice);
+        let offset = 32usize.checked_sub(magnitude.len())?;
+        out.get_mut(offset..)?.copy_from_slice(magnitude);
         Some(out)
     };
 
@@ -673,6 +696,72 @@ mod tests {
             Some(&bad_reg)
         ))
         .is_err());
+        Ok(())
+    }
+
+    fn der_seq(
+        r_body: &[u8],
+        s_body: &[u8],
+    ) -> core::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let content_len = 2 + r_body.len() + 2 + s_body.len();
+        let mut out = Vec::with_capacity(2 + content_len);
+        out.push(0x30);
+        out.push(u8::try_from(content_len)?);
+        out.push(0x02);
+        out.push(u8::try_from(r_body.len())?);
+        out.extend_from_slice(r_body);
+        out.push(0x02);
+        out.push(u8::try_from(s_body.len())?);
+        out.extend_from_slice(s_body);
+        Ok(out)
+    }
+
+    #[test]
+    fn der_to_raw_p256_enforces_strict_asn1_integer_and_length_rules(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        // Negative r (high bit set) -> None.
+        assert_eq!(der_to_raw_p256(&der_seq(&[0x80, 0x01], &[0x01])?), None);
+        // Negative s (high bit set) -> None.
+        assert_eq!(der_to_raw_p256(&der_seq(&[0x01], &[0xff, 0x01])?), None);
+        // Non-minimal leading zero before byte < 0x80 (00 7f...) -> None.
+        assert_eq!(der_to_raw_p256(&der_seq(&[0x00, 0x7f], &[0x01])?), None);
+        assert_eq!(der_to_raw_p256(&der_seq(&[0x01], &[0x00, 0x7f])?), None);
+        // Double leading zero before >= 0x80 (00 00 80...) -> None.
+        assert_eq!(
+            der_to_raw_p256(&der_seq(&[0x00, 0x00, 0x80], &[0x01])?),
+            None
+        );
+        // Non-minimal zero (00 00) -> None.
+        assert_eq!(der_to_raw_p256(&der_seq(&[0x00, 0x00], &[0x01])?), None);
+        // Non-minimal outer SEQUENCE length (0x81 followed by length < 0x80) -> None.
+        let non_minimal_seq = [0x30, 0x81, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02];
+        assert_eq!(der_to_raw_p256(&non_minimal_seq), None);
+
+        // Valid 33-byte positive integer (0x00 followed by 0x80 + 31 bytes) decodes to 32 bytes.
+        let mut r33 = vec![0x00u8, 0x80];
+        r33.extend_from_slice(&[0x22u8; 31]);
+        // Valid 31-byte positive integer (leading 0x00 byte in 32-byte raw output).
+        let mut s31 = vec![0x7fu8];
+        s31.extend_from_slice(&[0x33u8; 30]);
+        let decoded = der_to_raw_p256(&der_seq(&r33, &s31)?);
+        let mut expected = [0u8; 64];
+        let (exp_r, exp_s) = expected.split_at_mut(32);
+        if let Some(first) = exp_r.first_mut() {
+            *first = 0x80;
+        }
+        if let Some(rest) = exp_r.get_mut(1..) {
+            rest.fill(0x22);
+        }
+        if let Some(first) = exp_s.first_mut() {
+            *first = 0x00;
+        }
+        if let Some(second) = exp_s.get_mut(1) {
+            *second = 0x7f;
+        }
+        if let Some(rest) = exp_s.get_mut(2..) {
+            rest.fill(0x33);
+        }
+        assert_eq!(decoded, Some(expected));
         Ok(())
     }
 }
