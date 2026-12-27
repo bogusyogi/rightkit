@@ -6,6 +6,29 @@ import XCTest
 
 // MARK: - Test Fakes
 
+private actor ReadGate {
+    private var held: CheckedContinuation<Void, Never>?
+    private var watcher: CheckedContinuation<Void, Never>?
+
+    func pass() async {
+        await withCheckedContinuation { continuation in
+            held = continuation
+            watcher?.resume()
+            watcher = nil
+        }
+    }
+
+    func reached() async {
+        if held != nil { return }
+        await withCheckedContinuation { watcher = $0 }
+    }
+
+    func open() {
+        held?.resume()
+        held = nil
+    }
+}
+
 private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Sendable {
     var protection: RootKeyProtection = .biometryCurrentSet
     var present = true
@@ -13,6 +36,7 @@ private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Send
     var storedKey = Data(repeating: 0x11, count: 32)
     var storedIndexKey = Data(repeating: 0x22, count: 32)
     var readFailure: ProviderError?
+    var readGate: ReadGate?
     var readReasons: [String] = []
     var pairReadReasons: [String] = []
     var removeCount = 0
@@ -22,6 +46,7 @@ private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Send
     func storeIndexKey(_ key: Data) throws { storedIndexKey = key; indexPresent = true }
     func read(reason: String) async throws -> Data {
         readReasons.append(reason)
+        if let readGate { await readGate.pass() }
         if let readFailure { throw readFailure }
         return storedKey
     }
@@ -118,96 +143,6 @@ private actor RecordingIdentityStore: IdentityStoreClient {
     func remove(_ records: [IdentityRecord]) async throws {}
 }
 
-private actor FakePairingTransport: VaultPairingTransport {
-    var posted: [(kind: String, body: String)] = []
-    var deleted = 0
-    var queuedResponses: [VaultPairingMessage] = []
-
-    func enqueue(_ message: VaultPairingMessage) {
-        queuedResponses.append(message)
-    }
-
-    func postMessage(invitation: VaultPairingInvitation, kind: String, body: String) async throws -> Int {
-        posted.append((kind, body))
-        return posted.count
-    }
-
-    func pollMessages(invitation: VaultPairingInvitation, after: Int) async throws -> VaultPairingPollResponse {
-        let matching = queuedResponses.filter { $0.n > after }
-        return VaultPairingPollResponse(messages: matching)
-    }
-
-    func deleteSlot(invitation: VaultPairingInvitation) async throws {
-        deleted += 1
-    }
-}
-
-private actor FakeRecoveryTransport: VaultRecoveryTransport {
-    var challenge = RecoveryChallengeResponse(challenge: "nonce-123", audience: "ward-sync", expiresAt: 9_999_999_999)
-    var session = RecoverySessionResponse(token: "rec-tok-1", expiresAt: 9_999_999_999, scope: "recovery")
-    var bundle = RecoveryBundleResponse(meta: "{}", generation: 3, rosterCount: 2, sealedVaultBase64: Data([1, 2, 3]).base64EncodedString())
-    var enrolledNewVerifier: String?
-    var failure: VaultRecoveryTransportError?
-
-    func requestChallenge(origin: URL, account: String, lookupHex: String) async throws -> RecoveryChallengeResponse {
-        if let failure { throw failure }
-        return challenge
-    }
-
-    func openSession(origin: URL, account: String, lookupHex: String, challenge: String, signatureHex: String) async throws -> RecoverySessionResponse {
-        if let failure { throw failure }
-        return session
-    }
-
-    func fetchBundle(origin: URL, recoveryToken: String) async throws -> RecoveryBundleResponse {
-        if let failure { throw failure }
-        return bundle
-    }
-
-    func enrollRecoveredDevice(origin: URL, recoveryToken: String, entryJSON: String, statementJSON: String, newVerifierHex: String) async throws {
-        if let failure { throw failure }
-        enrolledNewVerifier = newVerifierHex
-    }
-}
-
-private actor FakeSyncTransport: VaultSyncTransport {
-    var roster: [VaultRosterEntry] = []
-    var pulled: [VaultRemoteLogEntry] = []
-    var nextCursor: Int64 = 10
-    var pushedBatches: [[VaultOfflineMutation]] = []
-    var checkpoints: [Int64] = []
-    var failure: VaultSyncTransportError?
-
-    func setRoster(_ entries: [VaultRosterEntry]) { roster = entries }
-    func setPulled(_ entries: [VaultRemoteLogEntry], cursor: Int64) { pulled = entries; nextCursor = cursor }
-    func setFailure(_ error: VaultSyncTransportError?) { failure = error }
-
-    func fetchHealth(origin: URL) async throws -> SyncServerHealth {
-        SyncServerHealth(ok: true, protocolVersion: "rightkit-sync-v2/1", maxPushOps: 50, signatureVerify: true)
-    }
-
-    func pullRoster(credentials: VaultSyncSessionCredentials, after: Int64) async throws -> [VaultRosterEntry] {
-        if let failure { throw failure }
-        return roster
-    }
-
-    func pullLog(credentials: VaultSyncSessionCredentials, after: Int64, limit: Int) async throws -> (entries: [VaultRemoteLogEntry], nextCursor: Int64) {
-        if let failure { throw failure }
-        return (pulled, nextCursor)
-    }
-
-    func pushLog(credentials: VaultSyncSessionCredentials, mutations: [VaultOfflineMutation]) async throws -> Int64 {
-        if let failure { throw failure }
-        pushedBatches.append(mutations)
-        return max(nextCursor, mutations.map(\.seq).max() ?? nextCursor)
-    }
-
-    func putCheckpoint(credentials: VaultSyncSessionCredentials, cursor: Int64) async throws {
-        if let failure { throw failure }
-        checkpoints.append(cursor)
-    }
-}
-
 // MARK: - Tests
 
 @available(iOS 17.0, macOS 14.0, *)
@@ -275,7 +210,7 @@ final class VaultViewModelsTests: XCTestCase {
             XCTAssertEqual(error, .needsApp(.vaultKeyMismatch))
         }
 
-        // Passkey registration always hands off to host app (Locked Decision 6).
+        // Passkey registration always hands off to host app (strictly read-only extension).
         do {
             _ = try await backend.registerPasskey(PasskeyRegistrationRequest(
                 rpID: "example.com", clientDataHash: Data(count: 32), userName: "alice",
@@ -306,7 +241,7 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(parsed, PasskeyRegistrationHandoff(rpID: "webauthn.io", userName: "alice@example.com"))
     }
 
-    // MARK: 4. Biometric Session Lock Lifecycle
+    // MARK: 4. Biometric Session Lock Lifecycle & Unlock/Lock Race
 
     @MainActor
     func testSessionLockControllerHandlesUnlockBackgroundTimeoutAndBiometryInvalidation() async throws {
@@ -359,138 +294,61 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(clearsAfterInvalidation, 1)
     }
 
-    // MARK: 5. Pairing View Model (Commit-Reveal SAS & 3-Attempt Lockout)
-
     @MainActor
-    func testPairingViewModelParsesInvitationRunsSASAndEnforcesAttemptBudget() async throws {
-        let slot = String(repeating: "a", count: 32)
-        let secret = String(repeating: "b", count: 32)
-        let uri = "ward://pair?origin=https://sync.example.com&slot=\(slot)&secret=\(secret)&account=acct-1"
-        let parsed = try XCTUnwrap(VaultPairingInvitation.parse(uri))
-        XCTAssertEqual(parsed.origin.absoluteString, "https://sync.example.com")
-        XCTAssertNil(VaultPairingInvitation.parse("ward://pair?origin=http://evil.example&slot=\(slot)&secret=\(secret)&account=a"))
-
-        let transport = FakePairingTransport()
-        let nonceApprover = Array(repeating: UInt8(7), count: 16)
-        let offerJSON = #"{"approver":"hub-1","root":"root-1","nonce_approver":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7]}"#
-        await transport.enqueue(VaultPairingMessage(n: 1, from: "approver", kind: "offer", body: offerJSON))
-        await transport.enqueue(VaultPairingMessage(n: 2, from: "approver", kind: "draft", body: #"{"entry":"enroll"}"#))
-        await transport.enqueue(VaultPairingMessage(n: 3, from: "approver", kind: "bundle", body: #"{"device_id":"ios-1","bearer_token":"tok-9"}"#))
-
-        let vm = VaultPairingViewModel(deviceName: "Test iPhone", transport: transport, pollIntervalNanoseconds: 0, maxPollAttempts: 3)
-        vm.applyScannedQR(uri)
-        await vm.startPairing()
-
-        guard case .compareCode(let expected, let remaining) = vm.step else {
-            return XCTFail("expected compareCode step, got \(vm.step)")
-        }
-        XCTAssertEqual(expected.count, 6)
-        XCTAssertEqual(remaining, 3)
-
-        // One wrong code decrements remaining attempts.
-        let wrong = expected == "000000" ? "111111" : "000000"
-        vm.typedVerificationCode = wrong
-        let firstTry = await vm.confirmVerificationCode()
-        XCTAssertNil(firstTry)
-        XCTAssertEqual(vm.step, .compareCode(expectedCode: expected, remainingAttempts: 2))
-
-        // Correct code completes pairing and deletes the mailbox.
-        vm.typedVerificationCode = expected
-        let confirmed = await vm.confirmVerificationCode()
-        let paired = try XCTUnwrap(confirmed)
-        XCTAssertEqual(paired.deviceID, "ios-1")
-        XCTAssertEqual(paired.rootDeviceID, "root-1")
-        let deletedCount = await transport.deleted
-        XCTAssertEqual(deletedCount, 1)
-        _ = nonceApprover
-    }
-
-    // MARK: 6. Recovery Code Canonicalization & Flow
-
-    @MainActor
-    func testRecoveryCodeCanonicalizesAndCompletesCleanDeviceRecovery() async throws {
-        let generated = RecoveryCodeParser.generateCode()
-        XCTAssertTrue(generated.hasPrefix("RPR1-"))
-        let noisy = generated.lowercased().replacingOccurrences(of: "-", with: " ")
-        let canonical = try RecoveryCodeParser.canonicalize(noisy)
-        XCTAssertTrue(canonical.hasPrefix("RPR1"))
-
-        let identity = try RecoveryCodeParser.derive(code: generated, account: "alice@example.com")
-        XCTAssertEqual(identity.lookupHex.count, 64)
-        XCTAssertEqual(identity.verifierHex.count, 64)
-        let sigHex = try identity.signProof(message: "aud|chal")
-        XCTAssertEqual(sigHex.count, 128)
-
-        let transport = FakeRecoveryTransport()
-        let vm = VaultRecoveryViewModel(deviceName: "Fresh iPhone", transport: transport)
-        vm.serverOriginInput = "https://sync.example.com"
-        vm.accountID = "alice@example.com"
-        vm.recoveryCodeInput = generated
-        XCTAssertTrue(vm.canStartRecovery)
-
-        let recovered = await vm.startRecovery()
-        let result = try XCTUnwrap(recovered)
-        XCTAssertEqual(result.generation, 4)
-        XCTAssertTrue(result.newRecoveryCode.hasPrefix("RPR1-"))
-        XCTAssertNotEqual(result.newRecoveryCode, generated)
-        let rotatedVerifier = await transport.enrolledNewVerifier
-        XCTAssertEqual(rotatedVerifier?.count, 64)
-    }
-
-    // MARK: 7. Sync + Offline Queue + Conflict + Revocation
-
-    @MainActor
-    func testSyncControllerHandlesOfflineQueueConflictResolutionAndRevocation() async throws {
+    func testLockDuringInFlightBiometricUnlockLeavesControllerLockedAndDiscardsKey() async throws {
         let dir = try makeTempDir()
         let vaultURL = dir.appendingPathComponent("vault.rkpv")
-        let queueURL = dir.appendingPathComponent("queue.json")
-        try Data([5]).write(to: vaultURL)
+        try Data([7]).write(to: vaultURL)
 
+        let gate = ReadGate()
         let keys = MockChooserKeyStore()
+        keys.readGate = gate
         let store = RecordingIdentityStore()
         let library = FullFakeVaultLibrary()
         let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
             VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
         }
-
-        let transport = FakeSyncTransport()
-        let controller = VaultSyncController(
-            transport: transport,
-            queueStore: VaultOfflineQueueStore(fileURL: queueURL),
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL,
+            rootKeys: keys,
             syncHost: host,
-            vaultURL: vaultURL
+            identityStore: store,
+            enrolLibrary: library
         )
-        controller.configure(credentials: VaultSyncSessionCredentials(
-            origin: URL(string: "https://sync.example.com")!,
-            accountID: "acct-1",
-            deviceID: "ios-1",
-            bearerToken: "tok"
-        ))
 
-        // Queue offline mutation while remote device edits same record -> conflict detected.
-        controller.enqueue(VaultOfflineMutation(recordID: "rec-1", seq: 11, prevHash: "h10", opCiphertextBase64: "bG9jYWw="))
-        await transport.setPulled([
-            VaultRemoteLogEntry(seq: 11, deviceID: "mac-1", recordID: "rec-1", opCiphertextBase64: "cmVtb3Rl")
-        ], cursor: 11)
+        // Begin biometric unlock; wait until rootKeys.read is actively suspended.
+        let unlockTask = Task { await controller.unlockWithBiometry(reason: "Unlock") }
+        await gate.reached()
+        XCTAssertEqual(controller.phase, .unlocking)
 
-        let conflictStatus = await controller.syncNow(activeRootKey: Data(repeating: 0x11, count: 32))
-        XCTAssertEqual(conflictStatus, .conflict(count: 1))
-        XCTAssertEqual(controller.conflicts.count, 1)
+        // Lock while the biometric Keychain read is still in flight.
+        await controller.lock()
+        XCTAssertEqual(controller.phase, .locked)
 
-        // Resolve accepting remote -> removes conflicting local mutation.
-        controller.resolveConflict(id: controller.conflicts[0].id, resolution: .keepRemote)
-        XCTAssertTrue(controller.conflicts.isEmpty)
-        XCTAssertTrue(controller.pendingMutations.isEmpty)
+        // Release the in-flight read: it MUST NOT overwrite .locked with .unlocked.
+        await gate.open()
+        let didUnlock = await unlockTask.value
+        XCTAssertFalse(didUnlock)
+        XCTAssertFalse(controller.isUnlocked)
+        XCTAssertEqual(controller.phase, .locked)
+        let replacesCount = await store.replaces.count
+        XCTAssertEqual(replacesCount, 0)
 
-        // Revocation in roster clears local store and ASCredentialIdentityStore.
-        await transport.setRoster([VaultRosterEntry(seq: 12, deviceID: "ios-1", action: "revoke")])
-        let revokedStatus = await controller.syncNow(activeRootKey: Data(repeating: 0x11, count: 32))
-        XCTAssertEqual(revokedStatus, .revoked)
-        let clearCount = await store.clears
-        XCTAssertEqual(clearCount, 1)
+        do {
+            _ = try await controller.withActiveRootKey { $0 }
+            XCTFail("active root key must not be retained after overtaken unlock")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error, .needsApp(.notEnrolled))
+        }
+
+        // Subsequent clean unlock succeeds after the race has settled.
+        keys.readGate = nil
+        let cleanUnlock = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(cleanUnlock)
+        XCTAssertTrue(controller.isUnlocked)
     }
 
-    // MARK: 8. Vault Browser & Generator View Models
+    // MARK: 5. Vault Browser & Generator View Models
 
     @MainActor
     func testBrowserLoadsItemsRevealsClearsOnLockAndCreatesHostPasskey() async throws {

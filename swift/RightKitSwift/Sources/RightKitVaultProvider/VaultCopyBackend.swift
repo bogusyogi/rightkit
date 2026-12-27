@@ -160,7 +160,7 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
         guard !wanted.isEmpty else { return [] }
         // When paired with an encrypted chooser index + key, query the bounded index path inside a single
         // verified biometric session and never open a full vault handle. Missing/stale index fails closed.
-        if let indexURL, let chooserKeys, let indexed = library as? IndexedChooserLibrary {
+        if let indexURL, let chooserKeys, let indexed = library as? any IndexedChooserLibrary {
             return try await withVerifiedChooserKeys(reason: reasons.chooseLogin, chooserKeys: chooserKeys, indexURL: indexURL) { vaultKey, indexKey in
                 var seen = Set<String>()
                 var out: [PasswordIdentityRecord] = []
