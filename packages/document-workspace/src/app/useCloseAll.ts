@@ -23,6 +23,8 @@ interface CloseAllDeps {
   docxSaversRef: MutableRefObject<Map<string, () => Promise<ArrayBuffer | null>>>;
   onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<boolean>;
   onDocxSaveAs: (doc: LoadedDocument, buffer?: ArrayBuffer) => Promise<string | null>;
+  /** Flush any debounced view-state writes before destroying the window on quit. */
+  flushViewMeta?: () => Promise<void>;
 }
 
 /**
@@ -46,6 +48,7 @@ export function useCloseAll({
   docxSaversRef,
   onDocxSave,
   onDocxSaveAs,
+  flushViewMeta,
 }: CloseAllDeps) {
   const [confirmQuit, setConfirmQuit] = useState(false);
   // Close All bulk chooser: snapshots ordered affected paths (sorted dirty tabs) plus full ordered
@@ -250,8 +253,9 @@ export function useCloseAll({
   }, []);
 
   const quitNow = useCallback(async () => {
+    await flushViewMeta?.();
     await getCurrentWindow().destroy();
-  }, []);
+  }, [flushViewMeta]);
 
   // Save All before quit: snapshot ordered affected paths, resolve/save every affected
   // document+page in sequence; quit only after every Done + disk write succeeds. Any failure

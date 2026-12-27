@@ -60,6 +60,7 @@ interface ViewStateDeps {
   viewsRef: MutableRefObject<Record<string, ViewMode>>;
   viewMetaRef: MutableRefObject<Record<string, ViewMeta>>;
   dropViewState: (path: string) => void;
+  flushViewMeta?: (path?: string) => Promise<void>;
 }
 
 interface LibraryDeps {
@@ -630,6 +631,7 @@ export function useDocuments(deps: {
     docxSaversRef,
     onDocxSave,
     onDocxSaveAs,
+    flushViewMeta: deps.viewState.flushViewMeta,
   });
 
   const { onEditImageExternal, onPrint, onSaveAsPdf } = useDocumentOutputActions(setError);
@@ -653,6 +655,7 @@ export function useDocuments(deps: {
     restoreSession: settings.restoreSession,
     setRestoringSession,
     blockDrafts,
+    flushViewMeta: deps.viewState.flushViewMeta,
   });
 
   // Draft-confirm dialog (view changes with a modified draft): Done commits, Discard drops,
