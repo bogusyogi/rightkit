@@ -10,8 +10,8 @@ use super::*;
 
 #[allow(unused_imports)]
 use crate::evidence_gate::{
-    authorize_evidence, authorize_with_input, ControlId, ControlMatch, Refusal, SecureEvidence,
-    WriteKind, WritePermit,
+    authorize_evidence, authorize_with_input, authorize_with_policy, ControlId, ControlMatch,
+    Refusal, SecureEvidence, WriteKind, WritePermit,
 };
 #[allow(unused_imports)]
 use crate::gated_writes;
@@ -27,12 +27,16 @@ static PLATFORM_CONFIRMATION: std::sync::atomic::AtomicBool =
 /// Select a clipboard receipt on Windows and a receipt plus editor readback on
 /// macOS. Call once during host setup, before the first delivery. Other hosts
 /// continue to accept the first supported evidence of a paste.
+/// For ordinary dictation paste with a retained target only, macOS and Windows permit an unreadable field when target checks
+/// pass (it could be a password field). Known secure fields remain blocked.
+/// Windows accepts matching native focus if the UIA identity probe drops out.
+/// Enter and streaming keep their strict evidence requirements.
 pub fn use_platform_paste_confirmation() {
     PLATFORM_CONFIRMATION.store(true, std::sync::atomic::Ordering::Release);
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn platform_confirmation() -> bool {
+pub(super) fn platform_confirmation() -> bool {
     PLATFORM_CONFIRMATION.load(std::sync::atomic::Ordering::Acquire)
 }
 
@@ -391,6 +395,30 @@ impl RealDeliveryBackend {
         // composer) looks identical to a focus change and has sent live
         // dictations to the clipboard (measured 2 of 50). Re-read briefly: a
         // real focus change stays mismatched, a transient one settles.
+        let matches_destination = |current: &TargetSnapshot, expected: &TargetSnapshot| {
+            if targets_match_for_delivery(host, current, expected, require_editable) {
+                return true;
+            }
+            #[cfg(target_os = "macos")]
+            if require_retained_pin
+                && platform_confirmation()
+                && current.focused_control_handle.is_none()
+            {
+                // Compare window-server IDs only to one another. A pin's AX window
+                // hash belongs to a different namespace. Its own check verifies
+                // the original AX window, exact element and process generation.
+                return retained_pin.is_some_and(|pin| {
+                    current.process_id == Some(pin.pid() as u32)
+                        && current.process_id == expected.process_id
+                        && current.window_handle.is_some()
+                        && current.window_handle == expected.window_handle
+                        && current.foreground_target.is_some()
+                        && current.foreground_target == expected.foreground_target
+                        && paste_pin_current(pin)
+                });
+            }
+            false
+        };
         #[cfg(target_os = "macos")]
         if let Some(expected) = expected_target {
             let mut first = true;
@@ -398,14 +426,14 @@ impl RealDeliveryBackend {
                 if !std::mem::take(&mut first) {
                     target = current_target_snapshot(host);
                 }
-                targets_match_for_delivery(host, &target, expected, require_editable)
+                matches_destination(&target, expected)
             });
             if retries > 0 {
                 host.log(
                     "delivery_target_revalidation_retry",
                     &format!(
                         "retries={retries} matched={} same_pid={} same_window={} same_foreground={} live_control={} live_text_input={:?}",
-                        targets_match_for_delivery(host, &target, expected, require_editable),
+                        matches_destination(&target, expected),
                         target.process_id == expected.process_id,
                         target.window_handle == expected.window_handle,
                         target.foreground_target == expected.foreground_target,
@@ -415,9 +443,7 @@ impl RealDeliveryBackend {
                 );
             }
         }
-        if expected_target.is_some_and(|expected| {
-            !targets_match_for_delivery(host, &target, expected, require_editable)
-        }) {
+        if expected_target.is_some_and(|expected| !matches_destination(&target, expected)) {
             // Same as above: nothing of this delivery's is on the clipboard, nothing is written.
             let clipboard = FallbackClipboard::NOT_OWNED;
             log_fallback_clipboard(host, "expected_target_revalidation_failed", clipboard);
@@ -657,6 +683,16 @@ fn log_settle(host: &DeliveryHost, check: &str, ok: bool, retries: u8) {
 }
 
 #[cfg(target_os = "macos")]
+fn paste_pin_current(pin: &rightkit_automation::desktop::macos::FocusPin) -> bool {
+    use rightkit_automation::desktop::macos;
+    if platform_confirmation() {
+        macos::stop_focus_pin_is_current_for_ordinary_paste(pin)
+    } else {
+        macos::stop_focus_pin_is_current(pin)
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn macos_target_ready_for_input(
     host: &DeliveryHost,
     target: &TargetSnapshot,
@@ -673,7 +709,7 @@ pub fn macos_target_ready_for_input(
                         && live.window_handle.is_some()
                         && live.window_handle == target.window_handle
                 })
-                && rightkit_automation::desktop::macos::stop_focus_pin_is_current(pin)
+                && paste_pin_current(pin)
         },
     )
 }
@@ -837,9 +873,7 @@ pub fn insert_transcript_tracked(
         let Some(pin) = retained_pin else {
             return Err(CopyFallbackReason::FocusChanged);
         };
-        let (current, retries) = settle_transient_macos(host, || {
-            rightkit_automation::desktop::macos::stop_focus_pin_is_current(pin)
-        });
+        let (current, retries) = settle_transient_macos(host, || paste_pin_current(pin));
         log_settle(host, "retained_pin_current", current, retries);
         if !current {
             return Err(CopyFallbackReason::FocusChanged);
@@ -1049,21 +1083,23 @@ pub fn insert_transcript_tracked(
             return Err(CopyFallbackReason::PasteFailed);
         };
         // Probe setup may take time. Final evidence gate immediately before Cmd+V: fresh
-        // secure-field read (unknown refuses), fresh focused control compared with the bound
-        // one, in time. The only way to obtain the permit the keystroke needs.
+        // Secure-field read vetoes only positive secure evidence for ordinary paste; fresh
+        // focused control, app identity, deadline, and modifier checks remain mandatory.
         let gate_started = Instant::now();
-        let permit = match authorize_with_input(
+        let permit = match authorize_with_policy(
             WriteKind::PasteKeystroke,
             evidence_budget,
             || {
-                retained_pin.map_or_else(
+                SecureEvidence::Probed(retained_pin.map_or_else(
                     || {
                         target.process_id.and_then(|pid| {
-                            focused_field_security_with_retry_macos(host, pid as i32)
+                            rightkit_automation::desktop::macos::focused_field_is_secure_for_pid(
+                                pid as i32,
+                            )
                         })
                     },
                     rightkit_automation::desktop::macos::focused_field_is_secure_for_pin,
-                )
+                ))
             },
             || {
                 macos_control_match_with_app(
@@ -1077,6 +1113,7 @@ pub fn insert_transcript_tracked(
             },
             // Cmd+V stamps its own flags, so held keys never refuse it on macOS.
             gated_writes::modifiers_quiet,
+            platform_confirmation() && retained_pin.is_some(),
         ) {
             Ok(permit) => permit,
             Err(refusal) => {
@@ -1748,27 +1785,29 @@ pub fn insert_transcript_tracked(
         *clipboard = abandon_stage_windows(host, generation, &promised, "modifiers_held");
         return Err(Refusal::InputBusy.fallback_reason());
     }
-    // The evidence gate is the last thing before the write: a fresh secure sample (unknown
-    // refuses; a pane under `RequireEvidence` has no source and refuses; under
+    // The evidence gate is the last thing before the write: a fresh secure sample (ordinary
+    // platform paste may lack a password property; a pane under `RequireEvidence` has no source and refuses; under
     // `NotApplicableWhenPaneConfirmed` it is the named `NotApplicableByHostPolicy`), a fresh
     // control comparison at the bound level (for a pane: a fresh `PanePreflight::Current` of the
     // bound pane, and for any terminal window a bound pane at all, taken inside this sampling),
     // and a last sample of the modifier keys.
     let gate_started = Instant::now();
-    let permit = match authorize_evidence(
+    let permit = match authorize_with_policy(
         WriteKind::PasteKeystroke,
         evidence_budget,
         || windows_secure_evidence(host, stop_target),
         || {
-            windows_control_match(
+            super::controls::windows_control_match_with_policy(
                 host,
                 bound_control.as_ref(),
                 target,
                 require_editable,
                 stop_target,
+                platform_confirmation() && stop_target.is_some(),
             )
         },
         gated_writes::modifiers_quiet,
+        platform_confirmation() && stop_target.is_some() && pane_pin.is_none(),
     ) {
         Ok(permit) => permit,
         Err(refusal) => {
@@ -2276,21 +2315,13 @@ pub fn windows_text_readback_is_usable(_target: &TargetSnapshot, text: &WindowsT
 }
 
 #[cfg(target_os = "windows")]
-fn windows_focused_field_is_password(host: &DeliveryHost) -> Option<bool> {
-    windows_uia(host).focused_field_is_password()
-}
-
-/// Secure-field state of the destination of a Windows write: the UIA password probe, or for a
-/// WezTerm pane the pane's own evidence. No target has a hard-coded answer; `None` is unknown
-/// and refuses every automatic write.
-#[cfg(target_os = "windows")]
 fn windows_secure_state(
     host: &DeliveryHost,
     stop_target: Option<&WindowsStopTarget>,
 ) -> Option<bool> {
-    match stop_target {
-        Some(stop) if stop.is_wezterm() => wezterm_secure_state(host, stop),
-        _ => windows_focused_field_is_password(host),
+    match windows_secure_evidence(host, stop_target) {
+        SecureEvidence::Probed(state) => state,
+        SecureEvidence::NotApplicableByHostPolicy => None,
     }
 }
 

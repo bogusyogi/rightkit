@@ -583,7 +583,9 @@ pub fn start_engine_event_consumer(shell: Shell) {
                         *since = None;
                     }
                 }
-                match event {
+                // This thread lives for the whole process. Drain temporary AppKit objects
+                // (including rich clipboard snapshots) before waiting for another event.
+                let dispatch = || match event {
                     EngineEvent::WakeFired {
                         ts,
                         fire_count,
@@ -673,7 +675,11 @@ pub fn start_engine_event_consumer(shell: Shell) {
                             host_command,
                         );
                     }
-                }
+                };
+                #[cfg(target_os = "macos")]
+                objc2::rc::autoreleasepool(|_| dispatch());
+                #[cfg(not(target_os = "macos"))]
+                dispatch();
             }
             ENGINE_EVENT_CONSUMER_STARTED.store(false, Ordering::SeqCst);
         },
