@@ -151,6 +151,12 @@ kind = "node"
 cmd = "node scripts/mesh-ffi-header.mjs"
 reads = ["scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "swift/RightKitSwift"]
 
+[[check]]
+id = "vault-sync-worker-packager"
+kind = "node"
+cmd = "node --test crates/rightkit-vault-sync-worker/scripts/package-worker.test.mjs"
+reads = ["crates/rightkit-vault-sync-worker/scripts"]
+
 [workspace.host-tools]
 dir = "."
 kind = "cargo"
@@ -192,6 +198,15 @@ extra_tests = ["cargo test -p rightkit-password-vault --locked --release --featu
 
 [workspace.rightkit-vault-sync]
 features = "driver,record-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
+
+[workspace.rightkit-vault-sync-server]
+features = "sqlite,rightkit-db/bundled"
+
+# The Worker itself exists only for Cloudflare's target; the native build is a stub.
+[workspace.rightkit-vault-sync-worker]
+extra_build = [
+  { cmd = "cargo build --locked --release -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
+]
 
 [workspace.rightkit-vault-workload]
 features = "owner,broker"

@@ -1434,10 +1434,10 @@
     {
       "registry": "swift",
       "name": "RightKitSwift",
-      "version": "0.15.0",
-      "sha256": "0f533e3d65730992520d2a1310228d0baa602f651fa1b90a1168a1294b6e4654",
-      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 61381f876a against 0.14.1: PASS after three failed rounds. Closed: an unlock, enrolment or install overlapping a sign-out, an install or another unlock; key copies released without zeroing; a passkey made without the website's request; a cancelled unlock that kept the key. Open: the sync host's key is cleared by a queued task, not at once. The reviewer read source only; Gate ran the package's tests on the Mac.",
-      "reviewRef": "agent-review:oracle-rks-0.15.0-61381f876a-PASS-2026-12-28"
+      "version": "0.16.0",
+      "sha256": "4d9d25b3fe2770da65797b967c44903cde65b22f398454ce3e1945d2de7dde9b",
+      "reviewer": "Independent legion:oracle source reviews (claude-haiku-5-5): 61381f876a against 0.14.1 PASS after three failed rounds (unlock, install and sign-out overlaps, key copies, passkey request), and eef31e8118 for pairing, recovery and sync PASS after two failed rounds (lost outbox entry, pairing retry, key copies). After those only VERSION, README and CHANGELOG changed under swift/RightKitSwift. Open: a sync pass that hangs in the host blocks the next; no test fails if the writer stops zeroing its old buffer. The reviewers read source only; Gate ran the tests on the Mac.",
+      "reviewRef": "agent-review:oracle-rks-0.16.0-eef31e8118-PASS-2026-12-28"
     }
   ]
 }

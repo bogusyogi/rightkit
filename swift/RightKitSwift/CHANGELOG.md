@@ -1,8 +1,12 @@
 # RightKitSwift changelog
 
-## Unreleased
+## 0.16.0 - 2026-12-28
+
+- Breaking (`RightKitVaultProviderFFI`, `RightKitVaultProvider`): `CRightKitVaultProviderFFI` and `RightKitVaultProviderFFI` speak vault provider ABI 6 (`RKVP_ABI_VERSION = 6`, matching `rightkit-vault-provider-ffi` 0.3.0), adding `VaultSyncFFI`, `VaultSyncFFIBridge`, `VaultPairingController`, `VaultRecoveryController`, and single-flight `VaultSyncCoordinator` over `rightkit-vault-sync`.
 
 ## 0.15.0 - 2026-12-28
+
+Never tagged: these changes ship in 0.16.0.
 
 - Added (`RightKitCredentials`): `SecretsPresencePolicy` (`.userPresence` and `.biometryCurrentSet`) and `SecretsStore.set(_:_:policy:accessibility:)` so biometric-bound Keychain items can enforce `.biometryCurrentSet` without app-side `SecItem*` calls.
 - Added (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): shared Apple vault view models and controllers over ABI 5 — `VaultSessionLockController` (biometric/passphrase unlock guarded by a monotonic lock generation counter, background & inactivity timeout auto-lock, key zeroization, `ProviderSyncHost` coordination), `VaultBrowserViewModel` + `VaultPasswordGeneratorViewModel` + `TOTPGenerator` (RFC 6238), `ReadOnlyAutoFillProviderModel` (strictly read-only candidate search and `RegistrationOnThisPath` host-app passkey handoff), `ChooserKeySessionStore` + `IndexedChooserLibrary` (`VaultCopyFFI.indexedPasswordCandidates` inside a single verified biometric session), and `VaultCopyEnrolLibrary` (`VaultCopyFFI.enrol` over `rkvp_vault_enrol`). `RightKitRootKeyStore` now defaults to `.biometryCurrentSet`.

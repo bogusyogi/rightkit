@@ -27,7 +27,8 @@ extern "C" {
 
 // Version 3 named the calls rkvp_*. A host's library also carries its vault layout: rkvp_vault_open,
 // rkvp_password_fill_at, rkvp_password_candidates_at, rkvp_save_login and rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
-#define RKVP_ABI_VERSION 5
+// Version 6 adds sans-IO pairing, recovery, and sync FFI over rightkit-vault-sync.
+#define RKVP_ABI_VERSION 6
 
 // Status codes. Never renumbered or reused (the provider's Status).
 enum {
@@ -50,6 +51,11 @@ enum {
 
 // An opaque vault handle.
 typedef struct RkvpVault RkvpVault;
+
+// Opaque handles for sans-IO pairing, recovery, and sync over rightkit-vault-sync.
+typedef struct RkvpPairingSession RkvpPairingSession;
+typedef struct RkvpRecoverySession RkvpRecoverySession;
+typedef struct RkvpSyncSession RkvpSyncSession;
 
 // A buffer Rust allocated. Return it with rkvp_buffer_free.
 typedef struct RkvpBuffer {
@@ -141,6 +147,78 @@ int32_t rkvp_generate_password(const char *options_json, RkvpBuffer *out);
 
 // Zeroes and frees a buffer Rust returned, and sets it back to empty. NULL is ignored.
 void rkvp_buffer_free(RkvpBuffer *buffer);
+
+// ---- Sans-IO Pairing (New Device Join) over rightkit-vault-sync ------------------------------------
+
+// Begins pairing as a new device: generates Ed25519 + X25519 device keys inside Rust and returns the
+// /v2/pair/{slot}/messages request JSON ({account, signKey, encKey, commit}) plus an opaque handle.
+int32_t rkvp_pair_join_begin(const char *request_json, RkvpPairingSession **out_session, RkvpBuffer *out);
+
+// Closes and zeroizes a pairing session handle. NULL is ignored.
+void rkvp_pair_join_close(RkvpPairingSession *session);
+
+// Consumes the approver's offer JSON and returns the rk-pair/1 SAS pairing_code + reveal JSON ({nonceNew}).
+int32_t rkvp_pair_join_receive_offer(RkvpPairingSession *session, const char *offer_json, RkvpBuffer *out);
+
+// Verifies the user-entered 6-digit SAS code in constant time (RKVP_NOT_VERIFIED on mismatch; RKVP_DENIED when burned).
+int32_t rkvp_pair_join_confirm_code(RkvpPairingSession *session, const char *code, RkvpBuffer *out);
+
+// Verifies and countersigns the approver's draft enrollment RosterEntry JSON.
+int32_t rkvp_pair_join_countersign(RkvpPairingSession *session, const char *draft_json, RkvpBuffer *out);
+
+// Verifies the signed roster from the SAS-confirmed root device, opens the sealed EnrollTranscript bundle
+// with the new device's X25519 key, and returns root key, device seeds, header, and initial sync snapshot.
+int32_t rkvp_pair_join_finish(RkvpPairingSession *session, const char *bundle_json, RkvpBuffer *out);
+
+// ---- Sans-IO Access Recovery over rightkit-vault-sync ----------------------------------------------
+
+// Begins recovery: canonicalizes the RPR1 code, derives lookup + verifier, generates new device keys,
+// and returns the /v2/recovery/challenge request JSON plus an opaque recovery session handle.
+int32_t rkvp_recovery_begin(const char *request_json, RkvpRecoverySession **out_session, RkvpBuffer *out);
+
+// Closes and zeroizes a recovery session handle. NULL is ignored.
+void rkvp_recovery_close(RkvpRecoverySession *session);
+
+// Signs the /v2/recovery/challenge response and returns the /v2/recovery/session request JSON.
+int32_t rkvp_recovery_sign_proof(const RkvpRecoverySession *session, const char *challenge_json, RkvpBuffer *out);
+
+// Verifies the /v2/recovery/bundle roster and generation, builds the real /v2/recovery/enroll wire object
+// (entry and statement as real JSON objects + newVerifier), and returns new device seeds + initial snapshot.
+int32_t rkvp_recovery_prepare_enroll(const RkvpRecoverySession *session, const uint8_t *root_key,
+                                     size_t root_key_len, const char *bundle_json, RkvpBuffer *out);
+
+// ---- Sans-IO Sync & Verified Revocation over rightkit-vault-sync -----------------------------------
+
+// Opens a sync session over rightkit_vault_sync::SyncClient from 32-byte device seeds and optional snapshot JSON.
+int32_t rkvp_sync_session_open(const char *account, const char *root_device,
+                               const uint8_t *sign_seed, size_t sign_seed_len,
+                               const uint8_t *enc_seed, size_t enc_seed_len,
+                               const char *snapshot_json, RkvpSyncSession **out_session);
+
+// Closes and zeroizes a sync session handle. NULL is ignored.
+void rkvp_sync_session_close(RkvpSyncSession *session);
+
+// Exports the committed sync state snapshot as JSON (never uncommitted staged pull state).
+int32_t rkvp_sync_session_snapshot(const RkvpSyncSession *session, RkvpBuffer *out);
+
+// Signs a /v2/device/challenge response via rightkit_vault_sync::sign_session and returns /v2/device/session JSON.
+int32_t rkvp_sync_sign_session_challenge(const RkvpSyncSession *session, const char *challenge_json, RkvpBuffer *out);
+
+// Builds the next /v2/sync/roster, /v2/sync/log, and /v2/sync/checkpoints pull paths from the committed cursor.
+int32_t rkvp_sync_pull_request(const RkvpSyncSession *session, size_t limit, RkvpBuffer *out);
+
+// Verifies pulled roster + log page + checkpoints on a staged clone without advancing cursor or emitting a checkpoint.
+// Reports verified_revoked=true ONLY when the Rust-verified signed roster proves revocation from the pinned root.
+int32_t rkvp_sync_stage_pull(RkvpSyncSession *session, const char *response_json, RkvpBuffer *out);
+
+// Commits (applied_ok=1) or discards (applied_ok=0) the staged pull; emits a signed Checkpoint ONLY when applied_ok=1.
+int32_t rkvp_sync_confirm_apply(RkvpSyncSession *session, uint8_t applied_ok, RkvpBuffer *out);
+
+// Signs local writes/tombstones into v2_log SignedOps and returns chunked /v2/sync/log/push request batches.
+int32_t rkvp_sync_prepare_push(RkvpSyncSession *session, const char *request_json, RkvpBuffer *out);
+
+// Verifies /v2/sync/log/push outcomes against expected chain links and checks revocation claims against signed roster.
+int32_t rkvp_sync_apply_push_response(RkvpSyncSession *session, const char *response_json, RkvpBuffer *out);
 
 #ifdef __cplusplus
 }
