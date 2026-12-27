@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.9.4"
+version = "0.9.5"
 # Names this package for `DEP_RIGHTKIT_TAURI_SHELL_COMMANDS` (see build.rs).
 links = "rightkit_tauri_shell"
 edition = "2021"
@@ -131,6 +131,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+tokio = { version = "1", default-features = false, features = ["signal"] }
 rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSString", "NSURL", "NSValue", "NSGeometry", "NSObject", "NSBundle", "NSDictionary", "NSError", "NSNotification", "NSDistributedNotificationCenter"] }
@@ -174,6 +175,11 @@ harness = false
 name = "capture_refused"
 harness = false
 required-features = ["viewer"]
+
+# A real app sent a real SIGTERM: a real event loop too.
+[[test]]
+name = "quit_through_close"
+harness = false
 
 # A real app asked to reopen as the Dock asks it: a real event loop too.
 [[test]]

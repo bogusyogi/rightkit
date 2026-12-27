@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5
+
+- New: `ShellBuilder::quit_through_close`. Quit from the menu or the tray, and on macOS a `SIGTERM`, asks the main window to close as a user does. The page can save or refuse; the app exits once the window is gone. Off by default.
+
 ## 0.9.4
 
 - Fixed: on Windows a session that an extension presents as hidden never shows a window. The page's `show` brought it up behind the other windows, and maximizing it brought it to the front.

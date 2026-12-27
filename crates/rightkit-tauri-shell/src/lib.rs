@@ -354,6 +354,12 @@ pub struct ShellState {
     pub hide_to_background: bool,
     /// `CloseBehavior::DestroyAndRecreate`: closing the main window destroys it, the process keeps running.
     pub destroy_on_close: bool,
+    /// [`ShellBuilder::quit_through_close`].
+    pub quit_through_close: bool,
+    /// A quit has asked the main window to close and that close request has not arrived yet.
+    pub(crate) quit_close_sent: AtomicBool,
+    /// The main window's last close request came from a quit: the app exits once the window is gone.
+    pub(crate) quit_when_closed: AtomicBool,
     /// `WebviewLifecycle::DestroyOnHide`: hiding the main window destroys it.
     pub destroy_on_hide: bool,
     pub on_visibility: Option<VisibilityCallback>,
@@ -442,6 +448,7 @@ pub struct ShellBuilder {
     close_to_tray: bool,
     hide_to_background: bool,
     destroy_on_close: bool,
+    quit_through_close: bool,
     webview_lifecycle: WebviewLifecycle,
     on_visibility: Option<VisibilityCallback>,
     owner_session: bool,
@@ -521,6 +528,7 @@ impl Shell {
             close_to_tray: false,
             hide_to_background: false,
             destroy_on_close: false,
+            quit_through_close: false,
             webview_lifecycle: WebviewLifecycle::KeepAlive,
             on_visibility: None,
             owner_session: false,
@@ -789,6 +797,15 @@ impl ShellBuilder {
         f: impl Fn(&AppHandle<Wry>, &[String], &str) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.on_second_instance_reveal = Some(Arc::new(f));
+        self
+    }
+    /// Quit by closing the main window. Quit from the menu or the tray, and on macOS a `SIGTERM`,
+    /// then send the window an ordinary close request: the page's own close handler runs, can save,
+    /// and can refuse (an unsaved document), which keeps the app open. The app exits once the window
+    /// is gone, whatever other windows are open. For apps that ask about unsaved work on close; the
+    /// drain below cannot refuse a quit. Off by default. Without a main window a quit is immediate.
+    pub fn quit_through_close(mut self, on: bool) -> Self {
+        self.quit_through_close = on;
         self
     }
     /// Let the renderer drain before the app exits. A quit request (tray Quit, Cmd+Q, the last
@@ -1774,6 +1791,9 @@ fn setup(
         destroy_on_close: cfg.destroy_on_close
             || cfg.webview_lifecycle == WebviewLifecycle::DestroyOnHide,
         destroy_on_hide: cfg.webview_lifecycle == WebviewLifecycle::DestroyOnHide,
+        quit_through_close: cfg.quit_through_close,
+        quit_close_sent: AtomicBool::new(false),
+        quit_when_closed: AtomicBool::new(false),
         hide_to_background: cfg.hide_to_background,
         on_visibility: cfg.on_visibility.clone(),
         close_hook: cfg.close_hook.clone(),

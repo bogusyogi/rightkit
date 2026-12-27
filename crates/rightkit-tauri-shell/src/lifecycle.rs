@@ -578,6 +578,9 @@ pub(crate) fn request_quit(app: &AppHandle<Wry>, source: &'static str) {
     // Tray and menu Quit are the user's; "exit-requested" is a restart asking to leave.
     if source != "exit-requested" {
         state.quit.user_quit();
+        if close_main_to_quit(app, &state) {
+            return;
+        }
     }
     match state.quit.request(&state.exiting, alive) {
         QuitStep::ExitNow => quit(app),
@@ -589,6 +592,39 @@ pub(crate) fn request_quit(app: &AppHandle<Wry>, source: &'static str) {
             }
         }
     }
+}
+
+/// With [`crate::ShellBuilder::quit_through_close`], ask the main window to close. False when the
+/// option is off or there is no window to ask.
+fn close_main_to_quit(app: &AppHandle<Wry>, state: &ShellState) -> bool {
+    if !state.quit_through_close || state.exiting.load(Ordering::SeqCst) {
+        return false;
+    }
+    let Some(window) = shell_window(app, &state.main_label) else {
+        return false;
+    };
+    state.quit_close_sent.store(true, Ordering::SeqCst);
+    let asked = window.close().is_ok();
+    if !asked {
+        state.quit_close_sent.store(false, Ordering::SeqCst);
+    }
+    asked
+}
+
+/// A `SIGTERM` quits as the menu does, instead of ending the process before the page can save.
+#[cfg(target_os = "macos")]
+fn quit_on_terminate(app: &AppHandle<Wry>) {
+    use tokio::signal::unix::{signal, SignalKind};
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Ok(mut terminate) = signal(SignalKind::terminate()) else {
+            return;
+        };
+        while terminate.recv().await.is_some() {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || request_quit(&handle, "terminate"));
+        }
+    });
 }
 
 /// Emit `quit-requested` and arm the bound. False when the renderer cannot be reached.
@@ -945,6 +981,10 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
         RunEvent::Ready => {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             APP_READY.store(true, Ordering::SeqCst);
+            #[cfg(target_os = "macos")]
+            if state.quit_through_close {
+                quit_on_terminate(app);
+            }
             if let Some(parked) = app.try_state::<ParkedLaunches>() {
                 let waiting = parked.park.open();
                 if !waiting.is_empty() {
@@ -986,6 +1026,10 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                 }
             }
             WindowEvent::CloseRequested { api, .. } => {
+                if *label == state.main_label {
+                    let quitting = state.quit_close_sent.swap(false, Ordering::SeqCst);
+                    state.quit_when_closed.store(quitting, Ordering::SeqCst);
+                }
                 // The app's close hook runs first: a vetoed or deferred close changes nothing else.
                 if close_vetoed(app, &state, label) {
                     api.prevent_close();
@@ -996,6 +1040,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                     if *label == state.main_label
                         && crate::surface::close_hides(app, state.close_to_tray, label)
                         && !state.exiting.load(Ordering::SeqCst)
+                        && !state.quit_when_closed.load(Ordering::SeqCst)
                     {
                         api.prevent_close();
                         let destroyed = shell_window(app, label)
@@ -1058,6 +1103,9 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                 crate::content_webview::forget(label);
                 if let Some(surfaces) = app.try_state::<crate::surface::SurfaceRegistry>() {
                     surfaces.forget(label);
+                }
+                if *label == state.main_label && state.quit_when_closed.load(Ordering::SeqCst) {
+                    quit(app);
                 }
             }
             _ => {}

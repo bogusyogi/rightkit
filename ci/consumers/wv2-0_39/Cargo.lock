@@ -3326,7 +3326,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "block2",
  "libc",
@@ -3347,6 +3347,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri",
+ "tokio",
  "webview2-com",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -4345,6 +4346,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "windows-sys 0.61.2",
 ]
