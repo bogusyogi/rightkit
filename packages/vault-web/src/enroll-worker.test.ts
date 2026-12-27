@@ -299,6 +299,30 @@ test("a passkey record is stored only after the second proof opens both", async 
   assert.deepEqual(log, ["put:prf"]);
 });
 
+test("passkey enrollment on a recovered browser seals device keys from the vault sync store", async () => {
+  let sealedKeys: unknown;
+  const { call, backend, database } = startWorker({
+    openCoreForPrf: async () => ({ free: () => {} }),
+    sealVaultForPrf: (_core: unknown, _out: unknown, _ctx: unknown, _salt: unknown, keys: unknown) => {
+      sealedKeys = keys;
+      return { n: "00", c: "00" };
+    },
+    sealCanary: () => ({ n: "00", c: "00" }),
+    openCanary: () => true,
+    trialOpenWithPrf: async () => true,
+  });
+  const recoveredMeta = { format: "f", vaultId: "acct_1", kdf: { memoryKib: 65536, iterations: 3, lanes: 1 }, saltHex: "00", rootKey: { n: "00", c: "00" }, deviceId: "dev_9" };
+  const recoveredKeys = { n: "11", c: "22" };
+  await new CiphertextStore(backend).beginRecovery(recoveredMeta, recoveredKeys, DEVICE.pin, "RECORD");
+  // Even if a stale device record for an earlier device sits in the enroll store, the recovered vault's keys win.
+  const store = await EnrollStore.open(database);
+  await store.putDevice(DEVICE);
+  assert.equal((await call("prf_begin", { password: "p", secretKey: "s" })).ok, true);
+  assert.equal((await call("prf_register", { credentialId: "cred", output: new Uint8Array(32) })).ok, true);
+  assert.equal((await call("prf_verify", { output: new Uint8Array(32) })).ok, true);
+  assert.deepEqual(sealedKeys, recoveredKeys);
+});
+
 test("a server's claim of revocation locks, and stays unverified when the roster cannot be read", async () => {
   let locks = 0;
   let told = 0;

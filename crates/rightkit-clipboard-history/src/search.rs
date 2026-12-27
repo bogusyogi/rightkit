@@ -385,3 +385,168 @@ pub fn relative(used: f64, now: f64, offset_secs: i64) -> String {
         format!("{day} {name} {year}")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json;
+    use crate::model::{parse_board, parse_item};
+
+    const DAY: f64 = 86_400.0;
+    /// 2026-10-10 12:00 UTC.
+    const NOW: f64 = 1_791_633_600.0;
+
+    fn item(n: u32, days_old: f64, rest: &str) -> Item {
+        let at = NOW - days_old * DAY;
+        let row = format!(r#"{{"id":"0000000{n}","createdAt":{at},"lastUsedAt":{at},{rest}}}"#);
+        parse_item(&json::parse(row.as_bytes(), 1 << 16).expect("json")).expect("an item")
+    }
+
+    fn board(id: &str, name: &str, order: &str) -> Board {
+        let row = format!(r#"{{"id":"{id}","name":"{name}","itemOrder":{order}}}"#);
+        parse_board(&json::parse(row.as_bytes(), 1 << 16).expect("json")).expect("a board")
+    }
+
+    fn items() -> Vec<Item> {
+        vec![
+            item(
+                0,
+                3.0,
+                r#""kind":"text","preview":"Crème brûlée recipe","sourceApp":{"id":"notes.exe","name":"Notes"}"#,
+            ),
+            item(
+                1,
+                1.0,
+                r#""kind":"link","preview":"https://shop.example/a","pinned":true,"boards":["b-1"],"meta":{"host":"shop.example"},"sourceApp":{"id":"chrome.exe","name":"Google Chrome"}"#,
+            ),
+            item(
+                2,
+                0.0,
+                r#""kind":"file","preview":"2 files","boards":["b-1","b-2"],"meta":{"names":["Übersicht.pdf","b.txt"]}"#,
+            ),
+            item(
+                3,
+                9.0,
+                r##""kind":"colour","preview":"#FF8800","meta":{"hex":"#FF8800"}"##,
+            ),
+        ]
+    }
+
+    fn boards() -> Vec<Board> {
+        vec![
+            board("b-1", "Work", r#"["00000002","00000001"]"#),
+            board("b-2", "Café", "[]"),
+        ]
+    }
+
+    fn found(view: &View, text: &str) -> Vec<usize> {
+        search(&items(), &boards(), view, &parse_query(text, 0), NOW, 10)
+    }
+
+    #[test]
+    fn every_place_an_item_is_named_finds_it_without_case_or_accents() {
+        for (text, expected) in [
+            ("creme BRULEE", vec![0]),
+            ("chrome", vec![1]),
+            ("shop.example", vec![1]),
+            ("ubersicht", vec![2]),
+            ("cafe", vec![2]),
+            ("ff8800", vec![3]),
+            ("colour", vec![3]),
+            ("recipe chrome", vec![]),
+            ("nowhere", vec![]),
+        ] {
+            assert_eq!(found(&View::History, text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_prefix_narrows_and_a_word_that_is_no_prefix_is_searched() {
+        for (text, expected) in [
+            ("type:link", vec![1]),
+            ("KIND:Files", vec![2]),
+            ("type:color type:text", vec![0, 3]),
+            ("app:chrome", vec![1]),
+            ("board:work", vec![2, 1]),
+            ("board:work board:cafe", vec![2]),
+            ("is:pinned shop", vec![1]),
+            ("before:2026-10-08", vec![0, 3]),
+            ("after:2026-10-07 before:2026-10-10", vec![1, 0]),
+            ("https://shop.example/a", vec![1]),
+            ("type:nothing", vec![]),
+        ] {
+            assert_eq!(found(&View::History, text), expected, "{text}");
+        }
+        let query = parse_query("Type:link c:\\x before:soon app: two", 0);
+        assert_eq!(query.chips, ["type:link"]);
+        assert_eq!(query.terms, ["c:\\x", "before:soon", "app:", "two"]);
+    }
+
+    #[test]
+    fn a_day_starts_at_local_midnight() {
+        let after = |offset: i64| parse_query("after:2026-10-10", offset).filters.after;
+        assert_eq!(after(0), Some(NOW - DAY / 2.0));
+        assert_eq!(after(19_800), Some(NOW - DAY / 2.0 - 19_800.0));
+    }
+
+    #[test]
+    fn the_view_sets_the_order_and_the_limit_cuts_it() {
+        assert_eq!(found(&View::History, ""), [2, 1, 0, 3]);
+        assert_eq!(found(&View::Pinned, ""), [1]);
+        assert_eq!(found(&View::Board("b-1".into()), ""), [2, 1]);
+        assert_eq!(found(&View::Board("b-1".into()), "shop"), [1]);
+        let query = Query::default();
+        assert_eq!(
+            search(&items(), &boards(), &View::History, &query, NOW, 2),
+            [2, 1]
+        );
+        let mut reversed = boards();
+        reversed[0].item_order.reverse();
+        assert_eq!(
+            search(
+                &items(),
+                &reversed,
+                &View::Board("b-1".into()),
+                &query,
+                NOW,
+                9
+            ),
+            [1, 2]
+        );
+    }
+
+    #[test]
+    fn a_better_place_ranks_first_and_then_the_later_use() {
+        let items = [
+            item(0, 0.0, r#""kind":"text","preview":"unplanned""#),
+            item(1, 5.0, r#""kind":"text","preview":"the plan""#),
+            item(2, 9.0, r#""kind":"text","preview":"plan b""#),
+            item(3, 9.0, r#""kind":"text","preview":"plan c","pinned":true"#),
+            item(4, 0.0, r#""kind":"text","preview":"a\nplan""#),
+        ];
+        let query = parse_query("plan", 0);
+        assert_eq!(
+            search(&items, &[], &View::History, &query, NOW, 9),
+            [3, 2, 4, 1, 0]
+        );
+    }
+
+    #[test]
+    fn an_age_is_worded_by_the_local_day() {
+        for (seconds, words) in [
+            (-5.0, "Just now"),
+            (59.0, "Just now"),
+            (60.0, "1 min"),
+            (7_200.0, "2 h"),
+            (DAY, "Yesterday"),
+            (2.0 * DAY, "Thu"),
+            (10.0 * DAY, "30 Sep"),
+            (300.0 * DAY, "14 Dec 2025"),
+        ] {
+            assert_eq!(relative(NOW - seconds, NOW, 0), words, "{seconds}");
+        }
+        let late = 37.0 * 3600.0;
+        assert_eq!(relative(NOW - late, NOW, 0), "Thu");
+        assert_eq!(relative(NOW - late, NOW, 7_200), "Yesterday");
+    }
+}

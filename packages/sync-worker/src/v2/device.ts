@@ -83,17 +83,30 @@ async function session(req: Request, env: Env, app: string, nowMs: number): Prom
   // A signature that cannot be checked must not open a session, whatever REQUIRE_ED25519 says.
   if (!(await ed25519Available())) throw new HttpError(501, 'signature_unavailable', 'this runtime cannot verify Ed25519 signatures');
 
+  const cfg = config(env);
   const db = await homeShard(env, app, account);
-  const [taken, known] = await db.batch([
+  const stmts: D1PreparedStatement[] = [
     db
       .prepare(
         `DELETE FROM v2_recovery_tokens WHERE id = ?1 AND kind = 'device' AND app = ?2 AND account_id = ?3 AND lookup = ?4 AND expires_at > ?5 RETURNING expires_at`,
       )
       .bind(body.challenge, app, account, device, nowMs),
     db.prepare('SELECT sign_key FROM v2_devices WHERE app = ?1 AND account_id = ?2 AND device = ?3 AND revoked_seq IS NULL').bind(app, account, device),
-  ]);
-  const expiresAt = (taken!.results[0] as { expires_at: number } | undefined)?.expires_at;
-  const key = fromHex((known!.results[0] as { sign_key: string } | undefined)?.sign_key, 32);
+  ];
+  if (cfg.deploymentMode === 'single-owner') {
+    stmts.push(db.prepare('SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1'));
+  }
+  const results = await db.batch(stmts);
+  const taken = results[0]!;
+  const known = results[1]!;
+  const ownerOk =
+    cfg.deploymentMode !== 'single-owner' ||
+    (() => {
+      const owner = results[2]?.results[0] as { app: string; account_id: string } | undefined;
+      return owner !== undefined && owner.app === app && owner.account_id === account;
+    })();
+  const expiresAt = (taken.results[0] as { expires_at: number } | undefined)?.expires_at;
+  const key = ownerOk ? fromHex((known.results[0] as { sign_key: string } | undefined)?.sign_key, 32) : null;
   const signed = new Enc(DOMAIN.deviceSession)
     .str(account)
     .str(device)
@@ -106,13 +119,13 @@ async function session(req: Request, env: Env, app: string, nowMs: number): Prom
     event('sync.v2.device_refused', {});
     throw refused();
   }
-  const token = await mint(env, app, account, device, Math.floor(nowMs / 1000));
+  const token = await mintDeviceToken(env, app, account, device, Math.floor(nowMs / 1000));
   event('sync.v2.device_session', {});
   return json({ token, expiresIn: DEVICE_SESSION_TTL_S });
 }
 
-/** The token `authenticate` (auth.ts) accepts, signed with the current secret. */
-async function mint(env: Env, app: string, account: string, device: string, nowS: number): Promise<string> {
+/** The device-bound sync JWT `authenticate` (auth.ts) accepts, signed with the current secret. */
+export async function mintDeviceToken(env: Env, app: string, account: string, device: string, nowS: number): Promise<string> {
   const part = (v: unknown): string => encodeBase64Url(encoder.encode(JSON.stringify(v)));
   const input = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: account, app, aud: AUDIENCE, scp: SCOPE, dev: device, iat: nowS, exp: nowS + DEVICE_SESSION_TTL_S })}`;
   const key = await crypto.subtle.importKey('raw', encoder.encode(env.SYNC_JWT_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);

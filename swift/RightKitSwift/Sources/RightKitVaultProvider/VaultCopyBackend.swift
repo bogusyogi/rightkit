@@ -66,14 +66,20 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
     public let library: Library
     private let vaultURL: URL
     private let rootKeys: RootKeyStore
+    private let indexURL: URL?
+    private let chooserKeys: ChooserKeySessionStore?
     let reasons: VaultCopyReasons
 
     public init(library: Library, vaultURL: URL, rootKeys: RootKeyStore,
-                reasons: VaultCopyReasons = VaultCopyReasons()) {
+                reasons: VaultCopyReasons = VaultCopyReasons(),
+                indexURL: URL? = nil,
+                chooserKeys: ChooserKeySessionStore? = nil) {
         self.library = library
         self.vaultURL = vaultURL
         self.rootKeys = rootKeys
         self.reasons = reasons
+        self.indexURL = indexURL
+        self.chooserKeys = chooserKeys
     }
 
     /// The biometric key read verifies the user for this request. No key outlives it.
@@ -85,6 +91,25 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
         var key = try await rootKeys.read(reason: reason)
         defer { key.resetBytes(in: 0..<key.count) }
         return try body(key)
+    }
+
+    /// Releases both the vault root key and the independently provisioned chooser index key within a single
+    /// freshly verified biometric session, zeroing both copies before returning.
+    private func withVerifiedChooserKeys<T>(reason: String, chooserKeys: ChooserKeySessionStore, indexURL: URL,
+                                            _ body: (Data, Data) throws -> T) async throws -> T {
+        try library.checkABI()
+        guard FileManager.default.fileExists(atPath: vaultURL.path),
+              FileManager.default.fileExists(atPath: indexURL.path),
+              chooserKeys.exists(),
+              chooserKeys.indexKeyExists() else {
+            throw ProviderError.needsApp(.notEnrolled)
+        }
+        var pair = try await chooserKeys.readVaultAndIndexKeys(reason: reason)
+        defer {
+            pair.vaultKey.resetBytes(in: 0..<pair.vaultKey.count)
+            pair.indexKey.resetBytes(in: 0..<pair.indexKey.count)
+        }
+        return try body(pair.vaultKey, pair.indexKey)
     }
 
     /// Opens the vault after the person was verified, runs body and closes the handle.
@@ -131,14 +156,38 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
     }
 
     public func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] {
-        let wanted = Set(serviceURLs.compactMap(ServiceOrigin.normalize))
+        let wanted = Array(Set(serviceURLs.compactMap(ServiceOrigin.normalize))).sorted()
         guard !wanted.isEmpty else { return [] }
+        // When paired with an encrypted chooser index + key, query the bounded index path inside a single
+        // verified biometric session and never open a full vault handle. Missing/stale index fails closed.
+        if let indexURL, let chooserKeys, let indexed = library as? any IndexedChooserLibrary {
+            return try await withVerifiedChooserKeys(reason: reasons.chooseLogin, chooserKeys: chooserKeys, indexURL: indexURL) { vaultKey, indexKey in
+                var seen = Set<String>()
+                var out: [PasswordIdentityRecord] = []
+                for origin in wanted {
+                    var json = try indexed.indexedPasswordCandidates(
+                        vaultPath: vaultURL.path,
+                        indexPath: indexURL.path,
+                        vaultKey: vaultKey,
+                        indexKey: indexKey,
+                        serviceURL: origin
+                    )
+                    defer { json.resetBytes(in: 0..<json.count) }
+                    let listing = try VaultIdentities.decode(json)
+                    for candidate in listing.passwords where seen.insert(candidate.recordID).inserted {
+                        out.append(candidate)
+                    }
+                }
+                return out
+            }
+        }
+        let wantedSet = Set(wanted)
         return try await withVault(reason: reasons.chooseLogin) { vault in
             var json = try library.identities(vault)
             defer { json.resetBytes(in: 0..<json.count) }
             // Display filter only. The vault compares the exact origin again when the chosen login is filled.
             return try VaultIdentities.decode(json).passwords.filter { login in
-                login.origins.contains { wanted.contains($0) }
+                login.origins.contains { wantedSet.contains($0) }
             }
         }
     }

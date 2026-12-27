@@ -902,25 +902,55 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     if host.vault_path.exists() {
         return Err(vault_exists());
     }
-    let prepared = host.prepare_native_restore(&file)?;
-    host.stop_and_wait()?;
-    let set_aside = leave_sync(host)?;
-    host.secret_key
-        .save(secret.expose_bytes())
-        .map_err(|e| refuse("key_store", e))?;
+    host.reconcile_interrupted_install()?;
+    // Stage the native vault and copy immutable content-addressed attachments before mutating
+    // sync state, recovery state, or the OS credential store.
     if let Some(dir) = host.vault_path.parent() {
         rightkit_fs::ensure_private_dir(dir).map_err(|e| refuse("state", e.to_string()))?;
     }
-    update(host, &backup.account, |s| {
-        s.generation = s.generation.max(backup.generation);
-    })?;
+    let prepared = host.prepare_native_restore(&file)?;
     super::backup::copy_files(&files, &attachment_dir(&host.vault_path)).map_err(|e| {
         refuse(
             "state",
             format!("the attached files were not restored: {e}"),
         )
     })?;
-    host.install_portable_vault(&file, prepared)?;
+    host.stop_and_wait()?;
+    // Set aside any pre-existing sync state before writing the restore install intent marker
+    // so an interruption cannot cause prior sync state to be deleted.
+    let set_aside = leave_sync(host)?;
+    let rollback = |wrote_secret: bool, aside: &Option<PathBuf>| {
+        if wrote_secret {
+            let _ = host.secret_key.clear();
+        }
+        if let Some(old_sync) = aside {
+            if !host.snapshot_path.exists() {
+                let _ = std::fs::rename(old_sync, &host.snapshot_path);
+            }
+        }
+        host.clear_install_intent();
+    };
+    if let Err(err) = host.begin_install_intent("restore", &backup.account) {
+        rollback(false, &set_aside);
+        return Err(err);
+    }
+    if let Err(e) = host.secret_key.save(secret.expose_bytes()) {
+        rollback(false, &set_aside);
+        return Err(refuse("key_store", e));
+    }
+    if let Err(err) = update(host, &backup.account, |s| {
+        s.generation = s.generation.max(backup.generation);
+    }) {
+        rollback(true, &set_aside);
+        return Err(err);
+    }
+    if let Err(failure) = host.install_portable_vault(&file, prepared) {
+        if !failure.uncertain_publish {
+            rollback(true, &set_aside);
+        }
+        return Err(failure.error);
+    }
+    host.clear_install_intent();
     Ok(json!({
         "restored": true,
         "account": backup.account,

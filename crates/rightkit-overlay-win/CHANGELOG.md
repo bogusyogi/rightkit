@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.10
+
+- Fixed: an answer with many unclosed `*`, `_` or `[` marks took time that grew with the square of its length (2.4 s for 128 KiB); each mark is now looked for once. A link address over 4096 characters stays as typed.
+- Fixed: a `*` in a code span that opens an emphasised stretch no longer ends the emphasis.
+- Tests for `response_layout` (`tests/response_layout.rs`).
+
 ## 0.1.9
 - Continuous corners are painted with `rightkit_overlay::squircle` (needs 0.2.5). Not compiled.
 - Changed, moved from a host, not compiled: `lease_runner::LeaseHost` and `takeover_runner::TakeoverHost` replace `current` and `end` with `ask` and `tell`; the runners build the requests. rightkit-automation is no longer optional.

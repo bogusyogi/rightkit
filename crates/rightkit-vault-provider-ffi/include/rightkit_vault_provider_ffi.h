@@ -25,8 +25,8 @@
 extern "C" {
 #endif
 
-// Version 3 named the calls rkvp_*. A host's library also carries its vault layout: rkvp_vault_open, rkvp_save_login and
-// rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
+// Version 3 named the calls rkvp_*. A host's library also carries its vault layout: rkvp_vault_open,
+// rkvp_password_fill_at, rkvp_password_candidates_at, rkvp_save_login and rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
 #define RKVP_ABI_VERSION 5
 
 // Status codes. Never renumbered or reused (the provider's Status).
@@ -44,6 +44,7 @@ enum {
     RKVP_DENIED = 10,                // the passkey core or the caller refused (origin, relying party, verification)
     RKVP_COUNTER_NOT_PERSISTABLE = 11, // device-bound passkey: the new counter cannot be stored read-only
     RKVP_NOT_VERIFIED = 12,          // no proof the person was verified for this request
+    RKVP_RECOVERY_REQUIRED = 13,     // an interrupted save is still open: only the owner app may finish it
     RKVP_INTERNAL = 99
 };
 

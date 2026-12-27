@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.2.0 (unpublished)
+## 0.2.1
+
+- Additive. `relay_admit::sign_relay_access`: an owner device's signature over changes to the access list a relay keeps itself.
+
+## 0.2.0
 
 - Fixed: an invite whose queued answer has no `expiresAtMs` waits ten minutes at most, not without a deadline; an explicit 0 from the host still means none. Not compiled.
 - Fixed: a circle outbox that cannot be read or parsed is kept, and a push or remove reports it instead of replacing the file with one entry. Not compiled.

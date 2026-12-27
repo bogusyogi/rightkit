@@ -7,7 +7,7 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
 | Item | Value |
 | --- | --- |
 | Package | `@rightkit/vault-web` |
-| Version | 0.4.0 |
+| Version | 0.5.0 |
 | Module | ESM, `dist/index.js`, types in `dist/index.d.ts` |
 | Core | `rightkit-vault-wasm` (wasm-bindgen package), ABI 5: `VaultCore`, `VaultSync`, `RecoveryNew` |
 | Test | `pnpm run test` (compiles `dist-test/`, then `node --test`) |

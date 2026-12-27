@@ -2,7 +2,7 @@
 // order, and what an unlock must finish before the vault opens. The app owns the screens, the idle time, the channel name
 // and every sentence.
 
-import { startAutoLock, type AutoLock } from "./auto-lock.js";
+import { DEFAULT_AUTO_LOCK_MS, startAutoLock, type AutoLock } from "./auto-lock.js";
 import { VaultCallError, isLockedError, type VaultClient } from "./client.js";
 import type { EnrollClient } from "./enroll/client.js";
 import { createStore, type Observable } from "./observable.js";
@@ -21,7 +21,8 @@ export interface SessionState {
 
 export interface VaultSessionOptions {
   readonly client: Pick<VaultClient, "call" | "lock">;
-  readonly idleMs: number;
+  /** Idle auto-lock timeout in ms. Defaults to `DEFAULT_AUTO_LOCK_MS` (5 minutes). */
+  readonly idleMs?: number;
   readonly checkEveryMs?: number;
   readonly channel: string;
   readonly idleReason: string;
@@ -43,7 +44,11 @@ export interface VaultSessionOptions {
 
 export interface VaultSession extends Observable<SessionState> {
   /** One worker command. It counts as activity, and a `locked` answer locks this page. */
-  readonly call: <C extends CommandName>(command: C, params: CommandMap[C]["params"]) => Promise<CommandMap[C]["result"]>;
+  readonly call: <C extends CommandName>(
+    command: C,
+    params: CommandMap[C]["params"],
+    secret?: readonly Uint8Array[],
+  ) => Promise<CommandMap[C]["result"]>;
   /** Mark the vault unlocked after a successful `unlock` or `enroll` call. */
   readonly opened: (account: string | undefined) => void;
   /** The vault worker unlocked behind an unfinished recovery: keep the vault closed until `resumed`, with every lock in force. */
@@ -52,6 +57,8 @@ export interface VaultSession extends Observable<SessionState> {
   readonly lock: (reason?: string) => void;
   /** Unlock, then open the vault, or hold it in `resume` while a recovery is unfinished. The Secret Key is trimmed. */
   readonly unlock: (password: string, secretKey?: string) => Promise<void>;
+  /** Unlock with a passkey PRF output, then open or hold for unfinished recovery. Zeroes `output` on every path. */
+  readonly unlockPrf: (output: Uint8Array) => Promise<void>;
   /** The held recovery is finished: end its worker and open the vault. Does nothing when none is held. */
   readonly resumed: () => void;
   /** Read the first phase and start the automatic locks. Returns the function that removes them. */
@@ -107,12 +114,16 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
     store.set({ phase: "locked", account: undefined, notice: reason, resume: undefined });
   };
 
-  const call = async <C extends CommandName>(command: C, params: CommandMap[C]["params"]): Promise<CommandMap[C]["result"]> => {
+  const call = async <C extends CommandName>(
+    command: C,
+    params: CommandMap[C]["params"],
+    secret?: readonly Uint8Array[],
+  ): Promise<CommandMap[C]["result"]> => {
     auto?.touch();
-    const attempt = command === "unlock" ? {} : undefined;
+    const attempt = command === "unlock" || command === "unlock_prf" ? {} : undefined;
     if (attempt) opening = attempt;
     try {
-      return await client.call(command, params);
+      return await (secret && secret.length > 0 ? client.call(command, params, secret) : client.call(command, params));
     } catch (error) {
       if (attempt && opening === attempt) {
         opening = undefined;
@@ -166,6 +177,25 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
       if (held) hold(status.account);
       else opened(status.account);
     },
+    async unlockPrf(output) {
+      const before = locks;
+      let status: { readonly account?: string };
+      try {
+        status = await call("unlock_prf", { output }, [output]);
+      } finally {
+        output.fill(0);
+      }
+      let held = false;
+      try {
+        held = recovery ? (await recovery.pending()).pending : false;
+      } catch (error) {
+        if (locks === before) lockLocal();
+        throw error;
+      }
+      if (locks !== before) throw new VaultCallError("locked", "The vault locked.");
+      if (held) hold(status.account);
+      else opened(status.account);
+    },
     resumed() {
       const { resume } = store.getState();
       if (!resume) return;
@@ -185,7 +215,7 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
       }
       // Locks: idle, resume, page hide, back-forward restore, and the other tabs.
       const started = (options.autoLock ?? startAutoLock)({
-        idleMs: options.idleMs,
+        idleMs: options.idleMs ?? DEFAULT_AUTO_LOCK_MS,
         ...(options.checkEveryMs === undefined ? {} : { checkEveryMs: options.checkEveryMs }),
         channel: options.channel,
         isUnlocked,

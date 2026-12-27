@@ -27,6 +27,19 @@ public protocol VaultCopyLibrary: Sendable {
                        userVerified: Bool) throws -> Data
 }
 
+/// A `VaultCopyLibrary` that supports bounded origin-scoped candidate lookups over the encrypted chooser index
+/// (`rkvp_password_candidates_at`) without opening a full vault handle.
+public protocol IndexedChooserLibrary: VaultCopyLibrary {
+    func indexedPasswordCandidates(vaultPath: String, indexPath: String, vaultKey: Data,
+                                   indexKey: Data, serviceURL: String) throws -> Data
+}
+
+/// A `VaultCopyLibrary` that can unwrap the 32-byte Account Root Key once at host-app enrolment (`rkvp_vault_enrol`).
+/// Never called from an AutoFill extension.
+public protocol VaultCopyEnrolLibrary: VaultCopyLibrary {
+    func enrol(path: String, password: String, secretKey: String) throws -> Data
+}
+
 public extension VaultCopyLibrary {
     /// Preserve custom hosts' existing behavior. The bundled RightKit FFI overrides this with the
     /// native one-shot selected reader and retains no full vault session.

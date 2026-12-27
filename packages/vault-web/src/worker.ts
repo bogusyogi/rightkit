@@ -9,6 +9,8 @@ import { CoreError, type RecoveryPrepared, type SyncAdapter, type SyncReport, ty
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
+import { type EnrollDatabase, EnrollStoreError, withEnrollStore } from "./enroll/store.js";
+import { prfContextOf, type PrfRecord } from "./enroll/types.js";
 
 /** The part of a dedicated worker's global scope this file uses. */
 export interface VaultWorkerScope {
@@ -32,6 +34,10 @@ export interface VaultWorkerDeps {
   readonly makeSyncFetch?: (origin: string) => SyncFetch;
   /** Epoch milliseconds for the sync core's clock. Injected so a test can fix it. */
   readonly nowMs?: () => number;
+  /** The enrollment database holding the passkey (PRF) record for `unlock_prf`. Opened per read, never kept open. */
+  readonly enrollDatabase?: EnrollDatabase;
+  /** Custom passkey record reader for tests (used instead of `enrollDatabase` when supplied). */
+  readonly readPrf?: () => Promise<PrfRecord | undefined>;
 }
 
 interface IndexRow {
@@ -255,6 +261,45 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return status();
     },
 
+    async unlock_prf({ output }) {
+      try {
+        if (!(output instanceof Uint8Array) || output.length !== 32) {
+          throw new CoreError("invalid", "The passkey output is not valid.");
+        }
+        if (core) return status();
+        const readRecord = deps.readPrf
+          ? deps.readPrf
+          : deps.enrollDatabase
+            ? () => withEnrollStore(deps.enrollDatabase!, async (s) => {
+                if ((await s.readRevoked()) !== undefined) {
+                  throw new CoreError("unlock_failed", "This browser was removed from the account.");
+                }
+                return s.readPrf();
+              })
+            : undefined;
+        if (!readRecord) {
+          throw new CoreError("unsupported", "Passkey unlock is not configured in this build.");
+        }
+        const persisted = await (await theStore()).readVault();
+        if (!persisted) throw new CoreError("invalid", "This browser holds no vault. Enroll first.");
+        const record = await readRecord();
+        if (!record) throw new CoreError("stale_prf", "No passkey unlock is set up for this browser.");
+        if (record.account !== persisted.meta.vaultId || record.deviceId !== persisted.meta.deviceId) {
+          throw new CoreError("stale_prf", "Passkey unlock is out of date for this vault.");
+        }
+        const context = prfContextOf(persisted.meta.vaultId, persisted.meta.deviceId, record.credentialId, "vault");
+        const adapter = await wasm.openVaultWithPrf(persisted, output, context, record.kdfSalt, record.envelope);
+        if (core) {
+          adapter.dispose();
+          return status();
+        }
+        adopt(adapter, persisted.meta.vaultId);
+        return status();
+      } finally {
+        if (output instanceof Uint8Array) output.fill(0);
+      }
+    },
+
     async lock() {
       dropSession();
       return status();
@@ -359,7 +404,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   };
 
   function describe(error: unknown): { code: string; message: string } {
-    if (error instanceof CoreError || error instanceof StoreError) return { code: error.code, message: error.message };
+    if (error instanceof CoreError || error instanceof StoreError || error instanceof EnrollStoreError) return { code: error.code, message: error.message };
     // Never forward an arbitrary message: it could carry vault content.
     return { code: "internal", message: "The vault worker could not complete that." };
   }

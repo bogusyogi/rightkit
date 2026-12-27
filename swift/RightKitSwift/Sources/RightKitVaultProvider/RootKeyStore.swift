@@ -25,3 +25,17 @@ public protocol RootKeyStore: Sendable {
     /// Removes the item. Throws when it cannot.
     func remove() throws
 }
+
+/// Extends `RootKeyStore` with an independently provisioned 32-byte chooser index key, released in
+/// the exact same freshly verified biometric session as the vault root key for bounded AutoFill lookups.
+public protocol ChooserKeySessionStore: RootKeyStore {
+    /// Stores (or replaces) the 32-byte independently provisioned chooser index key.
+    func storeIndexKey(_ key: Data) throws
+    /// Verifies the person with biometry once and releases both the 32-byte vault root key and the
+    /// 32-byte chooser index key under that single authenticated session.
+    func readVaultAndIndexKeys(reason: String) async throws -> (vaultKey: Data, indexKey: Data)
+    /// Whether the chooser index key item exists, decided without a prompt.
+    func indexKeyExists() -> Bool
+    /// Removes the chooser index key item. Throws when it cannot.
+    func removeIndexKey() throws
+}

@@ -29,18 +29,23 @@ public extension ProviderEnvironment {
         guard let vaultURL = configuration.vaultFileURL(),
               let rootKeys = try? RightKitRootKeyStore(configuration: configuration)
         else { return nil }
+        let indexURL = configuration.indexFileURL().flatMap { url in
+            FileManager.default.fileExists(atPath: url.path) && rootKeys.indexKeyExists() ? url : nil
+        }
         return vaultCopy(library: library, vaultURL: vaultURL, rootKeys: rootKeys, reasons: reasons,
                          identityStore: ASIdentityStoreClient(), clearPolicy: configuration.identityClearPolicy,
-                         engine: engine)
+                         engine: engine, indexURL: indexURL, chooserKeys: indexURL != nil ? rootKeys : nil)
     }
 
     internal static func vaultCopy<Library: VaultCopyLibrary>(library: Library, vaultURL: URL, rootKeys: RootKeyStore,
                                                               reasons: VaultCopyReasons,
                                                               identityStore: IdentityStoreClient,
                                                               clearPolicy: IdentityClearPolicy,
-                                                              engine: VaultProviderEngine?) -> ProviderEnvironment {
+                                                              engine: VaultProviderEngine?,
+                                                              indexURL: URL? = nil,
+                                                              chooserKeys: ChooserKeySessionStore? = nil) -> ProviderEnvironment {
         var backend: CredentialBackend = VaultCopyBackend(library: library, vaultURL: vaultURL, rootKeys: rootKeys,
-                                                          reasons: reasons)
+                                                          reasons: reasons, indexURL: indexURL, chooserKeys: chooserKeys)
         #if os(macOS)
         if let engine {
             let connection = MacEngineConnection.makeAttachedEngine(

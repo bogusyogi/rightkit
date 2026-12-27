@@ -12,6 +12,7 @@ public enum VaultCopyStatus {
         case 10: return .refused("the passkey core refused the request")
         case 11: return .refused("this passkey is device-bound and cannot be signed from the vault copy")
         case 12: return .refused("the person was not verified for this request")
+        case 13: return .refused("open the app to finish recovering the vault")
         case 1, 4: return .failed("the request was not valid")
         default: return .failed("the vault library failed")
         }

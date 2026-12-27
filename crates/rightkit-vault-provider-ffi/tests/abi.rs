@@ -267,3 +267,285 @@ fn a_login_is_filled_through_the_boundary_for_its_exact_origin_only() -> TestRes
     std::fs::remove_dir_all(&folder)?;
     Ok(())
 }
+
+#[cfg(feature = "record-store")]
+fn write_hot_rollback_journal(
+    db_path: &std::path::Path,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let db = std::fs::read(db_path)?;
+    let ps_bytes = db.get(16..18).ok_or("sqlite header too short")?;
+    let raw_ps = u16::from_be_bytes([
+        *ps_bytes.first().ok_or("missing page size byte 0")?,
+        *ps_bytes.get(1).ok_or("missing page size byte 1")?,
+    ]);
+    let page_size: usize = if raw_ps == 1 {
+        65_536
+    } else {
+        usize::from(raw_ps)
+    };
+    if page_size < 512 || db.len() < page_size {
+        return Err("invalid sqlite page size".into());
+    }
+    let page_count = u32::try_from(db.len() / page_size)?;
+    let page1 = db.get(..page_size).ok_or("missing page 1")?;
+    let nonce: u32 = 0x1122_3344;
+    let mut cksum: u32 = nonce;
+    let mut x = page_size.saturating_sub(200);
+    while x > 0 {
+        let byte = *page1.get(x).ok_or("page checksum offset out of range")?;
+        cksum = cksum.wrapping_add(u32::from(byte));
+        x = x.saturating_sub(200);
+    }
+    let mut journal = Vec::with_capacity(512 + 4 + page_size + 4);
+    journal.extend_from_slice(&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]);
+    journal.extend_from_slice(&1u32.to_be_bytes());
+    journal.extend_from_slice(&nonce.to_be_bytes());
+    journal.extend_from_slice(&page_count.to_be_bytes());
+    journal.extend_from_slice(&512u32.to_be_bytes());
+    journal.extend_from_slice(&u32::try_from(page_size)?.to_be_bytes());
+    journal.resize(512, 0u8);
+    journal.extend_from_slice(&1u32.to_be_bytes());
+    journal.extend_from_slice(page1);
+    journal.extend_from_slice(&cksum.to_be_bytes());
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push("-journal");
+    let journal_path = std::path::PathBuf::from(os);
+    std::fs::write(&journal_path, &journal)?;
+    Ok(journal_path)
+}
+
+#[cfg(feature = "record-store")]
+#[test]
+fn record_store_chooser_and_hot_journal_refusal_work_through_the_c_abi() -> TestResult {
+    use rightkit_vault_provider_ffi::RkvpChooserRequest;
+    use zeroize::Zeroizing;
+
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Err(err) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("abi test cleanup failed: {}", err.kind());
+            }
+        }
+    }
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let folder = Cleanup(std::env::temp_dir().join(format!(
+        "rkvp-abi-record-store-{}-{nanos}",
+        std::process::id()
+    )));
+    std::fs::create_dir_all(&folder.0)?;
+    let vault_file = folder.0.join("example.vault");
+    let index_file = folder.0.join("chooser.sqlite");
+    let index_key = [0x6bu8; 32];
+    let secret = ["synthetic", "record", "store", "1"].join("-");
+
+    let (mut vault, _kit) =
+        Vault::create_record_store(&vault_file, &secret, "Personal", KdfParams::minimum())?;
+    let collection = vault
+        .collections()?
+        .first()
+        .map(|c| c.id.clone())
+        .ok_or("no collection")?;
+    vault.attach_web_chooser_index(index_file.clone(), Zeroizing::new(index_key));
+    vault.rebuild_web_chooser_index()?;
+
+    let mut login_one = ItemDraft {
+        id: None,
+        collection: collection.clone(),
+        kind: ItemKind::Login,
+        title: "Example One".to_string(),
+        username: Some("alice@example.com".to_string()),
+        origins: vec!["https://example.com".to_string()],
+        fields: Default::default(),
+        secrets: Default::default(),
+        meta: None,
+        keep_history: true,
+    };
+    let _prev = login_one.secrets.insert(
+        layout().login_password_field,
+        SecretString::new(secret.clone()),
+    );
+    let record_one_id = vault.save(login_one, 1_700_000_000)?.id;
+
+    let mut login_two = ItemDraft {
+        id: None,
+        collection,
+        kind: ItemKind::Login,
+        title: "Example Two".to_string(),
+        username: Some("bob@example.org".to_string()),
+        origins: vec!["https://other.example.org".to_string()],
+        fields: Default::default(),
+        secrets: Default::default(),
+        meta: None,
+        keep_history: true,
+    };
+    let _prev = login_two.secrets.insert(
+        layout().login_password_field,
+        SecretString::new(["synthetic", "other", "pass"].join("-")),
+    );
+    let _record_two = vault.save(login_two, 1_700_000_001)?;
+    let root = Zeroizing::new(*vault.export_root_key()?.expose());
+    drop(vault);
+
+    let c_vault = CString::new(vault_file.to_str().ok_or("non-utf8 vault path")?)?;
+    let c_index = CString::new(index_file.to_str().ok_or("non-utf8 index path")?)?;
+    let c_origin = CString::new("https://example.com")?;
+    let c_other = CString::new("https://other.example.org")?;
+    let c_record_one = CString::new(record_one_id.as_str())?;
+    let c_user = CString::new("alice@example.com")?;
+    let request = RkvpChooserRequest {
+        vault_path: c_vault.as_ptr(),
+        index_path: c_index.as_ptr(),
+        root_key: root.as_ptr(),
+        root_key_len: root.len(),
+        index_key: index_key.as_ptr(),
+        index_key_len: index_key.len(),
+        service_url: c_origin.as_ptr(),
+    };
+
+    let mut out = empty();
+    // SAFETY: request and its pointed strings/buffers outlive the call; out is writable.
+    let status = unsafe { rkvp_password_candidates_at(&request, &mut out) };
+    assert_eq!(status, Status::Ok.code());
+    assert!(!out.data.is_null() && out.len > 0);
+    // SAFETY: out was populated by the library and has not been freed.
+    let raw_candidates = unsafe { std::slice::from_raw_parts(out.data, out.len) };
+    let candidates_text = std::str::from_utf8(raw_candidates)?;
+    assert!(!candidates_text.contains(secret.as_str()));
+    let candidates: serde_json::Value = serde_json::from_str(candidates_text)?;
+    // SAFETY: out was allocated by this library and has not been freed.
+    unsafe { rkvp_buffer_free(&mut out) };
+    assert_eq!(
+        candidates
+            .get("passwords")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        candidates
+            .pointer("/passwords/0/record_id")
+            .and_then(serde_json::Value::as_str),
+        Some(record_one_id.as_str())
+    );
+
+    // SAFETY: every C string and key slice outlives the call; out is writable.
+    let status = unsafe {
+        rkvp_password_fill_at(
+            c_vault.as_ptr(),
+            root.as_ptr(),
+            root.len(),
+            c_record_one.as_ptr(),
+            c_origin.as_ptr(),
+            c_user.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_eq!(status, Status::Ok.code());
+    // SAFETY: out was populated by the library and has not been freed.
+    let fill_reply = serde_json::from_slice::<serde_json::Value>(unsafe {
+        std::slice::from_raw_parts(out.data, out.len)
+    });
+    // SAFETY: out was allocated by this library and has not been freed.
+    unsafe { rkvp_buffer_free(&mut out) };
+    assert!(
+        fill_reply?
+            .get("password")
+            .and_then(serde_json::Value::as_str)
+            == Some(secret.as_str())
+    );
+
+    // Wrong origin is refused before releasing any secret.
+    // SAFETY: every C string and key slice outlives the call; out is writable.
+    let status = unsafe {
+        rkvp_password_fill_at(
+            c_vault.as_ptr(),
+            root.as_ptr(),
+            root.len(),
+            c_record_one.as_ptr(),
+            c_other.as_ptr(),
+            c_user.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_eq!(status, Status::OriginMismatch.code());
+    assert!(out.data.is_null() && out.len == 0);
+
+    // Missing path fails closed with NotFound and creates no file.
+    let missing_file = folder.0.join("missing.vault");
+    let c_missing = CString::new(missing_file.to_str().ok_or("non-utf8 missing path")?)?;
+    // SAFETY: every C string and key slice outlives the call; out is writable.
+    let status = unsafe {
+        rkvp_password_fill_at(
+            c_missing.as_ptr(),
+            root.as_ptr(),
+            root.len(),
+            c_record_one.as_ptr(),
+            c_origin.as_ptr(),
+            c_user.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_eq!(status, Status::NotFound.code());
+    assert!(!missing_file.exists());
+
+    // Hot DELETE rollback journal forces every provider C ABI entrypoint to fail closed with
+    // RecoveryRequired (13) without mutating the database or its journal.
+    let db_before = std::fs::read(&vault_file)?;
+    let journal_path = write_hot_rollback_journal(&vault_file)?;
+    let journal_before = std::fs::read(&journal_path)?;
+
+    assert_eq!(
+        // SAFETY: request and out meet the ABI contracts.
+        unsafe { rkvp_password_candidates_at(&request, &mut out) },
+        Status::RecoveryRequired.code()
+    );
+    assert!(out.data.is_null() && out.len == 0);
+
+    assert_eq!(
+        // SAFETY: all input strings, key bytes, and out meet the ABI contracts.
+        unsafe {
+            rkvp_password_fill_at(
+                c_vault.as_ptr(),
+                root.as_ptr(),
+                root.len(),
+                c_record_one.as_ptr(),
+                c_origin.as_ptr(),
+                c_user.as_ptr(),
+                &mut out,
+            )
+        },
+        Status::RecoveryRequired.code()
+    );
+    assert!(out.data.is_null() && out.len == 0);
+
+    let mut handle: *mut RkvpVault = std::ptr::null_mut();
+    assert_eq!(
+        // SAFETY: path, root, and handle meet the ABI contracts.
+        unsafe { rkvp_vault_open(c_vault.as_ptr(), root.as_ptr(), root.len(), &mut handle) },
+        Status::RecoveryRequired.code()
+    );
+    assert!(handle.is_null());
+
+    assert_eq!(std::fs::read(&vault_file)?, db_before);
+    assert_eq!(std::fs::read(&journal_path)?, journal_before);
+
+    // Owner open recovers the hot journal; subsequent C ABI calls succeed again.
+    let recovered = Vault::open_owner(&vault_file)?;
+    drop(recovered);
+    assert!(!journal_path.exists());
+
+    assert_eq!(
+        // SAFETY: request and out meet the ABI contracts.
+        unsafe { rkvp_password_candidates_at(&request, &mut out) },
+        Status::Ok.code()
+    );
+    assert!(!out.data.is_null() && out.len > 0);
+    // SAFETY: out was allocated by this library and has not been freed.
+    unsafe { rkvp_buffer_free(&mut out) };
+    Ok(())
+}

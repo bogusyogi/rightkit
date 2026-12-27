@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-28
+
+- Added (`RightKitCredentials`): `SecretsPresencePolicy` (`.userPresence` and `.biometryCurrentSet`) and `SecretsStore.set(_:_:policy:accessibility:)` so biometric-bound Keychain items can enforce `.biometryCurrentSet` without app-side `SecItem*` calls.
+- Added (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): shared Apple vault view models and controllers over ABI 5 — `VaultSessionLockController` (biometric/passphrase unlock guarded by a monotonic lock generation counter, background & inactivity timeout auto-lock, key zeroization, `ProviderSyncHost` coordination), `VaultBrowserViewModel` + `VaultPasswordGeneratorViewModel` + `TOTPGenerator` (RFC 6238), `ReadOnlyAutoFillProviderModel` (strictly read-only candidate search and `RegistrationOnThisPath` host-app passkey handoff), `ChooserKeySessionStore` + `IndexedChooserLibrary` (`VaultCopyFFI.indexedPasswordCandidates` inside a single verified biometric session), and `VaultCopyEnrolLibrary` (`VaultCopyFFI.enrol` over `rkvp_vault_enrol`). `RightKitRootKeyStore` now defaults to `.biometryCurrentSet`.
+- Added: status 13 of the vault library (an interrupted save that only the app may finish) is a refusal that says to open the app.
+- Fixed (`RightKitAIUsage`): a rename made while the last one was stamped by another computer's slightly fast clock is the newest again.
+
 ## 0.14.1 - 2026-12-27
 
 - Fixed (bogusyogi/rightkit#2960): an app closed when its own window was clicked while another app was in front. `RightKitAXElement.element(atPosition:)` read the app's own window from a background queue. It now waits for the main thread there, and off the main thread it no longer returns the app's own interface. `RightKitDockClickMinimize`, `RightKitMiddleClickTrigger` and `RightKitZoomButtonMaximizer` use it.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- Additive: `Status::RecoveryRequired` (`13`) and `"recovery_required"` error mapping for hot DELETE rollback journals on the record store or chooser index, failing closed with `RECOVERY_REQUIRED_REASON` without touching or recovering the database.
+- Requires `rightkit-password-vault` 0.3.7.
+
 ## 0.1.2
 
 - Additive: `feature = "record-store"`, bounded nominated/indexed login candidate lookups (`ops::list_nominated_logins`, `ops::list_indexed_web_logins`), and path-based `session::{password_fill_at, password_candidates_at}`.

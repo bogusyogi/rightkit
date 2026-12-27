@@ -108,6 +108,12 @@ pub trait SecretKeyStore: Send + Sync {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
     fn save(&self, key: &[u8]) -> Result<(), String>;
 
+    /// Removes a stored Secret Key during rollback of an interrupted fresh join or restore.
+    /// Default is a no-op for stores that do not support deletion.
+    fn clear(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// The OS credential namespace that holds this device's unlock key (feature `protected-unlock`). `None`, the
     /// default, means this host keeps no device unlock key: the device methods answer `device_unsupported`.
     #[cfg(feature = "protected-unlock")]
@@ -148,6 +154,13 @@ impl SecretKeyStore for OsKeyStore {
                 &self.account,
                 &rightkit_credentials::Secret::from_bytes(key.to_vec()),
             )
+            .map_err(|e| e.to_string())
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        self.store
+            .delete(&self.account)
+            .map(|_| ())
             .map_err(|e| e.to_string())
     }
 
@@ -571,6 +584,7 @@ fn vault_error(e: Error) -> JobError {
         Error::Unknown(_) => "unknown",
         Error::Conflict => "conflict",
         Error::Random => "random",
+        Error::Io(_) if e.needs_owner_recovery() => "recovery_required",
         Error::Io(_) => "vault_io",
     };
     refuse(code, e.to_string())

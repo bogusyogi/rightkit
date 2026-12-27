@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Requires `rightkit-device-link-core` 0.2.1, for `devicelink::relay_admit::sign_relay_access`.
+
 ## 0.3.1
 
 - Fixed: a peer reached at a private address on another subnet (a VPN, a routed network) was labelled nearby, which also let `on_live_nearby_path` pass for it. Nearby now needs the same network, as `path_is_nearby` already did; a private address alone counts only when the path names no local address. Tested on Linux only.

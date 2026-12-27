@@ -42,3 +42,14 @@ pub enum Error {
     #[error("vault file: {0}")]
     Io(String),
 }
+
+/// Reason carried by [`Error::Io`] when a read-only open encounters a hot SQLite rollback journal
+/// that only the owner engine may recover.
+pub const RECOVERY_REQUIRED_REASON: &str = "Open Ward to finish recovery";
+
+impl Error {
+    /// True when a read-only open refused a store with an unrecovered SQLite rollback journal.
+    pub fn needs_owner_recovery(&self) -> bool {
+        matches!(self, Error::Io(reason) if reason == RECOVERY_REQUIRED_REASON)
+    }
+}

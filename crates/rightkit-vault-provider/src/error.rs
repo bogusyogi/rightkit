@@ -88,6 +88,10 @@ impl From<VaultError> for Failure {
             VaultError::Format(_) => ("vault_format", "the vault file is not readable"),
             VaultError::Unknown(_) => ("not_found", "no such item"),
             VaultError::Invalid { .. } => ("malformed", "the vault refused an argument"),
+            other if other.needs_owner_recovery() => (
+                "recovery_required",
+                rightkit_password_vault::RECOVERY_REQUIRED_REASON,
+            ),
             _ => ("vault_error", "the vault refused the operation"),
         };
         Failure::with_status(code, detail, status)
@@ -126,5 +130,18 @@ mod tests {
         );
         assert_eq!(Failure::malformed("x").status, Status::InvalidArgument);
         assert_eq!(Failure::internal("x").status, Status::Internal);
+    }
+
+    #[test]
+    fn owner_recovery_required_reports_recovery_status_and_message() {
+        let failure = Failure::from(VaultError::Io(
+            rightkit_password_vault::RECOVERY_REQUIRED_REASON.into(),
+        ));
+        assert_eq!(failure.code, "recovery_required");
+        assert_eq!(
+            failure.detail,
+            rightkit_password_vault::RECOVERY_REQUIRED_REASON
+        );
+        assert_eq!(failure.status, Status::RecoveryRequired);
     }
 }

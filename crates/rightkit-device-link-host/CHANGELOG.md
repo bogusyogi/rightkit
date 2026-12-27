@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Additive. The access list of a relay that keeps its own (`@rightkit/relay-worker`): a computer whose owner set the relay signs and sends each change to `/access`: paired devices, guest links, guests, and their removal. A relay that answers 404 is asked again an hour later, so the owner's own `iroh-relay` keeps working as before. A guest no longer needs a circle member marked server when the relay keeps the list. New file `relay-access.json`; new dependency `rightkit-http`.
+- Requires `rightkit-mesh` 0.3.2.
+
 ## 0.1.1
 
 - **Changed:** joining another computer (`device.join`, `device.pair.join`) is confirmed by the owner on the computer that joins, in the approval card, one answer for one join. A Linux computer with no PIN or owner key joins as before.

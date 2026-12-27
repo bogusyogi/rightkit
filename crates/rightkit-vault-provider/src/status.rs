@@ -34,6 +34,8 @@ pub enum Status {
     CounterNotPersistable = 11,
     /// The caller did not pass proof that the person was verified for this request.
     NotVerified = 12,
+    /// The vault or chooser index has an unrecovered rollback journal; open the owner app to finish recovery.
+    RecoveryRequired = 13,
     /// A bug, a failed random source or signing call.
     Internal = 99,
 }
@@ -63,6 +65,7 @@ impl Status {
             "no_credential" => Status::NoCredential,
             "counter_not_persistable" => Status::CounterNotPersistable,
             "verification_required" => Status::NotVerified,
+            "recovery_required" => Status::RecoveryRequired,
             "caller_refused"
             | "origin_refused"
             | "app_not_bound"
@@ -84,6 +87,7 @@ impl Status {
             VaultError::Format(_) | VaultError::Authentication => Status::VaultFormat,
             VaultError::Invalid { .. } => Status::InvalidArgument,
             VaultError::Unknown(_) => Status::NoRecord,
+            other if other.needs_owner_recovery() => Status::RecoveryRequired,
             _ => Status::Internal,
         }
     }
@@ -137,7 +141,22 @@ mod tests {
         assert_eq!(Status::Denied.code(), 10);
         assert_eq!(Status::CounterNotPersistable.code(), 11);
         assert_eq!(Status::NotVerified.code(), 12);
+        assert_eq!(Status::RecoveryRequired.code(), 13);
         assert_eq!(Status::Internal.code(), 99);
+    }
+
+    #[test]
+    fn owner_recovery_required_has_its_own_status_and_code() {
+        assert_eq!(
+            Status::for_code("recovery_required"),
+            Status::RecoveryRequired
+        );
+        assert_eq!(
+            Status::from_vault(&VaultError::Io(
+                rightkit_password_vault::RECOVERY_REQUIRED_REASON.into()
+            )),
+            Status::RecoveryRequired
+        );
     }
 
     #[test]

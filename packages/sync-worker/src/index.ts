@@ -6,7 +6,7 @@ import { admit } from './guard.js';
 import { errorResponse, HttpError, isObject, json, readJson } from './http.js';
 import { config, MAX_BATCH, PROTOCOL, type Env } from './env.js';
 import { fetchChanges, fetchRecord, prepareZone, saveRecords } from './records.js';
-import { corsHeaders, preflight } from './v2/cors.js';
+import { corsHeaders, preflight, shouldVaryOrigin } from './v2/cors.js';
 import { isV2Path, routeV2 } from './v2/routes.js';
 
 const ZONE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -80,11 +80,14 @@ async function route(req: Request, env: Env, nowMs: number): Promise<Response> {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const cors = corsHeaders(req, env);
-    const early = req.method === 'OPTIONS' ? preflight(cors) : undefined;
-    if (early) return early;
+    let cors: Record<string, string> | undefined;
+    let vary = false;
     let res: Response;
     try {
+      cors = corsHeaders(req, env);
+      vary = shouldVaryOrigin(req, env);
+      const early = req.method === 'OPTIONS' ? preflight(cors) : undefined;
+      if (early) return early;
       res = await route(req, env, Date.now());
     } catch (e) {
       if (e instanceof HttpError) {
@@ -95,7 +98,11 @@ export default {
         res = errorResponse(new HttpError(500, 'internal', 'internal error'));
       }
     }
-    if (cors) for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+    if (cors) {
+      for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+    } else if (vary) {
+      res.headers.set('vary', 'Origin');
+    }
     return res;
   },
 

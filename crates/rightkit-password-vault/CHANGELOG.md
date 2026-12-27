@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.7
+
+- Additive: `RECOVERY_REQUIRED_REASON` and `Error::needs_owner_recovery`; read-only record-store and chooser-index opens fail closed on hot DELETE rollback journals without touching or recovering the database, reserving hot-journal recovery exclusively for `Vault::open_owner`.
+- Additive: explicit unfrozen `CHOOSER_INDEX_FORMAT_VERSION`, `publish_web_chooser_index`, `update_web_chooser_index_for_item`, and `Vault::{attach_web_chooser_index, detach_web_chooser_index, rebuild_web_chooser_index, record_store_identity}` so targeted single-item saves, edits, deletes, conflict resolutions, and imported revisions update the encrypted chooser index incrementally without rescanning the vault.
+- Additive: `SecretKeyStore::clear` default method (implemented for `OsKeyStore`) to support transactional rollback on interrupted join/restore flows.
+- Additive: cross-target (`native` and `wasm32`) deterministic Known-Answer Test (`kat`) module and test suite covering Argon2id KDF, HKDF AUK, XChaCha20-Poly1305 envelopes, revision/attachment AAD, wraps, and recovery key derivation.
+
 ## 0.3.6
 
 - Additive: opt-in native transactional SQLite record store (`feature = "record-store"`, `Vault::create_record_store`, `Vault::stage_record_store`, incremental changed-revision saves, crash recovery on `open_owner`) over existing sealed records; legacy portable JSON vaults continue to open unchanged with no in-place mutation.

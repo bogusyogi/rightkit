@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- Fixed: a rename made while the last one was stamped by another computer's slightly fast clock is the newest again; it lost the next merge.
+- Tests for the shared account names: merging, bad copies and automatic letters.
+
 ## 0.1.7
 - Additive, moved from a host, not compiled: `book::apply_owner_command`.
 - Additive, moved from a host, not compiled: `usage_live::{RingCard, source_name}`, what the card of a ring holds by the name it is shown under, and the name of the place a reading came from.
