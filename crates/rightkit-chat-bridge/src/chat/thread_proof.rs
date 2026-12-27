@@ -47,6 +47,37 @@ fn commands(cli: &str, verb: &str, nonce: &str, to: &str, body: &str) -> Vec<Str
     all
 }
 
+/// How a call may name the program that is checking it: the bare name, or this executable's own
+/// absolute path as `sh` or PowerShell runs it. A path the shell would read another way has no
+/// spelling, and neither has any other program.
+fn spellings(cli: &str, exe: Option<&std::path::Path>) -> Vec<String> {
+    let mut all = vec![cli.to_owned()];
+    let named =
+        exe.filter(|p| p.is_absolute() && p.file_stem().and_then(|s| s.to_str()) == Some(cli));
+    let Some(path) = named.and_then(|p| p.to_str()) else {
+        return all;
+    };
+    if path
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'\\' | b':' | b'.' | b'_' | b'-'))
+    {
+        all.push(path.to_owned());
+    }
+    if path.chars().any(char::is_control) {
+        return all;
+    }
+    // PowerShell runs a quoted path only after `&`.
+    if !path.contains('\'') {
+        all.push(format!("'{path}'"));
+        all.push(format!("& '{path}'"));
+    }
+    if !path.contains(['"', '$', '`', '!']) {
+        all.push(format!("\"{path}\""));
+        all.push(format!("& \"{path}\""));
+    }
+    all
+}
+
 /// Whether the call `said` in a transcript is one of `cmds`, whatever its line ends.
 fn is_command(said: &str, cmds: &[String]) -> bool {
     let said = said.replace("\r\n", "\n");
@@ -282,7 +313,11 @@ pub(super) fn verify(
         return Err(REFUSED.into());
     }
     let cli = &super::brand::brand().cli;
-    let cmds = commands(cli, verb, nonce, to, body);
+    let exe = std::env::current_exe().ok();
+    let cmds: Vec<String> = spellings(cli, exe.as_deref())
+        .iter()
+        .flat_map(|name| commands(name, verb, nonce, to, body))
+        .collect();
     if cmds.is_empty() {
         return Err(REFUSED.into());
     }
@@ -446,6 +481,79 @@ mod tests {
         assert!(!of("a\n'@ ; rm x").iter().any(|c| c.starts_with("@'")));
         assert!(of("a\rb").is_empty());
         assert!(commands("pulse", "send", "n", "a'b", "text").is_empty());
+    }
+
+    #[cfg(windows)]
+    const EXE: &str = r"C:\Users\a\AppData\Local\Programs\Pulse\Helpers\pulse.exe";
+    #[cfg(not(windows))]
+    const EXE: &str = "/Applications/Pulse.app/Contents/Helpers/pulse";
+
+    #[test]
+    fn this_executables_own_literal_path_proves_a_send_and_no_other_path_does() {
+        const NONCE: &str = "11fda3b0-3a41-40b6-8a15-51c053159b5e";
+        let body = "it's two\nlines";
+        let cmds: Vec<String> = spellings("pulse", Some(std::path::Path::new(EXE)))
+            .iter()
+            .flat_map(|name| commands(name, "send", NONCE, "prana", body))
+            .collect();
+        let proven = |line: &str| {
+            let output = json!({"type":"response_item","payload":{"type":"function_call_output",
+                "call_id":"prev","output":format!("peers\n{MARK}\n")}});
+            let args = json!({"cmd":line}).to_string();
+            let call = json!({"type":"response_item","timestamp":"2026-01-01T00:00:00Z",
+                "payload":{"type":"function_call","name":"exec_command","arguments":args}});
+            matches_send("codex", &[output, call], MARK, &cmds, 1767225600)
+        };
+        let sh = |name: &str| {
+            format!("{name} chat send --proof {NONCE} 'prana' --stdin <<'PROOF'\n{body}\nPROOF")
+        };
+        let shell = |name: &str| {
+            format!("@'\n{body}\n'@ | {name} chat send --proof {NONCE} 'prana' --stdin")
+        };
+        for name in ["pulse", EXE, &format!("'{EXE}'"), &format!("\"{EXE}\"")] {
+            assert!(proven(&sh(name)), "{name}");
+        }
+        for name in [EXE, &format!("& '{EXE}'"), &format!("& \"{EXE}\"")] {
+            assert!(proven(&shell(name)), "{name}");
+        }
+        for name in [
+            "/tmp/pulse",
+            r"C:\Temp\pulse.exe",
+            "./pulse",
+            "$PULSE",
+            "Helpers/pulse",
+            &format!("{EXE}x"),
+            &format!("/tmp{EXE}"),
+            &format!("env {EXE}"),
+            &format!("cd /tmp && {EXE}"),
+            &format!("'{EXE}"),
+        ] {
+            assert!(!proven(&sh(name)), "{name}");
+        }
+        assert!(!proven(&sh(EXE).replace("two", "three")));
+        assert!(!proven(&format!("{}\necho more", sh(EXE))));
+    }
+
+    #[test]
+    fn a_path_a_shell_would_change_or_another_program_has_no_spelling() {
+        let of = |path: &str| spellings("pulse", Some(std::path::Path::new(path)));
+        let root = if cfg!(windows) { r"C:\" } else { "/" };
+        let spaced = format!("{root}My Apps{}pulse", std::path::MAIN_SEPARATOR);
+        let all = of(&spaced);
+        assert!(!all.contains(&spaced));
+        assert!(all.contains(&format!("'{spaced}'")));
+        let expanded = of(&format!("{root}$HOME{}pulse", std::path::MAIN_SEPARATOR));
+        assert!(!expanded.iter().any(|name| name.contains('"')));
+        assert!(expanded.iter().any(|name| name.contains('\'')));
+        for other in [
+            format!("{root}pulse-engine"),
+            format!("{root}bash"),
+            "pulse".into(),
+            "bin/pulse".into(),
+        ] {
+            assert_eq!(of(&other), ["pulse"], "{other}");
+        }
+        assert_eq!(spellings("pulse", None), ["pulse"]);
     }
 
     #[test]

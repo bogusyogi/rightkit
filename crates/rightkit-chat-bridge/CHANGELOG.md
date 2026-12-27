@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.6
+
+- Fixed: `chat send --proof` and `chat reply --proof` refused a call that named the app's command by its full path, so a Codex chat without the command on its PATH could only send as an unverified sender. The call may now name the running executable's own absolute path, bare or quoted, as `sh` or PowerShell takes it. Any other path or program, a relative path, a variable and an added command are still refused.
 ## 0.3.5
 
 - Change: a message from a sender with no known mode (Codex, Antigravity) reaches an idle Claude chat at once when the user's own `crossSessionInbound` setting is `accept`. It carries no `from-mode`; nothing is claimed for the sender. Without the setting it is held as before, and the receipt names the setting (bogusyogi/prana#906).
