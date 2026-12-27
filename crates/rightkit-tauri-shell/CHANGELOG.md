@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.3
+- Fixed: in a hidden session the hub and splash windows of `HubController` are built with background throttling off, so macOS does not suspend a page that is never shown. A shown session is unchanged. Not yet confirmed in an app.
+
 ## 0.9.2
 
 - **Breaking:** `workspace_tools::search_workspace_mentions` and `switch_git_branch` are `async` and run off the main thread; the mention walk stops after 50,000 entries. Not compiled.
