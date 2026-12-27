@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Fix: on Windows the restore waits up to 60 seconds, not 5, for exiting WebView2 processes to release the app's folder. A restore that gave up left the session's data in place of the owner's until `--qa-restore-now`.
+
 ## 0.1.3
 - Fix: retry `move_folder` briefly on Windows when exiting WebView2 child processes return `ERROR_ACCESS_DENIED` (5) or `ERROR_SHARING_VIOLATION` (32) during QA data restore.
 

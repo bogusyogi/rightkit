@@ -14447,7 +14447,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "blake3",
  "rightkit-child-process",
