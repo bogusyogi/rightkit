@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path, { join } from "node:path";
 import test from "node:test";
 import {
   CONTENT_ONLY_MARKER, declaredDevtools, devtoolsEvidence, manifestSelectsContentDevtools, readContentOnlyApps, resolveDevtoolsAllowance, sealedManifestAllowsContentDevtools,
@@ -133,4 +134,35 @@ test("the renamed rightkit-tauri-shell crate is covered the same as the old righ
   assert.equal(manifestSelectsContentDevtools(renamed), true);
   assert.equal(manifestSelectsContentDevtools('[package]\nname = "app"\n[dependencies]\nrightkit-tauri-shell = { version = "0.4", features = ["content-devtools"] }\n'), true);
   assert.equal(manifestSelectsContentDevtools('[package]\nname = "app"\n[dependencies]\nrightkit-tauri-shell = "0.4"\n'), false);
+});
+
+const image = (files) => {
+  const root = mkdtempSync(path.join(tmpdir(), "rk-image-test-"));
+  try {
+    const source = path.join(root, "source");
+    for (const [name, bytes] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(source, name)), { recursive: true });
+      writeFileSync(path.join(source, name), bytes);
+    }
+    execFileSync("/usr/bin/hdiutil", ["create", "-quiet", "-format", "UDZO", "-srcfolder", source, path.join(root, "app.dmg")]);
+    return readFileSync(path.join(root, "app.dmg"));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+};
+
+test("a disk image is judged by the app inside it, not by its compressed bytes", { skip: process.platform !== "darwin" }, () => {
+  const inApp = "App.app/Contents/MacOS/app";
+  const allowed = { allowContentOnlyDevtools: true };
+  const rules = (bytes, options) => bufferQaFindings(bytes, options).map((f) => f.rule);
+  // Enough repetition that no signature survives in the compressed bytes: only opening the image can find it.
+  const padded = (...texts) => Buffer.concat([withText(...texts), Buffer.alloc(256 * 1024, "plugin:webview|internal_toggle "), withText(...texts)]);
+  const marked = image({ [inApp]: padded(TAURI, CONTENT_ONLY_MARKER) });
+  assert.deepEqual(rules(marked, allowed), []);
+  assert.deepEqual(rules(marked), ["tauri-devtools"]);
+  assert.deepEqual(rules(image({ [inApp]: padded(TAURI) }), allowed), ["tauri-devtools"]);
+  assert.deepEqual(rules(image({ [inApp]: padded("RIGHTKIT-QA-CONTROL-SERVER-PRESENT") }), allowed), ["qa-control-server"]);
+  assert.deepEqual(rules(image({ "readme.txt": "no app" }), allowed), ["unscannable"]);
+  // Bytes that only claim to be an image cannot be mounted, so they are refused.
+  const broken = Buffer.alloc(4096);
+  broken.write("koly", 4096 - 512, "latin1");
+  assert.deepEqual(rules(broken, allowed), ["unscannable"]);
 });

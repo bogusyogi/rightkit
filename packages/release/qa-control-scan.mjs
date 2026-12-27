@@ -103,6 +103,9 @@ export function bufferHasQaControlMarker(buffer) {
 
 export function bufferQaFindings(buffer, options = {}) {
   const bytes = Buffer.from(buffer);
+  // The bytes of a disk image are compressed: a signature may survive in them and the marker that allows it not, or the
+  // other way round. On a Mac the files inside are scanned; elsewhere the bytes are, as for any other file.
+  if (isDiskImageBytes(bytes) && process.platform === "darwin") return qaFindingsInImage(bytes, options);
   if (isZipHeader(bytes.subarray(0, 4))) {
     const findings = []; const stats = newStats();
     scanZip(bufferSource(bytes), "<buffer>", { findings, stats, allowContentOnlyDevtools: options.allowContentOnlyDevtools === true, limits: limitsOf(options), budget: { left: limitsOf(options).totalInflated } }, 0);
@@ -350,16 +353,43 @@ const DEV_ENTRY = Buffer.from(PRIVATE_DEV_ENTRY_MARKER, "latin1");
 const DEV_ENTRY_REASON = QA_RULES.find((rule) => rule.id === "private-dev-entry").label;
 const isDiskImageBytes = (bytes) => bytes.length >= 512 && bytes.toString("latin1", bytes.length - 512, bytes.length - 508) === "koly";
 // A disk image is compressed, so it has to be mounted: these bytes, not a path read again, are what the caller sends.
-function devEntryInImageBytes(bytes, name) {
-  const folder = mkdtempSync(path.join(tmpdir(), "rk-dev-entry-image-"));
+function withImageFile(bytes, read) {
+  const folder = mkdtempSync(path.join(tmpdir(), "rk-image-"));
   const image = path.join(folder, "image.dmg");
   try {
     writeFileSync(image, bytes, { mode: 0o600 });
-    return devEntryInDiskImage(image).map((finding) => ({ file: name, reason: finding.reason }));
+    return read(image);
   } finally {
     if (existsSync(image)) unlinkSync(image);
     rmdirSync(folder);
   }
+}
+/** What `read` returns for the mounted image, or `refuse(reason)` when it cannot be mounted. */
+function withMountedImage(file, read, refuse, run = spawnSync) {
+  const mount = mkdtempSync(path.join(tmpdir(), "rk-mount-"));
+  try {
+    const attached = run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", mount, file], { encoding: "utf8", input: "Y\n" });
+    if (attached.status !== 0) return refuse(`the disk image cannot be inspected: ${String(attached.stderr ?? attached.error?.message).trim()}`);
+    try { return read(mount); }
+    finally { run("/usr/bin/hdiutil", ["detach", "-force", mount], { encoding: "utf8" }); }
+  } finally { rmdirSync(mount); }
+}
+/** Whether a volume's own hidden folder (`.Trashes`) is closed to this user; no app file is in one. */
+function closedVolumeFolder(folder, name) {
+  if (!name.startsWith(".")) return false;
+  try { readdirSync(path.join(folder, name)); return false; } catch (error) { return error.code === "EACCES"; }
+}
+function qaFindingsInImage(bytes, options) {
+  const unscannable = (reason) => [{ file: "<disk image>", rule: "unscannable", reason }];
+  return withImageFile(bytes, (image) => withMountedImage(image, (mount) => {
+    const inside = readdirSync(mount).filter((name) => !closedVolumeFolder(mount, name)).map((name) => path.join(mount, name));
+    const { findings, stats } = scanWithStats(inside, options);
+    if (findings.length === 0 && stats.binaries === 0) return unscannable("the disk image holds no app binary to scan");
+    return findings.map((finding) => ({ ...finding, file: path.relative(mount, finding.file) }));
+  }, unscannable));
+}
+function devEntryInImageBytes(bytes, name) {
+  return withImageFile(bytes, (image) => devEntryInDiskImage(image).map((finding) => ({ file: name, reason: finding.reason })));
 }
 function devEntryInBytes(bytes, name) {
   if (bytes.includes(DEV_ENTRY)) return [{ file: name, reason: DEV_ENTRY_REASON }];
@@ -375,13 +405,7 @@ function isDiskImage(fd, size) {
 }
 function devEntryInDiskImage(file, { run = spawnSync, platform = process.platform } = {}) {
   if (platform !== "darwin") { console.log(`right-release: ${file}: a disk image is opened only on a Mac; its app was scanned before packing`); return []; }
-  const mount = mkdtempSync(path.join(tmpdir(), "rk-dev-entry-"));
-  try {
-    const attached = run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", mount, file], { encoding: "utf8", input: "Y\n" });
-    if (attached.status !== 0) return [{ file, reason: `the disk image cannot be inspected: ${String(attached.stderr ?? attached.error?.message).trim()}` }];
-    try { return devEntryInPath(mount); }
-    finally { run("/usr/bin/hdiutil", ["detach", "-force", mount], { encoding: "utf8" }); }
-  } finally { rmdirSync(mount); }
+  return withMountedImage(file, devEntryInPath, (reason) => [{ file, reason }], run);
 }
 function devEntryInPath(target) {
   const stat = lstatSync(target);

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.23
+
+- Fixed (Windows): `AdoptedIdentity::request_close` also closed the hidden window a tao or winit event loop wakes itself with. The app then could not finish its own close, so it hung until it was ended by force and unsaved web storage was lost. That window is now left alone.
 ## 0.5.22
 - **Security, not compiled:** the parent-death watchdog ended 200 ms after a group's leader left, so a member still running was not ended when the supervisor died later. It now watches the supervisor until the group is empty.
 

@@ -6144,7 +6144,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.15"
+version = "0.4.16"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -6323,7 +6323,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.22"
+version = "0.5.23"
 dependencies = [
  "libc",
  "tokio",
