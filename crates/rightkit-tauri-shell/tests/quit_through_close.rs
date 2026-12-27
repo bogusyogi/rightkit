@@ -80,10 +80,12 @@ mod macos {
             .build();
         let mut context = mock_context::<Wry, _>(noop_assets());
         context.config_mut().identifier = "app.rightkit.quitthroughclosetest".into();
-        let app = tauri::Builder::default()
+        let mut app = tauri::Builder::default()
             .plugin(shell.lifecycle_plugin())
             .build(context)
             .expect("app");
+        // No Dock icon, no menu bar and never the front app: the person is working.
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
         for label in ["main", "other"] {
             WebviewWindowBuilder::new(app.handle(), label, WebviewUrl::App("index.html".into()))
                 .visible(false)

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.9.7"
+version = "0.9.8"
 # Names this package for `DEP_RIGHTKIT_TAURI_SHELL_COMMANDS` (see build.rs).
 links = "rightkit_tauri_shell"
 edition = "2021"
@@ -184,6 +184,11 @@ harness = false
 # A real app asked to reopen as the Dock asks it: a real event loop too.
 [[test]]
 name = "reveal_after_event"
+harness = false
+
+# A real window of a background session, read back from AppKit: a real event loop too.
+[[test]]
+name = "background_window_unseen"
 harness = false
 
 # A real app that restarts itself: also a real event loop.

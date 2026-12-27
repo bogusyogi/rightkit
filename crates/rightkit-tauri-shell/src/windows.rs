@@ -939,6 +939,13 @@ fn order_back_native(w: &Window<Wry>) -> Result<(), String> {
         }
         // SAFETY: Tauri returns the live NSWindow for this window; used synchronously.
         let native = unsafe { &*(ptr as *const NSWindow) };
+        // Below the others is not hidden: the window shows on a free desktop and while it zooms.
+        // Fully transparent, the person never sees it. macOS then calls it covered and WebKit stops
+        // drawing, so its pages are told first to ignore that.
+        native.setAlphaValue(0.0);
+        if let Some(content) = native.contentView() {
+            draw_while_covered(&content);
+        }
         // Keep QA windows below normal user windows even if AppKit reorders them later.
         native.setLevel(-1);
         native.orderBack(None);
@@ -948,6 +955,23 @@ fn order_back_native(w: &Window<Wry>) -> Result<(), String> {
     {
         let _ = w;
         Err("background native ordering is unimplemented on this platform".into())
+    }
+}
+
+/// Every WKWebView at or below `view` keeps drawing while macOS calls its window covered.
+#[cfg(target_os = "macos")]
+fn draw_while_covered(view: &objc2_app_kit::NSView) {
+    use objc2::{msg_send, sel};
+    // SAFETY: a private WebKit setting, sent only to a view that answers to it, on the main thread.
+    unsafe {
+        let knows: bool =
+            msg_send![view, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+        if knows {
+            let () = msg_send![view, _setWindowOcclusionDetectionEnabled: false];
+        }
+    }
+    for child in view.subviews().iter() {
+        draw_while_covered(&child);
     }
 }
 

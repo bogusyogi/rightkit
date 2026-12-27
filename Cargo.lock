@@ -15028,7 +15028,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "block2",
  "futures-util",
