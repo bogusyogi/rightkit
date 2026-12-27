@@ -40,6 +40,7 @@
 //! be made (no hub, or the bind failed); the receipt then says replies are unavailable.
 //! ACK readers stop after 10 s or 64 KiB; reply connections after 30 s, at most 64 at once.
 
+use super::claude_inbound::Inbound;
 use super::{ChatError, Envelope, LocalSession, Receipt, ReceiptState, Store, codex_hook};
 #[cfg(windows)]
 use rightkit_daemon::Listener;
@@ -1338,12 +1339,17 @@ pub(super) fn wrap_content(
         )));
     }
     let text = defuse_tags(text);
+    // No known mode, no claim of one.
+    let mode = if mode.is_empty() {
+        String::new()
+    } else {
+        format!(" from-mode=\"{}\"", attr_safe(mode))
+    };
     Ok(format!(
-        "{TAG_OPEN} from=\"{}\" from-session=\"{}\" from-name=\"{}\" from-mode=\"{}\">\n{text}\n{TAG_CLOSE}",
+        "{TAG_OPEN} from=\"{}\" from-session=\"{}\" from-name=\"{}\"{mode}>\n{text}\n{TAG_CLOSE}",
         attr_safe(from),
         attr_safe(session),
         attr_safe(name),
-        attr_safe(mode),
     ))
 }
 
@@ -1697,7 +1703,7 @@ fn wait_for_hook(session: &LocalSession, env: &Envelope) -> Receipt {
             "is idle and was not woken"
         };
         shim::held(&super::brand::branded(&format!(
-            "The sender's permission mode is not known, so nothing was sent over this Claude chat's socket. The chat {state}. It reads the message only when it checks its chat inbox (`@cli@ chat inbox`)."
+            "The sender's permission mode is not known, so nothing was sent over this Claude chat's socket. The chat {state}. It reads the message only when it checks its chat inbox (`@cli@ chat inbox`). To have such messages arrive at once, the user sets Claude's `crossSessionInbound` to `accept` (`/config`, \"Messages from your other sessions\")."
         )))
     })
 }
@@ -1736,8 +1742,12 @@ fn deliver_via_inner(
     env: &Envelope,
     reply_socket: Option<&str>,
 ) -> Result<Receipt, ChatError> {
-    let Some(mode) = super::sender_mode(env) else {
-        return Ok(wait_for_hook(session, env));
+    // A sender whose mode is not known is sent without one, never with a guess: Claude takes it only
+    // where the user's own setting accepts messages from their other chats.
+    let mode = match super::sender_mode(env) {
+        Some(mode) => mode,
+        None if super::claude_inbound::of_session(session) == Inbound::Accept => "",
+        None => return Ok(wait_for_hook(session, env)),
     };
     if session.raw["desktopIdle"].as_bool() == Some(true) {
         return wake_idle_desktop(session, env, reply_socket);

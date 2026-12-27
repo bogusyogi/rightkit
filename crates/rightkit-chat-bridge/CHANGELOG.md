@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.5
+
+- Change: a message from a sender with no known mode (Codex, Antigravity) reaches an idle Claude chat at once when the user's own `crossSessionInbound` setting is `accept`. It carries no `from-mode`; nothing is claimed for the sender. Without the setting it is held as before, and the receipt names the setting (bogusyogi/prana#906).
+- New: `chat status` shows `crossSessionInbound` for each Claude folder. `chat::claude_inbound` reads it as Claude does: managed, then user settings, with a stricter project value on top. A `--settings` flag is not visible from outside.
+
 ## 0.3.4
 
 - `chat send --proof` and `chat reply --proof` take a text of several lines, or one with an apostrophe, from `--stdin` with a quoted here-document (`<<'PROOF'`) or a PowerShell here-string. The sending chat's own open tool call must be exactly that command with exactly that text; anything else is refused and nothing is sent.

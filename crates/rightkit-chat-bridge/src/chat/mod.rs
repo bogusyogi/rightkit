@@ -37,6 +37,7 @@
 pub mod antigravity;
 pub mod asking;
 pub mod brand;
+pub mod claude_inbound;
 pub mod cli;
 pub mod codex_hook;
 pub mod confirm;
