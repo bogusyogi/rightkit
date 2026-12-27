@@ -1049,7 +1049,7 @@
     "rightkit-sandbox": "0.7.3",
     "rightkit-scheduler": "0.4.0",
     "rightkit-search": "0.4.9",
-    "rightkit-send": "0.6.0",
+    "rightkit-send": "0.6.1",
     "rightkit-shorts": "0.3.0",
     "rightkit-sidecar": "0.3.6",
     "rightkit-signal": "0.1.1",
@@ -2875,7 +2875,8 @@
       "0.4.1",
       "0.4.2",
       "0.4.3",
-      "0.5.0"
+      "0.5.0",
+      "0.6.0"
     ],
     "rightkit-service": [
       "0.1.0",

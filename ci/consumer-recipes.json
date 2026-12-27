@@ -3428,7 +3428,7 @@
       "pkId": "PK41",
       "id": "ci/consumers/rightkit-send/src/main.rs",
       "files": {
-        "Cargo.toml": "fe19abe96ad833366d55589c122a9b524bb394ef25101d79b2a603dd0a90a391",
+        "Cargo.toml": "00b891aa9ac150b30f42a49949d17d29787089ec3282882bc78b352ff728b69a",
         "README.md": "41fdf302090f38c13374ba1ec456698fd86515c5564bd11113eeafb9c992b988",
         "src/main.rs": "3286b1eff5790e6385b24da7513476906fd460c87b829644e960afdeddddf0d4"
       }
