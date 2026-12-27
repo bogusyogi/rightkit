@@ -75,6 +75,12 @@ export interface ChatClient {
 /** The receipt states that mean the chat has taken the message. */
 const TOOK_IT = new Set(["delivered", "sent", "queued", "held"]);
 
+// A send outlives the screen that started it, so what is on its way is known to every screen that keeps its drafts
+// under the same key, and its answer reaches the ones open when it comes.
+type SettledSend = (key: string, text: string, result: ChatSend) => void;
+const onTheirWay = new Set<string>();
+const screens = new Set<SettledSend>();
+
 export type ChatAgeUnit = "seconds" | "minutes" | "hours" | "days";
 
 /** How long ago a moment was, in the largest whole unit that fits; never negative. */
@@ -210,6 +216,25 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
   const [linkError, setLinkError] = useState<string | null>(null);
   const [unlinking, setUnlinking] = useState<string | null>(null);
 
+  const onSettled = useRef<SettledSend>(() => {});
+  onSettled.current = (key, text, result) => {
+    if (!key.startsWith(draftKey(""))) return;
+    const id = key.slice(draftKey("").length);
+    setSends((all) => ({ ...all, [id]: result }));
+    if (!result.receipt || !TOOK_IT.has(result.receipt.state)) return;
+    setDrafts((all) => {
+      const kept = all[id];
+      return !kept || kept.text === text ? { ...all, [id]: { text: "", revision: (kept?.revision ?? 0) + 1 } } : all;
+    });
+  };
+  useEffect(() => {
+    const screen: SettledSend = (key, text, result) => onSettled.current(key, text, result);
+    screens.add(screen);
+    return () => {
+      screens.delete(screen);
+    };
+  }, []);
+
   const alive = useRef(false);
   const peersBusy = useRef(false);
   useEffect(() => {
@@ -285,17 +310,25 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
   };
   const chosen = list.find((p) => p.id === selectedId) ?? null;
   const lastSend = selectedId ? sends[selectedId] : undefined;
-  const sending = lastSend?.sending ?? false;
+  const sending = lastSend?.sending ?? (selectedId !== null && onTheirWay.has(draftKey(selectedId)));
   const canSend = chosen !== null && draft.trim() !== "" && !sending;
 
   const send = () => {
     if (!chosen || !canSend) return;
     const to = chosen.id;
     const { text, revision } = draftOf(drafts, to);
+    const key = draftKey(to);
     const settle = (result: ChatSend) => {
-      if (alive.current) setSends((current) => ({ ...current, [to]: result }));
+      onTheirWay.delete(key);
+      if (alive.current) {
+        setSends((current) => ({ ...current, [to]: result }));
+        return;
+      }
+      if (result.receipt && TOOK_IT.has(result.receipt.state) && readKept(key) === text) writeKept(key, null);
+      for (const screen of screens) screen(key, text, result);
     };
-    settle({ sending: true });
+    onTheirWay.add(key);
+    setSends((current) => ({ ...current, [to]: { sending: true } }));
     client.send(to, text)
       .then((value) => {
         settle({ sending: false, receipt: value });

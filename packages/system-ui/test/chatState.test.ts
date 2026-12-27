@@ -103,3 +103,38 @@ it("a draft kept before each chat had its own goes to the chat that was selected
   chats.choose("a");
   expect(chats.now().draft).toBe("half written");
 });
+
+it("a message taken after the screen was left is not offered again as a draft", async () => {
+  let take: (receipt: ChatReceipt) => void = () => {};
+  const client: ChatClient = {
+    status: () => Promise.resolve({ enabled: true, hubRunning: true, device: "here", chatsHere: 1, links: [] }),
+    inbox: () => Promise.resolve({ messages: [], evicted: 0 }),
+    peers: () => Promise.resolve([peer("a")]),
+    send: () => new Promise<ChatReceipt>((resolve) => { take = resolve; }),
+    link: () => Promise.reject(new Error("not in this test")),
+    unlink: () => Promise.reject(new Error("not in this test")),
+  };
+  const open = () => renderHook(() => useChatState({ client, keptChatKey: "left-chat", keptDraftKey: "left-draft" }));
+  const accepted: ChatReceipt = { msgId: "m-a", chat: "a", state: "delivered", detail: "" };
+  localStorage.setItem("left-chat", "a");
+
+  const first = open();
+  await waitFor(() => expect(first.result.current.list).toHaveLength(1));
+  act(() => first.result.current.setDraft("yes"));
+  act(() => first.result.current.send());
+  first.unmount();
+  await act(async () => take(accepted));
+  const second = open();
+  await waitFor(() => expect(second.result.current.list).toHaveLength(1));
+  expect(second.result.current.draft).toBe("");
+
+  act(() => second.result.current.setDraft("again"));
+  act(() => second.result.current.send());
+  second.unmount();
+  const third = open();
+  await waitFor(() => expect(third.result.current.list).toHaveLength(1));
+  expect(third.result.current.draft).toBe("again");
+  expect(third.result.current.canSend).toBe(false);
+  await act(async () => take(accepted));
+  expect(third.result.current.draft).toBe("");
+});
