@@ -95,13 +95,13 @@ func (s *Service) Publish(plan *Plan, apply bool) (*Result, error) {
 		if before[i] == object.etag {
 			continue
 		}
+		if published {
+			return nil, fmt.Errorf("%s %s is already live with different files; release a new version instead", plan.App, plan.Version)
+		}
 		if before[i] != "" && object.Immutable {
 			return nil, fmt.Errorf("%s already holds a different file, and a versioned file never changes", object.Key)
 		}
 		result.Upload = append(result.Upload, object.Key)
-	}
-	if published && len(result.Upload) > 0 {
-		return nil, fmt.Errorf("%s %s is already live with different files; release a new version instead", plan.App, plan.Version)
 	}
 	if published || (plan.Body == nil && len(result.Upload) == 0) {
 		result.Status = "already-published"

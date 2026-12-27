@@ -143,7 +143,7 @@ func TestQACodeNeverLeaves(t *testing.T) {
 }
 
 func TestQACodeIsFoundInsideRealInstallers(t *testing.T) {
-	for _, name := range []string{"qa.dmg", "qa-setup.exe"} {
+	for _, name := range []string{"qa.dmg", "qa-apfs.dmg", "qa-plain.dmg", "qa-setup.exe"} {
 		path := filepath.Join("testdata", name)
 		raw, err := os.ReadFile(path)
 		if err != nil {

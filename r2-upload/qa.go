@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf16"
 )
@@ -75,6 +76,8 @@ func scanFile(path string, depth int) (int, error) {
 	case isDiskImage(file, info.Size()):
 		// Compressed too. 7-Zip reads it on every system, so a Linux or Windows runner can check a Mac release.
 		return inFolder(func(dir string) error { return unpack7z(path, "dmg", dir) }, depth)
+	case volumeKind(file) != "":
+		return inFolder(func(dir string) error { return unpack7z(path, volumeKind(file), dir) }, depth)
 	case bytes.HasPrefix(head, []byte("PK\x03\x04")):
 		return inFolder(func(dir string) error { return unzip(file, info.Size(), dir) }, depth)
 	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
@@ -187,6 +190,22 @@ func isDiskImage(file io.ReaderAt, size int64) bool {
 	}
 	_, err := file.ReadAt(tail, size-512)
 	return err == nil && string(tail) == "koly"
+}
+
+// volumeKind names the file system of a bare Mac volume: what 7-Zip gives for a disk image that has a partition table.
+func volumeKind(file io.ReaderAt) string {
+	at := func(offset int64, marks ...string) bool {
+		mark := make([]byte, len(marks[0]))
+		_, err := file.ReadAt(mark, offset)
+		return err == nil && slices.Contains(marks, string(mark))
+	}
+	switch {
+	case at(1024, "H+", "HX"):
+		return "hfs"
+	case at(32, "NXSB"):
+		return "apfs"
+	}
+	return ""
 }
 
 func unzip(file io.ReaderAt, size int64, dir string) error {
