@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkJobLines, checkJobName, checkResults, main, normalisedCheckJob, outsideImports, parseCheckJobName, proveCrate, proveCrates, TESTED_ENTRIES, TESTED_INPUT_DIRS, TESTED_INPUTS, untrackedImports, WORKFLOW } from "./publish-proof.mjs";
-import { commit, git, repo } from "./fixture-repo.mjs";
+import { commit, git, objectFile, repo } from "./fixture-repo.mjs";
 
 
 const REPO = "o/r";
@@ -310,14 +310,13 @@ test("a git diff that cannot read a tree is refused, and the refusal names the d
   const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), "scripts/ci/check.mjs": "a\n" });
   const second = commit(dir, { "scripts/ci/check.mjs": "b\n" });
   const tree = git(dir, ["rev-parse", `${second}:scripts/ci`]);
-  fs.rmSync(path.join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+  fs.rmSync(objectFile(dir, tree));
   await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(second, { title: first }) }, jobs: { 1: [job("check (x)")] } }), (error) => /git diff/.test(error.message));
 });
 
 test("a commit without Cargo.lock is refused, and the refusal names the lock entries", async () => {
   const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
-  git(dir, ["rm", "-q", "Cargo.lock"]);
-  const second = commit(dir, {}, "remove the lock");
+  const second = commit(dir, { "Cargo.lock": null }, "remove the lock");
   await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), (error) => /Cargo\.lock: entries/.test(error.message));
 });
 
@@ -330,8 +329,7 @@ test("a Cargo.lock block without a version is not an entry, so its change is not
 
 test("ci/known-red.json missing in one of the commits is refused, and the refusal names the entry", async () => {
   const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
-  git(dir, ["rm", "-q", "ci/known-red.json"]);
-  const second = commit(dir, {}, "remove the known failures");
+  const second = commit(dir, { "ci/known-red.json": null }, "remove the known failures");
   await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), (error) => /ci\/known-red\.json: the entry of x differs/.test(error.message));
 });
 
@@ -468,8 +466,7 @@ test("the crates of a run come from its job names: a title of 512 characters cut
 
 test("a rename out of a tested input is seen as its removal: the commit that renames clippy.toml is refused, and clippy.toml is named", async () => {
   const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), "clippy.toml": "warn = true\n" });
-  fs.renameSync(path.join(dir, "clippy.toml"), path.join(dir, "docs-clippy.md"));
-  const second = commit(dir, {});
+  const second = commit(dir, { "clippy.toml": null, "docs-clippy.md": "warn = true\n" });
   await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes("clippy.toml"));
 });
 

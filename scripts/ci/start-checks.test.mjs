@@ -5,7 +5,7 @@ import test from "node:test";
 import { main, neededFirst, npmNeededFirst, openCrates, openPackages, RUN_LIMIT } from "./start-checks.mjs";
 import { readWorkspace } from "./publish-batch.mjs";
 import { readNpmAt } from "./publish-npm-batch.mjs";
-import { commit, git, repo } from "./fixture-repo.mjs";
+import { checkout, commit, git, repo } from "./fixture-repo.mjs";
 
 
 const base = {
@@ -163,9 +163,9 @@ test("a branch that does not exist is refused by name, and nothing is started", 
 
 test("a check started from a branch whose scripts/ci differs is named before it starts, is refused, and starts with --not-a-proof", async () => {
   const { dir, sha } = repo({ ...base, ...crateFiles("a") });
-  git(dir, ["checkout", "-q", "-b", "cand"]);
+  checkout(dir, "cand");
   commit(dir, { "scripts/ci/check.mjs": "export const a = 2;\n" });
-  git(dir, ["checkout", "-q", "main"]);
+  checkout(dir, "main");
 
   const dry = capture();
   assert.equal(await main(["--dry-run", "--ref", "cand", "linux", sha, "2", "a"], { ...dry.options, root: dir }), 0);
@@ -186,9 +186,9 @@ test("a check started from a branch whose scripts/ci differs is named before it 
 test("an npm check started from a branch whose publish-npm-owner workflow differs is named and refused; from the commit's own branch it starts", async () => {
   const files = { ...base, ...crateFiles("a"), "packages/n/package.json": '{"name":"@rightkit/n","version":"1.0.0"}\n' };
   const { dir, sha } = repo(files);
-  git(dir, ["checkout", "-q", "-b", "cand"]);
+  checkout(dir, "cand");
   commit(dir, { ".github/workflows/publish-npm-owner.yml": "name: changed\n" });
-  git(dir, ["checkout", "-q", "main"]);
+  checkout(dir, "main");
 
   const refused = capture();
   assert.equal(await main(["--ref", "cand", "npm", sha, "@rightkit/n"], { ...refused.options, root: dir, fetchImpl: registry({}) }), 1);
@@ -206,7 +206,7 @@ test("npm refuses the entire dispatch before starting a package whose inputs dif
     "packages/n/package.json": '{"name":"@rightkit/n","version":"1.0.0"}',
     "packages/next/package.json": '{"name":"@rightkit/next","version":"1.0.0"}',
   });
-  git(dir, ["checkout", "-q", "-b", "cand"]);
+  checkout(dir, "cand");
   const headSha = commit(dir, { "packages/next/package.json": '{"name":"@rightkit/next","version":"1.0.1"}' });
   const start = async (...args) => {
     const { io, options } = capture();
@@ -235,7 +235,7 @@ test("npm refuses the entire dispatch before starting a package whose inputs dif
   commit(dir, { "pnpm-lock.yaml": "changed" });
   assert.equal((await start("npm", sha, "@rightkit/n")).calls.length, 0);
   commit(dir, { ".github/workflows/publish-npm-owner.yml": fs.readFileSync(new URL("../../.github/workflows/publish-npm-owner.yml", import.meta.url), "utf8") });
-  git(dir, ["checkout", "-q", "main"]);
+  checkout(dir, "main");
   const diagnostic = await start("--not-a-proof", "npm", sha, "@rightkit/next");
   assert.ok(diagnostic.calls[0][1].includes("not_a_proof=true"), "use the workflow at the requested ref, not the checkout");
 });

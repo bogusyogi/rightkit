@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { gitFile, knownRed, loadFiles, MAX_CRATES, main, NEW_NAME_RULE, parseManifest, planBatches } from "./publish-batch.mjs";
 import { crateIndexPath } from "./publish.mjs";
-import { commit, git, repo } from "./fixture-repo.mjs";
+import { commit, git, objectFile, repo } from "./fixture-repo.mjs";
 
 
 const base = {
@@ -172,9 +172,9 @@ test("the command takes --without-red and --max <n>, and refuses a size that is 
 const SHARED = '[workspace]\nmembers = ["crates/*"]\n\n[workspace.dependencies]\nb = { version = "0.2.0", path = "crates/b" }\n';
 
 test("a git command that fails is refused and named, not read as an empty answer", async () => {
-  const { dir, sha } = repo({ ...base, ...crateFiles("a") });
+  const { dir, sha } = repo({ ...base, ...crateFiles("a"), "docs/only-here.md": "a commit no other test has read\n" });
   const tree = git(dir, ["rev-parse", `${sha}:crates`]);
-  fs.rmSync(path.join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+  fs.rmSync(objectFile(dir, tree));
   await assert.rejects(planBatches({ root: dir, commit: sha, names: ["a"], indexBase: NO_REGISTRY }), (error) => /git ls-tree failed/.test(error.message));
 });
 

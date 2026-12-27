@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { main, proveCrate, proveCrates, WORKFLOW } from "./publish-proof.mjs";
-import { commit, git, repo } from "./fixture-repo.mjs";
+import { commit, git, objectFile, repo } from "./fixture-repo.mjs";
 
 // Behaviour behind the lines of publish-proof.mjs that the mutation run found unobserved: a git that fails, a markdown file in a folder,
 // the root files, and another workflow or the check's own workflow changing between the tested commit and the wanted one.
@@ -49,7 +49,7 @@ test("a git that fails while the sources of a crate are read is a refusal that n
   const second = commit(dir, { "crates/other/data.txt": "two\n" });
   // The tree of crates/x is the same at both commits, so the diff does not read it; deleting it makes the listing of crates/x fail.
   const tree = git(dir, ["rev-parse", `${first}:crates/x`]);
-  fs.rmSync(path.join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+  fs.rmSync(objectFile(dir, tree));
   await assert.rejects(prove(dir, { commit: second, title: first }), (error) => /git ls-tree/.test(error.message));
 });
 

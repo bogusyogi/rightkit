@@ -21,17 +21,39 @@ function git(root, args) {
   return result.stdout;
 }
 
-// What a full commit sha names never changes, so each answer about one is asked for once.
+// What a full sha names never changes, so each file is read once, whichever commit or checkout it is asked for in. That something is
+// missing may be true of one checkout only, so that is kept with the checkout.
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const texts = new Map();
+const listings = new Map();
+const missing = new Set();
 const commits = new Map();
-const textKey = (root, commit, file) => JSON.stringify([root, commit, file]);
+const keyOf = (...parts) => JSON.stringify(parts);
 
-/** Reads the files of one full commit sha in one start of git, for gitFile to answer from. It remembers nothing it is not sure of. */
+/** The files of a commit as Map path -> the sha of its text, or null for what is no file of this repository (a submodule), in git's order. */
+function listing(root, commit) {
+  if (listings.has(commit)) return listings.get(commit);
+  const files = new Map(git(root, ["ls-tree", "-r", "-z", commit]).split("\0").filter(Boolean).map((line) => {
+    const [, type, sha, file] = /^\d+ (\w+) ([0-9a-f]+)\t([^]*)$/.exec(line);
+    return [file, type === "blob" ? sha : null];
+  }));
+  if (FULL_SHA.test(commit)) listings.set(commit, files);
+  return files;
+}
+
+/** The paths of every file of a commit, in git's order. */
+export const listFiles = (root, commit) => new Set(listing(root, commit).keys());
+
+/** What git is asked for to read a file of a commit: the sha of its text once the commit is listed, else its path. */
+const nameOf = (commit, file) => listings.get(commit)?.get(file) ?? `${commit}:${file}`;
+
+/** Reads the files of one full commit sha in one start of git, for gitFile and resolveCommit to answer from. It remembers nothing it is not sure of. */
 export function loadFiles(root, commit, files) {
-  const wanted = FULL_SHA.test(commit) ? [...new Set(files)].filter((file) => !file.includes("\n") && !texts.has(textKey(root, commit, file))) : [];
-  if (wanted.length === 0) return;
-  const input = [`${commit}^{commit}`, ...wanted.map((file) => `${commit}:${file}`)].map((line) => `${line}\n`).join("");
+  if (!FULL_SHA.test(commit)) return;
+  const names = new Set(files.filter((file) => !file.includes("\n")).map((file) => nameOf(commit, file)));
+  const wanted = [...names].filter((name) => !texts.has(name) && !missing.has(keyOf(root, name)));
+  if (wanted.length === 0 && commits.has(keyOf(root, commit))) return;
+  const input = [`${commit}^{commit}`, ...wanted].map((line) => `${line}\n`).join("");
   const result = spawnSync("git", ["-C", root, "cat-file", "--batch"], { input, maxBuffer: MAX_OUTPUT, windowsHide: true });
   if (result.error || result.status !== 0) return;
   let at = 0;
@@ -39,39 +61,43 @@ export function loadFiles(root, commit, files) {
     const end = result.stdout.indexOf(10, at);
     const header = result.stdout.toString("utf8", at, end);
     at = end + 1;
-    const object = /^[0-9a-f]{40} (blob|tree|commit|tag) (\d+)$/.exec(header);
-    if (!object) return { type: header.endsWith(" missing") ? "missing" : "unknown", text: null };
-    const text = result.stdout.toString("utf8", at, at + Number(object[2]));
-    at += Number(object[2]) + 1;
-    return { type: object[1], text };
+    const object = /^([0-9a-f]{40}) (blob|tree|commit|tag) (\d+)$/.exec(header);
+    if (!object) return { type: header.endsWith(" missing") ? "missing" : "unknown" };
+    const text = result.stdout.toString("utf8", at, at + Number(object[3]));
+    at += Number(object[3]) + 1;
+    return { sha: object[1], type: object[2], text };
   };
   // Without the commit every file is missing, which says nothing about the commit.
-  if (next().type !== "commit") return;
-  for (const file of wanted) {
+  const named = next();
+  if (named.type !== "commit") return;
+  commits.set(keyOf(root, commit), named.sha);
+  for (const name of wanted) {
     const { type, text } = next();
-    if (type === "blob" || type === "missing") texts.set(textKey(root, commit, file), text);
+    if (type === "blob") texts.set(name, text);
+    if (type === "missing") missing.add(keyOf(root, name));
   }
 }
 
 /** The text of `file` at `commit`, or null when the commit has no such file. */
 export function gitFile(root, commit, file) {
+  if (listings.get(commit)?.has(file) === false) return null;
   loadFiles(root, commit, [file]);
-  const key = textKey(root, commit, file);
-  if (texts.has(key)) return texts.get(key);
+  const name = nameOf(commit, file);
+  if (texts.has(name)) return texts.get(name);
+  if (missing.has(keyOf(root, name))) return null;
   const result = spawnSync("git", ["-C", root, "show", `${commit}:${file}`], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
   return result.status === 0 ? result.stdout : null;
 }
 
-/** The full sha of `commit` in this checkout; throws when it is not a commit. */
-export function resolveCommit(root, commit) {
+/** The full sha of `commit` in this checkout; throws when it is not a commit. `files` are read with it, for a caller that needs them next. */
+export function resolveCommit(root, commit, files = []) {
   if (!COMMIT_NAME.test(commit)) throw new Error(`not a commit name: ${JSON.stringify(commit)}`);
-  const key = JSON.stringify([root, commit]);
-  if (commits.has(key)) return commits.get(key);
+  loadFiles(root, commit, files);
+  const known = commits.get(keyOf(root, commit));
+  if (known) return known;
   const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${commit}^{commit}`], { encoding: "utf8" });
   if (result.status !== 0) throw new Error(`not a commit of this checkout: ${JSON.stringify(commit)}`);
-  const sha = result.stdout.trim();
-  if (FULL_SHA.test(commit)) commits.set(key, sha);
-  return sha;
+  return result.stdout.trim();
 }
 
 /** The part of a TOML line before a comment; a # inside quotes is kept. */
@@ -156,7 +182,7 @@ export function parseManifest(text) {
  * workspace crate by path, normal, build or dev; `req` is its version requirement, or null when it has none.
  */
 export function readWorkspace(root, commit) {
-  const dirs = git(root, ["ls-tree", "--name-only", "-d", commit, "crates/"]).split("\n").filter(Boolean);
+  const dirs = [...listFiles(root, commit)].filter((file) => /^crates\/[^/]+\/Cargo\.toml$/.test(file)).map((file) => path.posix.dirname(file));
   loadFiles(root, commit, ["Cargo.toml", "ci/known-red.json", ...dirs.map((dir) => `${dir}/Cargo.toml`)]);
   const shared = parseManifest(gitFile(root, commit, "Cargo.toml") ?? "").shared;
   const manifests = new Map();

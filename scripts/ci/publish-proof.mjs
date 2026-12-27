@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { systemsFor } from "./check-systems.mjs";
-import { gitFile, loadFiles, readWorkspace, redKeys, resolveCommit } from "./publish-batch.mjs";
+import { gitFile, listFiles, loadFiles, readWorkspace, redKeys, resolveCommit } from "./publish-batch.mjs";
 import { githubGet } from "./github-read.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -100,6 +100,16 @@ async function allJobs(api, token, repo, runId, fetchImpl) {
   }
 }
 
+/** The full sha of `commit`, as resolveCommit gives it, with what a comparison reads of it already read: one listing and one read of git. */
+function commitToCompare(root, commit) {
+  let files = [];
+  // A commit that cannot be listed is refused below, or where its files are compared, with git's own reason.
+  if (/^[0-9a-f]{40}$/.test(commit)) try { files = [...listFiles(root, commit)]; } catch { files = []; }
+  const read = files.filter((file) => file === WORKFLOW || file === "Cargo.toml" || file === "Cargo.lock" || file === "ci/known-red.json"
+    || /^crates\/[^/]+\/Cargo\.toml$/.test(file) || (file.startsWith("scripts/ci/") && !TEST_FILE.test(file)));
+  return resolveCommit(root, commit, read);
+}
+
 function changedFiles(root, from, to) {
   const result = spawnSync("git", ["-C", root, "diff", "--name-only", "--no-renames", from, to], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
   if (result.status !== 0) throw new Error(`git diff ${from} ${to} failed: ${String(result.stderr).trim().slice(0, 300)}`);
@@ -162,11 +172,7 @@ function redEntryOf(root, commit, crate) {
 }
 
 /** The files under one folder at a commit, as git lists them. */
-function treeFiles(root, commit, dir) {
-  const result = spawnSync("git", ["-C", root, "ls-tree", "-r", "--name-only", commit, "--", dir], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
-  if (result.status !== 0) throw new Error(`git ls-tree ${commit} ${dir} failed: ${String(result.stderr).trim().slice(0, 300)}`);
-  return result.stdout.split("\n").filter(Boolean);
-}
+const treeFiles = (root, commit, dir) => [...listFiles(root, commit)].filter((file) => file.startsWith(`${dir}/`));
 
 /** The text of every file under one folder at each of the commits (a file missing at one of them reads as empty). */
 function folderTexts(root, commits, dir) {
@@ -217,13 +223,14 @@ function namesFolder(texts, crateDir, folder) {
 
 /** What differs between two commits in the code this crate is built from, or null: its own crate and the crates it needs, the root steering files, its Cargo.lock entries, and the files outside every folder or in another folder its sources name. */
 function codeDifference(root, from, to, crate) {
+  const differing = changedFiles(root, from, to);
   const before = readWorkspace(root, from);
   const after = readWorkspace(root, to);
   const names = new Set([...closureOf(before, crate), ...closureOf(after, crate)]);
   const dirs = [...names].map((name) => after.get(name)?.dir ?? before.get(name)?.dir ?? `crates/${name}`);
   dirs.push(`crates/${crate}`);
   let sources = null;
-  for (const file of changedFiles(root, from, to)) {
+  for (const file of differing) {
     const dir = dirs.find((candidate) => file.startsWith(`${candidate}/`));
     if (dir) return `${file} is in ${dir}, the crate or a crate it needs`;
     if (isTestedInput(file)) return `${file} is an input of the tests`;
@@ -365,7 +372,6 @@ function checkClosure(root, commits, job) {
     files.set(file, depth);
     if (TEST_FILE.test(file)) continue;
     for (const commit of commits) {
-      loadFiles(root, commit, [file, ...queue.map(([name]) => name)]);
       const text = gitFile(root, commit, file);
       if (text === null) continue;
       const code = withoutComments(file, text);
@@ -421,7 +427,7 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
   if (runIds.length === 0 || runIds.some((id) => !/^\d+$/.test(id))) throw new Error(`run ids must be numbers: ${JSON.stringify(runIds)}`);
   if (!token) throw new Error("no GitHub token: set GITHUB_TOKEN, which reads the checks");
   if (!repo) throw new Error("no repository: set GITHUB_REPOSITORY");
-  const sha = resolveCommit(root, commit);
+  const sha = commitToCompare(root, commit);
   const systems = systemsFor(crate, root);
   if (systems.length === 0) throw new Error(`${crate}: no system to prove: its platforms list names none`);
   const proofs = {};
@@ -451,11 +457,11 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
       for (const system of systems) if (!proofs[system]) problems[system].push(`run ${runId} does not check ${crate} (its check jobs name ${named.join(" ") || "no crate"})`);
       continue;
     }
-    const tested = title[1] === sha ? null : reasonOf(() => codeDifference(root, resolveCommit(root, title[1]), sha, crate));
+    const tested = title[1] === sha ? null : reasonOf(() => codeDifference(root, commitToCompare(root, title[1]), sha, crate));
     // The run's own check files, compared for the job that gave the result: a change to one job keeps the other's passes.
     const checked = new Map();
     const checkedOf = (job) => {
-      if (!checked.has(job)) checked.set(job, info.head_sha === sha ? null : reasonOf(() => checkDifference(root, resolveCommit(root, info.head_sha), sha, job)));
+      if (!checked.has(job)) checked.set(job, info.head_sha === sha ? null : reasonOf(() => checkDifference(root, commitToCompare(root, info.head_sha), sha, job)));
       return checked.get(job);
     };
     for (const system of systems) {
@@ -499,7 +505,7 @@ export async function proveCrates({ root = ROOT, commit, crates, runIds, repo, a
     const lacking = crates.filter((crate) => !proofs[crate]);
     throw new Error(`no proof for ${lacking.length} of ${crates.length} crates (${lacking.join(", ")}); nothing is published\n${refusals.join("\n")}`);
   }
-  const sha = resolveCommit(root, commit);
+  const sha = commitToCompare(root, commit);
   const runs = Object.fromEntries(crates.map((crate) => [crate, [...new Set(Object.values(proofs[crate]))].join(" ")]));
   return { commit: sha, crates: proofs, runs };
 }

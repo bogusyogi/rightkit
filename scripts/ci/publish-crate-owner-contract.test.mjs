@@ -541,8 +541,8 @@ globalThis.fetch = (url, options) => {
   return pathToFileURL(file).href;
 }
 
-const planCrates = (doc, fx, index_, inputs = {}) => serve(index(index_), (base) => runStep(doc, "plan", CRATES, {
-  cwd: fx.dir, inputs: { commit: fx.sha, ...inputs }, extra: { bin: fx.bin }, replace: [["https://index.crates.io", base]],
+const planCrates = (doc, fx, index_, inputs = {}, replace = []) => serve(index(index_), (base) => runStep(doc, "plan", CRATES, {
+  cwd: fx.dir, inputs: { commit: fx.sha, ...inputs }, extra: { bin: fx.bin }, replace: [["https://index.crates.io", base], ...replace],
 }));
 const linuxOnly = { name: "rightkit-fx-linux" };
 const own = { name: "rightkit-fx-own", own: true };
@@ -657,7 +657,9 @@ test("c) the crates: a crate the system does not list is refused by name; a chec
   const notPublishable = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-private" });
   assert.equal(notPublishable.status, 1);
   assert.match(notPublishable.output, /is not publishable/);
-  const broken = await planCrates(doc, fx, { "rightkit-fx-linux": 500 }, { crates: "rightkit-fx-linux" });
+  // curl waits 1, 2 and 4 seconds between its three retries; one retry shows the same refusal after the first of them.
+  assert.match(stepNamed(doc.jobs.plan, CRATES).run, /curl [^\n]*--retry 3 /, "a registry fault is tried again");
+  const broken = await planCrates(doc, fx, { "rightkit-fx-linux": 500 }, { crates: "rightkit-fx-linux" }, [["--retry 3 ", "--retry 1 "]]);
   assert.equal(broken.status, 1, "a registry fault refuses");
   assert.match(broken.output, /HTTP 500/);
 });
