@@ -14,15 +14,24 @@ public struct ProviderConfiguration: Sendable {
     public var rootKeyAccount: String
     /// File name of the sealed vault copy inside the App Group container.
     public var vaultFileName: String
+    /// File name of the paired encrypted chooser index inside the App Group container.
+    public var indexFileName: String
+    /// Keychain account name of the independently provisioned chooser index key.
+    public var indexKeyAccount: String
     public var identityClearPolicy: IdentityClearPolicy
 
     public init(appGroupID: String, keychainAccessGroup: String, rootKeyNamespace: String, rootKeyAccount: String,
-                vaultFileName: String, identityClearPolicy: IdentityClearPolicy = .onSignOutOnly) {
+                vaultFileName: String,
+                indexFileName: String = "autofill-chooser.rkidx",
+                indexKeyAccount: String = "vault-chooser-index-key",
+                identityClearPolicy: IdentityClearPolicy = .onSignOutOnly) {
         self.appGroupID = appGroupID
         self.keychainAccessGroup = keychainAccessGroup
         self.rootKeyNamespace = rootKeyNamespace
         self.rootKeyAccount = rootKeyAccount
         self.vaultFileName = vaultFileName
+        self.indexFileName = indexFileName
+        self.indexKeyAccount = indexKeyAccount
         self.identityClearPolicy = identityClearPolicy
     }
 
@@ -31,5 +40,11 @@ public struct ProviderConfiguration: Sendable {
     public func vaultFileURL() -> URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
             .appendingPathComponent(vaultFileName, isDirectory: false)
+    }
+
+    /// The paired encrypted chooser index inside the App Group container, or nil when the container is unavailable.
+    public func indexFileURL() -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
+            .appendingPathComponent(indexFileName, isDirectory: false)
     }
 }

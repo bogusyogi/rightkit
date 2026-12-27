@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added (`RightKitCredentials`): `SecretsPresencePolicy` (`.userPresence` and `.biometryCurrentSet`) and `SecretsStore.set(_:_:policy:accessibility:)` so biometric-bound Keychain items can enforce `.biometryCurrentSet` without app-side `SecItem*` calls.
+- Added (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): shared Apple vault view models and controllers over ABI 5 — `VaultSessionLockController` (biometric/passphrase unlock, background & inactivity timeout auto-lock, key zeroization, `ProviderSyncHost` coordination), `VaultPairingViewModel` (QR/invitation parser and commit-reveal SAS pairing over `rightkit-sync-v2/1`), `VaultRecoveryViewModel` (clean-device recovery over `/v2/recovery/*` with canonical `RPR1` Crockford Base32 + HKDF-SHA256 + Ed25519 proof), `VaultSyncController` (`rightkit-sync-v2/1` sync, durable offline mutation queue, conflict resolution, revocation wipe, and atomic `ASCredentialIdentityStore` replacement), `VaultBrowserViewModel` + `VaultPasswordGeneratorViewModel` + `TOTPGenerator` (RFC 6238), `ReadOnlyAutoFillProviderModel` (strictly read-only candidate search and `RegistrationOnThisPath` host-app passkey handoff), `ChooserKeySessionStore` + `IndexedChooserLibrary` (`VaultCopyFFI.indexedPasswordCandidates` inside a single verified biometric session), and `VaultCopyEnrolLibrary` (`VaultCopyFFI.enrol` over `rkvp_vault_enrol`). `RightKitRootKeyStore` now defaults to `.biometryCurrentSet`.
+
 ## 0.14.1 - 2026-12-27
 
 - Fixed (bogusyogi/rightkit#2960): an app closed when its own window was clicked while another app was in front. `RightKitAXElement.element(atPosition:)` read the app's own window from a background queue. It now waits for the main thread there, and off the main thread it no longer returns the app's own interface. `RightKitDockClickMinimize`, `RightKitMiddleClickTrigger` and `RightKitZoomButtonMaximizer` use it.

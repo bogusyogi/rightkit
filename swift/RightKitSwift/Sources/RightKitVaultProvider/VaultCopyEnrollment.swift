@@ -14,6 +14,7 @@ public enum EnrollmentError: Error, Equatable, Sendable {
 
 public struct VaultCopyEnrollment: Sendable {
     private let vaultURL: URL?
+    private let indexURL: URL?
     private let rootKeys: RootKeyStore
     private let minimumProtection: RootKeyProtection
 
@@ -21,12 +22,17 @@ public struct VaultCopyEnrollment: Sendable {
     /// `.userPresenceWithBiometricGate` only as a deliberate, reviewed choice at the call site.
     public init(configuration: ProviderConfiguration, rootKeys: RootKeyStore,
                 minimumProtection: RootKeyProtection = .biometryCurrentSet) {
-        self.init(vaultURL: configuration.vaultFileURL(), rootKeys: rootKeys, minimumProtection: minimumProtection)
+        self.init(vaultURL: configuration.vaultFileURL(),
+                  indexURL: configuration.indexFileURL(),
+                  rootKeys: rootKeys,
+                  minimumProtection: minimumProtection)
     }
 
     /// For tests: the vault file's place without an App Group container.
-    init(vaultURL: URL?, rootKeys: RootKeyStore, minimumProtection: RootKeyProtection = .biometryCurrentSet) {
+    init(vaultURL: URL?, indexURL: URL? = nil, rootKeys: RootKeyStore,
+         minimumProtection: RootKeyProtection = .biometryCurrentSet) {
         self.vaultURL = vaultURL
+        self.indexURL = indexURL
         self.rootKeys = rootKeys
         self.minimumProtection = minimumProtection
     }
@@ -34,34 +40,43 @@ public struct VaultCopyEnrollment: Sendable {
     /// Writes the sealed vault file, then stores the root key. Nothing is stored unless the protection is strong enough.
     /// A reader that finds the file without the key, or the key without the file, answers "not enrolled", never a fill.
     public func install(sealedVault: Data, rootKey: Data) throws {
+        try install(sealedVault: sealedVault, rootKey: rootKey, sealedIndex: nil, indexKey: nil)
+    }
+
+    /// Atomically writes the sealed vault copy and optional paired encrypted chooser index, then stores the
+    /// root key (and optional independently provisioned chooser index key).
+    public func install(sealedVault: Data, rootKey: Data, sealedIndex: Data?, indexKey: Data?) throws {
         guard rootKeys.protection >= minimumProtection else {
             throw EnrollmentError.protectionTooWeak(have: rootKeys.protection, need: minimumProtection)
         }
         guard let url = vaultURL else { throw EnrollmentError.containerUnavailable }
-        do {
-            var options: Data.WritingOptions = [.atomic]
-            #if os(iOS)
-            options.insert(.completeFileProtectionUntilFirstUserAuthentication)
-            #endif
-            try sealedVault.write(to: url, options: options)
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var mutable = url
-            try mutable.setResourceValues(values)
-        } catch {
-            throw EnrollmentError.writeFailed
+        try writeProtectedFile(sealedVault, to: url)
+        if let sealedIndex, let indexKey {
+            guard let indexURL else { throw EnrollmentError.containerUnavailable }
+            guard let chooserStore = rootKeys as? ChooserKeySessionStore else {
+                throw ProviderError.failed("the key store cannot hold a chooser index key")
+            }
+            try writeProtectedFile(sealedIndex, to: indexURL)
+            try chooserStore.storeIndexKey(indexKey)
         }
         try rootKeys.store(rootKey)
     }
 
-    /// Takes the vault copy and the key away (sign-out, removal of the account from this device). Both steps are always
-    /// attempted, the key first, so a failure of one never leaves the other behind. The first failure is thrown after both.
+    /// Takes the vault copy, optional chooser index, and keys away (sign-out, removal of the account from this device).
+    /// All steps are always attempted, keys first, so a failure of one never leaves another behind. The first failure is thrown.
     public func remove() throws {
         var failure: Error?
         do {
             try rootKeys.remove()
         } catch {
             failure = error
+        }
+        if let chooserStore = rootKeys as? ChooserKeySessionStore {
+            do {
+                try chooserStore.removeIndexKey()
+            } catch {
+                if failure == nil { failure = error }
+            }
         }
         if let url = vaultURL {
             if FileManager.default.fileExists(atPath: url.path) {
@@ -74,6 +89,29 @@ public struct VaultCopyEnrollment: Sendable {
         } else if failure == nil {
             failure = EnrollmentError.containerUnavailable
         }
+        if let indexURL, FileManager.default.fileExists(atPath: indexURL.path) {
+            do {
+                try FileManager.default.removeItem(at: indexURL)
+            } catch {
+                if failure == nil { failure = EnrollmentError.writeFailed }
+            }
+        }
         if let failure { throw failure }
+    }
+
+    private func writeProtectedFile(_ data: Data, to url: URL) throws {
+        do {
+            var options: Data.WritingOptions = [.atomic]
+            #if os(iOS)
+            options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+            #endif
+            try data.write(to: url, options: options)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var mutable = url
+            try mutable.setResourceValues(values)
+        } catch {
+            throw EnrollmentError.writeFailed
+        }
     }
 }
