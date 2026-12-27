@@ -311,6 +311,10 @@ features = "observer"
 [workspace.rightkit-license]
 features = "update-auth,engine-gate"
 
+# The in-process player and its tests are off by default. The playback test itself is ignored: it needs a libmpv.
+[workspace.rightkit-mpv]
+features = "libmpv"
+
 [workspace.rightkit-playback]
 features = "tauri"
 
