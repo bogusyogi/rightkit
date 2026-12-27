@@ -25,9 +25,14 @@ const (
 
 // run gives what a command printed. A command that waits for something nobody will answer is stopped, not waited for.
 func run(limit time.Duration, name string, args ...string) (string, error) {
+	return runIn("", limit, name, args...)
+}
+
+func runIn(folder string, limit time.Duration, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	command := exec.CommandContext(ctx, name, args...)
+	command.Dir = folder
 	command.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
 	command.WaitDelay = 5 * time.Second
 	var out, problem bytes.Buffer

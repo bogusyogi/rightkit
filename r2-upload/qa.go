@@ -87,9 +87,9 @@ func scanFile(path string, depth int) (int, error) {
 	switch {
 	case isDiskImage(file, info.Size()):
 		// Compressed too. 7-Zip reads it on every system, so a Linux or Windows runner can check a Mac release.
-		return inFolder(func(dir string) error { return unpack7z(path, "dmg", dir) }, depth)
+		return inFolder(func(dir string) error { return Unpack(path, "dmg", dir) }, depth)
 	case volumeKind(file) != "":
-		return inFolder(func(dir string) error { return unpack7z(path, volumeKind(file), dir) }, depth)
+		return inFolder(func(dir string) error { return Unpack(path, volumeKind(file), dir) }, depth)
 	case bytes.HasPrefix(head, []byte("PK\x03\x04")):
 		return inFolder(func(dir string) error { return unzip(file, info.Size(), dir) }, depth)
 	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
@@ -106,7 +106,7 @@ func scanFile(path string, depth int) (int, error) {
 		return 1, err
 	}
 	// The app inside an NSIS installer is compressed: the installer's own bytes say nothing about it.
-	inside, err := inFolder(func(dir string) error { return unpack7z(path, "nsis", dir) }, depth)
+	inside, err := inFolder(func(dir string) error { return Unpack(path, "nsis", dir) }, depth)
 	if err == nil && inside == 0 {
 		err = errors.New("found no program inside the installer, so it cannot be checked for QA code")
 	}
@@ -297,7 +297,8 @@ func save(dir string, index int, name string, body io.Reader) error {
 	return errors.Join(err, out.Close())
 }
 
-func unpack7z(path, kind, dir string) error {
+// Unpack opens an installer or disk image with 7-Zip.
+func Unpack(path, kind, dir string) error {
 	for _, name := range []string{"7zz", "7z", "7za", `C:\Program Files\7-Zip\7z.exe`, `C:\Program Files (x86)\7-Zip\7z.exe`} {
 		tool, err := exec.LookPath(name)
 		if err != nil {

@@ -28,33 +28,28 @@ type route struct {
 	Platform  string `json:"platform,omitempty"`
 }
 
+// contents is what one packaging made.
+type contents struct {
+	version, platform string
+	files             []sealedFile
+	patch, update     []route
+}
+
 // seal writes release-manifest.json, then has the uploader read the folder: a package it would refuse is never finished.
-func (j *Job) seal(folder string, r *ready, image, updater string) error {
-	var files []sealedFile
-	for _, f := range []sealedFile{{Role: "installer", Name: image}, {Role: "updater", Name: updater}, {Role: "updater-signature", Name: updater + ".sig"}} {
-		if err := f.measure(folder); err != nil {
+func (j *Job) seal(folder string, made *contents) error {
+	for i := range made.files {
+		if err := made.files[i].measure(folder); err != nil {
 			return err
 		}
-		files = append(files, f)
 	}
-	updates := func(place string) (routes []route) {
-		for _, host := range r.hosts {
-			routes = append(routes, route{"updater", updater, updater + ".sig", j.Config.App + place + j.Config.Mac.Updater, "darwin-" + host})
-		}
-		return routes
-	}
-	public := j.Config.App + "/installers/mac/current/" + j.Config.Mac.Installer
 	text, err := json.MarshalIndent(map[string]any{
-		"schema": 1, "app": j.Config.App, "version": r.Version, "commit": j.Commit, "platform": "mac",
+		"schema": 1, "app": j.Config.App, "version": made.version, "commit": j.Commit, "platform": made.platform,
 		"distribution":        map[string]string{"provider": j.Config.Provider},
 		"rightReleaseVersion": "right-package-1",
 		"checkpoints":         []string{"signed", "sealed"},
 		"sealedAt":            time.Now().UTC().Format(time.RFC3339),
-		"files":               files,
-		"routes": map[r2upload.Tier][]route{
-			r2upload.Patch:  append([]route{{Role: "installer", Name: image, Key: public}}, updates("/installers/mac/current/")...),
-			r2upload.Update: updates("/updates/mac/current/"),
-		},
+		"files":               made.files,
+		"routes":              map[r2upload.Tier][]route{r2upload.Patch: made.patch, r2upload.Update: made.update},
 	}, "", "  ")
 	if err != nil {
 		return err
