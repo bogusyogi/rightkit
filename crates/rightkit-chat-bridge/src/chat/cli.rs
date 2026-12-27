@@ -214,10 +214,13 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
             Ok(())
         }
         "send" | "reply" if args.first().is_some_and(|a| a == "--proof") => {
-            let [_, nonce, to, separator, text] = args.as_slice() else {
-                return Err(PROOF_HELP.into());
+            let (nonce, to, text) = match args.as_slice() {
+                [_, nonce, to, separator, text] if separator == "--" => (nonce, to, text.clone()),
+                [_, nonce, to, stdin] if stdin == "--stdin" => (nonce, to, stdin_text()?),
+                _ => return Err(PROOF_HELP.into()),
             };
-            if separator != "--" || to.starts_with('-') {
+            let text = &text;
+            if to.starts_with('-') {
                 return Err(PROOF_HELP.into());
             }
             if command == "send" {
@@ -454,7 +457,15 @@ List every chat that can be messaged, here and on linked computers.
   --local  only chats on this computer
   --proof  print a one-use challenge for a Codex or Antigravity send or reply
            In a separate tool call use @cli@ chat send --proof ID 'recipient' -- 'text'
-           or @cli@ chat reply --proof ID 'message-id' -- 'text'. No pipes, variables or files.
+           or @cli@ chat reply --proof ID 'message-id' -- 'text'. No variables or files.
+           Several lines or an apostrophe, in bash or zsh:
+             @cli@ chat send --proof ID 'recipient' --stdin <<'PROOF'
+             text
+             PROOF
+           and in PowerShell:
+             @'
+             text
+             '@ | @cli@ chat send --proof ID 'recipient' --stdin
   --json   print JSON
 
 example: @cli@ chat peers"
@@ -813,17 +824,7 @@ impl Parsed {
             if !words.is_empty() {
                 return Err("--stdin takes the whole text; give no text arguments".into());
             }
-            let mut body = String::new();
-            std::io::stdin()
-                .read_to_string(&mut body)
-                .map_err(|e| format!("couldn't read stdin: {e}"))?;
-            if body.ends_with('\n') {
-                body.pop();
-                if body.ends_with('\r') {
-                    body.pop();
-                }
-            }
-            body
+            stdin_text()?
         } else {
             words.join(" ")
         };
@@ -1189,7 +1190,22 @@ fn trace_cli_error(error: &impl std::fmt::Display, id: &str, machine: bool) -> S
     }
 }
 
-const PROOF_HELP: &str = "Run @cli@ chat peers --proof, then in its own tool call run @cli@ chat send --proof ID 'recipient' -- 'text' or @cli@ chat reply --proof ID 'message-id' -- 'text'.";
+/// The whole of stdin, without the one line end a here-document or a pipe adds.
+fn stdin_text() -> Result<String, String> {
+    let mut body = String::new();
+    std::io::stdin()
+        .read_to_string(&mut body)
+        .map_err(|e| format!("couldn't read stdin: {e}"))?;
+    if body.ends_with('\n') {
+        body.pop();
+        if body.ends_with('\r') {
+            body.pop();
+        }
+    }
+    Ok(body)
+}
+
+const PROOF_HELP: &str = "Run @cli@ chat peers --proof, then in its own tool call run @cli@ chat send --proof ID 'recipient' -- 'text' or @cli@ chat reply --proof ID 'message-id' -- 'text'. For several lines or an apostrophe replace -- 'text' with --stdin <<'PROOF', the text, and a last line PROOF; in PowerShell pipe @' text '@ into --stdin.";
 
 fn send(
     to: &str,
