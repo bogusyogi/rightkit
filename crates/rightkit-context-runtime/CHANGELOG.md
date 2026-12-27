@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed: a message another agent's chat sent was kept in the history as the user's own words. It is skipped now, as injected context already was; the parser version rises, so stored transcripts are read again. Tested on Linux only.
 - Fixed: a hook receipt lists only the blocks whose whole text reached the agent; a cut-off block, or one whose text sits inside another block, is no longer listed. Not compiled.
 - Fixed: a ChatGPT export whose node lists a missing child no longer panics the sync; the child is skipped. Not compiled.
 - Fixed: a conversion over the size limit reads as budget_exhausted, not as an unavailable source. Not compiled.
