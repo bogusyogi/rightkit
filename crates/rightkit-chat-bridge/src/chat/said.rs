@@ -699,7 +699,11 @@ pub(super) fn antigravity_line(line: &[u8]) -> Parsed {
         raw
     };
     let marker = format!("[{}", super::brand::brand().chat_marker());
-    if text.is_empty() || claude_injected(text) || starts_like(text, &[&marker]) {
+    if text.is_empty()
+        || claude_injected(text)
+        || muse_injected(text)
+        || starts_like(text, &[&marker])
+    {
         return out;
     }
     let ts = value["created_at"].as_str().map(str::to_string);
@@ -1162,6 +1166,14 @@ mod tests {
                 .is_empty()
             );
         }
+        // A hook hands messages over behind this introduction.
+        let label = super::super::brand::brand().chat_label();
+        assert!(
+            row(&format!(
+                "{label} delivered the following message(s) from other agent chats\nforwarded"
+            ))
+            .is_empty()
+        );
         assert!(antigravity_transcript("../outside").is_none());
     }
 }
