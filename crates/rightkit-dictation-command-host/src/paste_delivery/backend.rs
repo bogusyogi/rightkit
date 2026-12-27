@@ -1761,7 +1761,7 @@ pub fn insert_transcript_tracked(
         evidence_budget,
         || windows_secure_evidence(host, stop_target),
         || {
-            windows_control_match(
+            super::controls::windows_control_match_with_policy(
                 host,
                 bound_control.as_ref(),
                 target,
@@ -2058,7 +2058,6 @@ pub fn insert_transcript_tracked(
                             target,
                             require_editable,
                             stop_target,
-                            false,
                         )
                     },
                     gated_writes::modifiers_quiet,

@@ -373,6 +373,17 @@ pub fn windows_control_match(
     target: &TargetSnapshot,
     require_editable: bool,
     stop_target: Option<&WindowsStopTarget>,
+) -> ControlMatch {
+    windows_control_match_with_policy(host, bound, target, require_editable, stop_target, false)
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_control_match_with_policy(
+    host: &DeliveryHost,
+    bound: Option<&ControlId>,
+    target: &TargetSnapshot,
+    require_editable: bool,
+    stop_target: Option<&WindowsStopTarget>,
     allow_transient_element_miss: bool,
 ) -> ControlMatch {
     use rightkit_automation::desktop::wezterm::PanePreflight;
