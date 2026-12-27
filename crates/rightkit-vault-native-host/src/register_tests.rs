@@ -12,6 +12,7 @@ use super::*;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+const HOST_NAME: &str = "com.example.vault";
 const CHROME_ORIGIN: &str = "chrome-extension://bcdefghijklmnopabcdefghijklmnopa/";
 const FIREFOX_ID: &str = "tester@right-test.invalid";
 const LOCKDOWN: &str = "vault.test.lockdown";
@@ -113,10 +114,10 @@ fn firefox_json(ids: &[&str]) -> String {
 fn write_bundle(dir: &Path, chromium: Option<String>, firefox: Option<String>) -> TestResult {
     fs::create_dir_all(dir)?;
     if let Some(text) = chromium {
-        fs::write(dir.join(CHROMIUM_MANIFEST_FILE), text)?;
+        fs::write(dir.join(chromium_manifest_file(HOST_NAME)), text)?;
     }
     if let Some(text) = firefox {
-        fs::write(dir.join(FIREFOX_MANIFEST_FILE), text)?;
+        fs::write(dir.join(firefox_manifest_file(HOST_NAME)), text)?;
     }
     Ok(())
 }
@@ -195,12 +196,12 @@ fn install_writes_both_families_with_path_replaced_and_lockdown_kept() -> TestRe
     make_profiles(&loc, None)?;
 
     ensure_all(
-        &status(&host, &loc)?,
+        &status(HOST_NAME, &host, &loc)?,
         Outcome::Absent,
         "status before install",
     )?;
 
-    let report = install(&source, &host, &loc)?;
+    let report = install(HOST_NAME, &source, &host, &loc)?;
     ensure_all(&report, Outcome::Written, "install")?;
 
     let host_text = host.to_str().ok_or("host path is not text")?;
@@ -246,11 +247,15 @@ fn install_writes_both_families_with_path_replaced_and_lockdown_kept() -> TestRe
     )?;
 
     ensure_all(
-        &status(&host, &loc)?,
+        &status(HOST_NAME, &host, &loc)?,
         Outcome::Present,
         "status after install",
     )?;
-    ensure_all(&uninstall(&host, &loc)?, Outcome::Removed, "uninstall")?;
+    ensure_all(
+        &uninstall(HOST_NAME, &host, &loc)?,
+        Outcome::Removed,
+        "uninstall",
+    )?;
     ensure(
         !file_for(&loc, BrowserTarget::Chrome)?.exists(),
         "chrome manifest removed",
@@ -267,7 +272,7 @@ fn missing_browser_profile_is_skipped_and_never_created() -> TestResult {
     let loc = locations(scratch.path());
     make_profiles(&loc, Some(BrowserTarget::Chrome))?;
 
-    let report = install(&source, &host, &loc)?;
+    let report = install(HOST_NAME, &source, &host, &loc)?;
     ensure_eq(
         outcome_of(&report, BrowserTarget::Chrome),
         Some(Outcome::Skipped),
@@ -299,7 +304,7 @@ fn bundle_with_one_family_marks_the_other_not_bundled() -> TestResult {
     let loc = locations(scratch.path());
     make_profiles(&loc, None)?;
 
-    let report = install(&source, &host, &loc)?;
+    let report = install(HOST_NAME, &source, &host, &loc)?;
     ensure_eq(
         outcome_of(&report, BrowserTarget::Firefox),
         Some(Outcome::NotBundled),
@@ -324,7 +329,7 @@ fn no_bundled_manifest_is_an_error() -> TestResult {
     make_profiles(&loc, None)?;
 
     ensure_err(
-        install(&source, &host, &loc),
+        install(HOST_NAME, &source, &host, &loc),
         RegisterError::NoManifest,
         "no manifest",
     )?;
@@ -346,7 +351,7 @@ fn wildcard_placeholder_and_empty_allowlists_write_nothing() -> TestResult {
         Some(firefox_json(&[FIREFOX_ID])),
     )?;
     ensure_err(
-        install(&source, &host, &loc),
+        install(HOST_NAME, &source, &host, &loc),
         RegisterError::Manifest(IdentityError::BadManifest),
         "wildcard origin",
     )?;
@@ -359,7 +364,7 @@ fn wildcard_placeholder_and_empty_allowlists_write_nothing() -> TestResult {
         Some(firefox_json(&[FIREFOX_ID])),
     )?;
     ensure_err(
-        install(&source, &host, &loc),
+        install(HOST_NAME, &source, &host, &loc),
         RegisterError::PlaceholderId,
         "placeholder chromium id",
     )?;
@@ -371,7 +376,7 @@ fn wildcard_placeholder_and_empty_allowlists_write_nothing() -> TestResult {
         Some(firefox_json(&["example@example.org"])),
     )?;
     ensure_err(
-        install(&source, &host, &loc),
+        install(HOST_NAME, &source, &host, &loc),
         RegisterError::PlaceholderId,
         "placeholder firefox id",
     )?;
@@ -379,7 +384,7 @@ fn wildcard_placeholder_and_empty_allowlists_write_nothing() -> TestResult {
 
     write_bundle(&source, Some(chromium_json(&[])), None)?;
     ensure_err(
-        install(&source, &host, &loc),
+        install(HOST_NAME, &source, &host, &loc),
         RegisterError::Manifest(IdentityError::EmptyAllowlist),
         "empty allowlist",
     )?;
@@ -411,22 +416,27 @@ fn relative_missing_or_directory_host_paths_are_refused() -> TestResult {
     let source = good_bundle(&scratch)?;
     let loc = locations(scratch.path());
     ensure_err(
-        install(&source, Path::new("relative/host"), &loc),
+        install(HOST_NAME, &source, Path::new("relative/host"), &loc),
         RegisterError::HostNotAbsolute,
         "relative host",
     )?;
     ensure_err(
-        install(&source, &scratch.path().join("missing-host"), &loc),
+        install(
+            HOST_NAME,
+            &source,
+            &scratch.path().join("missing-host"),
+            &loc,
+        ),
         RegisterError::HostNotFile,
         "missing host",
     )?;
     ensure_err(
-        install(&source, scratch.path(), &loc),
+        install(HOST_NAME, &source, scratch.path(), &loc),
         RegisterError::HostNotFile,
         "directory as host",
     )?;
     ensure_err(
-        uninstall(Path::new("relative/host"), &loc),
+        uninstall(HOST_NAME, Path::new("relative/host"), &loc),
         RegisterError::HostNotAbsolute,
         "relative uninstall",
     )
@@ -440,7 +450,11 @@ fn uninstall_leaves_foreign_manifests_alone() -> TestResult {
     let host = make_host(&scratch)?;
     let loc = locations(scratch.path());
     make_profiles(&loc, None)?;
-    ensure_all(&install(&source, &host, &loc)?, Outcome::Written, "install")?;
+    ensure_all(
+        &install(HOST_NAME, &source, &host, &loc)?,
+        Outcome::Written,
+        "install",
+    )?;
 
     let chrome_file = file_for(&loc, BrowserTarget::Chrome)?;
     let other_host = json!({"name": HOST_NAME, "path": "/someone/else/host"}).to_string();
@@ -449,7 +463,7 @@ fn uninstall_leaves_foreign_manifests_alone() -> TestResult {
     let other_name = json!({"name": "other.host", "path": host.to_str()}).to_string();
     fs::write(&firefox_file, &other_name)?;
 
-    let report = uninstall(&host, &loc)?;
+    let report = uninstall(HOST_NAME, &host, &loc)?;
     ensure_eq(
         outcome_of(&report, BrowserTarget::Chrome),
         Some(Outcome::Foreign),
@@ -494,7 +508,7 @@ fn symlink_target_is_refused_before_any_write() -> TestResult {
     std::os::unix::fs::symlink(&decoy, &chrome_file)?;
 
     ensure_err(
-        install(&source, &host, &loc),
+        install(HOST_NAME, &source, &host, &loc),
         RegisterError::SymlinkTarget,
         "symlink target",
     )?;
@@ -521,7 +535,11 @@ fn install_leaves_another_program_alone_and_replaces_a_moved_one() -> TestResult
     let host = make_host(&scratch)?;
     let loc = locations(scratch.path());
     make_profiles(&loc, None)?;
-    ensure_all(&install(&source, &host, &loc)?, Outcome::Written, "install")?;
+    ensure_all(
+        &install(HOST_NAME, &source, &host, &loc)?,
+        Outcome::Written,
+        "install",
+    )?;
 
     // Another program that exists, and one that is gone.
     let other = scratch.path().join("other-host");
@@ -534,7 +552,7 @@ fn install_leaves_another_program_alone_and_replaces_a_moved_one() -> TestResult
     let stale = json!({"name": HOST_NAME, "path": gone.to_str()}).to_string();
     fs::write(&edge_file, stale)?;
 
-    let report = install(&source, &host, &loc)?;
+    let report = install(HOST_NAME, &source, &host, &loc)?;
     ensure_eq(
         outcome_of(&report, BrowserTarget::Chrome),
         Some(Outcome::Foreign),
@@ -551,7 +569,7 @@ fn install_leaves_another_program_alone_and_replaces_a_moved_one() -> TestResult
         "an entry whose program is gone",
     )?;
     ensure_eq(
-        outcome_of(&status(&host, &loc)?, BrowserTarget::Edge),
+        outcome_of(&status(HOST_NAME, &host, &loc)?, BrowserTarget::Edge),
         Some(Outcome::Present),
         "the moved entry now ours",
     )
@@ -570,7 +588,7 @@ fn one_browser_that_cannot_be_written_does_not_stop_the_others() -> TestResult {
     let folder = chrome_file.parent().ok_or("manifest has no folder")?;
     fs::write(folder, "in the way")?;
 
-    let report = install(&source, &host, &loc);
+    let report = install(HOST_NAME, &source, &host, &loc);
     match report {
         Ok(report) => {
             ensure_eq(
@@ -602,14 +620,14 @@ fn second_install_is_idempotent_and_leaves_no_temporary_file() -> TestResult {
     make_profiles(&loc, None)?;
 
     ensure_all(
-        &install(&source, &host, &loc)?,
+        &install(HOST_NAME, &source, &host, &loc)?,
         Outcome::Written,
         "first install",
     )?;
     let chrome_file = file_for(&loc, BrowserTarget::Chrome)?;
     let first = fs::read(&chrome_file)?;
     ensure_all(
-        &install(&source, &host, &loc)?,
+        &install(HOST_NAME, &source, &host, &loc)?,
         Outcome::Written,
         "second install",
     )?;
@@ -637,7 +655,11 @@ fn manifest_files_are_mode_0644() -> TestResult {
     let host = make_host(&scratch)?;
     let loc = locations(scratch.path());
     make_profiles(&loc, None)?;
-    ensure_all(&install(&source, &host, &loc)?, Outcome::Written, "install")?;
+    ensure_all(
+        &install(HOST_NAME, &source, &host, &loc)?,
+        Outcome::Written,
+        "install",
+    )?;
 
     let mode = fs::metadata(file_for(&loc, BrowserTarget::Chrome)?)?
         .permissions()
@@ -672,7 +694,11 @@ fn registry_install_and_uninstall_under_a_throwaway_key() -> TestResult {
         registry_root: root.clone(),
     };
 
-    ensure_all(&install(&source, &host, &loc)?, Outcome::Written, "install")?;
+    ensure_all(
+        &install(HOST_NAME, &source, &host, &loc)?,
+        Outcome::Written,
+        "install",
+    )?;
     let chrome_file = file_for(&loc, BrowserTarget::Chrome)?;
     let firefox_file = file_for(&loc, BrowserTarget::Firefox)?;
     ensure(
@@ -689,11 +715,15 @@ fn registry_install_and_uninstall_under_a_throwaway_key() -> TestResult {
     )?;
 
     ensure_all(
-        &status(&host, &loc)?,
+        &status(HOST_NAME, &host, &loc)?,
         Outcome::Present,
         "status after install",
     )?;
-    ensure_all(&uninstall(&host, &loc)?, Outcome::Removed, "uninstall")?;
+    ensure_all(
+        &uninstall(HOST_NAME, &host, &loc)?,
+        Outcome::Removed,
+        "uninstall",
+    )?;
     ensure_eq(registry::get_default(&subkey)?, None, "value removed")?;
     ensure(!chrome_file.exists(), "chrome manifest removed")
 }

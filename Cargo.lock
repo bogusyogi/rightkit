@@ -15308,7 +15308,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "base64ct",
  "psl",
@@ -15370,7 +15370,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rightkit-daemon",
  "rightkit-mcp",
@@ -15382,7 +15382,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",

@@ -8,10 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::*;
 use crate::identity::{load_allowlist, load_lockdown};
-use crate::HOST_NAME;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+const HOST_NAME: &str = "com.example.vault";
 const CHROME_ID: &str = "bcdefghijklmnopabcdefghijklmnopa";
 const SECOND_ID: &str = "ponmlkjihgfedcbaponmlkjihgfedcba";
 const FIREFOX_ID: &str = "tester@right-test.invalid";
@@ -298,7 +298,7 @@ fn install_writes_every_browser_and_the_files_the_host_accepts() -> TestResult {
         )?;
     }
     let dir = scratch.0.join("bin");
-    let allowlist = load_allowlist(&dir)?;
+    let allowlist = load_allowlist(&dir, HOST_NAME)?;
     ensure_eq(
         allowlist.chromium_ids().to_vec(),
         vec![CHROME_ID.to_string(), SECOND_ID.to_string()],
@@ -310,7 +310,7 @@ fn install_writes_every_browser_and_the_files_the_host_accepts() -> TestResult {
         "the last firefox id",
     )?;
     ensure_eq(
-        load_lockdown(&dir)?,
+        load_lockdown(&dir, HOST_NAME)?,
         LockdownTarget::new("svc-test", "app-test", "vault.test.lockdown"),
         "lockdown",
     )?;

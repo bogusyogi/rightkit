@@ -15,6 +15,7 @@ use rightkit_vault_native_host::upstream::{
 };
 use serde_json::{json, Value};
 
+const HOST_NAME: &str = "com.example.vault";
 const CHROME_ID: &str = "abcdefghijklmnopabcdefghijklmnop";
 const OTHER_ID: &str = "ponmlkjihgfedcbaponmlkjihgfedcba";
 
@@ -55,6 +56,7 @@ fn item(id: &str, origins: &[&str]) -> Value {
 
 fn host(items: Vec<Value>, fail: Option<UpstreamError>) -> Host<Fake> {
     Host::new(
+        HOST_NAME,
         Fake {
             calls: RefCell::new(Vec::new()),
             items,
@@ -145,14 +147,15 @@ fn frames() -> Result<(), String> {
 fn identities() -> Result<(), String> {
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let origin = format!("chrome-extension://{CHROME_ID}/");
-    let chrome = format!("{{\"name\":\"com.rightpass.vault\",\"allowed_origins\":[\"{origin}\"]}}");
-    let firefox = "{\"name\":\"com.rightpass.vault\",\"allowed_extensions\":[\"rp@example.test\"]}";
-    let list =
-        Allowlist::from_manifests(Some(&chrome), Some(firefox)).map_err(|e| e.to_string())?;
+    let chrome = format!("{{\"name\":\"{HOST_NAME}\",\"allowed_origins\":[\"{origin}\"]}}");
+    let firefox =
+        format!("{{\"name\":\"{HOST_NAME}\",\"allowed_extensions\":[\"ext@example.test\"]}}");
+    let list = Allowlist::from_manifests(HOST_NAME, Some(&chrome), Some(&firefox))
+        .map_err(|e| e.to_string())?;
 
     assert!(admit(&s(&[&origin]), &list).is_ok());
     assert!(admit(&s(&[&origin, "--parent-window=1234"]), &list).is_ok());
-    assert!(admit(&s(&["C:\\x\\m.json", "rp@example.test"]), &list).is_ok());
+    assert!(admit(&s(&["C:\\x\\m.json", "ext@example.test"]), &list).is_ok());
     let other = format!("chrome-extension://{OTHER_ID}/");
     assert_eq!(
         admit(&s(&[&other]), &list).unwrap_err(),
@@ -177,29 +180,29 @@ fn identities() -> Result<(), String> {
     );
     assert_eq!(parse_caller(&[]).unwrap_err(), IdentityError::NoCaller);
     // A Chromium id in the Firefox list does not admit a Chromium caller, and the reverse.
-    let ff_only =
-        format!("{{\"name\":\"com.rightpass.vault\",\"allowed_extensions\":[\"{CHROME_ID}\"]}}");
-    let l2 = Allowlist::from_manifests(None, Some(&ff_only)).map_err(|e| e.to_string())?;
+    let ff_only = format!("{{\"name\":\"{HOST_NAME}\",\"allowed_extensions\":[\"{CHROME_ID}\"]}}");
+    let l2 =
+        Allowlist::from_manifests(HOST_NAME, None, Some(&ff_only)).map_err(|e| e.to_string())?;
     assert!(!l2.admits(&parse_caller(&s(&[&origin])).unwrap()));
     // Bad manifests fail closed.
     let wildcard =
-        "{\"name\":\"com.rightpass.vault\",\"allowed_origins\":[\"chrome-extension://*/\"]}";
+        format!("{{\"name\":\"{HOST_NAME}\",\"allowed_origins\":[\"chrome-extension://*/\"]}}");
     assert_eq!(
-        Allowlist::from_manifests(Some(wildcard), None).unwrap_err(),
+        Allowlist::from_manifests(HOST_NAME, Some(&wildcard), None).unwrap_err(),
         IdentityError::BadManifest
     );
-    let empty = "{\"name\":\"com.rightpass.vault\",\"allowed_origins\":[]}";
+    let empty = format!("{{\"name\":\"{HOST_NAME}\",\"allowed_origins\":[]}}");
     assert_eq!(
-        Allowlist::from_manifests(Some(empty), None).unwrap_err(),
+        Allowlist::from_manifests(HOST_NAME, Some(&empty), None).unwrap_err(),
         IdentityError::EmptyAllowlist
     );
     let wrong_host = format!("{{\"name\":\"other\",\"allowed_origins\":[\"{origin}\"]}}");
     assert_eq!(
-        Allowlist::from_manifests(Some(&wrong_host), None).unwrap_err(),
+        Allowlist::from_manifests(HOST_NAME, Some(&wrong_host), None).unwrap_err(),
         IdentityError::BadManifest
     );
     assert_eq!(
-        Allowlist::from_manifests(None, None).unwrap_err(),
+        Allowlist::from_manifests(HOST_NAME, None, None).unwrap_err(),
         IdentityError::NoManifest
     );
     Ok(())
@@ -458,12 +461,12 @@ fn lockdown() -> Result<(), String> {
     assert!(take_log().is_empty());
 
     // The target: from the manifests only, no default, well formed, never a vault method, one answer.
-    let name = "com.rightpass.vault";
+    let name = HOST_NAME;
     let chrome = |extra: &str| {
         format!("{{\"name\":\"{name}\",\"allowed_origins\":[\"chrome-extension://{CHROME_ID}/\"]{extra}}}")
     };
     let firefox = |extra: &str| {
-        format!("{{\"name\":\"{name}\",\"allowed_extensions\":[\"rp@example.test\"]{extra}}}")
+        format!("{{\"name\":\"{name}\",\"allowed_extensions\":[\"ext@example.test\"]{extra}}}")
     };
     let key = |service: &str, app: &str, method: &str| {
         format!(
@@ -472,29 +475,30 @@ fn lockdown() -> Result<(), String> {
     };
     let named = key("svc-a", "app-a", "x.lockdown");
     assert_eq!(
-        lockdown_from_manifests(Some(&chrome("")), Some(&firefox(""))),
+        lockdown_from_manifests(name, Some(&chrome("")), Some(&firefox(""))),
         Ok(None)
     );
     let expected = LockdownTarget::new("svc-a", "app-a", "x.lockdown");
     assert!(expected.is_some());
     assert_eq!(
-        lockdown_from_manifests(Some(&chrome(&named)), None),
+        lockdown_from_manifests(name, Some(&chrome(&named)), None),
         Ok(expected.clone())
     );
     assert_eq!(
-        lockdown_from_manifests(None, Some(&firefox(&named))),
+        lockdown_from_manifests(name, None, Some(&firefox(&named))),
         Ok(expected.clone())
     );
     assert_eq!(
-        lockdown_from_manifests(Some(&chrome(&named)), Some(&firefox(&named))),
+        lockdown_from_manifests(name, Some(&chrome(&named)), Some(&firefox(&named))),
         Ok(expected.clone())
     );
     assert_eq!(
-        lockdown_from_manifests(Some(&chrome(&named)), Some(&firefox(""))),
+        lockdown_from_manifests(name, Some(&chrome(&named)), Some(&firefox(""))),
         Ok(expected)
     );
     assert_eq!(
         lockdown_from_manifests(
+            name,
             Some(&chrome(&named)),
             Some(&firefox(&key("svc-b", "app-a", "x.lockdown")))
         ),
@@ -518,13 +522,14 @@ fn lockdown() -> Result<(), String> {
         String::from(",\"rightkit_lockdown\":\"svc-a\""),
     ] {
         assert_eq!(
-            lockdown_from_manifests(Some(&chrome(&bad)), None),
+            lockdown_from_manifests(name, Some(&chrome(&bad)), None),
             Err(IdentityError::BadManifest),
             "{bad}"
         );
     }
     // A manifest naming a target changes nothing about who is admitted.
-    let list = Allowlist::from_manifests(Some(&chrome(&named)), None).map_err(|e| e.to_string())?;
+    let list =
+        Allowlist::from_manifests(name, Some(&chrome(&named)), None).map_err(|e| e.to_string())?;
     assert!(list.admits(
         &parse_caller(&[format!("chrome-extension://{CHROME_ID}/")]).map_err(|e| e.to_string())?
     ));

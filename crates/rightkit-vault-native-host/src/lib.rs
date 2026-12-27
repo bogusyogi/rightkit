@@ -1,4 +1,4 @@
-//! Browser native-messaging host for the Right Suite password vault (RightPass work order W2-06).
+//! Browser native-messaging host for the Right Suite password vault.
 //!
 //! The browser extension is thin: it holds no key and no vault. It asks this host, which the browser starts per port
 //! and which asks the app's engine over the vault broker. Everything that decides whether a credential leaves is
@@ -16,7 +16,7 @@
 //!   on a service the host manifests name, whether an agent session is active, and answers locked when it cannot know.
 //! * [`register`]: per-user registration of the host with each browser (macOS, Linux, Windows). It writes the
 //!   host manifest for each browser from the bundled ones, with only `path` replaced, and reports what it did.
-//! * [`upstream`]: the broker connection, as the `rp-extension` app, with the engine's executable verified before the
+//! * [`upstream`]: the broker connection, as the app's extension label, with the engine's executable verified before the
 //!   first byte is written.
 //!
 //! **The fill decision.** A fill needs an origin the browser gave the extension, the top frame (`frame_id` 0, with
@@ -52,15 +52,8 @@ use crate::identity::{admit, load_allowlist, load_lockdown, manifest_dir};
 use crate::protocol::Host;
 use crate::upstream::{BrokerLockdown, BrokerUpstream, UpstreamConfig};
 
-/// The native messaging host name the browsers connect to (`connectNative`, and `name` in the host manifests).
-pub const HOST_NAME: &str = "com.rightpass.vault";
-
 /// The wire protocol version in every request and reply.
 pub const PROTOCOL_VERSION: u32 = 1;
-
-/// The `hello` app label this host presents to the vault broker. The broker must give it the extension method list
-/// (`upstream::ALLOWED_METHODS`) and nothing more.
-pub const BROKER_APP: &str = "rp-extension";
 
 const EXIT_REFUSED: u8 = 2;
 const EXIT_STREAM: u8 = 1;
@@ -78,6 +71,9 @@ pub enum ManifestFolder {
 /// What one installed copy of the host runs as. The caller names it; the program run by [`run_host`] is the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostProfile<'a> {
+    /// The native-messaging host name browsers connect to (`connectNative`, `name` in the host manifests, and
+    /// `<host_name>.json` / `<host_name>.firefox.json`).
+    pub host_name: &'a str,
     /// The broker service the engine answers on.
     pub service: &'a str,
     /// The app label the host presents to the broker in `hello`.
@@ -115,14 +111,17 @@ fn run(profile: &HostProfile<'_>) -> Result<(), (u8, String)> {
     ))?;
     // The allowlist and the lockdown upstream come from the host manifests installed with this executable.
     let manifests = manifest_folder(profile.manifest_folder, &dir);
-    let allowlist = load_allowlist(&manifests).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
+    let allowlist =
+        load_allowlist(&manifests, profile.host_name).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
     let caller = admit(&args, &allowlist).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
     // `rightkit_lockdown` in the manifests names the engine's browser service; absent, the host answers every
     // lockdown as locked.
-    let lockdown = load_lockdown(&manifests).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
+    let lockdown =
+        load_lockdown(&manifests, profile.host_name).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
     let engine = engine_file_name(profile.engine_name);
 
     let mut host = Host::new(
+        profile.host_name,
         BrokerUpstream::new(UpstreamConfig {
             service: profile.service.to_string(),
             app: profile.app.to_string(),

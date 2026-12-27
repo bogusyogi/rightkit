@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- **Breaking:** removed the hardcoded `HOST_NAME`, `BROKER_APP`, `CHROMIUM_MANIFEST_FILE` and `FIREFOX_MANIFEST_FILE` constants; no product name or legacy fallback remains in the crate.
+- **Breaking:** `HostProfile` now carries `host_name`; `Host::new`, `Allowlist::from_manifests`, `lockdown_from_manifests`, `load_allowlist`, `load_lockdown`, `register::{install, uninstall, status}`, and `BrowserCommands::{new, for_copy}` take `host_name` from the app.
+- Added `identity::{valid_host_name, chromium_manifest_file, firefox_manifest_file}`.
+
 ## 0.1.6
 
 - `BrowserCommands::for_copy`: only the installed copy owns the host. Moved from RightPass. Not compiled.

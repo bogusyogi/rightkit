@@ -1,6 +1,6 @@
 //! The Rust SDK: the same typed tools, called from a program (CodeRight, Prana) over stdio.
 //!
-//! [`AgentClient`] starts the RightPass MCP server as a child process and speaks MCP to it with
+//! [`AgentClient`] starts the vault MCP server as a child process and speaks MCP to it with
 //! `rightkit-mcp`'s stdio client. It is not a second implementation of anything: every call is a tool
 //! call, so every decision is still made by the server's policy and the engine. It has no way to name
 //! a principal beyond the launch declaration, no method that reads a credential, and no method that
@@ -59,20 +59,25 @@ pub struct SshSign {
     pub task_id: String,
 }
 
-/// A connection to a RightPass MCP server this process started.
+/// A connection to a vault MCP server this process started.
 pub struct AgentClient {
     client: McpClient,
 }
 
 impl AgentClient {
-    /// Start `command` (the RightPass MCP server executable) declaring `declaration` as the
+    /// Start `command` (the vault MCP server executable) declaring `declaration` as the
     /// principal, and check it offers exactly the pinned tools.
-    pub fn launch(command: &str, declaration: &SessionDeclaration) -> Result<Self, VaultMcpError> {
-        Self::launch_with(command, declaration, ClientOptions::default())
+    pub fn launch(
+        server_name: &str,
+        command: &str,
+        declaration: &SessionDeclaration,
+    ) -> Result<Self, VaultMcpError> {
+        Self::launch_with(server_name, command, declaration, ClientOptions::default())
     }
 
     /// As [`launch`](Self::launch) with explicit client options (timeouts, event sink).
     pub fn launch_with(
+        server_name: &str,
         command: &str,
         declaration: &SessionDeclaration,
         options: ClientOptions,
@@ -86,7 +91,7 @@ impl AgentClient {
         };
         // The server is the user's own configured program: exempt from the workspace trust gate.
         let client = McpClient::connect(
-            crate::server::SERVER_NAME,
+            server_name,
             &ServerSource::User,
             &TrustStore::new(),
             spec,

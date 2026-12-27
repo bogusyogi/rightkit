@@ -39,7 +39,7 @@ use zeroize::Zeroizing;
 use crate::frame::MAX_OUTBOUND_BYTES;
 use crate::identity::{Browser, Caller};
 use crate::upstream::{LockdownProbe, Upstream, UpstreamError};
-use crate::{HOST_NAME, PROTOCOL_VERSION};
+use crate::PROTOCOL_VERSION;
 
 /// The most items one `matches` reply lists.
 const MAX_MATCHES: usize = 50;
@@ -295,6 +295,7 @@ struct Offered {
 
 /// The host: one admitted caller, one engine.
 pub struct Host<U: Upstream> {
+    host_name: String,
     upstream: U,
     caller: Caller,
     lockdown: Option<Box<dyn LockdownProbe>>,
@@ -322,8 +323,9 @@ fn lockdown_answer(answer: &Value) -> Option<Value> {
 
 impl<U: Upstream> Host<U> {
     /// A host with no lockdown question configured: `lockdown` answers locked.
-    pub fn new(upstream: U, caller: Caller) -> Host<U> {
+    pub fn new(host_name: impl Into<String>, upstream: U, caller: Caller) -> Host<U> {
         Host {
+            host_name: host_name.into(),
             upstream,
             caller,
             lockdown: None,
@@ -372,7 +374,7 @@ impl<U: Upstream> Host<U> {
             "hello" => {
                 no_params(&envelope.params)?;
                 Ok(json!({
-                    "host": HOST_NAME,
+                    "host": self.host_name,
                     "protocol": PROTOCOL_VERSION,
                     "browser": match self.caller.browser {
                         Browser::Chromium => "chromium",

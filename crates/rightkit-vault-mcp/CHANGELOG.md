@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** removed the hardcoded `SERVER_NAME` constant and product-specific text from server instructions; no app name remains in the crate.
+- **Breaking:** `AgentServerConfig::new`, `Program` (`server_name` field), and `AgentClient::{launch, launch_with}` now take the app's MCP server name explicitly.
+
 ## 0.2.0 (unpublished)
 
 - Fixed: the engine's answers are no longer rewritten. `confirmed_per_call`, `unknown_outcome`, `too_many_keys`, `repair_required` and `user_required` pass through; an `unknown_outcome` receipt or call no longer reads as `transport_failure`; the owner's halt answers `denied` / `halted` and a refused request rate `unavailable` / `rate_limited`. The server instructions say what to do with them. Written, not compiled.

@@ -195,6 +195,7 @@ fn main() -> R {
     let schema: Value = serde_json::from_str(SCHEMA)?;
     let engine = Arc::new(FakeEngine::default());
     let host = build_host(AgentServerConfig::new(
+        "example-vault-mcp",
         engine.clone(),
         SessionDeclaration::new(PRINCIPAL, Some("consumer")),
     ))?;

@@ -6,9 +6,9 @@
 //! * Firefox: the host manifest's path, then the extension id.
 //!
 //! The allowlist is read from the native-messaging host manifests installed next to the executable: `allowed_origins`
-//! of [`CHROMIUM_MANIFEST_FILE`] and `allowed_extensions` of [`FIREFOX_MANIFEST_FILE`]. Those are the same lists the
-//! browser itself enforces, so there is one source. An entry that is not an exact id (a wildcard, a path, the wrong
-//! length) makes the whole manifest bad, and an empty allowlist admits nobody: both fail closed.
+//! of [`chromium_manifest_file`] and `allowed_extensions` of [`firefox_manifest_file`] for the app's host name. Those
+//! are the same lists the browser itself enforces, so there is one source. An entry that is not an exact id (a wildcard,
+//! a path, the wrong length) makes the whole manifest bad, and an empty allowlist admits nobody: both fail closed.
 //!
 //! A caller is admitted by browser and id together. A Chromium id in the Firefox list does not admit a Chromium
 //! caller, and the reverse.
@@ -20,12 +20,30 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::upstream::LockdownTarget;
-use crate::HOST_NAME;
 
-/// The Chromium-family host manifest, next to the executable.
-pub const CHROMIUM_MANIFEST_FILE: &str = "com.rightpass.vault.json";
-/// The Firefox host manifest, next to the executable.
-pub const FIREFOX_MANIFEST_FILE: &str = "com.rightpass.vault.firefox.json";
+const MAX_HOST_NAME_BYTES: usize = 128;
+
+/// Whether `name` is a valid native-messaging host name (`[a-z0-9_.]+`, no leading/trailing/doubled dot).
+pub fn valid_host_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_HOST_NAME_BYTES
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+}
+
+/// The Chromium-family host manifest filename for `host_name`, next to the executable.
+pub fn chromium_manifest_file(host_name: &str) -> String {
+    format!("{host_name}.json")
+}
+
+/// The Firefox host manifest filename for `host_name`, next to the executable.
+pub fn firefox_manifest_file(host_name: &str) -> String {
+    format!("{host_name}.firefox.json")
+}
 
 pub(crate) const CHROMIUM_ORIGIN_PREFIX: &str = "chrome-extension://";
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
@@ -146,10 +164,13 @@ struct ManifestLockdown {
     method: String,
 }
 
-fn parse_manifest(text: &str) -> Result<NativeManifest, IdentityError> {
+fn parse_manifest(text: &str, host_name: &str) -> Result<NativeManifest, IdentityError> {
+    if !valid_host_name(host_name) {
+        return Err(IdentityError::BadManifest);
+    }
     let manifest: NativeManifest =
         serde_json::from_str(text).map_err(|_| IdentityError::BadManifest)?;
-    if manifest.name == HOST_NAME {
+    if manifest.name == host_name {
         Ok(manifest)
     } else {
         Err(IdentityError::BadManifest)
@@ -157,17 +178,22 @@ fn parse_manifest(text: &str) -> Result<NativeManifest, IdentityError> {
 }
 
 impl Allowlist {
-    /// Build from the text of the Chromium manifest and of the Firefox manifest, whichever are installed.
+    /// Build from the text of the Chromium manifest and of the Firefox manifest, whichever are installed, requiring
+    /// each manifest's `name` to equal `host_name`.
     pub fn from_manifests(
+        host_name: &str,
         chromium: Option<&str>,
         firefox: Option<&str>,
     ) -> Result<Allowlist, IdentityError> {
+        if !valid_host_name(host_name) {
+            return Err(IdentityError::BadManifest);
+        }
         if chromium.is_none() && firefox.is_none() {
             return Err(IdentityError::NoManifest);
         }
         let mut list = Allowlist::default();
         if let Some(text) = chromium {
-            for origin in parse_manifest(text)?.allowed_origins {
+            for origin in parse_manifest(text, host_name)?.allowed_origins {
                 let id = origin
                     .strip_prefix(CHROMIUM_ORIGIN_PREFIX)
                     .and_then(|rest| rest.strip_suffix('/'))
@@ -177,7 +203,7 @@ impl Allowlist {
             }
         }
         if let Some(text) = firefox {
-            for id in parse_manifest(text)?.allowed_extensions {
+            for id in parse_manifest(text, host_name)?.allowed_extensions {
                 if !is_firefox_id(&id) {
                     return Err(IdentityError::BadManifest);
                 }
@@ -219,12 +245,16 @@ impl Allowlist {
 /// The lockdown target the manifests name in `rightkit_lockdown` (`service`, `app`, `method`), if any. A malformed target
 /// is a bad manifest; two manifests that both name one must name the same; neither naming one is `None`.
 pub fn lockdown_from_manifests(
+    host_name: &str,
     chromium: Option<&str>,
     firefox: Option<&str>,
 ) -> Result<Option<LockdownTarget>, IdentityError> {
+    if !valid_host_name(host_name) {
+        return Err(IdentityError::BadManifest);
+    }
     let mut found: Option<LockdownTarget> = None;
     for text in [chromium, firefox].into_iter().flatten() {
-        let Some(named) = parse_manifest(text)?.rightkit_lockdown else {
+        let Some(named) = parse_manifest(text, host_name)?.rightkit_lockdown else {
             continue;
         };
         let target = LockdownTarget::new(&named.service, &named.app, &named.method)
@@ -262,18 +292,24 @@ pub fn manifest_dir(program_dir: &Path) -> PathBuf {
     }
 }
 
-/// Read the allowlist from the manifests in `dir`, the directory of the host executable.
-pub fn load_allowlist(dir: &Path) -> Result<Allowlist, IdentityError> {
-    let chromium = read_manifest(&dir.join(CHROMIUM_MANIFEST_FILE))?;
-    let firefox = read_manifest(&dir.join(FIREFOX_MANIFEST_FILE))?;
-    Allowlist::from_manifests(chromium.as_deref(), firefox.as_deref())
+/// Read the allowlist from the manifests for `host_name` in `dir`, the directory of the host executable.
+pub fn load_allowlist(dir: &Path, host_name: &str) -> Result<Allowlist, IdentityError> {
+    if !valid_host_name(host_name) {
+        return Err(IdentityError::BadManifest);
+    }
+    let chromium = read_manifest(&dir.join(chromium_manifest_file(host_name)))?;
+    let firefox = read_manifest(&dir.join(firefox_manifest_file(host_name)))?;
+    Allowlist::from_manifests(host_name, chromium.as_deref(), firefox.as_deref())
 }
 
-/// Read the lockdown target from the manifests in `dir`, the directory of the host executable.
-pub fn load_lockdown(dir: &Path) -> Result<Option<LockdownTarget>, IdentityError> {
-    let chromium = read_manifest(&dir.join(CHROMIUM_MANIFEST_FILE))?;
-    let firefox = read_manifest(&dir.join(FIREFOX_MANIFEST_FILE))?;
-    lockdown_from_manifests(chromium.as_deref(), firefox.as_deref())
+/// Read the lockdown target from the manifests for `host_name` in `dir`, the directory of the host executable.
+pub fn load_lockdown(dir: &Path, host_name: &str) -> Result<Option<LockdownTarget>, IdentityError> {
+    if !valid_host_name(host_name) {
+        return Err(IdentityError::BadManifest);
+    }
+    let chromium = read_manifest(&dir.join(chromium_manifest_file(host_name)))?;
+    let firefox = read_manifest(&dir.join(firefox_manifest_file(host_name)))?;
+    lockdown_from_manifests(host_name, chromium.as_deref(), firefox.as_deref())
 }
 
 /// Parse the caller and require the allowlist to admit it.

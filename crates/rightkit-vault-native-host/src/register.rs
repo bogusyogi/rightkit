@@ -1,6 +1,6 @@
 //! Per-user registration of the host with each browser: the manifests a browser reads to find the native host.
 //!
-//! [`install`] takes the two bundled host manifests (`CHROMIUM_MANIFEST_FILE` and `FIREFOX_MANIFEST_FILE` in a source
+//! [`install`] takes the two bundled host manifests (`<host_name>.json` and `<host_name>.firefox.json` in a source
 //! folder; either may be absent, not both), checks them with the same allowlist and lockdown parsing the host uses, and
 //! writes one copy per browser with only `path` replaced by the host executable. The bundled manifests are the only
 //! source of extension ids. Nothing is written unless every check passes.
@@ -31,10 +31,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::identity::{
-    lockdown_from_manifests, Allowlist, IdentityError, CHROMIUM_MANIFEST_FILE,
-    FIREFOX_MANIFEST_FILE,
+    chromium_manifest_file, firefox_manifest_file, lockdown_from_manifests, valid_host_name,
+    Allowlist, IdentityError,
 };
-use crate::HOST_NAME;
 
 #[path = "register_cli.rs"]
 pub mod command_line;
@@ -43,7 +42,6 @@ pub mod command_line;
 pub const DEFAULT_REGISTRY_ROOT: &str = "Software";
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
-const MAX_NAME_BYTES: usize = 128;
 
 /// The browsers the host is registered with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,7 +215,15 @@ impl std::error::Error for RegisterError {}
 /// Write the registration for every browser. `source` holds the bundled manifests, `host` is the absolute path of
 /// the host executable (an existing regular file). Every check runs before the first write. An entry that belongs to
 /// another program is left and reported, unless the program it names is gone (this app was moved).
-pub fn install(source: &Path, host: &Path, locations: &Locations) -> Result<Report, RegisterError> {
+pub fn install(
+    host_name: &str,
+    source: &Path,
+    host: &Path,
+    locations: &Locations,
+) -> Result<Report, RegisterError> {
+    if !valid_name(host_name) {
+        return Err(RegisterError::BadName);
+    }
     let host_text = absolute_host(host)?;
     if !fs::metadata(host)
         .map_err(|_| RegisterError::HostNotFile)?
@@ -225,7 +231,7 @@ pub fn install(source: &Path, host: &Path, locations: &Locations) -> Result<Repo
     {
         return Err(RegisterError::HostNotFile);
     }
-    let bundle = load_bundle(source)?;
+    let bundle = load_bundle(host_name, source)?;
 
     let mut jobs = Vec::with_capacity(BrowserTarget::ALL.len());
     for (target, slot) in plan(locations, &bundle.name)? {
@@ -236,8 +242,8 @@ pub fn install(source: &Path, host: &Path, locations: &Locations) -> Result<Repo
         let mut foreign = false;
         if body.is_some() && slot.present() {
             refuse_symlink(&slot.file)?;
-            foreign = status_entry(&slot, HOST_NAME, &host_text)? == Outcome::Foreign
-                && !abandoned(&slot)?;
+            foreign = status_entry(&slot, host_name, &host_text)? == Outcome::Foreign
+                && !abandoned(&slot, host_name)?;
         }
         jobs.push((target, slot, body, foreign));
     }
@@ -259,12 +265,16 @@ pub fn install(source: &Path, host: &Path, locations: &Locations) -> Result<Repo
 }
 
 /// Remove the registration that points at `host`. Entries that are not ours are left and reported.
-pub fn uninstall(host: &Path, locations: &Locations) -> Result<Report, RegisterError> {
+pub fn uninstall(
+    host_name: &str,
+    host: &Path,
+    locations: &Locations,
+) -> Result<Report, RegisterError> {
     let host_text = absolute_host(host)?;
     let mut report: Report = Vec::new();
-    for (target, slot) in plan(locations, HOST_NAME)? {
+    for (target, slot) in plan(locations, host_name)? {
         let outcome = if slot.present() {
-            remove_entry(&slot, &host_text)?
+            remove_entry(&slot, host_name, &host_text)?
         } else {
             Outcome::Skipped
         };
@@ -274,12 +284,16 @@ pub fn uninstall(host: &Path, locations: &Locations) -> Result<Report, RegisterE
 }
 
 /// Report, for each browser, whether the registration points at `host`. Changes nothing.
-pub fn status(host: &Path, locations: &Locations) -> Result<Report, RegisterError> {
+pub fn status(
+    host_name: &str,
+    host: &Path,
+    locations: &Locations,
+) -> Result<Report, RegisterError> {
     let host_text = absolute_host(host)?;
     let mut report: Report = Vec::new();
-    for (target, slot) in plan(locations, HOST_NAME)? {
+    for (target, slot) in plan(locations, host_name)? {
         let outcome = if slot.present() {
-            status_entry(&slot, HOST_NAME, &host_text)?
+            status_entry(&slot, host_name, &host_text)?
         } else {
             Outcome::Skipped
         };
@@ -355,14 +369,7 @@ impl Slot {
 /// The host name must be a browser host name: lowercase letters, digits, `_`, and dots that are neither leading,
 /// trailing nor doubled.
 fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_NAME_BYTES
-        && !name.starts_with('.')
-        && !name.ends_with('.')
-        && !name.contains("..")
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+    valid_host_name(name)
 }
 
 /// The registration slots for every browser, for host name `name`.
@@ -504,25 +511,26 @@ struct Bundle {
     firefox: Option<Value>,
 }
 
-fn load_bundle(source: &Path) -> Result<Bundle, RegisterError> {
-    let chromium_text = read_optional(&source.join(CHROMIUM_MANIFEST_FILE))?;
-    let firefox_text = read_optional(&source.join(FIREFOX_MANIFEST_FILE))?;
+fn load_bundle(host_name: &str, source: &Path) -> Result<Bundle, RegisterError> {
+    let chromium_text = read_optional(&source.join(chromium_manifest_file(host_name)))?;
+    let firefox_text = read_optional(&source.join(firefox_manifest_file(host_name)))?;
     if chromium_text.is_none() && firefox_text.is_none() {
         return Err(RegisterError::NoManifest);
     }
     let chromium_src = chromium_text.as_deref();
     let firefox_src = firefox_text.as_deref();
 
-    let allowlist =
-        Allowlist::from_manifests(chromium_src, firefox_src).map_err(RegisterError::Manifest)?;
+    let allowlist = Allowlist::from_manifests(host_name, chromium_src, firefox_src)
+        .map_err(RegisterError::Manifest)?;
     // Each file that is present must allow something by itself, so an empty family is refused too.
     if let Some(text) = chromium_src {
-        Allowlist::from_manifests(Some(text), None).map_err(RegisterError::Manifest)?;
+        Allowlist::from_manifests(host_name, Some(text), None).map_err(RegisterError::Manifest)?;
     }
     if let Some(text) = firefox_src {
-        Allowlist::from_manifests(None, Some(text)).map_err(RegisterError::Manifest)?;
+        Allowlist::from_manifests(host_name, None, Some(text)).map_err(RegisterError::Manifest)?;
     }
-    lockdown_from_manifests(chromium_src, firefox_src).map_err(RegisterError::Manifest)?;
+    lockdown_from_manifests(host_name, chromium_src, firefox_src)
+        .map_err(RegisterError::Manifest)?;
 
     let ids = allowlist
         .chromium_ids()
@@ -640,7 +648,7 @@ fn refuse_symlink(path: &Path) -> Result<(), RegisterError> {
 
 /// Whether the entry in place names a program that no longer exists: what an app leaves behind when it is moved. The
 /// entry read is the one the browser would read, which on Windows is the file the registry names.
-fn abandoned(slot: &Slot) -> Result<bool, RegisterError> {
+fn abandoned(slot: &Slot, host_name: &str) -> Result<bool, RegisterError> {
     let entry = slot
         .link()?
         .map_or_else(|| slot.file.clone(), PathBuf::from);
@@ -652,7 +660,7 @@ fn abandoned(slot: &Slot) -> Result<bool, RegisterError> {
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
         return Ok(false);
     };
-    let named = value.get("name").and_then(Value::as_str) == Some(HOST_NAME);
+    let named = value.get("name").and_then(Value::as_str) == Some(host_name);
     let program = value.get("path").and_then(Value::as_str).map(Path::new);
     Ok(named
         && program.is_some_and(|program| {
@@ -702,9 +710,9 @@ fn write_entry(slot: &Slot, body: &[u8]) -> Result<(), RegisterError> {
     slot.set_link(file)
 }
 
-fn remove_entry(slot: &Slot, host: &str) -> Result<Outcome, RegisterError> {
+fn remove_entry(slot: &Slot, host_name: &str, host: &str) -> Result<Outcome, RegisterError> {
     let file = path_text(&slot.file)?;
-    let state = file_state(&slot.file, HOST_NAME, host)?;
+    let state = file_state(&slot.file, host_name, host)?;
     let link = slot.link()?;
     let registered = link.as_deref() == Some(file);
     if state == FileState::Foreign || (link.is_some() && !registered) {
