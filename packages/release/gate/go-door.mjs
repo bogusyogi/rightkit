@@ -141,6 +141,13 @@ function unpassed(checks, readFile) {
   });
 }
 
+// A hosted job checks the whole commit and its generated command names no workspace, which the gate refuses: ask the gate for its own
+// list and name them all. With no list the gate's refusal is what the job shows.
+function everyWorkspace({ gate, repo, commit, spawn, env }) {
+  const listed = parseJson(spawn(gate, ["preflight", repo, "--commit", commit, "--dry-run"], spawnOptions(repo, env)).stdout)?.workspaces;
+  return (Array.isArray(listed) ? listed : []).map((w) => w?.id).filter((id) => typeof id === "string" && id);
+}
+
 const spawnOptions = (repo, env) => ({ cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
 const exitOf = (r) => (r.status === 0 || r.status === 1 ? r.status : 2);
 
@@ -176,7 +183,8 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   const verb = GO_STAGES[stage];
   const long = !hosted && stage !== "preflight" && !parsed.detach;
   const args = [verb, repo, "--commit", parsed.commit ?? "HEAD", "--json"];
-  for (const w of workspaces) args.push("--workspace", w);
+  const named = workspaces.length || !hosted || stage === "ci-only" ? workspaces : everyWorkspace({ gate, repo, commit: parsed.commit ?? "HEAD", spawn, env });
+  for (const w of named) args.push("--workspace", w);
   if (long || parsed.detach) args.push("--detach");
   const r = spawn(gate, args, spawnOptions(repo, env));
   if (r.error) { err(`rightkit-gate: the RustRight gate could not be started (${r.error.code ?? r.error.message}); nothing ran`); return 2; }
