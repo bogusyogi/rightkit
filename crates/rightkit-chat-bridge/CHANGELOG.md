@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Changed default:** a message no longer carries the user's latest typed turns unless the owner turns `stampUserWords` on. An owner who has set the switch keeps their choice. `chat said <message-id>` still lets a receiving chat read them on request. Decided by the owner of the host app that ships it.
 - Fixed: a damaged line in a chat's inbox file was skipped without a word, so its message looked never sent, and it was erased when the file was next shortened. `chat inbox` now says how many are damaged (`damaged` in its JSON, additive), and shortening the file keeps those lines in `<chat>.damaged.jsonl`. Additive: `Store::inbox_damaged`. Tested on Linux only.
 - Fixed: a Codex chat that wrote more than 4 MB after taking a message was handed the same message a second time, because only the last 4 MB of its transcript were searched for it. The whole transcript is searched before a message is handed over again. Tested on Linux only.
 
