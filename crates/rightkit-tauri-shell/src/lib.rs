@@ -799,11 +799,12 @@ impl ShellBuilder {
         self.on_second_instance_reveal = Some(Arc::new(f));
         self
     }
-    /// Quit by closing the main window. Quit from the menu or the tray, and on macOS a `SIGTERM`,
-    /// then send the window an ordinary close request: the page's own close handler runs, can save,
+    /// Quit by closing the main window. Quit from the menu or the tray, and on macOS Dock Quit, a
+    /// log out and a `SIGTERM`, then send the window an ordinary close request: the page's own close handler runs, can save,
     /// and can refuse (an unsaved document), which keeps the app open. The app exits once the window
     /// is gone, whatever other windows are open. For apps that ask about unsaved work on close; the
     /// drain below cannot refuse a quit. Off by default. Without a main window a quit is immediate.
+    /// A log out is stopped while the window closes: the user logs out again afterwards.
     pub fn quit_through_close(mut self, on: bool) -> Self {
         self.quit_through_close = on;
         self
