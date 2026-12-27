@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.53
+- Fix: an app may use a RightKit crate that is never published (`rightkit-mesh-ffi`) from RightKit's repository at a version tag, with the crates it brings from that same commit. It was refused, though it has no other source. Every other git source is still refused.
+
 ## 0.6.120-rc.52
 - Fix: a run moved into the Mac's desktop session runs at normal priority. As a background job its downloads were about 22 times slower, and an upload's check of the public files timed out.
 

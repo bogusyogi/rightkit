@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { assertPublishedRightKitCargoDependencies } from "./cargo-contract.mjs";
+import { UNPUBLISHED_CRATES, assertPublishedRightKitCargoDependencies } from "./cargo-contract.mjs";
 import { DISPATCH_SCRIPTS } from "./command-table.mjs";
 import {
   FIX, RightKitRegistryError, SNAPSHOT_FILE, assertManifestRegistryEvidence, evaluateRightKitFreshness, loadAdmittedSnapshot, loadSnapshot,
@@ -531,6 +531,35 @@ test("a crate someone else owns is refused, the @rightkit scope is trusted, and 
   assert.equal(reg.calls.length, 0);
 });
 
+test("a RightKit crate that is never published is accepted from RightKit's repository at a version tag, and from nowhere else", async (t) => {
+  const at = (source, name = "rightkit-mesh-ffi", brought = []) => {
+    const root = app(t, { cargo: [...lockedFoo().cargo, { name, version: "0.1.0", source }, ...brought] });
+    writeFileSync(path.join(root, "Cargo.toml"), `[package]\nname = "x"\nversion = "0.0.0"\n[dependencies]\n${name} = { git = "https://github.com/bogusyogi/rightkit", tag = "0.13.2" }\n`);
+    return { ...opts(root, fooRegistry()), ownership: { capabilities: [...ownership.capabilities, { package: "rightkit-mesh-ffi" }] } };
+  };
+  const repo = "git+https://github.com/bogusyogi/rightkit";
+  const commit = "c6fcb53ac2bffdc652374b0bd1a4bdf5f6a71c6a";
+  // The crates it depends on by path come from the same commit.
+  const tagged = at(`${repo}?tag=0.13.2#${commit}`, undefined, [{ name: "rightkit-foo", version: "0.1.0", source: `${repo}?tag=0.13.2#${commit}` }]);
+  const { snapshot } = await prepareRightKitResolution({ ...tagged, admission: true });
+  assert.deepEqual(snapshot.entries.map((e) => e.name), ["rightkit-foo"]);
+  assert.equal((await prepareRightKitResolution({ ...tagged, boundSnapshot: snapshot, reuse: true, admission: true })).source, "bound");
+  for (const source of [`${repo}?branch=main#${commit}`, `${repo}?tag=latest#${commit}`, `${repo}?tag=0.13.2`, `git+https://github.com/someone/rightkit?tag=0.13.2#${commit}`, null]) {
+    await rejects(resolveRightKitPins(at(source)), /rightkit-mesh-ffi 0\.1\.0 \(Cargo\.lock\) does not resolve from the canonical crates\.io registry/);
+  }
+  await rejects(resolveRightKitPins(at(`${repo}?tag=0.13.2#${commit}`, "rightkit-foo")), /rightkit-foo 0\.1\.0 \(Cargo\.lock\) does not resolve/);
+  const other = [{ name: "rightkit-foo", version: "0.1.0", source: `${repo}?tag=0.13.1#${"a".repeat(40)}` }];
+  await rejects(resolveRightKitPins(at(`${repo}?tag=0.13.2#${commit}`, undefined, other)), /rightkit-foo 0\.1\.0 \(Cargo\.lock\) does not resolve/);
+  const direct = (name, source) => () => assertPublishedRightKitCargoDependencies([{ name, source, req: "*" }], new Map([["rightkit-foo", "0.2.0"]]), "app");
+  assert.equal(direct("rightkit-mesh-ffi", `${repo}?tag=0.13.2`)(), 1);
+  assert.throws(direct("rightkit-mesh-ffi", `${repo}?branch=main`), /not a published RightKit crate/);
+  assert.throws(direct("rightkit-foo", `${repo}?tag=0.13.2`), /must use exact crates\.io versions/);
+});
+test("every crate the resolver takes by tag is one RightKit never publishes", () => {
+  for (const name of UNPUBLISHED_CRATES) {
+    assert.match(readFileSync(new URL(`../../crates/${name}/Cargo.toml`, import.meta.url), "utf8"), /^publish = false$/m);
+  }
+});
 test("recorded minimum and revocation policy still apply to a registry-proven version", async (t) => {
   const root = app(t, { cargo: [{ name: "rightkit-foo", version: "0.0.9", checksum: CK("1") }] });
   await rejects(resolveRightKitPins(opts(root, registry({}))), /below the recorded minimum 0\.1\.0/);

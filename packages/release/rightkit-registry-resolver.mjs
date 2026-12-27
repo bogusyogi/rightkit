@@ -5,7 +5,7 @@ import path from "node:path";
 import { inRepoSourcesFor } from "./in-repo-app.mjs";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 const parseToml = (text) => loadTomlParse()(text);
-import { isExcludedScanDirectory } from "./cargo-contract.mjs";
+import { UNPUBLISHED_CRATES, isExcludedScanDirectory, isRightKitTag } from "./cargo-contract.mjs";
 import { resolveSharedCacheRoot } from "./cache-policy.mjs";
 import { parsePnpmYaml, pnpmProjectDocument } from "./ownership-lockfiles.mjs";
 import { UPDATE_COMMAND } from "./outdated-command.mjs";
@@ -127,13 +127,22 @@ function pnpmLockEntries(file) {
 
 // A path crate is accepted in one place: RightKit's own test app, for a crate its checkout holds at that version (in-repo-app.mjs).
 const isInRepoSource = (inRepo, entry) => Boolean(inRepo) && entry.ecosystem === "cargo" && entry.source === null && inRepo.get(entry.name) === entry.version;
+// A lock takes a never-published RightKit crate from this repository at a version tag, with the crates that one brings from the
+// same tag and commit. Cargo builds the locked commit whatever the tag says later. A direct git dependency on any other crate is
+// refused by cargo-contract.mjs.
+function taggedSourcesOf(entries) {
+  return new Set(entries.filter((e) => UNPUBLISHED_CRATES.includes(e.name) && /#[0-9a-f]{40}$/.test(e.source ?? "") && isRightKitTag(e.source.split("#")[0])).map((e) => e.source));
+}
 export function collectLockedRightKit(root, owned, { extraLocks = [], inRepo = inRepoSourcesFor(root) } = {}) {
   const lockFiles = [...new Set([...scanFiles(root, new Set(["Cargo.lock", "pnpm-lock.yaml"])), ...extraLocks.map((f) => path.resolve(f)).filter((f) => existsSync(f) && /^(?:Cargo\.lock|pnpm-lock\.yaml)$/.test(path.basename(f)))])];
   const entries = [];
   const inRepoSources = new Map();
+  const taggedSources = [];
   for (const file of lockFiles) {
     const all = path.basename(file) === "Cargo.lock" ? cargoLockEntries(file) : pnpmLockEntries(file);
+    const tagged = taggedSourcesOf(all);
     for (const entry of all) {
+      if (tagged.has(entry.source)) { taggedSources.push(entry); continue; }
       if (owned[entry.ecosystem].has(entry.name)) {
         if (isInRepoSource(inRepo, entry)) inRepoSources.set(`${entry.name}\0${entry.version}`, { ecosystem: "cargo", name: entry.name, version: entry.version });
         else entries.push(entry);
@@ -144,7 +153,7 @@ export function collectLockedRightKit(root, owned, { extraLocks = [], inRepo = i
   }
   // Every build of the test app is a test seal, whatever it links: the checkout's own release tool is always one of its sources.
   if (inRepo) inRepoSources.set("@rightkit/release", { ecosystem: "npm", name: "@rightkit/release", version: inRepo.releaseVersion ?? "in-repo" });
-  return { lockFiles, entries, inRepoSources: [...inRepoSources.values()].sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`)) };
+  return { lockFiles, entries, taggedSources, inRepoSources: [...inRepoSources.values()].sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`)) };
 }
 
 const MANIFEST_DEP_TABLES = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -310,11 +319,11 @@ export async function resolveRightKitPins({
 }) {
   const judgedAt = commitClock(root, now());
   const owned = ownedRightKitNames(versions, ownership);
-  const { lockFiles, entries: locked, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
+  const { lockFiles, entries: locked, taggedSources, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
   const client = makeClient({ fetchImpl, sleep, attempts, timeoutMs });
   await confirmOwners(locked, owned, client);
   if (inRepoSources.length) warn(`TEST SEAL: ${inRepoSources.length} RightKit source(s) come from this checkout by path (RightKit's own test app); a release sealed from them is never uploaded`);
-  const problems = [...locked.flatMap((entry) => lockProblems(entry, owned, versions)), ...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), locked)];
+  const problems = [...locked.flatMap((entry) => lockProblems(entry, owned, versions)), ...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), [...locked, ...taggedSources])];
   if (problems.length) throw new RightKitRegistryError("refused", `RightKit pins refused:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`, { problems });
 
   const distinct = new Map();
@@ -514,9 +523,9 @@ export function assertAdmissionSnapshot(snapshot) {
 
 export function assertSnapshotCoversLocks(snapshot, { root, versions, ownership, extraLocks = [] }) {
   const owned = ownedRightKitNames(versions, ownership, snapshot.entries);
-  const { entries, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
+  const { entries, taggedSources, inRepoSources } = collectLockedRightKit(root, owned, { extraLocks });
   const bound = new Map(snapshot.entries.map((e) => [key3(e), e]));
-  const problems = [...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), entries)];
+  const problems = [...coverageProblems(declaredRightKitDependencies(root, owned, extraLocks), [...entries, ...taggedSources])];
   const sources = (rows) => JSON.stringify((rows ?? []).map((row) => `${row.name}@${row.version}`).sort());
   if (sources(snapshot.inRepoSources) !== sources(inRepoSources)) problems.push("the in-repo RightKit sources are not the ones in the bound registry snapshot");
   const current = new Set();
