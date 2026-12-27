@@ -160,10 +160,11 @@ private final class KeyBox: @unchecked Sendable {
         key = nil
     }
 
+    /// A copy of its own, so the reader can zero it.
     func get() throws -> Data {
         lock.lock(); defer { lock.unlock() }
         guard let key else { throw ProviderError.needsApp(.notEnrolled) }
-        return key
+        return key.withUnsafeBytes { Data($0) }
     }
 }
 #endif

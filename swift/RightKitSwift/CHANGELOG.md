@@ -10,6 +10,7 @@
 - Fixed (`RightKitAIUsage`): a rename made while the last one was stamped by another computer's slightly fast clock is the newest again.
 - Changed: the vault root key is stored for the current Face ID or Touch ID set only. A device with a passcode but no biometrics is refused at enrolment; before, it enrolled and could never read the key.
 - A vault cannot be installed while an unlock is reading the key, nor unlocked while one is being installed: the old key could replace the new one.
+- Asking to unlock or enrol while the vault is open locks it first, so a cancelled or refused prompt leaves no key in memory.
 - A passkey is made in the app only with the website's own request (`clientDataHash`, 32 bytes). `PasskeyRegistrationHandoff` does not carry one, so a hand-off alone cannot make a passkey yet.
 
 ## 0.14.1 - 2026-12-27

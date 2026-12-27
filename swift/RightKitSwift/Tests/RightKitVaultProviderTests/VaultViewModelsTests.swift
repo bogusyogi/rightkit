@@ -586,6 +586,78 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(active, newKey)
     }
 
+    @MainActor
+    func testCancellingAnUnlockAskedForWhileOpenLeavesNoKey() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore()
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: library)
+        var locks = 0
+        controller.registerOnLock { locks += 1 }
+        let opened = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(opened)
+
+        keys.readFailure = .userCancelled
+        let again = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(again)
+        XCTAssertEqual(controller.phase, .locked)
+        XCTAssertFalse(controller.isUnlocked)
+        XCTAssertEqual(locks, 1)
+        do {
+            _ = try await controller.withActiveRootKey { $0 }
+            XCTFail("a session that is not open must not hold a key")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error, .needsApp(.notEnrolled))
+        }
+        let before = await store.replaces.count
+        await controller.notifyVaultMutated()
+        let after = await store.replaces.count
+        XCTAssertEqual(after, before)
+    }
+
+    @MainActor
+    func testAFailedEnrolmentAskedForWhileOpenLeavesNoKey() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore()
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: library)
+        var locks = 0
+        controller.registerOnLock { locks += 1 }
+        let opened = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(opened)
+
+        library.enrolledKey = Data([1])
+        let enrolled = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        XCTAssertFalse(enrolled)
+        XCTAssertEqual(controller.phase, .biometricsInvalidated)
+        XCTAssertFalse(controller.isUnlocked)
+        XCTAssertEqual(locks, 1)
+        do {
+            _ = try await controller.withActiveRootKey { $0 }
+            XCTFail("a session that is not open must not hold a key")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error, .needsApp(.notEnrolled))
+        }
+        let before = await store.replaces.count
+        await controller.notifyVaultMutated()
+        let after = await store.replaces.count
+        XCTAssertEqual(after, before)
+    }
+
     // MARK: 5. Vault Browser & Generator View Models
 
     @MainActor

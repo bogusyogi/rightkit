@@ -179,6 +179,7 @@ public final class VaultSessionLockController {
             lastError = "The vault is still being set up."
             return false
         }
+        lockIfOpen()
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path), rootKeys.exists() else {
             phase = .unpaired
             lastError = "No enrolled vault found on this device."
@@ -293,6 +294,7 @@ public final class VaultSessionLockController {
             lastError = "The vault is still being set up."
             return false
         }
+        lockIfOpen()
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) else {
             lastError = "No local vault file to enrol."
             return false
@@ -440,6 +442,13 @@ public final class VaultSessionLockController {
         }
         inFlightSyncTask = task
         return task
+    }
+
+    /// Asking for the key again ends the open session first, so a refused or cancelled prompt leaves no key behind.
+    private func lockIfOpen() {
+        guard isUnlocked else { return }
+        beginLockTransition()
+        _ = enqueueSyncHostLock()
     }
 
     private func beginLockTransition() {
