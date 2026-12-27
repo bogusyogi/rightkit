@@ -50,6 +50,8 @@ public final class VaultSessionLockController {
 
     /// Sign-outs that have not yet removed the vault copy and its key.
     @ObservationIgnored private var signOutsPending = 0
+    /// True while a new vault copy and key are being installed. An unlock then could read the old key and write it back.
+    @ObservationIgnored private var isAdopting = false
 
     public init(
         vaultURL: URL?,
@@ -173,6 +175,10 @@ public final class VaultSessionLockController {
             lastError = "Sign-out is still finishing."
             return false
         }
+        guard !isAdopting else {
+            lastError = "The vault is still being set up."
+            return false
+        }
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path), rootKeys.exists() else {
             phase = .unpaired
             lastError = "No enrolled vault found on this device."
@@ -249,6 +255,9 @@ public final class VaultSessionLockController {
     public func adoptEnrolledVault(sealedVault: Data, rootKey: Data) async throws {
         guard rootKey.count == 32 else { throw ProviderError.failed("root key must be 32 bytes") }
         guard signOutsPending == 0 else { throw ProviderError.failed("sign-out is still finishing") }
+        guard !isAskingBiometry, !isAdopting else { throw ProviderError.failed("another unlock is still finishing") }
+        isAdopting = true
+        defer { isAdopting = false }
         let generation = lockGeneration
         var ownedKey: Data? = rootKey.withUnsafeBytes { Data($0) }
         defer { zeroizeOptional(&ownedKey) }
@@ -275,8 +284,13 @@ public final class VaultSessionLockController {
     /// via `rkvp_vault_enrol` (host app only; never called from the extension).
     @discardableResult
     public func enrolWithPassphrase(password: String, secretKey: String) async -> Bool {
+        guard !isAskingBiometry else { return false }
         guard signOutsPending == 0 else {
             lastError = "Sign-out is still finishing."
+            return false
+        }
+        guard !isAdopting else {
+            lastError = "The vault is still being set up."
             return false
         }
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) else {
@@ -323,7 +337,8 @@ public final class VaultSessionLockController {
     /// Notifies `ProviderSyncHost` after a host-app write (new login or passkey) so `ASCredentialIdentityStore`
     /// atomically reflects the latest vault copy, serialized with lock and sign-out operations.
     public func notifyVaultMutated() async {
-        guard let vaultURL, let syncHost,
+        // A vault being installed refreshes the identities itself, with the new key.
+        guard !isAdopting, let vaultURL, let syncHost,
               let syncKey = WipedKey(activeRootKey),
               let sealed = try? Data(contentsOf: vaultURL) else { return }
         let generation = lockGeneration
