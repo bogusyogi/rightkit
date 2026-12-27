@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New: `update::github::GitHubUpdates` (feature `update-free`): the update service of a public app released on GitHub. It reads `latest.json` from the repository's newest release and follows GitHub's own redirects, at most two, to `github.com` and `release-assets.githubusercontent.com` only. Signature, key rotation and downgrade checks are the suite's. Every other update client still follows no redirect. Not compiled.
+
 ## 0.9.8
 
 - Fixed: on macOS a window in a hidden or background QA session is fully transparent. It was opaque below the other windows, so it showed on a free desktop and while it was maximized. Its page keeps drawing.

@@ -1,8 +1,8 @@
 //! Concrete PK13 transport over tauri-plugin-updater's signature verifier & installer.
 //! Construct after installing the app's existing updater plugin. Endpoints, signing key &
 //! timeout are native configuration; no updater plugin IPC permission is needed by a renderer.
-//! All redirects fail closed, including redirects between allowed hosts. Headers are authorized
-//! separately for check & download, then removed from the cached native update object.
+//! All redirects fail closed, including redirects between allowed hosts; only `update::github` has a client that
+//! follows some. Headers are authorized separately for check & download, then removed from the cached native update object.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -116,6 +116,8 @@ pub struct TauriUpdateTransport {
     /// Every updater key a release may be signed with; empty means the one key of `config`.
     #[cfg(feature = "update-license")]
     keys: Vec<rightkit_license::suite_api::UpdaterKey>,
+    /// The HTTP policy of check and download: [`client_policy`], except for a source with one of its own.
+    client: fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
     // One check generation only. UpdateHost invalidates older handles on its next check.
     checked: Mutex<Option<(ReleaseInfo, Update)>>,
 }
@@ -151,6 +153,7 @@ impl TauriUpdateTransport {
             config,
             #[cfg(feature = "update-license")]
             keys: Vec::new(),
+            client: client_policy,
             checked: Mutex::new(None),
         })
     }
@@ -176,6 +179,16 @@ impl TauriUpdateTransport {
         let mut transport = Self::new(app, config)?;
         transport.keys = keys;
         Ok(transport)
+    }
+
+    /// The client of the GitHub source (`update::github`). The release-status read keeps [`client_policy`].
+    #[cfg(feature = "update-free")]
+    pub(super) fn with_client(
+        mut self,
+        client: fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+    ) -> Self {
+        self.client = client;
+        self
     }
 
     /// Accept every updater key the Right Suite contract lists, in addition to the key of the
@@ -208,7 +221,7 @@ impl TauriUpdateTransport {
             .map_err(map_plugin_error)?
             .pubkey(public_key)
             .timeout(self.config.check_timeout)
-            .configure_client(client_policy)
+            .configure_client(self.client)
             .version_comparator(|current, release| release.version > current)
             .build()
             .map_err(map_plugin_error)?;
