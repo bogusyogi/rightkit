@@ -27,7 +27,7 @@ function withClock(iso, fn) {
 }
 
 const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull, GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" };
-const git = (root, ...args) => execFileSync("git", ["-C", root, "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], { env: gitEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).toString();
+const git = (root, ...args) => execFileSync("git", ["-C", root, "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", ...args], { env: gitEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).toString();
 function put(root, rel, text) { const file = path.join(root, ...rel.split("/")); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); }
 
 function materialize(def, base) {
