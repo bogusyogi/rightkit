@@ -62,6 +62,7 @@ pub mod sendlog;
 pub mod serve;
 pub mod store;
 mod tail;
+mod thread_proof;
 pub mod trace;
 pub mod trace_view;
 #[cfg(feature = "harness-vectors")]
@@ -2055,6 +2056,9 @@ fn prove_caller_noting(
                         .as_str(),
                     ));
                 }
+                if CAPTURING_SENDER.get() {
+                    thread_proof::remember(Some((&id, &kind)));
+                }
                 let word: String = kind
                     .chars()
                     .take(1)
@@ -2063,7 +2067,10 @@ fn prove_caller_noting(
                     .collect();
                 return Ok((
                     Caller {
-                        name: listed.map_or_else(|| format!("{word} chat"), sender_name_of),
+                        name: listed.map_or_else(
+                            || format!("{word} chat {}", id.chars().take(8).collect::<String>()),
+                            sender_name_of,
+                        ),
                         id,
                         reply_socket: None,
                         detected: false,
@@ -2090,6 +2097,7 @@ pub fn identify(
     env: &dyn Fn(&str) -> Option<String>,
     from: Option<&str>,
 ) -> Result<Caller, ChatError> {
+    thread_proof::remember(None);
     SENDER_PROCESSES.with(|found| found.borrow_mut().clear());
     let caller_of = |s: &LocalSession| Caller {
         id: s.id.clone(),
@@ -2153,10 +2161,12 @@ pub fn identify(
     let claude_variables = CLAUDE_VARIABLES
         .iter()
         .any(|name| env(name).is_some_and(|value| !value.trim().is_empty()));
-    let note = note.or_else(|| {
-        (caller.id == CLI_CALLER_ID && claude_variables)
-            .then(|| "cli_with_claude_variables".to_string())
-    });
+    let note = note
+        .or_else(|| thread_proof::harness(&caller.id).map(|kind| format!("{kind}_harness_only")))
+        .or_else(|| {
+            (caller.id == CLI_CALLER_ID && claude_variables)
+                .then(|| "cli_with_claude_variables".to_string())
+        });
     if let Some(note) = note {
         if caller.id == CLI_CALLER_ID && claude_variables {
             sendlog::event(
@@ -4623,7 +4633,17 @@ fn outgoing_envelope(
         Some(stamp) => env.stamped(stamp.clone()),
         None => env,
     };
-    env.verified = from.detected;
+    // Thread proof covers just this outgoing message. Never use it as a
+    // process identity, to authorize a different operation or to stamp words.
+    let proof = thread_proof::take(id, &from.id);
+    if let Some(kind) = proof.as_ref() {
+        env.from.harness.clone_from(kind);
+    } else if env.from.harness.is_empty()
+        && let Some(kind) = thread_proof::harness(&from.id)
+    {
+        env.from.harness = kind;
+    }
+    env.verified = from.detected || proof.is_some();
     env.mode = from_chat.mode.unwrap_or_default().to_string();
     Ok(env)
 }

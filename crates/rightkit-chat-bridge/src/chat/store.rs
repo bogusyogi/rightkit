@@ -1320,6 +1320,29 @@ impl Store {
             .collect()
     }
 
+    pub(super) fn save_thread_proof(
+        &self,
+        path: &Path,
+        value: &serde_json::Value,
+    ) -> io::Result<()> {
+        let _guard = self.lock(path)?;
+        self.save_record(path, value)
+    }
+
+    /// Check and spend in one critical section. Two simultaneous attempts
+    /// can never both use the same tool receipt.
+    pub(super) fn consume_thread_proof(
+        &self,
+        path: &Path,
+        expected: &serde_json::Value,
+    ) -> io::Result<()> {
+        let _guard = self.lock(path)?;
+        if self.read_record::<serde_json::Value>(path).as_ref() != Some(expected) {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        fs::remove_file(path)
+    }
+
     /// Delete a record file; a missing one is fine.
     pub fn remove_record(&self, path: &Path) {
         let _ = fs::remove_file(path);
