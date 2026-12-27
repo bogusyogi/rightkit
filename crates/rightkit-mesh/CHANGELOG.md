@@ -2,6 +2,8 @@
 
 ## 0.3.0 (unpublished)
 
+- Fixed: a peer reached at a private address on another subnet (a VPN, a routed network) was labelled nearby, which also let `on_live_nearby_path` pass for it. Nearby now needs the same network, as `path_is_nearby` already did; a private address alone counts only when the path names no local address. Tested on Linux only.
+- Fixed: after a peer left the network, each new relay dial waited 2 s for a direct path for up to ten minutes. A failed wait is now remembered: no wait for a minute, then the short one. Tested on Linux only.
 - `RegistryTrust::members_and_ended`: active devices and the ids of revoked ones, from one read. Written, not compiled.
 - Additive, moved from a host, written, not compiled: `MeshCounts::record`.
 - **Breaking:** `PeerTrust::{peer, peer_by_device, members}` return `Result` and `PeerTrust::is_revoked` is new and required: an unreadable device registry is an error, no longer "no devices". Gates still refuse on it; a mailbox pull acknowledges nothing further and stops, an owed receipt stays owed and the allow list is not sent. `MailQueue::round` reads the paired devices itself (the `members` argument is gone). An item from an unknown sender stays in the mailbox until it expires; only a revoked sender's is dropped. Such items at the head of the mailbox are fetched once, not on every pull, until their sender is paired or revoked. `Mesh::connect` and `connect_shared` answer `MeshError::Store`, not `NotPaired`, when the registry cannot be read. `mailbox::store::Limits` gains `sender_parts` (default 4): one sender may fill at most a quarter of a mailbox. Not compiled, not tested.
