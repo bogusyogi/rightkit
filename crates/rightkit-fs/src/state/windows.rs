@@ -1,8 +1,9 @@
 //! Native bindings match winternl.h/winbase.h. No path is retained for operations.
 use super::{DirEntry, EntryKind, EntryStat, StateOptions};
-use crate::atomic::{SyncLevel, SyncPolicy};
+use crate::atomic::{RetryPolicy, SyncLevel, SyncPolicy};
 use crate::error::{FsError, Result};
 use crate::private::{discard_unverified_owner_only, verify_owner_only_handle, SecurityDescriptor};
+use crate::transient::retry_by;
 use std::ffi::{c_void, OsStr};
 use std::fs::File;
 use std::io;
@@ -12,6 +13,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
+use std::time::Duration;
 
 type Handle = *mut c_void;
 const READ_ATTRIBUTES: u32 = 0x80;
@@ -417,8 +419,28 @@ fn component(name: &OsStr) -> Result<Vec<u16>> {
     Ok(name.encode_wide().collect())
 }
 
+/// How long a directory open waits for the handle that created the directory: about a second.
+/// A private creation holds `DELETE` until its descriptor is verified, and a handle here
+/// does not share delete by default, so a second creator or opener is refused with `ERROR_SHARING_VIOLATION` until then.
+const CREATOR_HOLD: RetryPolicy = RetryPolicy {
+    attempts: 100,
+    delay: Duration::from_millis(10),
+};
+const LIST_DIRECTORY: u32 = 1;
+
+fn is_sharing_violation(error: &FsError) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    matches!(error, FsError::Io { source, .. } if source.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+}
+
 impl Dir {
     fn open_path(path: &Path, config: Config, share: u32) -> Result<Self> {
+        retry_by(CREATOR_HOLD, is_sharing_violation, || {
+            Self::open_path_once(path, config, share)
+        })
+    }
+
+    fn open_path_once(path: &Path, config: Config, share: u32) -> Result<Self> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         if wide[..wide.len() - 1].contains(&0) {
             return Err(FsError::BadName(path.display().to_string()));
@@ -493,7 +515,27 @@ impl Dir {
 
     /// [`open_at`](Self::open_at) with the file share mode (directories always use the configured
     /// directory share) and what the opened child must be.
+    ///
+    /// Opening a directory to walk into it waits out a concurrent creator ([`CREATOR_HOLD`]). An
+    /// open that asks for more (a removal) is not repeated: there "in use" is the answer.
     fn open_at_with(
+        &self,
+        entry_name: &OsStr,
+        access: u32,
+        disposition: u32,
+        options: u32,
+        share_file: u32,
+        check: Check,
+    ) -> Result<File> {
+        let walks_in = options & DIRECTORY_FILE != 0 && access == LIST_DIRECTORY;
+        retry_by(
+            CREATOR_HOLD,
+            |error| walks_in && is_sharing_violation(error),
+            || self.open_at_once(entry_name, access, disposition, options, share_file, check),
+        )
+    }
+
+    fn open_at_once(
         &self,
         entry_name: &OsStr,
         access: u32,
@@ -574,7 +616,7 @@ impl Dir {
                 io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(result) } as i32);
             if create_only && error.kind() == io::ErrorKind::AlreadyExists {
                 return self
-                    .open_at_with(entry_name, access, FILE_OPEN, options, share_file, check);
+                    .open_at_once(entry_name, access, FILE_OPEN, options, share_file, check);
             }
             return Err(if error.kind() == io::ErrorKind::AlreadyExists {
                 FsError::AlreadyExists(shown.to_path_buf())

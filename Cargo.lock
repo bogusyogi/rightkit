@@ -13133,7 +13133,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "blake3",
  "libc 0.2.191",
