@@ -105,6 +105,14 @@ pub fn sign_enrol(
     ))
 }
 
+/// An owner device's signature, 128 hex, over changes to the access list a relay keeps itself:
+/// `rightkit-relay-access-v1`, the relay's host and the SHA-256 of the request body in hex, joined
+/// by line feeds.
+pub fn sign_relay_access(identity: &DeviceIdentity, host: &str, body: &[u8]) -> String {
+    let digest = rightkit_fs::digest::sha256_bytes(body);
+    identity.sign(format!("rightkit-relay-access-v1\n{host}\n{digest}").as_bytes())
+}
+
 /// Checks a guest's proof: every field well formed, the guest key distinct from the bootstrap and
 /// minting keys, and the signature valid under the guest key.
 pub fn verify_enrol(

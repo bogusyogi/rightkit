@@ -14,6 +14,7 @@ use rightkit_mesh::pair_stream::PairSlot;
 
 use crate::error::HostError;
 use crate::ports::Ports;
+use crate::relay_access::AccessPace;
 
 /// Who is at the other end of a request.
 pub(crate) enum Peer<'a> {
@@ -74,6 +75,12 @@ pub(crate) struct Shared {
     pub(crate) check_key_announced: Mutex<Option<String>>,
     pub(crate) pump_due: Mutex<Instant>,
     pub(crate) pump_running: AtomicBool,
+    /// Held around every read-change-write of the relay access list.
+    pub(crate) access_io: Mutex<()>,
+    pub(crate) access_pace: Mutex<AccessPace>,
+    pub(crate) access_running: AtomicBool,
+    /// The relay that answered it keeps no access list.
+    pub(crate) access_absent: Mutex<Option<String>>,
     pub(crate) mail_due: Mutex<Instant>,
     pub(crate) mail_running: AtomicBool,
     pub(crate) mail_woke: AtomicBool,

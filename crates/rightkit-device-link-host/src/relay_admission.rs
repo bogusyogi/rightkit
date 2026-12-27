@@ -215,6 +215,7 @@ impl Shared {
             json!({ "op": "close", "pairingId": pairing_id }),
             now_ms().saturating_add(window),
         );
+        self.relay_access_close(&core.link, pairing_id);
     }
 
     pub(crate) fn relay_admit_refresh(self: &Arc<Self>) {
@@ -261,10 +262,11 @@ impl Shared {
             }),
             guest_until,
         );
-        if ids.is_empty() {
+        let listed = self.relay_access_admit(&pairing_id, &guest, guest_until);
+        if ids.is_empty() && !listed {
             return Err(HostError::new(
                 "no_server",
-                "no computer in this circle is marked server to decide relay admission",
+                "the relay keeps no access list and no computer in this circle is marked server to decide its admission",
             ));
         }
         log::info("device.relay.enrolled", json!({ "servers": ids.len() }));
@@ -274,7 +276,7 @@ impl Shared {
                 .with_outbox(|outbox| outbox.load())
                 .iter()
                 .any(|e| ids.contains(&e.id));
-            if !waiting {
+            if !waiting && (!listed || self.relay_access_taken(&guest)) {
                 return Ok(json!({ "relay": "sent" }));
             }
             if Instant::now() >= deadline {

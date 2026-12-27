@@ -487,7 +487,12 @@ impl Shared {
                         }),
                         slot.expires_at_ms,
                     );
-                    if sent.is_empty() {
+                    let listed = self.relay_access_admit(
+                        &slot.pairing_id,
+                        &hex(&bootstrap),
+                        slot.expires_at_ms,
+                    );
+                    if sent.is_empty() && !listed {
                         "no_server"
                     } else {
                         "queued"

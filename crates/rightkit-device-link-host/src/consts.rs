@@ -32,6 +32,15 @@ pub(crate) const CIRCLE_REVOKE: &str = "device.circle.revoke";
 pub(crate) const CIRCLE_CHECKKEY: &str = "device.circle.checkkey";
 pub(crate) const CIRCLE_WIPE: &str = "device.circle.wipe";
 pub(crate) const RELAY_ADMIT: &str = "device.relay.admit";
+/// The changes this computer signed for the relay's access list (`relay_access.rs`).
+pub(crate) const RELAY_ACCESS_FILE: &str = "relay-access.json";
+/// The most changes one request may carry; the relay refuses more.
+pub(crate) const RELAY_ACCESS_BATCH: usize = 256;
+pub(crate) const RELAY_ACCESS_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const RELAY_ACCESS_RETRY_MIN: Duration = Duration::from_secs(5);
+pub(crate) const RELAY_ACCESS_RETRY_MAX: Duration = Duration::from_secs(600);
+/// How long a relay that keeps no list is left alone.
+pub(crate) const RELAY_ACCESS_ABSENT: Duration = Duration::from_secs(3600);
 pub(crate) const RELAY_ADMIT_STATE_FILE: &str = "relay-admit-state.json";
 pub(crate) const RELAY_ADMIT_PER_MINTER: usize = 16;
 pub(crate) const RELAY_ADMIT_TOTAL: usize = 64;

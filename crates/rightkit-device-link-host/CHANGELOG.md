@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unpublished)
 
+- Additive. The access list of a relay that keeps its own (`@rightkit/relay-worker`): a computer whose owner set the relay signs and sends each change to `/access`: paired devices, guest links, guests, and their removal. A relay that answers 404 is asked again an hour later, so the owner's own `iroh-relay` keeps working as before. A guest no longer needs a circle member marked server when the relay keeps the list. New file `relay-access.json`; new dependency `rightkit-http`.
 - Fixed: an unreadable phone setting is refused, not defaulted: read is deny, the chats switch is off and receive is off; an unset setting keeps its default. Not compiled.
 - Security, written, not compiled: unpairing a phone ends the admin command it approved. `device.revoke` answers `stop_unconfirmed` where that cannot be confirmed (the phone is unpaired all the same); a phone revoked from elsewhere gives the event `device.phone.stop_unconfirmed` (`{deviceId, message}`).
 

@@ -22,6 +22,7 @@ use crate::pairing::{
 };
 use crate::peer_calls::{EngineChat, chat_call, chat_links, claude_usage_computers};
 use crate::ports::{DeviceHostInit, Ports};
+use crate::relay_access::AccessPace;
 use crate::share_link::PhoneInbox;
 use crate::shared::{HostState, Shared};
 use crate::util::{lock, now_ms};
@@ -162,6 +163,7 @@ fn controller(shared: Arc<Shared>) {
             "relay_admit_refresh",
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 shared.relay_admit_refresh();
+                shared.relay_access_if_due();
             })),
         );
         let mut woken = lock(&shared.wake.0);
@@ -269,6 +271,10 @@ impl DeviceLinkHost {
             check_key_announced: Mutex::new(None),
             pump_due: Mutex::new(Instant::now()),
             pump_running: AtomicBool::new(false),
+            access_io: Mutex::new(()),
+            access_pace: Mutex::new(AccessPace::default()),
+            access_running: AtomicBool::new(false),
+            access_absent: Mutex::new(None),
             mail_due: Mutex::new(Instant::now()),
             mail_running: AtomicBool::new(false),
             mail_woke: AtomicBool::new(false),
