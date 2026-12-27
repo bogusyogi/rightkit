@@ -696,6 +696,25 @@ extern "C" fn eval_done(blk: *mut Blk, result: Id, err: Id) {
     }
 }
 
+/// Runs a script without making it a user gesture. The public calls do: the page then sees a click
+/// while the script runs, and a real click made just before it stops counting afterwards.
+/// `body` says that `js` is the body of an async function.
+unsafe fn run_script(wk: Id, js: &str, body: bool, done: *mut Blk) {
+    const QUIET: &str = "_evaluateJavaScript:asAsyncFunction:withSourceURL:withArguments:forceUserGesture:inFrame:inWorld:completionHandler:";
+    let nil: Id = std::ptr::null_mut();
+    let world = msg!(Id; class("WKContentWorld"), "pageWorld");
+    let args = msg!(Id; class("NSDictionary"), "dictionary");
+    if msg!(bool; wk, "respondsToSelector:", Sel = sel(QUIET)) {
+        msg!((); wk, QUIET, Id = nsstring(js), bool = body, Id = nil, Id = args, bool = false,
+            Id = nil, Id = world, *mut Blk = done);
+    } else if body {
+        msg!((); wk, "callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:",
+            Id = nsstring(js), Id = args, Id = nil, Id = world, *mut Blk = done);
+    } else {
+        msg!((); wk, "evaluateJavaScript:completionHandler:", Id = nsstring(js), *mut Blk = done);
+    }
+}
+
 pub fn eval<R: Runtime>(win: &WebviewWindow<R>, js: &str) -> Result<String, String> {
     eval_with_timeout(win, js, Duration::from_secs(15))
 }
@@ -711,7 +730,7 @@ pub fn eval_with_timeout<R: Runtime>(
         let wk = pv.inner();
         let data = Box::into_raw(Box::new(tx)) as *mut c_void;
         let mut b = block(eval_done as *const c_void, data);
-        msg!((); wk, "evaluateJavaScript:completionHandler:", Id = nsstring(&js), *mut Blk = &mut b);
+        run_script(wk, &js, false, &mut b);
     })
     .map_err(|e| e.to_string())?;
     rx.recv_timeout(timeout)
@@ -729,10 +748,7 @@ pub fn wait_slice<R: Runtime>(
         let wk = pv.inner();
         let data = Box::into_raw(Box::new(tx)) as *mut c_void;
         let mut b = block(eval_done as *const c_void, data);
-        let world = msg!(Id; class("WKContentWorld"), "pageWorld");
-        let args = msg!(Id; class("NSDictionary"), "dictionary");
-        msg!((); wk, "callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:",
-            Id = nsstring(&body), Id = args, Id = std::ptr::null_mut(), Id = world, *mut Blk = &mut b);
+        run_script(wk, &body, true, &mut b);
     })
     .map_err(|e| e.to_string())?;
     rx.recv_timeout(timeout)
@@ -749,7 +765,7 @@ struct Chain {
 
 unsafe fn chain_eval(chain: *mut Chain, js: &str, done: extern "C" fn(*mut Blk, Id, Id)) {
     let mut b = block(done as *const c_void, chain as *mut c_void);
-    msg!((); (*chain).wk, "evaluateJavaScript:completionHandler:", Id = nsstring(js), *mut Blk = &mut b);
+    run_script((*chain).wk, js, false, &mut b);
 }
 
 fn eval_outcome(result: Id, err: Id) -> Result<String, String> {

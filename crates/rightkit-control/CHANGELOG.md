@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.15
+
+- Fix: on macOS, reading the page no longer acts as a person's click. Before, a read right after `click` cancelled that click for the page, so a link or a copy that needs a click failed now and then; a read also gave the page a click nobody made.
 ## 0.6.14
 - **Security, not compiled:** on macOS a key press waiting on a stalled main thread could fire after the caller had been told it failed, and be sent twice. Keys are now sent only if the main thread takes them within the order's time.
 - Fix: the published crate did not compile with `live-window-test`; the file that feature reads is now in the package. Not compiled.
