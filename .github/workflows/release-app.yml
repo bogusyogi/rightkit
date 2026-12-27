@@ -1,0 +1,198 @@
+# Packages a built app on a Mac and a Windows runner, signs it, and with `upload` on puts it on R2 (r2-upload/README.md).
+#
+# It compiles no app. The app can be built anywhere, Linux included. Whoever built it puts it in the app repository, as a draft release
+# named built-<full commit>, with one archive for each system:
+#   built-mac.tar.gz      the .app, at the top
+#   built-windows.tar.gz  the .exe, at the top, and whatever else Tauri packs that is not in the repository, at its place in the repository
+# The archives stay in the app's repository, which is mostly private: this one is public, and so are its workflow artifacts. Nothing is stored here.
+name: release-app
+run-name: "release-app ${{ inputs.app }} @ ${{ inputs.commit }} (${{ inputs.systems }}, ${{ inputs.tier }}, ${{ inputs.upload && 'UPLOAD' || 'dry run' }})"
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: App repository
+        required: true
+        type: choice
+        options: [bogusyogi/heardright, Orthic-Labs/viewright, bogusyogi/mailright]
+      commit:
+        description: Full commit the app was built from
+        required: true
+        type: string
+      config:
+        description: The app's packaging settings, in its repository
+        default: right-package.json
+        type: string
+      systems:
+        description: Which systems to package for
+        required: true
+        type: choice
+        options: [mac and windows, mac, windows]
+      tier:
+        description: Update tier, chosen explicitly
+        required: true
+        type: choice
+        options: [patch, update]
+      notes:
+        description: Release notes
+        default: ""
+        type: string
+      upload:
+        description: Put it on R2 for customers. Off is a dry run, which only reads.
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  id-token: write # Azure signs for this run of this workflow; no Azure key is stored
+concurrency:
+  group: release-app-${{ inputs.app }}
+  cancel-in-progress: false
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.systems == 'mac' && '["mac"]' || inputs.systems == 'windows' && '["windows"]' || '["mac","windows"]') }}
+    runs-on: ${{ matrix.system == 'mac' && 'macos-26' || 'windows-2025' }}
+    environment: release
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      COMMIT: ${{ inputs.commit }}
+      CONFIG: ${{ inputs.config }}
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - name: Refuse a malformed request
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full lowercase commit"; exit 1; }
+          [[ "$CONFIG" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*\.json$ && "$CONFIG" != *..* ]] || { echo "::error::config must be a .json file inside the repository"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rightkit
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.app }}
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.APP_REPO_TOKEN }}
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: rightkit/r2-upload/go.mod
+          cache: false
+      - name: Build the two tools
+        working-directory: rightkit/r2-upload
+        run: go build -trimpath -o "$RUNNER_TEMP/tools/" ./cmd/right-package ./cmd/right-upload
+      - name: Install 7-Zip where the runner has none
+        if: ${{ matrix.system == 'mac' }}
+        run: command -v 7zz || brew install sevenzip
+      - name: Get the built app
+        env:
+          APP: ${{ inputs.app }}
+          GH_TOKEN: ${{ secrets.APP_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release download "built-$COMMIT" -R "$APP" --pattern "built-$SYSTEM.tar.gz" --dir built
+          tar -xzf "built/built-$SYSTEM.tar.gz" -C app
+          # What was built is added to the commit; it does not change it.
+          changed="$(git -C app status --porcelain --untracked-files=no)"
+          [ -z "$changed" ] || { echo "::error::the archive changes files of the commit: $changed"; exit 1; }
+          shopt -s nullglob
+          if [ "$SYSTEM" = mac ]; then found=(app/*.app); else found=(app/*.exe); fi
+          [ "${#found[@]}" -eq 1 ] || { echo "::error::the archive must hold one app at the top, not ${#found[@]}"; exit 1; }
+          echo "BUILT=$PWD/${found[0]}" >> "$GITHUB_ENV"
+
+      - name: Install the Apple certificate in a temporary keychain
+        if: ${{ matrix.system == 'mac' }}
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          certificate="$RUNNER_TEMP/apple.p12"
+          keychain="$RUNNER_TEMP/apple.keychain-db"
+          printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$APPLE_KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$APPLE_KEYCHAIN_PASSWORD" "$keychain"
+          security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$APPLE_KEYCHAIN_PASSWORD" "$keychain" > /dev/null
+          security list-keychain -d user -s "$keychain"
+          rm -f "$certificate"
+      - name: Package for Mac
+        if: ${{ matrix.system == 'mac' }}
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/apple-api-key.p8"
+          trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+          (umask 077 && printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$APPLE_API_KEY_PATH")
+          "$RUNNER_TEMP/tools/right-package" --app "$BUILT" --commit "$COMMIT" --out "$RUNNER_TEMP/package/mac" "app/$CONFIG"
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: ${{ matrix.system == 'windows' }}
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        if: ${{ matrix.system == 'windows' }}
+        with:
+          version: 12.29.0
+      - name: Install Tauri and the installer template from the app's lock
+        if: ${{ matrix.system == 'windows' }}
+        run: |
+          set -euo pipefail
+          project="$(jq -er .windows.project "app/$CONFIG")"
+          cd "$(dirname "app/$CONFIG")/$project"
+          pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+      - name: Install Microsoft's signing tools
+        if: ${{ matrix.system == 'windows' }}
+        run: |
+          set -euo pipefail
+          install() {
+            local id="$1" version="$2" sha256="$3" name file
+            name="$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]')"
+            file="$RUNNER_TEMP/$name.zip"
+            curl --fail --silent --show-error --location --retry 3 --output "$file" "https://api.nuget.org/v3-flatcontainer/$name/$version/$name.$version.nupkg"
+            echo "$sha256  $file" | sha256sum --check --strict
+            7z x -y "-o$(cygpath -w "$LOCALAPPDATA")\\AzureArtifactSigningTools\\$id" "$(cygpath -w "$file")" > /dev/null
+          }
+          install Microsoft.ArtifactSigning.Client 1.0.128 74bd7d27e6ce1051409c38d9b46bc8df0400ecd643d51ffbf2ac00869061e40b
+          install Microsoft.Windows.SDK.BuildTools 10.0.28000.1839 b9a0299eac4cd2495745971939c989f3197a39b58f228dafa7a61e5928bbcbdf
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        if: ${{ matrix.system == 'windows' }}
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Package for Windows
+        if: ${{ matrix.system == 'windows' }}
+        env:
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          "$RUNNER_TEMP/tools/right-package" --app "$BUILT" --commit "$COMMIT" --out "$RUNNER_TEMP/package/windows" "app/$CONFIG"
+
+      - name: Upload to R2, or say what an upload would do
+        env:
+          APPLY: ${{ inputs.upload && '--apply' || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RIGHTAPPS_RELEASE_TOKEN: ${{ secrets.RIGHTAPPS_RELEASE_TOKEN }}
+          RIGHT_RELEASE_NOTES: ${{ inputs.notes }}
+          TIER: ${{ inputs.tier }}
+        run: '"$RUNNER_TEMP/tools/right-upload" --tier "$TIER" ${APPLY:+"$APPLY"} "$RUNNER_TEMP/package/$SYSTEM"'

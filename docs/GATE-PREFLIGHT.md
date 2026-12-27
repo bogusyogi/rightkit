@@ -26,6 +26,7 @@ Every committed workflow job appears once below. The repository rule refuses a n
 | chrome-pins.yml | record | Workflow inventory | Chrome download, hash and recording |
 | ffmpeg-windows.yml | build | Workflow inventory | Windows binary production |
 | measure-build.yml | plan, measure | Build measurement contract tests | Times of real builds; publishes nothing |
+| release-app.yml | package | Dispatch only, secrets per step, no stored output, upload off by default | Signing, notarizing, packaging, authorized upload |
 | publish-app.yml | retired, publish | Workflow inventory | Actual route refusal or authorized publication |
 | publish-direct.yml | upload | Receipt contract tests | Actual baseline and upload |
 | publish-crate-owner.yml | plan, publish, check | Owner route contract tests | Lint, tests and package of each crate on its systems; the proof, the packed file, registry and credentials |

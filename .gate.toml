@@ -63,7 +63,7 @@ reads = ["package.json", "packages/release/gate/go-door.mjs", "packages/build-co
 [[check]]
 id = "ci-workflow-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/gate-preflight.test.mjs"
+cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/release-app-workflow.test.mjs"
 reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
 
 # The tests of the CI scripts run on what they read (traced): a '!' entry leaves one file out of a folder above it,
