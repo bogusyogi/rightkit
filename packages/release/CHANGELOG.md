@@ -1,4 +1,8 @@
 # Changelog
+
+## 0.6.120-rc.55
+
+- Fix: an upload refused a sealed release ("ownership evidence keyAuthority changed after build") after any commit to the repository that holds the shared approval keys, also one that left the keys alone. The upload now compares that repository's identity; the keys themselves stay bound by the key log digest, its checkpoint and the root fingerprint.
 ## 0.6.120-rc.54
 
 - Ward's repository is registered at its new address (`Orthic-Labs/ward`) in place of the old one.

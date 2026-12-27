@@ -520,6 +520,17 @@ test("plain product exceptions are read from the committed tree under a shared w
       { ...trust, keyCheckpoint: { sequence: 0, head: "a".repeat(64) } },
     ]) assert.throws(() => createCommittedOwnershipEvidenceForTest(product, { ...options, trustLoader: () => ({ enrolled: true, pending: false, protection: { ok: true }, trust: alteredTrust }) }), /key authority failed|identity does not match|key log verification failed/);
 
+    const reverify = (evidence) => verifyOwnershipEvidenceForTest(evidence, product, { ...options, committed: true, requireCleanCheckout: true });
+    writeFileSync(path.join(authority.root, "runbook.md"), "unrelated\n");
+    git(authority.root, "add", "runbook.md");
+    git(authority.root, "commit", "-qm", "an unrelated workspace commit");
+    const unrelated = reverify(built.evidence);
+    assert.equal(unrelated.ok, true, unrelated.reason);
+    assert.notEqual(unrelated.evidence.keyAuthority.commit, built.evidence.keyAuthority.commit);
+    for (const keyAuthority of [undefined, { ...built.evidence.keyAuthority, repositoryIdentity: "https://github.com/test/other" }]) {
+      assert.match(reverify({ ...built.evidence, keyAuthority }).reason, /keyAuthority changed after build/);
+    }
+
     const third = keyPair("windows", "third device");
     authority.thirdKey = third;
     authority.log.events.push(signedEvent(authority.log, { operation: "add", subject: third.record, signerKeyId: authority.rootKey.record.keyId }, authority.rootKey));
