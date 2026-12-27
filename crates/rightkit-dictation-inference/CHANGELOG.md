@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Use canonical English filler removal on raw file text & timed words together. Regenerate captions from the retained timestamps.
+
 ## 0.3.1
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.

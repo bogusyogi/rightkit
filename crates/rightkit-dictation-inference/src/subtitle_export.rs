@@ -11,7 +11,24 @@ pub fn render_srt_vtt(words: impl IntoIterator<Item = (String, f32, f32)>) -> (S
         .into_iter()
         .map(|(text, start, end)| TimedWord::from_seconds(text, start, end))
         .collect();
-    let cues = group_words(&timed, &GroupRules::default());
+    render_timed(&timed)
+}
+
+/// Apply canonical N0 to a raw file explicitly identified as English, before
+/// polish. Keep the decoder's original timestamps for the retained words.
+pub fn english_file_n0(file: &mut rightkit_dictation_core::engine::FileTranscript) {
+    use rightkit_asr::parakeet_core::detok::strip_mandatory_fillers_text_for;
+    file.text = strip_mandatory_fillers_text_for(&file.text, true);
+    let count = file.words.len();
+    file.words
+        .retain(|word| !strip_mandatory_fillers_text_for(&word.text, true).is_empty());
+    if count != file.words.len() {
+        (file.srt, file.vtt) = render_timed(&file.words);
+    }
+}
+
+fn render_timed(timed: &[TimedWord]) -> (String, String) {
+    let cues = group_words(timed, &GroupRules::default());
     (to_srt(&cues, Newline::Lf), to_vtt(&cues, Newline::Lf))
 }
 
