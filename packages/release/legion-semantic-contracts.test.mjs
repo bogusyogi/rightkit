@@ -1,4 +1,5 @@
 import "./test-support/broker-guard.mjs";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import assert from "node:assert/strict";
 import { scratchHome } from "./test-support/scratch-env.mjs";
 import { spawnSync } from "./background-process.mjs";
@@ -24,6 +25,7 @@ const fixture = (rel) => fs.readFileSync(path.join(FIXTURES, rel), "utf8");
 const env = () => Object.fromEntries(Object.entries({ ...process.env, ...FIXTURE_IDENTITY }).filter(([k]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE)$/.test(k)));
 
 function sh(cwd, args, input) {
+  if (withoutGit(cwd, args)) return "";
   const r = spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", env: env(), input });
   assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();

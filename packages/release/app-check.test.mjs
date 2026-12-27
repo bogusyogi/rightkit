@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { execFileSync, spawnSync } from "./background-process.mjs";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -27,7 +28,7 @@ const tree = (t, files) => {
   return { root, files: Object.keys(files) };
 };
 const run = (only, t, files) => runRules({ ...tree(t, files), only: [only] }).failures;
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const git = (cwd, ...args) => withoutGit(cwd, args) ? "" : execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 test("file-url refuses .pathname on an import.meta.url URL and accepts fileURLToPath", (t) => {
   // Joined at run time so this file does not itself carry the pattern the rule refuses.

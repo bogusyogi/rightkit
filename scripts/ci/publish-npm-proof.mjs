@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as checkSystems from "./check-systems.mjs";
-import { knownRed } from "./publish-batch.mjs";
+import { gitFile, knownRed, loadFiles, resolveCommit as commitOf } from "./publish-batch.mjs";
 import { githubGet } from "./github-read.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -49,24 +49,25 @@ function git(root, args) {
   return result.stdout;
 }
 
-/** The text of `file` at `commit`, or null when the commit has no such file. */
-function gitFile(root, commit, file) {
-  const result = spawnSync("git", ["-C", root, "show", `${commit}:${file}`], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
-  return result.status === 0 ? result.stdout : null;
+const listings = new Map();
+/** Every file of the commit with this full sha; callers only read the set. */
+function filesAt(root, commit) {
+  const key = JSON.stringify([root, commit]);
+  if (!listings.has(key)) listings.set(key, new Set(git(root, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter(Boolean)));
+  return listings.get(key);
 }
 
 /** The full sha of `commit` in this checkout; throws when it is not a commit of it. */
 export function resolveCommit(root, commit) {
   if (!COMMIT.test(commit)) throw new Error(`not a full commit sha: ${JSON.stringify(commit)}`);
-  const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${commit}^{commit}`], { encoding: "utf8" });
-  if (result.status !== 0) throw new Error(`not a commit of this checkout: ${commit}`);
-  return result.stdout.trim();
+  try { return commitOf(root, commit); } catch { throw new Error(`not a commit of this checkout: ${commit}`); }
 }
 
 /** The workspace packages at one commit: folder -> { name, deps } for every packages/<folder>/package.json. */
 function workspacePackages(root, commit) {
   const packages = new Map();
   const folders = git(root, ["ls-tree", "-d", "--name-only", commit, "packages/"]).split("\n").filter(Boolean);
+  loadFiles(root, commit, ["ci/known-red.json", ...folders.map((folder) => `${folder}/package.json`)]);
   for (const folder of folders) {
     const text = gitFile(root, commit, `${folder}/package.json`);
     if (text === null) continue;
@@ -108,7 +109,7 @@ const RUNS = /\bnode\s+([^\s"'`;|&)]+\.(?:mjs|js|cjs))\b/g;
  * path of those, followed as publish-proof follows the imports of its scripts. Files are read at the commit, not in the checkout.
  */
 export function outsideReads(root, commit, entries = [PACK_SCRIPT]) {
-  const tracked = new Set(git(root, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter(Boolean));
+  const tracked = filesAt(root, commit);
   const found = new Set();
   const seen = new Set();
   const stack = [...entries];
@@ -116,6 +117,7 @@ export function outsideReads(root, commit, entries = [PACK_SCRIPT]) {
     const file = stack.pop();
     if (seen.has(file)) continue;
     seen.add(file);
+    loadFiles(root, commit, [file, ...stack].filter((name) => tracked.has(name)));
     const text = tracked.has(file) ? gitFile(root, commit, file) : null;
     if (text === null) continue;
     const named = [...text.matchAll(IMPORT), ...text.matchAll(READ), ...text.matchAll(RUNS)].map((match) => match[1]);
@@ -148,7 +150,7 @@ function resolveImport(tracked, file, name) {
  * through every import to the end (an outside file's own imports are followed too). Read at the commit, not in the checkout.
  */
 export function packageReads(root, commit, packageDir) {
-  const tracked = new Set(git(root, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter(Boolean));
+  const tracked = filesAt(root, commit);
   const found = new Set();
   const seen = new Set();
   const stack = [...tracked].filter((file) => file.startsWith(`${packageDir}/`) && SOURCE_FILE.test(file));
@@ -156,6 +158,7 @@ export function packageReads(root, commit, packageDir) {
     const file = stack.pop();
     if (seen.has(file)) continue;
     seen.add(file);
+    loadFiles(root, commit, [file, ...stack]);
     const text = gitFile(root, commit, file);
     if (text === null) continue;
     for (const match of text.matchAll(RELATIVE_IMPORT)) {

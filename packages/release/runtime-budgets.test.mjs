@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import crypto from "node:crypto";
 import test from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -600,7 +601,7 @@ test("parseBudgetResult accepts exactly one well-formed RESULT budget line", () 
 
 // ---------------------------------------------------------------- real git: freshness
 
-const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (cwd, ...args) => withoutGit(cwd, args) ? "" : execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const LOCK = (serdeChecksum, tokioVersion) => `version = 4
 
 [[package]]

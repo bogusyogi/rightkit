@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { __testOnly } from "./ownership-key-authority.mjs";
 import { createKeyEvent, eventHash, keyFingerprint } from "./ownership-key-log.mjs";
 
 function git(root, ...args) {
+  if (withoutGit(root, args)) return "";
   const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();

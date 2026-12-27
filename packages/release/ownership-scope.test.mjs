@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +10,7 @@ import { iosOwnershipScope, normalizeScopeRoots, preflightOwnershipScope, projec
 import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
 
 function git(root, ...args) {
+  if (withoutGit(root, args)) return "";
   const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();

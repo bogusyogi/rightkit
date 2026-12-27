@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -66,6 +67,7 @@ function fixture({ version = "1.0.0" } = {}) {
   const origin = path.join(root, "origin.git");
   const work = path.join(root, "work");
   const git = (args, cwd = work) => {
+    if (withoutGit(cwd, args)) return "";
     const result = spawnSync("git", args, { cwd, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();

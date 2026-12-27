@@ -1,4 +1,5 @@
 import test from "node:test";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { RULES, runAppCheck } from "./app-check.mjs";
 
 const git = (cwd, ...args) => {
+  if (withoutGit(cwd, args)) return "";
   const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();

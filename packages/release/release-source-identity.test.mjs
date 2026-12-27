@@ -5,6 +5,7 @@
 // startRun); no door runs, so none of this is door-level evidence. It is unit-level evidence on every host (Mac, Dell, Linux). The door's own
 // start and end snapshot verification (row 7.08) is not exercised here. Real `rightkit-qa`, signing and a real package build are not either.
 import "./test-support/broker-guard.mjs";
+import { withoutGit } from "./test-support/fixture-git.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -29,6 +30,7 @@ import { needsRealHost } from "./test-support/real-host.mjs";
 const NATIVE_GIT = { skip: process.platform === "darwin" && needsRealHost("runs /usr/bin/git, which committed source names by path") };
 
 const git = (cwd, ...args) => {
+  if (withoutGit(cwd, args)) return "";
   const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
   assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
