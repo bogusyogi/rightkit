@@ -28,7 +28,8 @@ export function commit(dir, files, message = "change") {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     fs.writeFileSync(path.join(dir, file), text);
   }
-  git(dir, ["add", "-A"]);
+  // Git for Windows would store CRLF as LF; the fixtures are stored as written on every system.
+  git(dir, ["-c", "core.autocrlf=false", "add", "-A"]);
   git(dir, ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "commit", "-q", "-m", message]);
   return head(dir);
 }
