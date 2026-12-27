@@ -531,6 +531,17 @@ build = [
 ]
 tests = ["go vet ./...", "go test ./..."]
 
+[workspace.r2-upload-go]
+dir = "r2-upload"
+kind = "go"
+toolchain = "go1.27.5"
+extra_reads = ["packages/release/qa-control-scan.mjs"]
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-upload{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}"] },
+]
+tests = ["go vet ./...", "go test ./..."]
+
 [workspace.rundb-go]
 dir = "rundb"
 kind = "go"

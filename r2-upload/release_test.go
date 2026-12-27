@@ -1,0 +1,207 @@
+package r2upload
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const now = "2026-12-27T15:00:00.000Z"
+
+var program = append([]byte("\xcf\xfa\xed\xfe"), make([]byte, 5000)...)
+
+func zipOf(t *testing.T, name string, body []byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	w := zip.NewWriter(&out)
+	f, err := w.Create(name)
+	if err == nil {
+		_, err = f.Write(body)
+	}
+	if err != nil || w.Close() != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func tarGz(t *testing.T, name string, body []byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	z := gzip.NewWriter(&out)
+	w := tar.NewWriter(z)
+	if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(body); err != nil || w.Close() != nil || z.Close() != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// sealed writes the folder packaging leaves behind; edit changes its manifest first.
+func sealed(t *testing.T, version string, body []byte, edit func(map[string]any)) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := []any{}
+	for _, f := range []struct {
+		role, name string
+		body       []byte
+	}{
+		{"installer", "App_" + version + ".zip", zipOf(t, "App.app/Contents/MacOS/app", body)},
+		{"updater", "App.app.tar.gz", tarGz(t, "App.app/Contents/MacOS/app", body)},
+		{"updater-signature", "App.app.tar.gz.sig", []byte("signature of " + version + "\n")},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, f.name), f.body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, map[string]any{"role": f.role, "name": f.name, "sha256": hash(f.body), "sizeBytes": len(f.body)})
+	}
+	updater := func(folder string) map[string]any {
+		return map[string]any{"role": "updater", "name": "App.app.tar.gz", "signature": "App.app.tar.gz.sig", "platform": "darwin-aarch64", "key": "demo/" + folder + "/mac/current/App.app.tar.gz"}
+	}
+	m := map[string]any{"schema": 1, "app": "demo", "version": version, "platform": "mac", "rightReleaseVersion": "0.6.120",
+		"checkpoints": []string{"signed", "sealed"}, "distribution": map[string]any{"provider": "r2-rightapps"}, "files": files,
+		"routes": map[string]any{"update": []any{updater("updates")}, "patch": []any{updater("installers"),
+			map[string]any{"role": "installer", "name": "App_" + version + ".zip", "key": "demo/installers/mac/current/App.zip", "versionedKey": "demo/installers/mac/versions/" + version + "/App_" + version + ".zip"}}}}
+	if edit != nil {
+		edit(m)
+	}
+	text, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "release-manifest.json"), text, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func refused(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("want an error with %q, got %v", want, err)
+	}
+}
+
+func TestPlanRefusesWhatIsNotAFinishedR2Release(t *testing.T) {
+	routes := func(m map[string]any, tier string) map[string]any {
+		return m["routes"].(map[string]any)[tier].([]any)[0].(map[string]any)
+	}
+	for want, edit := range map[string]func(map[string]any){
+		"not signed and sealed": func(m map[string]any) { m["checkpoints"] = []string{"sealed"} },
+		"test package": func(m map[string]any) {
+			m["rightkitRegistry"] = map[string]any{"snapshot": map[string]any{"inRepoSources": []string{"x"}}}
+		},
+		"not released through R2": func(m map[string]any) {
+			m["distribution"] = map[string]any{"provider": "github-releases"}
+		},
+		"is not under demo/": func(m map[string]any) { routes(m, "patch")["key"] = "other/installers/mac/current/App.app.tar.gz" },
+		"carries a version":  func(m map[string]any) { routes(m, "patch")["key"] = "demo/installers/mac/current/App_1.2.3.app.tar.gz" },
+		"updater platform":   func(m map[string]any) { routes(m, "patch")["platform"] = "windows-x86_64" },
+		"signature file":     func(m map[string]any) { routes(m, "patch")["signature"] = "gone.sig" },
+	} {
+		_, err := NewPlan(sealed(t, "1.2.3", program, edit), Patch, "", now)
+		refused(t, err, want)
+	}
+	dir := sealed(t, "1.2.3", program, nil)
+	if err := os.WriteFile(filepath.Join(dir, "App.app.tar.gz"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewPlan(dir, Patch, "", now)
+	refused(t, err, "is not the file that was packaged")
+}
+
+func TestQACodeNeverLeaves(t *testing.T) {
+	check := func(body []byte) error {
+		plan, err := NewPlan(sealed(t, "1.2.3", body, nil), Patch, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return CheckNoQACode(plan)
+	}
+	if err := check(program); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range qaCode {
+		marks := strings.Join(kind.text[:kind.min], "\x00")
+		refused(t, check(append(program[:len(program):len(program)], marks...)), kind.name)
+		// Split over the scanner's read boundary, and as Windows wide text.
+		refused(t, check(append(append(program[:4:4], make([]byte, 4<<20-14)...), marks...)), kind.name)
+		var wide []byte
+		for _, text := range kind.text[:kind.min] {
+			wide = append(wide, utf16le(text)...)
+		}
+		refused(t, check(append(program[:len(program):len(program)], wide...)), kind.name)
+	}
+	refused(t, check([]byte("no program at all")), "found no program inside")
+}
+
+func TestQACodeIsFoundInsideRealInstallers(t *testing.T) {
+	for _, name := range []string{"qa.dmg", "qa-setup.exe"} {
+		path := filepath.Join("testdata", name)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(qaCode[0].text[0])) {
+			t.Fatalf("%s must hide the text by compression, or this test proves nothing", name)
+		}
+		_, err = scanFile(path, 0)
+		refused(t, err, "QA control server")
+		clean := filepath.Join("testdata", strings.Replace(name, "qa", "clean", 1))
+		if n, err := scanFile(clean, 0); err != nil || n == 0 {
+			t.Fatalf("%s: %d programs, %v", clean, n, err)
+		}
+		cut := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(cut, append(raw[:len(raw)/2:len(raw)/2], raw[len(raw)-512:]...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := scanFile(cut, 0); err == nil && n > 0 {
+			t.Fatalf("a damaged %s passed", name)
+		}
+	}
+}
+
+func TestQAListMatchesThePackagingTool(t *testing.T) {
+	text, err := os.ReadFile("../packages/release/qa-control-scan.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range qaCode {
+		for _, mark := range kind.text {
+			if !bytes.Contains(text, []byte(`"`+mark+`"`)) {
+				t.Errorf("packages/release/qa-control-scan.mjs no longer has %q", mark)
+			}
+		}
+	}
+}
+
+// The tool this replaces started at 303 lines and reached 97,000. This one has one job, so it has no dependencies and no other package.
+func TestStaysSmall(t *testing.T) {
+	const most = 1350
+	files, _ := filepath.Glob("*.go")
+	commands, _ := filepath.Glob("cmd/*/*.go")
+	lines := 0
+	for _, file := range append(files, commands...) {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines += bytes.Count(text, []byte("\n"))
+	}
+	if lines > most {
+		t.Errorf("%d lines; the most is %d: remove something, or put it in the Gate or the app", lines, most)
+	}
+	if mod, _ := os.ReadFile("go.mod"); bytes.Contains(mod, []byte("require")) || len(commands) != 1 {
+		t.Error("right-upload has one command and no dependencies")
+	}
+}
