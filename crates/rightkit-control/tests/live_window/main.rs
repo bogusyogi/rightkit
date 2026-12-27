@@ -18,10 +18,11 @@ mod mac {
     use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 
     type Win = WebviewWindow<Wry>;
-    const NAMES: [&str; 8] = [
+    const NAMES: [&str; 9] = [
         "keys_reach_the_page_by_name",
         "keys_edit_a_text_field",
         "a_click_is_confirmed_and_seen_once",
+        "a_click_still_counts_while_the_page_is_read",
         "a_click_the_page_hides_is_unconfirmed",
         "a_click_that_navigates_is_unconfirmed_and_the_next_page_takes_orders",
         "a_slow_page_after_the_click_is_unconfirmed_and_clicked_once",
@@ -123,6 +124,20 @@ mod mac {
         until(win, "C.join()", "1,1,1");
     }
 
+    /// Reading the page is not a person acting: it neither counts as a click nor cancels one.
+    fn a_click_still_counts_while_the_page_is_read(win: &Win) {
+        let acted = "String(navigator.userActivation.isActive)";
+        assert_eq!(
+            eval(win, acted).unwrap(),
+            "false",
+            "a read counts as a click"
+        );
+        eval(win, "(function(){window.A='';b.addEventListener('click',function(){setTimeout(function(){A=String(navigator.userActivation.isActive)},200)});return '1'})()").unwrap();
+        click(win).0.unwrap();
+        order(win, "wait", json!({"selector": "#b", "timeoutMs": 2000})).unwrap();
+        until(win, "A", "true");
+    }
+
     fn a_click_the_page_hides_is_unconfirmed(win: &Win) {
         eval(win, "(function(){window.H=0;window.__hide=function(e){H++;e.stopImmediatePropagation()};addEventListener('mouseup',__hide,true);return '1'})()").unwrap();
         let (reply, _) = click(win);
@@ -204,10 +219,11 @@ mod mac {
         .build()
         .expect("window");
         std::thread::spawn(move || {
-            let tests: [fn(&Win); 8] = [
+            let tests: [fn(&Win); 9] = [
                 keys_reach_the_page_by_name,
                 keys_edit_a_text_field,
                 a_click_is_confirmed_and_seen_once,
+                a_click_still_counts_while_the_page_is_read,
                 a_click_the_page_hides_is_unconfirmed,
                 a_click_that_navigates_is_unconfirmed_and_the_next_page_takes_orders,
                 a_slow_page_after_the_click_is_unconfirmed_and_clicked_once,
