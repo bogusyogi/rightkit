@@ -1211,6 +1211,22 @@ package = [
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-media-ui.tgz\"", outputs = ["rightkit-media-ui.tgz"] },
 ]
 
+[workspace.video-ui]
+dir = "packages/video-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/video-ui^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-video-ui.tgz\"", outputs = ["rightkit-video-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-video-ui.tgz\"", outputs = ["rightkit-video-ui.tgz"] },
+]
+
 [workspace.rightkit-motion]
 features = "assemble,browser-source,encode,engine-commands,project,server"
 
