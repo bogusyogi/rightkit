@@ -3,6 +3,7 @@
 ## 0.6.120-rc.61
 
 - The ownership catalog has an owner for `@rightkit/relay-worker`.
+- `web-csp.mjs`: `strictStaticPolicy` accepts optional `trustedTypes?: string[]` to allowlist exact Trusted Types policy names (validated against `/^[a-z][a-z0-9-]*$/`, refusing `"default"`, `*`, quotes, `'allow-duplicates'`, spaces, semicolons, and duplicates; omitted or empty keeps `trusted-types 'none'`).
 
 ## 0.6.120-rc.60
 

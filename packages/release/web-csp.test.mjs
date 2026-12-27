@@ -86,7 +86,7 @@ test("the strict preset allows named trusted-types policies, keeps 'none' when e
   const two = strictStaticPolicy({ trustedTypes: ["rightkit-worker", "app-policy-2"], comment: "c" });
   assert.match(two.policies.meta, /; require-trusted-types-for 'script'; trusted-types rightkit-worker app-policy-2$/);
 
-  for (const bad of ["*", "'allow-duplicates'", "'none'", "a b", "a;b", "RightKit", "1worker", "", "-lead"]) {
+  for (const bad of ["default", "*", "'allow-duplicates'", "'none'", "a b", "a;b", "RightKit", "1worker", "", "-lead"]) {
     assert.throws(() => strictStaticPolicy({ trustedTypes: [bad], comment: "c" }), /bad trusted-types policy name/);
   }
   assert.throws(() => strictStaticPolicy({ trustedTypes: ["rightkit-worker", "rightkit-worker"], comment: "c" }), /duplicate trusted-types policy name/);
