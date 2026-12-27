@@ -193,6 +193,15 @@ extra_tests = ["cargo test -p rightkit-password-vault --locked --release --featu
 [workspace.rightkit-vault-sync]
 features = "driver,record-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
 
+[workspace.rightkit-vault-sync-server]
+features = "sqlite"
+
+# The Worker itself exists only for Cloudflare's target; the native build is a stub.
+[workspace.rightkit-vault-sync-worker]
+extra_build = [
+  { cmd = "cargo build --locked --release -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
+]
+
 [workspace.rightkit-vault-workload]
 features = "owner,broker"
 

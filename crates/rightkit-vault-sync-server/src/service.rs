@@ -155,7 +155,7 @@ pub struct LogWrite {
 }
 
 enum ParsedPushItem {
-    Valid(PushItem),
+    Valid(Box<PushItem>),
     Invalid(&'static str, &'static str),
 }
 
@@ -273,8 +273,12 @@ impl<S: SyncStore> SyncService<S> {
         batch: &[PushItem],
         now_ms: i64,
     ) -> Result<LogWrite> {
-        let parsed: Vec<ParsedPushItem> =
-            batch.iter().cloned().map(ParsedPushItem::Valid).collect();
+        let parsed: Vec<ParsedPushItem> = batch
+            .iter()
+            .cloned()
+            .map(Box::new)
+            .map(ParsedPushItem::Valid)
+            .collect();
         self.push_parsed_batch(scope, &parsed, now_ms).await
     }
 
@@ -297,7 +301,7 @@ impl<S: SyncStore> SyncService<S> {
         let mut parsed = Vec::with_capacity(raw_ops.len());
         for raw in raw_ops {
             match serde_json::from_value::<PushItem>(raw.clone()) {
-                Ok(item) => parsed.push(ParsedPushItem::Valid(item)),
+                Ok(item) => parsed.push(ParsedPushItem::Valid(Box::new(item))),
                 Err(_) => parsed.push(ParsedPushItem::Invalid(
                     "invalid_op",
                     "invalid operation envelope",
@@ -933,16 +937,9 @@ fn parse_device(raw: Option<&str>) -> Result<Option<DeviceId>> {
 
 #[cfg(test)]
 pub(crate) fn block_on<F: core::future::Future>(fut: F) -> F::Output {
-    use std::sync::Arc;
-    use std::task::{Context, Poll, Wake, Waker};
+    use std::task::{Context, Poll, Waker};
 
-    struct NoopWake;
-    impl Wake for NoopWake {
-        fn wake(self: Arc<Self>) {}
-    }
-
-    let waker = Waker::from(Arc::new(NoopWake));
-    let mut cx = Context::from_waker(&waker);
+    let mut cx = Context::from_waker(Waker::noop());
     let mut fut = core::pin::pin!(fut);
     loop {
         match fut.as_mut().poll(&mut cx) {
