@@ -3428,7 +3428,7 @@
       "pkId": "PK41",
       "id": "ci/consumers/rightkit-send/src/main.rs",
       "files": {
-        "Cargo.toml": "00b891aa9ac150b30f42a49949d17d29787089ec3282882bc78b352ff728b69a",
+        "Cargo.toml": "e72ebc33ee35a6a1d52c6f08d62807f1f13b79f5fe28618fdc4dbe80c11732b8",
         "README.md": "41fdf302090f38c13374ba1ec456698fd86515c5564bd11113eeafb9c992b988",
         "src/main.rs": "3286b1eff5790e6385b24da7513476906fd460c87b829644e960afdeddddf0d4"
       }
@@ -3519,7 +3519,7 @@
       "pkId": "PK51",
       "id": "ci/consumers/rightkit-mesh/src/main.rs",
       "files": {
-        "Cargo.toml": "5e6566acc18f34edb24287e378493001dd19a6e34a9a4d4e325b9827561460b6",
+        "Cargo.toml": "bf1039d37d21ec354144712ba90a44cbc3c6f1b5235cbf33d753c8cdf652bc68",
         "README.md": "3adc75dad4484961284b9a5bbd7797fcc36021ed4cf3e6fd74642e398fd68f48",
         "src/main.rs": "22f7c68ad8e7ca19860d4f53a85274898ea0a229520faac5c18740c47e2f673f"
       }
@@ -3862,7 +3862,7 @@
       "pkId": "PK92",
       "id": "ci/consumers/rightkit-disk-cleanup/src/main.rs",
       "files": {
-        "Cargo.toml": "40bb02c907fe85c81326e6113243e6ddbcb1079123cb9afe06e305427a26401f",
+        "Cargo.toml": "87521b734fb3fcd490637880a5f375e1783cb6555e75fe4fd2885dd49e5b69bb",
         "README.md": "e94e1a225da26cd1130a968bed896ca944b8262c21d9d2bfbb76055b88074922",
         "src/main.rs": "5390ebfe754fad27c388cf46ba21774cf72592521f0973af82c9c9bcf275de8c"
       }
@@ -4381,7 +4381,7 @@
       "pkId": "PK161",
       "id": "ci/consumers/rightkit-context-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "53fde9e07c710b42c21d2530ddfd5aa4e4ae9c5597802c9a2f7d35258ab5ce8b",
+        "Cargo.toml": "a4c37dfda99ce52f5f9cf4e5f07ca17484c1128d9dd3183fb1917430e73e3bd5",
         "README.md": "ddf920f47023081ec52ae530eadbd9af1c227b9bb4a056ee32a9ad86f9a3e632",
         "src/main.rs": "ab62ff43b786bfe101402e14386b014b7afc6bb4b81de69b8c8f0da574663b08"
       }
@@ -4498,7 +4498,7 @@
       "pkId": "PK165",
       "id": "ci/consumers/rightkit-chat-bridge/src/main.rs",
       "files": {
-        "Cargo.toml": "e0feda0ffd930c40e984c46aac33ba5e7e40a183a0e67b17240eae6585bf4624",
+        "Cargo.toml": "fa9d5ebfb80d404c67b59e8b995c829a0974fc779d85b2b17addeb9641066eb0",
         "README.md": "0ea70f7d604d1e06011841e85b0e55d3ef645e723c1a49360071ba29817c76d1",
         "src/main.rs": "54fbde242047d619e19fd953e92384e44390012c4f2fbce45c8d35441731e959"
       }

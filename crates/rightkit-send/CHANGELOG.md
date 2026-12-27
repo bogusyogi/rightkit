@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Fixed: with two sends to one device at the same time, `Hub::send` could follow the other send and report its result, "done" included. It follows only the transfer the hub names for its own request; a hub that names none is still followed by device. Tested on Linux only.
+
 ## 0.6.1
 
 - Fixed: when a stored local-network binding is retired, the Allow the owner gave that device returns once the same device proves the same fingerprint. Before, it stayed at Ask and every send was asked about again. Another fingerprint never gets it, and a choice the owner makes in between is kept.

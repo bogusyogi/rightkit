@@ -207,7 +207,9 @@ impl Hub {
                 seen = false;
                 ended = None;
             }
-            if id.is_none() {
+            // A hub that names the transfer of each request is never second-guessed: a new row to
+            // the same peer may belong to another send.
+            if id.is_none() && !now["sendRequests"].is_object() {
                 id = rows
                     .iter()
                     .find(|t| {

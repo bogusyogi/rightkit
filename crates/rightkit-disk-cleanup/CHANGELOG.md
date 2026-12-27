@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.10
+
+- Fixed: `StorageIndex::search_live_first` returned nothing when the size asked dropped every live hit, although the saved scan held a match. It now searches the saved scan then, less the files the live index has just measured as too small, and still answers empty when there is no saved scan. Tested on Linux only.
+
 ## 0.2.9
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.

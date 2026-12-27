@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: `useChatState` kept a message as a draft when the screen was left before the message was taken, so the same words were offered again and could be sent twice. The answer now clears the kept draft, and a screen opened meanwhile shows the message as still sending.
+
 ## 0.3.1
 - `./duplicateReview` exports `Item`, the row type `useDuplicatesScreen` returns; without it the package did not type-check. Not compiled.
 - `./guestsPage` `canStopAll`, also from `useGuests`. Moved from an app; additive. Not compiled.

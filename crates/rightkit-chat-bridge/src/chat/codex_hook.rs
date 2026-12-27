@@ -754,16 +754,66 @@ fn confirm_bodies(store: &super::store::Store, claimed_dir: &Path, transcript: &
         return false;
     };
     let text = String::from_utf8_lossy(&bytes);
+    // A body old enough to be handed over again is looked for in the whole transcript first:
+    // the chat may have written more than the tail holds since it took the message.
+    let due: Vec<&String> = pending
+        .iter()
+        .filter(|id| {
+            !text.contains(&super::envelope::body_marker(id))
+                && sent
+                    .iter()
+                    .any(|(s, at)| s == *id && now.saturating_sub(*at) >= CLAIM_TIMEOUT_SECS)
+        })
+        .collect();
+    let mut earlier: Vec<String> = Vec::new();
+    if !due.is_empty() && bytes.len() as u64 >= super::receipts::TRANSCRIPT_TAIL {
+        let markers: Vec<String> = due
+            .iter()
+            .map(|id| super::envelope::body_marker(id))
+            .collect();
+        let Ok(found) = markers_in(Path::new(transcript), &markers) else {
+            return false;
+        };
+        earlier = due
+            .into_iter()
+            .zip(found)
+            .filter(|(_, seen)| *seen)
+            .map(|(id, _)| id.clone())
+            .collect();
+    }
     for id in pending {
         // Only the run that removes the mark reports: one that lost the race to a resend
         // (`resend_unconfirmed`) or an `--ack` (`retrieved`) must not say `picked-up`.
-        if text.contains(&super::envelope::body_marker(&id))
+        if (text.contains(&super::envelope::body_marker(&id)) || earlier.contains(&id))
             && std::fs::remove_file(claimed_dir.join(format!("{id}.pending"))).is_ok()
         {
             super::receipts::body_confirmed(store, &id);
         }
     }
     true
+}
+
+const SCAN_CHUNK: usize = 1024 * 1024;
+
+/// Which of `markers` the file at `path` holds, read once in pieces of `SCAN_CHUNK`.
+fn markers_in(path: &Path, markers: &[String]) -> std::io::Result<Vec<bool>> {
+    let mut file = std::fs::File::open(path)?;
+    let overlap = markers.iter().map(String::len).max().unwrap_or(0);
+    let mut found = vec![false; markers.len()];
+    let mut held: Vec<u8> = Vec::with_capacity(SCAN_CHUNK + overlap);
+    loop {
+        let read = std::io::Read::by_ref(&mut file)
+            .take(SCAN_CHUNK as u64)
+            .read_to_end(&mut held)?;
+        let text = String::from_utf8_lossy(&held);
+        for (marker, seen) in markers.iter().zip(&mut found) {
+            *seen = *seen || text.contains(marker.as_str());
+        }
+        if read == 0 || found.iter().all(|seen| *seen) {
+            return Ok(found);
+        }
+        held.drain(..held.len().saturating_sub(overlap));
+    }
 }
 
 /// A body the Codex hook emitted that its chat's transcript did not show within
@@ -2348,6 +2398,40 @@ mod body_tests {
         ));
         assert!(!claimed.join("m-seen.pending").exists());
         assert!(claimed.join("m-absent.pending").exists());
+    }
+
+    #[test]
+    fn a_marker_with_more_output_after_it_than_the_tail_holds_still_confirms() {
+        let (dir, claimed, store) = thread("long-output");
+        emitted(&claimed, "m-long", CLAIM_TIMEOUT_SECS + 1, "the body");
+        emitted(&claimed, "m-lost", CLAIM_TIMEOUT_SECS + 1, "the body");
+        let transcript = dir.join("rollout.jsonl");
+        let marker = super::super::envelope::body_marker("m-long");
+        let output = "x".repeat(super::super::receipts::TRANSCRIPT_TAIL as usize + 1);
+        std::fs::write(&transcript, format!("{marker}\n{output}\n")).expect("a transcript");
+        assert!(confirm_bodies(
+            &store,
+            &claimed,
+            &transcript.to_string_lossy()
+        ));
+        assert!(!claimed.join("m-long.pending").exists());
+        assert!(claimed.join("m-lost.pending").exists());
+    }
+
+    #[test]
+    fn a_marker_split_between_two_reads_is_found() {
+        let (dir, _claimed, _store) = thread("split-marker");
+        let transcript = dir.join("rollout.jsonl");
+        let marker = "MARKER".to_string();
+        for before in SCAN_CHUNK - 7..=SCAN_CHUNK + 1 {
+            std::fs::write(&transcript, format!("{}{marker}", "x".repeat(before)))
+                .expect("a transcript");
+            assert_eq!(
+                markers_in(&transcript, &[marker.clone(), "ABSENT".into()]).expect("read"),
+                vec![true, false],
+                "{before}"
+            );
+        }
     }
 
     #[test]

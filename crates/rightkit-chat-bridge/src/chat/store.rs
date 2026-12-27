@@ -1043,6 +1043,35 @@ impl Store {
             .join(format!("{}.evicted.jsonl", session_stem(session)))
     }
 
+    fn damaged_path(&self, session: &str) -> PathBuf {
+        self.root
+            .join("inbox")
+            .join(format!("{}.damaged.jsonl", session_stem(session)))
+    }
+
+    /// The lines of an inbox file that hold no message this version can read. A missing file
+    /// has none.
+    fn damaged_lines(path: &Path) -> io::Result<Vec<Vec<u8>>> {
+        match read_bytes(path) {
+            Ok(bytes) => Ok(bytes
+                .split(|b| *b == b'\n')
+                .filter(|line| !line.trim_ascii().is_empty())
+                .filter(|line| serde_json::from_slice::<InboxEntry>(line).is_err())
+                .map(<[u8]>::to_vec)
+                .collect()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// How many stored lines of a chat's inbox could not be read as messages, those set aside
+    /// when the file was last shortened included.
+    pub fn inbox_damaged(&self, session: &str) -> io::Result<u64> {
+        let here = Self::damaged_lines(&self.inbox_path(session))?.len();
+        let aside = Self::damaged_lines(&self.damaged_path(session))?.len();
+        Ok((here + aside) as u64)
+    }
+
     fn read_cursor(&self, session: &str) -> Cursor {
         read_json(&self.cursor_path(session)).unwrap_or_default()
     }
@@ -1087,7 +1116,7 @@ impl Store {
         let _guard = self.lock(&path)?;
         // Idempotent on the message id (checked under this inbox lock): an id already in the
         // inbox, or with a delivery record, is not written again. Returns 0 when skipped.
-        // An unreadable file or cursor is an error; lines that do not parse are dropped at the cap.
+        // An unreadable file or cursor is an error; lines that do not parse are set aside at the cap.
         let entries: Vec<InboxEntry> = try_read_jsonl(&path)?;
         if entries.iter().any(|e| e.env.id == env.id) || self.has_delivery_record(session, &env.id)
         {
@@ -1117,6 +1146,12 @@ impl Store {
             }
             kept.drain(..drop_count);
             kept.push(line);
+            let damaged = Self::damaged_lines(&path)?;
+            if !damaged.is_empty() {
+                let mut text = String::from_utf8_lossy(&damaged.join(&b'\n')).into_owned();
+                text.push('\n');
+                append_text(&self.damaged_path(session), &text)?;
+            }
             if let Some(parent) = path.parent() {
                 secure_chain(parent)?;
             }
@@ -2789,6 +2824,36 @@ pub(in crate::chat) mod read_fault_tests {
             (a.join().expect("first run"), b.join().expect("second run"))
         });
         assert_eq!(first.expect("first id"), second.expect("second id"));
+    }
+
+    #[test]
+    fn a_damaged_inbox_line_is_counted_and_the_messages_around_it_are_read() {
+        let (_scratch, store) = Scratch::new("inbox-damaged");
+        assert_eq!(store.inbox_damaged("s-2").expect("no inbox yet"), 0);
+        store.append_inbox("s-2", &message()).expect("first");
+        append_text(&store.inbox_path("s-2"), "{broken\n").expect("damage");
+        store.append_inbox("s-2", &message()).expect("second");
+
+        assert_eq!(store.read_inbox("s-2").len(), 2);
+        assert_eq!(store.inbox_damaged("s-2").expect("readable"), 1);
+        unreadable(&store.inbox_path("s-9"));
+        assert!(store.inbox_damaged("s-9").is_err());
+    }
+
+    #[test]
+    fn shortening_an_inbox_keeps_its_damaged_lines_aside() {
+        let (_scratch, mut store) = Scratch::new("inbox-damaged-cap");
+        store.append_inbox("s-2", &message()).expect("first");
+        append_text(&store.inbox_path("s-2"), "{broken\n").expect("damage");
+        store.inbox_cap = 1;
+        store.append_inbox("s-2", &message()).expect("second");
+
+        assert_eq!(
+            fs::read(store.damaged_path("s-2")).expect("set aside"),
+            b"{broken\n"
+        );
+        assert_eq!(store.read_inbox("s-2").len(), 1);
+        assert_eq!(store.inbox_damaged("s-2").expect("readable"), 1);
     }
 
     #[test]
