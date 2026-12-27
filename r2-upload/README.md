@@ -62,3 +62,22 @@ Azure signing account comes from the `AZURE_*` variables. The updater key is in 
 
 On a Mac the certificate, Apple sign-in (`apple-dev-notary`) and updater key come from the keychain. A CI job adds the certificate to a
 keychain and sets `APPLE_API_KEY_PATH`, `APPLE_API_KEY`, `APPLE_API_ISSUER` and `TAURI_SIGNING_PRIVATE_KEY` from secrets.
+
+# In CI
+
+`.github/workflows/release-app.yml` runs both tools on a Mac and a Windows runner. It compiles no app: build it anywhere, Linux included, and
+put the result in the app's private repository as a draft release:
+
+```sh
+tar -czf built-mac.tar.gz HeardRight.app
+gh release create "built-$COMMIT" --draft --target "$COMMIT" built-mac.tar.gz
+```
+
+`built-windows.tar.gz` holds the `.exe` at the top, and the sidecars and other built files at their places in the repository. Then start
+`release-app` with the app, the commit and the tier. It is a dry run unless `upload` is on.
+
+The app's repository needs `right-package.json` at that commit. RightKit's `release` environment needs these secrets: `APP_REPO_TOKEN`,
+`APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_KEYCHAIN_PASSWORD`, `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_BASE64`,
+`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (if the key has one), `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
+`AZURE_CLIENT_CERTIFICATE_BASE64`, `AZURE_ARTIFACT_SIGNING_ENDPOINT`, `AZURE_ARTIFACT_SIGNING_ACCOUNT`, `AZURE_ARTIFACT_SIGNING_PROFILE`,
+`CLOUDFLARE_API_TOKEN` and `RIGHTAPPS_RELEASE_TOKEN`.
