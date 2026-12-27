@@ -30,13 +30,8 @@ import { toast } from "@rightkit/platform-ui/headless";
 import type { HtmlInspectTarget, HtmlSafeBlockTarget } from "./sourceMap.js";
 import type { SearchResult } from "@rightkit/document-core/documents/types";
 import { HTML_SURFACE_MESSAGE, publishHtmlSurface } from "./htmlBridgeScript.js";
+import { userJustActed } from "./userActivation.js";
 import { documentEvent } from "@rightkit/document-core/host";
-
-// A page script can copy the session id and post link or devtools messages without a click. A click
-// inside the cross-origin frame also activates this window, so real clicks still pass.
-function userJustActed(): boolean {
-  return navigator.userActivation ? navigator.userActivation.isActive : true;
-}
 
 /**
  * The interactive-preview postMessage bridge + the three native-context-menu Tauri event listeners
@@ -142,7 +137,10 @@ export function useHtmlDocumentBridge({
         return;
       }
       if (isInteractiveOpenDevtools(event.data, sessionId)) {
-        if (allowDevtools && userJustActed()) void htmlDevtoolsAction(frame)?.();
+        if (!allowDevtools) return;
+        void userJustActed().then((acted) => {
+          if (acted) void htmlDevtoolsAction(frame)?.();
+        });
         return;
       }
       // A find result from the frame — hand it to the preview-find hook to settle its pending promise.
@@ -197,8 +195,10 @@ export function useHtmlDocumentBridge({
         return;
       }
       if (!isInteractiveHtmlLinkMessage(event.data, sessionId)) return;
-      if (!userJustActed()) return;
-      void handleHref(event.data.href, event.data.newTab);
+      const { href, newTab } = event.data;
+      void userJustActed().then((acted) => {
+        if (acted) void handleHref(href, newTab);
+      });
     };
     window.addEventListener("message", onMessage);
     const pane = iframeRef.current?.closest("[data-vr-pane-state]");

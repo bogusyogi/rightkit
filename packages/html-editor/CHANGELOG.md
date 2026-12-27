@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.8
 
+- Fixed: a click on a link in an HTML preview could do nothing. The page's message can reach the app before the app knows of the click; the app now waits up to half a second for it. A page still cannot open a link without a click.
 - Fixed: a stylesheet or picture whose address has a ?query or #fragment (a cache-buster) is read; the preview removed the stylesheet and showed the page unstyled.
-- The HTML theme reads CSS variables through `cssVar` from `@rightkit/react-shell`; needs the react-shell version that exports it. Written, not compiled.
+- The HTML theme reads CSS variables through `cssVar` from `@rightkit/react-shell`.
 
 ## 0.3.7
 
