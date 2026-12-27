@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.7
+
+- Fix: the ci job asked the gate for `paths --json`, a command Gate 0.6.38 no longer has, so the job stopped before it built. It now reads the gate's home and build folder from `gate doctor`. The saved cache leaves out two entries that gate does not have: `local_identities_file` and `unit_use_dir`.
+
 ## 0.5.6
 
 - Generated jobs pin RustRight gate 0.6.38 (`b4b51e87`), the one RightKit's own checks run on. It accepts `workspace` in a `[[check]]` and asks what a release build would refuse for macOS and Windows only. Run `right-git sync` to adopt it.
