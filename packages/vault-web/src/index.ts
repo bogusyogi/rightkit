@@ -10,6 +10,7 @@ export * from "./idb.js";
 export * from "./memory-backend.js";
 export * from "./protocol.js";
 export * from "./client.js";
+export * from "./trusted-worker.js";
 export * from "./worker.js";
 export * from "./sync-fetch.js";
 export * from "./auto-lock.js";

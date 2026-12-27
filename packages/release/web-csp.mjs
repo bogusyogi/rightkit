@@ -1,38 +1,26 @@
-// Content-Security-Policy for a static web build: one directive list gives the meta-tag policy, the response-header
-// policy and the dev-server policy, and a Vite plugin writes the meta tag. Every directive value comes from the app.
 const NAME = /^[a-z][a-z-]*$/;
+const POLICY = /^[a-z][a-z0-9-]*$/;
 // `;` would start another directive, `"`, `<` and `>` would leave the meta attribute, a line break would leave the header.
 const UNSAFE = /[;"<>\r\n]/;
+const fail = (m) => { throw new Error(`csp: ${m}`); };
+const entriesOf = (map, label) => Object.entries(map).map(([k, v]) => {
+  if (!NAME.test(k)) fail(`${label} has a bad directive name ${JSON.stringify(k)}`);
+  if (typeof v !== "string" || UNSAFE.test(v)) fail(`${label} ${k} has a bad value ${JSON.stringify(v)}`);
+  return [k, v];
+});
+const serialize = (xs) => xs.map((e) => e.filter(Boolean).join(" ")).join("; ");
 
-function entriesOf(map, label) {
-  return Object.entries(map).map(([name, value]) => {
-    if (!NAME.test(name)) throw new Error(`csp: ${label} has a bad directive name ${JSON.stringify(name)}`);
-    if (typeof value !== "string" || UNSAFE.test(value)) throw new Error(`csp: ${label} ${name} has a bad value ${JSON.stringify(value)}`);
-    return [name, value];
-  });
-}
-
-const serialize = (entries) => entries.map((entry) => entry.filter((part) => part !== "").join(" ")).join("; ");
-
-/**
- * `directives` is the meta-tag policy, in the order written. `headerOnly` holds the directives a meta tag cannot carry.
- * `development.prepend` puts sources in front of a directive's value; `development.omit` drops directives.
- */
 export function contentSecurityPolicies({ directives, headerOnly = {}, development = {} }) {
   const base = entriesOf(directives, "directives");
-  if (base.length === 0) throw new Error("csp: no directives");
-  const declared = new Set(base.map(([name]) => name));
+  if (!base.length) fail("no directives");
+  const declared = new Set(base.map(([k]) => k));
   const extra = entriesOf(headerOnly, "headerOnly");
   // A browser ignores a repeated directive, so a header-only one that repeats would look applied and not be.
-  for (const [name] of extra) if (declared.has(name)) throw new Error(`csp: headerOnly repeats ${name}`);
+  for (const [k] of extra) if (declared.has(k)) fail(`headerOnly repeats ${k}`);
   const { prepend = {}, omit = [] } = development;
   const added = new Map(entriesOf(prepend, "development.prepend"));
-  for (const name of [...added.keys(), ...omit]) {
-    if (!declared.has(name)) throw new Error(`csp: development names ${name}, which is not in directives`);
-  }
-  const dev = base
-    .filter(([name]) => !omit.includes(name))
-    .map(([name, value]) => (added.has(name) ? [name, added.get(name), value] : [name, value]));
+  for (const k of [...added.keys(), ...omit]) if (!declared.has(k)) fail(`development names ${k}, which is not in directives`);
+  const dev = base.filter(([k]) => !omit.includes(k)).map(([k, v]) => (added.has(k) ? [k, added.get(k), v] : [k, v]));
   return { meta: serialize(base), header: serialize([...base, ...extra]), development: serialize(dev) };
 }
 
@@ -42,14 +30,23 @@ const DENIED_PERMISSIONS = ["camera", "microphone", "geolocation", "payment", "u
  * The strict preset of a static web app: nothing inline, no eval but WebAssembly compilation, no third-party origin,
  * Trusted Types, and the hardening headers. `connect` holds every origin the page may call (empty strings are skipped;
  * none means no network at all, not even the page's own origin). `devConnect` is the dev server's reload socket.
- * `allowSelf` names the permissions the page itself keeps. `comment` heads the `_headers` file.
- * Returns `policies` for `cspPlugin` and `headers` for `staticSitePlugin`.
+ * `allowSelf` names the permissions the page itself keeps. `trustedTypes` optionally names the exact Trusted Types
+ * policies the page may create (empty/omitted keeps `'none'`; `"default"` is refused because it runs on every plain
+ * string at a sink, undoing the rule). `comment` heads `_headers`. Returns `policies` for `cspPlugin` and `headers`
+ * for `staticSitePlugin`.
  */
-export function strictStaticPolicy({ connect = [], devConnect = "", allowSelf = [], comment }) {
-  const origins = connect.filter((origin) => origin !== "");
+export function strictStaticPolicy({ connect = [], devConnect = "", allowSelf = [], trustedTypes = [], comment }) {
+  const origins = connect.filter(Boolean);
   // A space would add a second source to the list.
-  for (const origin of origins) if (/\s/.test(origin)) throw new Error(`csp: bad connect origin ${JSON.stringify(origin)}`);
-  for (const name of allowSelf) if (!NAME.test(name)) throw new Error(`csp: bad permission name ${JSON.stringify(name)}`);
+  for (const o of origins) if (/\s/.test(o)) fail(`bad connect origin ${JSON.stringify(o)}`);
+  for (const n of allowSelf) if (!NAME.test(n)) fail(`bad permission name ${JSON.stringify(n)}`);
+  if (!Array.isArray(trustedTypes)) fail("trustedTypes must be an array");
+  const seen = new Set();
+  for (const n of trustedTypes) {
+    if (typeof n !== "string" || n === "default" || !POLICY.test(n)) fail(`bad trusted-types policy name ${JSON.stringify(n)}`);
+    if (seen.has(n)) fail(`duplicate trusted-types policy name ${JSON.stringify(n)}`);
+    seen.add(n);
+  }
   const policies = contentSecurityPolicies({
     directives: {
       "default-src": "'none'",
@@ -57,25 +54,19 @@ export function strictStaticPolicy({ connect = [], devConnect = "", allowSelf = 
       "object-src": "'none'",
       "form-action": "'none'",
       "script-src": "'self' 'wasm-unsafe-eval'",
-      "connect-src": origins.length > 0 ? origins.join(" ") : "'none'",
+      "connect-src": origins.length ? origins.join(" ") : "'none'",
       "worker-src": "'self'",
       "style-src": "'self'",
       "img-src": "'self' data:",
       "font-src": "'self'",
       "manifest-src": "'self'",
       "require-trusted-types-for": "'script'",
-      "trusted-types": "'none'",
+      "trusted-types": trustedTypes.length ? trustedTypes.join(" ") : "'none'",
     },
     headerOnly: { "frame-ancestors": "'none'" },
-    development: {
-      prepend: { "connect-src": devConnect },
-      omit: ["require-trusted-types-for", "trusted-types"],
-    },
+    development: { prepend: { "connect-src": devConnect }, omit: ["require-trusted-types-for", "trusted-types"] },
   });
-  const permissions = [
-    ...DENIED_PERMISSIONS.filter((name) => !allowSelf.includes(name)).map((name) => `${name}=()`),
-    ...allowSelf.map((name) => `${name}=(self)`),
-  ].join(", ");
+  const permissions = [...DENIED_PERMISSIONS.filter((n) => !allowSelf.includes(n)).map((n) => `${n}=()`), ...allowSelf.map((n) => `${n}=(self)`)].join(", ");
   const headers = {
     comment,
     rules: [
@@ -102,15 +93,14 @@ export function strictStaticPolicy({ connect = [], devConnect = "", allowSelf = 
 
 /** Writes the policy into `<head>`: the dev policy on the dev server, the meta policy in a build. */
 export function cspPlugin({ meta, development }) {
-  if (!meta || !development) throw new Error("csp: cspPlugin needs the meta and development policies");
+  if (!meta || !development) fail("cspPlugin needs the meta and development policies");
   return {
     name: "rightkit-csp",
     transformIndexHtml: {
       order: "pre",
       handler(html, ctx) {
         if (!html.includes("<head>")) throw new Error("rightkit-csp: the page has no <head> to carry the policy");
-        const tag = `<meta http-equiv="Content-Security-Policy" content="${ctx.server ? development : meta}" />`;
-        return html.replace("<head>", () => `<head>\n    ${tag}`);
+        return html.replace("<head>", () => `<head>\n    <meta http-equiv="Content-Security-Policy" content="${ctx.server ? development : meta}" />`);
       },
     },
   };
