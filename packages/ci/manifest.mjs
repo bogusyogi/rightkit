@@ -867,8 +867,8 @@ function rustCacheKeyLine(manifest, lane) {
 /**
  * The ci job caches the engine's reported reusable paths (orthic#36 item 139, D05/D06).
  *
- * Cargo intermediates, source identities and unit-use records have account scope; final outputs, source copies,
- * cache records and artifacts belong to the request's private GATE_HOME. Ask the pinned engine for both sets:
+ * Cargo intermediates have account scope; final outputs, source copies, cache records and artifacts belong to the
+ * request's private GATE_HOME. Ask the pinned engine for both roots:
  * a cache of only GATE_HOME/cargo-build would miss the actual compiler directory. Keep source copies and indexes
  * under builds too, to preserve mtimes. Never cache the floor, process locks or live-use pins.
  * - restore the newest entry of the same OS, gate commit and toolchain;
@@ -882,40 +882,28 @@ function rustCacheKeyLine(manifest, lane) {
  */
 // Shared by the rendered workflow and its real hosted cache witness. No OS
 // cache-root formula belongs here: only the engine chooses those paths.
-export function gateCachePaths(paths, pathApi = path) {
-  const selected = ["cache_dir", "artifacts_dir", "builds_dir", "build_dir", "local_identities_file", "unit_use_dir"];
-  const excluded = ["compile_lane_lock", "shared_retention_lock", "shared_usage_dir"];
-  const required = [...selected, ...excluded, "home", "shared_root"], clean = {};
-  for (const key of required) {
-    const value = paths?.[key];
-    if (typeof value !== "string" || !pathApi.isAbsolute(value) || /[\r\n\0*?\[\]{}!]/.test(value)) throw new Error(`gate paths: ${key} must be one absolute, literal path`);
-    clean[key] = pathApi.normalize(value);
-  }
-  const contains = (parent, child) => {
-    const rel = pathApi.relative(parent, child);
-    return rel === "" || rel !== ".." && !rel.startsWith(".." + pathApi.sep) && !pathApi.isAbsolute(rel);
+// The gate states its two roots in `gate doctor`; it has no command for the folders in them. Its exit code is not
+// read: doctor also reports what a runner need not have.
+export function gateCachePaths(report, pathApi = path) {
+  const root = (name, line) => {
+    const value = line.exec(report)?.[1];
+    if (!value || !pathApi.isAbsolute(value) || /[\0*?\[\]{}!]/.test(value)) throw new Error(`gate doctor: ${name} must be one absolute, literal path`);
+    return pathApi.normalize(value);
   };
-  for (const key of selected) {
-    const scope = ["cache_dir", "artifacts_dir", "builds_dir"].includes(key) ? clean.home : clean.shared_root;
-    if (clean[key] === scope || !contains(scope, clean[key])) throw new Error(`gate paths: ${key} is outside its reported scope`);
-    for (const forbidden of [...excluded.map((name) => clean[name]), pathApi.join(clean.home, "floor.json")]) {
-      if (contains(clean[key], forbidden)) throw new Error(`gate paths: ${key} would cache a lock, live-use pin or floor`);
-    }
-  }
-  for (const [index, key] of selected.entries()) for (const other of selected.slice(index + 1)) {
-    if (contains(clean[key], clean[other]) || contains(clean[other], clean[key])) throw new Error(`gate paths: ${key} overlaps ${other}`);
-  }
-  return Object.fromEntries(selected.map((key) => [key, clean[key].split(pathApi.sep).join("/")]));
+  const home = root("home", /^ok +home (.+) is writable \([^()\r\n]*\)\r?$/m);
+  const shared = root("the build folder", /^ok +one build folder for this machine: ([^\r\n]+?)\r?$/m);
+  const within = (parent, child) => !pathApi.relative(parent, child).startsWith("..") && !pathApi.isAbsolute(pathApi.relative(parent, child));
+  if (within(home, shared) || within(shared, home)) throw new Error("gate doctor: the home and the build folder overlap");
+  const paths = { cache_dir: pathApi.join(home, "cache"), artifacts_dir: pathApi.join(home, "artifacts"), builds_dir: pathApi.join(home, "builds"), build_dir: pathApi.join(shared, "cargo-build") };
+  return Object.fromEntries(Object.entries(paths).map(([key, value]) => [key, value.split(pathApi.sep).join("/")]));
 }
-
 export const GATE_CACHE_PATHS_SCRIPT = [
   'const fs = require("node:fs");',
   'const path = require("node:path");',
-  'const { execFileSync } = require("node:child_process");',
+  'const { spawnSync } = require("node:child_process");',
   `const select = (${gateCachePaths.toString()});`,
   'if (!path.isAbsolute(process.env.RK_GATE ?? "")) throw new Error("RK_GATE must name the pinned absolute executable");',
-  'const reported = JSON.parse(execFileSync(process.env.RK_GATE, ["paths", "--json"], { encoding: "utf8", windowsHide: true }));',
-  'const paths = select(reported);',
+  'const paths = select(spawnSync(process.env.RK_GATE, ["doctor"], { encoding: "utf8", windowsHide: true }).stdout ?? "");',
   'fs.writeFileSync(path.join(process.env.RUNNER_TEMP, "gate-cache-paths.json"), JSON.stringify(paths, null, 2) + "\\n");',
   'fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(paths).map(([key, value]) => `${key}=${value}\\n`).join(""));',
 ].join("\n");
@@ -936,7 +924,7 @@ function gateCachePathStep(condition = null) {
 // Use the exact same selected paths for restore and save. Known Cargo lock
 // sentinels inside the compiler/output trees are transient, unlike Cargo.lock.
 const GATE_HOME_CACHE_PATHS = Object.freeze([
-  ...["cache_dir", "artifacts_dir", "builds_dir", "build_dir", "local_identities_file", "unit_use_dir"].map((key) => `            \${{ steps.gate-paths.outputs.${key} }}`),
+  ...["cache_dir", "artifacts_dir", "builds_dir", "build_dir"].map((key) => `            \${{ steps.gate-paths.outputs.${key} }}`),
   ...["build_dir", "builds_dir"].flatMap((key) => [".cargo-lock", ".cargo-build-lock"].map((name) => `            !\${{ steps.gate-paths.outputs.${key} }}/**/${name}`)),
   "            ~/.cargo/registry/index/",
   "            ~/.cargo/registry/cache/",

@@ -45,7 +45,7 @@ const step = (content, name) => {
   return content.slice(at, next < 0 ? undefined : next);
 };
 const GATE = RUSTRIGHT_GATE.commit;
-const CACHE_FIELDS = ["cache_dir", "artifacts_dir", "builds_dir", "build_dir", "local_identities_file", "unit_use_dir"];
+const CACHE_FIELDS = ["cache_dir", "artifacts_dir", "builds_dir", "build_dir"];
 const CACHE_PATHS = CACHE_FIELDS.map((name) => `\${{ steps.gate-paths.outputs.${name} }}`);
 const TIP = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
 
@@ -70,7 +70,7 @@ for (const [mode, manifest] of Object.entries(MODES)) {
     const ciJob = content.slice(content.indexOf("\n  ci:\n"), content.indexOf("\n  gate-home-prune:\n"));
     const discovery = step(ciJob, "Read reusable cache paths from the pinned gate");
     assert.ok(discovery.includes(GATE_CACHE_PATHS_SCRIPT.split("\n").map((line) => "          " + line).join("\n")));
-    assert.ok(discovery.includes('["paths", "--json"]'), "query the engine, never a guessed OS path");
+    assert.ok(discovery.includes('["doctor"]'), "query the engine, never a guessed OS path");
     assert.ok(ciJob.indexOf(GATE_ON_RUNNER_STEP_NAME) < ciJob.indexOf("Read reusable cache paths") && ciJob.indexOf("Read reusable cache paths") < ciJob.indexOf("Restore the gate's home"));
     assert.equal(ciJob.split(`      - name: ${GATE_ON_RUNNER_STEP_NAME}\n`).length - 1, 1, "bootstrap once despite the earlier cache discovery");
     // A25/A26: Legion's rust-toolchain.toml is engine/'s; rustc at the root would name another toolchain than the one that compiles.
@@ -108,20 +108,20 @@ for (const [mode, manifest] of Object.entries(MODES)) {
   });
 }
 
-test("D05: reported paths select both cache scopes and refuse roots, live state, overlap and malformed paths", () => {
+test("D05: the gate's own report selects both cache scopes and refuses missing, relative, glob and overlapping roots", () => {
   assert.doesNotThrow(() => new Script(GATE_CACHE_PATHS_SCRIPT), "the rendered query is valid CommonJS");
-  const reported = (api, root) => ({ home: api.join(root, "private home"), shared_root: api.join(root, "account data"),
-    cache_dir: api.join(root, "private home", "verdict cache"), artifacts_dir: api.join(root, "private home", "products"), builds_dir: api.join(root, "private home", "source and final"),
-    build_dir: api.join(root, "account data", "compiler units"), local_identities_file: api.join(root, "account data", "identities.json"), unit_use_dir: api.join(root, "account data", "unit history"),
-    compile_lane_lock: api.join(root, "account data", "compile.lock"), shared_retention_lock: api.join(root, "account data", "retention.lock"), shared_usage_dir: api.join(root, "account data", "live users") });
-  for (const [api, root] of [[path.posix, "/runner"], [path.win32, "D:\\runner"]]) {
-    const paths = reported(api, root), actual = gateCachePaths(paths, api);
+  // The lines of gate 0.6.38 on a hosted runner, which exits 1 there: its account has no compile guard.
+  const report = (home, shared, end = "\n") => ["ok    simple-gate 0.6.38 b4b51e87", `ok    home ${home} is writable (GATE_HOME)`, `ok    one build folder for this machine: ${shared}`, "FAIL  compiles outside Gate are refused (gate standin block ~/.cargo)", ""].join(end);
+  for (const [api, home, shared, end] of [[path.posix, "/runner/private home", "/account/.cache/RustRight", "\n"], [path.win32, "D:\\a\\_temp\\gate-home", "D:\\RustRightGate\\cache", "\r\n"]]) {
+    const slash = (value) => value.split(api.sep).join("/");
+    const actual = gateCachePaths(report(home, shared, end), api);
     assert.deepEqual(Object.keys(actual), CACHE_FIELDS);
-    for (const key of CACHE_FIELDS) assert.equal(actual[key], paths[key].split(api.sep).join("/"), "the engine's nonstandard path is retained");
-    for (const [key, value] of [["build_dir", paths.shared_root], ["cache_dir", paths.home], ["unit_use_dir", paths.shared_usage_dir], ["build_dir", paths.compile_lane_lock], ["artifacts_dir", paths.cache_dir], ["build_dir", "relative"], ["build_dir", paths.build_dir + "\nforeign"]]) {
-      assert.throws(() => gateCachePaths({ ...paths, [key]: value }, api), /gate paths:/, `${key}: ${value}`);
+    assert.deepEqual(actual, { cache_dir: slash(home) + "/cache", artifacts_dir: slash(home) + "/artifacts", builds_dir: slash(home) + "/builds", build_dir: slash(shared) + "/cargo-build" });
+    for (const [h, sh] of [["relative", shared], [home, "relative"], [home + "*", shared], [home, home], [home, api.join(home, "shared")], [api.join(shared, "home"), shared]]) {
+      assert.throws(() => gateCachePaths(report(h, sh, end), api), /gate doctor:/, `${h} | ${sh}`);
     }
-    assert.throws(() => gateCachePaths({ ...paths, shared_retention_lock: undefined }, api), /shared_retention_lock/);
+    assert.throws(() => gateCachePaths(report(home, shared, end).replace("ok    one build", "FAIL  one build"), api), /build folder/);
+    assert.throws(() => gateCachePaths("", api), /home/);
   }
 });
 
@@ -133,7 +133,7 @@ test("RR-02: the rendered save decision sees shared units and per-workspace outp
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const home = path.join(temp, "private home"), shared = path.join(temp, "account cache");
   const paths = { cache_dir: path.join(home, "cache"), artifacts_dir: path.join(home, "artifacts"), builds_dir: path.join(home, "builds"),
-    build_dir: path.join(shared, "actual compiler units"), local_identities_file: path.join(shared, "identities.json"), unit_use_dir: path.join(shared, "unit use") };
+    build_dir: path.join(shared, "actual compiler units") };
   writeFileSync(path.join(temp, "gate-cache-paths.json"), JSON.stringify(paths));
   const output = path.join(temp, "github-output");
   const mark = (file, time) => {
@@ -155,8 +155,7 @@ test("RR-02: the rendered save decision sees shared units and per-workspace outp
   mark(path.join(home, "builds/repo/target/old"), 110);
   mark(path.join(home, "builds/repo/out/app/.gate-last-built.json"), 110);
   mark(path.join(home, "cargo-build/obsolete-location"), 110);
-  mark(paths.local_identities_file, 110);
-  mark(path.join(paths.unit_use_dir, "recently-used.json"), 110);
+  mark(path.join(shared, "unit use/recently-used.json"), 110);
   assert.equal(changed(), "changed=false", "a copied source, obsolete target and gate use marker are not builds");
   mark(path.join(home, "builds/repo/out/other/release/tool"), 120);
   assert.equal(changed(), "changed=true", "another workspace produced output without a shared build folder");

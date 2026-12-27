@@ -81,8 +81,6 @@ runs:
           ${{ steps.paths.outputs.artifacts_dir }}
           ${{ steps.paths.outputs.builds_dir }}
           ${{ steps.paths.outputs.build_dir }}
-          ${{ steps.paths.outputs.local_identities_file }}
-          ${{ steps.paths.outputs.unit_use_dir }}
           !${{ steps.paths.outputs.build_dir }}/**/.cargo-lock
           !${{ steps.paths.outputs.build_dir }}/**/.cargo-build-lock
           !${{ steps.paths.outputs.builds_dir }}/**/.cargo-lock
@@ -105,8 +103,6 @@ runs:
           ${{ steps.paths.outputs.artifacts_dir }}
           ${{ steps.paths.outputs.builds_dir }}
           ${{ steps.paths.outputs.build_dir }}
-          ${{ steps.paths.outputs.local_identities_file }}
-          ${{ steps.paths.outputs.unit_use_dir }}
           !${{ steps.paths.outputs.build_dir }}/**/.cargo-lock
           !${{ steps.paths.outputs.build_dir }}/**/.cargo-build-lock
           !${{ steps.paths.outputs.builds_dir }}/**/.cargo-lock

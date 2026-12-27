@@ -23,7 +23,7 @@
     "@rightkit/agent-ui-workbench": "0.2.0",
     "@rightkit/app-update": "0.4.14",
     "@rightkit/blender-worker": "0.1.2",
-    "@rightkit/ci": "0.5.6",
+    "@rightkit/ci": "0.5.7",
     "@rightkit/config": "0.1.2",
     "@rightkit/doc-render": "0.2.3",
     "@rightkit/document-core": "0.4.1",
@@ -126,7 +126,8 @@
       "0.5.1",
       "0.5.3",
       "0.5.4",
-      "0.5.5"
+      "0.5.5",
+      "0.5.6"
     ],
     "@rightkit/doc-render": [
       "0.1.0",
