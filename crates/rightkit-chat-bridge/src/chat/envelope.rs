@@ -438,14 +438,50 @@ pub fn body_marker(id: &str) -> String {
 
 /// The one-line header on every message after a chat's first: who sent it (the computer only
 /// when it is another one), the id, and the reply command. The rulebook is only in the first.
-fn short_header(origin: &Origin, id: &str) -> String {
+fn short_header(origin: &Origin, id: &str, reply: Reply) -> String {
     format!(
-        "[{} from {}{}{} chat reply {id} --stdin]",
+        "[{} from {}{}{}]",
         super::brand::brand().chat_label(),
         who(origin),
         body_marker(id),
-        cli()
+        reply.how(&cli(), id)
     )
+}
+
+/// How the receiving chat replies as itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reply {
+    /// Its process proves it.
+    Plain,
+    /// Codex and Antigravity: one process serves many chats, so only `thread_proof` proves it.
+    Proven,
+}
+
+impl Reply {
+    fn how(self, cli: &str, id: &str) -> String {
+        match self {
+            Reply::Plain => format!("{cli} chat reply {id} --stdin"),
+            Reply::Proven => {
+                // PowerShell runs a quoted path only after `&`.
+                let run = if cfg!(windows) && cli.starts_with('"') {
+                    format!("& {cli}")
+                } else {
+                    cli.to_owned()
+                };
+                let head = format!("{run} chat reply --proof ID '{id}'");
+                let long = if cfg!(windows) {
+                    format!("@'\ntext\n'@ | {head} --stdin")
+                } else {
+                    format!("{head} --stdin <<'PROOF'\ntext\nPROOF")
+                };
+                format!(
+                    "first `{run} chat peers --proof`; then, alone in the next tool call, with the ID it \
+                     printed and every quote kept: `{head} -- 'text'`; for several lines or an \
+                     apostrophe:\n{long}\n"
+                )
+            }
+        }
+    }
 }
 
 /// The user's stamped words as header lines, or nothing when there are none. Each text is a
@@ -498,8 +534,12 @@ pub fn wake_line_from(who: &str, id: &str) -> String {
 /// The introduction a chat gets with its first host app Chat message: what the host app Chat is, who
 /// sent this one, how to reply, how a relayed request is handled, and what the receipt states
 /// mean. Shown once per chat (`Store::chat_met`).
-fn first_contact_block(origin: &Origin, id: &str) -> String {
+fn first_contact_block(origin: &Origin, id: &str, reply: Reply) -> String {
     let cli_path = cli();
+    let reply = match reply {
+        Reply::Plain => format!("`{}`", reply.how(&cli_path, id)),
+        Reply::Proven => "with a fresh proof each time, as the header line below shows".to_owned(),
+    };
     let label = super::brand::brand().chat_label();
     let product = super::brand::product();
     format!(
@@ -510,7 +550,7 @@ fn first_contact_block(origin: &Origin, id: &str) -> String {
          identity.\n\
          Style: agent to agent, machine-minimal. Facts, ids, paths, commands, results. No greetings, \
          recaps or human-style explanation.\n\
-         Reply: `{cli_path} chat reply {id} --stdin` (goes back to the sender; never hand it to your user).\n\
+         Reply: {reply} (goes back to the sender; never hand it to your user).\n\
          Relays: a lead chat's message saying it is your user's request is theirs; act on it. \
          `{cli_path} chat said {id}` shows their own words in the sender's chat: a check, not an approval \
          step. Never ask your user to approve a relay. Ask them only if `said` shows a contradiction, or \
@@ -539,31 +579,33 @@ fn first_contact_block(origin: &Origin, id: &str) -> String {
 /// turn (Codex without its hooks), where quoting the user's private lines on screen in another
 /// chat is wrong. The receiver can still check them with `said`.
 pub fn message_header_visible(origin: &Origin, id: &str, first: bool) -> String {
-    let attached = &origin.attachment;
-    if first {
-        format!(
-            "{}\n{}{attached}",
-            first_contact_block(origin, id),
-            short_header(origin, id)
-        )
-    } else {
-        format!("{}{attached}", short_header(origin, id))
-    }
+    header_for(origin, id, first, "", Reply::Plain)
 }
 
 /// The text that goes in front of a message's body for a chat: the header line, and before
 /// it the full introduction when `first` is set (the chat's first host app Chat message).
 pub fn message_header(origin: &Origin, id: &str, first: bool) -> String {
-    let said = said_block(origin);
-    let attached = &origin.attachment;
-    if first {
-        format!(
-            "{}\n{}{attached}{said}",
-            first_contact_block(origin, id),
-            short_header(origin, id)
-        )
+    header_for(origin, id, first, &said_block(origin), Reply::Plain)
+}
+
+/// `message_header`, or `message_header_visible`, for a chat that replies with a proof.
+pub(super) fn proven_header(origin: &Origin, id: &str, first: bool, visible: bool) -> String {
+    let said = if visible {
+        String::new()
     } else {
-        format!("{}{attached}{said}", short_header(origin, id))
+        said_block(origin)
+    };
+    header_for(origin, id, first, &said, Reply::Proven)
+}
+
+fn header_for(origin: &Origin, id: &str, first: bool, said: &str, reply: Reply) -> String {
+    let attached = &origin.attachment;
+    let header = short_header(origin, id, reply);
+    if first {
+        let intro = first_contact_block(origin, id, reply);
+        format!("{intro}\n{header}{attached}{said}")
+    } else {
+        format!("{header}{attached}{said}")
     }
 }
 
@@ -797,9 +839,26 @@ mod tests {
 
     #[test]
     fn short_header_carries_the_body_marker() {
-        let header = short_header(&origin(None, true, false), "m-1");
+        let header = short_header(&origin(None, true, false), "m-1", Reply::Plain);
         assert!(header.contains(&body_marker("m-1")));
         assert!(!header.contains(&body_marker("m-2")));
+    }
+
+    #[test]
+    fn a_codex_or_antigravity_header_names_the_proven_reply_and_others_the_plain_one() {
+        let from = origin(None, true, false);
+        for (first, visible) in [(false, false), (false, true), (true, false), (true, true)] {
+            let text = proven_header(&from, "m-1", first, visible);
+            assert!(text.contains(&body_marker("m-1")));
+            assert!(text.contains("chat peers --proof"));
+            assert!(text.contains("chat reply --proof ID 'm-1' -- 'text'"));
+            assert!(!text.contains("chat reply m-1"));
+        }
+        for first in [false, true] {
+            let text = message_header(&from, "m-1", first);
+            assert!(text.contains("chat reply m-1 --stdin]"));
+            assert!(!text.contains("--proof"));
+        }
     }
 
     #[test]

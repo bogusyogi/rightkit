@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::io::{Read, Seek, SeekFrom};
 
 const FOLDER: &str = "thread-proofs";
-const REFUSED: &str = "No fresh matching tool call in this thread. Nothing sent. Run @cli@ chat peers --proof again and use the literal command in its own tool call.";
+const REFUSED: &str = "No fresh matching tool call in this thread. Nothing sent. Run @cli@ chat peers --proof again, then alone in the next tool call, every quote kept: @cli@ chat reply --proof ID 'message-id' -- 'text' (or send --proof ID 'recipient' -- 'text'). For several lines or an apostrophe replace -- 'text' with --stdin <<'PROOF', the text, and a last line PROOF; in PowerShell pipe @' text '@ into --stdin.";
 
 fn now() -> i64 {
     rightkit_time::unix_millis_now() / 1000
@@ -554,6 +554,29 @@ mod tests {
             assert_eq!(of(&other), ["pulse"], "{other}");
         }
         assert_eq!(spellings("pulse", None), ["pulse"]);
+    }
+
+    #[test]
+    fn a_message_header_shows_a_reply_this_check_accepts() {
+        let origin = super::super::envelope::Origin {
+            harness: "Claude".into(),
+            chat: "peer".into(),
+            machine: None,
+            unverified: false,
+            sender_verified: true,
+            terminal: false,
+            role: String::new(),
+            said: Vec::new(),
+            attachment: String::new(),
+        };
+        let text = super::super::envelope::proven_header(&origin, "m-1", false, false);
+        let cmds = commands(&super::super::envelope::cli(), "reply", "ID", "m-1", "text");
+        let shown = cmds
+            .iter()
+            .filter(|cmd| text.contains(cmd.as_str()))
+            .count();
+        assert_eq!(shown, 2, "{text}");
+        assert!(REFUSED.contains("chat reply --proof ID 'message-id' -- 'text'"));
     }
 
     #[test]

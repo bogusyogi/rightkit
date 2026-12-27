@@ -817,16 +817,28 @@ fn hooks_running() -> bool {
 /// first message, then the body. The sender's labels are its own claims; the machine is
 /// stamped by this computer, and the reply route is the opaque message id.
 pub(super) fn thread_text(env: &Envelope) -> String {
-    thread_text_as(env, false)
+    thread_text_as(env, |origin, id, first| {
+        super::envelope::proven_header(origin, id, first, false)
+    })
+}
+
+/// `thread_text` for a harness whose chats cannot send with a proof.
+pub(super) fn hook_text(env: &Envelope) -> String {
+    thread_text_as(env, super::envelope::message_header)
 }
 
 /// `thread_text` for a message that shows as a visible turn: the user's stamped words are left
 /// out (they belong in hidden context only; `said` still reads them).
 fn visible_thread_text(env: &Envelope) -> String {
-    thread_text_as(env, true)
+    thread_text_as(env, |origin, id, first| {
+        super::envelope::proven_header(origin, id, first, true)
+    })
 }
 
-fn thread_text_as(env: &Envelope, visible: bool) -> String {
+fn thread_text_as(
+    env: &Envelope,
+    header: impl Fn(&super::envelope::Origin, &str, bool) -> String,
+) -> String {
     let id: String = shim::env_id(env)
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -841,13 +853,9 @@ fn thread_text_as(env: &Envelope, visible: bool) -> String {
     }
     let origin = super::origin_of(env);
     let first = super::first_contact_pending(&env.to.session);
-    let header = if visible {
-        super::envelope::message_header_visible(&origin, &id, first)
-    } else {
-        super::envelope::message_header(&origin, &id, first)
-    };
     format!(
-        "{header}\n{}",
+        "{}\n{}",
+        header(&origin, &id, first),
         super::envelope::defuse_product_lines(shim::env_text(env))
     )
 }
