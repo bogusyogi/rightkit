@@ -102,6 +102,13 @@ fn app(setup: &str) {
         .plugin(shell.build().lifecycle_plugin())
         .build(context)
         .expect("app");
+    // No Dock icon, no menu bar and never the front app: the person is working.
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+        app
+    };
     WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
         .visible(false)
         .focused(false)

@@ -19,7 +19,7 @@ mod mac {
     use objc2::runtime::AnyObject;
     use objc2::{msg_send, sel};
     use objc2_foundation::{NSString, NSURL};
-    use rightkit_tauri_shell::{content_webview, windows, ContentWebviewSpec, Shell};
+    use rightkit_tauri_shell::{content_webview, lifecycle, windows, ContentWebviewSpec, Shell};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
     use tauri::test::{mock_context, noop_assets};
@@ -128,10 +128,12 @@ mod mac {
     }
 
     fn app_window(app: &AppHandle<Wry>, label: &str) -> WebviewWindow<Wry> {
-        windows::builder(app, label, WebviewUrl::App("index.html".into()))
-            .visible(true)
+        let window = windows::builder(app, label, WebviewUrl::App("index.html".into()))
+            .visible(false)
             .build()
-            .expect("app window")
+            .expect("app window");
+        windows::reveal(app, Some(label));
+        window
     }
 
     fn journey(app: &AppHandle<Wry>) {
@@ -174,6 +176,8 @@ mod mac {
             }
             return;
         }
+        // Every window is ordered back and transparent, and takes no focus.
+        lifecycle::set_owner_reveal(|| (false, true));
         let dir = tempfile::tempdir().expect("temp dir");
         let shell = Shell::builder("rk-capture")
             .single_instance(false)
@@ -182,10 +186,12 @@ mod mac {
             .build();
         let mut context = mock_context::<Wry, _>(noop_assets());
         context.config_mut().identifier = "app.rightkit.capturetest".into();
-        let app = tauri::Builder::default()
+        let mut app = tauri::Builder::default()
             .plugin(shell.lifecycle_plugin())
             .build(context)
             .expect("app");
+        // No Dock icon, no menu bar and never the front app: the person is working.
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
         let handle = app.handle().clone();
         std::thread::spawn(move || {
             let outcome =

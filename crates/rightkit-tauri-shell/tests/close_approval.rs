@@ -199,6 +199,13 @@ fn main() {
         .plugin(shell.lifecycle_plugin())
         .build(context)
         .expect("app");
+    // No Dock icon, no menu bar and never the front app: the person is working.
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+        app
+    };
     // Stays open so closing the window under test never ends the app.
     open(app.handle(), &data, "anchor");
 

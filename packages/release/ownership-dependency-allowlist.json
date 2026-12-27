@@ -374,6 +374,7 @@
         "npm:@phosphor-icons/react",
         "npm:@resvg/resvg-js",
         "npm:@tailwindcss/vite",
+        "npm:@tanstack/react-virtual",
         "npm:@tauri-apps/api",
         "npm:@tauri-apps/cli",
         "npm:@tauri-apps/plugin-dialog",

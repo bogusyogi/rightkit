@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8
+
+- Fixed: on macOS a window in a hidden or background QA session is fully transparent. It was opaque below the other windows, so it showed on a free desktop and while it was maximized. Its page keeps drawing.
+
 ## 0.9.7
 
 - Fixed: on Windows an app opened again at once could end with `0x800700AA` (failed to create webview), because the WebView2 processes of its last run still held the profile. A single-instance app now waits for them at start, at most ten seconds, and not at all when the profile is free.
