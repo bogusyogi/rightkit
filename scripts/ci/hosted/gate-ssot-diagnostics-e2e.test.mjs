@@ -12,7 +12,7 @@ test("L55 a helper's write into the selected snapshot is reported against that s
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const checkout = path.join(dir, "app");
   fs.mkdirSync(checkout);
-  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull };
+  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
   const git = (...args) => spawnSync("git", args, { cwd: checkout, env, encoding: "utf8" });
   assert.equal(git("init", "-q").status, 0);
   fs.writeFileSync(path.join(checkout, "app.json"), '{"app":"x"}\n');

@@ -8,7 +8,7 @@
 // loads a module, so the scan reports it separately.
 //
 // Not shipped: lives under test-support/, outside package.json "files".
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -70,7 +70,8 @@ function* walk(root, directory = root) {
     const full = path.join(directory, entry.name);
     if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) {
-      if (!SKIP_DIRECTORIES.has(entry.name)) yield* walk(root, full);
+      // A folder with its own .git is another checkout (an agent's worktree, a clone), not this tree's source.
+      if (!SKIP_DIRECTORIES.has(entry.name) && !existsSync(path.join(full, ".git"))) yield* walk(root, full);
     } else if (entry.isFile()) {
       const code = SCAN_EXTENSIONS.has(path.extname(entry.name).toLowerCase());
       if (code || entry.name === "package.json") yield full;

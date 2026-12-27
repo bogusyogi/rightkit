@@ -23,7 +23,7 @@ function fixture() {
   git("init", "-q");
   fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
   git("add", "a.txt");
-  git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "one");
+  git("-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "commit", "-q", "-m", "one");
   const root = path.join(base, "snapshots");
   const checkout = repositoryOf(repo).checkout;
   const lockFile = path.join(root, `${repositoryOf(repo).key}.lock`);
@@ -465,7 +465,7 @@ test("same-commit sync does not preserve staged output directories (Step 1C: sta
   fs.writeFileSync(path.join(repo, ".gitignore"), "dist/\nsrc-tauri/binaries/\nsrc-tauri/gen/\nsrc-tauri/resources/\nsrc-tauri/windows/identity/dist/\n");
   fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
   git("add", ".gitignore", "a.txt");
-  git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "one");
+  git("-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "commit", "-q", "-m", "one");
   const commit1 = git("rev-parse", "HEAD");
   const root = path.join(base, "snapshots");
 
@@ -493,7 +493,7 @@ test("same-commit sync does not preserve staged output directories (Step 1C: sta
 
   fs.writeFileSync(path.join(repo, "a.txt"), "b\n");
   git("add", "a.txt");
-  git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "two");
+  git("-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "commit", "-q", "-m", "two");
   const commit2 = git("rev-parse", "HEAD");
   const third = syncSnapshot({ checkout: repo, rev: commit2, root, managedRoot: null });
   assert.equal(fs.existsSync(path.join(third.path, "dist")), false);

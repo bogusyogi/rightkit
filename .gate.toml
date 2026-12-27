@@ -108,6 +108,19 @@ kind = "node"
 cmd = "node --test scripts/ci/ci-gate-start.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "ci/shards.json", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
+# The tests of the CI scripts and of preflight itself that no step started (27 December 2026). They run a file at a time side by side, so a slow file holds up the whole check: split it.
+[[check]]
+id = "repository-script-contracts"
+kind = "node"
+cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test scripts/ci/growth-guards.test.mjs scripts/ci/archive-secret-scan.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/candidate-pins.test.mjs scripts/ci/candidate-source.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/class-a-coverage.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/consume-incomplete.test.mjs scripts/ci/consume.test.mjs scripts/ci/consumer-copies.test.mjs scripts/ci/consumer-recipes.test.mjs scripts/ci/crate-lock-binding.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/fs-native-fixtures.test.mjs scripts/ci/gate-archive-export.test.mjs scripts/ci/gate-plan-selection.test.mjs scripts/ci/gate-qualified-source.test.mjs scripts/ci/gate-ssot-cases.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/hosted/gate-host-e2e.test.mjs scripts/ci/hosted/gate-ssot-diagnostics-e2e.test.mjs scripts/ci/hosted/gate-ssot-native-a-e2e.test.mjs scripts/ci/hosted/gate-ssot-outside-e2e.test.mjs scripts/ci/last-green.test.mjs scripts/ci/license-engine-docs.test.mjs scripts/ci/local-admission.test.mjs scripts/ci/no-live-versions.test.mjs scripts/ci/npm-consumer.test.mjs scripts/ci/npm-recipe-consumer.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/publication-obligations-workspace.test.mjs scripts/ci/publication-obligations.test.mjs scripts/ci/publication-record.test.mjs scripts/ci/publish-admission.test.mjs scripts/ci/publish-pins.test.mjs scripts/ci/publish-route-contract.test.mjs scripts/ci/publish-route.test.mjs scripts/ci/publish-swift.test.mjs scripts/ci/publish.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/qualify-existing-swift.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/registry-consumer.test.mjs scripts/ci/registry-spec.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/release-version-pins.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/reviewed-candidate-local.test.mjs scripts/ci/reviewed-candidate-proof-zip.test.mjs scripts/ci/reviewed-candidate.test.mjs scripts/ci/reviewed-registry-readback.test.mjs scripts/ci/rk-attestation-compat.test.mjs scripts/ci/rk-consumer-stage.test.mjs scripts/ci/rk-npm-admission.test.mjs scripts/ci/rk-npm-preflight.test.mjs scripts/ci/rk-pipeline.test.mjs scripts/ci/rk-preflight-tools.test.mjs scripts/ci/rk-preflight.test.mjs scripts/ci/rk-release-canary-leg.test.mjs scripts/ci/rk-release-canary-leg-run.test.mjs scripts/ci/rk-release-canary-leg-probes.test.mjs scripts/ci/rk-release-canary.test.mjs scripts/ci/rk-routing-integration.test.mjs scripts/ci/rk-routing.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/run-deterministic-scans.test.mjs scripts/ci/scan-receipt.test.mjs scripts/ci/semantic-admission.test.mjs scripts/ci/setup-contract.test.mjs scripts/ci/shards.test.mjs scripts/ci/supplemental-proof.test.mjs scripts/ci/upload-gate-package.test.mjs scripts/ci/upload-npm-digests.test.mjs scripts/ci/watch-checks.test.mjs scripts/ci/workflow-contract-portability.test.mjs scripts/ci/workflow-contract.test.mjs scripts/gen-suite-api.test.mjs scripts/generate-index.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/preflight-offline.test.mjs scripts/swift-root-manifest.test.mjs"
+reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
+
+[[check]]
+id = "build-control-policy-contracts"
+kind = "node"
+cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test packages/build-control-policy/src/*.test.mjs crates/rightkit-agent-server/src/web/client_core.test.mjs"
+reads = ["packages/build-control-policy", "packages/release", "crates/rightkit-agent-server/src/web"]
+
 [[check]]
 id = "gate-admission-stored"
 kind = "node"
@@ -1161,10 +1174,64 @@ dir = "packages/release"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ci"]
 b = ["node --check bin/rightkit-gate.mjs"]
-tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs sign-half.test.mjs sign-half-review.test.mjs nsis-payload.test.mjs nsis-in-place-rollback.test.mjs private-dev-entry.test.mjs linux-guest.test.mjs server-scripts.test.mjs build-stamp.test.mjs install-facts.test.mjs"]
+tests = ["pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
+]
+
+[workspace.issues-tracker]
+dir = "packages/issues-tracker"
+kind = "node"
+b = ["node --check tracker.mjs", "node --check cli/right-issues.mjs"]
+tests = ["node cli/right-issues.mjs --version"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-issues-tracker.tgz\"", outputs = ["rightkit-issues-tracker.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-issues-tracker.tgz\"", outputs = ["rightkit-issues-tracker.tgz"] },
+]
+
+[workspace.i18n]
+dir = "packages/i18n"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-i18n.tgz\"", outputs = ["rightkit-i18n.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-i18n.tgz\"", outputs = ["rightkit-i18n.tgz"] },
+]
+
+[workspace.send-ui]
+dir = "packages/send-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-send-ui.tgz\"", outputs = ["rightkit-send-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-send-ui.tgz\"", outputs = ["rightkit-send-ui.tgz"] },
+]
+
+[workspace.social-ui]
+dir = "packages/social-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/social-ui^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["pnpm run typecheck"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-social-ui.tgz\"", outputs = ["rightkit-social-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-social-ui.tgz\"", outputs = ["rightkit-social-ui.tgz"] },
 ]
 
 [workspace.document-core]

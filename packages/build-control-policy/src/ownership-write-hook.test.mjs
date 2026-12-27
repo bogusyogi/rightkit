@@ -142,7 +142,8 @@ test('normalized Claude paths and shell write targets protect the trust record b
 test('session start in a repository behind RightKit appends its drift', async () => {
   const { mkdtemp, writeFile, rm } = await import('node:fs/promises'); const { tmpdir } = await import('node:os'); const { execFileSync } = await import('node:child_process');
   const repo = await mkdtemp(path.join(tmpdir(), 'rk-session-drift-')); try {
-    await writeFile(path.join(repo, 'package.json'), JSON.stringify({ dependencies: { '@rightkit/release': '0.0.1' } }));
+    // A package whose latest is a full release: a full pin is never offered a pre-release, and @rightkit/release has published only those.
+    await writeFile(path.join(repo, 'package.json'), JSON.stringify({ dependencies: { '@rightkit/logs': '0.0.1' } }));
     execFileSync('git', ['-C', repo, 'init'], { stdio: 'ignore' }); execFileSync('git', ['-C', repo, 'add', '.'], { stdio: 'ignore' });
     const context = ownershipSessionDecision({ cwd: repo }).hookSpecificOutput.additionalContext;
     assert.ok(context.startsWith(`${sessionText(sourceDir)}\n`));

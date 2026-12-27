@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -41,8 +41,8 @@ test("L32 the host trust refresh is retired: no administrator step is offered, o
 });
 
 const SCANNER = `
-import { scanForQaControl } from ${JSON.stringify(path.join(release, "qa-control-scan.mjs"))};
-import { bufferSwitchFindings } from ${JSON.stringify(path.join(release, "release-switch-scan.mjs"))};
+import { scanForQaControl } from ${JSON.stringify(pathToFileURL(path.join(release, "qa-control-scan.mjs")).href)};
+import { bufferSwitchFindings } from ${JSON.stringify(pathToFileURL(path.join(release, "release-switch-scan.mjs")).href)};
 import fs from "node:fs";
 const [dir] = process.argv.slice(1);
 const out = {};
@@ -79,7 +79,7 @@ test("L43 L44 the release scan refuses a binary with a debugging port, devtools 
 });
 
 const REGISTRATION = `
-import { verifyRepositoryRegistration } from ${JSON.stringify(path.join(release, "ownership-approval.mjs"))};
+import { verifyRepositoryRegistration } from ${JSON.stringify(pathToFileURL(path.join(release, "ownership-approval.mjs")).href)};
 const trust = { schema: 1, revokedKeyIds: [], verifiedTrackingEvidence: [], minimumScannerVersion: "1", minimumCatalogVersion: "1", repositories: [{ repositoryIdentity: "https://github.com/someone/else", roots: ["."], visibility: "private" }] };
 const out = {};
 for (const id of ["https://github.com/bogusyogi/prana", "https://github.com/nobody/never-registered"]) {

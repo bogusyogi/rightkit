@@ -10,7 +10,9 @@ const files = {
   "crates/rightkit-dictation-engine/Cargo.toml": '[package]\nname = "rightkit-dictation-engine"\n',
   "crates/rightkit-mesh-ffi/Cargo.toml": '[package]\nname = "rightkit-mesh-ffi"\n\n[workspace]\n',
 };
-const io = { exists: (f) => Object.hasOwn(files, f.replace(/^\//, "")), readFile: (f) => files[f.replace(/^\//, "")] };
+// The real one asks for a file with the separator of the system it runs on.
+const named = (f) => f.replaceAll("\\", "/").replace(/^\//, "");
+const io = { exists: (f) => Object.hasOwn(files, named(f)), readFile: (f) => files[named(f)] };
 const root = "";
 const crates = [
   { name: "rightkit-asr", dir: "crates/rightkit-asr" },
@@ -27,7 +29,7 @@ test("a crate that declares its own [workspace] keeps its own directory", () => 
 });
 
 test("a crate holding its own Cargo.lock owns its workspace", () => {
-  const withLock = { ...io, exists: (f) => io.exists(f) || f === "crates/rightkit-asr/Cargo.lock" };
+  const withLock = { ...io, exists: (f) => io.exists(f) || named(f) === "crates/rightkit-asr/Cargo.lock" };
   assert.equal(owningWorkspace(root, "crates/rightkit-asr", withLock), "crates/rightkit-asr");
 });
 

@@ -1,8 +1,11 @@
 // Test-only preload (node --import): answers the canonical registry URLs from the lock files of the fixture app, so a
 // spawned release.mjs / doctor runs offline. Every locked RightKit version is "published" with its locked digest unless
 // RK_TEST_UNPUBLISHED / RK_TEST_YANKED name it; RK_TEST_LATEST ("name@version,...") moves a package's latest.
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
+import https from "node:https";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { collectLockedRightKit, ownedRightKitNames } from "../rightkit-registry-resolver.mjs";
 
@@ -54,4 +57,15 @@ globalThis.fetch = async (input, init) => {
     return versions ? json({ "dist-tags": { latest: latestOf(versions, name) }, time: Object.fromEntries(versions.map((r) => [r.version, PUBLISHED_AT])), versions: Object.fromEntries(versions.map((r) => [r.version, { dist: { integrity: r.digest }, ...(yanked.has(`${name}@${r.version}`) ? { deprecated: "test" } : {}) }])) }) : json("", 404);
   }
   return realFetch(input, init);
+};
+
+// The resolver asks through https.get, on a connection of its own for each request; the answers are the same.
+const REGISTRIES = ["index.crates.io", "crates.io", "registry.npmjs.org"];
+const realGet = https.get;
+https.get = (url, options, done) => {
+  if (!REGISTRIES.includes(new URL(url).host)) return realGet(url, options, done);
+  const request = new EventEmitter();
+  globalThis.fetch(url, options).then(async (answer) => done(Object.assign(Readable.from([Buffer.from(await answer.text())]), { statusCode: answer.status, headers: {} })))
+    .catch((error) => request.emit("error", error));
+  return request;
 };
