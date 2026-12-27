@@ -14,7 +14,7 @@
 //! unlink `<device>`
 //! status [--json]                    hub, chats here, linked computers
 //! whoami [--json]                    how this command's sender is proven (read-only)
-//! install|uninstall [--claude] [--codex] [--muse] [--dry-run]   the @product@ skill for Claude and Codex, the plugin for Muse
+//! install|uninstall [--claude] [--codex] [--muse] [--antigravity] [--dry-run]   the @product@ skill for Claude and Codex, plugins for Muse and Antigravity
 //! hook-delivery on|off|auto [--json]   how messages reach a busy Claude chat (chatClaudeHookDelivery)
 //! policy [list|get <key>|set <key> on|off] [--json]   the chat switches the notch does not publish
 //! inbox [--from CHAT|--session ID|--self] [--all] [--ack] [--json]   messages kept for a chat, or for the QA inbox
@@ -138,9 +138,10 @@ const COMMANDS: &str = "peers, send, reply, said, confirm, link, unlink, status,
 
 pub fn run(args: Vec<String>, machine: bool, cli_host: &'static dyn CliHost) -> Result<(), String> {
     let _ = HOST.set(cli_host);
-    // An Antigravity app chat has no hook to register it: its own chat command does, so its sends
-    // go out as that chat.
-    if let Err(error) = super::antigravity::register_host() {
+    // Register the app host on every command, including sends before the first hook.
+    if args.first().is_none_or(|arg| arg != "hook")
+        && let Err(error) = super::antigravity::register_host()
+    {
         eprintln!(
             "{}: this Antigravity chat could not be recorded: {error}",
             cli_host.program()
@@ -367,8 +368,8 @@ Commands (@cli@ chat <command> --help shows one):
   status     show the hub, chats here and linked computers
   trace      show stages for one message, or latest outbound send
   whoami     show how this command's sending chat is proven, and where the proof fails
-  install    install the @product@ skill for Claude and Codex, the plugin for Muse
-  uninstall  remove the @product@ skill and the Muse plugin
+  install    install the @product@ skill for Claude and Codex, plugins for Muse and Antigravity
+  uninstall  remove the @product@ skill and the Muse and Antigravity integrations
   hook-delivery  deliver to busy Claude chats through the plugin's hook: on, off or auto
   policy     read or set the chat switches the notch does not publish: @cli@ chat policy
   plugins    find the harnesses here and install @product@'s integration where it is missing
@@ -447,7 +448,7 @@ The receipt names the chat it went to (name, machine, id, harness, liveness, las
   --even-if-stale  send to a chat that is stale or last active more than 6 hours ago
   --to CHAT      a chat to send to; repeat it for several
   --device NAME  every chat on that computer (a link's name, or this one's)
-  --kind KIND    every chat of that kind (claude, codex or muse)
+  --kind KIND    every chat of that kind (claude, codex, antigravity or muse)
   --all          every chat on every linked computer and here
   --self         this computer's own QA inbox, for QA that must send a real message and reach no
                  chat. It is the only recipient: no chat, --to, --device, --kind, --all, --file or
@@ -513,7 +514,7 @@ Print what the user typed in the chat that sent you a message, oldest first, so 
 can confirm a request it relays as the user's. This is a check, not an approval step.
 <message-id> is the id in the message's header (the route is kept 30 days). A chat also
 works: \"<chat> on <device>\" as `@cli@ chat peers` prints it, <device>:<session-id>, or
-<kind>:<session-id> (claude, codex or muse) for a chat on this computer.
+<kind>:<session-id> (claude, codex, antigravity or muse) for a chat on this computer.
   --limit N  the last N messages the user typed, or answered a pop-up with (default 10,
              at most 50); exactly N when the transcript has N
   --json     print JSON
@@ -589,16 +590,17 @@ send to show where the proof breaks. Prints no secret; session ids are cut to ei
 example: @cli@ chat whoami"
         }
         "install" => {
-            "usage: @cli@ chat install [--claude] [--codex] [--muse] [--dry-run] [--json]
+            "usage: @cli@ chat install [--claude] [--codex] [--muse] [--antigravity] [--dry-run] [--json]
 
 Install the @product@ skill for Claude and Codex (both when neither is named), register the @product@
 plugin and its hooks in Claude Code and Codex with the shared installer, and install the @product@
-plugin for Muse when Muse is installed. Codex runs the hooks only after you approve them (open
+plugin for Muse and native hooks for Antigravity when installed. Codex runs the hooks only after you approve them (open
 Codex, run /hooks). For Muse it installs and approves the plugin (`muse plugins install`,
 `muse plugins approve`).
   --claude   Claude only
   --codex    Codex only
   --muse     Muse only
+  --antigravity   Antigravity hooks only
   --dry-run  show what would change
   --json     print JSON
 
@@ -622,13 +624,14 @@ asked again until `--reset-declined`. The notch runs this at start and now and t
 example: @cli@ chat plugins --status"
         }
         "uninstall" => {
-            "usage: @cli@ chat uninstall [--claude] [--codex] [--muse] [--dry-run] [--json]
+            "usage: @cli@ chat uninstall [--claude] [--codex] [--muse] [--antigravity] [--dry-run] [--json]
 
 Remove the @product@ skill and plugin for Claude Code and Codex and the @product@ plugin for Muse
 (all when none is named).
   --claude   Claude only
   --codex    Codex only
   --muse     Muse only
+  --antigravity   Antigravity hooks only
   --dry-run  show what would change
   --json     print JSON
 

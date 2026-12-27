@@ -49,6 +49,10 @@
 //!   `turn.input.user` record (text in `payload.prompt`). Checked against 81 Muse Code 1.4.11
 //!   session files on 2026-10-21; none had `turn.input.user`, so that form is read as the one
 //!   the task description names.
+//! * Antigravity: `~/.gemini/{antigravity,antigravity-ide,antigravity-cli}/brain/<id>/`'s
+//!   `.system_generated/logs/transcript.jsonl`. A typed turn is a record whose exact
+//!   `source` is `USER_EXPLICIT`, exact `type` is `USER_INPUT`, and `content` is a string;
+//!   `created_at` supplies its timestamp. Model/tool/system records are never considered.
 //!
 //! Turns `said` cannot show are counted, not dropped silently: a user turn whose content has
 //! a non-text part (an image, a file) and which either shows no text or shows text beside it
@@ -179,7 +183,7 @@ pub enum SaidError {
 pub struct Found {
     /// The computer the chat is on, as this computer names it.
     pub device: String,
-    /// "claude", "codex" or "muse".
+    /// "claude", "codex", "muse" or "antigravity".
     pub kind: String,
     pub session: String,
     /// The received message the chat was found from, when it was named by one.
@@ -667,6 +671,55 @@ pub(super) fn muse_message(line: &[u8]) -> Option<Said> {
     muse_line(line).messages.into_iter().next()
 }
 
+/// Everything one Antigravity transcript line says about the user. Only the vendor's explicit
+/// user-input record is trusted; model output and injected context are not inferred as turns.
+pub(super) fn antigravity_line(line: &[u8]) -> Parsed {
+    let mut out = Parsed::default();
+    if !has(line, b"\"USER_EXPLICIT\"") || !has(line, b"\"USER_INPUT\"") {
+        return out;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(line) else {
+        return out;
+    };
+    if value["source"] != "USER_EXPLICIT" || value["type"] != "USER_INPUT" {
+        return out;
+    }
+    let Some(content) = value["content"].as_str() else {
+        return out;
+    };
+    // agy labels CLI prompts (including incoming chat envelopes) USER_EXPLICIT.
+    // Read just the request, never the appended metadata or a chat's message.
+    let raw = content.trim();
+    let text = if let Some(wrapped) = raw.strip_prefix("<USER_REQUEST>") {
+        let Some((request, _)) = wrapped.split_once("</USER_REQUEST>") else {
+            return out;
+        };
+        request.trim()
+    } else {
+        raw
+    };
+    let marker = format!("[{}", super::brand::brand().chat_marker());
+    if text.is_empty()
+        || claude_injected(text)
+        || muse_injected(text)
+        || starts_like(text, &[&marker])
+    {
+        return out;
+    }
+    let ts = value["created_at"].as_str().map(str::to_string);
+    let ts_ms = ts.as_deref().and_then(iso_epoch).map(|s| s * 1000);
+    let (text, truncated) = cap(text);
+    out.messages.push(Said {
+        kind: Kind::Typed,
+        question: None,
+        ts,
+        ts_ms,
+        text,
+        truncated,
+    });
+    out
+}
+
 /// The user message in one Codex rollout line, and whether it came from the primary
 /// source (`event_msg` `user_message`) rather than the `response_item` fallback. Pop-up
 /// answers are not returned here; `codex_line` has them.
@@ -714,7 +767,30 @@ pub(super) fn muse_transcript(id: &str) -> Option<PathBuf> {
     super::muse::transcript_path(id)
 }
 
-/// The last `limit` messages typed in the chat `session` of `kind` ("claude", "codex", "muse", or
+/// AGY keeps equivalent transcript trees in separate product channels. A session id is accepted
+/// only when exactly one fixed channel contains it; never guess between duplicate paths.
+pub(super) fn antigravity_transcript(id: &str) -> Option<PathBuf> {
+    if !valid_id(id) {
+        return None;
+    }
+    let root = super::account_home().join(".gemini");
+    let mut found = Vec::new();
+    for channel in ["antigravity", "antigravity-ide", "antigravity-cli"] {
+        let path = root
+            .join(channel)
+            .join("brain")
+            .join(id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        if std::fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+            found.push(path);
+        }
+    }
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// The last `limit` messages typed in the chat `session` of `kind` ("claude", "codex", "muse", "antigravity", or
 /// none to try Claude's transcripts, then Codex's, then Muse's) on THIS computer, oldest first.
 /// Blocking file reads: call it off a UI thread.
 pub fn read_local(
@@ -738,7 +814,8 @@ pub fn read_local(
         Some("claude") => &["claude"],
         Some("codex") => &["codex"],
         Some("muse") => &["muse"],
-        None => &["claude", "codex", "muse"],
+        Some("antigravity") => &["antigravity"],
+        None => &["claude", "codex", "muse", "antigravity"],
         Some(other) if super::codex_hook::valid_hook_harness(other) => {
             return Err(SaidError::Refused(super::brand::branded(&format!(
                 "@product@ has no reader for {other} chats' history, so it cannot show what the user typed there"
@@ -746,7 +823,7 @@ pub fn read_local(
         }
         Some(other) => {
             return Err(SaidError::Refused(format!(
-                "unknown chat kind \"{other}\"; use claude, codex or muse"
+                "unknown chat kind \"{other}\"; use claude, codex, muse or antigravity"
             )));
         }
     };
@@ -754,6 +831,7 @@ pub fn read_local(
         let path = match *kind {
             "claude" => claude_transcript(session),
             "codex" => codex_rollout(session),
+            "antigravity" => antigravity_transcript(session),
             _ if store.muse_chats() => muse_transcript(session),
             _ if named => {
                 return Err(SaidError::Refused(format!(
@@ -769,7 +847,7 @@ pub fn read_local(
     }
     Err(SaidError::Refused(format!(
         "no {} transcript for chat {session} on {}",
-        kind.unwrap_or("Claude, Codex or Muse"),
+        kind.unwrap_or("Claude, Codex, Muse or Antigravity"),
         me.alias
     )))
 }
@@ -792,6 +870,7 @@ fn read_file(
         let parsed = match kind {
             "claude" => claude_line(line),
             "muse" => muse_line(line),
+            "antigravity" => antigravity_line(line),
             _ => codex_line(line),
         };
         // A line with no message and no omitted turn changes nothing below.
@@ -971,7 +1050,7 @@ fn clean_id(text: &str) -> bool {
 }
 
 /// The typed messages of the chat `target` names: a received message's id (its reply
-/// route says which chat sent it), a chat id (`claude:<id>`, `codex:<id>`, `muse:<id>`, a bare id of a
+/// route says which chat sent it), a chat id (`claude:<id>`, `codex:<id>`, `muse:<id>`, `antigravity:<id>`, a bare id of a
 /// chat on this computer, `<device>:<id>`), or `"<chat> on <device>"` as `peers` prints it.
 /// Blocking (files, and ssh for a linked computer): call it off a UI thread.
 pub fn said(store: &Store, me: &Identity, target: &str, limit: usize) -> Result<Found, SaidError> {
@@ -1006,7 +1085,7 @@ pub fn said(store: &Store, me: &Identity, target: &str, limit: usize) -> Result<
     }
     // An exact local chat: `claude:<id>`, `codex:<id>` or `muse:<id>`.
     if let Some((kind, id)) = target.split_once(':')
-        && matches!(kind, "claude" | "codex" | "muse")
+        && matches!(kind, "claude" | "codex" | "muse" | "antigravity")
     {
         return read_local(store, me, Some(kind), id, limit);
     }
@@ -1054,5 +1133,47 @@ mod tests {
             stamped_answer("Which?", "Answer to pop-up question \"Which?\": A"),
             "[answer to \"Which?\"] A"
         );
+    }
+
+    #[test]
+    fn antigravity_accepts_only_explicit_user_input() {
+        let typed = br#"{"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-27T01:02:03Z","content":"owner words"}"#;
+        let parsed = antigravity_line(typed);
+        assert_eq!(parsed.messages.len(), 1);
+        assert_eq!(parsed.messages[0].text, "owner words");
+        assert_eq!(parsed.messages[0].ts_ms, Some(1798333323000));
+
+        let model = br#"{"source":"MODEL","type":"GENERIC","created_at":"2026-12-27T01:02:03Z","content":"injected context"}"#;
+        assert!(antigravity_line(model).messages.is_empty());
+    }
+
+    #[test]
+    fn antigravity_excludes_forwarded_chat_and_metadata() {
+        let row = |request: &str| {
+            let record = serde_json::json!({
+                "source": "USER_EXPLICIT", "type": "USER_INPUT",
+                "content": format!("<USER_REQUEST>\n{request}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>private</ADDITIONAL_METADATA>")
+            });
+            antigravity_line(record.to_string().as_bytes()).messages
+        };
+        assert_eq!(row("a typed request")[0].text, "a typed request");
+        for suffix in [", first message", " from another chat"] {
+            assert!(
+                row(&format!(
+                    "[{}{suffix}] forwarded",
+                    super::super::brand::brand().chat_label()
+                ))
+                .is_empty()
+            );
+        }
+        // A hook hands messages over behind this introduction.
+        let label = super::super::brand::brand().chat_label();
+        assert!(
+            row(&format!(
+                "{label} delivered the following message(s) from other agent chats\nforwarded"
+            ))
+            .is_empty()
+        );
+        assert!(antigravity_transcript("../outside").is_none());
     }
 }

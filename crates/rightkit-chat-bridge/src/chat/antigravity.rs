@@ -1,13 +1,10 @@
 //! Antigravity (Google) chats: where Antigravity keeps them, and how a message reaches one.
 //!
-//! Antigravity's CLI (`agy`) and its IDE each keep a SQLite index of their conversations at
-//! `~/.gemini/antigravity-cli/conversation_summaries.db` and `~/.gemini/antigravity/conversation_summaries.db`
-//! (table `conversation_summaries`: `conversation_id`, `title`, `last_modified_time` as
-//! `YYYY-MM-DD HH:MM:SS.fffffff+00:00`, `workspace_uris` as a JSON array of `file:///` URIs, and
-//! `status`, `CASCADE_RUN_STATUS_RUNNING` while a turn runs), as observed in agy on the Dell on
-//! 2026-11-30. Both are read read-only and merged by id; the CLI's copy wins a title.
+//! Desktop & IDE conversations receive messages in their native hooks. Only the CLI can
+//! resume a conversation from its own SQLite index. Never try to wake a desktop chat in
+//! the CLI or create a different conversation in its place (prana#872).
 //!
-//! Reaching a chat is `agy --conversation <conversation id> --print <content> --print-timeout 30s
+//! Reaching a CLI chat is `agy --conversation <conversation id> --print <content> --print-timeout 30s
 //! --output-format json` (stdin closed), which runs one turn of that conversation with the text and
 //! prints `{"conversation_id":…,"status":"SUCCESS","response":…,…}`. The receipt comes from that
 //! `status`: `delivered` on `SUCCESS`, and also when agy's wait ran out with `turn still in
@@ -61,14 +58,38 @@ fn gemini_dir() -> PathBuf {
     crate::chat::account_home().join(".gemini")
 }
 
-/// The two index files, CLI first.
-fn index_paths() -> [PathBuf; 2] {
-    let root = gemini_dir();
-    [
-        root.join("antigravity-cli")
-            .join("conversation_summaries.db"),
-        root.join("antigravity").join("conversation_summaries.db"),
-    ]
+fn index_paths(root: &Path) -> [PathBuf; 3] {
+    ["antigravity-cli", "antigravity", "antigravity-ide"]
+        .map(|folder| root.join(folder).join("conversation_summaries.db"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    Hook,
+    Cli,
+}
+
+// Only a positive CLI match can start a turn. A duplicated id belongs to the
+// desktop hook, as does a registered chat whose index hasn't caught up yet.
+fn route(root: &Path, id: &str) -> Route {
+    let [cli, desktop, ide] = index_paths(root);
+    let contains = |path: &Path| {
+        open_index(path)
+            .and_then(|db| {
+                db.query_row(
+                    "SELECT 1 FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1",
+                    [id],
+                    |_| Ok(()),
+                )
+                .ok()
+            })
+            .is_some()
+    };
+    if contains(&cli) && !contains(&desktop) && !contains(&ide) {
+        Route::Cli
+    } else {
+        Route::Hook
+    }
 }
 
 /// agy's executable, when it is installed where its installer puts it.
@@ -93,7 +114,7 @@ pub fn agy_path() -> Option<PathBuf> {
 }
 
 /// A conversation id: letters, digits and `-` only (Antigravity uses UUIDs).
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
@@ -158,10 +179,14 @@ fn read_index(path: &Path, limit: usize) -> Vec<AgSession> {
         .collect()
 }
 
-/// The newest `limit` Antigravity conversations from both indexes, newest first.
+/// The newest `limit` Antigravity conversations from all three indexes, newest first.
 pub fn list_sessions(limit: usize) -> Vec<AgSession> {
+    list_in(&gemini_dir(), limit)
+}
+
+fn list_in(root: &Path, limit: usize) -> Vec<AgSession> {
     let mut merged: Vec<AgSession> = Vec::new();
-    for path in index_paths() {
+    for path in index_paths(root) {
         for found in read_index(&path, limit) {
             match merged.iter_mut().find(|s| s.id == found.id) {
                 Some(seen) => {
@@ -222,7 +247,14 @@ pub fn local_session(found: AgSession) -> LocalSession {
 /// on, the idle ones changed within the terminal-chat window (like Codex terminal threads).
 pub fn add_sessions(sessions: &mut Vec<LocalSession>, terminal: bool) {
     let now_ms = super::envelope::now_ms();
-    for found in list_sessions(SESSION_LIMIT) {
+    for mut found in list_sessions(SESSION_LIMIT) {
+        if let Some(beat) = super::codex_hook::hook_harness_activity(KIND, &found.id) {
+            let seen_ms = beat.seen_secs.saturating_mul(1000);
+            if seen_ms >= found.updated_ms {
+                found.running = !beat.ended && beat.age_secs <= 600;
+                found.updated_ms = seen_ms;
+            }
+        }
         // A chat of the app (`register_host`) is already here as a bare registered row: the index
         // says what the chat is doing, the registration only which process has it.
         if let Some(row) = sessions.iter_mut().find(|s| s.id == found.id) {
@@ -257,31 +289,44 @@ pub fn register_host() -> std::io::Result<()> {
     let Ok(id) = std::env::var("ANTIGRAVITY_CONVERSATION_ID") else {
         return Ok(());
     };
-    if id.is_empty() {
+    register_app(&id, None)
+}
+
+pub(super) fn register_hook(id: &str, cwd: Option<&str>) -> std::io::Result<()> {
+    register_app(id, Some(cwd.unwrap_or_default()))
+}
+
+fn register_app(id: &str, hook_cwd: Option<&str>) -> std::io::Result<()> {
+    if !valid_id(id) {
         return Ok(());
     }
     let Some(pid) = host_pid() else {
         return Ok(());
     };
-    let Some(found) = find_session(&id, true) else {
+    let store = super::store::Store::open_default()?;
+    if !store.chat_enabled() || !store.harness_chats(KIND) {
         return Ok(());
+    }
+    let (name, cwd) = match find_session(id, true) {
+        Some(found) => (found.name, found.cwd),
+        None => match hook_cwd {
+            Some(folder) => ("Antigravity chat".into(), folder.to_string()),
+            None => return Ok(()),
+        },
     };
-    let updated = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
-    super::store::Store::open_default()?.register_session(&super::store::RegisteredSession {
-        id,
+    store.register_session(&super::store::RegisteredSession {
+        id: id.to_string(),
         kind: KIND.to_string(),
-        name: found.name,
-        cwd: found.cwd,
+        name,
+        cwd,
         pid,
-        updated,
+        updated: super::envelope::now_ms(),
     })
 }
 
 /// The Antigravity app above this command: the first ancestor whose child is its own language
 /// server.
-fn host_pid() -> Option<u32> {
+pub(super) fn host_pid() -> Option<u32> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     // An `agy` run by the app is its own chat: nothing above it is looked at.
     let pids: Vec<Pid> = super::caller_ancestors()?
@@ -349,7 +394,10 @@ fn agy_verdict(stdout: &[u8]) -> (Option<String>, Option<String>) {
 fn foreign_chat_variables() -> Vec<std::ffi::OsString> {
     let mut names: Vec<std::ffi::OsString> = std::env::vars_os()
         .map(|(name, _)| name)
-        .filter(|name| name.to_string_lossy().starts_with("CLAUDE"))
+        .filter(|name| {
+            let key = name.to_string_lossy();
+            key.starts_with("CLAUDE") || key.starts_with("ANTIGRAVITY_")
+        })
         .collect();
     names.extend(
         std::iter::once(&"codex")
@@ -359,10 +407,40 @@ fn foreign_chat_variables() -> Vec<std::ffi::OsString> {
     names
 }
 
-/// Post `env` into the conversation through `agy --conversation <id> --print`.
+/// A desktop or IDE message has exactly one durable copy, in the hook inbox.
+/// A disappeared file alone could be an in-flight claim or a failed write.
+fn post_to_hook(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatError> {
+    use super::{codex_hook, deliver_hook};
+    let id = shim::env_id(env);
+    codex_hook::enqueue_hook(KIND, &session.id, id, &thread_text(env)).map_err(ChatError::Io)?;
+    if deliver_hook::state_of(KIND, &session.id) == deliver_hook::HookState::Busy {
+        for _ in 0..12 {
+            std::thread::sleep(Duration::from_millis(250));
+            if codex_hook::hook_emitted(KIND, &session.id, id) {
+                return Ok(shim::delivered(
+                    "The Antigravity hook emitted the message to this conversation.",
+                ));
+            }
+        }
+    }
+    Ok(queued_for_hook())
+}
+
+// The hook already owns a durable copy. Held is reserved for failed CLI
+// pushes that still need the normal chat inbox fallback.
+fn queued_for_hook() -> Receipt {
+    shim::queued(&super::brand::branded(
+        "Queued for this Antigravity conversation's next turn. If hooks are missing, run `@cli@ chat install --antigravity`.",
+    ))
+}
+
+/// Resume only CLI conversations. A desktop chat may run without agy installed.
 pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatError> {
     if !valid_id(&session.id) {
         return Ok(shim::refused("This Antigravity chat's id is not valid."));
+    }
+    if route(&gemini_dir(), &session.id) == Route::Hook {
+        return post_to_hook(session, env);
     }
     let Some(agy) = agy_path() else {
         return Ok(shim::unsupported(
@@ -412,10 +490,7 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
                 .unwrap_or_default();
             let why = super::envelope::plain_label(why.trim(), 200);
             let state = status.map_or_else(|| "no status".to_string(), |s| format!("status {s}"));
-            Ok(shim::held(&format!(
-                "agy did not take the message ({}, {state}): {why}. It is kept in the chat inbox.",
-                done.status
-            )))
+            Ok(cli_failed(&format!("{}; {state}", done.status), &why))
         }
         Err(e)
             if matches!(
@@ -429,5 +504,53 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
             )))
         }
         Err(e) => Ok(shim::unknown(&format!("Couldn't watch agy: {}", e.kind()))),
+    }
+}
+
+fn cli_failed(status: &str, why: &str) -> Receipt {
+    shim::held(&format!("agy did not take the message ({status}): {why}"))
+}
+
+#[cfg(test)]
+mod surface_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_queued_hook_can_skip_the_inbox_after_an_unsuccessful_push() {
+        assert!(super::super::reached_chat(queued_for_hook().state));
+        assert!(!super::super::reached_chat(
+            cli_failed("error", "conversation unavailable").state
+        ));
+    }
+
+    #[test]
+    fn ide_conversations_are_visible_and_never_resumed_by_the_cli()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!(
+            "agy-index-{}-{}",
+            std::process::id(),
+            super::super::envelope::now_ms()
+        ));
+        std::fs::create_dir(&root)?;
+        for (folder, id) in [
+            ("antigravity-ide", "ide"),
+            ("antigravity", "desktop"),
+            ("antigravity-cli", "cli"),
+        ] {
+            let dir = root.join(folder);
+            std::fs::create_dir(&dir)?;
+            let db = DbOptions::new(dir.join("conversation_summaries.db")).open_writer()?;
+            db.execute_batch("CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, last_modified_time TEXT, workspace_uris TEXT, status TEXT)")?;
+            db.execute("INSERT INTO conversation_summaries VALUES (?1, ?1, '2026-12-20 00:00:00+00:00', '[]', 'CASCADE_RUN_STATUS_RUNNING')", [id])?;
+        }
+        let mut ids: Vec<_> = list_in(&root, 10).into_iter().map(|s| s.id).collect();
+        ids.sort();
+        assert_eq!(ids, ["cli", "desktop", "ide"]);
+        assert_eq!(route(&root, "cli"), Route::Cli);
+        for id in ["desktop", "ide", "missing"] {
+            assert_eq!(route(&root, id), Route::Hook);
+        }
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
     }
 }
