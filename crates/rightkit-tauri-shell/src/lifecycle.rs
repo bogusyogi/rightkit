@@ -305,6 +305,9 @@ impl ShowPolicy {
 
     /// [`ShowPolicy::mode`] against the process environment and `RIGHTKIT_QA_BACKGROUND`.
     pub fn mode_now(&self, source: RevealSource) -> RevealMode {
+        if session_forbids_showing() {
+            return RevealMode::Forbidden;
+        }
         self.mode(source, qa_background(), &|name: &str| {
             std::env::var_os(name)
         })
@@ -326,6 +329,18 @@ pub fn reveal_mode<R: Runtime>(app: &AppHandle<R>, source: RevealSource) -> Reve
 pub fn never_show<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<ShellState>()
         .is_some_and(|state| state.show_policy.never_show_now())
+}
+
+/// A hidden session's windows stay off the desktop on Windows, where the page runs without being
+/// shown. On macOS they are ordered behind the others: a page that is never shown draws no frames.
+fn session_forbids_showing() -> bool {
+    cfg!(windows) && crate::startup_extension::hidden()
+}
+
+/// Whether a window may be maximized, restored, minimized or put in fullscreen now. One that is
+/// kept hidden may not: Windows shows a hidden window when its state changes.
+pub(crate) fn may_change_state<R: Runtime>(app: &AppHandle<R>, visible: bool) -> bool {
+    visible || !(never_show(app) || session_forbids_showing())
 }
 
 /// A Dock reopen with no visible window is the only reopen that asks to reveal.

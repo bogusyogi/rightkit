@@ -554,7 +554,9 @@ impl WindowStateStore {
         let state = self.saved(label).filter(|_| !snapshots.is_empty());
         let mut target = WindowTarget(&window);
         match state {
-            Some(state) => {
+            Some(mut state) => {
+                state.maximized &=
+                    crate::lifecycle::may_change_state(app, window.is_visible().unwrap_or(false));
                 let rect = restoreable_state(&state, &snapshots);
                 apply_restore(&mut target, rect, &state, options);
                 Ok(true)

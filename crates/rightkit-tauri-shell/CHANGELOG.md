@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.4
+
+- Fixed: on Windows a session that an extension presents as hidden never shows a window. The page's `show` brought it up behind the other windows, and maximizing it brought it to the front.
+- Fixed: a window that is kept hidden is no longer maximized, restored, minimized or put in fullscreen, by command or at startup. A visible window and a shown app are unchanged.
+
 ## 0.9.3
 - Fixed: in a hidden session the hub and splash windows of `HubController` are built with background throttling off, so macOS does not suspend a page that is never shown. A shown session is unchanged. Not yet confirmed in an app.
 
