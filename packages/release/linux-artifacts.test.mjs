@@ -77,7 +77,7 @@ test("the archive is flat: each listed file is stored under its base name; dupli
   fs.mkdirSync(path.join(root, "scripts", "linux-guest"), { recursive: true });
   fs.writeFileSync(path.join(root, "scripts", "linux-guest", "install.sh"), "#!/bin/sh\n");
   const r = pack({ root, archive: { name: "pulse", include: ["dist/bin/pulse", "scripts/linux-guest/install.sh"] }, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {} });
-  const entries = spawnSync("tar", ["-tzf", r.file], { cwd: path.dirname(r.manifestPath), encoding: "utf8" }).stdout.trim().split("\n").sort();
+  const entries = spawnSync("tar", ["-tzf", r.file], { cwd: path.dirname(r.manifestPath), encoding: "utf8" }).stdout.trim().split(/\r?\n/).sort();
   assert.deepEqual(entries, ["install.sh", "pulse"]);
   fs.mkdirSync(path.join(root, "other"), { recursive: true }); fs.writeFileSync(path.join(root, "other", "pulse"), "x");
   assert.throws(() => pack({ root, archive: { name: "pulse", include: ["dist/bin/pulse", "other/pulse"] }, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64"), log: () => {} }), /share the base name pulse/);

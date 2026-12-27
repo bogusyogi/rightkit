@@ -12,7 +12,10 @@ const DAY = 86_400_000;
 function pemExpiring(days) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-signer-"));
   const key = path.join(dir, "k.pem"); const crt = path.join(dir, "c.pem");
-  const gen = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-subj", "/CN=orthic-dell-artifact-signer", "-days", String(Math.max(days, 1))], { encoding: "utf8" });
+  // The openssl on a Windows path may look for its settings on a drive that is not there, so it gets some.
+  const settings = path.join(dir, "openssl.cnf");
+  fs.writeFileSync(settings, "[req]\ndistinguished_name = name\n[name]\n");
+  const gen = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-subj", "/CN=orthic-dell-artifact-signer", "-days", String(Math.max(days, 1))], { encoding: "utf8", env: { ...process.env, OPENSSL_CONF: settings } });
   assert.equal(gen.status, 0, gen.stderr);
   const file = path.join(dir, "signer.pem");
   fs.writeFileSync(file, `${fs.readFileSync(crt, "utf8")}${fs.readFileSync(key, "utf8")}`);

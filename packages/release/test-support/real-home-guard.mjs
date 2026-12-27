@@ -25,6 +25,8 @@ if (!scratch) {
     mkdirSync(process.env[name], { recursive: true });
   }
   writeFileSync(path.join(scratch, ".gitconfig"), "[user]\n\tname = test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n");
+  // A test is not a step of the gate that started it. A test about gate steps sets these itself, for its child.
+  for (const name of ["GATE_COMMIT", "GATE_WORKSPACE", "GATE_LANE", "GATE_TARGET_DIR", "CARGO_TARGET_DIR"]) delete process.env[name];
   process.env.RK_TEST_HOME_GUARD = scratch;
   process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --import ${import.meta.url}`.trim();
   process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
