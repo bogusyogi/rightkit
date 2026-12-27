@@ -1115,10 +1115,14 @@ impl<H: Host> StorageIndex<H> {
                 .partition(|row| search.min_bytes.is_none_or(|min| row.bytes > min));
             rows.truncate(search.limit);
             if rows.is_empty() && !too_small.is_empty() && self.restore().is_some() {
-                let mut saved = self.search(search)?;
+                let mut saved = self.search(&Search {
+                    limit: search.limit.saturating_add(too_small.len()),
+                    ..search.clone()
+                })?;
                 saved
                     .rows
                     .retain(|row| too_small.iter().all(|small| small.path != row.path));
+                saved.rows.truncate(search.limit);
                 if !saved.rows.is_empty() {
                     return Ok(saved);
                 }

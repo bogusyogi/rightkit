@@ -174,3 +174,24 @@ fn a_live_hit_that_passes_the_filter_still_answers_alone() {
     assert_eq!(names, ["report.mov"]);
     assert_eq!(found.source, "live");
 }
+
+#[test]
+fn a_file_left_out_as_too_small_does_not_use_up_the_limit() {
+    let base = Scratch::new("limit");
+    let store = store(base.path());
+    let stale = base.path().join("disk/report-a.bin");
+    std::fs::write(&stale, vec![7u8; 300_000]).unwrap();
+    std::fs::write(base.path().join("disk/report-b.bin"), vec![7u8; 200_000]).unwrap();
+    scan(store, base.path());
+
+    let one = Search::new("report", Some(1), None, Some(100_000), None);
+    let first = store.search(&one).unwrap();
+    assert_eq!(first.rows[0].name, "report-a.bin");
+
+    let now = std::fs::canonicalize(&stale).unwrap();
+    let found = store
+        .search_live_first(&one, |_| Some((vec![hit(&now, 10)], "live")))
+        .unwrap();
+    let names: Vec<_> = found.rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["report-b.bin"]);
+}
