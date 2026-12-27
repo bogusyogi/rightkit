@@ -229,6 +229,21 @@ pub fn transform_last_paste(
             "text already in that case",
         ));
     }
+    // Undo itself mutates the field, before the strict replacement paste.
+    #[cfg(target_os = "macos")]
+    let secure = crate::macos_input::frontmost_pid()
+        .and_then(rightkit_automation::desktop::macos::focused_field_is_secure_for_pid);
+    #[cfg(target_os = "windows")]
+    let secure = match crate::paste_delivery::windows_secure_evidence(host, None) {
+        crate::evidence_gate::SecureEvidence::Probed(state) => state,
+        _ => None,
+    };
+    if secure != Some(false) {
+        return Err(DispatchError::new(
+            "E_TRANSFORM_UNVERIFIED",
+            "Transform skipped because field security could not be confirmed",
+        ));
+    }
     let before = crate::focus::focused_field_text_for_undo();
     verify_field_ends_with_paste(before.as_deref(), Some(prev))?;
     send_undo()?;

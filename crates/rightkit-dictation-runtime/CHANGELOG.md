@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- Resume a resident stream on press without opening a precise epoch. Distinguish resident recording cutoffs from exact native capture acknowledgements.
+
 ## 0.4.5
 
 - Speech file requests with explicit English apply N0 before polish. Verbatim & automatic multilingual transcription keep their previous behavior.

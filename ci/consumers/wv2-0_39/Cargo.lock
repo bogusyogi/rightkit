@@ -3092,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.16"
+version = "0.7.17"
 dependencies = [
  "rightkit-wait",
  "serde_json",

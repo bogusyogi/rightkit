@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.17
+- Separate ordinary paste field readability from retained focus identity on macOS. Known password fields still refuse paste.
+
 ## 0.7.16
 - Additive, Windows: `win::uia::focused_field_context_for` reads the focused field only while the given process owns the foreground window. Not compiled.
 - Fixed: a failed evidence write is no longer dropped silently: `JsonlEvidence::loss` gives the first error and the number of records lost, and the first failure is printed once. Additive: `EvidenceLoss`. Not compiled.
