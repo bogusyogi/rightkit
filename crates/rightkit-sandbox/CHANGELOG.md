@@ -3,6 +3,7 @@
 ## 0.7.3
 
 - Fixed (Windows): a sandboxed command, git writes included, failed for a user without administrator rights when the folder was under `C:\Users` (`AppContainer ancestor access failed`, error 5). A folder above the granted ones whose permissions the user may not change is now skipped, as the browser launch already did; the command gets no access it did not have.
+- Fixed (Windows): `run_git_write` failed for a user with a `.gitconfig`, which the sandboxed git could see and not read. That file is no longer looked for inside; the settings that decide what is written are read outside and passed in, as before.
 - Windows, without the `pty` feature: the pseudoconsole launch is not built, so it no longer fails a build that denies dead code. Not compiled.
 - Windows: writing with git in the sandbox works on the system drive; on another drive it may be refused, and then nothing is written. On such a machine the sandboxed git cannot resolve a folder there (rightkit#2960). The published 0.7.1 does the same. A repair (a one-time grant on the drive's root, or another way for such drives) is open for the next version, after an experiment on Windows; the sandbox is not weakened for it. Not compiled.
 - On Windows, a git listing that fails because the sandboxed git cannot resolve the folder's drive says so beside git's own words. Not compiled.
