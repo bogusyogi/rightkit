@@ -1,5 +1,5 @@
 name = "relay-worker"
-main = "src/index.ts"
+main = "build/index.js"
 compatibility_date = "2026-12-01"
 
 [[durable_objects.bindings]]

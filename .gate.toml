@@ -1169,12 +1169,11 @@ extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/sync-worker/package.json", "packages/sync-worker/pnpm-lock.yaml", "packages/sync-worker/pnpm-workspace.yaml"] }]
 tests = ["pnpm run typecheck", "pnpm run test", "pnpm run test:selfhost"]
 
-[workspace.relay-worker]
-dir = "packages/relay-worker"
-kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/relay-worker/package.json", "packages/relay-worker/pnpm-lock.yaml", "packages/relay-worker/pnpm-workspace.yaml"] }]
-tests = ["pnpm run typecheck", "pnpm run test"]
+# The relay Worker, Rust built for wasm32 by `worker-build`, which must be on the PATH (its README says how).
+[workspace.rightkit-relay-worker]
+systems = ["macos", "linux"]
+extra_b = ["pnpm --dir crates/rightkit-relay-worker run build"]
+setup = [{ cmd = "pnpm --dir crates/rightkit-relay-worker install --frozen-lockfile --ignore-scripts --offline", reads = ["crates/rightkit-relay-worker/package.json", "crates/rightkit-relay-worker/pnpm-lock.yaml", "crates/rightkit-relay-worker/pnpm-workspace.yaml"] }]
 
 [workspace.release-package]
 dir = "packages/release"

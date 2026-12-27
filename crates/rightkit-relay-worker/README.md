@@ -1,4 +1,4 @@
-# @rightkit/relay-worker
+# rightkit-relay-worker
 
 An iroh relay for one owner's devices, as a Cloudflare Worker with one Durable Object. It replaces a self-hosted `iroh-relay`: set its address as the endpoint's relay URL and change nothing else. Private package: it is deployed to the owner's own Cloudflare account, not published.
 
@@ -36,4 +36,6 @@ There is no QUIC address discovery (UDP 7842), because a Worker has no UDP. iroh
 
 ## Develop
 
-`pnpm test` runs the Worker in Cloudflare's local runtime and drives it with a protocol client. `pnpm run deploy -- --var OWNERS:<ids>` deploys it.
+It is Rust, built for `wasm32-unknown-unknown` by Cloudflare's `worker-build`. Wrangler, Cloudflare's own tool, runs and deploys it; that is the only reason for `package.json`.
+
+Once: `rustup target add wasm32-unknown-unknown`, `cargo install worker-build --version 0.10.0 --locked` and `pnpm install`. `pnpm run build` builds the Worker; the tests then run it in Cloudflare's local runtime and drive it over real sockets, so build before testing (Gate does). `pnpm run deploy --var OWNERS:<ids>` deploys it.

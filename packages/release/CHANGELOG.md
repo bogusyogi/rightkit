@@ -2,7 +2,7 @@
 
 ## 0.6.120-rc.61
 
-- The ownership catalog has an owner for `@rightkit/relay-worker`.
+- The ownership catalog has an owner for `rightkit-relay-worker`.
 
 ## 0.6.120-rc.60
 
