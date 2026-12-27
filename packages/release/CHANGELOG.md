@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.120-rc.59
+
+- HeardRight may depend on `@tanstack/react-virtual`, as two other apps do.
+- `rightkit-tauri-shell` 0.9.8 is the listed version: a hidden QA window on macOS is never seen.
+
 ## 0.6.120-rc.58
 
 - Fix: the workflows `@rightkit/ci` generates name no workspace, which Gate 0.6.38 refuses, so every app check on a runner stopped before it began. On a hosted runner `rightkit-gate` now asks the gate for its list and names them all. A local run still names none for you.
