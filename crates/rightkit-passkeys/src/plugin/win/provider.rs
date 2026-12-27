@@ -1,8 +1,11 @@
 //! The whole provider program: command-line parsing, registration calls, the COM server and exit codes
-//! (0 done, 1 refused or failed, 2 usage, 3 not supported by this Windows build). The binary is a GUI-subsystem program,
-//! so interactive runs report in a message box; passing `--quiet` or `--json` switches to non-interactive reporting
-//! over stdout/stderr (attaching to the parent console when stdio is not redirected) without blocking on `MessageBoxW`.
-//! Any trailing unknown argument is rejected with exit code 2. The app passes its names, its engine and every word.
+//! (0 done, 1 refused or failed, 2 usage, 3 not supported by this Windows build). When the first argument is
+//! `-PluginActivated`, the COM server starts regardless of trailing OS arguments (such as `-Embedding`), ignores
+//! output flags, and never shows a dialog. The binary is a GUI-subsystem program, so interactive registration/status
+//! runs report in a message box; passing `--quiet` or `--json` switches to non-interactive reporting over
+//! stdout/stderr (attaching to the parent console when stdio is not redirected) without blocking on `MessageBoxW`.
+//! Trailing unknown arguments on registration/status commands (or `-PluginActivated` after the first argument) are
+//! rejected with exit code 2. The app passes its names, its engine and every word.
 
 #![forbid(unsafe_code)]
 
@@ -156,6 +159,10 @@ fn run_with(
 }
 
 /// Executes the provider command described by `args` (the arguments after the program name).
+///
+/// When the first argument is `-PluginActivated`, runs the COM server without showing any dialog regardless of
+/// trailing OS arguments (such as `-Embedding`). Registration and status commands support `--quiet` and `--json`
+/// non-interactive output and reject trailing unknown arguments with exit code 2.
 pub fn run_provider(provider: &Provider<'_>, args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let ops = Ops {
         activate: &|| activated(provider),
@@ -304,7 +311,8 @@ mod tests {
             (&["--status", "extra"], true),
             (&["--register", "--extra"], true),
             (&["--unregister", "extra"], true),
-            (&["-PluginActivated", "extra"], true),
+            (&["--status", "-PluginActivated"], true),
+            (&["--quiet", "-PluginActivated"], false),
             (&["--status", "--quiet", "extra"], false),
             (&["--register", "--json", "extra"], false),
         ];
@@ -325,6 +333,54 @@ mod tests {
             assert_eq!(dialogs, usize::from(*expect_dialog));
         }
         assert_eq!(called.get(), 0);
+    }
+
+    #[test]
+    fn plugin_activated_accepts_com_trailing_args_without_dialog() {
+        let engine = || Err(EngineFailure::Unavailable);
+        let failed = |err: RegisterError| format!("failed:{err:?}");
+        let state = |st: PluginState| format!("state:{st:?}");
+        let provider = test_provider(&engine, &failed, &state);
+
+        let activated_calls = Cell::new(0usize);
+        let other_calls = Cell::new(0usize);
+        let ops = Ops {
+            activate: &|| {
+                activated_calls.set(activated_calls.get() + 1);
+                EXIT_OK
+            },
+            register: &|| {
+                other_calls.set(other_calls.get() + 1);
+                Ok(64)
+            },
+            unregister: &|| {
+                other_calls.set(other_calls.get() + 1);
+                Ok(())
+            },
+            status: &|| {
+                other_calls.set(other_calls.get() + 1);
+                Ok(PluginState::Disabled)
+            },
+            diagnostic: &|| None,
+        };
+
+        let activation_cases: &[&[&str]] = &[
+            &["-PluginActivated"],
+            &["-PluginActivated", "-Embedding"],
+            &["-PluginActivated", "extra"],
+            &["-PluginActivated", "--quiet"],
+            &["-PluginActivated", "--json"],
+        ];
+        for args in activation_cases {
+            let mut emitted = 0usize;
+            let code = run_with(&provider, os_args(args), &ops, |_, _| {
+                emitted += 1;
+            });
+            assert_eq!(code, EXIT_OK);
+            assert_eq!(emitted, 0);
+        }
+        assert_eq!(activated_calls.get(), activation_cases.len());
+        assert_eq!(other_calls.get(), 0);
     }
 
     #[test]

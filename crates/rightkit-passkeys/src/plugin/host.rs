@@ -337,46 +337,34 @@ pub struct ProviderInvocation {
 impl ProviderInvocation {
     /// Parses all arguments after the program name.
     ///
-    /// Accepts at most one command (`-PluginActivated`, `--register`, `--unregister`, `--status`) and at most one
-    /// non-interactive output flag (`--quiet`, `--json`) for registration/status commands. Any unknown or trailing
-    /// extra argument, duplicate command, duplicate/conflicting output flag, or output flag combined with
-    /// `-PluginActivated` produces [`ProviderCommand::Unknown`] while preserving any requested non-interactive
+    /// When the first argument is `-PluginActivated`, the invocation is always [`ProviderCommand::Activate`]
+    /// regardless of trailing words (Windows COM activation may append `-Embedding`), and any following output flags
+    /// are ignored. Otherwise, accepts at most one registration/status command (`--register`, `--unregister`,
+    /// `--status`) and at most one non-interactive output flag (`--quiet`, `--json`). `-PluginActivated` in any
+    /// position other than first, any unknown or trailing extra argument, duplicate command, or duplicate/conflicting
+    /// output flag produces [`ProviderCommand::Unknown`] while preserving any requested non-interactive
     /// [`ProviderOutput`] so headless callers still receive non-blocking output.
     pub fn parse<'a>(args: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut iter = args.into_iter();
+        let Some(first) = iter.next() else {
+            return ProviderInvocation {
+                command: ProviderCommand::from_argument(None),
+                output: ProviderOutput::Dialog,
+            };
+        };
+        if ProviderCommand::from_argument(Some(first)) == ProviderCommand::Activate {
+            return ProviderInvocation {
+                command: ProviderCommand::Activate,
+                output: ProviderOutput::Dialog,
+            };
+        }
+
         let mut command: Option<ProviderCommand> = None;
         let mut output: Option<ProviderOutput> = None;
         let mut invalid = false;
 
-        for arg in args {
+        for arg in core::iter::once(first).chain(iter) {
             match arg {
-                "-PluginActivated" => {
-                    if command.is_none() {
-                        command = Some(ProviderCommand::Activate);
-                    } else {
-                        invalid = true;
-                    }
-                }
-                "--register" => {
-                    if command.is_none() {
-                        command = Some(ProviderCommand::Register);
-                    } else {
-                        invalid = true;
-                    }
-                }
-                "--unregister" => {
-                    if command.is_none() {
-                        command = Some(ProviderCommand::Unregister);
-                    } else {
-                        invalid = true;
-                    }
-                }
-                "--status" => {
-                    if command.is_none() {
-                        command = Some(ProviderCommand::Status);
-                    } else {
-                        invalid = true;
-                    }
-                }
                 "--quiet" => {
                     if output.is_none() {
                         output = Some(ProviderOutput::Quiet);
@@ -391,21 +379,29 @@ impl ProviderInvocation {
                         invalid = true;
                     }
                 }
-                _ => {
-                    invalid = true;
-                }
+                word => match ProviderCommand::from_argument(Some(word)) {
+                    parsed @ (ProviderCommand::Register
+                    | ProviderCommand::Unregister
+                    | ProviderCommand::Status) => {
+                        if command.is_none() {
+                            command = Some(parsed);
+                        } else {
+                            invalid = true;
+                        }
+                    }
+                    // `-PluginActivated` in any position other than first, or any unknown word.
+                    ProviderCommand::Activate | ProviderCommand::Unknown => {
+                        invalid = true;
+                    }
+                },
             }
-        }
-
-        if command == Some(ProviderCommand::Activate) && output.is_some() {
-            invalid = true;
         }
 
         ProviderInvocation {
             command: if invalid {
                 ProviderCommand::Unknown
             } else {
-                command.unwrap_or(ProviderCommand::Register)
+                command.unwrap_or_else(|| ProviderCommand::from_argument(None))
             },
             output: output.unwrap_or(ProviderOutput::Dialog),
         }
@@ -851,6 +847,26 @@ mod tests {
                 ProviderOutput::Dialog,
             ),
             (
+                &["-PluginActivated", "-Embedding"],
+                ProviderCommand::Activate,
+                ProviderOutput::Dialog,
+            ),
+            (
+                &["-PluginActivated", "extra"],
+                ProviderCommand::Activate,
+                ProviderOutput::Dialog,
+            ),
+            (
+                &["-PluginActivated", "--quiet"],
+                ProviderCommand::Activate,
+                ProviderOutput::Dialog,
+            ),
+            (
+                &["-PluginActivated", "--json"],
+                ProviderCommand::Activate,
+                ProviderOutput::Dialog,
+            ),
+            (
                 &["--register"],
                 ProviderCommand::Register,
                 ProviderOutput::Dialog,
@@ -921,7 +937,8 @@ mod tests {
             (&["--status", "extra"], ProviderOutput::Dialog),
             (&["--register", "--unknown"], ProviderOutput::Dialog),
             (&["--unregister", "extra"], ProviderOutput::Dialog),
-            (&["-PluginActivated", "extra"], ProviderOutput::Dialog),
+            (&["--status", "-PluginActivated"], ProviderOutput::Dialog),
+            (&["extra", "-PluginActivated"], ProviderOutput::Dialog),
             (&["--status", "--register"], ProviderOutput::Dialog),
             (&["--status", "--status"], ProviderOutput::Dialog),
             (&["--status", "--quiet", "extra"], ProviderOutput::Quiet),
@@ -929,8 +946,8 @@ mod tests {
             (&["--status", "--quiet", "--json"], ProviderOutput::Quiet),
             (&["--status", "--json", "--quiet"], ProviderOutput::Json),
             (&["--status", "--quiet", "--quiet"], ProviderOutput::Quiet),
-            (&["-PluginActivated", "--quiet"], ProviderOutput::Quiet),
-            (&["-PluginActivated", "--json"], ProviderOutput::Json),
+            (&["--quiet", "-PluginActivated"], ProviderOutput::Quiet),
+            (&["--json", "-PluginActivated"], ProviderOutput::Json),
             (&["--other", "--quiet"], ProviderOutput::Quiet),
         ];
         for (args, output) in invalid {
