@@ -1,0 +1,15 @@
+name = "relay-worker"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relay"]
+
+[vars]
+OWNERS = ""
+MONTHLY_GB = "50"
