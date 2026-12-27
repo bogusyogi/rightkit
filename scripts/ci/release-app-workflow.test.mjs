@@ -29,10 +29,10 @@ test("secrets go only to the step that uses them, in the protected environment",
   const holders = steps.filter((s) => secretsOf(s).length > 0);
   assert.deepEqual(holders.map((s) => s.name ?? s.with.repository), [
     "${{ inputs.app }}", "Get the built app", "Install the Apple certificate in a temporary keychain", "Package for Mac", "Package for Windows",
-    "Upload to R2, or say what an upload would do",
+    "Upload the release, or say what an upload would do",
   ]);
   for (const s of holders) assert.doesNotMatch(s.run ?? "", /secrets\.|pnpm install|curl/, s.name);
-  assert.deepEqual(secretsOf(steps.at(-1)).sort(), ["CLOUDFLARE_API_TOKEN", "RIGHTAPPS_RELEASE_TOKEN"]);
+  assert.deepEqual(secretsOf(steps.at(-1)).sort(), ["APP_REPO_TOKEN", "CLOUDFLARE_API_TOKEN", "RIGHTAPPS_RELEASE_TOKEN"]);
 });
 
 test("a run script gets what the person typed as a variable, never as text of the script", () => {

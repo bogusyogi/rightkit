@@ -17,11 +17,12 @@ import (
 
 // Config is an app's right-package.json. Its paths are relative to that file.
 type Config struct {
-	App      string   `json:"app"`
-	Provider string   `json:"provider"` // r2-rightapps
-	Mac      *Mac     `json:"mac"`
-	Windows  *Windows `json:"windows"`
-	folder   string
+	App        string   `json:"app"`
+	Provider   string   `json:"provider"`   // r2-rightapps, or github-releases for a public app
+	Repository string   `json:"repository"` // on GitHub, as owner/name; only for github-releases
+	Mac        *Mac     `json:"mac"`
+	Windows    *Windows `json:"windows"`
+	folder     string
 }
 
 // Windows says where the Tauri project is that makes the installer, and what the download is called.
@@ -67,8 +68,10 @@ func ReadConfig(path string) (*Config, error) {
 	switch {
 	case c.App == "":
 		return nil, fmt.Errorf("%s: app is missing", path)
-	case c.Provider != "r2-rightapps":
-		return nil, fmt.Errorf("%s: provider is %q; only r2-rightapps is packaged here", path, c.Provider)
+	case c.Provider != "r2-rightapps" && c.Provider != "github-releases":
+		return nil, fmt.Errorf("%s: provider is %q; it is r2-rightapps or github-releases", path, c.Provider)
+	case (c.Provider == "github-releases") != (c.Repository != ""):
+		return nil, fmt.Errorf("%s: repository goes with the provider github-releases, and only with it", path)
 	case c.Mac == nil && c.Windows == nil:
 		return nil, fmt.Errorf("%s: has no mac or windows settings", path)
 	}
@@ -103,6 +106,18 @@ func ReadConfig(path string) (*Config, error) {
 		}
 	}
 	return &c, nil
+}
+
+// distribution is what the uploader needs to know: where the release goes and, on GitHub, which systems it waits for.
+func (c *Config) distribution() map[string]any {
+	systems := []string{}
+	if c.Mac != nil {
+		systems = append(systems, "darwin")
+	}
+	if c.Windows != nil {
+		systems = append(systems, "windows")
+	}
+	return map[string]any{"provider": c.Provider, "repository": c.Repository, "systems": systems}
 }
 
 func mustBeFile(path string) error {

@@ -1,4 +1,4 @@
-// Package r2upload puts one packaged release on R2 and tells the update service about it.
+// Package r2upload puts one packaged release on R2 and tells the update service about it, or puts a public app on GitHub Releases.
 //
 // It reads the sealed release folder and nothing else: no app config, no repository, no Gate. The one thing it checks
 // about the app is that no QA code is inside (qa.go). Everything else here makes sure that what was packaged is what
@@ -55,11 +55,14 @@ type manifest struct {
 	Schema              int      `json:"schema"`
 	App                 string   `json:"app"`
 	Version             string   `json:"version"`
+	Commit              string   `json:"commit"`
 	Platform            string   `json:"platform"`
 	RightReleaseVersion string   `json:"rightReleaseVersion"`
 	Checkpoints         []string `json:"checkpoints"`
 	Distribution        struct {
-		Provider string `json:"provider"`
+		Provider   string   `json:"provider"`
+		Repository string   `json:"repository"`
+		Systems    []string `json:"systems"`
 	} `json:"distribution"`
 	RightkitRegistry struct {
 		Snapshot struct {
@@ -90,6 +93,10 @@ type Plan struct {
 	Objects  []Object      `json:"objects"`
 	Route    string        `json:"route"`
 	Body     *registration `json:"body"`
+	// For an app on GitHub.
+	Repository string   `json:"repository,omitempty"`
+	Commit     string   `json:"commit,omitempty"`
+	Systems    []string `json:"systems,omitempty"`
 }
 
 type registration struct {
@@ -164,10 +171,10 @@ func NewPlan(folder string, tier Tier, notes, now string) (*Plan, error) {
 		return nil, fmt.Errorf("release-manifest.json has schema %d, not 1", m.Schema)
 	case tier != Patch && tier != Update:
 		return nil, errors.New("the tier is patch or update")
-	case m.Distribution.Provider != "r2-rightapps":
-		return nil, fmt.Errorf("%s is not released through R2 (its provider is %q)", m.App, m.Distribution.Provider)
+	case m.Distribution.Provider != "r2-rightapps" && m.Distribution.Provider != "github-releases":
+		return nil, fmt.Errorf("%s has the provider %q; it is r2-rightapps or github-releases", m.App, m.Distribution.Provider)
 	case m.Platform != "mac" && m.Platform != "win":
-		return nil, fmt.Errorf("R2 takes Mac and Windows releases, not %q", m.Platform)
+		return nil, fmt.Errorf("only Mac and Windows releases go through here, not %q", m.Platform)
 	case !appName.MatchString(m.App) || !versionText.MatchString(m.Version):
 		return nil, fmt.Errorf("the app %q or version %q is not valid", m.App, m.Version)
 	case !slices.Contains(m.Checkpoints, "signed") || !slices.Contains(m.Checkpoints, "sealed"):
@@ -280,6 +287,11 @@ func NewPlan(folder string, tier Tier, notes, now string) (*Plan, error) {
 			Artifacts: updaters,
 			ArtifactManifest: artifactManifest{Schema: 1, PipelineVersion: m.RightReleaseVersion, AppKey: m.App, AppVersion: m.Version,
 				Tier: tier, Platform: os, Artifacts: all}}
+	}
+	if m.Distribution.Provider == "github-releases" {
+		if err := plan.toGitHub(m.Distribution.Repository, m.Commit, m.Distribution.Systems); err != nil {
+			return nil, err
+		}
 	}
 	return plan, nil
 }

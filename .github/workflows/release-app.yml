@@ -1,4 +1,4 @@
-# Packages a built app on a Mac and a Windows runner, signs it, and with `upload` on puts it on R2 (r2-upload/README.md).
+# Packages a built app on a Mac and a Windows runner, signs it, and with `upload` on puts it on R2 or GitHub Releases (r2-upload/README.md).
 #
 # It compiles no app. The app can be built anywhere, Linux included. Whoever built it puts it in the app repository, as a draft release
 # named built-<full commit>, with one archive for each system:
@@ -38,7 +38,7 @@ on:
         default: ""
         type: string
       upload:
-        description: Put it on R2 for customers. Off is a dry run, which only reads.
+        description: Put it out for customers. Off is a dry run, which only reads.
         default: false
         type: boolean
 permissions:
@@ -188,10 +188,11 @@ jobs:
         run: |
           "$RUNNER_TEMP/tools/right-package" --app "$BUILT" --commit "$COMMIT" --out "$RUNNER_TEMP/package/windows" "app/$CONFIG"
 
-      - name: Upload to R2, or say what an upload would do
+      - name: Upload the release, or say what an upload would do
         env:
           APPLY: ${{ inputs.upload && '--apply' || '' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ secrets.APP_REPO_TOKEN }}
           RIGHTAPPS_RELEASE_TOKEN: ${{ secrets.RIGHTAPPS_RELEASE_TOKEN }}
           RIGHT_RELEASE_NOTES: ${{ inputs.notes }}
           TIER: ${{ inputs.tier }}

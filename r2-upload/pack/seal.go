@@ -44,7 +44,7 @@ func (j *Job) seal(folder string, made *contents) error {
 	}
 	text, err := json.MarshalIndent(map[string]any{
 		"schema": 1, "app": j.Config.App, "version": made.version, "commit": j.Commit, "platform": made.platform,
-		"distribution":        map[string]string{"provider": j.Config.Provider},
+		"distribution":        j.Config.distribution(),
 		"rightReleaseVersion": "right-package-1",
 		"checkpoints":         []string{"signed", "sealed"},
 		"sealedAt":            time.Now().UTC().Format(time.RFC3339),
@@ -57,7 +57,11 @@ func (j *Job) seal(folder string, made *contents) error {
 	if err := os.WriteFile(filepath.Join(folder, "release-manifest.json"), append(text, '\n'), 0o644); err != nil {
 		return err
 	}
-	for _, tier := range []r2upload.Tier{r2upload.Patch, r2upload.Update} {
+	tiers := []r2upload.Tier{r2upload.Patch, r2upload.Update}
+	if j.Config.Repository != "" {
+		tiers = tiers[:1] // everything on GitHub is public
+	}
+	for _, tier := range tiers {
 		plan, err := r2upload.NewPlan(folder, tier, "", "")
 		if err == nil {
 			err = r2upload.CheckNoQACode(plan)
