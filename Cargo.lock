@@ -13108,7 +13108,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ffmpeg"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "rightkit-agent-policy",
  "rightkit-child-process",
