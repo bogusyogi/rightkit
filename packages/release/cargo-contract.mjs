@@ -72,6 +72,10 @@ export function validateRightKitCargoContract(root, publishedVersions, label = p
   return manifests.length;
 }
 
+// RightKit crates that are never published (`publish = false`): their one source is this repository at a version tag, as for RightKitSwift.
+export const UNPUBLISHED_CRATES = Object.freeze(["rightkit-mesh-ffi"]);
+export const isRightKitTag = (source) => /^git\+https:\/\/github\.com\/bogusyogi\/rightkit\?tag=\d+\.\d+\.\d+$/.test(source ?? "");
+
 export function assertPublishedRightKitCargoDependencies(dependencies, published, label, { inRepo = null, manifestDir = null } = {}) {
   let checked = 0;
   for (const dependency of dependencies.filter(({ name }) => name.startsWith("rightkit-"))) {
@@ -79,6 +83,7 @@ export function assertPublishedRightKitCargoDependencies(dependencies, published
     // RightKit's own test app takes the crates of its checkout by path (in-repo-app.mjs); a seal made from them is a test seal.
     if (dependency.path && isInRepoCratePath(inRepo, { name: dependency.name, cratePath: manifestDir ? path.resolve(manifestDir, dependency.path) : dependency.path })) continue;
     checked += 1;
+    if (UNPUBLISHED_CRATES.includes(dependency.name) && !dependency.path && isRightKitTag(dependency.source)) continue;
     const configured = published.get(dependency.name);
     if (!configured) throw new Error(`${label} ${dependency.name} is not a published RightKit crate`);
     const allowed = configured instanceof Set ? configured : new Set(Array.isArray(configured) ? configured : [configured]);
