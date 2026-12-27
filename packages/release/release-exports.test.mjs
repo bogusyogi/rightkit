@@ -5,13 +5,14 @@
 // with file:line). These tests keep the map, the inventory and the package in step, and fail when a checked-out product
 // repository imports a subpath the map does not list.
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { scratchHome } from "./test-support/scratch-env.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "./background-process.mjs";
+import { tempRoot } from "./test-support/temp-roots.mjs";
 import {
   exportKey,
   formOf,
@@ -215,6 +216,18 @@ test("the scanner reports path accesses by string, path.join segments and Rust j
   ]);
 });
 
+test("the scan stays in its own checkout: a worktree or a clone inside the folder is not read", () => {
+  const root = tempRoot("rk-scan-");
+  const put = (file, body) => { mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); writeFileSync(path.join(root, file), body); };
+  const use = 'import "@rightkit/release/release.mjs";\n';
+  put(".git/HEAD", "ref: refs/heads/main\n");
+  put("own.mjs", use);
+  put(".claude/worktrees/agent/.git", "gitdir: ../../../.git/worktrees/agent\n");
+  put(".claude/worktrees/agent/other.mjs", use);
+  put("scratch/clone/.git/HEAD", "ref: refs/heads/main\n");
+  put("scratch/clone/other.mjs", use);
+  assert.deepEqual(scanTree(root).imports.map((entry) => entry.file), ["own.mjs"]);
+});
 test("a deep import outside the map is reported, one inside is not", () => {
   const inside = [{ file: "a.mjs", line: 1, subpath: "cargo-target.mjs" }];
   const outside = [{ file: "b.mjs", line: 2, subpath: "signing-agent-core.mjs" }, { file: "c.mjs", line: 3, subpath: "cargo-target.mjs/../release.mjs" }];

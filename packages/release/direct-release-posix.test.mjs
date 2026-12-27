@@ -251,17 +251,20 @@ test("createPortableArchive writes deterministic .tar.gz with explicit 0755 bits
     const extracted = join(dir, "extracted");
     mkdirSync(extracted, { recursive: true });
     // Relative archive/output args with cwd avoid GNU tar treating Windows drive letters (C:) as remote hosts.
-    const untar = spawnSync("tar", ["-xzf", "out1.tar.gz", "-C", "extracted"], { cwd: dir, encoding: "utf8" });
+    // Windows' own tar cannot name a file outside the machine's code page, so there Git's tar reads the archive.
+    const gitTools = "C:\\Program Files\\Git\\usr\\bin";
+    const [tar, env] = process.platform === "win32" ? [join(gitTools, "tar.exe"), { ...process.env, PATH: `${gitTools};${process.env.PATH}` }] : ["tar", process.env];
+    const untar = spawnSync(tar, ["-xzf", "out1.tar.gz", "-C", "extracted"], { cwd: dir, encoding: "utf8", env });
     assert.equal(untar.status, 0, untar.stderr);
     assert.equal(readFileSync(join(extracted, "bin", "legion"), "utf8"), "#!/bin/sh\necho hi\n");
     assert.equal(readFileSync(join(extracted, "helper-tool"), "utf8"), "#!/bin/sh\necho helper\n");
+    const extractedUnicode = join(extracted, "share", "日本語".repeat(20), "ノート-émoji-テスト.txt");
     if (process.platform !== "win32") {
       assert.equal(statSync(join(extracted, "bin", "legion")).mode & 0o777, 0o755);
       assert.equal(statSync(join(extracted, "helper-tool")).mode & 0o777, 0o755);
-      const extractedUnicode = join(extracted, "share", "日本語".repeat(20), "ノート-émoji-テスト.txt");
       assert.equal(statSync(extractedUnicode).mode & 0o777, 0o644);
-      assert.equal(readFileSync(extractedUnicode, "utf8"), "hello unicode\n");
     }
+    assert.equal(readFileSync(extractedUnicode, "utf8"), "hello unicode\n");
 
     let createdSymlink = false;
     try {

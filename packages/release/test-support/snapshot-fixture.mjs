@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 
 export const posixOnly = process.platform === "win32" ? "POSIX process semantics (pid 1)" : false;
 export const emptyConfig = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-snap-cfg-"))), "gitconfig");
-fs.writeFileSync(emptyConfig, "");
+fs.writeFileSync(emptyConfig, "[maintenance]\n\tauto = false\n"); // no background repack in a fixture that is being deleted
 // Fixture repositories see no global or system git configuration (no user excludes file, no fsmonitor): the results are the method's.
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
 

@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { carriedReadOnlyScan, carriedScanRefusal } from "./snapshot-metadata.mjs";
 const emptyConfig = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-sm-cfg-"))), "gitconfig");
-fs.writeFileSync(emptyConfig, "");
+fs.writeFileSync(emptyConfig, "[maintenance]\n\tauto = false\n");
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
 test("the shapes the broker admits as a carried read-only request: metadata, fetch --locked, deny, audit --db --no-fetch; nothing else", () => {
   const ok = [

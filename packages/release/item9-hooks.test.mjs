@@ -26,7 +26,7 @@ const scratch = (label) => { const dir = fs.realpathSync(fs.mkdtempSync(path.joi
 /** git and node see no user, system or global configuration: a developer's own core.hooksPath cannot change a result. */
 function isolatedEnv(home, extra = {}) {
   const globalConfig = path.join(home, "global.gitconfig");
-  if (!fs.existsSync(globalConfig)) fs.writeFileSync(globalConfig, "");
+  if (!fs.existsSync(globalConfig)) fs.writeFileSync(globalConfig, "[maintenance]\n\tauto = false\n");
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:GIT_|RK_GATE_RUN$)/i.test(key)));
   return { ...inherited, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", CI: "", GITHUB_ACTIONS: "", ...extra };
 }

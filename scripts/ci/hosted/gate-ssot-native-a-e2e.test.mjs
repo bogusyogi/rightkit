@@ -19,7 +19,7 @@ function splitFixture(t) {
   const snapshot = path.join(dir, "snapshot");
   fs.mkdirSync(checkout);
   fs.mkdirSync(snapshot);
-  const base = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull };
+  const base = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull };
   const git = (...args) => execFileSync("git", args, { cwd: checkout, env: base, encoding: "utf8" }).trim();
   git("init", "-q");
   fs.writeFileSync(path.join(checkout, "app.txt"), "app\n");

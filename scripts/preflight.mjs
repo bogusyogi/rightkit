@@ -44,6 +44,10 @@
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
 //   mandatory-floors P9   an entry of packages/release/ownership-mandatory-set.json whose registryMax differs from its min: the header
 //                         says the two are one recorded version, raised together (F15, rightkit#2111)
+//   node-tests-run   G42  scripts/ci/unrun-node-tests.mjs: a committed JavaScript test no .gate.toml step starts, or an npm package that
+//                         can be published and has no gate workspace (468 of packages/release's 485 test files never ran)
+//   release-size     G43  scripts/ci/release-size.mjs: packages/release above ci/release-size.json, a new right-release command, or a
+//                         change that raises that limit; the tool only gets smaller
 //
 // Ratchet: ci/app-check-baseline.json (this checkout's) lists, per repository key (lowercased --repo basename; "rightkit" for
 // this one), the identities `${rule}|${file}|${subject}` (no line numbers) of findings that exist today. A listed finding prints
@@ -82,6 +86,10 @@ import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
 import { versionPinProblems } from "./ci/release-version-pins.mjs";
 import { frozenContentProblems, isOwnTestFile, moduleParents, publishedVersions } from "./ci/published-contents.mjs";
 import { repeatedGateTables } from "./ci/gate-tables.mjs";
+import { SIZE_FILE, releaseSizeProblems } from "./ci/release-size.mjs";
+import { ungatedPackages, unrunNodeTests } from "./ci/unrun-node-tests.mjs";
+import { loadTomlParse } from "../packages/release/toml-parser.mjs";
+import { COMMAND_TABLE } from "../packages/release/command-table.mjs";
 import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
@@ -1073,6 +1081,21 @@ export function consumerCopies({ root, files, sync = syncConsumerCopies }) {
   }
 }
 
+/** G42: every committed JavaScript test is started by a gate step, and every npm package that can be published has a gate workspace. */
+function nodeTestsRun({ root, files }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  const gate = loadTomlParse()(readText(root, ".gate.toml") ?? "");
+  return [...unrunNodeTests({ files, gate, read: (file) => readText(root, file) ?? "", readJson: (file) => readJson(root, file) }), ...ungatedPackages({ packages: workspacePackages(root), gate })];
+}
+
+/** G43: packages/release only gets smaller (scripts/ci/release-size.mjs), judged against where the branch left main. */
+export function releaseSize({ root, files, repo = REPO, commit = "HEAD", commands = Object.keys(COMMAND_TABLE), before }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  const limitAt = (rev) => { try { return JSON.parse(rangeGit(repo).one(["show", `${rev}:${SIZE_FILE}`])); } catch { return null; } };
+  const base = before === undefined ? pushRange({ repo, commit, parentFallback: true })?.base : null;
+  return releaseSizeProblems({ files, size: (file) => fs.statSync(path.join(root, file)).size, commands, limit: readJson(root, SIZE_FILE), before: before === undefined ? base && limitAt(base) : before });
+}
+
 export const RULES = Object.freeze([
   appRule("eol-policy"),
   { id: "eol-pinned", gap: "G25", run: eolPinned },
@@ -1097,6 +1120,8 @@ export const RULES = Object.freeze([
   { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
   { id: "breaking-version", gap: "G39", run: breakingVersion },
   { id: "mandatory-floors", gap: "P9", run: mandatoryFloors },
+  { id: "node-tests-run", gap: "G42", run: nodeTestsRun },
+  { id: "release-size", gap: "G43", run: (o) => releaseSize(o) },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),

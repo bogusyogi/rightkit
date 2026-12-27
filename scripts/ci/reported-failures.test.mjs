@@ -15,6 +15,8 @@ import { parseCfg, unrunTests } from "./unrun-tests.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { planningWorkflow } from "./shards.mjs";
 
+// The runner's `shell: bash` is Git's. On Windows a plain "bash" is WSL's, which gets none of the step's variables.
+const BASH = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "bash";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const nativeJobs = () => planningWorkflow(...["ci.yml", "ci-closure.yml"].map((name) => parseYaml(fs.readFileSync(path.join(root, ".github/workflows", name), "utf8"))));
 const made = [];
@@ -177,7 +179,7 @@ test("a closure job caches the repository's target/ once when it checks a root-w
     const { run } = ci.jobs[job].steps.find((s) => s.id === "crate-workspaces");
     const named = (tokens) => {
       const cwd = folder(manifests);
-      const done = spawnSync("bash", ["-c", run], { cwd, encoding: "utf8", env: { ...process.env, GATE_TOKENS: tokens, GITHUB_OUTPUT: "out.txt" } });
+      const done = spawnSync(BASH, ["-c", run], { cwd, encoding: "utf8", env: { ...process.env, GATE_TOKENS: tokens, GITHUB_OUTPUT: "out.txt" } });
       assert.equal(done.status, 0, done.stderr);
       return fs.readFileSync(path.join(cwd, "out.txt"), "utf8").trim().split("\n").slice(1, -1);
     };

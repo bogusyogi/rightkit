@@ -10,7 +10,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { needsOwnMachine, shareMachines, SLOTS } from "./check-batches.mjs";
 import { CHROME_RUST_CRATES } from "./provision-chrome.mjs";
 import { checkJobName } from "./publish-proof.mjs";
@@ -528,6 +528,19 @@ async function runStep(doc, job, name, { cwd, inputs = {}, github = {}, matrix =
   return { ...result, outputs, output: result.stdout + result.stderr };
 }
 
+/** A module that sends a step's crates.io index requests to `base`, and refuses every other host. */
+function localIndex(base) {
+  const file = path.join(tmp("rk-index-"), "index.mjs");
+  fs.writeFileSync(file, `const live = globalThis.fetch;
+globalThis.fetch = (url, options) => {
+  const { origin, pathname } = new URL(url);
+  if (origin !== "https://index.crates.io") throw new Error("a test reached " + origin);
+  return live(${JSON.stringify(base)} + pathname, options);
+};
+`);
+  return pathToFileURL(file).href;
+}
+
 const planCrates = (doc, fx, index_, inputs = {}) => serve(index(index_), (base) => runStep(doc, "plan", CRATES, {
   cwd: fx.dir, inputs: { commit: fx.sha, ...inputs }, extra: { bin: fx.bin }, replace: [["https://index.crates.io", base]],
 }));
@@ -673,7 +686,9 @@ test("e) the width: a check defaults to 20, a publication to 1, a named width is
 test("e) a publication is one run: a crate that needs a crate of the run which is not live yet is refused, and a crate on ci/known-red.json is refused; a check is not bound by that list", async () => {
   const fx = fixture({ crates: ALL, knownRed: { linux: { "rightkit-fx-own": "stand-in reason" } } });
   const doc = load();
-  const batch = (crates, check) => runStep(doc, "plan", BATCH, { cwd: fx.dir, inputs: { commit: fx.sha, crates, check_only: check } });
+  const batch = (crates, check) => serve(index({}), (base) => runStep(doc, "plan", BATCH, {
+    cwd: fx.dir, inputs: { commit: fx.sha, crates, check_only: check }, extra: { NODE_OPTIONS: `--import=${localIndex(base)}` },
+  }));
   const one = await batch("rightkit-fx-linux rightkit-fx-private", "false");
   assert.equal(one.status, 0, "independent crates are one batch");
   const two = await batch("rightkit-fx-linux rightkit-fx-dep", "false");

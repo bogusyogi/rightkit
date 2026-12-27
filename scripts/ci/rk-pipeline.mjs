@@ -800,14 +800,15 @@ export function acquireLock(lockFile, { alive = pidAlive, pid = process.pid, ide
       if (Date.now() >= deadline) throw new Error(`could not acquire ${lockFile}: another coordinator is reclaiming it`);
       wait(25); continue;
     }
+    let freed = false;
     try {
       const again = readRecord(lockFile);
-      if (again.record && again.record.nonce === found.record.nonce && again.ino === found.ino) fs.unlinkSync(lockFile);
+      if (again.record && again.record.nonce === found.record.nonce && again.ino === found.ino) { fs.unlinkSync(lockFile); freed = true; }
     } finally {
       const own = readRecord(reclaimFile);
       if (own.record?.nonce === mine.nonce) { try { fs.unlinkSync(reclaimFile); } catch { /* gone */ } }
     }
-    if (Date.now() >= deadline) throw new Error(`could not acquire ${lockFile}`);
+    if (!freed && Date.now() >= deadline) throw new Error(`could not acquire ${lockFile}`);
   }
 }
 export function releaseLock(lockFile, { pid = process.pid, nonce } = {}) {
