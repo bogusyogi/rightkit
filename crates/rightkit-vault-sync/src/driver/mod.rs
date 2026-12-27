@@ -80,6 +80,7 @@ fn vault_install_error(err: impl std::fmt::Display) -> JobError {
 
 /// Failure during final vault publication, distinguishing whether the target file may already
 /// have been atomically replaced so callers never wipe keychain/sync state after an uncertain commit.
+#[derive(Debug)]
 pub(super) struct InstallFailure {
     pub(super) error: JobError,
     pub(super) uncertain_publish: bool,

@@ -499,15 +499,15 @@ fn record_store_chooser_and_hot_journal_refusal_work_through_the_c_abi() -> Test
     let journal_path = write_hot_rollback_journal(&vault_file)?;
     let journal_before = std::fs::read(&journal_path)?;
 
-    // SAFETY: request and out meet the ABI contracts.
     assert_eq!(
+        // SAFETY: request and out meet the ABI contracts.
         unsafe { rkvp_password_candidates_at(&request, &mut out) },
         Status::RecoveryRequired.code()
     );
     assert!(out.data.is_null() && out.len == 0);
 
-    // SAFETY: all input strings, key bytes, and out meet the ABI contracts.
     assert_eq!(
+        // SAFETY: all input strings, key bytes, and out meet the ABI contracts.
         unsafe {
             rkvp_password_fill_at(
                 c_vault.as_ptr(),
@@ -524,8 +524,8 @@ fn record_store_chooser_and_hot_journal_refusal_work_through_the_c_abi() -> Test
     assert!(out.data.is_null() && out.len == 0);
 
     let mut handle: *mut RkvpVault = std::ptr::null_mut();
-    // SAFETY: path, root, and handle meet the ABI contracts.
     assert_eq!(
+        // SAFETY: path, root, and handle meet the ABI contracts.
         unsafe { rkvp_vault_open(c_vault.as_ptr(), root.as_ptr(), root.len(), &mut handle) },
         Status::RecoveryRequired.code()
     );
@@ -539,8 +539,8 @@ fn record_store_chooser_and_hot_journal_refusal_work_through_the_c_abi() -> Test
     drop(recovered);
     assert!(!journal_path.exists());
 
-    // SAFETY: request and out meet the ABI contracts.
     assert_eq!(
+        // SAFETY: request and out meet the ABI contracts.
         unsafe { rkvp_password_candidates_at(&request, &mut out) },
         Status::Ok.code()
     );
