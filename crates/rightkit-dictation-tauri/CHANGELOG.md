@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5
+
+- Reserve a toggle that arrives while its push-to-talk chord abort is still saving. Wait only for that session to finish. Stop or cancel withdraws the pending start.
+
 ## 0.6.4
 
 - Use `runtime::use_resident_capture()` only with rightkit-dictation-runtime 0.4.6 or compatible resident acknowledgements. Recognize resident capture acknowledgements and drain temporary macOS clipboard objects after each engine event.

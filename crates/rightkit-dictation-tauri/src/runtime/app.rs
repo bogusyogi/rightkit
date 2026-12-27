@@ -156,6 +156,7 @@ impl RuntimeApp {
             last_sent_vocab: None,
             last_synced_sidecar_generation: 0,
             cancel_to_history_session: None,
+            ptt_handoff: None,
             draft_throttle: None,
             partial_stream_session: None,
         }))
@@ -319,6 +320,33 @@ impl RuntimeApp {
         match self {
             Self::Engine(runtime) => runtime.prepare_cancel_to_history(observer),
         }
+    }
+
+    pub(crate) fn prepare_cancel_from(
+        &mut self,
+        source: CancelSource,
+        observer: impl FnMut(&AppState),
+    ) -> Result<PreparedStop, String> {
+        let chord = source == CancelSource::PttChordAbort
+            && matches!(self.app_state(), AppState::Recording { .. });
+        let Self::Engine(engine) = self;
+        engine.ptt_handoff = None;
+        let prepared = self.prepare_cancel_to_history(observer)?;
+        let Self::Engine(engine) = self;
+        if chord {
+            engine.ptt_handoff = engine.cancel_to_history_session.clone();
+        }
+        Ok(prepared)
+    }
+
+    /// Only the chord that cancelled a recording may defer its toggle. Never
+    /// reuse a previous session's handoff for an unrelated busy engine.
+    pub(crate) fn take_toggle_handoff(&mut self) -> Option<String> {
+        let Self::Engine(engine) = self;
+        let id = engine.ptt_handoff.take()?;
+        (engine.active_session.as_ref() == Some(&id)
+            && engine.cancel_to_history_session.as_ref() == Some(&id))
+        .then_some(id)
     }
 
     pub fn fail_prepared_stop(

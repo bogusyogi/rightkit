@@ -932,7 +932,7 @@
     "rightkit-dictation-models": "0.4.0",
     "rightkit-dictation-pill": "0.4.0",
     "rightkit-dictation-runtime": "0.4.6",
-    "rightkit-dictation-tauri": "0.6.4",
+    "rightkit-dictation-tauri": "0.6.5",
     "rightkit-dictation-telemetry": "0.3.0",
     "rightkit-dictation-text-pipeline": "0.3.2",
     "rightkit-disk-cleanup": "0.2.10",

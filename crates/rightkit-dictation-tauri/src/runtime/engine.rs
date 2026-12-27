@@ -73,6 +73,7 @@ pub struct EngineRuntime {
     /// and by the spoken "zephyr cancel" tail (`SidecarControlTail::Reset`)
     /// inside `accept_sidecar_transcript`.
     pub(crate) cancel_to_history_session: Option<String>,
+    pub(crate) ptt_handoff: Option<String>,
     /// Draft-row throttle state for `TranscriptPartial` (crash-recovery draft
     /// history rows): `(session_id, last_written_revision, last_written_at)`.
     /// A new session always writes on its first partial (session_id
