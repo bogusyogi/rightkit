@@ -3,6 +3,8 @@
 // Synthetic data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { config } from '../../dist/env.js';
+import { ConfigRefused, readSelfHostConfig } from '../../dist/selfhost/config.js';
 import { startHarness, toHex } from './harness.mjs';
 import { Enc, hexToBytes, newDevice, putOp, rosterEntry, sign, ZERO_HEX } from './v2-fixtures.mjs';
 
@@ -331,4 +333,74 @@ test('multi-tenant deployment returns 404 for /v2/owner/claim', async (t) => {
   const h = await startHarness(t, { shardCount: 1, publicOrigin: API_ORIGIN });
   const res = await h.call('POST', '/v2/owner/claim', { body: { entry: {} } });
   assert.equal(res.status, 404);
+});
+
+test('first-owner claim refuses and writes nothing when a root v2_roster row already exists', async (t) => {
+  const h = await startHarness(t, {
+    shardCount: 1,
+    publicOrigin: API_ORIGIN,
+    source: singleOwnerEnv(),
+  });
+  const preExisting = await newDevice();
+  const existingRoot = await makeRootEntry('owner-1', preExisting);
+  // Pre-populate v2_roster with an existing root entry while v2_deployment_owner is still empty.
+  await h.env.DB_0.prepare(
+    `INSERT INTO v2_roster (app, account_id, seq, hash, prev_hash, action, device, signer, log_seq, entry, created_at)
+     VALUES (?1, ?2, 1, ?3, ?4, 'Enroll', ?5, ?5, 0, ?6, ?7)`,
+  )
+    .bind('ward', 'owner-1', existingRoot.hash, ZERO_HEX, preExisting.device, JSON.stringify(existingRoot.json), 1000)
+    .run();
+
+  const intruder = await newDevice();
+  const intruderRoot = await makeRootEntry('owner-1', intruder);
+  const res = await h.call('POST', '/v2/owner/claim', {
+    headers: { authorization: `Claim ${CLAIM_SECRET}` },
+    body: { entry: intruderRoot.json },
+  });
+  assert.equal(res.status, 409);
+  assert.equal(res.json.error.code, 'deployment_already_claimed');
+  assert.equal(res.json.token, undefined);
+
+  const ownerCount = await h.env.DB_0.prepare('SELECT COUNT(*) AS n FROM v2_deployment_owner').first('n');
+  assert.equal(Number(ownerCount), 0);
+  const deviceCount = await h.env.DB_0.prepare('SELECT COUNT(*) AS n FROM v2_devices WHERE device = ?1')
+    .bind(intruder.device)
+    .first('n');
+  assert.equal(Number(deviceCount), 0);
+});
+
+test('unknown DEPLOYMENT_MODE fails closed in config(), HTTP fetch, and readSelfHostConfig()', async (t) => {
+  assert.throws(
+    () => config({ ALLOWED_APPS: 'ward', SYNC_JWT_SECRET: 's'.repeat(40), DEPLOYMENT_MODE: 'single_owner' }),
+    (err) => err instanceof Error && err.name === 'DeploymentConfigError',
+  );
+  assert.throws(
+    () =>
+      readSelfHostConfig(
+        {
+          SELFHOST_DATA_DIR: '/synthetic/data',
+          SELFHOST_PUBLIC_ORIGIN: API_ORIGIN,
+          SYNC_JWT_SECRET: 's'.repeat(40),
+          ALLOWED_APPS: 'ward',
+          DEPLOYMENT_MODE: 'single_owner',
+        },
+        'migrations',
+      ),
+    ConfigRefused,
+  );
+
+  // At runtime, an unknown DEPLOYMENT_MODE must fail closed with HTTP 500 instead of falling back to multi-tenant.
+  const h = await startHarness(t, {
+    shardCount: 1,
+    publicOrigin: API_ORIGIN,
+    source: { ALLOWED_APPS: 'ward', DEPLOYMENT_MODE: 'single_owner' },
+  });
+  const health = await h.call('GET', '/v2/sync/health');
+  assert.equal(health.status, 500);
+  assert.equal(health.json.error.code, 'internal');
+
+  const token = await h.token('owner-1', 'ward');
+  const roster = await h.call('GET', '/v2/sync/roster', { token });
+  assert.equal(roster.status, 500);
+  assert.equal(roster.json.error.code, 'internal');
 });

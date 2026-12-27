@@ -80,11 +80,14 @@ async function route(req: Request, env: Env, nowMs: number): Promise<Response> {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const cors = corsHeaders(req, env);
-    const early = req.method === 'OPTIONS' ? preflight(cors) : undefined;
-    if (early) return early;
+    let cors: Record<string, string> | undefined;
+    let vary = false;
     let res: Response;
     try {
+      cors = corsHeaders(req, env);
+      vary = shouldVaryOrigin(req, env);
+      const early = req.method === 'OPTIONS' ? preflight(cors) : undefined;
+      if (early) return early;
       res = await route(req, env, Date.now());
     } catch (e) {
       if (e instanceof HttpError) {
@@ -97,7 +100,7 @@ export default {
     }
     if (cors) {
       for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
-    } else if (shouldVaryOrigin(req, env)) {
+    } else if (vary) {
       res.headers.set('vary', 'Origin');
     }
     return res;

@@ -128,7 +128,10 @@ export async function routeOwner(req: Request, env: Env, path: string, nowMs: nu
     db
       .prepare(
         `INSERT INTO v2_deployment_owner (singleton, app, account_id, root_device, claimed_at)
-         VALUES (1, ?1, ?2, ?3, ?4)
+         SELECT 1, ?1, ?2, ?3, ?4
+         WHERE NOT EXISTS (SELECT 1 FROM v2_deployment_owner WHERE singleton = 1)
+           AND NOT EXISTS (SELECT 1 FROM v2_roster)
+           AND NOT EXISTS (SELECT 1 FROM v2_devices)
          ON CONFLICT (singleton) DO NOTHING
          RETURNING singleton`,
       )
@@ -148,12 +151,20 @@ export async function routeOwner(req: Request, env: Env, path: string, nowMs: nu
         `INSERT INTO v2_devices (app, account_id, device, sign_key, enrolled_seq)
          SELECT ?1, ?2, ?3, ?5, 1
          WHERE EXISTS (${sameRoot})
-         ON CONFLICT (app, account_id, device) DO NOTHING`,
+         ON CONFLICT (app, account_id, device) DO NOTHING
+         RETURNING device`,
       )
       .bind(app, e.account, e.device, hash, toHex(e.signKey)),
   ]);
 
-  if (results[0]!.results.length === 0) {
+  if (results[0]!.results.length === 0 || results[1]!.results.length === 0 || results[2]!.results.length === 0) {
+    // Defense in depth: if the owner row landed without both roster and device rows, clear the partial owner row.
+    if (results[0]!.results.length > 0) {
+      await db
+        .prepare('DELETE FROM v2_deployment_owner WHERE singleton = 1 AND app = ?1 AND account_id = ?2 AND root_device = ?3')
+        .bind(app, e.account, e.device)
+        .run();
+    }
     throw new HttpError(409, 'deployment_already_claimed', 'deployment is already claimed; sign in with an enrolled device');
   }
 

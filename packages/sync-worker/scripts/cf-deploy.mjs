@@ -18,7 +18,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,15 +32,34 @@ const DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-const BACKUP_TABLE_SPECS = [
-  { name: 'v2_deployment_owner', orderBy: 'singleton ASC' },
-  { name: 'v2_roster', orderBy: 'app ASC, account_id ASC, seq ASC' },
-  { name: 'v2_devices', orderBy: 'app ASC, account_id ASC, device ASC' },
-  { name: 'v2_log', orderBy: 'app ASC, account_id ASC, seq ASC' },
-  { name: 'v2_recovery', orderBy: 'app ASC, account_id ASC' },
-  { name: 'zones', orderBy: 'app ASC, account_id ASC, zone ASC' },
-  { name: 'records', orderBy: 'app ASC, account_id ASC, zone ASC, name ASC' },
-  { name: 'erased_accounts', orderBy: 'app ASC, account_id ASC' },
+/** Generous per-page stdout capture ceiling (64 MiB) so paged D1 exports never hit ENOBUFS. */
+export const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
+
+export const BACKUP_TABLE_SPECS = [
+  { name: 'v2_deployment_owner', orderBy: 'singleton ASC', pageSize: 200 },
+  { name: 'v2_roster', orderBy: 'app ASC, account_id ASC, seq ASC', pageSize: 200 },
+  { name: 'v2_devices', orderBy: 'app ASC, account_id ASC, device ASC', pageSize: 200 },
+  { name: 'v2_log', orderBy: 'app ASC, account_id ASC, seq ASC', pageSize: 10 },
+  { name: 'v2_recovery', orderBy: 'app ASC, account_id ASC', pageSize: 200 },
+  { name: 'zones', orderBy: 'app ASC, account_id ASC, zone ASC', pageSize: 200 },
+  { name: 'records', orderBy: 'app ASC, account_id ASC, zone ASC, name ASC', pageSize: 10 },
+  { name: 'erased_accounts', orderBy: 'app ASC, account_id ASC', pageSize: 200 },
+];
+
+export const ALL_STATE_TABLES = [
+  'v2_deployment_owner',
+  'v2_roster',
+  'v2_devices',
+  'v2_log',
+  'v2_recovery',
+  'v2_pair_slots',
+  'v2_pair_messages',
+  'v2_recovery_tokens',
+  'v2_throttle',
+  'zones',
+  'records',
+  'rate_limits',
+  'erased_accounts',
 ];
 
 export function validateOrigin(raw, label) {
@@ -219,13 +238,41 @@ export function renderSingleOwnerWranglerToml({
   return lines.join('\n');
 }
 
-function runWrangler(args, { input, capture = false } = {}) {
-  const result = execFileSync('npx', ['wrangler', ...args], {
+/**
+ * Resolve the pinned `wrangler` JS entrypoint directly from `packages/sync-worker/node_modules`.
+ * Never spawns `npx` and never invokes a shell.
+ */
+export function resolveWranglerBin(packageRoot = PACKAGE_ROOT) {
+  const pkgDir = join(packageRoot, 'node_modules', 'wrangler');
+  const pkgPath = join(pkgDir, 'package.json');
+  if (!existsSync(pkgPath)) {
+    throw new Error(`pinned wrangler package not found in ${pkgDir}; run \`pnpm install\` in packages/sync-worker first`);
+  }
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  const relBin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.wrangler;
+  if (typeof relBin !== 'string' || relBin.trim() === '') {
+    throw new Error(`wrangler package.json at ${pkgPath} declares no wrangler binary`);
+  }
+  const binPath = resolve(pkgDir, relBin);
+  if (!existsSync(binPath)) {
+    throw new Error(`wrangler entrypoint missing at ${binPath}`);
+  }
+  return binPath;
+}
+
+/**
+ * Execute the pinned wrangler JS entrypoint directly with `process.execPath` and `shell: false`.
+ * Arguments are passed strictly as an argv array so SQL, paths with spaces, and blob keys are never shell-interpreted.
+ */
+export function runWrangler(args, { input, capture = false, maxBuffer = DEFAULT_MAX_BUFFER, wranglerBin } = {}) {
+  const bin = wranglerBin ?? resolveWranglerBin();
+  const result = execFileSync(process.execPath, [bin, ...args], {
     cwd: PACKAGE_ROOT,
     input,
     encoding: 'utf8',
+    maxBuffer,
     stdio: capture ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'inherit', 'inherit'],
-    shell: process.platform === 'win32',
+    shell: false,
   });
   return capture ? result : '';
 }
@@ -298,9 +345,19 @@ export function buildDeployPlan(appConfig, flags) {
   return { workerName, d1DatabaseName, r2BucketName, origins, stateDir };
 }
 
-async function cmdDeploy(appConfig, flags) {
+export async function cmdDeploy(appConfig, flags, deps = {}) {
+  const execWrangler = deps.execWrangler ?? runWrangler;
   const dryRun = Boolean(flags['dry-run']);
   const plan = buildDeployPlan(appConfig, flags);
+  const stateFile = join(plan.stateDir, 'deployment.json');
+
+  // Refuse re-deploying over an existing deployment state so SYNC_JWT_SECRET is never silently rotated.
+  if (existsSync(stateFile)) {
+    throw new Error(
+      `deployment already exists in ${plan.stateDir} (deployment.json present); use \`upgrade\` to update an existing deployment without replacing SYNC_JWT_SECRET`,
+    );
+  }
+
   const configOutPath = join(plan.stateDir, 'wrangler.generated.toml');
 
   if (dryRun) {
@@ -345,7 +402,7 @@ async function cmdDeploy(appConfig, flags) {
   let databaseId = typeof flags['database-id'] === 'string' ? flags['database-id'].trim() : '';
   if (!databaseId) {
     console.log(`Creating D1 database ${plan.d1DatabaseName}...`);
-    const created = runWrangler(['d1', 'create', plan.d1DatabaseName], { capture: true });
+    const created = execWrangler(['d1', 'create', plan.d1DatabaseName], { capture: true });
     databaseId = parseD1DatabaseId(created) ?? '';
     if (!databaseId) {
       throw new Error('could not parse D1 database_id from wrangler output; pass --database-id explicitly if it already exists');
@@ -354,7 +411,7 @@ async function cmdDeploy(appConfig, flags) {
 
   console.log(`Creating R2 bucket ${plan.r2BucketName}...`);
   try {
-    runWrangler(['r2', 'bucket', 'create', plan.r2BucketName], { capture: true });
+    execWrangler(['r2', 'bucket', 'create', plan.r2BucketName], { capture: true });
   } catch (err) {
     const msg = String(err?.stderr ?? err?.message ?? '');
     if (!/already exists/i.test(msg)) throw err;
@@ -373,16 +430,16 @@ async function cmdDeploy(appConfig, flags) {
   writeFileSync(configOutPath, toml, { mode: 0o600 });
 
   console.log('Applying D1 migrations to DB_0 (remote)...');
-  runWrangler(['d1', 'migrations', 'apply', 'DB_0', '--remote', '--config', configOutPath]);
+  execWrangler(['d1', 'migrations', 'apply', 'DB_0', '--remote', '--config', configOutPath]);
 
   const jwtSecret = randomBytes(32).toString('hex');
   const claimSecret = randomBytes(32).toString('hex');
   console.log('Uploading Worker secrets (SYNC_JWT_SECRET, ENROLMENT_CLAIM_SECRET)...');
-  runWrangler(['secret', 'put', 'SYNC_JWT_SECRET', '--config', configOutPath], { input: `${jwtSecret}\n` });
-  runWrangler(['secret', 'put', 'ENROLMENT_CLAIM_SECRET', '--config', configOutPath], { input: `${claimSecret}\n` });
+  execWrangler(['secret', 'put', 'SYNC_JWT_SECRET', '--config', configOutPath], { input: `${jwtSecret}\n` });
+  execWrangler(['secret', 'put', 'ENROLMENT_CLAIM_SECRET', '--config', configOutPath], { input: `${claimSecret}\n` });
 
   console.log(`Deploying ${plan.workerName}...`);
-  const deployOut = runWrangler(['deploy', '--config', configOutPath], { capture: true });
+  const deployOut = execWrangler(['deploy', '--config', configOutPath], { capture: true });
   const serviceUrl = plan.origins.apiOrigin ?? parseDeployedUrl(deployOut) ?? `https://${plan.workerName}.workers.dev`;
 
   writeDeploymentState(plan.stateDir, {
@@ -419,7 +476,9 @@ async function cmdDeploy(appConfig, flags) {
   console.log(`  ${claimSecret}`);
 }
 
-async function cmdUpgrade(appConfig, flags) {
+export async function cmdUpgrade(appConfig, flags, deps = {}) {
+  const execWrangler = deps.execWrangler ?? runWrangler;
+  const fetchImpl = deps.fetchImpl ?? fetch;
   const dryRun = Boolean(flags['dry-run']);
   const stateDir = resolve(String(flags['state-dir'] ?? ''));
   if (!flags['state-dir']) throw new Error('upgrade requires --state-dir <dir>');
@@ -474,7 +533,7 @@ async function cmdUpgrade(appConfig, flags) {
 
   let previousVersionId = null;
   try {
-    const listRaw = runWrangler(['deployments', 'list', '--json', '--config', configOutPath], { capture: true });
+    const listRaw = execWrangler(['deployments', 'list', '--json', '--config', configOutPath], { capture: true });
     const list = JSON.parse(listRaw);
     const latest = Array.isArray(list) ? list[list.length - 1] : null;
     previousVersionId = latest?.id ?? latest?.versions?.[0]?.version_id ?? null;
@@ -484,11 +543,11 @@ async function cmdUpgrade(appConfig, flags) {
 
   writeFileSync(configOutPath, toml, { mode: 0o600 });
   console.log('Applying additive D1 migrations before code deploy...');
-  runWrangler(['d1', 'migrations', 'apply', 'DB_0', '--remote', '--config', configOutPath]);
+  execWrangler(['d1', 'migrations', 'apply', 'DB_0', '--remote', '--config', configOutPath]);
   console.log(`Deploying updated ${state.workerName} (${PACKAGE_JSON.version})...`);
-  runWrangler(['deploy', '--config', configOutPath]);
+  execWrangler(['deploy', '--config', configOutPath]);
 
-  const healthRes = await fetch(`${state.apiOrigin}/v2/sync/health`);
+  const healthRes = await fetchImpl(`${state.apiOrigin}/v2/sync/health`);
   if (!healthRes.ok) {
     throw new Error(`post-upgrade health check failed with HTTP ${healthRes.status}; run rollback`);
   }
@@ -508,7 +567,9 @@ async function cmdUpgrade(appConfig, flags) {
   console.log(`Upgrade complete: ${state.apiOrigin} is healthy (${PACKAGE_JSON.version}).`);
 }
 
-async function cmdRollback(_appConfig, flags) {
+export async function cmdRollback(_appConfig, flags, deps = {}) {
+  const execWrangler = deps.execWrangler ?? runWrangler;
+  const fetchImpl = deps.fetchImpl ?? fetch;
   const dryRun = Boolean(flags['dry-run']);
   const stateDir = resolve(String(flags['state-dir'] ?? ''));
   if (!flags['state-dir']) throw new Error('rollback requires --state-dir <dir>');
@@ -536,8 +597,8 @@ async function cmdRollback(_appConfig, flags) {
 
   const state = readDeploymentState(stateDir);
   console.log(`Rolling back ${state.workerName} (D1 schema and data stay intact)...`);
-  runWrangler(args);
-  const healthRes = await fetch(`${state.apiOrigin}/v2/sync/health`);
+  execWrangler(args);
+  const healthRes = await fetchImpl(`${state.apiOrigin}/v2/sync/health`);
   if (!healthRes.ok) {
     throw new Error(`post-rollback health check failed with HTTP ${healthRes.status}`);
   }
@@ -552,7 +613,62 @@ async function loadBackupModule() {
   return import(pathToFileURL(distPath).href);
 }
 
-async function cmdBackup(_appConfig, flags) {
+/**
+ * Page every durable table out of Cloudflare D1 in bounded chunks so large logs never hit ENOBUFS.
+ */
+export function exportCloudflareTables({ configOutPath, pageSize, execWrangler = runWrangler }) {
+  const tables = {};
+  for (const spec of BACKUP_TABLE_SPECS) {
+    const limit = Number.isSafeInteger(pageSize) && pageSize > 0 ? pageSize : spec.pageSize;
+    const rows = [];
+    let offset = 0;
+    for (;;) {
+      const sql = `SELECT * FROM ${spec.name} ORDER BY ${spec.orderBy} LIMIT ${limit} OFFSET ${offset};`;
+      const raw = execWrangler(
+        ['d1', 'execute', 'DB_0', '--remote', '--json', '--config', configOutPath, '--command', sql],
+        { capture: true, maxBuffer: DEFAULT_MAX_BUFFER },
+      );
+      const parsed = JSON.parse(raw);
+      const page = Array.isArray(parsed) ? (parsed[0]?.results ?? []) : [];
+      rows.push(...page);
+      if (page.length < limit) break;
+      offset += page.length;
+    }
+    tables[spec.name] = rows;
+  }
+  return tables;
+}
+
+/**
+ * Query every state table in Cloudflare D1 and refuse restore if ANY table holds rows.
+ */
+export function assertCloudflareTargetEmpty({ configOutPath, execWrangler = runWrangler }) {
+  const sql = `${ALL_STATE_TABLES.map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS n FROM ${t}`).join(' UNION ALL ')};`;
+  const raw = execWrangler(
+    ['d1', 'execute', 'DB_0', '--remote', '--json', '--config', configOutPath, '--command', sql],
+    { capture: true },
+  );
+  const parsed = JSON.parse(raw);
+  const rows = Array.isArray(parsed) ? (parsed[0]?.results ?? []) : [];
+  const counts = new Map();
+  for (const row of rows) {
+    if (typeof row?.tbl === 'string') counts.set(row.tbl, Number(row.n));
+  }
+  for (const table of ALL_STATE_TABLES) {
+    if (!counts.has(table) || !Number.isSafeInteger(counts.get(table))) {
+      throw new Error(`could not verify emptiness of target Cloudflare D1 table ${table}; refusing restore`);
+    }
+  }
+  const nonEmpty = ALL_STATE_TABLES.filter((table) => counts.get(table) > 0).map((table) => `${table}=${counts.get(table)}`);
+  if (nonEmpty.length > 0) {
+    throw new Error(`target Cloudflare D1 database is not empty (${nonEmpty.join(', ')}); restore requires a fresh deployment`);
+  }
+}
+
+export async function cmdBackup(_appConfig, flags, deps = {}) {
+  const execWrangler = deps.execWrangler ?? runWrangler;
+  const env = deps.env ?? process.env;
+  const fetchImpl = deps.fetchImpl ?? fetch;
   const dryRun = Boolean(flags['dry-run']);
   const mode = String(flags.mode ?? 'cloudflare');
   const outDir = flags.out ? resolve(String(flags.out)) : '';
@@ -590,8 +706,9 @@ async function cmdBackup(_appConfig, flags) {
           outDir,
           tables: BACKUP_TABLE_SPECS.map((t) => t.name),
           steps: [
-            `query each durable table from DB_0 via wrangler d1 execute --remote --json --config ${configOutPath}`,
-            'list and download sealed R2 blobs via wrangler r2 object get',
+            'require CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID for complete R2 object enumeration',
+            `page each durable table from DB_0 via wrangler d1 execute --remote --json --config ${configOutPath}`,
+            'list and download all sealed R2 blobs via wrangler r2 object get',
             `write SHA-256 verified rightkit-sync-backup/1 archive to ${outDir}`,
           ],
         },
@@ -602,47 +719,47 @@ async function cmdBackup(_appConfig, flags) {
     return;
   }
 
-  const state = readDeploymentState(stateDir);
-  const { writeBackupArchive } = await loadBackupModule();
-  const tables = {};
-  for (const spec of BACKUP_TABLE_SPECS) {
-    const raw = runWrangler(
-      ['d1', 'execute', 'DB_0', '--remote', '--json', '--config', configOutPath, '--command', `SELECT * FROM ${spec.name} ORDER BY ${spec.orderBy};`],
-      { capture: true },
+  // Fail closed when R2 listing credentials are absent so cloud backup never reports success with missing /v2/files blobs.
+  const cfToken = env.CLOUDFLARE_API_TOKEN?.trim();
+  const cfAccount = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  if (!cfToken || !cfAccount) {
+    throw new Error(
+      'cloudflare backup requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to enumerate and export R2 attachments; refusing partial backup',
     );
-    const parsed = JSON.parse(raw);
-    tables[spec.name] = Array.isArray(parsed) ? (parsed[0]?.results ?? []) : [];
   }
 
-  // Collect referenced R2 keys: v1 spilled records + R2 bucket listing (for /v2/files sealed attachments).
+  const state = readDeploymentState(stateDir);
+  const { writeBackupArchive } = await loadBackupModule();
+  const tables = exportCloudflareTables({
+    configOutPath,
+    pageSize: deps.pageSize,
+    execWrangler,
+  });
+
+  // Collect referenced R2 keys: v1 spilled records + complete R2 bucket listing (including /v2/files sealed attachments).
   const blobKeys = new Set();
   for (const row of tables.records ?? []) {
     if (typeof row.r2_key === 'string' && row.r2_key) blobKeys.add(row.r2_key);
   }
-  const cfToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  const cfAccount = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  if (cfToken && cfAccount) {
-    let cursor = '';
-    for (;;) {
-      const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-      const res = await fetch(
-        `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfAccount)}/r2/buckets/${encodeURIComponent(state.r2BucketName)}/objects${qs}`,
-        { headers: { authorization: `Bearer ${cfToken}` } },
-      );
-      if (!res.ok) {
-        throw new Error(`failed to list R2 objects for backup (HTTP ${res.status})`);
-      }
-      const payload = await res.json();
-      const objects = Array.isArray(payload?.result) ? payload.result : (payload?.result?.objects ?? []);
-      for (const obj of objects) {
-        if (typeof obj?.key === 'string' && obj.key) blobKeys.add(obj.key);
-      }
-      const nextCursor = payload?.result_info?.cursor;
-      if (!payload?.result_info?.is_truncated || !nextCursor) break;
-      cursor = nextCursor;
+
+  let cursor = '';
+  for (;;) {
+    const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    const res = await fetchImpl(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfAccount)}/r2/buckets/${encodeURIComponent(state.r2BucketName)}/objects${qs}`,
+      { headers: { authorization: `Bearer ${cfToken}` } },
+    );
+    if (!res.ok) {
+      throw new Error(`failed to list R2 objects for backup (HTTP ${res.status})`);
     }
-  } else {
-    console.warn('Note: set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to enumerate /v2/files sealed attachments in R2.');
+    const payload = await res.json();
+    const objects = Array.isArray(payload?.result) ? payload.result : (payload?.result?.objects ?? []);
+    for (const obj of objects) {
+      if (typeof obj?.key === 'string' && obj.key) blobKeys.add(obj.key);
+    }
+    const nextCursor = payload?.result_info?.cursor;
+    if (!payload?.result_info?.is_truncated || !nextCursor) break;
+    cursor = nextCursor;
   }
 
   const blobs = [];
@@ -651,7 +768,7 @@ async function cmdBackup(_appConfig, flags) {
   try {
     for (const key of blobKeys) {
       const tmpFile = join(tmpBlobDir, 'object.bin');
-      runWrangler(['r2', 'object', 'get', `${state.r2BucketName}/${key}`, '--remote', '--file', tmpFile], { capture: true });
+      execWrangler(['r2', 'object', 'get', `${state.r2BucketName}/${key}`, '--remote', '--file', tmpFile], { capture: true });
       blobs.push({ key, bytes: new Uint8Array(readFileSync(tmpFile)) });
     }
   } finally {
@@ -668,7 +785,8 @@ async function cmdBackup(_appConfig, flags) {
   console.log(JSON.stringify({ backedUp: true, outDir, format: manifest.format, tables: manifest.tables, blobs: manifest.blobs.length }, null, 2));
 }
 
-async function cmdRestore(_appConfig, flags) {
+export async function cmdRestore(_appConfig, flags, deps = {}) {
+  const execWrangler = deps.execWrangler ?? runWrangler;
   const dryRun = Boolean(flags['dry-run']);
   const mode = String(flags.mode ?? 'cloudflare');
   const backupDir = flags.in ? resolve(String(flags.in)) : '';
@@ -701,9 +819,9 @@ async function cmdRestore(_appConfig, flags) {
           backupDir,
           steps: [
             `verify manifest, SHA-256 checksums, v2_log hash chain, and checkpoint floors in ${backupDir}`,
-            `verify target DB_0 is empty`,
+            `verify all ${ALL_STATE_TABLES.length} tables in target DB_0 are empty`,
             `wrangler d1 execute DB_0 --remote --file <generated-restore.sql> --config ${configOutPath}`,
-            'upload verified blobs via wrangler r2 object put',
+            'upload each verified entry.file via wrangler r2 object put',
           ],
         },
         null,
@@ -718,24 +836,21 @@ async function cmdRestore(_appConfig, flags) {
   const verified = await verifyBackup(backupDir);
   const { sql } = await generateRestoreSql(backupDir);
 
-  // Refuse non-empty target deployment before writing.
-  const countRaw = runWrangler(
-    ['d1', 'execute', 'DB_0', '--remote', '--json', '--config', configOutPath, '--command', 'SELECT COUNT(*) AS n FROM v2_deployment_owner;'],
-    { capture: true },
-  );
-  const countParsed = JSON.parse(countRaw);
-  const existingOwners = Number(countParsed?.[0]?.results?.[0]?.n ?? 0);
-  if (existingOwners > 0) {
-    throw new Error('target Cloudflare D1 database is already claimed/non-empty; restore requires a fresh deployment');
-  }
+  // Refuse non-empty target deployment across EVERY state table before writing anything.
+  assertCloudflareTargetEmpty({ configOutPath, execWrangler });
 
   const sqlPath = join(stateDir, 'restore.generated.sql');
   writeFileSync(sqlPath, sql, { mode: 0o600 });
-  runWrangler(['d1', 'execute', 'DB_0', '--remote', '--file', sqlPath, '--config', configOutPath]);
+  execWrangler(['d1', 'execute', 'DB_0', '--remote', '--file', sqlPath, '--config', configOutPath]);
 
+  const backupRoot = resolve(backupDir);
   for (const blob of verified.blobs) {
-    const file = join(backupDir, 'blobs', `${blob.sha256}.bin`);
-    runWrangler(['r2', 'object', 'put', `${state.r2BucketName}/${blob.key}`, '--remote', '--file', file]);
+    // Upload the exact verified entry.file path from the manifest (never reconstructed from sha256).
+    const file = resolve(backupRoot, blob.file);
+    if (!file.startsWith(`${backupRoot}${sep}`)) {
+      throw new Error(`refusing blob path outside backup directory: ${blob.file}`);
+    }
+    execWrangler(['r2', 'object', 'put', `${state.r2BucketName}/${blob.key}`, '--remote', '--file', file]);
   }
   console.log(JSON.stringify({ restored: true, workerName: state.workerName, blobs: verified.blobs.length }, null, 2));
 }

@@ -127,10 +127,19 @@ function parseWebOrigins(raw: string | undefined, mode: DeploymentMode): Readonl
   return valid;
 }
 
+function parseDeploymentMode(raw: string | undefined): DeploymentMode {
+  const normalized = (raw ?? '').trim().toLowerCase();
+  if (normalized === '' || normalized === 'multi-tenant') return 'multi-tenant';
+  if (normalized === 'single-owner') return 'single-owner';
+  // Content-free; the router logs only the error class name.
+  const err = new Error('DEPLOYMENT_MODE must be "multi-tenant" or "single-owner"');
+  err.name = 'DeploymentConfigError';
+  throw err;
+}
+
 export function config(env: Env): Config {
   const plan = (env.CF_PLAN ?? '').trim().toLowerCase() === 'paid' ? 'paid' : 'free';
-  const deploymentMode: DeploymentMode =
-    (env.DEPLOYMENT_MODE ?? '').trim().toLowerCase() === 'single-owner' ? 'single-owner' : 'multi-tenant';
+  const deploymentMode = parseDeploymentMode(env.DEPLOYMENT_MODE);
   const ownerAccountId = (env.OWNER_ACCOUNT_ID ?? '').trim() || undefined;
   const defaultMaxSave =
     plan === 'paid'

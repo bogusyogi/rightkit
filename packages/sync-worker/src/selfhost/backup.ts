@@ -76,6 +76,22 @@ export const BACKUP_TABLES: readonly TableSpec[] = [
   },
 ] as const;
 
+export const ALL_STATE_TABLES: readonly string[] = [
+  'v2_deployment_owner',
+  'v2_roster',
+  'v2_devices',
+  'v2_log',
+  'v2_recovery',
+  'v2_pair_slots',
+  'v2_pair_messages',
+  'v2_recovery_tokens',
+  'v2_throttle',
+  'zones',
+  'records',
+  'rate_limits',
+  'erased_accounts',
+] as const;
+
 export interface BackupTableEntry {
   rows: number;
   file: string;
@@ -101,7 +117,7 @@ export interface BackupManifest {
 export interface VerifiedBackup {
   manifest: BackupManifest;
   tables: Record<string, Record<string, SqlValue>[]>;
-  blobs: { key: string; bytes: Uint8Array; sha256: string }[];
+  blobs: { key: string; bytes: Uint8Array; sha256: string; file: string }[];
 }
 
 export class BackupVerificationError extends Error {
@@ -384,7 +400,7 @@ export async function verifyBackup(backupDir: string): Promise<VerifiedBackup> {
 
   await verifyLogAndFloors(tables);
 
-  const blobs: { key: string; bytes: Uint8Array; sha256: string }[] = [];
+  const blobs: { key: string; bytes: Uint8Array; sha256: string; file: string }[] = [];
   for (const entry of manifest.blobs) {
     if (typeof entry.key !== 'string' || typeof entry.file !== 'string' || typeof entry.sha256 !== 'string' || typeof entry.size !== 'number') {
       throw new BackupVerificationError('malformed blob entry in manifest');
@@ -398,7 +414,7 @@ export async function verifyBackup(backupDir: string): Promise<VerifiedBackup> {
     if (actualHash !== entry.sha256) {
       throw new BackupVerificationError(`checksum mismatch for blob ${entry.key}`);
     }
-    blobs.push({ key: entry.key, bytes, sha256: actualHash });
+    blobs.push({ key: entry.key, bytes, sha256: actualHash, file: entry.file });
   }
 
   return { manifest, tables, blobs };
@@ -423,11 +439,11 @@ export async function restoreSelfhostBackup(opts: RestoreSelfhostOptions): Promi
     const migrations = await readMigrations(opts.migrationsDir);
     applyMigrations(db, migrations, opts.nowMs ?? Date.now());
 
-    // Refuse to overwrite an existing deployment that already holds any durable state.
-    for (const spec of BACKUP_TABLES) {
-      const existing = db.raw.prepare(`SELECT COUNT(*) AS n FROM ${spec.name}`).all()[0] as { n: number };
+    // Refuse to overwrite an existing deployment that already holds any state in any table.
+    for (const tableName of ALL_STATE_TABLES) {
+      const existing = db.raw.prepare(`SELECT COUNT(*) AS n FROM ${tableName}`).all()[0] as { n: number };
       if (Number(existing.n) > 0) {
-        throw new BackupRestoreError(`target database is not empty (${spec.name} already has ${existing.n} rows)`);
+        throw new BackupRestoreError(`target database is not empty (${tableName} already has ${existing.n} rows)`);
       }
     }
 

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,19 @@ import {
 } from '../../dist/selfhost/backup.js';
 import { openStore } from '../../dist/selfhost/wiring.js';
 import { serve } from '../../dist/selfhost/server.js';
-import { loadAppConfig, renderSingleOwnerWranglerToml, validateOrigins } from '../../scripts/cf-deploy.mjs';
+import {
+  ALL_STATE_TABLES,
+  assertCloudflareTargetEmpty,
+  cmdBackup,
+  cmdDeploy,
+  cmdRestore,
+  exportCloudflareTables,
+  loadAppConfig,
+  renderSingleOwnerWranglerToml,
+  resolveWranglerBin,
+  runWrangler,
+  validateOrigins,
+} from '../../scripts/cf-deploy.mjs';
 import { MIGRATIONS_DIR, SECRET, synth, T0, toHex } from './harness.mjs';
 import { Enc, hexToBytes, newDevice, putOp, rosterEntry, sha256, sign, ZERO_HEX } from './v2-fixtures.mjs';
 
@@ -398,4 +410,267 @@ test('cf-deploy CLI validates separate origins, renders single-owner wrangler TO
     }),
   );
   assert.equal(rollbackOut.command, 'rollback');
+});
+
+test('cf-deploy executes pinned wrangler via process.execPath with shell:false and zero npx', async (t) => {
+  const src = await readFile(CF_DEPLOY_SCRIPT, 'utf8');
+  assert.doesNotMatch(src, /execFileSync\(\s*['"]npx['"]/);
+  assert.doesNotMatch(src, /shell\s*:\s*(?:true|process\.platform)/);
+
+  const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-wrangler-bin-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  // Missing node_modules/wrangler fails clearly.
+  assert.throws(() => resolveWranglerBin(workDir), /pinned wrangler package not found/);
+
+  // Create a synthetic pinned wrangler binary under node_modules/wrangler/bin/wrangler.js.
+  const binDir = join(workDir, 'node_modules', 'wrangler', 'bin');
+  await mkdir(binDir, { recursive: true });
+  await writeFile(
+    join(workDir, 'node_modules', 'wrangler', 'package.json'),
+    JSON.stringify({ name: 'wrangler', version: '4.0.0', bin: { wrangler: './bin/wrangler.js' } }),
+  );
+  const binFile = join(binDir, 'wrangler.js');
+  await writeFile(binFile, 'process.stdout.write(JSON.stringify(process.argv.slice(2)));\n');
+
+  const resolved = resolveWranglerBin(workDir);
+  assert.equal(resolved, binFile);
+
+  // Arguments containing spaces, quotes, semicolons, and shell command substitution are passed verbatim (shell: false).
+  const trickyArgs = [
+    'd1',
+    'execute',
+    '--command',
+    "SELECT 'hello world'; $(echo injected)",
+    '--file',
+    join(workDir, 'path with spaces', 'file;name.bin'),
+  ];
+  const echoed = JSON.parse(runWrangler(trickyArgs, { capture: true, wranglerBin: resolved }));
+  assert.deepEqual(echoed, trickyArgs);
+});
+
+test('exportCloudflareTables pages D1 tables across multiple pages and handles >1.5 MiB payloads without ENOBUFS', async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-paged-d1-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  // Build 25 rows of ~70 KiB each (~1.75 MiB total, exceeding Node's default 1 MiB maxBuffer if unpaged).
+  const bigChunk = 'x'.repeat(70 * 1024);
+  const fakeRows = Array.from({ length: 25 }, (_, i) => ({
+    app: 'ward',
+    account_id: 'owner-1',
+    seq: i + 1,
+    op_id: String(i + 1).padStart(64, '0'),
+    link: String(i + 1).padStart(64, 'a'),
+    prev_link: String(i).padStart(64, 'a'),
+    device: '00'.repeat(16),
+    size_bytes: bigChunk.length,
+    bytes_cum: (i + 1) * bigChunk.length,
+    op: bigChunk,
+    ciphertext: null,
+    created_at: T0 + i,
+  }));
+  const dataPath = join(workDir, 'rows.json');
+  await writeFile(dataPath, JSON.stringify(fakeRows));
+
+  const fakeWrangler = join(workDir, 'fake-wrangler.mjs');
+  await writeFile(
+    fakeWrangler,
+    `import { readFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+const cmdIdx = args.indexOf('--command');
+const sql = args[cmdIdx + 1] ?? '';
+const m = /^SELECT \\* FROM ([a-z0-9_]+) ORDER BY .+ LIMIT (\\d+) OFFSET (\\d+);$/.exec(sql);
+if (!m) { console.error('unexpected sql: ' + sql); process.exit(2); }
+const [, table, limitStr, offsetStr] = m;
+const limit = Number(limitStr);
+const offset = Number(offsetStr);
+const all = table === 'v2_log' ? JSON.parse(readFileSync(${JSON.stringify(dataPath)}, 'utf8')) : [];
+const page = all.slice(offset, offset + limit);
+process.stdout.write(JSON.stringify([{ results: page }]));
+`,
+  );
+
+  const calls = [];
+  const tables = exportCloudflareTables({
+    configOutPath: join(workDir, 'wrangler.generated.toml'),
+    pageSize: 5,
+    execWrangler: (args, opts) => {
+      calls.push(args);
+      return runWrangler(args, { ...opts, wranglerBin: fakeWrangler });
+    },
+  });
+
+  assert.equal(tables.v2_log.length, 25);
+  assert.deepEqual(
+    tables.v2_log.map((r) => r.seq),
+    Array.from({ length: 25 }, (_, i) => i + 1),
+  );
+  // 25 rows with pageSize=5 must make 6 paged calls (offsets 0, 5, 10, 15, 20, 25 -> empty page terminates).
+  const v2LogCalls = calls.filter((a) => a.includes('--command') && a[a.indexOf('--command') + 1].includes('FROM v2_log '));
+  assert.equal(v2LogCalls.length, 6);
+});
+
+test('cloudflare backup fails closed when CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is missing', async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-cf-backup-fail-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  const cfgPath = join(workDir, 'app.json');
+  await writeFile(cfgPath, JSON.stringify({ schema: 'rightkit-sync-cf-config/1', productName: 'Ward', appId: 'ward' }));
+  const appConfig = loadAppConfig(cfgPath);
+  const stateDir = join(workDir, 'state');
+  await mkdir(stateDir, { recursive: true });
+  await writeFile(
+    join(stateDir, 'deployment.json'),
+    JSON.stringify({ workerName: 'ward-sync-api', r2BucketName: 'ward-sync-blobs' }),
+  );
+  const outDir = join(workDir, 'out');
+
+  let wranglerCalls = 0;
+  const neverRun = () => {
+    wranglerCalls++;
+    return '[]';
+  };
+
+  await assert.rejects(
+    () => cmdBackup(appConfig, { mode: 'cloudflare', 'state-dir': stateDir, out: outDir }, { env: {}, execWrangler: neverRun }),
+    /CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID/,
+  );
+  await assert.rejects(
+    () =>
+      cmdBackup(
+        appConfig,
+        { mode: 'cloudflare', 'state-dir': stateDir, out: outDir },
+        { env: { CLOUDFLARE_API_TOKEN: 'tok' }, execWrangler: neverRun },
+      ),
+    /CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID/,
+  );
+  assert.equal(wranglerCalls, 0);
+  await assert.rejects(() => readFile(join(outDir, 'manifest.json')));
+});
+
+test('cloudflare restore refuses when ANY state table is non-empty and uploads exact verified entry.file', async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-cf-restore-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  // 1. Emptiness guard: v2_deployment_owner=0, but v2_roster=1 (and separately v2_pair_slots=1) must fail closed.
+  for (const dirtyTable of ['v2_roster', 'v2_pair_slots', 'records']) {
+    assert.throws(
+      () =>
+        assertCloudflareTargetEmpty({
+          configOutPath: join(workDir, 'wrangler.generated.toml'),
+          execWrangler: () =>
+            JSON.stringify([
+              {
+                results: ALL_STATE_TABLES.map((tbl) => ({ tbl, n: tbl === dirtyTable ? 1 : 0 })),
+              },
+            ]),
+        }),
+      new RegExp(`${dirtyTable}=1`),
+    );
+  }
+
+  // 2. Exact entry.file upload test: build a valid archive, rename blob file to custom verified path, and run cmdRestore.
+  const srcData = join(workDir, 'src-data');
+  const backupDir = join(workDir, 'backup');
+  const src = await startCustomServer(t, srcData);
+  const root = await newDevice();
+  const rootEntry = await rosterEntry({
+    account: 'owner-acct',
+    seq: 1,
+    action: 'enroll',
+    device: root.device,
+    signKey: root.signKey,
+    encKey: root.encKey,
+    signer: root.device,
+    signerPriv: root.privateKey,
+  });
+  const claim = await src.call('POST', '/v2/owner/claim', {
+    headers: { authorization: `Claim ${CLAIM_SECRET}` },
+    body: { entry: rootEntry.json },
+  });
+  const fileBytes = synth(128, 19);
+  const fileSha = toHex(await sha256(fileBytes));
+  await fetch(`${src.base}/v2/files/${'dd'.repeat(16)}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${claim.json.token}`,
+      'content-length': String(fileBytes.byteLength),
+      'x-rightkit-sha256': fileSha,
+    },
+    body: fileBytes,
+  });
+  await src.close();
+
+  const manifest = await exportSelfhostBackup({ dataDir: srcData, outDir: backupDir });
+  // Rename blob to a custom filename distinct from blobs/<sha256>.bin and update manifest.blobs[0].file.
+  const customRel = 'blobs/custom-verified-001.bin';
+  await rename(join(backupDir, manifest.blobs[0].file), join(backupDir, customRel));
+  manifest.blobs[0].file = customRel;
+  await writeFile(join(backupDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+
+  const cfgPath = join(workDir, 'app.json');
+  await writeFile(cfgPath, JSON.stringify({ schema: 'rightkit-sync-cf-config/1', productName: 'Ward', appId: 'ward' }));
+  const appConfig = loadAppConfig(cfgPath);
+  const stateDir = join(workDir, 'state');
+  await mkdir(stateDir, { recursive: true });
+  await writeFile(
+    join(stateDir, 'deployment.json'),
+    JSON.stringify({ workerName: 'ward-sync-api', r2BucketName: 'ward-sync-blobs' }),
+  );
+
+  const recorded = [];
+  await cmdRestore(
+    appConfig,
+    { mode: 'cloudflare', 'state-dir': stateDir, in: backupDir },
+    {
+      execWrangler: (args) => {
+        recorded.push(args);
+        if (args[0] === 'd1' && args.includes('--command')) {
+          return JSON.stringify([{ results: ALL_STATE_TABLES.map((tbl) => ({ tbl, n: 0 })) }]);
+        }
+        return '';
+      },
+    },
+  );
+
+  const r2Put = recorded.find((a) => a[0] === 'r2' && a[1] === 'object' && a[2] === 'put');
+  assert.ok(r2Put, 'expected wrangler r2 object put call');
+  const uploadedFile = r2Put[r2Put.indexOf('--file') + 1];
+  assert.equal(uploadedFile, join(backupDir, customRel));
+});
+
+test('deploy refuses re-run when deployment.json already exists even with --database-id', async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-redeploy-refuse-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  const cfgPath = join(workDir, 'app.json');
+  await writeFile(cfgPath, JSON.stringify({ schema: 'rightkit-sync-cf-config/1', productName: 'Ward', appId: 'ward' }));
+  const appConfig = loadAppConfig(cfgPath);
+
+  const stateDir = join(workDir, 'state');
+  await mkdir(stateDir, { recursive: true });
+  const existingState = JSON.stringify({ workerName: 'ward-sync-api', d1DatabaseId: '11111111-1111-1111-1111-111111111111' });
+  await writeFile(join(stateDir, 'deployment.json'), existingState);
+
+  let wranglerCalls = 0;
+  await assert.rejects(
+    () =>
+      cmdDeploy(
+        appConfig,
+        {
+          domain: 'example.com',
+          'state-dir': stateDir,
+          'database-id': '11111111-1111-1111-1111-111111111111',
+        },
+        {
+          execWrangler: () => {
+            wranglerCalls++;
+            return '';
+          },
+        },
+      ),
+    /deployment already exists.*upgrade/,
+  );
+  assert.equal(wranglerCalls, 0);
+  assert.equal(await readFile(join(stateDir, 'deployment.json'), 'utf8'), existingState);
 });

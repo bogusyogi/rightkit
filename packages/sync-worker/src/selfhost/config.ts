@@ -104,6 +104,10 @@ export function readSelfHostConfig(source: SourceEnv, migrationsDir: string): Se
     throw new ConfigRefused('SYNC_JWT_SECRET must be at least 32 characters');
   }
   required(source, 'ALLOWED_APPS');
+  const deploymentMode = (source.DEPLOYMENT_MODE ?? '').trim().toLowerCase();
+  if (deploymentMode !== '' && deploymentMode !== 'multi-tenant' && deploymentMode !== 'single-owner') {
+    throw new ConfigRefused('DEPLOYMENT_MODE must be "multi-tenant" or "single-owner"');
+  }
   const shardCount = integerIn(source.SHARD_COUNT, 1, 1, MAX_SHARDS, 'SHARD_COUNT');
   const compactHours = integerIn(source.SELFHOST_COMPACT_HOURS, 24, 1, 24 * 31, 'SELFHOST_COMPACT_HOURS');
   const clientIpHeader = (source.SELFHOST_CLIENT_IP_HEADER ?? '').trim().toLowerCase();
