@@ -13,7 +13,7 @@
 //! on this computer: the plugin is not installed or not approved, and nothing would ever claim it.
 
 use super::deliver_claude::shim;
-use super::deliver_codex::thread_text;
+use super::deliver_codex::hook_text;
 use super::{ChatError, Envelope, LocalSession, Receipt, Store, codex_hook};
 use std::time::Duration;
 
@@ -87,7 +87,7 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
         ))));
     }
     let state = state_of(harness, thread);
-    codex_hook::enqueue_hook(harness, thread, id, &thread_text(env)).map_err(ChatError::Io)?;
+    codex_hook::enqueue_hook(harness, thread, id, &hook_text(env)).map_err(ChatError::Io)?;
     Ok(match state {
         HookState::Busy => {
             for _ in 0..POLLS {

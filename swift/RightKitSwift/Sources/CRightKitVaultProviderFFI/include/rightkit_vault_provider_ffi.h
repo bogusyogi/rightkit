@@ -25,8 +25,8 @@
 extern "C" {
 #endif
 
-// Version 3 named the calls rkvp_*. A host's library also carries its vault layout: rkvp_vault_open, rkvp_save_login and
-// rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
+// Version 3 named the calls rkvp_*. A host's library also carries its vault layout: rkvp_vault_open,
+// rkvp_password_fill_at, rkvp_password_candidates_at, rkvp_save_login and rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
 #define RKVP_ABI_VERSION 5
 
 // Status codes. Never renumbered or reused (the provider's Status).
