@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Fix: the restore guard writes why it failed before it releases its lock. `qa close` could read "the restore guard stopped ()", with no reason.
+
 ## 0.1.4
 
 - Fix: on Windows the restore waits up to 60 seconds, not 5, for exiting WebView2 processes to release the app's folder. A restore that gave up left the session's data in place of the owner's until `--qa-restore-now`.
