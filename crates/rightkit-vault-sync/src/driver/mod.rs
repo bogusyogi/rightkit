@@ -574,16 +574,56 @@ impl SyncHost {
             "account": account,
         }))
         .map_err(|_| refuse("state", "the install intent marker could not be encoded"))?;
-        rightkit_fs::atomic::atomic_write_private(&self.pending_install_path(), &body)
-            .map_err(|e| refuse("state", format!("the install intent marker could not be written: {e}")))
+        rightkit_fs::atomic::atomic_write_private(&self.pending_install_path(), &body).map_err(
+            |e| {
+                refuse(
+                    "state",
+                    format!("the install intent marker could not be written: {e}"),
+                )
+            },
+        )
     }
 
     fn clear_install_intent(&self) {
         let _ = std::fs::remove_file(self.pending_install_path());
     }
 
+    /// Preserve an existing sync snapshot aside rather than deleting it.
+    fn set_aside_snapshot(&self) -> JobResult<Option<PathBuf>> {
+        if !self.snapshot_path.exists() {
+            return Ok(None);
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let base = self
+            .vault_path
+            .with_extension(format!("rkpv.sync-before-{now}"));
+        let aside = if !base.exists() {
+            base
+        } else {
+            let suffix = crate::random_id("").map_err(|e| {
+                refuse(
+                    "state",
+                    format!("the old sync state could not be put aside: {e}"),
+                )
+            })?;
+            self.vault_path
+                .with_extension(format!("rkpv.sync-before-{now}-{suffix}"))
+        };
+        std::fs::rename(&self.snapshot_path, &aside).map_err(|e| {
+            refuse(
+                "state",
+                format!("the old sync state could not be put aside: {e}"),
+            )
+        })?;
+        Ok(Some(aside))
+    }
+
     /// Reconcile an interrupted join or restore that crashed before publishing the vault file.
-    /// Never touches state when a vault file already exists.
+    /// Never touches state when a vault file already exists. For a restore marker (or any
+    /// unreadable marker), prior sync state is preserved aside rather than deleted.
     fn reconcile_interrupted_install(&self) -> JobResult<()> {
         if self.vault_path.exists() {
             return Ok(());
@@ -592,13 +632,27 @@ impl SyncHost {
         if !marker.exists() {
             return Ok(());
         }
-        if let Err(err) = std::fs::remove_file(&self.snapshot_path) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                return Err(refuse(
-                    "state",
-                    format!("interrupted sync state could not be cleaned up: {err}"),
-                ));
+        let is_join = std::fs::read(&marker)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|value| {
+                value
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .map(|kind| kind == "join")
+            })
+            .unwrap_or(false);
+        if is_join {
+            if let Err(err) = std::fs::remove_file(&self.snapshot_path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    return Err(refuse(
+                        "state",
+                        format!("interrupted sync state could not be cleaned up: {err}"),
+                    ));
+                }
             }
+        } else {
+            let _ = self.set_aside_snapshot()?;
         }
         self.store
             .delete(DEVICE_KEY_ACCOUNT)

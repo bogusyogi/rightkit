@@ -899,7 +899,8 @@ mod tests {
         let src_keys = MemKeyStore::default();
         src_keys.save(kit.secret_key.expose_bytes())?;
         let ns = Namespace::new("app.example.engine-restore-test")?;
-        let src_store = Store::open(Config::new(ns.clone()).backend(Arc::new(MemCredBackend::default())));
+        let src_store =
+            Store::open(Config::new(ns.clone()).backend(Arc::new(MemCredBackend::default())));
         let src_sync = SyncHost::new_record_store(DriverConfig {
             vault_file: src_vault_path,
             settings_dir: src.0.join(VaultFiles::STANDARD.sync_dir),

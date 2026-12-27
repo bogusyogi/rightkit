@@ -375,7 +375,8 @@ fn write_hot_rollback_journal(
 
 #[cfg(feature = "record-store")]
 #[test]
-fn record_store_chooser_index_updates_incrementally_and_fails_closed_on_hot_journal() -> TestResult {
+fn record_store_chooser_index_updates_incrementally_and_fails_closed_on_hot_journal() -> TestResult
+{
     let scratch = Scratch::fresh()?;
     let layout = synthetic();
     let vault_path = scratch.0.join("vault.rkpv");
@@ -399,10 +400,16 @@ fn record_store_chooser_index_updates_incrementally_and_fails_closed_on_hot_jour
 
     // Incremental saves update the encrypted chooser index automatically without rebuilding.
     let alpha_id = vault
-        .save(draft(&collection, 1, alpha_origin.to_string(), &secret), NOW)?
+        .save(
+            draft(&collection, 1, alpha_origin.to_string(), &secret),
+            NOW,
+        )?
         .id;
     let beta_id = vault
-        .save(draft(&collection, 2, beta_origin.to_string(), &secret), NOW + 1)?
+        .save(
+            draft(&collection, 2, beta_origin.to_string(), &secret),
+            NOW + 1,
+        )?
         .id;
     let root = Zeroizing::new(*vault.export_root_key()?.expose());
 

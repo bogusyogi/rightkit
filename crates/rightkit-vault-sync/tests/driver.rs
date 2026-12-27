@@ -1088,8 +1088,7 @@ mod record_store_gate_tests {
     }
 
     fn run(commands: &Arc<dyn CommandSet>, method: &str, params: Value) -> R<Value> {
-        call(commands, method, params)
-            .map_err(|e| format!("{method}: {} {}", e.code, e.message))
+        call(commands, method, params).map_err(|e| format!("{method}: {} {}", e.code, e.message))
     }
 
     struct Cleanup(PathBuf);
@@ -1210,7 +1209,10 @@ mod record_store_gate_tests {
             }
         }
         assert_eq!(authoritative_files, vec!["personal.rkpv"]);
-        assert!(!dir_b.join("data").join("personal.rkpv.pending-install").exists());
+        assert!(!dir_b
+            .join("data")
+            .join("personal.rkpv.pending-install")
+            .exists());
 
         // Deterministic export/restore: canonical portable bytes match byte-for-byte.
         let restored_portable = Vault::open(&vault_b)
@@ -1419,6 +1421,84 @@ mod record_store_gate_tests {
         run(&cmds, "vault.unlock", json!({ "password": PASSPHRASE }))?;
         let listed = run(&cmds, "vault.list", json!({}))?;
         assert_eq!(listed["items"][0]["title"], "Kept item");
+
+        cmds.shutdown();
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn interrupted_restore_crash_after_marker_preserves_prior_sync_state_aside() -> R {
+        let server = MemServer::default();
+        let source = first_device(&server)?;
+        let col = source.first_collection()?;
+        source.save(None, &col, "Preserved aside item")?;
+        let backup = source.folder.join("restore-crash-marker.rkbackup");
+        source.run("vault.backup.export", json!({ "path": backup }))?;
+        let kit = source.run("vault.recovery.kit", json!({ "reveal": true }))?;
+
+        let key = MemSecretKey::default();
+        let (dir, store, cmds) = record_device(
+            "restore-crash-marker",
+            &server,
+            Arc::new(key.clone()),
+            Box::new(key),
+        )?;
+        let _clean = Cleanup(dir.clone());
+        let data = dir.join("data");
+
+        // Simulate a crash leaving a restore intent marker alongside pre-existing sync state
+        // and partial device keys, with no vault file published yet.
+        std::fs::write(data.join("personal.rkpv.sync"), b"prior-sync-state")
+            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            data.join("personal.rkpv.pending-install"),
+            br#"{"format":"rightkit-install-intent/1","kind":"restore","account":"acct_crash"}"#,
+        )
+        .map_err(|e| e.to_string())?;
+        store
+            .set_str("device-keys", "partial-device-keys")
+            .map_err(|e| e.to_string())?;
+
+        let restored = run(
+            &cmds,
+            "vault.backup.restore",
+            json!({
+                "path": backup,
+                "password": PASSPHRASE,
+                "secret_key_kit": kit["secret_key"],
+            }),
+        )?;
+        assert_eq!(restored["restored"], true);
+        assert!(!data.join("personal.rkpv.pending-install").exists());
+        assert!(!data.join("personal.rkpv.sync").exists());
+        assert!(!store.exists("device-keys").unwrap_or(true));
+
+        // Prior sync state must be preserved aside rather than deleted.
+        let aside_files: Vec<PathBuf> = std::fs::read_dir(&data)
+            .map_err(|e| e.to_string())?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| name.starts_with("personal.rkpv.sync-before-"))
+            })
+            .collect();
+        assert_eq!(
+            aside_files.len(),
+            1,
+            "expected exactly one set-aside sync snapshot file, found: {aside_files:?}"
+        );
+        assert_eq!(
+            std::fs::read(&aside_files[0]).map_err(|e| e.to_string())?,
+            b"prior-sync-state"
+        );
+
+        let raw = std::fs::read(data.join("personal.rkpv")).map_err(|e| e.to_string())?;
+        assert!(raw.starts_with(b"SQLite format 3\0"));
+        run(&cmds, "vault.unlock", json!({ "password": PASSPHRASE }))?;
+        let listed = run(&cmds, "vault.list", json!({}))?;
+        assert_eq!(listed["items"][0]["title"], "Preserved aside item");
 
         cmds.shutdown();
         Ok(())

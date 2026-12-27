@@ -916,14 +916,9 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         )
     })?;
     host.stop_and_wait()?;
-    host.begin_install_intent("restore", &backup.account)?;
-    let set_aside = match leave_sync(host) {
-        Ok(aside) => aside,
-        Err(err) => {
-            host.clear_install_intent();
-            return Err(err);
-        }
-    };
+    // Set aside any pre-existing sync state before writing the restore install intent marker
+    // so an interruption cannot cause prior sync state to be deleted.
+    let set_aside = leave_sync(host)?;
     let rollback = |wrote_secret: bool, aside: &Option<PathBuf>| {
         if wrote_secret {
             let _ = host.secret_key.clear();
@@ -935,6 +930,10 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         }
         host.clear_install_intent();
     };
+    if let Err(err) = host.begin_install_intent("restore", &backup.account) {
+        rollback(false, &set_aside);
+        return Err(err);
+    }
     if let Err(e) = host.secret_key.save(secret.expose_bytes()) {
         rollback(false, &set_aside);
         return Err(refuse("key_store", e));

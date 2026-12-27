@@ -134,7 +134,12 @@ pub fn stage_web_chooser_index(
         tx.execute(
             "INSERT INTO chooser_snapshot (slot, format_version, store, generation, row_count)
              VALUES (1, ?1, ?2, ?3, ?4)",
-            params![CHOOSER_INDEX_FORMAT_VERSION, store, generation, count as i64],
+            params![
+                CHOOSER_INDEX_FORMAT_VERSION,
+                store,
+                generation,
+                count as i64
+            ],
         )
         .map_err(database_error)?;
         tx.commit().map_err(database_error)
@@ -319,11 +324,6 @@ pub fn read_indexed_web_login_candidates(
     target: &Origin,
     root: RootKey,
 ) -> Result<Vec<ItemSummary>> {
-    if record_store::has_rollback_journal(index_path)
-        || record_store::has_rollback_journal(vault_path)
-    {
-        return Err(Error::Io(crate::RECOVERY_REQUIRED_REASON.into()));
-    }
     let mut conn = options(index_path, independent_key)
         .open_read_only()
         .map_err(|err| record_store::readonly_db_error(index_path, err))?;
@@ -353,19 +353,21 @@ pub fn read_indexed_web_login_candidates(
     let ids = {
         let mut stmt = snapshot
             .prepare("SELECT id FROM chooser_origins WHERE origin = ?1 ORDER BY id LIMIT ?2")
-            .map_err(database_error)?;
+            .map_err(|err| record_store::readonly_sql_error(index_path, err))?;
         let rows = stmt
             .query_map(params![target.to_string(), (MAX_RESULTS + 1) as i64], |r| {
                 r.get::<_, String>(0)
             })
-            .map_err(database_error)?;
+            .map_err(|err| record_store::readonly_sql_error(index_path, err))?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(database_error)?
+            .map_err(|err| record_store::readonly_sql_error(index_path, err))?
     };
     if ids.len() > MAX_RESULTS {
         return Err(Error::Format("chooser index result budget"));
     }
-    snapshot.commit().map_err(database_error)?;
+    snapshot
+        .commit()
+        .map_err(|err| record_store::readonly_sql_error(index_path, err))?;
     let selection: Vec<_> = ids.iter().map(String::as_str).collect();
     super::selected_read::read_bound_login_candidates(
         vault_path,
@@ -401,7 +403,12 @@ mod tests {
         }
     }
 
-    fn login_draft(collection: &str, id: Option<String>, title: &str, origins: &[&str]) -> ItemDraft {
+    fn login_draft(
+        collection: &str,
+        id: Option<String>,
+        title: &str,
+        origins: &[&str],
+    ) -> ItemDraft {
         ItemDraft {
             id,
             collection: collection.to_string(),
@@ -435,7 +442,12 @@ mod tests {
             1,
         )?;
         let untouched = vault.save(
-            login_draft(&collection, None, "Untouched", &["https://keep.example.test"]),
+            login_draft(
+                &collection,
+                None,
+                "Untouched",
+                &["https://keep.example.test"],
+            ),
             2,
         )?;
         vault.attach_web_chooser_index(idx.clone(), idx_key.clone());
@@ -486,7 +498,10 @@ mod tests {
             RootKey::from_bytes(&root),
         )?;
         assert_eq!(new_hits.len(), 1);
-        assert_eq!(new_hits.first().map(|i| i.id.as_str()), Some(changed.id.as_str()));
+        assert_eq!(
+            new_hits.first().map(|i| i.id.as_str()),
+            Some(changed.id.as_str())
+        );
 
         let keep_hits = read_indexed_web_login_candidates(
             &db,
