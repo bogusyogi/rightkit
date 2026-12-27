@@ -1,14 +1,18 @@
-//! Protocol handlers and HTTP router for the Step 1 `rightkit-sync-v2/1` vertical slice:
-//! `GET /v2/sync/health`, `POST /v2/sync/log/push`, and `GET /v2/sync/log`.
+//! Protocol handlers and HTTP router for `rightkit-sync-v2/1`:
+//! health, owner claim, roster, device sign-in, operation log push/pull, checkpoints,
+//! pairing mailboxes, and recovery (+ WebAuthn).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use data_encoding::HEXLOWER;
+use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
+use hmac::{Hmac, KeyInit, Mac};
 use rightkit_vault_sync::{
     chain_link, random_id, session_bytes, Action, DeviceId, Hash, OpKind, OpPage, PushItem,
-    RosterEntry, ServerOp, SessionChallenge, MAX_CIPHERTEXT, MAX_DEVICES, ZERO_HASH,
+    RosterEntry, ServerOp, SessionChallenge, SignedCheckpoint, MAX_CIPHERTEXT, MAX_DEVICES,
+    ZERO_HASH,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::auth::{
     address_key, authenticate, mint_device_token, valid_name, verify_claim_secret, Principal,
@@ -18,8 +22,16 @@ use crate::crypto::{check_strict_ed25519_pubkey, DalekVerifier, Ed25519Verifier}
 use crate::error::{Result, ServerError, WireErrorBody, WireErrorInner};
 use crate::store::{
     encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState,
-    ClaimOwnerResult, LogHead, LogSnapshot, NewLogRow, SyncStore, MAX_ROSTER_ENTRIES,
+    ClaimOwnerResult, CompleteRecoveryEnrollInput, LogHead, LogSnapshot, NewLogRow,
+    OpenPairSlotResult, PairSlotRow, PostPairMessageInput, PostPairMessageResult,
+    PutCheckpointResult, RecoveryLockRow, RegisterRecoveryInput, RegisterRecoveryResult, SyncStore,
+    MAX_ROSTER_ENTRIES,
 };
+use crate::webauthn::{
+    parse_assertion, validate_webauthn_credentials, verify_webauthn_assertion, StoredCredential,
+};
+
+type HmacSha256 = Hmac<Sha256>;
 
 pub const PROTOCOL_V2: &str = "rightkit-sync-v2/1";
 pub const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
@@ -29,6 +41,8 @@ pub const MAX_LOG_PAGE: usize = 200;
 pub const MAX_ROSTER_PAGE: usize = 200;
 pub const MAX_ROSTER_ENTRY_BYTES: usize = 8 * 1024;
 pub const ROSTER_POST_MAX_BODY_BYTES: usize = 16 * 1024;
+pub const MAX_CHECKPOINT_BYTES: usize = 4 * 1024;
+pub const CHECKPOINT_POST_MAX_BODY_BYTES: usize = 8 * 1024;
 pub const MAX_ACTIVE_DEVICES: u64 = MAX_DEVICES as u64;
 pub const MAX_OP_CIPHERTEXT_BYTES: usize = MAX_CIPHERTEXT;
 pub const MAX_PUSH_CIPHERTEXT_BYTES: usize = 2 * 1024 * 1024;
@@ -43,6 +57,35 @@ pub const DEVICE_IP_PER_MIN: u64 = 60;
 pub const DEVICE_ACCOUNT_PER_MIN: u64 = 60;
 pub const DEVICE_CHALLENGE_TTL_MS: i64 = 2 * 60_000;
 pub const DEFAULT_RECOVERY_APP: &str = "rightpass";
+
+pub const PAIR_TTL_MS: i64 = 10 * 60_000;
+pub const PAIR_LINGER_MS: i64 = 60_000;
+pub const PAIR_MAX_MESSAGES: u64 = 8;
+pub const PAIR_MAX_BODY_CHARS: usize = 512 * 1024;
+pub const PAIR_MAX_REQUEST_BYTES: usize = 1_100_000;
+pub const PAIR_OPEN_MAX_BODY_BYTES: usize = 1024;
+pub const PAIR_IP_PER_MIN: u64 = 120;
+pub const PAIR_OPEN_PER_IP: u64 = 20;
+pub const PAIR_OPEN_PER_ACCOUNT: u64 = 10;
+pub const PAIR_REQUEST_PER_IP: u64 = 10;
+pub const PAIR_REQUEST_PER_ACCOUNT: u64 = 10;
+
+pub const RECOVERY_CHALLENGE_TTL_MS: i64 = 2 * 60_000;
+pub const RECOVERY_SESSION_TTL_MS: i64 = 15 * 60_000;
+pub const RECOVERY_IP_PER_MIN: u64 = 30;
+pub const RECOVERY_ACCOUNT_PER_MIN: u64 = 20;
+pub const RECOVERY_MAX_STEP: u64 = 10_000;
+pub const RECOVERY_LOCK_AFTER: u64 = 5;
+pub const RECOVERY_LOCK_BASE_MS: i64 = 60_000;
+pub const RECOVERY_LOCK_MAX_MS: i64 = 24 * 3600_000;
+pub const RECOVERY_SMALL_BODY_BYTES: usize = 16 * 1024;
+pub const RECOVERY_META_BYTES: usize = 64 * 1024;
+pub const RECOVERY_REGISTER_BYTES: usize = 128 * 1024;
+pub const RECOVERY_STATEMENT_BYTES: usize = 4 * 1024;
+pub const RECOVERY_ENROLL_BYTES: usize = 32 * 1024;
+pub const RECOVERY_MAX_STATEMENTS: usize = 256;
+pub const RECOVERY_BUNDLE_MAX_CHARS: usize = 1_900_000;
+const RECOVERY_PROOF_DOMAIN: &str = "rightpass-recovery/1 proof\0";
 
 mod hex_32 {
     use data_encoding::HEXLOWER;
@@ -142,6 +185,21 @@ impl ServiceConfig {
     }
 }
 
+/// Authenticated caller for pairing mailbox routes (`POST/GET /v2/pair/{slot}/messages`, `DELETE /v2/pair/{slot}`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PairCaller {
+    Approver { scope: Scope },
+    NewDevice { secret_hash: Hash },
+}
+
+/// Verified opaque recovery bearer session loaded during admission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdmittedRecoverySession {
+    pub token_hash_hex: String,
+    pub scope: Scope,
+    pub generation: u64,
+}
+
 /// Authenticated and admitted route ready for host-side body reading and execution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdmittedRoute {
@@ -149,10 +207,54 @@ pub enum AdmittedRoute {
     OwnerClaim,
     DeviceChallenge,
     DeviceSession,
-    ListRoster { scope: Scope },
-    AppendRoster { scope: Scope },
-    PushLog { scope: Scope },
-    PullLog { scope: Scope },
+    ListRoster {
+        scope: Scope,
+    },
+    AppendRoster {
+        scope: Scope,
+    },
+    ListCheckpoints {
+        scope: Scope,
+    },
+    PutCheckpoint {
+        scope: Scope,
+    },
+    PairOpen {
+        scope: Scope,
+        slot: String,
+    },
+    PairDelete {
+        slot: String,
+        caller: PairCaller,
+    },
+    PairPostMessage {
+        slot: String,
+        caller: PairCaller,
+        client_ip: Option<String>,
+    },
+    PairGetMessages {
+        slot: String,
+        caller: PairCaller,
+    },
+    RecoveryRegister {
+        scope: Scope,
+    },
+    RecoveryChallenge,
+    RecoveryWebAuthnChallenge,
+    RecoverySession,
+    RecoveryWebAuthnSession,
+    RecoveryBundle {
+        session: AdmittedRecoverySession,
+    },
+    RecoveryEnroll {
+        session: AdmittedRecoverySession,
+    },
+    PushLog {
+        scope: Scope,
+    },
+    PullLog {
+        scope: Scope,
+    },
 }
 
 /// Compressed Ed25519 basepoint `B` (`y = 4/5 mod p`, prime order `L`): canonical, on-curve,
@@ -175,13 +277,131 @@ impl AdmittedRoute {
     /// Maximum request body size (bytes) permitted for this route; `0` means no body is read.
     pub const fn max_body_bytes(&self) -> usize {
         match self {
-            Self::Health | Self::ListRoster { .. } | Self::PullLog { .. } => 0,
+            Self::Health
+            | Self::ListRoster { .. }
+            | Self::ListCheckpoints { .. }
+            | Self::PairDelete { .. }
+            | Self::PairGetMessages { .. }
+            | Self::RecoveryBundle { .. }
+            | Self::PullLog { .. } => 0,
             Self::OwnerClaim => MAX_ROSTER_ENTRY_BYTES + 1024,
             Self::AppendRoster { .. } => ROSTER_POST_MAX_BODY_BYTES,
-            Self::DeviceChallenge | Self::DeviceSession => DEVICE_SMALL_BODY_BYTES,
+            Self::PutCheckpoint { .. } => CHECKPOINT_POST_MAX_BODY_BYTES,
+            Self::PairOpen { .. } => PAIR_OPEN_MAX_BODY_BYTES,
+            Self::PairPostMessage { .. } => PAIR_MAX_REQUEST_BYTES,
+            Self::DeviceChallenge
+            | Self::DeviceSession
+            | Self::RecoveryChallenge
+            | Self::RecoveryWebAuthnChallenge
+            | Self::RecoverySession
+            | Self::RecoveryWebAuthnSession => RECOVERY_SMALL_BODY_BYTES,
+            Self::RecoveryRegister { .. } => RECOVERY_REGISTER_BYTES,
+            Self::RecoveryEnroll { .. } => RECOVERY_ENROLL_BYTES,
             Self::PushLog { .. } => MAX_BODY_BYTES,
         }
     }
+}
+
+/// Wire body of `POST /v2/sync/checkpoints`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CheckpointPutResponse {
+    pub accepted: bool,
+    pub counter: u64,
+    pub floor: u64,
+}
+
+/// Wire body of `GET /v2/sync/checkpoints`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CheckpointListResponse {
+    pub checkpoints: Vec<serde_json::Value>,
+    pub floors: BTreeMap<String, u64>,
+}
+
+/// Wire body of `POST /v2/pair/{slot}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairOpenResponse {
+    #[serde(rename = "expiresAt")]
+    pub expires_at: i64,
+}
+
+/// Wire body of `POST /v2/pair/{slot}/messages`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairPostMessageResponse {
+    pub n: u64,
+}
+
+/// One message entry inside `GET /v2/pair/{slot}/messages`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairMessageWire {
+    pub n: u64,
+    pub from: String,
+    pub kind: String,
+    pub body: String,
+}
+
+/// Wire body of `GET /v2/pair/{slot}/messages`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairMessagesResponse {
+    pub messages: Vec<PairMessageWire>,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: i64,
+}
+
+/// Wire body of `DELETE /v2/pair/{slot}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairDeleteResponse {
+    pub deleted: bool,
+}
+
+/// Wire body of `POST /v2/recovery/register`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecoveryRegisterResponse {
+    pub generation: u64,
+}
+
+/// Wire body of `POST /v2/recovery/challenge`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecoveryChallengeResponse {
+    pub challenge: String,
+    pub audience: String,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: i64,
+}
+
+/// Wire body of `POST /v2/recovery/webauthn/challenge`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecoveryWebAuthnChallengeResponse {
+    pub challenge: String,
+    pub audience: String,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: i64,
+    #[serde(rename = "credentialIds")]
+    pub credential_ids: Vec<String>,
+}
+
+/// Wire body of `POST /v2/recovery/session` and `POST /v2/recovery/webauthn/session`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecoverySessionResponse {
+    pub token: String,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: i64,
+    pub scope: &'static str,
+}
+
+/// Wire body of `GET /v2/recovery/bundle`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecoveryBundleResponse {
+    pub meta: serde_json::Value,
+    pub roster: Vec<serde_json::Value>,
+    pub generation: u64,
+    pub statements: serde_json::Value,
+}
+
+/// Wire body of `POST /v2/recovery/enroll`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecoveryEnrollResponse {
+    pub outcome: &'static str,
+    pub generation: u64,
 }
 
 /// Wire body of `POST /v2/owner/claim` (HTTP `201`).
@@ -1114,7 +1334,15 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 "body must be {\"entry\": {...}}",
             ));
         };
+        self.append_roster_value(scope, entry_val, now_ms).await
+    }
 
+    async fn append_roster_value(
+        &self,
+        scope: &Scope,
+        entry_val: &serde_json::Value,
+        now_ms: i64,
+    ) -> Result<RosterAppendResponse> {
         let (entry, entry_json) = parse_roster_entry_value(entry_val)?;
         if entry.account != scope.account() {
             return Err(ServerError::refused(
@@ -1568,6 +1796,1029 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         Ok((account, device, obj))
     }
 
+    /// `GET /v2/sync/checkpoints`.
+    pub async fn list_checkpoints(&self, scope: &Scope) -> Result<CheckpointListResponse> {
+        let rows = self.store.list_checkpoints(scope).await?;
+        let mut checkpoints = Vec::with_capacity(rows.len());
+        let mut floors = BTreeMap::new();
+        for row in rows {
+            floors.insert(row.device, row.ck_seq);
+            checkpoints.push(row.ck_body);
+        }
+        Ok(CheckpointListResponse {
+            checkpoints,
+            floors,
+        })
+    }
+
+    /// `POST /v2/sync/checkpoints` `{ checkpoint }`.
+    async fn put_checkpoint_body(
+        &self,
+        scope: &Scope,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<CheckpointPutResponse> {
+        let raw_body: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|_| ServerError::refused(400, "bad_json", "request body is not valid JSON"))?;
+        let Some(cp_val) = raw_body
+            .as_object()
+            .and_then(|obj| obj.get("checkpoint"))
+            .filter(|v| v.is_object())
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"checkpoint\": {...}}",
+            ));
+        };
+        let (cp, canonical_json) = parse_checkpoint_value(cp_val)?;
+        if cp.account != scope.account() {
+            return Err(ServerError::refused(
+                422,
+                "account_mismatch",
+                "checkpoint is for another account",
+            ));
+        }
+
+        let prefetch = self.store.load_checkpoint_prefetch(scope, &cp).await?;
+        let Some(dev) = prefetch.device else {
+            return Err(ServerError::refused(
+                422,
+                "device_unknown",
+                "device is not in the roster",
+            ));
+        };
+        if dev.revoked {
+            return Err(ServerError::refused(
+                422,
+                "device_revoked",
+                "device was revoked",
+            ));
+        }
+
+        let Ok(sig_bytes): core::result::Result<[u8; 64], _> = cp.signature.as_slice().try_into()
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_checkpoint",
+                "signature must be 64 bytes of lower-case hex",
+            ));
+        };
+        if !self
+            .verifier
+            .verify_strict(&dev.sign_key, &cp.signing_bytes(), &sig_bytes)
+            .await?
+        {
+            return Err(ServerError::refused(
+                422,
+                "bad_signature",
+                "checkpoint signature does not verify",
+            ));
+        }
+
+        if cp.server_seq > prefetch.log_head_seq {
+            return Err(ServerError::refused(
+                409,
+                "checkpoint_ahead_of_log",
+                "checkpoint is ahead of the log head",
+            ));
+        }
+        if prefetch.log_link_at_seq != Some(cp.chain_link) {
+            return Err(ServerError::refused(
+                409,
+                "checkpoint_chain_mismatch",
+                "chain_link is not the stored link at server_seq",
+            ));
+        }
+        if prefetch.roster_hash_at_seq != Some(cp.roster_hash) {
+            return Err(ServerError::refused(
+                409,
+                "checkpoint_roster_mismatch",
+                "roster_hash is not the stored hash at roster_seq",
+            ));
+        }
+        if cp.counter < dev.ck_counter {
+            return Err(ServerError::refused(
+                409,
+                "checkpoint_stale",
+                "a newer checkpoint of this device is already stored",
+            ));
+        }
+        if cp.counter == dev.ck_counter {
+            let same = dev.ck_body.as_deref().is_some_and(|stored_json| {
+                serde_json::from_str::<SignedCheckpoint>(stored_json)
+                    .ok()
+                    .is_some_and(|stored| stored.signature == cp.signature)
+            });
+            if same {
+                return Ok(CheckpointPutResponse {
+                    accepted: true,
+                    counter: cp.counter,
+                    floor: dev.ck_seq,
+                });
+            }
+            return Err(ServerError::refused(
+                409,
+                "checkpoint_fork",
+                "a different checkpoint holds this counter",
+            ));
+        }
+        if cp.server_seq < dev.ck_seq {
+            return Err(ServerError::refused(
+                409,
+                "checkpoint_regression",
+                "checkpoint position is below the one already acknowledged",
+            ));
+        }
+
+        match self
+            .store
+            .put_checkpoint(scope, &cp, &canonical_json, now_ms)
+            .await?
+        {
+            PutCheckpointResult::Updated => Ok(CheckpointPutResponse {
+                accepted: true,
+                counter: cp.counter,
+                floor: cp.server_seq,
+            }),
+            PutCheckpointResult::Idempotent { floor } => Ok(CheckpointPutResponse {
+                accepted: true,
+                counter: cp.counter,
+                floor,
+            }),
+            PutCheckpointResult::Stale => Err(ServerError::refused(
+                409,
+                "checkpoint_stale",
+                "a concurrent checkpoint or revocation took precedence",
+            )),
+        }
+    }
+
+    /// `POST /v2/pair/{slot}` `{ secretHash }`.
+    async fn open_pair_slot_body(
+        &self,
+        scope: &Scope,
+        slot: &str,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<(u16, PairOpenResponse)> {
+        let raw_body: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|_| ServerError::refused(400, "bad_json", "request body is not valid JSON"))?;
+        let Some(secret_hash) = raw_body
+            .as_object()
+            .and_then(|obj| obj.get("secretHash"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(decode_fixed_hex::<32>)
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"secretHash\": 64 lower-case hex characters}",
+            ));
+        };
+        let expires_at = now_ms.saturating_add(PAIR_TTL_MS);
+        match self
+            .store
+            .open_pair_slot(scope, slot, &secret_hash, now_ms, expires_at)
+            .await?
+        {
+            OpenPairSlotResult::Opened { expires_at } => Ok((201, PairOpenResponse { expires_at })),
+            OpenPairSlotResult::AlreadyOpenSame { expires_at } => {
+                Ok((200, PairOpenResponse { expires_at }))
+            }
+            OpenPairSlotResult::Taken => Err(ServerError::refused(
+                409,
+                "slot_taken",
+                "that slot id is in use",
+            )),
+        }
+    }
+
+    /// `POST /v2/pair/{slot}/messages` `{ from, kind, body }`.
+    async fn post_pair_message_body(
+        &self,
+        slot: &str,
+        caller: &PairCaller,
+        client_ip: Option<&str>,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<PairPostMessageResponse> {
+        let raw_body: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|_| ServerError::refused(400, "bad_json", "request body is not valid JSON"))?;
+        let Some(obj) = raw_body.as_object() else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"from\", \"kind\", \"body\"}",
+            ));
+        };
+        let Some(from) = obj
+            .get("from")
+            .and_then(serde_json::Value::as_str)
+            .filter(|&s| s == "new" || s == "approver")
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"from\", \"kind\", \"body\"}",
+            ));
+        };
+        let Some(kind) = obj.get("kind").and_then(serde_json::Value::as_str) else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"from\", \"kind\", \"body\"}",
+            ));
+        };
+        let Some(msg_body) = obj.get("body").and_then(serde_json::Value::as_str) else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"from\", \"kind\", \"body\"}",
+            ));
+        };
+        if !matches!(
+            kind,
+            "request" | "offer" | "reveal" | "draft" | "countersignature" | "bundle"
+        ) {
+            return Err(ServerError::refused(
+                400,
+                "bad_kind",
+                "unknown message kind",
+            ));
+        }
+        if msg_body.encode_utf16().count() > PAIR_MAX_BODY_CHARS {
+            return Err(ServerError::refused(
+                413,
+                "body_too_large",
+                "message body too large",
+            ));
+        }
+        if kind == "request" && from != "new" {
+            return Err(ServerError::refused(
+                400,
+                "bad_kind",
+                "only the new device sends a request",
+            ));
+        }
+
+        let row = require_live_pair_slot(self.store.get_pair_slot(slot).await?, now_ms)?;
+        let role = pair_role(caller, &row)?;
+        if from != role {
+            return Err(ServerError::refused(
+                400,
+                "bad_sender",
+                "`from` does not match the credential",
+            ));
+        }
+        if kind == "request" {
+            self.throttle_ip("pair_request", client_ip, PAIR_REQUEST_PER_IP, now_ms)
+                .await?;
+            let slot_scope = Scope::for_authenticated_principal(&row.app, &row.account_id)?;
+            self.throttle_account(
+                &slot_scope,
+                "pair_request",
+                PAIR_REQUEST_PER_ACCOUNT,
+                now_ms,
+                "",
+            )
+            .await?;
+        }
+
+        match self
+            .store
+            .post_pair_message(PostPairMessageInput {
+                slot,
+                role,
+                kind,
+                body: msg_body,
+                now_ms,
+                max_messages: PAIR_MAX_MESSAGES,
+            })
+            .await?
+        {
+            PostPairMessageResult::Posted { n } => Ok(PairPostMessageResponse { n }),
+            PostPairMessageResult::UnknownSlot => Err(ServerError::refused(
+                404,
+                "slot_unknown",
+                "no such pairing slot",
+            )),
+            PostPairMessageResult::Expired => Err(ServerError::refused(
+                410,
+                "pair_expired",
+                "the pairing slot expired",
+            )),
+            PostPairMessageResult::RequestExists => Err(ServerError::refused(
+                409,
+                "request_exists",
+                "this slot already has a request",
+            )),
+            PostPairMessageResult::MailboxFull => Err(ServerError::refused(
+                409,
+                "mailbox_full",
+                "mailbox message limit reached",
+            )),
+        }
+    }
+
+    /// `GET /v2/pair/{slot}/messages?after=n`.
+    async fn get_pair_messages(
+        &self,
+        slot: &str,
+        caller: &PairCaller,
+        query: Option<&str>,
+        now_ms: i64,
+    ) -> Result<PairMessagesResponse> {
+        let params = parse_query(query)?;
+        let after = parse_pair_after(params.get("after").map(String::as_str))?;
+        let (slot_opt, rows) = self
+            .store
+            .get_pair_slot_and_messages(slot, after, PAIR_MAX_MESSAGES)
+            .await?;
+        let row = require_live_pair_slot(slot_opt, now_ms)?;
+        let role = pair_role(caller, &row)?;
+        let filtered: Vec<PairMessageWire> = rows
+            .into_iter()
+            .filter(|r| r.sender != role)
+            .map(|r| PairMessageWire {
+                n: r.n,
+                from: r.sender,
+                kind: r.kind,
+                body: r.body,
+            })
+            .collect();
+        let mut expires_at = row.expires_at;
+        if role == "new" && filtered.iter().any(|r| r.kind == "bundle") {
+            expires_at = expires_at.min(now_ms.saturating_add(PAIR_LINGER_MS));
+            if expires_at < row.expires_at {
+                self.store
+                    .shorten_pair_slot_expiry(slot, expires_at)
+                    .await?;
+            }
+        }
+        Ok(PairMessagesResponse {
+            messages: filtered,
+            expires_at,
+        })
+    }
+
+    /// `DELETE /v2/pair/{slot}`.
+    async fn delete_pair_slot(
+        &self,
+        slot: &str,
+        caller: &PairCaller,
+        now_ms: i64,
+    ) -> Result<PairDeleteResponse> {
+        let row = require_live_pair_slot(self.store.get_pair_slot(slot).await?, now_ms)?;
+        pair_role(caller, &row)?;
+        self.store.delete_pair_slot(slot).await?;
+        Ok(PairDeleteResponse { deleted: true })
+    }
+
+    async fn recovery_gate(&self, scope: &Scope, now_ms: i64) -> Result<Option<RecoveryLockRow>> {
+        let gate = self
+            .store
+            .recovery_gate(scope, rate_window_start(now_ms))
+            .await?;
+        if gate.count > RECOVERY_ACCOUNT_PER_MIN {
+            return Err(ServerError::rate_limited(retry_after_seconds(now_ms)));
+        }
+        if let Some(lock) = gate.lock {
+            if lock.until > now_ms {
+                let remaining = lock.until.saturating_sub(now_ms).max(1);
+                let retry = u64::try_from(remaining.saturating_add(999).div_euclid(1000))
+                    .unwrap_or(1)
+                    .max(1);
+                return Err(ServerError::rate_limited(retry));
+            }
+        }
+        Ok(gate.lock)
+    }
+
+    async fn fail_recovery(
+        &self,
+        scope: &Scope,
+        prior: Option<RecoveryLockRow>,
+        now_ms: i64,
+    ) -> Result<ServerError> {
+        let quiet =
+            prior.is_some_and(|p| p.last_failure_ms < now_ms.saturating_sub(RECOVERY_LOCK_MAX_MS));
+        let strikes = match prior {
+            Some(p) if !quiet => p.strikes.saturating_add(1),
+            _ => 1,
+        };
+        let until = if strikes >= RECOVERY_LOCK_AFTER {
+            let exp =
+                u32::try_from(strikes.saturating_sub(RECOVERY_LOCK_AFTER).min(20)).unwrap_or(20);
+            let factor = 1i64.checked_shl(exp).unwrap_or(i64::MAX);
+            let dur = RECOVERY_LOCK_BASE_MS
+                .saturating_mul(factor)
+                .min(RECOVERY_LOCK_MAX_MS);
+            now_ms.saturating_add(dur)
+        } else {
+            0
+        };
+        self.store
+            .record_recovery_failure(scope, now_ms, strikes, until)
+            .await?;
+        Ok(ServerError::refused(
+            401,
+            "recovery_failed",
+            "recovery failed",
+        ))
+    }
+
+    async fn mint_recovery_session(
+        &self,
+        scope: &Scope,
+        generation: u64,
+        now_ms: i64,
+    ) -> Result<RecoverySessionResponse> {
+        let raw_hex = random_hex_32()?;
+        let raw_bytes = HEXLOWER
+            .decode(raw_hex.as_bytes())
+            .map_err(|_| ServerError::Storage("random decode failed".to_owned()))?;
+        let token = BASE64URL_NOPAD.encode(&raw_bytes);
+        let token_hash_hex = sha256_hex_str(&format!("rightpass-recovery-session|{token}"));
+        let expires_at = now_ms.saturating_add(RECOVERY_SESSION_TTL_MS);
+        self.store
+            .store_recovery_session(scope, &token_hash_hex, generation, now_ms, expires_at)
+            .await?;
+        Ok(RecoverySessionResponse {
+            token,
+            expires_at,
+            scope: "recovery",
+        })
+    }
+
+    async fn authenticate_recovery_session(
+        &self,
+        auth_header: Option<&str>,
+        now_ms: i64,
+    ) -> Result<AdmittedRecoverySession> {
+        let Some(token) = auth_header
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .filter(|t| is_valid_recovery_bearer(t))
+        else {
+            return Err(ServerError::refused(
+                401,
+                "missing_token",
+                "recovery token required",
+            ));
+        };
+        let token_hash_hex = sha256_hex_str(&format!("rightpass-recovery-session|{token}"));
+        let app = self.config.recovery_app.as_str();
+        let Some(row) = self
+            .store
+            .lookup_recovery_session(app, &token_hash_hex, now_ms)
+            .await?
+        else {
+            return Err(ServerError::refused(
+                401,
+                "invalid_token",
+                "recovery session is not valid",
+            ));
+        };
+        let scope = Scope::for_authenticated_principal(app, &row.account_id)?;
+        Ok(AdmittedRecoverySession {
+            token_hash_hex,
+            scope,
+            generation: row.generation,
+        })
+    }
+
+    fn decoy_webauthn_id(&self, account: &str) -> Result<String> {
+        let secret = if self.config.jwt_secret.is_empty() {
+            "rightkit-decoy-fallback"
+        } else {
+            self.config.jwt_secret.as_str()
+        };
+        let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+            .map_err(|_| ServerError::Storage("hmac init failed".to_owned()))?;
+        mac.update(format!("rightpass-webauthn-decoy|{account}").as_bytes());
+        Ok(BASE64URL_NOPAD.encode(&mac.finalize().into_bytes()))
+    }
+
+    /// `POST /v2/recovery/register` `{ verifier, meta, generation, webauthn? }`.
+    async fn recovery_register_body(
+        &self,
+        scope: &Scope,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<RecoveryRegisterResponse> {
+        let raw_body: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|_| ServerError::refused(400, "bad_json", "request body is not valid JSON"))?;
+        let Some(obj) = raw_body.as_object() else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"verifier\", \"meta\", \"generation\"}",
+            ));
+        };
+        let Some(meta_val) = obj.get("meta").filter(|v| v.is_object()) else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"verifier\", \"meta\", \"generation\"}",
+            ));
+        };
+        let Some(verifier) = obj
+            .get("verifier")
+            .and_then(serde_json::Value::as_str)
+            .and_then(decode_fixed_hex::<32>)
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "verifier must be 32 bytes of lower-case hex",
+            ));
+        };
+        // Reject non-canonical y >= p and small-order Ed25519 verifiers at registration.
+        if !check_strict_ed25519_pubkey(&verifier) {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "verifier must be a valid canonical Ed25519 public key",
+            ));
+        }
+        let Some(generation) = obj
+            .get("generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|&g| g <= MAX_SEQUENCE)
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "generation must be a non-negative integer",
+            ));
+        };
+        let meta_json =
+            serde_json::to_string(meta_val).map_err(|e| ServerError::Encoding(e.to_string()))?;
+        if meta_json.len() > RECOVERY_META_BYTES {
+            return Err(ServerError::refused(
+                413,
+                "body_too_large",
+                "meta too large",
+            ));
+        }
+        let replace_webauthn = obj.contains_key("webauthn");
+        let creds = validate_webauthn_credentials(&self.verifier, obj.get("webauthn")).await?;
+        let webauthn_json =
+            serde_json::to_string(&creds).map_err(|e| ServerError::Encoding(e.to_string()))?;
+
+        match self
+            .store
+            .register_recovery(
+                scope,
+                RegisterRecoveryInput {
+                    verifier: &verifier,
+                    generation,
+                    meta_json: &meta_json,
+                    replace_webauthn,
+                    webauthn_json: &webauthn_json,
+                    now_ms,
+                    max_step: RECOVERY_MAX_STEP,
+                },
+            )
+            .await?
+        {
+            RegisterRecoveryResult::Registered { generation } => {
+                Ok(RecoveryRegisterResponse { generation })
+            }
+            RegisterRecoveryResult::GenerationTooHigh => Err(ServerError::refused(
+                422,
+                "generation_too_high",
+                "generation is too far above the stored one",
+            )),
+            RegisterRecoveryResult::GenerationRegressed => Err(ServerError::refused(
+                409,
+                "generation_regressed",
+                "generation is below the stored one",
+            )),
+        }
+    }
+
+    /// `POST /v2/recovery/challenge` `{ account, lookup }`.
+    async fn recovery_challenge_body(
+        &self,
+        origin: &str,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<RecoveryChallengeResponse> {
+        let (account, obj) = parse_recovery_account_body(body)?;
+        let Some(lookup) = obj
+            .get("lookup")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| decode_fixed_hex::<32>(s).is_some())
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "lookup must be 32 bytes of lower-case hex",
+            ));
+        };
+        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        self.recovery_gate(&scope, now_ms).await?;
+
+        let challenge = random_hex_32()?;
+        let expires_at = now_ms.saturating_add(RECOVERY_CHALLENGE_TTL_MS);
+        self.store
+            .store_recovery_challenge(&scope, "challenge", &challenge, lookup, now_ms, expires_at)
+            .await?;
+        Ok(RecoveryChallengeResponse {
+            challenge,
+            audience: origin.to_owned(),
+            expires_at,
+        })
+    }
+
+    /// `POST /v2/recovery/webauthn/challenge` `{ account }`.
+    async fn recovery_webauthn_challenge_body(
+        &self,
+        origin: &str,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<RecoveryWebAuthnChallengeResponse> {
+        let (account, _) = parse_recovery_account_body(body)?;
+        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        self.recovery_gate(&scope, now_ms).await?;
+
+        let challenge = random_hex_32()?;
+        let expires_at = now_ms.saturating_add(RECOVERY_CHALLENGE_TTL_MS);
+        let stored_webauthn = self
+            .store
+            .store_recovery_challenge(&scope, "webauthn", &challenge, "", now_ms, expires_at)
+            .await?;
+        let mut credential_ids: Vec<String> = match stored_webauthn {
+            Some(raw) => serde_json::from_str::<Vec<StoredCredential>>(&raw)
+                .map_err(|e| ServerError::Encoding(e.to_string()))?
+                .into_iter()
+                .map(|c| c.id)
+                .collect(),
+            None => Vec::new(),
+        };
+        if credential_ids.is_empty() {
+            credential_ids.push(self.decoy_webauthn_id(&account)?);
+        }
+        Ok(RecoveryWebAuthnChallengeResponse {
+            challenge,
+            audience: origin.to_owned(),
+            expires_at,
+            credential_ids,
+        })
+    }
+
+    /// `POST /v2/recovery/session` `{ account, lookup, challenge, signature }`.
+    async fn recovery_session_body(
+        &self,
+        origin: &str,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<RecoverySessionResponse> {
+        let (account, obj) = parse_recovery_account_body(body)?;
+        let Some(lookup) = obj
+            .get("lookup")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| decode_fixed_hex::<32>(s).is_some())
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "lookup must be 32 bytes of lower-case hex",
+            ));
+        };
+        let Some(challenge) = obj
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| decode_fixed_hex::<32>(s).is_some())
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "challenge must be 32 bytes of lower-case hex",
+            ));
+        };
+        let Some(sig_bytes) = obj
+            .get("signature")
+            .and_then(serde_json::Value::as_str)
+            .and_then(decode_fixed_hex::<64>)
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "signature must be 64 bytes of lower-case hex",
+            ));
+        };
+
+        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        let prior = self.recovery_gate(&scope, now_ms).await?;
+
+        let taken = self
+            .store
+            .consume_recovery_challenge(&scope, "challenge", challenge, lookup, now_ms)
+            .await?;
+        let exp = taken.as_ref().map_or(0, |t| t.expires_at);
+        let msg = format!(
+            "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\n{account}\n{lookup}\n{challenge}\n{origin}\n{exp}"
+        );
+        // Always run a full Ed25519 verification (against a canonical dummy key/signature when
+        // the challenge or account is absent) so timing does not leak account state.
+        let (verify_key, verify_sig) = match taken.as_ref() {
+            Some(t) => (&t.row.verifier, &sig_bytes),
+            None => (&DUMMY_VERIFY_KEY, &DUMMY_SIGNATURE),
+        };
+        let ok = self
+            .verifier
+            .verify_strict(verify_key, msg.as_bytes(), verify_sig)
+            .await?;
+        let Some(t) = taken else {
+            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+        };
+        if !ok {
+            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+        }
+        self.mint_recovery_session(&scope, t.row.generation, now_ms)
+            .await
+    }
+
+    /// `POST /v2/recovery/webauthn/session` `{ account, challenge, assertion }`.
+    async fn recovery_webauthn_session_body(
+        &self,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<RecoverySessionResponse> {
+        let (account, obj) = parse_recovery_account_body(body)?;
+        let Some(challenge) = obj
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| decode_fixed_hex::<32>(s).is_some())
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "challenge must be 32 bytes of lower-case hex",
+            ));
+        };
+        let assertion = parse_assertion(obj.get("assertion"))?;
+
+        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        let prior = self.recovery_gate(&scope, now_ms).await?;
+
+        let Some(taken) = self
+            .store
+            .consume_recovery_challenge(&scope, "webauthn", challenge, "", now_ms)
+            .await?
+        else {
+            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+        };
+        let mut creds: Vec<StoredCredential> = serde_json::from_str(&taken.row.webauthn)
+            .map_err(|e| ServerError::Encoding(e.to_string()))?;
+        let Some(pos) = creds.iter().position(|c| c.id == assertion.id) else {
+            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+        };
+        let Some(cred) = creds.get(pos) else {
+            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+        };
+        let Some(new_counter) =
+            verify_webauthn_assertion(&self.verifier, cred, challenge, &assertion).await?
+        else {
+            return Err(self.fail_recovery(&scope, prior, now_ms).await?);
+        };
+        if let Some(cred_mut) = creds.get_mut(pos) {
+            cred_mut.sign_count = new_counter;
+        }
+        let updated_json =
+            serde_json::to_string(&creds).map_err(|e| ServerError::Encoding(e.to_string()))?;
+        self.store
+            .update_recovery_webauthn(&scope, &updated_json)
+            .await?;
+        self.mint_recovery_session(&scope, taken.row.generation, now_ms)
+            .await
+    }
+
+    /// `GET /v2/recovery/bundle`.
+    async fn recovery_bundle(
+        &self,
+        session: &AdmittedRecoverySession,
+    ) -> Result<RecoveryBundleResponse> {
+        let data = self.store.load_recovery_bundle(&session.scope).await?;
+        let Some(row) = data.row else {
+            return Err(ServerError::refused(
+                401,
+                "invalid_token",
+                "recovery session is not valid",
+            ));
+        };
+        if row.state != "active" || row.generation != session.generation {
+            return Err(ServerError::refused(
+                401,
+                "invalid_token",
+                "recovery session is not valid",
+            ));
+        }
+        let roster_chars = data.roster_entries.iter().fold(0usize, |acc, e| {
+            acc.saturating_add(e.len()).saturating_add(1)
+        });
+        if row
+            .meta
+            .len()
+            .saturating_add(row.statements.len())
+            .saturating_add(roster_chars)
+            > RECOVERY_BUNDLE_MAX_CHARS
+        {
+            return Err(ServerError::refused(
+                413,
+                "bundle_too_large",
+                "recovery bundle is too large",
+            ));
+        }
+        let meta: serde_json::Value =
+            serde_json::from_str(&row.meta).map_err(|e| ServerError::Encoding(e.to_string()))?;
+        let statements: serde_json::Value = serde_json::from_str(&row.statements)
+            .map_err(|e| ServerError::Encoding(e.to_string()))?;
+        let mut roster = Vec::with_capacity(data.roster_entries.len());
+        for raw in data.roster_entries {
+            let val: serde_json::Value =
+                serde_json::from_str(&raw).map_err(|e| ServerError::Encoding(e.to_string()))?;
+            roster.push(val);
+        }
+        Ok(RecoveryBundleResponse {
+            meta,
+            roster,
+            generation: row.generation,
+            statements,
+        })
+    }
+
+    /// `POST /v2/recovery/enroll` `{ entry, statement, newVerifier }`.
+    async fn recovery_enroll_body(
+        &self,
+        session: &AdmittedRecoverySession,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<RecoveryEnrollResponse> {
+        let raw_body: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|_| ServerError::refused(400, "bad_json", "request body is not valid JSON"))?;
+        let Some(obj) = raw_body.as_object() else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"entry\", \"statement\", \"newVerifier\"}",
+            ));
+        };
+        let Some(entry_val) = obj.get("entry").filter(|v| v.is_object()) else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"entry\", \"statement\", \"newVerifier\"}",
+            ));
+        };
+        let Some(statement_val) = obj.get("statement").filter(|v| v.is_object()) else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be {\"entry\", \"statement\", \"newVerifier\"}",
+            ));
+        };
+        let Some(new_verifier) = obj
+            .get("newVerifier")
+            .and_then(serde_json::Value::as_str)
+            .and_then(decode_fixed_hex::<32>)
+        else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "newVerifier must be 32 bytes of lower-case hex",
+            ));
+        };
+        // Reject non-canonical y >= p and small-order Ed25519 verifiers on rotation.
+        if !check_strict_ed25519_pubkey(&new_verifier) {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "newVerifier must be a valid canonical Ed25519 public key",
+            ));
+        }
+        let statement_json = serde_json::to_string(statement_val)
+            .map_err(|e| ServerError::Encoding(e.to_string()))?;
+        if statement_json.len() > RECOVERY_STATEMENT_BYTES {
+            return Err(ServerError::refused(
+                413,
+                "body_too_large",
+                "statement too large",
+            ));
+        }
+
+        let Some(row) = self.store.load_recovery_row(&session.scope).await? else {
+            return Err(ServerError::refused(
+                403,
+                "recovery_consumed",
+                "this recovery code was already used",
+            ));
+        };
+        if row.state != "active" || row.generation != session.generation {
+            return Err(ServerError::refused(
+                403,
+                "recovery_consumed",
+                "this recovery code was already used",
+            ));
+        }
+        if new_verifier == row.verifier {
+            return Err(ServerError::refused(
+                422,
+                "verifier_reused",
+                "enrolling needs a new verifier",
+            ));
+        }
+        let mut statements: Vec<serde_json::Value> = serde_json::from_str(&row.statements)
+            .map_err(|e| ServerError::Encoding(e.to_string()))?;
+        if statements.len() >= RECOVERY_MAX_STATEMENTS {
+            return Err(ServerError::refused(
+                409,
+                "recovery_history_full",
+                "too many recoveries on record; register again from a signed-in device",
+            ));
+        }
+
+        if !self
+            .store
+            .claim_recovery_enroll(&session.scope, session.generation, now_ms)
+            .await?
+        {
+            return Err(ServerError::refused(
+                403,
+                "recovery_consumed",
+                "this recovery code was already used",
+            ));
+        }
+
+        let outcome = match self
+            .append_roster_value(&session.scope, entry_val, now_ms)
+            .await
+        {
+            Ok(res) => res.outcome,
+            Err(err) => {
+                let _ = self
+                    .store
+                    .release_recovery_enroll(&session.scope, session.generation, now_ms)
+                    .await;
+                return Err(err);
+            }
+        };
+
+        statements.push(statement_val.clone());
+        let statements_json =
+            serde_json::to_string(&statements).map_err(|e| ServerError::Encoding(e.to_string()))?;
+        let generation = self
+            .store
+            .complete_recovery_enroll(
+                &session.scope,
+                CompleteRecoveryEnrollInput {
+                    generation: session.generation,
+                    new_verifier: &new_verifier,
+                    statements_json: &statements_json,
+                    session_token_hash: &session.token_hash_hex,
+                    now_ms,
+                },
+            )
+            .await?;
+        Ok(RecoveryEnrollResponse {
+            outcome,
+            generation,
+        })
+    }
+
+    async fn admit_pair_caller(
+        &self,
+        authorization: Option<&str>,
+        client_ip: Option<&str>,
+        now_ms: i64,
+    ) -> Result<PairCaller> {
+        let header = authorization.unwrap_or("");
+        if let Some(secret_hex) = header.strip_prefix("Pair ") {
+            if let Some(secret_bytes) = decode_fixed_hex::<16>(secret_hex) {
+                self.throttle_ip("pair", client_ip, PAIR_IP_PER_MIN, now_ms)
+                    .await?;
+                let mut hasher = Sha256::new();
+                hasher.update(secret_bytes);
+                let digest = hasher.finalize();
+                let secret_hash: Hash = digest.into();
+                return Ok(PairCaller::NewDevice { secret_hash });
+            }
+        }
+        if header.starts_with("Bearer ") {
+            let principal = self.authenticate_header(authorization, now_ms)?;
+            let scope = principal.scope()?;
+            self.admit_principal(&principal, &scope, 1, now_ms).await?;
+            return Ok(PairCaller::Approver { scope });
+        }
+        Err(ServerError::refused(
+            401,
+            "missing_token",
+            "a pairing secret or a bearer token is required",
+        ))
+    }
+
     /// Match route + method and run authentication, throttling, and admission BEFORE reading any request body.
     pub async fn admit_route(
         &self,
@@ -1578,6 +2829,156 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         now_ms: i64,
     ) -> Result<AdmittedRoute> {
         let trimmed = path.trim_end_matches('/');
+        if let Some(rest) = trimmed.strip_prefix("/v2/pair/") {
+            let (slot_raw, is_messages) = match rest.strip_suffix("/messages") {
+                Some(s) if !s.contains('/') => (s, true),
+                None if !rest.contains('/') => (rest, false),
+                _ => return Err(ServerError::refused(404, "not_found", "unknown route")),
+            };
+            if decode_fixed_hex::<16>(slot_raw).is_none() {
+                return Err(ServerError::refused(
+                    400,
+                    "bad_slot",
+                    "slot must be 32 lower-case hex characters",
+                ));
+            }
+            let slot = slot_raw.to_owned();
+            if !is_messages {
+                if method == "POST" {
+                    if !authorization.is_some_and(|h| h.starts_with("Bearer ")) {
+                        return Err(ServerError::refused(
+                            401,
+                            "missing_token",
+                            "the approver opens a slot with its sync token",
+                        ));
+                    }
+                    let principal = self.authenticate_header(authorization, now_ms)?;
+                    let scope = principal.scope()?;
+                    self.admit_principal(&principal, &scope, 1, now_ms).await?;
+                    self.throttle_ip("pair_open", client_ip, PAIR_OPEN_PER_IP, now_ms)
+                        .await?;
+                    self.throttle_account(&scope, "pair_open", PAIR_OPEN_PER_ACCOUNT, now_ms, "")
+                        .await?;
+                    return Ok(AdmittedRoute::PairOpen { scope, slot });
+                }
+                if method == "DELETE" {
+                    let caller = self
+                        .admit_pair_caller(authorization, client_ip, now_ms)
+                        .await?;
+                    return Ok(AdmittedRoute::PairDelete { slot, caller });
+                }
+                return Err(ServerError::refused(
+                    405,
+                    "method_not_allowed",
+                    "use POST or DELETE",
+                ));
+            }
+            if method == "POST" {
+                let caller = self
+                    .admit_pair_caller(authorization, client_ip, now_ms)
+                    .await?;
+                return Ok(AdmittedRoute::PairPostMessage {
+                    slot,
+                    caller,
+                    client_ip: client_ip.map(str::to_owned),
+                });
+            }
+            if method == "GET" {
+                let caller = self
+                    .admit_pair_caller(authorization, client_ip, now_ms)
+                    .await?;
+                return Ok(AdmittedRoute::PairGetMessages { slot, caller });
+            }
+            return Err(ServerError::refused(
+                405,
+                "method_not_allowed",
+                "use GET or POST",
+            ));
+        }
+
+        if trimmed.starts_with("/v2/recovery/") {
+            if !self.config.allowed_apps.contains(&self.config.recovery_app) {
+                return Err(ServerError::refused(
+                    403,
+                    "app_not_allowed",
+                    "recovery is not enabled on this worker",
+                ));
+            }
+            return match trimmed {
+                "/v2/recovery/register" => {
+                    if method != "POST" {
+                        return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                    }
+                    let principal = self.authenticate_header(authorization, now_ms)?;
+                    let scope = principal.scope()?;
+                    self.admit_principal(&principal, &scope, 1, now_ms).await?;
+                    if principal.app != self.config.recovery_app {
+                        return Err(ServerError::refused(
+                            403,
+                            "app_not_allowed",
+                            "recovery is not enabled for this app",
+                        ));
+                    }
+                    Ok(AdmittedRoute::RecoveryRegister { scope })
+                }
+                "/v2/recovery/challenge" => {
+                    if method != "POST" {
+                        return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                    }
+                    self.throttle_ip("recovery", client_ip, RECOVERY_IP_PER_MIN, now_ms)
+                        .await?;
+                    Ok(AdmittedRoute::RecoveryChallenge)
+                }
+                "/v2/recovery/webauthn/challenge" => {
+                    if method != "POST" {
+                        return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                    }
+                    self.throttle_ip("recovery", client_ip, RECOVERY_IP_PER_MIN, now_ms)
+                        .await?;
+                    Ok(AdmittedRoute::RecoveryWebAuthnChallenge)
+                }
+                "/v2/recovery/session" => {
+                    if method != "POST" {
+                        return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                    }
+                    self.throttle_ip("recovery", client_ip, RECOVERY_IP_PER_MIN, now_ms)
+                        .await?;
+                    Ok(AdmittedRoute::RecoverySession)
+                }
+                "/v2/recovery/webauthn/session" => {
+                    if method != "POST" {
+                        return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                    }
+                    self.throttle_ip("recovery", client_ip, RECOVERY_IP_PER_MIN, now_ms)
+                        .await?;
+                    Ok(AdmittedRoute::RecoveryWebAuthnSession)
+                }
+                "/v2/recovery/bundle" => {
+                    if method != "GET" {
+                        return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
+                    }
+                    self.throttle_ip("recovery_bundle", client_ip, RECOVERY_IP_PER_MIN, now_ms)
+                        .await?;
+                    let session = self
+                        .authenticate_recovery_session(authorization, now_ms)
+                        .await?;
+                    Ok(AdmittedRoute::RecoveryBundle { session })
+                }
+                "/v2/recovery/enroll" => {
+                    if method != "POST" {
+                        return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                    }
+                    self.throttle_ip("recovery_enroll", client_ip, RECOVERY_IP_PER_MIN, now_ms)
+                        .await?;
+                    let session = self
+                        .authenticate_recovery_session(authorization, now_ms)
+                        .await?;
+                    Ok(AdmittedRoute::RecoveryEnroll { session })
+                }
+                _ => Err(ServerError::refused(404, "not_found", "unknown route")),
+            };
+        }
+
         match trimmed {
             "/v2/sync/health" => {
                 if method != "GET" {
@@ -1631,6 +3032,23 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                     Ok(AdmittedRoute::ListRoster { scope })
                 } else {
                     Ok(AdmittedRoute::AppendRoster { scope })
+                }
+            }
+            "/v2/sync/checkpoints" => {
+                if method != "GET" && method != "POST" {
+                    return Err(ServerError::refused(
+                        405,
+                        "method_not_allowed",
+                        "use GET or POST",
+                    ));
+                }
+                let principal = self.authenticate_header(authorization, now_ms)?;
+                let scope = principal.scope()?;
+                self.admit_principal(&principal, &scope, 1, now_ms).await?;
+                if method == "GET" {
+                    Ok(AdmittedRoute::ListCheckpoints { scope })
+                } else {
+                    Ok(AdmittedRoute::PutCheckpoint { scope })
                 }
             }
             "/v2/sync/log/push" => {
@@ -1697,6 +3115,70 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             AdmittedRoute::AppendRoster { scope } => {
                 let res = self.append_roster_body(&scope, body, now_ms).await?;
                 Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::ListCheckpoints { scope } => {
+                let res = self.list_checkpoints(&scope).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::PutCheckpoint { scope } => {
+                let res = self.put_checkpoint_body(&scope, body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::PairOpen { scope, slot } => {
+                let (status, res) = self
+                    .open_pair_slot_body(&scope, &slot, body, now_ms)
+                    .await?;
+                Ok(HttpResponse::json(status, &res, &[]))
+            }
+            AdmittedRoute::PairDelete { slot, caller } => {
+                let res = self.delete_pair_slot(&slot, &caller, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::PairPostMessage {
+                slot,
+                caller,
+                client_ip,
+            } => {
+                let res = self
+                    .post_pair_message_body(&slot, &caller, client_ip.as_deref(), body, now_ms)
+                    .await?;
+                Ok(HttpResponse::json(201, &res, &[]))
+            }
+            AdmittedRoute::PairGetMessages { slot, caller } => {
+                let res = self
+                    .get_pair_messages(&slot, &caller, query, now_ms)
+                    .await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::RecoveryRegister { scope } => {
+                let res = self.recovery_register_body(&scope, body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::RecoveryChallenge => {
+                let res = self.recovery_challenge_body(origin, body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::RecoveryWebAuthnChallenge => {
+                let res = self
+                    .recovery_webauthn_challenge_body(origin, body, now_ms)
+                    .await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::RecoverySession => {
+                let res = self.recovery_session_body(origin, body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::RecoveryWebAuthnSession => {
+                let res = self.recovery_webauthn_session_body(body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::RecoveryBundle { session } => {
+                let res = self.recovery_bundle(&session).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::RecoveryEnroll { session } => {
+                let res = self.recovery_enroll_body(&session, body, now_ms).await?;
+                Ok(HttpResponse::json(201, &res, &[]))
             }
             AdmittedRoute::PushLog { scope } => {
                 let raw_body: serde_json::Value = serde_json::from_slice(body).map_err(|_| {
@@ -1801,6 +3283,147 @@ fn parse_roster_entry_value(raw: &serde_json::Value) -> Result<(RosterEntry, Str
         ));
     }
     Ok((entry, entry_json))
+}
+
+fn parse_checkpoint_value(raw: &serde_json::Value) -> Result<(SignedCheckpoint, String)> {
+    let raw_json = serde_json::to_string(raw).map_err(|e| ServerError::Encoding(e.to_string()))?;
+    if raw_json.len() > MAX_CHECKPOINT_BYTES {
+        return Err(ServerError::refused(
+            413,
+            "body_too_large",
+            "checkpoint too large",
+        ));
+    }
+    let cp: SignedCheckpoint = serde_json::from_value(raw.clone())
+        .map_err(|_| ServerError::refused(400, "bad_checkpoint", "invalid checkpoint"))?;
+    if cp.counter == 0
+        || cp.counter > MAX_SEQUENCE
+        || cp.server_seq > MAX_SEQUENCE
+        || cp.roster_seq > MAX_SEQUENCE
+        || DeviceId::parse(cp.device.as_str()).is_err()
+        || cp.signature.len() != 64
+    {
+        return Err(ServerError::refused(
+            400,
+            "bad_checkpoint",
+            "invalid checkpoint",
+        ));
+    }
+    let canonical = serde_json::to_string(&cp).map_err(|e| ServerError::Encoding(e.to_string()))?;
+    Ok((cp, canonical))
+}
+
+fn constant_time_eq_32(a: &Hash, b: &Hash) -> bool {
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (&x, &y)| acc | (x ^ y))
+        == 0
+}
+
+fn require_live_pair_slot(row: Option<PairSlotRow>, now_ms: i64) -> Result<PairSlotRow> {
+    let Some(slot) = row else {
+        return Err(ServerError::refused(
+            404,
+            "slot_unknown",
+            "no such pairing slot",
+        ));
+    };
+    if slot.expires_at <= now_ms {
+        return Err(ServerError::refused(
+            410,
+            "pair_expired",
+            "the pairing slot expired",
+        ));
+    }
+    Ok(slot)
+}
+
+fn pair_role(caller: &PairCaller, row: &PairSlotRow) -> Result<&'static str> {
+    match caller {
+        PairCaller::NewDevice { secret_hash } => {
+            if !constant_time_eq_32(&row.secret_hash, secret_hash) {
+                return Err(ServerError::refused(
+                    401,
+                    "invalid_secret",
+                    "wrong pairing secret",
+                ));
+            }
+            Ok("new")
+        }
+        PairCaller::Approver { scope } => {
+            if scope.app() != row.app || scope.account() != row.account_id {
+                return Err(ServerError::refused(
+                    403,
+                    "slot_forbidden",
+                    "this slot belongs to another account",
+                ));
+            }
+            Ok("approver")
+        }
+    }
+}
+
+fn parse_pair_after(raw: Option<&str>) -> Result<u64> {
+    let Some(val) = raw.filter(|s| !s.is_empty()) else {
+        return Ok(0);
+    };
+    if val.len() > 9 || !val.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ServerError::refused(
+            400,
+            "bad_cursor",
+            "after must be a non-negative integer",
+        ));
+    }
+    val.parse::<u64>().map_err(|_| {
+        ServerError::refused(400, "bad_cursor", "after must be a non-negative integer")
+    })
+}
+
+fn random_hex_32() -> Result<String> {
+    let p1 = random_id("").map_err(|_| ServerError::Storage("random source failed".into()))?;
+    let p2 = random_id("").map_err(|_| ServerError::Storage("random source failed".into()))?;
+    Ok(format!("{p1}{p2}"))
+}
+
+fn sha256_hex_str(input: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(input.as_bytes());
+    let digest: [u8; 32] = hasher.finalize().into();
+    HEXLOWER.encode(&digest)
+}
+
+fn is_valid_recovery_bearer(token: &str) -> bool {
+    (16..=2048).contains(&token.len())
+        && token.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-')
+        })
+}
+
+fn parse_recovery_account_body(
+    body: &[u8],
+) -> Result<(String, serde_json::Map<String, serde_json::Value>)> {
+    let raw_body: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|_| ServerError::refused(400, "bad_json", "request body is not valid JSON"))?;
+    let Some(obj) = raw_body.as_object().cloned() else {
+        return Err(ServerError::refused(
+            400,
+            "bad_request",
+            "account is required",
+        ));
+    };
+    let Some(account) = obj
+        .get("account")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| valid_name(s))
+        .map(str::to_owned)
+    else {
+        return Err(ServerError::refused(
+            400,
+            "bad_request",
+            "account is required",
+        ));
+    };
+    Ok((account, obj))
 }
 
 const fn rejected(permanent: bool, code: &'static str, message: &'static str) -> LogOutcome {
@@ -4307,6 +5930,1067 @@ mod tests {
             .headers
             .iter()
             .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
+        Ok(())
+    }
+
+    fn make_signed_checkpoint(
+        keys: &DeviceKeys,
+        account: &str,
+        counter: u64,
+        log_pos: (u64, Hash),
+        roster_pos: (u64, Hash),
+        heads_digest: Hash,
+    ) -> SignedCheckpoint {
+        let mut cp = SignedCheckpoint {
+            account: account.to_owned(),
+            device: keys.id().clone(),
+            counter,
+            server_seq: log_pos.0,
+            chain_link: log_pos.1,
+            roster_seq: roster_pos.0,
+            roster_hash: roster_pos.1,
+            heads_digest,
+            signature: Vec::new(),
+        };
+        cp.signature = keys.sign(&cp.signing_bytes());
+        cp
+    }
+
+    #[test]
+    fn checkpoints_put_get_idempotent_and_all_refusals(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let d_unknown = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let enr_d2 = make_enroll_entry("alice", 2, root.hash(), &d1, &d2);
+        let rev_d2 = make_revoke_entry("alice", 3, enr_d2.hash(), &d1, &d2);
+        store.seed_roster_entry(&scope, root.clone())?;
+        store.seed_roster_entry(&scope, enr_d2)?;
+        store.seed_roster_entry(&scope, rev_d2.clone())?;
+
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // Push 2 ops so log head is at seq 2.
+        let op1 = make_op(&d1, "alice", 1, "i1", b"ct-1")?;
+        let op2 = make_op(&d1, "alice", 2, "i2", b"ct-2")?;
+        let link1 = chain_link(&ZERO_HASH, 1, &op1.envelope_hash());
+        let link2 = chain_link(&link1, 2, &op2.envelope_hash());
+        let push_res = block_on(svc.push_log(
+            &scope,
+            &[
+                PushItem {
+                    seq: 1,
+                    prev_link: ZERO_HASH,
+                    op: op1,
+                },
+                PushItem {
+                    seq: 2,
+                    prev_link: link1,
+                    op: op2,
+                },
+            ],
+            NOW_MS,
+        ))?;
+        assert_eq!(push_res.head_seq, 2);
+        assert_eq!(push_res.head_link, link2);
+
+        let post_cp = |cp: &SignedCheckpoint| -> core::result::Result<
+            (u16, serde_json::Value),
+            Box<dyn std::error::Error>,
+        > {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/sync/checkpoints".to_owned(),
+                authorization: Some(auth.clone()),
+                body: serde_json::to_vec(&serde_json::json!({ "checkpoint": cp }))?,
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            Ok((r.status, serde_json::from_slice(&r.body)?))
+        };
+
+        // 1. Valid checkpoint at seq 2, counter 2 -> 200 { accepted: true, counter: 2, floor: 2 }.
+        let cp2 = make_signed_checkpoint(
+            &d1,
+            "alice",
+            2,
+            (2, link2),
+            (3, rev_d2.hash()),
+            [0x11u8; 32],
+        );
+        let (st, body) = post_cp(&cp2)?;
+        assert_eq!(st, 200);
+        assert_eq!(body.get("accepted"), Some(&serde_json::json!(true)));
+        assert_eq!(body.get("counter"), Some(&serde_json::json!(2)));
+        assert_eq!(body.get("floor"), Some(&serde_json::json!(2)));
+
+        // 2. Idempotent retry of the exact same checkpoint -> 200.
+        let (st_dup, _) = post_cp(&cp2)?;
+        assert_eq!(st_dup, 200);
+
+        // 3. GET /v2/sync/checkpoints returns stored checkpoint and floors map.
+        let listed = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/checkpoints".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(listed.status, 200);
+        let listed_json: serde_json::Value = serde_json::from_slice(&listed.body)?;
+        assert_eq!(
+            listed_json
+                .get("checkpoints")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(
+            listed_json
+                .get("floors")
+                .and_then(|f| f.get(d1.id().as_str())),
+            Some(&serde_json::json!(2))
+        );
+
+        // 4. Bad signature -> 422 bad_signature.
+        let mut bad_sig = cp2.clone();
+        if let Some(first) = bad_sig.signature.first_mut() {
+            *first ^= 0xff;
+        }
+        let (st, j) = post_cp(&bad_sig)?;
+        assert_eq!(st, 422);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("bad_signature"))
+        );
+
+        // 5. checkpoint_stale (counter 1 < stored 2) -> 409 checkpoint_stale.
+        let cp_stale = make_signed_checkpoint(
+            &d1,
+            "alice",
+            1,
+            (2, link2),
+            (3, rev_d2.hash()),
+            [0x11u8; 32],
+        );
+        let (st, j) = post_cp(&cp_stale)?;
+        assert_eq!(st, 409);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("checkpoint_stale"))
+        );
+
+        // 6. checkpoint_fork (counter 2 == stored 2, different heads_digest/signature) -> 409 checkpoint_fork.
+        let cp_fork = make_signed_checkpoint(
+            &d1,
+            "alice",
+            2,
+            (2, link2),
+            (3, rev_d2.hash()),
+            [0x22u8; 32],
+        );
+        let (st, j) = post_cp(&cp_fork)?;
+        assert_eq!(st, 409);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("checkpoint_fork"))
+        );
+
+        // 7. checkpoint_regression (counter 3 > 2, server_seq 1 < stored floor 2) -> 409 checkpoint_regression.
+        let cp_reg = make_signed_checkpoint(
+            &d1,
+            "alice",
+            3,
+            (1, link1),
+            (3, rev_d2.hash()),
+            [0x11u8; 32],
+        );
+        let (st, j) = post_cp(&cp_reg)?;
+        assert_eq!(st, 409);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("checkpoint_regression"))
+        );
+
+        // 8. checkpoint_ahead_of_log (server_seq 5 > head 2) -> 409 checkpoint_ahead_of_log.
+        let cp_ahead = make_signed_checkpoint(
+            &d1,
+            "alice",
+            3,
+            (5, link2),
+            (3, rev_d2.hash()),
+            [0x11u8; 32],
+        );
+        let (st, j) = post_cp(&cp_ahead)?;
+        assert_eq!(st, 409);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("checkpoint_ahead_of_log"))
+        );
+
+        // 9. checkpoint_chain_mismatch -> 409 checkpoint_chain_mismatch.
+        let cp_chain = make_signed_checkpoint(
+            &d1,
+            "alice",
+            3,
+            (2, [0x99u8; 32]),
+            (3, rev_d2.hash()),
+            [0x11u8; 32],
+        );
+        let (st, j) = post_cp(&cp_chain)?;
+        assert_eq!(st, 409);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("checkpoint_chain_mismatch"))
+        );
+
+        // 10. checkpoint_roster_mismatch -> 409 checkpoint_roster_mismatch.
+        let cp_roster =
+            make_signed_checkpoint(&d1, "alice", 3, (2, link2), (3, [0x88u8; 32]), [0x11u8; 32]);
+        let (st, j) = post_cp(&cp_roster)?;
+        assert_eq!(st, 409);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("checkpoint_roster_mismatch"))
+        );
+
+        // 11. Revoked device refused -> 422 device_revoked.
+        let cp_rev = make_signed_checkpoint(
+            &d2,
+            "alice",
+            1,
+            (2, link2),
+            (3, rev_d2.hash()),
+            [0x11u8; 32],
+        );
+        let (st, j) = post_cp(&cp_rev)?;
+        assert_eq!(st, 422);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("device_revoked"))
+        );
+
+        // 12. Unknown device refused -> 422 device_unknown.
+        let cp_unk = make_signed_checkpoint(
+            &d_unknown,
+            "alice",
+            1,
+            (2, link2),
+            (3, rev_d2.hash()),
+            [0x11u8; 32],
+        );
+        let (st, j) = post_cp(&cp_unk)?;
+        assert_eq!(st, 422);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("device_unknown"))
+        );
+
+        // 13. Account mismatch -> 422 account_mismatch.
+        let cp_acct =
+            make_signed_checkpoint(&d1, "bob", 3, (2, link2), (3, rev_d2.hash()), [0x11u8; 32]);
+        let (st, j) = post_cp(&cp_acct)?;
+        assert_eq!(st, 422);
+        assert_eq!(
+            j.pointer("/error/code"),
+            Some(&serde_json::json!("account_mismatch"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pairing_mailbox_full_lifecycle_errors_expiry_and_rate_limits(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope_a = Scope::for_authenticated_principal("ward", "alice")?;
+        let scope_b = Scope::for_authenticated_principal("ward", "bob")?;
+        let d_a = DeviceKeys::generate()?;
+        let d_b = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope_a, RosterEntry::bootstrap("alice", &d_a))?;
+        store.seed_roster_entry(&scope_b, RosterEntry::bootstrap("bob", &d_b))?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+        let auth_a = bearer("alice", "ward", Some(d_a.id()))?;
+        let auth_b = bearer("bob", "ward", Some(d_b.id()))?;
+
+        let slot = "0123456789abcdef0123456789abcdef";
+        let secret_bytes = [0x42u8; 16];
+        let secret_hex = HEXLOWER.encode(&secret_bytes);
+        let wrong_secret_hex = HEXLOWER.encode(&[0x99u8; 16]);
+        let secret_hash_hex = {
+            let mut h = Sha256::new();
+            h.update(secret_bytes);
+            let d: [u8; 32] = h.finalize().into();
+            HEXLOWER.encode(&d)
+        };
+        let other_hash_hex = HEXLOWER.encode(&[0xaa; 32]);
+
+        // 1. Approver opens slot -> 201 { expiresAt }.
+        let open = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}"),
+            authorization: Some(auth_a.clone()),
+            client_ip: Some("198.51.100.1".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "secretHash": secret_hash_hex }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open.status, 201);
+        let open_exp = serde_json::from_slice::<serde_json::Value>(&open.body)?
+            .get("expiresAt")
+            .and_then(serde_json::Value::as_i64)
+            .ok_or("missing expiresAt")?;
+        assert_eq!(open_exp, NOW_MS + PAIR_TTL_MS);
+
+        // 2. Idempotent repeat open by same approver -> 200; different approver/hash -> 409 slot_taken.
+        let open_retry = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}"),
+            authorization: Some(auth_a.clone()),
+            client_ip: Some("198.51.100.1".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "secretHash": secret_hash_hex }))?,
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open_retry.status, 200);
+
+        let open_taken = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}"),
+            authorization: Some(auth_b.clone()),
+            client_ip: Some("198.51.100.2".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "secretHash": other_hash_hex }))?,
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open_taken.status, 409);
+
+        // 3. Wrong invitation secret -> 401 invalid_secret; wrong account approver -> 403 slot_forbidden.
+        let bad_sec = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(format!("Pair {wrong_secret_hex}")),
+            client_ip: Some("198.51.100.3".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "new",
+                "kind": "request",
+                "body": "hello",
+            }))?,
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_sec.status, 401);
+
+        let bad_acct = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(auth_b),
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_acct.status, 403);
+
+        // 4. New device posts `request` -> 201 { n: 1 }; second `request` -> 409 request_exists.
+        let req1 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(format!("Pair {secret_hex}")),
+            client_ip: Some("198.51.100.3".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "new",
+                "kind": "request",
+                "body": "req-payload",
+            }))?,
+            now_ms: NOW_MS + 2_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(req1.status, 201);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&req1.body)?.get("n"),
+            Some(&serde_json::json!(1))
+        );
+
+        let req2 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(format!("Pair {secret_hex}")),
+            client_ip: Some("198.51.100.3".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "new",
+                "kind": "request",
+                "body": "req-payload-2",
+            }))?,
+            now_ms: NOW_MS + 2_100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(req2.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&req2.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("request_exists"))
+        );
+
+        // 5. Approver polls (sees only new device's message), replies with `offer` and `bundle`.
+        let poll_a = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            query: Some("after=0".to_owned()),
+            authorization: Some(auth_a.clone()),
+            now_ms: NOW_MS + 3_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(poll_a.status, 200);
+        let poll_a_json: serde_json::Value = serde_json::from_slice(&poll_a.body)?;
+        assert_eq!(
+            poll_a_json
+                .get("messages")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+
+        let bundle_post = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(auth_a.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "approver",
+                "kind": "bundle",
+                "body": "sealed-bundle",
+            }))?,
+            now_ms: NOW_MS + 4_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bundle_post.status, 201);
+
+        // 6. New device polls `bundle` -> sees only approver's message AND expiresAt shortens to now + PAIR_LINGER_MS.
+        let poll_new = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(format!("Pair {secret_hex}")),
+            client_ip: Some("198.51.100.3".to_owned()),
+            now_ms: NOW_MS + 5_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(poll_new.status, 200);
+        let poll_new_json: serde_json::Value = serde_json::from_slice(&poll_new.body)?;
+        assert_eq!(
+            poll_new_json.get("expiresAt"),
+            Some(&serde_json::json!(NOW_MS + 5_000 + PAIR_LINGER_MS))
+        );
+
+        // 7. After linger expiry, reading returns 410 pair_expired, and opening another slot sweeps it.
+        let expired = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(format!("Pair {secret_hex}")),
+            client_ip: Some("198.51.100.3".to_owned()),
+            now_ms: NOW_MS + 5_000 + PAIR_LINGER_MS + 1,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(expired.status, 410);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&expired.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("pair_expired"))
+        );
+
+        // Open a second slot after expiry -> sweeps the expired slot so only 1 remains, then test mailbox_full + delete.
+        let slot2 = "fedcba9876543210fedcba9876543210";
+        let open2_ts = NOW_MS + 5_000 + PAIR_LINGER_MS + 10_000;
+        let open2 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot2}"),
+            authorization: Some(auth_a.clone()),
+            client_ip: Some("198.51.100.1".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "secretHash": secret_hash_hex }))?,
+            now_ms: open2_ts,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open2.status, 201);
+        assert_eq!(svc.store().pending_pair_slot_count()?, 1);
+
+        for i in 0..PAIR_MAX_MESSAGES {
+            let p = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: format!("/v2/pair/{slot2}/messages"),
+                authorization: Some(auth_a.clone()),
+                body: serde_json::to_vec(&serde_json::json!({
+                    "from": "approver",
+                    "kind": "offer",
+                    "body": format!("m-{i}"),
+                }))?,
+                now_ms: open2_ts + 100,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(p.status, 201);
+        }
+        let full = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot2}/messages"),
+            authorization: Some(auth_a.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "approver",
+                "kind": "offer",
+                "body": "overflow",
+            }))?,
+            now_ms: open2_ts + 200,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(full.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&full.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("mailbox_full"))
+        );
+
+        let del = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: format!("/v2/pair/{slot2}"),
+            authorization: Some(auth_a.clone()),
+            now_ms: open2_ts + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(del.status, 200);
+        assert_eq!(svc.store().pending_pair_slot_count()?, 0);
+
+        // 8. Rate limit on POST /v2/pair/{slot} (PAIR_OPEN_PER_ACCOUNT = 10/min -> 11th returns 429 + Retry-After).
+        let rl_ts = open2_ts + RATE_WINDOW_MS * 2;
+        for i in 0..PAIR_OPEN_PER_ACCOUNT {
+            let s = format!("{i:032x}");
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: format!("/v2/pair/{s}"),
+                authorization: Some(auth_a.clone()),
+                client_ip: Some("198.51.100.77".to_owned()),
+                body: serde_json::to_vec(&serde_json::json!({ "secretHash": secret_hash_hex }))?,
+                now_ms: rl_ts,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 201);
+        }
+        let rl = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/pair/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+            authorization: Some(auth_a),
+            client_ip: Some("198.51.100.77".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "secretHash": secret_hash_hex }))?,
+            now_ms: rl_ts,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(rl.status, 429);
+        assert!(rl
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_full_flow_replay_purge_non_canonical_lockout_and_dummy_verify(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        const ORIGIN: &str = "https://sync.example.com";
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let rec_v1 = DeviceKeys::generate()?;
+        let rec_v2 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        store.seed_roster_entry(&scope, root.clone())?;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.recovery_app = "ward".to_owned();
+        let svc = SyncService::with_verifier(
+            store,
+            cfg,
+            CountingVerifier {
+                calls: Arc::clone(&calls),
+            },
+        );
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // 1. Register rejects non-canonical on-curve y = p + 3 verifier (400).
+        let non_canonical_y_p_plus_3 = [
+            0xf0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xff, 0xff, 0x7f,
+        ];
+        let bad_reg = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&non_canonical_y_p_plus_3),
+                "meta": { "v": 1 },
+                "generation": 1,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_reg.status, 400);
+
+        // 2. Register valid recovery verifier at generation 1 -> 200 { generation: 1 }.
+        let reg = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&rec_v1.sign_public()),
+                "meta": { "v": 1, "salt": "aa" },
+                "generation": 1,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reg.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&reg.body)?.get("generation"),
+            Some(&serde_json::json!(1))
+        );
+
+        // Regressed generation -> 409; huge step -> 422.
+        let reg_low = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&rec_v1.sign_public()),
+                "meta": { "v": 1 },
+                "generation": 0,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reg_low.status, 409);
+
+        let reg_high = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(auth),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&rec_v1.sign_public()),
+                "meta": { "v": 1 },
+                "generation": 1 + RECOVERY_MAX_STEP + 1,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reg_high.status, 422);
+
+        // 3. Wrong proof on missing challenge still runs constant-timing dummy verify!
+        let lookup = HEXLOWER.encode(&[0x33u8; 32]);
+        let before_calls = calls.load(Ordering::SeqCst);
+        let miss = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/session".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("198.51.100.40".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": lookup,
+                "challenge": HEXLOWER.encode(&[0x11u8; 32]),
+                "signature": HEXLOWER.encode(&[0x22u8; 64]),
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(miss.status, 401);
+        assert_eq!(calls.load(Ordering::SeqCst), before_calls + 1);
+
+        // 4. Four more failures (5 total strikes) trigger lockout (429 + Retry-After) on the next attempt.
+        for i in 0..4 {
+            let f = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/recovery/session".to_owned(),
+                origin: ORIGIN.to_owned(),
+                client_ip: Some("198.51.100.40".to_owned()),
+                body: serde_json::to_vec(&serde_json::json!({
+                    "account": "alice",
+                    "lookup": lookup,
+                    "challenge": HEXLOWER.encode(&[0x11u8; 32]),
+                    "signature": HEXLOWER.encode(&[0x22u8; 64]),
+                }))?,
+                now_ms: NOW_MS + 100 * (i + 1),
+                ..HttpRequest::default()
+            }));
+            assert_eq!(f.status, 401);
+        }
+        let locked = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/challenge".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("198.51.100.40".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": lookup,
+            }))?,
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(locked.status, 429);
+        assert!(locked
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
+
+        // 5. After lockout expires, challenge -> valid signed proof -> session -> bundle -> enroll.
+        let after_lock = NOW_MS + RECOVERY_LOCK_BASE_MS + 5_000;
+        let ch = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/challenge".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("198.51.100.41".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": lookup,
+            }))?,
+            now_ms: after_lock,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ch.status, 200);
+        let ch_json: serde_json::Value = serde_json::from_slice(&ch.body)?;
+        let ch_hex = ch_json
+            .get("challenge")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing challenge")?
+            .to_owned();
+        let ch_exp = ch_json
+            .get("expiresAt")
+            .and_then(serde_json::Value::as_i64)
+            .ok_or("missing expiresAt")?;
+        let proof_msg = format!(
+            "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}"
+        );
+        let proof_sig = rec_v1.sign(proof_msg.as_bytes());
+        let sess_body = serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "lookup": lookup,
+            "challenge": ch_hex,
+            "signature": HEXLOWER.encode(&proof_sig),
+        }))?;
+        let sess = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/session".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("198.51.100.41".to_owned()),
+            body: sess_body.clone(),
+            now_ms: after_lock + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(sess.status, 200);
+        let sess_json: serde_json::Value = serde_json::from_slice(&sess.body)?;
+        assert_eq!(sess_json.get("scope"), Some(&serde_json::json!("recovery")));
+        let rec_token = sess_json
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing token")?
+            .to_owned();
+
+        // Replaying the consumed challenge fails with 401.
+        let replay = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/session".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("198.51.100.41".to_owned()),
+            body: sess_body,
+            now_ms: after_lock + 1_100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(replay.status, 401);
+
+        // Fetch bundle with recovery session token -> 200.
+        let bundle = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/recovery/bundle".to_owned(),
+            authorization: Some(format!("Bearer {rec_token}")),
+            client_ip: Some("198.51.100.41".to_owned()),
+            now_ms: after_lock + 2_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bundle.status, 200);
+        let bundle_json: serde_json::Value = serde_json::from_slice(&bundle.body)?;
+        assert_eq!(bundle_json.get("generation"), Some(&serde_json::json!(1)));
+        assert_eq!(
+            bundle_json
+                .get("roster")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+
+        // Enroll rejects non-canonical y = p + 3 newVerifier (400) and reused verifier (422).
+        let enroll_d2 = make_enroll_entry("alice", 2, root.hash(), &d1, &d2);
+        let bad_nv = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/enroll".to_owned(),
+            authorization: Some(format!("Bearer {rec_token}")),
+            client_ip: Some("198.51.100.41".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "entry": enroll_d2,
+                "statement": { "recovered": true },
+                "newVerifier": HEXLOWER.encode(&non_canonical_y_p_plus_3),
+            }))?,
+            now_ms: after_lock + 3_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_nv.status, 400);
+
+        let reuse_nv = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/enroll".to_owned(),
+            authorization: Some(format!("Bearer {rec_token}")),
+            client_ip: Some("198.51.100.41".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "entry": enroll_d2,
+                "statement": { "recovered": true },
+                "newVerifier": HEXLOWER.encode(&rec_v1.sign_public()),
+            }))?,
+            now_ms: after_lock + 3_100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reuse_nv.status, 422);
+
+        // Valid recovery enroll -> 201 { outcome: "appended", generation: 2 } and old session token is deleted!
+        let enrolled = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/enroll".to_owned(),
+            authorization: Some(format!("Bearer {rec_token}")),
+            client_ip: Some("198.51.100.41".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "entry": enroll_d2,
+                "statement": { "recovered": true },
+                "newVerifier": HEXLOWER.encode(&rec_v2.sign_public()),
+            }))?,
+            now_ms: after_lock + 3_200,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(enrolled.status, 201);
+        let enr_json: serde_json::Value = serde_json::from_slice(&enrolled.body)?;
+        assert_eq!(
+            enr_json.get("outcome"),
+            Some(&serde_json::json!("appended"))
+        );
+        assert_eq!(enr_json.get("generation"), Some(&serde_json::json!(2)));
+
+        let old_tok = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/recovery/bundle".to_owned(),
+            authorization: Some(format!("Bearer {rec_token}")),
+            client_ip: Some("198.51.100.41".to_owned()),
+            now_ms: after_lock + 3_300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(old_tok.status, 401);
+
+        // Expired challenges are purged when a later challenge is issued.
+        let ch_old_ts = after_lock + RECOVERY_LOCK_BASE_MS + 10_000;
+        let _ = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/challenge".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("198.51.100.42".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": lookup,
+            }))?,
+            now_ms: ch_old_ts,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(svc.store().pending_recovery_token_count("challenge")?, 1);
+        let _ = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/challenge".to_owned(),
+            origin: ORIGIN.to_owned(),
+            client_ip: Some("198.51.100.42".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": lookup,
+            }))?,
+            now_ms: ch_old_ts + RECOVERY_CHALLENGE_TTL_MS + 5_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(svc.store().pending_recovery_token_count("challenge")?, 1);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn recovery_webauthn_decoy_and_es256_session_sign_count_flow(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use p256::ecdsa::{signature::Signer as _, Signature as P256Sig, SigningKey};
+        use p256::pkcs8::EncodePublicKey as _;
+
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let rec_v = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.recovery_app = "ward".to_owned();
+        let svc = SyncService::new(store, cfg);
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // 1. Before any authenticator is registered, webauthn/challenge returns a deterministic decoy ID.
+        let decoy1 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/challenge".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.50".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "account": "alice" }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(decoy1.status, 200);
+        let decoy_ids = serde_json::from_slice::<serde_json::Value>(&decoy1.body)?
+            .get("credentialIds")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .ok_or("missing credentialIds")?;
+        assert_eq!(decoy_ids.len(), 1);
+
+        // 2. Register a real P-256 ES256 WebAuthn authenticator.
+        let sk = SigningKey::from_slice(&[0x5au8; 32])?;
+        let spki = sk.verifying_key().to_public_key_der()?;
+        let spki_b64 = BASE64URL_NOPAD.encode(spki.as_bytes());
+        let cred_id = "cred-es256-real-1";
+        let rp_id = "vault.example.com";
+        let rp_origin = "https://vault.example.com";
+
+        let reg = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(auth),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&rec_v.sign_public()),
+                "meta": { "v": 1 },
+                "generation": 1,
+                "webauthn": [{
+                    "id": cred_id,
+                    "publicKey": spki_b64,
+                    "alg": -7,
+                    "rpId": rp_id,
+                    "origin": rp_origin,
+                }],
+            }))?,
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reg.status, 200);
+
+        // 3. Challenge returns the real credential ID.
+        let issue_wa = |ts: i64| -> core::result::Result<String, Box<dyn std::error::Error>> {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/recovery/webauthn/challenge".to_owned(),
+                origin: "https://sync.example.com".to_owned(),
+                client_ip: Some("198.51.100.51".to_owned()),
+                body: serde_json::to_vec(&serde_json::json!({ "account": "alice" }))?,
+                now_ms: ts,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 200);
+            let j: serde_json::Value = serde_json::from_slice(&r.body)?;
+            assert_eq!(j.get("credentialIds"), Some(&serde_json::json!([cred_id])));
+            Ok(j.get("challenge")
+                .and_then(serde_json::Value::as_str)
+                .ok_or("missing challenge")?
+                .to_owned())
+        };
+
+        let make_wa_assertion =
+            |ch_hex: &str,
+             sign_count: u32|
+             -> core::result::Result<serde_json::Value, Box<dyn std::error::Error>> {
+                let ch_bytes = HEXLOWER.decode(ch_hex.as_bytes())?;
+                let cdj = serde_json::to_vec(&serde_json::json!({
+                    "type": "webauthn.get",
+                    "challenge": BASE64URL_NOPAD.encode(&ch_bytes),
+                    "origin": rp_origin,
+                }))?;
+                let rp_hash: [u8; 32] = Sha256::digest(rp_id.as_bytes()).into();
+                let mut auth_data = Vec::with_capacity(37);
+                auth_data.extend_from_slice(&rp_hash);
+                auth_data.push(0x05);
+                auth_data.extend_from_slice(&sign_count.to_be_bytes());
+                let cdj_hash: [u8; 32] = Sha256::digest(&cdj).into();
+                let mut msg = Vec::with_capacity(auth_data.len() + 32);
+                msg.extend_from_slice(&auth_data);
+                msg.extend_from_slice(&cdj_hash);
+                let sig: P256Sig = sk.sign(&msg);
+                let raw_bytes: [u8; 64] = sig
+                    .to_bytes()
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "bad p256 sig len")?;
+                let der_sig = crate::webauthn::encode_der_p256(&raw_bytes);
+                Ok(serde_json::json!({
+                    "id": cred_id,
+                    "clientDataJSON": BASE64URL_NOPAD.encode(&cdj),
+                    "authenticatorData": BASE64URL_NOPAD.encode(&auth_data),
+                    "signature": BASE64URL_NOPAD.encode(&der_sig),
+                }))
+            };
+
+        // 4. Valid assertion with signCount = 10 -> 200 { token, scope: "recovery" } and persists signCount = 10.
+        let ch1 = issue_wa(NOW_MS + 1_000)?;
+        let s1 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/session".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.51".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "challenge": ch1,
+                "assertion": make_wa_assertion(&ch1, 10)?,
+            }))?,
+            now_ms: NOW_MS + 1_500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(s1.status, 200);
+
+        // 5. Next assertion with non-advancing signCount = 10 -> refused 401 recovery_failed!
+        let ch2 = issue_wa(NOW_MS + 2_000)?;
+        let s2 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/session".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.51".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "challenge": ch2,
+                "assertion": make_wa_assertion(&ch2, 10)?,
+            }))?,
+            now_ms: NOW_MS + 2_500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(s2.status, 401);
+
+        // 6. Advancing signCount = 11 -> 200!
+        let ch3 = issue_wa(NOW_MS + 3_000)?;
+        let s3 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/webauthn/session".to_owned(),
+            origin: "https://sync.example.com".to_owned(),
+            client_ip: Some("198.51.100.51".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "challenge": ch3,
+                "assertion": make_wa_assertion(&ch3, 11)?,
+            }))?,
+            now_ms: NOW_MS + 3_500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(s3.status, 200);
         Ok(())
     }
 }

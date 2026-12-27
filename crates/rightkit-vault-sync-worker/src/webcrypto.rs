@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use js_sys::futures::JsFuture;
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use rightkit_vault_sync_server::{
-    check_strict_ed25519_inputs, Ed25519Verifier, Result, ServerError,
+    check_strict_ed25519_inputs, der_to_raw_p256, Ed25519Verifier, Result, ServerError, WebAuthnAlg,
 };
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -98,6 +98,56 @@ impl WebCryptoEd25519Verifier {
     }
 }
 
+fn two_field_algorithm(name: &str, k2: &str, v2: &str) -> Result<JsValue> {
+    let obj: JsValue = Object::new().into();
+    let ok1 = Reflect::set(&obj, &JsValue::from_str("name"), &JsValue::from_str(name))
+        .map_err(|_| subtle_unavailable())?;
+    let ok2 = Reflect::set(&obj, &JsValue::from_str(k2), &JsValue::from_str(v2))
+        .map_err(|_| subtle_unavailable())?;
+    if !ok1 || !ok2 {
+        return Err(subtle_unavailable());
+    }
+    Ok(obj)
+}
+
+fn webauthn_import_algorithm(alg: WebAuthnAlg) -> Result<JsValue> {
+    match alg {
+        WebAuthnAlg::Es256 => two_field_algorithm("ECDSA", "namedCurve", "P-256"),
+        WebAuthnAlg::Rs256 => two_field_algorithm("RSASSA-PKCS1-v1_5", "hash", "SHA-256"),
+    }
+}
+
+fn webauthn_verify_algorithm(alg: WebAuthnAlg) -> Result<JsValue> {
+    match alg {
+        WebAuthnAlg::Es256 => two_field_algorithm("ECDSA", "hash", "SHA-256"),
+        WebAuthnAlg::Rs256 => Ok(JsValue::from_str("RSASSA-PKCS1-v1_5")),
+    }
+}
+
+async fn import_webauthn_spki(
+    subtle: &JsValue,
+    alg: WebAuthnAlg,
+    spki: &[u8],
+) -> core::result::Result<JsValue, ()> {
+    let Ok(alg_obj) = webauthn_import_algorithm(alg) else {
+        return Err(());
+    };
+    let usages: Array = Array::new();
+    usages.push(&JsValue::from_str("verify"));
+    let usages_val: JsValue = usages.into();
+
+    let args: Array = Array::new();
+    args.push(&JsValue::from_str("spki"));
+    args.push(&JsValue::from(Uint8Array::from(spki)));
+    args.push(&alg_obj);
+    args.push(&JsValue::from_bool(false));
+    args.push(&usages_val);
+
+    call_subtle(subtle, "importKey", &args)
+        .await
+        .map_err(|_| ())
+}
+
 #[async_trait(?Send)]
 impl Ed25519Verifier for WebCryptoEd25519Verifier {
     async fn verify_strict(&self, pub_key: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Result<bool> {
@@ -112,6 +162,41 @@ impl Ed25519Verifier for WebCryptoEd25519Verifier {
         args.push(&ed25519_algorithm()?);
         args.push(&key);
         args.push(&JsValue::from(Uint8Array::from(sig.as_slice())));
+        args.push(&JsValue::from(Uint8Array::from(msg)));
+
+        let verified = call_subtle(&subtle, "verify", &args).await?;
+        verified.as_bool().ok_or_else(subtle_unavailable)
+    }
+
+    async fn webauthn_spki_importable(&self, alg: WebAuthnAlg, spki: &[u8]) -> Result<bool> {
+        let subtle = get_subtle()?;
+        Ok(import_webauthn_spki(&subtle, alg, spki).await.is_ok())
+    }
+
+    async fn verify_webauthn_spki(
+        &self,
+        alg: WebAuthnAlg,
+        spki: &[u8],
+        msg: &[u8],
+        sig: &[u8],
+    ) -> Result<bool> {
+        let subtle = get_subtle()?;
+        let sig_bytes: Vec<u8> = match alg {
+            WebAuthnAlg::Es256 => {
+                let Some(raw) = der_to_raw_p256(sig) else {
+                    return Ok(false);
+                };
+                raw.to_vec()
+            }
+            WebAuthnAlg::Rs256 => sig.to_vec(),
+        };
+        let Ok(key) = import_webauthn_spki(&subtle, alg, spki).await else {
+            return Ok(false);
+        };
+        let args: Array = Array::new();
+        args.push(&webauthn_verify_algorithm(alg)?);
+        args.push(&key);
+        args.push(&JsValue::from(Uint8Array::from(sig_bytes.as_slice())));
         args.push(&JsValue::from(Uint8Array::from(msg)));
 
         let verified = call_subtle(&subtle, "verify", &args).await?;

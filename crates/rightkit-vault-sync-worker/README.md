@@ -2,18 +2,18 @@
 
 Cloudflare Workers (`wasm32-unknown-unknown` + D1) host crate over `rightkit-vault-sync-server` implementing `rightkit-sync-v2/1`.
 
-## Implemented Routes (Step 1 + Slice 1)
+## Implemented Routes (Step 1 + Slice 1 + Slice 2)
 
-- Implements `SyncStore` (`D1SyncStore`) over `worker 0.10.0` `D1Database` targeting `0001`..`0005` tables (`rate_limits`, `erased_accounts`, `v2_roster`, `v2_devices`, `v2_log`, `v2_recovery_tokens`, `v2_throttle`, `v2_deployment_owner`), using single-round-trip `db.batch(...)` queries for admission (including `rate_limits`), roster prefetch/commits, device session challenge consumption, and log state snapshots over materialized `v2_devices` rows.
-- Implements `WebCryptoEd25519Verifier` over Cloudflare's native WebCrypto `SubtleCrypto` Ed25519 after the shared pure-Rust strict canonical and small-order pre-check (`check_strict_ed25519_inputs`), failing closed (`503 ed25519_unavailable`) if WebCrypto is unavailable.
-- Exposes `#[event(fetch)]` authenticating, throttling, and admitting requests before reading a per-route bounded request body stream (`AdmittedRoute::max_body_bytes`), routing `GET /v2/sync/health`, `POST /v2/owner/claim`, `GET/POST /v2/sync/roster`, `POST /v2/device/challenge`, `POST /v2/device/session`, `POST /v2/sync/log/push`, and `GET /v2/sync/log` through `SyncService<D1SyncStore, WebCryptoEd25519Verifier>`.
+- Implements `SyncStore` (`D1SyncStore`) over `worker 0.10.0` `D1Database` targeting `0001`..`0005` tables (`rate_limits`, `erased_accounts`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle`, `v2_deployment_owner`), using single-round-trip `db.batch(...)` queries for admission (including `rate_limits`), roster prefetch/commits, checkpoint prefetch, pairing mailbox updates, recovery challenge/session/bundle operations, and log state snapshots over materialized `v2_devices` rows.
+- Implements `WebCryptoEd25519Verifier` over Cloudflare's native WebCrypto `SubtleCrypto` for Ed25519 (after the shared pure-Rust strict canonical and small-order pre-check `check_strict_ed25519_inputs`) and WebAuthn SPKI verification (ECDSA P-256 SHA-256 and RSASSA-PKCS1-v1_5 SHA-256), failing closed (`503`) if WebCrypto is unavailable.
+- Exposes `#[event(fetch)]` authenticating, throttling, and admitting requests before reading a per-route bounded request body stream (`AdmittedRoute::max_body_bytes`), routing `GET /v2/sync/health`, `POST /v2/owner/claim`, `GET/POST /v2/sync/roster`, `POST /v2/device/challenge`, `POST /v2/device/session`, `POST /v2/sync/log/push`, `GET /v2/sync/log`, `GET/POST /v2/sync/checkpoints`, `/v2/pair/{slot}` + `/v2/pair/{slot}/messages`, and `/v2/recovery/*` through `SyncService<D1SyncStore, WebCryptoEd25519Verifier>`.
 - Gates the internal `GET /__selftest/ed25519` parity harness strictly behind the opt-in Cargo feature `crypto-selftest` (plus `ENABLE_CRYPTO_SELFTEST=1`); default builds compile with zero self-test routes.
 - Compiles natively as an `rlib` stub for workspace checks while targeting `wasm32-unknown-unknown` (`cdylib`) for Cloudflare Workers deployment.
 
 ## Ed25519 Canonical Encoding Rules
 
 - Both native `DalekVerifier` and `WebCryptoEd25519Verifier` run `check_strict_ed25519_inputs` before cryptographic verification. This is intentionally stricter than `ed25519-dalek 3.0.0`'s ZIP-215 acceptance because it rejects non-canonical compressed Edwards coordinates (`y >= p`, e.g., on-curve `y = p + 3`) in addition to off-curve points, small-order keys/R points, and `S >= L`.
-- Both `POST /v2/owner/claim` and `POST /v2/sync/roster` enforce `check_strict_ed25519_pubkey` at enrolment so no device can enrol with a `y >= p` key and then be rejected on push.
+- `POST /v2/owner/claim`, `POST /v2/sync/roster`, `POST /v2/recovery/register`, and `POST /v2/recovery/enroll` all enforce `check_strict_ed25519_pubkey` so no non-canonical `y >= p` key can be enrolled or stored as a recovery verifier.
 
 ## Packaging & `wasm-bindgen` Provenance
 
