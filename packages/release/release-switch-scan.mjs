@@ -15,6 +15,12 @@ const CLASSES = new Set(["S1", "S2", "S3", "S4", "S5", "S6", "S7"]);
 const ANCHOR = /^[^:\s][^:]*:[1-9][0-9]*$/;
 const HANDOFF_SET = /(?:\.envs?\s*\(|\bset_var\s*\(|\bsetenv\s*\(|\benvironment\s*\[|\benv\w*\s*\.\s*insert\s*\()/;
 const HANDOFF_CLEAR = /(?:\benv_remove\s*\(|\bremove_var\s*\(|\bunsetenv\s*\(|\bremoveValue\s*\()/;
+// rightkit-device-link-core does both halves for an app that names the variable: PhoneNames.askpass_env is set on the sudo child, and
+// take_askpass_nonce removes it as it reads it. The name must sit in that field or be that call's last argument, in a file that uses the crate.
+const LIBRARY_HANDOFF = Object.freeze({
+  set: { crate: /\brightkit_device_link_core\b/, call: (id) => new RegExp(`\\baskpass_env\\s*:\\s*${id}\\s*,`) },
+  clear: { crate: /\brightkit_device_link_core\b/, call: (id) => new RegExp(`\\btake_askpass_nonce\\s*\\([^()]*,\\s*${id}\\s*,?\\s*\\)`) },
+});
 const CHANNELS = new Set(["env", "argv", "settings", "preference", "frontend"]);
 const COMPILED_OUT = /^(feature:[A-Za-z0-9_-]+|cfg:test|cfg:debug_assertions|swift:[A-Za-z_][A-Za-z0-9_]*)$/;
 const SWIFT_COMPILED_OUT = /^swift:([A-Za-z_][A-Za-z0-9_]*)$/;
@@ -489,7 +495,7 @@ const ownerNameMatches = (pattern, name) => (pattern.endsWith("*") ? name.starts
 const treeHasCrate = (treeText, crate) => typeof treeText === "string" && new RegExp(`(^|[^A-Za-z0-9_-])${escapeRegExp(crate)} v[0-9]`, "m").test(treeText);
 const PRESENCE_CALL = { scrub: /(?:env_remove|remove_var|env_clear|scrub\w*|clear\w*|retain)/, clear: /(?:env_remove|remove_var|env_clear|scrub\w*|clear\w*|retain)/, set: /(?:set_var|\.envs?\s*\(|\bset\w*\s*\()/ };
 
-function anchorCallProblem(sourceRoot, name, anchor, call, what, alias = null) {
+function anchorCallProblem(sourceRoot, name, anchor, call, what, alias = null, library = null) {
   if (!sourceRoot) return "has no source root to read its anchor from";
   const [rel, line] = [anchor.slice(0, anchor.lastIndexOf(":")), Number(anchor.slice(anchor.lastIndexOf(":") + 1))];
   const base = path.resolve(sourceRoot);
@@ -501,8 +507,10 @@ function anchorCallProblem(sourceRoot, name, anchor, call, what, alias = null) {
   const window = lines.slice(Math.max(0, line - 3), line + 2).join("\n");
   const named = window.includes(`"${name}"`) || (alias && new RegExp(`\\b${alias}\\b`).test(window));
   if (!named) return `anchor ${anchor} does not show the literal "${name}"${alias ? ` or its constant ${alias}` : ""} within two lines`;
-  if (!call.test(window)) return `anchor ${anchor} shows the name but no ${what} (${call.source})`;
-  return null;
+  if (call.test(window)) return null;
+  const spelled = [`"${escapeRegExp(name)}"`, ...(alias ? [escapeRegExp(alias)] : [])];
+  if (library && library.crate.test(lines.join("\n")) && spelled.some((id) => library.call(id).test(window))) return null;
+  return `anchor ${anchor} shows the name but no ${what} (${call.source})`;
 }
 
 function constantNamed(sourceRoot, anchor, name) {
@@ -527,8 +535,8 @@ export function handoffFindings(doc, sourceRoot, inventoryLabel = "switches.json
       if (!declared) { findings.push({ layer: "inventory", rule: "inventory-invalid", file: inventoryLabel, reason: `inventory-invalid: switch \`${entry.name}\` (class S7 handoff): handoff.nameConst ${entry.handoff.nameConst} does not declare a constant equal to "${entry.name}"` }); continue; }
       alias = declared;
     }
-    for (const [anchor, call, what] of [[entry.handoff.setBy, HANDOFF_SET, "call that sets it on a child process"], [entry.handoff.clearedAt, HANDOFF_CLEAR, "call that removes it from the environment"]]) {
-      const problem = anchorCallProblem(sourceRoot, entry.name, anchor, call, what, alias);
+    for (const [anchor, call, what, library] of [[entry.handoff.setBy, HANDOFF_SET, "call that sets it on a child process", LIBRARY_HANDOFF.set], [entry.handoff.clearedAt, HANDOFF_CLEAR, "call that removes it from the environment", LIBRARY_HANDOFF.clear]]) {
+      const problem = anchorCallProblem(sourceRoot, entry.name, anchor, call, what, alias, library);
       if (problem) findings.push({ layer: "inventory", rule: "inventory-invalid", file: inventoryLabel, reason: `inventory-invalid: switch \`${entry.name}\` (class S7 handoff): ${problem}` });
     }
   }

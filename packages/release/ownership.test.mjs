@@ -289,6 +289,30 @@ test("a Git dependency pinned by a full 40-hex rev is covered (pinned-git-depend
   }
 });
 
+test("RightKit's never-published crate at a RightKit version tag is covered; every near miss stays a gap", () => {
+  const url = "https://github.com/bogusyogi/rightkit";
+  const scan = (name, spec) => {
+    const root = app({ "Cargo.toml": `[package]\nname = "fixture-app"\nversion = "0.1.0"\n[dependencies]\n${name} = { ${spec} }\n` });
+    try { return directDependencies(root); } finally { rmSync(root, { recursive: true, force: true }); }
+  };
+  const gaps = (result) => result.coverage.filter((x) => x.reason.startsWith("git-dependency-source:")).length;
+  const tagged = scan("rightkit-mesh-ffi", `git = "${url}", tag = "0.13.2"`);
+  assert.equal(gaps(tagged), 0);
+  assert.deepEqual(tagged.covered, [{ path: "Cargo.toml", status: "rightkit-tag-dependency", reason: "git-dependency-source:rightkit-mesh-ffi", fingerprint: `${url}@0.13.2`, scanned: false }]);
+  for (const [name, spec] of [
+    ["rightkit-fs", `git = "${url}", tag = "0.13.2"`],
+    ["rightkit-mesh-ffi", `git = "${url}", branch = "main"`],
+    ["rightkit-mesh-ffi", `git = "${url}", tag = "main"`],
+    ["rightkit-mesh-ffi", `git = "${url}"`],
+    ["rightkit-mesh-ffi", `git = "${url}", rev = "5c874d51eeb3de70e735c8ce87a59a7dedd47675"`],
+    ["rightkit-mesh-ffi", 'git = "https://github.com/someone/rightkit", tag = "0.13.2"'],
+    ["rightkit-mesh-ffi", 'git = "https://github.com/bogusyogi/rightkit-fork", tag = "0.13.2"'],
+  ]) {
+    const result = scan(name, spec);
+    assert.equal(gaps(result), 1, `${name} ${spec}`);
+    assert.deepEqual(result.covered, [], `${name} ${spec}`);
+  }
+});
 test("node_modules layout cannot spoof provenance; untrusted installed source remains a finding", () => {
   const root = app({
     "node_modules/.pnpm/fake/src/auth.rs": SAMPLES["oauth.endpoint.github"],

@@ -14,6 +14,7 @@ import { acquireCommittedSource, committedSourceDataForInternalUse } from "./com
 import { readCommittedKeyAuthority } from "./ownership-key-authority.mjs";
 import { gitListedInventory } from "./ownership-git-inventory.mjs";
 import { inOwnershipScope } from "./ownership-scope.mjs";
+import { isRightKitTag, UNPUBLISHED_CRATES } from "./cargo-contract.mjs";
 import os from "node:os";
 import path from "node:path";
 
@@ -164,6 +165,7 @@ function resolveLocalPath(root, sourceFile, pathValue, coverage, display, invent
 
 const FULL_GIT_REV = /^[0-9a-f]{40}$/i;
 export const PINNED_GIT_DEPENDENCY = "pinned-git-dependency";
+export const RIGHTKIT_TAG_DEPENDENCY = "rightkit-tag-dependency";
 const FIRST_PARTY_GIT_ORGS = new Set(["github.com/orthic-labs", "github.com/bogusyogi"]);
 const gitHostOrg = (url) => {
   const text = String(url).trim();
@@ -207,6 +209,9 @@ function parseCargo(parsed, file, out, workspace, root, coverage, inventory, cov
         const moving = [spec.branch, inherited.branch, spec.tag, inherited.tag].some((value) => value !== undefined);
         if (typeof git === "string" && typeof rev === "string" && FULL_GIT_REV.test(rev) && !moving && !isFirstPartyGitUrl(git)) {
           covered.push({ path: file, status: PINNED_GIT_DEPENDENCY, reason: `git-dependency-source:${name}`, fingerprint: `${git}@${rev.toLowerCase()}`, scanned: false });
+        } else if (UNPUBLISHED_CRATES.includes(name) && !pathValue && rev === undefined && spec.branch === undefined && inherited.branch === undefined && isRightKitTag(`git+${git}?tag=${spec.tag ?? inherited.tag}`)) {
+          // RightKit's own crate at its version tag, the one source it has: it is the original, never an app's copy.
+          covered.push({ path: file, status: RIGHTKIT_TAG_DEPENDENCY, reason: `git-dependency-source:${name}`, fingerprint: `${git}@${spec.tag ?? inherited.tag}`, scanned: false });
         } else coverage.push({ path: file, status: "unscanned", reason: `git-dependency-source:${name}` });
       }
     }

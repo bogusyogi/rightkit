@@ -36,7 +36,8 @@ const HEAVY_PROGRAMS = /simctl|xcodebuild/i;
 const MAX_DEPTH = 6;
 
 const FALLBACK_OWNERS = ['coderight', 'cutright', 'genright', 'heardright', 'mailright', 'rightsites', 'scraperight', 'viewright', 'voiceright', 'postright', 'cockpit', 'legion', 'workright', 'sellright', 'pulse', 'swiftright'];
-const EXTRA_OWNERS = ['rightkit', 'rustright', 'swiftrightfactory', 'orthic labs', 'orthiclabs'];
+// The Ward repository rename does not change the installed RightPass product's Mac cache name.
+const EXTRA_OWNERS = ['rightkit', 'rustright', 'swiftrightfactory', 'orthic labs', 'orthiclabs', 'rightpass'];
 export function loadAppOwners() {
   let names = FALLBACK_OWNERS;
   try {

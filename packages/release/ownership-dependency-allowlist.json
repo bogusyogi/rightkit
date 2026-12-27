@@ -1100,6 +1100,7 @@
     {
       "repositoryIdentity": "https://github.com/bogusyogi/prana",
       "dependencies": [
+        "cargo:anyhow",
         "cargo:async-trait",
         "cargo:cc",
         "cargo:chrono",
@@ -1128,6 +1129,7 @@
         "cargo:sysinfo",
         "cargo:tauri",
         "cargo:tauri-build",
+        "cargo:tauri-plugin-dialog",
         "cargo:tauri-plugin-os",
         "cargo:tauri-plugin-single-instance",
         "cargo:tauri-plugin-updater",
@@ -1150,6 +1152,7 @@
         "npm:@electron/osx-sign",
         "npm:@tauri-apps/api",
         "npm:@tauri-apps/cli",
+        "npm:@tauri-apps/plugin-dialog",
         "npm:@tauri-apps/plugin-os",
         "npm:@types/react",
         "npm:@types/react-dom",
@@ -1163,7 +1166,7 @@
       ]
     },
     {
-      "repositoryIdentity": "https://github.com/bogusyogi/rightpass",
+      "repositoryIdentity": "https://github.com/orthic-labs/ward",
       "dependencies": [
         "cargo:base64ct",
         "cargo:chacha20poly1305",
