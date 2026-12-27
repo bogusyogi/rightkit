@@ -24,6 +24,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "agy_install.rs"]
+mod agy_install;
+
 /// The chat skill's text, supplied by the host app (`Brand::skill_markdown`).
 fn skill() -> &'static str {
     &brand().skill_markdown
@@ -1198,6 +1201,7 @@ pub fn view() -> Vec<Harness> {
         muse.is_some(),
         label,
     ));
+    rows.push(agy_install::row());
     rows
 }
 
@@ -1361,6 +1365,14 @@ pub fn discover(dry: bool) -> Vec<Harness> {
         rows.push(row("codex", None, &codex, false, "notFound"));
     }
     rows.push(muse_discover(&mut state, dry));
+    let agy_change = agy_install::apply(false, dry);
+    let mut agy = agy_install::row();
+    agy.action = agy_change.action.clone();
+    agy.note = agy_change.note;
+    if agy_change.action == "failed" {
+        agy.state = "failed".into();
+    }
+    rows.push(agy);
     if !dry {
         state["results"] = serde_json::json!(rows);
         state["atMs"] = serde_json::json!(now_ms() as u64);
@@ -1470,16 +1482,35 @@ pub fn claude_hook_delivery_line(store: &super::store::Store) -> String {
 /// `<cli> chat install|uninstall [--claude] [--codex] [--muse] [--dry-run]`.
 pub fn run(subcommand: &str, args: Vec<String>, machine: bool) -> Result<(), String> {
     let mut options = Options::default();
+    let mut antigravity = false;
     for arg in &args {
         match arg.as_str() {
             "--claude" => options.claude = true,
             "--codex" => options.codex = true,
             "--muse" => options.muse = true,
+            "--antigravity" => antigravity = true,
             "--dry-run" => options.dry_run = true,
             other => return Err(format!("unknown option: {other}")),
         }
     }
-    let report = apply(subcommand == "uninstall", &options)?;
+    let other_named = options.claude || options.codex || options.muse;
+    let report = if antigravity && !other_named {
+        Report {
+            dry_run: options.dry_run,
+            changes: Vec::new(),
+        }
+    } else {
+        apply(subcommand == "uninstall", &options)?
+    };
+    let named = other_named || antigravity;
+    let include_agy = antigravity || !named;
+    let mut report = report;
+    if include_agy {
+        report.changes.push(agy_install::apply(
+            subcommand == "uninstall",
+            options.dry_run,
+        ));
+    }
     if machine {
         println!("{}", serde_json::json!(report));
     } else {

@@ -1,4 +1,9 @@
 # Changelog
+
+## 0.3.1
+
+- Antigravity desktop and IDE conversations receive messages through native hooks. Only CLI conversations resume through agy. Added IDE discovery, hook installation and typed-turn lookup (bogusyogi/prana#872).
+
 ## 0.3.0
 
 - Fixed: `claude_homes` reads `policy.json` under the same 1 MiB cap as the offline-reply proof; an oversized file lists no extra homes. Not compiled.

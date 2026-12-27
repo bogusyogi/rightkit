@@ -1076,6 +1076,9 @@ pub fn run_claude_hook() -> i32 {
 /// The entry point of `<cli> chat hook --harness <name>`. Never fails the harness: an unknown name,
 /// the harness's switch being off and every error print nothing and return 0.
 pub fn run_harness_hook(harness: &str) -> i32 {
+    if harness == super::antigravity::KIND {
+        return run_antigravity_hook();
+    }
     match hook_tool(harness) {
         Some(tool) => run(tool),
         None => {
@@ -1086,6 +1089,140 @@ pub fn run_harness_hook(harness: &str) -> i32 {
             0
         }
     }
+}
+
+fn run_antigravity_hook() -> i32 {
+    let started = process_started();
+    let mut emission = None;
+    let mut stop_beat = None;
+    let output = agy_hook_output(&mut emission, &mut stop_beat).or_else(|| Some("{}".into()));
+    let _ = emit(
+        output,
+        emission,
+        stop_beat,
+        started,
+        &mut std::io::stdout().lock(),
+        &|held| {
+            if let Some(root) = chat_root() {
+                let store = super::store::Store::at_chat_folder(&root);
+                for c in held {
+                    crate::chat::receipts::seen(&store, &c.id);
+                }
+            }
+        },
+    );
+    0
+}
+
+fn agy_hook_output(
+    emission: &mut Option<Emission>,
+    stop_beat: &mut Option<StopBeat>,
+) -> Option<String> {
+    let payload: serde_json::Value =
+        serde_json::from_reader(std::io::stdin().take(1024 * 1024)).ok()?;
+    let object = payload.as_object()?;
+    let session = object.get("conversationId")?.as_str()?;
+    if !harness_enabled(super::antigravity::KIND)
+        || !super::store::Store::at_chat_folder(&chat_root()?).chat_enabled()
+        || !super::antigravity::valid_id(session)
+        || match std::env::var("ANTIGRAVITY_CONVERSATION_ID") {
+            Ok(id) => id != session,
+            Err(_) => super::antigravity::host_pid().is_none(),
+        }
+        || ["isSubagent", "subagent"]
+            .iter()
+            .any(|key| object.get(*key).is_some_and(|v| v.as_bool() != Some(false)))
+    {
+        return None;
+    }
+    let event = object.get("hookEventName")?.as_str()?;
+    if !matches!(event, "SessionStart" | "PreInvocation" | "Stop") {
+        return None;
+    }
+    // A new chat can run before its first index row. Only the real app's
+    // language server can supply a host process for such a registration.
+    let cwd = object
+        .get("workspacePaths")
+        .and_then(|v| v.get(0))
+        .or_else(|| object.get("cwd"))
+        .and_then(serde_json::Value::as_str);
+    super::antigravity::register_hook(session, cwd).ok()?;
+    let seen = chat_root()?
+        .join("hook-seen")
+        .join(super::antigravity::KIND);
+    let beating = rightkit_fs::private_cached::ensure_dir(&seen).is_ok();
+    if beating {
+        write_heartbeat(&seen, session, event);
+    }
+    let dir = chat_root()?
+        .join("hook-inbox")
+        .join(super::antigravity::KIND)
+        .join(session);
+    let continuation = object
+        .get("continuationActive")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if event == "Stop" && continuation {
+        if beating {
+            write_heartbeat(&seen, session, "StopEnded");
+        }
+        return Some("{}".to_string());
+    }
+    let claims = claim(&dir, false);
+    prune(&dir.join("claimed"));
+    if !claims.refused.is_empty()
+        && let Some(root) = chat_root()
+    {
+        let store = super::store::Store::at_chat_folder(&root);
+        for id in &claims.refused {
+            super::receipts::hook_refused(&store, id);
+        }
+    }
+    let texts: Vec<String> = claims.held.iter().map(|c| c.text.clone()).collect();
+    *emission = (!claims.held.is_empty()).then(|| Emission {
+        dir: dir.clone(),
+        held: claims.held,
+    });
+    if event == "Stop" {
+        if beating && !texts.is_empty() {
+            write_heartbeat(&seen, session, "StopContinued");
+            *stop_beat = Some(StopBeat {
+                seen: seen.clone(),
+                session: session.to_string(),
+            });
+        }
+        if beating && texts.is_empty() {
+            write_heartbeat(&seen, session, "StopEnded");
+        }
+    }
+    Some(agy_reply(event, &texts).to_string())
+}
+
+fn agy_reply(event: &str, texts: &[String]) -> serde_json::Value {
+    if texts.is_empty() {
+        return serde_json::json!({});
+    }
+    let text = format!("{}\n{}", preface(), texts.join("\n\n"));
+    if event == "Stop" {
+        serde_json::json!({"decision":"continue","reason":text})
+    } else {
+        serde_json::json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
+    }
+}
+
+/// Whether a hook actually emitted `id` (a claim alone is not delivery).
+pub(super) fn hook_emitted(harness: &str, session: &str, id: &str) -> bool {
+    if !valid_hook_harness(harness) || !safe_component(session) || !safe_component(id) {
+        return false;
+    }
+    chat_root()
+        .map(|root| {
+            root.join("hook-inbox")
+                .join(harness)
+                .join(session)
+                .join("claimed")
+        })
+        .is_some_and(|claimed| handed_to_chat(&claimed, id, false))
 }
 
 /// Messages a hook run claimed and is about to print: where they were claimed from, and which.
@@ -2017,6 +2154,30 @@ mod harness_tests {
         assert!(!in_time(EMIT_BUDGET + Duration::from_millis(1)));
         // The 10-second wake turn of #855 is well past it.
         assert!(!in_time(Duration::from_millis(10_100)));
+    }
+
+    #[test]
+    fn antigravity_continues_only_for_a_pending_message_and_uses_native_steps() {
+        let messages = vec!["first".to_string(), "second".to_string()];
+        let text = format!("{}\nfirst\n\nsecond", preface());
+        assert_eq!(agy_reply("Stop", &[]), serde_json::json!({}));
+        assert_eq!(
+            agy_reply("Stop", &messages),
+            serde_json::json!({"decision":"continue","reason":text})
+        );
+        for event in ["SessionStart", "PreInvocation"] {
+            assert_eq!(
+                agy_reply(event, &messages),
+                serde_json::json!({"injectSteps":[{"systemMessage":{"systemMessage":text}}]})
+            );
+        }
+    }
+
+    #[test]
+    fn agy_hook_emitted_rejects_invalid_paths() {
+        assert!(!hook_emitted("antigravity", "../conversation", "m-1"));
+        assert!(!hook_emitted("antigravity", "conversation", "../m-1"));
+        assert!(!hook_emitted("not-a-harness", "conversation", "m-1"));
     }
 
     fn seen(pid: u32, name: &str, cmd: &[&str]) -> Seen {
