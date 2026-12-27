@@ -11,6 +11,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "../background-process.mjs";
 
 export const SCAN_EXTENSIONS = new Set([
   ".mjs", ".cjs", ".js", ".jsx", ".mts", ".cts", ".ts", ".tsx", ".sh", ".ps1", ".rs", ".yml", ".yaml", ".py",
@@ -81,12 +82,14 @@ function* walk(root, directory = root) {
 
 /**
  * Scan one source tree. `file` in the result is relative to `root` with forward slashes.
+ * `only` (a set of such paths, see `trackedFiles`) limits the scan to those files.
  * Returns { imports: [{ file, line, subpath }], pathAccesses: [{ file, line, subpath }] }, sorted by file then line.
  */
-export function scanTree(root) {
+export function scanTree(root, only = null) {
   const imports = [];
   const pathAccesses = [];
   for (const full of walk(root)) {
+    if (only && !only.has(path.relative(root, full).split(path.sep).join("/"))) continue;
     let stat;
     try { stat = lstatSync(full); } catch { continue; }
     if (stat.size > MAX_BYTES) continue;
@@ -105,6 +108,13 @@ export function scanTree(root) {
     for (const found of pathAccessesInText(text)) pathAccesses.push({ file, ...found });
   }
   return { imports, pathAccesses };
+}
+
+/** The committed and staged files of the checkout at `root`: a draft that Git does not track is not a consumer yet. */
+export function trackedFiles(root) {
+  const listed = spawnSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  if (listed.status !== 0) throw new Error(`git cannot list the files of ${root}: ${listed.stderr || listed.error}`);
+  return new Set(listed.stdout.split("\0").filter(Boolean));
 }
 
 /** The `exports` key a subpath needs: `./<subpath>`. */
