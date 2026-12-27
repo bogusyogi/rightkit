@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a damaged line in a chat's inbox file was skipped without a word, so its message looked never sent, and it was erased when the file was next shortened. `chat inbox` now says how many are damaged (`damaged` in its JSON, additive), and shortening the file keeps those lines in `<chat>.damaged.jsonl`. Additive: `Store::inbox_damaged`. Tested on Linux only.
+
 ## 0.3.7
 
 - Fixed: a proven `chat send` or `chat reply` was refused when the chat's own call had filtered the output of `chat peers --proof`, so that its transcript shows the proof code quoted in a list or a JSON string and not alone on a line. The code now counts wherever it stands as a word of its own in that output. The exact command, its order and its age are checked as before.

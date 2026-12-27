@@ -2654,6 +2654,7 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     let evicted = store.inbox_evicted(&session);
+    let damaged = store.inbox_damaged(&session).map_err(|e| e.to_string())?;
     // A Codex hook's output the harness may have dropped: the body is still here to read.
     let dropped = chat::codex_hook::unconfirmed(&session);
     if acked {
@@ -2677,7 +2678,7 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
         println!(
             "{}",
             json!({"messages": rows, "receipts": receipt_rows, "unconfirmed": unconfirmed,
-                   "evicted": evicted, "acknowledged": acked && newest.is_some()})
+                   "evicted": evicted, "damaged": damaged, "acknowledged": acked && newest.is_some()})
         );
         return Ok(());
     }
@@ -2698,6 +2699,11 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
     }
     if evicted > 0 {
         println!("{evicted} older messages were dropped to keep the inbox small.");
+    }
+    if damaged > 0 {
+        println!(
+            "{damaged} stored message(s) in this inbox are damaged and cannot be shown; the damaged text is kept."
+        );
     }
     if (!shown.is_empty() || !updates.is_empty() || !dropped.is_empty()) && !acked {
         println!("Shown again next time; add --ack to mark these read.");
