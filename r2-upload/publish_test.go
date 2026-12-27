@@ -268,7 +268,7 @@ func TestAnotherWriterWins(t *testing.T) {
 }
 
 func TestALargeFileGoesUpInParts(t *testing.T) {
-	w, s := newWorld(t)
+	_, s := newWorld(t)
 	path := filepath.Join(t.TempDir(), "large")
 	body := make([]byte, multipartFrom+5)
 	copy(body[partBytes-3:], "across a part")
