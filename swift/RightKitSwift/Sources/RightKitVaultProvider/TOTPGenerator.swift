@@ -141,7 +141,8 @@ public enum TOTPGenerator {
         return TOTPReading(code: code, remainingSeconds: remaining, period: configuration.period)
     }
 
-    public static func hotp(secret: Data, counter: UInt64, algorithm: TOTPAlgorithm, digits: Int) -> String {
+    /// `digits` comes from a `TOTPConfiguration`, which allows 6 to 8.
+    static func hotp(secret: Data, counter: UInt64, algorithm: TOTPAlgorithm, digits: Int) -> String {
         var bigEndian = counter.bigEndian
         let counterData = Data(bytes: &bigEndian, count: MemoryLayout<UInt64>.size)
         let key = SymmetricKey(data: secret)

@@ -137,12 +137,14 @@ private final class FullFakeVaultLibrary: VaultCopyItemLibrary, VaultCopyEnrolLi
 private actor RecordingIdentityStore: IdentityStoreClient {
     var enabled = true
     var replaceGate: ReadGate?
+    var clearGate: ReadGate?
     private(set) var replaces: [[IdentityRecord]] = []
     private(set) var clears = 0
     private(set) var events: [String] = []
 
-    init(replaceGate: ReadGate? = nil) {
+    init(replaceGate: ReadGate? = nil, clearGate: ReadGate? = nil) {
         self.replaceGate = replaceGate
+        self.clearGate = clearGate
     }
 
     func isEnabled() async -> Bool { enabled }
@@ -152,6 +154,7 @@ private actor RecordingIdentityStore: IdentityStoreClient {
         events.append("replace")
     }
     func removeAll() async throws {
+        await clearGate?.pass()
         clears += 1
         events.append("clear")
     }
@@ -466,6 +469,13 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(controller.phase, .unpaired)
         XCTAssertFalse(controller.isUnlocked)
 
+        // An unlock or enrolment asked for before the copy and key are gone is refused, or it would write them back.
+        let unlockedAgain = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(unlockedAgain)
+        let enrolledAgain = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        XCTAssertFalse(enrolledAgain)
+        XCTAssertEqual(controller.phase, .unpaired)
+
         // Release the in-flight refresh; signOut must wait for it and then wipe file, key, and identities.
         await replaceGate.open()
         try await signOutTask.value
@@ -479,6 +489,173 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(keys.removeCount, 1)
         let events = await store.events
         XCTAssertEqual(events, ["replace", "clear"])
+    }
+
+    @MainActor
+    func testAnUnlockAskedForDuringSignOutIsRefused() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let gate = ReadGate()
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore(clearGate: gate)
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: library)
+        let unlocked = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(unlocked)
+
+        let signOut = Task { try await controller.signOut() }
+        await gate.reached()
+
+        let again = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(again)
+        XCTAssertEqual(controller.lastError, "Sign-out is still finishing.")
+
+        await gate.open()
+        try await signOut.value
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vaultURL.path))
+        XCTAssertFalse(keys.exists())
+    }
+
+    @MainActor
+    func testANewVaultIsRefusedWhileAnUnlockIsReadingTheOldKey() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let gate = ReadGate()
+        let keys = MockChooserKeyStore()
+        keys.readGate = gate
+        let store = RecordingIdentityStore()
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: library)
+        let oldKey = keys.storedKey
+        let unlock = Task { await controller.unlockWithBiometry(reason: "Unlock") }
+        await gate.reached()
+
+        do {
+            try await controller.adoptEnrolledVault(sealedVault: Data([9]), rootKey: Data(repeating: 0x33, count: 32))
+            XCTFail("the unlock would write the old key over the new one")
+        } catch let error as ProviderError {
+            guard case .failed = error else { return XCTFail("unexpected error \(error)") }
+        }
+        let enrolled = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        XCTAssertFalse(enrolled)
+
+        await gate.open()
+        let unlocked = await unlock.value
+        XCTAssertTrue(unlocked)
+        XCTAssertEqual(keys.storedKey, oldKey)
+        XCTAssertEqual(try Data(contentsOf: vaultURL), Data([8]))
+    }
+
+    @MainActor
+    func testAnUnlockAskedForWhileANewVaultIsInstalledCannotBringTheOldKeyBack() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let gate = ReadGate()
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore(replaceGate: gate)
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: library)
+        let newKey = Data(repeating: 0x33, count: 32)
+        let adopt = Task { try await controller.adoptEnrolledVault(sealedVault: Data([9]), rootKey: newKey) }
+        await gate.reached()
+
+        let unlocked = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(unlocked)
+        XCTAssertEqual(keys.readReasons, [])
+
+        await gate.open()
+        try await adopt.value
+        XCTAssertTrue(controller.isUnlocked)
+        XCTAssertEqual(keys.storedKey, newKey)
+        let active = try await controller.withActiveRootKey { Data($0.map { $0 }) }
+        XCTAssertEqual(active, newKey)
+    }
+
+    @MainActor
+    func testCancellingAnUnlockAskedForWhileOpenLeavesNoKey() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore()
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: library)
+        var locks = 0
+        controller.registerOnLock { locks += 1 }
+        let opened = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(opened)
+
+        keys.readFailure = .userCancelled
+        let again = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(again)
+        XCTAssertEqual(controller.phase, .locked)
+        XCTAssertFalse(controller.isUnlocked)
+        XCTAssertEqual(locks, 1)
+        do {
+            _ = try await controller.withActiveRootKey { $0 }
+            XCTFail("a session that is not open must not hold a key")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error, .needsApp(.notEnrolled))
+        }
+        let before = await store.replaces.count
+        await controller.notifyVaultMutated()
+        let after = await store.replaces.count
+        XCTAssertEqual(after, before)
+    }
+
+    @MainActor
+    func testAFailedEnrolmentAskedForWhileOpenLeavesNoKey() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore()
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: library)
+        var locks = 0
+        controller.registerOnLock { locks += 1 }
+        let opened = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(opened)
+
+        library.enrolledKey = Data([1])
+        let enrolled = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        XCTAssertFalse(enrolled)
+        XCTAssertEqual(controller.phase, .biometricsInvalidated)
+        XCTAssertFalse(controller.isUnlocked)
+        XCTAssertEqual(locks, 1)
+        do {
+            _ = try await controller.withActiveRootKey { $0 }
+            XCTFail("a session that is not open must not hold a key")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error, .needsApp(.notEnrolled))
+        }
+        let before = await store.replaces.count
+        await controller.notifyVaultMutated()
+        let after = await store.replaces.count
+        XCTAssertEqual(after, before)
     }
 
     // MARK: 5. Vault Browser & Generator View Models
@@ -517,7 +694,14 @@ final class VaultViewModelsTests: XCTestCase {
 
         // Re-unlock and create a passkey in the host app via VaultWriter.
         _ = await session.unlockWithBiometry(reason: "Unlock")
-        let created = try await browser.createPasskey(VaultPasskeyDraft(rpID: "example.com", userName: "alice"))
+        do {
+            _ = try await browser.createPasskey(VaultPasskeyDraft(rpID: "example.com", userName: "alice"))
+            XCTFail("a passkey without the website's request must be refused")
+        } catch let error as ProviderError {
+            guard case .refused = error else { return XCTFail("unexpected error \(error)") }
+        }
+        let created = try await browser.createPasskey(
+            VaultPasskeyDraft(rpID: "example.com", userName: "alice", clientDataHash: Data(repeating: 7, count: 32)))
         XCTAssertEqual(created.credentialID, Data([1, 2, 3]))
 
         // Generator delegates to Rust FFI library.

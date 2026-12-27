@@ -220,15 +220,16 @@ public final class VaultBrowserViewModel<Library: VaultCopyItemLibrary> {
         guard let origin = draft.normalizedOrigin else {
             throw ProviderError.refused("Enter a valid relying party domain.")
         }
+        // Without the website's own request the website never learns of the passkey, so none is made.
+        guard draft.clientDataHash.count == 32 else {
+            throw ProviderError.refused("The website's request is missing. Start again from the website.")
+        }
         let userHandle = draft.userHandle.isEmpty
             ? Data((0..<16).map { _ in UInt8.random(in: 0...255) })
             : draft.userHandle
-        let clientDataHash = draft.clientDataHash.count == 32
-            ? draft.clientDataHash
-            : Data((0..<32).map { _ in UInt8.random(in: 0...255) })
         let request = PasskeyRegistrationRequest(
             rpID: draft.rpID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-            clientDataHash: clientDataHash,
+            clientDataHash: draft.clientDataHash,
             userName: draft.userName.trimmingCharacters(in: .whitespacesAndNewlines),
             userHandle: userHandle,
             supportedAlgorithms: draft.supportedAlgorithms
