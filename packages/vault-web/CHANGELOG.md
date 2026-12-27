@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Added end-to-end WebAuthn PRF remembered-browser unlock wiring:
   - `WasmBindings.vault_open_with_prf` and `VaultWasm.openVaultWithPrf` (zeroes PRF output on every path; adds `unsupported` to `CoreErrorCode`).

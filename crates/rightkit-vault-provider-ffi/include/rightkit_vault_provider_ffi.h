@@ -44,6 +44,7 @@ enum {
     RKVP_DENIED = 10,                // the passkey core or the caller refused (origin, relying party, verification)
     RKVP_COUNTER_NOT_PERSISTABLE = 11, // device-bound passkey: the new counter cannot be stored read-only
     RKVP_NOT_VERIFIED = 12,          // no proof the person was verified for this request
+    RKVP_RECOVERY_REQUIRED = 13,     // an interrupted save is still open: only the owner app may finish it
     RKVP_INTERNAL = 99
 };
 

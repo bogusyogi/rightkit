@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.10
 
 - Fixed: an answer with many unclosed `*`, `_` or `[` marks took time that grew with the square of its length (2.4 s for 128 KiB); each mark is now looked for once. A link address over 4096 characters stays as typed.
 - Fixed: a `*` in a code span that opens an emphasised stretch no longer ends the emphasis.

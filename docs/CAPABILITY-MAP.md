@@ -123,7 +123,7 @@ Capabilities: 356 (57 with fingerprints, 299 declaration-only). Internal owners 
 | desktop-shell | `@rightkit/tauri-shell`, `rightkit-tauri-shell` | advise | declaration-only, fingerprinted | 6 (0 block, 6 advise) | @rightkit/tauri-shell: published 0.1.4 (npm); rightkit-tauri-shell: published 0.8.20 (crates.io) |
 | desktop-tweaks | `rightkit-desktop-tweaks` | none | declaration-only | 0 | rightkit-desktop-tweaks: published 0.3.1 (crates.io) |
 | device-link-core | `rightkit-device-link-core` | none | declaration-only | 0 | rightkit-device-link-core: published 0.1.4 (crates.io) |
-| device-link-host | `rightkit-device-link-host` | none | declaration-only | 0 | rightkit-device-link-host: staged 0.1.1, not published |
+| device-link-host | `rightkit-device-link-host` | none | declaration-only | 0 | rightkit-device-link-host: staged 0.1.2, not published |
 | device-link-reliable | `rightkit-device-link` | none | declaration-only | 0 | rightkit-device-link: published 0.1.0 (crates.io) |
 | device-link-types | `rightkit-device-link-types` | none | declaration-only | 0 | rightkit-device-link-types: published 0.1.4 (crates.io) |
 | device-mesh | `rightkit-mesh` | none | declaration-only | 0 | rightkit-mesh: published 0.2.5 (crates.io) |
@@ -342,7 +342,7 @@ Capabilities: 356 (57 with fingerprints, 299 declaration-only). Internal owners 
 | vault-import-export | `rightkit-vault-import` | none | declaration-only | 0 | rightkit-vault-import: published 0.2.1 (crates.io) |
 | vault-native-host | `rightkit-vault-native-host` | none | declaration-only | 0 | rightkit-vault-native-host: published 0.1.5 (crates.io) |
 | vault-provider | `rightkit-vault-provider` | none | declaration-only | 0 | rightkit-vault-provider: published 0.1.0 (crates.io) |
-| vault-provider-ffi | `rightkit-vault-provider-ffi` | none | declaration-only | 0 | rightkit-vault-provider-ffi: staged 0.2.0, not published |
+| vault-provider-ffi | `rightkit-vault-provider-ffi` | none | declaration-only | 0 | rightkit-vault-provider-ffi: staged 0.2.1, not published |
 | vault-ssh-agent | `rightkit-vault-ssh` | none | declaration-only | 0 | rightkit-vault-ssh: published 0.2.0 (crates.io) |
 | vault-sync | `rightkit-vault-sync` | none | declaration-only | 0 | rightkit-vault-sync: published 0.1.7 (crates.io) |
 | vault-wasm-binding | `rightkit-vault-wasm` | none | declaration-only | 0 | rightkit-vault-wasm: published 0.2.0 (crates.io) |

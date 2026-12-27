@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.10
 
 - Fixed: join and recovery restore flows prepare immutable storage artifacts before touching keychain or sync state, record a crash-reconcilable install intent marker, and roll back partial sync/keychain/vault state on interrupted install before retrying.
 - Additive: cross-target (`native` and `wasm32`) deterministic Known-Answer Test (`kat`) module and test suite covering recovery key canonicalization, lookup IDs, Ed25519 recovery proofs, X25519 key wraps, collection metadata envelopes, and enrolment transcript binding.
+- Requires `rightkit-password-vault` 0.3.7.
 
 ## 0.1.9
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 - Tests for `search`: queries, prefixes, views, ranking and the words for ages.
 

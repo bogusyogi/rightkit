@@ -282,7 +282,8 @@ public final class VaultSessionLockController {
         do {
             var unwrappedKey: Data? = try enrolLibrary.enrol(path: vaultURL.path, password: password, secretKey: secretKey)
             defer { zeroizeOptional(&unwrappedKey) }
-            guard lockGeneration == generation, unwrappedKey?.count == 32 else { return false }
+            guard lockGeneration == generation else { return false }
+            guard unwrappedKey?.count == 32 else { throw ProviderError.failed("the unwrapped key has the wrong length") }
             let sealed = try Data(contentsOf: vaultURL)
             guard var handoffKey = unwrappedKey?.withUnsafeBytes({ Data($0) }) else { return false }
             zeroizeOptional(&unwrappedKey)

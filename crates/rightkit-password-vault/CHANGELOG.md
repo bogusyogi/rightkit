@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.7
 
 - Additive: `RECOVERY_REQUIRED_REASON` and `Error::needs_owner_recovery`; read-only record-store and chooser-index opens fail closed on hot DELETE rollback journals without touching or recovering the database, reserving hot-journal recovery exclusively for `Vault::open_owner`.
 - Additive: explicit unfrozen `CHOOSER_INDEX_FORMAT_VERSION`, `publish_web_chooser_index`, `update_web_chooser_index_for_item`, and `Vault::{attach_web_chooser_index, detach_web_chooser_index, rebuild_web_chooser_index, record_store_identity}` so targeted single-item saves, edits, deletes, conflict resolutions, and imported revisions update the encrypted chooser index incrementally without rescanning the vault.

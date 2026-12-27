@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - **Breaking:** `assembly` now enables the native SQLite record store (`record-store`) by default for all fresh vaults and restores, and `assembly::run_dev_record_store` is removed; existing portable vaults continue to open without on-device migration.
+- Requires `rightkit-password-vault` 0.3.7 and `rightkit-vault-sync` 0.1.10.
 
 ## 0.4.0
 

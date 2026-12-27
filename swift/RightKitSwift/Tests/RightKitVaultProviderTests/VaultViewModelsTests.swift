@@ -423,6 +423,19 @@ final class VaultViewModelsTests: XCTestCase {
     }
 
     @MainActor
+    func testAnUnwrappedKeyOfTheWrongLengthEndsThePassphraseUnlock() async throws {
+        let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let library = FullFakeVaultLibrary()
+        library.enrolledKey = Data(repeating: 0x33, count: 31)
+        let controller = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil, enrolLibrary: library)
+        let unlocked = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        XCTAssertFalse(unlocked)
+        XCTAssertEqual(controller.phase, .biometricsInvalidated)
+        XCTAssertNotNil(controller.lastError)
+    }
+
+    @MainActor
     func testSignOutDuringInFlightSyncHostRefreshWaitsAndLeavesNoVaultCopyOrKeychainKey() async throws {
         let dir = try makeTempDir()
         let vaultURL = dir.appendingPathComponent("vault.rkpv")

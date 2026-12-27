@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8
 
 - Fixed: a rename made while the last one was stamped by another computer's slightly fast clock is the newest again; it lost the next merge.
 - Tests for the shared account names: merging, bad copies and automatic letters.

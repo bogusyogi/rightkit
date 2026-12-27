@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - Tests: added native unit coverage in `session_tests.rs` for `seal_for_prf`, `Core::open_with_prf`, `canary_seal`/`canary_open`, purpose separation, `PairOrder` refusal on non-password-opened cores, `UnlockFailed` on wrong PRF output/context, and `StalePrf` on mismatched collection wraps.
 
