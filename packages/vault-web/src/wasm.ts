@@ -34,7 +34,7 @@ export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
 export const MAX_REVISIONS = 50_000;
 
 export type CoreErrorCode =
-  | "unlock_failed" | "secret_key_needed" | "stale_prf" | "kdf_out_of_range" | "kdf_unsupported" | "format"
+  | "unlock_failed" | "secret_key_needed" | "stale_prf" | "unsupported" | "kdf_out_of_range" | "kdf_unsupported" | "format"
   | "locked" | "unknown" | "invalid" | "conflict" | "memory" | "abi" | "internal"
   | "pair_order" | "recovery_invalid" | "bundle_invalid" | "roster_invalid" | "rollback" | "sync" | "busy";
 
@@ -108,6 +108,7 @@ export interface WasmBindings {
   VaultCore: VaultCoreStatic;
   VaultSync: VaultSyncStatic;
   RecoveryNew: RecoveryStatic;
+  vault_open_with_prf(persistedJson: string, prfOutput: Uint8Array, contextJson: string, kdfSaltHex: string, envelopeJson: string): VaultCoreHandle;
 }
 
 /** One sync step's answer: the status to show, the sync state and the whole vault, for one storage write. */
@@ -201,6 +202,8 @@ export interface VaultCoreAdapter {
 export interface VaultWasm {
   createVault(password: string, kdf: KdfParams, deviceId: string, nowSeconds: number): Promise<{ adapter: VaultCoreAdapter; result: CreateResult }>;
   openVault(persisted: PersistedVault, password: string, secretKeyKit: string | undefined): Promise<VaultCoreAdapter>;
+  /** Open the stored vault with a remembered-browser passkey PRF output. Zeroes `output` on every path. */
+  openVaultWithPrf(persisted: PersistedVault, output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): Promise<VaultCoreAdapter>;
   generatePassword(options: PasswordOptions): Promise<string>;
   startRecovery(code: string, account: string): Promise<RecoveryAdapter>;
 }
@@ -411,6 +414,22 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
         return wrap(wasm.VaultCore.open(encodeForCore(persisted), password, secretKeyKit), wasm.VaultSync);
       } catch (error) {
         return coded(error);
+      }
+    },
+    async openVaultWithPrf(persisted, output, contextJson, kdfSaltHex, envelope) {
+      try {
+        if (output.length !== 32) throw new CoreError("invalid", "The passkey output is not valid.");
+        const wasm = await bindings();
+        if (persisted.meta.format !== VAULT_FORMAT) throw new CoreError("format", "The stored vault has an unknown format.");
+        checkSize(persisted);
+        return wrap(
+          wasm.vault_open_with_prf(encodeForCore(persisted), output, contextJson, kdfSaltHex, JSON.stringify(envelope)),
+          wasm.VaultSync,
+        );
+      } catch (error) {
+        return coded(error);
+      } finally {
+        output.fill(0);
       }
     },
     async generatePassword(options) {

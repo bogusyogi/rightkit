@@ -25,6 +25,8 @@ export interface CommandMap {
   /** First-time setup. Returns the Emergency Kit once; nothing returned here is stored by the UI. */
   enroll: { params: { password: string }; result: { account: string; kit: string } };
   unlock: { params: { password: string; secretKey?: string }; result: WorkerStatus };
+  /** Unlock with a remembered-browser passkey PRF output. The output buffer is transferred and zeroed on every path. */
+  unlock_prf: { params: { output: Uint8Array }; result: WorkerStatus };
   lock: { params: Record<string, never>; result: WorkerStatus };
   /** Search over decrypted titles, user names and origins inside the worker. Results carry ids and row fields only. */
   query_metadata: { params: { query: string; limit?: number }; result: SearchHit[] };

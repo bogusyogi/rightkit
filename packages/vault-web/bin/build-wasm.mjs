@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const CRATE = "rightkit-vault-wasm";
 const OUT_NAME = "rp_wasm";
-const EXPORTS = ["abi_version", "kdf_capacity_kib", "generate_password", "VaultCore"];
+const EXPORTS = ["abi_version", "kdf_capacity_kib", "generate_password", "VaultCore", "vault_open_with_prf"];
 
 /** The exact version (`name = "=x.y.z"`) a manifest pins, or an error. */
 export function pinnedVersion(manifest, name) {

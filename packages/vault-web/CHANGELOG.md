@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Added end-to-end WebAuthn PRF remembered-browser unlock wiring:
+  - `WasmBindings.vault_open_with_prf` and `VaultWasm.openVaultWithPrf` (zeroes PRF output on every path; adds `unsupported` to `CoreErrorCode`).
+  - `unlock_prf` command in `CommandMap` and `startVaultWorker` (accepts optional `enrollDatabase` or `readPrf`, refuses when revoked or mismatched with `stale_prf`, zeroes output on every path).
+  - `VaultClient.call` transfers and zeroes secret `Uint8Array` buffers; `describeVaultError` accepts optional `stalePrf`.
+  - `VaultSession.unlockPrf` shares the same lock-race and unfinished-recovery hold handling as `unlock`.
+  - New `createPrfUnlock` page controller for the unlock screen with honest password + Secret Key fallback when PRF is unsupported, cancelled, or stale.
+  - `rightkit-vault-wasm-build` now also verifies that `vault_open_with_prf` is exported.
+- Added `DEFAULT_AUTO_LOCK_MS` (5 minutes) in `auto-lock.ts` and made `idleMs` optional in `AutoLockOptions` and `VaultSessionOptions`.
+- Added `RevokedGate.recheck()` so other open tabs reconcile a revocation marker immediately when locked via `BroadcastChannel`.
+- Fixed `startEnrollWorker` `prf_begin` on recovered browsers to read sealed `deviceKeys` from the vault store's sync records when no enroll device record exists.
+
 ## 0.4.0
 - Security, not compiled: needs `rightkit-vault-wasm` 0.3.0 (ABI 5), which never reveals the secrets the vault uses itself. Kept secrets of an edited item are now carried over inside the core; the worker reads none.
 - Fixed, not compiled: a code is made from `totp_seed` or `totp`.

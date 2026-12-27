@@ -19,9 +19,10 @@ test("a range is not a pin", () => {
 });
 
 test("a module without a needed export is named", () => {
-  const all = "export function abi_version() {}\nexport function kdf_capacity_kib() {}\nexport function generate_password() {}\nexport class VaultCore {}\n";
+  const all = "export function abi_version() {}\nexport function kdf_capacity_kib() {}\nexport function generate_password() {}\nexport class VaultCore {}\nexport function vault_open_with_prf() {}\n";
   assert.deepEqual(missingExports(all), []);
   assert.deepEqual(missingExports(all.replace("export class VaultCore", "export class VaultCoreX")), ["VaultCore"]);
+  assert.deepEqual(missingExports(all.replace("export function vault_open_with_prf", "export function vault_open_with_prf_x")), ["vault_open_with_prf"]);
 });
 
 test("the tools installed are the wasm target and the CLI of the pinned version", () => {

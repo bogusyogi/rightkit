@@ -410,6 +410,7 @@ export function startEnrollWorker(deps: EnrollWorkerDeps): void {
     const persisted: PersistedVault | undefined = await (await packageStore()).readVault();
     if (!persisted) throw new EnrollError("invalid", copy.noVault);
     const device = await withEnroll((s) => s.readDevice());
+    const vaultSync = await (await packageStore()).readSync();
     // Validation gate: a core is opened with the password AND the Secret Key, here, now. A PRF record can be built from no
     // other starting point, and the core refuses `sealForPrf` on a core that was not opened this way.
     const core = await wasm.openCoreForPrf(persisted, password, secretKey);
@@ -417,9 +418,11 @@ export function startEnrollWorker(deps: EnrollWorkerDeps): void {
     prf.persisted = persisted;
     prf.account = persisted.meta.vaultId;
     prf.deviceId = persisted.meta.deviceId;
-    if (device) {
-      if (device.account !== persisted.meta.vaultId || device.deviceId !== persisted.meta.deviceId) { resetPrf(); throw new EnrollError("invalid"); }
+    if (device && device.account === persisted.meta.vaultId && device.deviceId === persisted.meta.deviceId) {
       prf.deviceKeys = device.keys;
+    } else if (vaultSync.deviceKeys) {
+      // A recovered browser holds its sealed device keys in the vault store's sync records rather than in the enroll store.
+      prf.deviceKeys = vaultSync.deviceKeys;
     }
     prf.prfSalt = hex(randomBytes(32));
     prf.kdfSalt = hex(randomBytes(32));
