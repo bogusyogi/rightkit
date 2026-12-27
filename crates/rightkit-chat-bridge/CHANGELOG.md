@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Codex and Antigravity can prove a single text send or reply with a one-use challenge from `chat peers --proof`. The sending harness must record both the challenge result and a fresh, open call for the exact command. Explicit proof failure sends nothing. Plain commands keep their prior trust level.
+- Unlisted workers keep their harness and short thread ID. A shared process alone still proves no thread. This check relies on the account's harness records like Claude's registry. A local process able to rewrite those records can forge evidence. No user words or process privileges are granted by a thread proof.
+
 ## 0.3.1
 
 - Antigravity desktop and IDE conversations receive messages through native hooks. Only CLI conversations resume through agy. Added IDE discovery, hook installation and typed-turn lookup (bogusyogi/prana#872).

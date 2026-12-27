@@ -1,0 +1,403 @@
+//! A multiplexed process proves the harness, never its thread. For one plain
+//! send, require a fresh roster challenge in that thread's tool output followed
+//! by its exact, still open tool call. A receipt never grants transcript access,
+//! approval, offline reply authority, or a user's words. As for the Claude
+//! registry, the account's own on-disk harness records must be trustworthy.
+
+use super::{Caller, Store, said};
+use serde_json::{Value, json};
+use std::io::{Read, Seek, SeekFrom};
+
+const FOLDER: &str = "thread-proofs";
+const REFUSED: &str = "No fresh matching tool call in this thread. Nothing sent. Run @cli@ chat peers --proof again and use the literal command in its own tool call.";
+
+fn now() -> i64 {
+    rightkit_time::unix_millis_now() / 1000
+}
+
+fn fresh(at: i64, now: i64, ttl: i64) -> bool {
+    (0..=ttl).contains(&now.saturating_sub(at))
+}
+
+fn has_line(text: &str, mark: &str) -> bool {
+    text.lines().any(|line| line == mark)
+}
+
+fn codex_command(p: &Value, cmd: &str) -> bool {
+    match (p["type"].as_str(), p["name"].as_str()) {
+        (Some("function_call"), Some("exec_command")) => p["arguments"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .is_some_and(|args| args["cmd"] == cmd),
+        (Some("custom_tool_call"), Some("exec")) => {
+            // Recognize complete direct calls only. Do not search snippets,
+            // quoted examples or arbitrary programs for a command substring.
+            let Some(input) = p["input"].as_str() else {
+                return false;
+            };
+            let literal = json!(cmd);
+            let invocation = format!("await tools.exec_command({{cmd:{literal}}})");
+            [
+                format!("text(({invocation}).output)"),
+                format!("text({invocation})"),
+            ]
+            .iter()
+            .any(|s| input.trim().trim_end_matches(';') == s)
+        }
+        _ => false,
+    }
+}
+
+fn matches_send(kind: &str, rows: &[Value], mark: &str, cmd: &str, now: i64) -> bool {
+    let mut receipt = false;
+    let mut active = false;
+    for row in rows {
+        if active
+            && (row["type"] == "USER_INPUT"
+                || row["type"] == "turn_context"
+                || row["type"] == "event_msg"
+                    && matches!(
+                        row["payload"]["type"].as_str(),
+                        Some("turn_aborted" | "task_complete" | "turn_complete" | "user_message")
+                    ))
+        {
+            return false;
+        }
+        let (is_result, is_call, time) = match kind {
+            "codex" if row["type"] == "response_item" => {
+                let p = &row["payload"];
+                let result = matches!(
+                    p["type"].as_str(),
+                    Some("custom_tool_call_output" | "function_call_output")
+                );
+                let call = matches!(
+                    p["type"].as_str(),
+                    Some("custom_tool_call" | "function_call")
+                );
+                if active && (call || result) {
+                    return false;
+                }
+                let output = &p["output"];
+                let marked = output.as_str().is_some_and(|s| has_line(s, mark))
+                    || output.as_array().is_some_and(|a| {
+                        a.iter().any(|v| {
+                            v["type"] == "input_text"
+                                && v["text"].as_str().is_some_and(|s| has_line(s, mark))
+                        })
+                    });
+                (
+                    result && marked,
+                    call && codex_command(p, cmd),
+                    &row["timestamp"],
+                )
+            }
+            "antigravity" if row["source"] == "MODEL" => {
+                if active {
+                    return false;
+                }
+                let output = row["type"] == "GENERIC"
+                    && row["status"] == "DONE"
+                    && row["exit_code"] == 0
+                    && row["content"].as_str().is_some_and(|s| has_line(s, mark));
+                let call = row["type"] == "PLANNER_RESPONSE"
+                    && row["tool_calls"].as_array().is_some_and(|a| {
+                        let [tool] = a.as_slice() else { return false };
+                        let arg = &tool["args"]["CommandLine"];
+                        tool["name"] == "run_command"
+                            && (arg == cmd
+                                || arg.as_str().is_some_and(|s| {
+                                    serde_json::from_str::<String>(s).is_ok_and(|c| c == cmd)
+                                }))
+                    });
+                (output, call, &row["created_at"])
+            }
+            _ => continue,
+        };
+        if is_result {
+            if receipt {
+                return false;
+            }
+            receipt = true;
+        }
+        if is_call {
+            if !receipt
+                || active
+                || !time
+                    .as_str()
+                    .and_then(rightkit_time::DateTime::parse_rfc3339)
+                    .is_some_and(|at| fresh(at.unix_seconds(), now, 30))
+            {
+                return false;
+            }
+            active = true;
+        }
+    }
+    active
+}
+
+fn transcript(kind: &str, session: &str) -> Option<Vec<Value>> {
+    if !said::valid_id(session) {
+        return None;
+    }
+    let home = super::account_home();
+    let (path, root) = match kind {
+        "codex" => {
+            let path = said::codex_rollout(session)?;
+            if !path
+                .file_name()?
+                .to_str()?
+                .ends_with(&format!("-{session}.jsonl"))
+            {
+                return None;
+            }
+            (path, home.join(".codex/sessions"))
+        }
+        "antigravity" => (said::antigravity_transcript(session)?, home.join(".gemini")),
+        _ => return None,
+    };
+    let canonical = path.canonicalize().ok()?;
+    let relative = path.strip_prefix(&root).ok()?;
+    if !relative
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+        || canonical != root.canonicalize().ok()?.join(relative)
+    {
+        return None;
+    }
+    let mut file = std::fs::File::open(canonical).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let start = meta.len().saturating_sub(1024 * 1024);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 1024 * 1024 {
+        return None;
+    }
+    bytes
+        .split(|b| *b == b'\n')
+        .skip(usize::from(start != 0))
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).ok())
+        .collect()
+}
+
+thread_local! {
+    // Only identify() can set the nearest harness. The send trace is unique
+    // per command. It never changes Caller.detected, even inside this scope.
+    static HARNESS: std::cell::RefCell<Option<(String,String)>> = const { std::cell::RefCell::new(None) };
+    static SEND: std::cell::RefCell<Option<(String,String,String)>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn remember(entry: Option<(&str, &str)>) {
+    HARNESS
+        .with(|slot| *slot.borrow_mut() = entry.map(|(id, kind)| (id.to_owned(), kind.to_owned())));
+}
+
+pub(super) fn harness(id: &str) -> Option<String> {
+    HARNESS.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|(session, _)| session == id)
+            .map(|(_, kind)| kind.clone())
+    })
+}
+
+fn sender(caller: &Caller) -> Result<String, String> {
+    harness(&caller.id)
+        .filter(|kind| {
+            matches!(kind.as_str(), "codex" | "antigravity")
+                && !caller.detected
+                && caller.id != super::CLI_CALLER_ID
+                && said::valid_id(&caller.id)
+        })
+        .ok_or_else(|| "This proof needs a Codex or Antigravity tool call.".into())
+}
+
+pub(super) fn issue(store: &Store, caller: &Caller) -> Result<String, String> {
+    let kind = sender(caller)?;
+    let nonce = super::new_trace_id();
+    let path = store.record_path(FOLDER, &caller.id);
+    store
+        .save_thread_proof(
+            &path,
+            &json!({"nonce":nonce,"at":now(),"session":caller.id,"kind":kind}),
+        )
+        .map_err(|_| "Could not save a one-use chat proof.")?;
+    Ok(format!("chat-proof {nonce}"))
+}
+
+pub(super) fn verify(
+    store: &Store,
+    caller: &Caller,
+    trace: &str,
+    verb: &str,
+    nonce: &str,
+    to: &str,
+    body: &str,
+) -> Result<(), String> {
+    let kind = sender(caller)?;
+    let path = store.record_path(FOLDER, &caller.id);
+    let at = now();
+    let record: Value = store.read_record(&path).ok_or(REFUSED)?;
+    if nonce.len() != 36
+        || !nonce.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
+        || record["session"] != caller.id
+        || record["kind"] != kind
+        || record["nonce"] != nonce
+        || !record["at"].as_i64().is_some_and(|ts| fresh(ts, at, 120))
+        || [to, body]
+            .iter()
+            .any(|s| s.is_empty() || s.contains(['\'', '\r', '\n']))
+    {
+        return Err(REFUSED.into());
+    }
+    let cli = &super::brand::brand().cli;
+    let cmd = format!("{cli} chat {verb} --proof {nonce} '{to}' -- '{body}'");
+    let mark = format!("chat-proof {nonce}");
+    let rows = transcript(&kind, &caller.id).ok_or(REFUSED)?;
+    if !matches_send(&kind, &rows, &mark, &cmd, at) {
+        return Err(REFUSED.into());
+    }
+    store
+        .consume_thread_proof(&path, &record)
+        .map_err(|_| REFUSED)?;
+    SEND.with(|slot| *slot.borrow_mut() = Some((trace.to_owned(), caller.id.clone(), kind)));
+    super::trace::mark(store, trace, "sender.proof", "live_thread_call");
+    Ok(())
+}
+
+pub(super) fn take(trace: &str, session: &str) -> Option<String> {
+    SEND.with(|slot| {
+        slot.borrow_mut()
+            .take()
+            .filter(|(id, s, _)| id == trace && s == session)
+            .map(|(_, _, kind)| kind)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const MARK: &str = "chat-proof 11fda3b0-3a41-40b6-8a15-51c053159b5e";
+    const CMD: &str =
+        "pulse chat send --proof 11fda3b0-3a41-40b6-8a15-51c053159b5e 'prana' -- 'report'";
+
+    #[test]
+    fn codex_requires_the_actual_open_send_after_its_own_tool_result() {
+        let output = json!({"type":"response_item","payload":{"type":"custom_tool_call_output",
+            "call_id":"prev","output":[{"type":"input_text","text":format!("peers\n{MARK}\n")}]}});
+        let input = format!(
+            "text((await tools.exec_command({{cmd:{}}})).output)",
+            json!(CMD)
+        );
+        let call = json!({"type":"response_item","timestamp":"2026-01-01T00:00:00Z",
+            "payload":{"type":"custom_tool_call","name":"exec","call_id":"send1","input":input}});
+        let end = json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"send1"}});
+        let live = [output.clone(), call.clone()];
+        assert!(matches_send("codex", &live, MARK, CMD, 1767225600));
+        assert!(!matches_send("codex", &live, MARK, CMD, 1767225660));
+        assert!(!matches_send("codex", &live, MARK, "other", 1767225600));
+        assert!(!matches_send(
+            "codex",
+            &live,
+            "other thread",
+            CMD,
+            1767225600
+        ));
+        assert!(!matches_send(
+            "codex",
+            std::slice::from_ref(&call),
+            MARK,
+            CMD,
+            1767225600
+        ));
+        assert!(!matches_send(
+            "codex",
+            &[output.clone(), call.clone(), call.clone()],
+            MARK,
+            CMD,
+            1767225600
+        ));
+        assert!(!matches_send(
+            "codex",
+            &[output, call, end],
+            MARK,
+            CMD,
+            1767225600
+        ));
+    }
+
+    #[test]
+    fn agy_requires_one_live_model_command_and_a_prior_tool_receipt() {
+        let output = json!({"type":"GENERIC","source":"MODEL","status":"DONE","exit_code":0,
+            "content":format!("Command output:\n{MARK}\n")});
+        let call = json!({"type":"PLANNER_RESPONSE","source":"MODEL","created_at":"2026-01-01T00:00:00Z",
+            "tool_calls":[{"name":"run_command","args":{"CommandLine":json!(CMD).to_string()}}]});
+        assert!(matches_send(
+            "antigravity",
+            &[output.clone(), call.clone()],
+            MARK,
+            CMD,
+            1767225600
+        ));
+        assert!(!matches_send(
+            "antigravity",
+            &[output.clone(), call.clone(), output.clone()],
+            MARK,
+            CMD,
+            1767225600
+        ));
+        let mut wrong = call.clone();
+        wrong["source"] = json!("USER");
+        assert!(!matches_send(
+            "antigravity",
+            &[output, wrong],
+            MARK,
+            CMD,
+            1767225600
+        ));
+    }
+
+    #[test]
+    fn terminal_and_cross_thread_claims_have_no_proof() {
+        let mut caller = Caller {
+            id: "worker".into(),
+            name: "worker".into(),
+            reply_socket: None,
+            detected: false,
+        };
+        remember(None);
+        assert!(sender(&caller).is_err());
+        remember(Some(("parent", "codex")));
+        assert!(sender(&caller).is_err());
+        caller.id = "parent".into();
+        assert_eq!(sender(&caller).unwrap(), "codex");
+        assert!(take("other", "parent").is_none());
+        remember(None);
+    }
+
+    #[test]
+    fn new_challenge_replaces_the_previous_one_and_consumption_is_exclusive() {
+        let root = std::env::temp_dir().join(super::super::new_trace_id());
+        let store = Store::new(&root);
+        let path = store.record_path(FOLDER, "worker");
+        let old = json!({"nonce":"first"});
+        let current = json!({"nonce":"next"});
+        store.save_thread_proof(&path, &old).unwrap();
+        store.save_thread_proof(&path, &current).unwrap();
+        assert!(store.consume_thread_proof(&path, &old).is_err());
+        let consumed = std::thread::scope(|scope| {
+            let other = scope.spawn(|| store.consume_thread_proof(&path, &current).is_ok());
+            let one = store.consume_thread_proof(&path, &current).is_ok();
+            (one, other.join().unwrap())
+        });
+        assert_ne!(consumed.0, consumed.1);
+        assert!(store.consume_thread_proof(&path, &current).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

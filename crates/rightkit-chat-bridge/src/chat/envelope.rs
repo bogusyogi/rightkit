@@ -93,8 +93,8 @@ pub struct Envelope {
     /// The host app (`Envelope::stamped`), never from the body. Left out of the JSON when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<UserWords>,
-    /// Set by the sending host app when it proved the sending chat from the calling process
-    /// (`Caller::detected`), never from a flag or the environment. The receiver believes it
+    /// Set for a process-proven caller or a single verified live thread call.
+    /// Only process proof can stamp user words. The receiver believes it
     /// only on an envelope from this computer or one whose signature verifies.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verified: bool,
