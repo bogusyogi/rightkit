@@ -88,7 +88,7 @@ func (s *Session) Refusal(method string, params map[string]any) (accepted bool, 
 	if err := s.config.refuseNever(orders); err != nil {
 		return false, "", "", err
 	}
-	answer, err := qa(s.config, "do", nil, orders)
+	answer, err := qa(s.config, "do", nil, s.config.addressed(orders))
 	if err != nil {
 		return false, "", "", fmt.Errorf("right-ctl qa do did not carry the %s order: %w", method, err)
 	}
