@@ -240,7 +240,7 @@ impl Core {
 pub struct EmbeddedConfig {
     /// Absolute path to a verified libmpv.
     pub library: PathBuf,
-    /// A handle from [`crate::surface::create_child`]. `None` plays sound only.
+    /// A handle from `crate::surface::create_child`. `None` plays sound only.
     pub view: Option<i64>,
 }
 
