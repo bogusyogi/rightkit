@@ -40,7 +40,8 @@ fn ask(engine: &Engine, method: &str, params: Value) -> Value {
         extension_id: "synthetic".to_string(),
     };
     let request = json!({ "v": 1, "id": "1", "method": method, "params": params });
-    let reply = Host::new(engine, caller).handle(request.to_string().as_bytes());
+    let reply =
+        Host::new("com.example.vault", engine, caller).handle(request.to_string().as_bytes());
     serde_json::from_slice(&reply).unwrap_or_default()
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** requires `rightkit-vault-native-host` 0.2.0; `EngineConfig::browsers` exposes `BrowserCommands`, whose `BrowserCommands::new` and `BrowserCommands::for_copy` now require the app's native-messaging `host_name` argument.
+
 ## 0.2.2
 
 - Additive: `assembly::VaultFiles::STANDARD`. Moved from RightPass. Not compiled.

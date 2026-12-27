@@ -22,6 +22,8 @@ use crate::{serve_stdio, AgentServerConfig, DaemonEngine, EngineOptions, Session
 pub struct Program<'a> {
     /// The program's name, in the usage text and before an error.
     pub name: &'a str,
+    /// The MCP server name reported in `initialize`.
+    pub server_name: &'a str,
     /// The engine's local service name.
     pub service: &'a str,
     /// The `hello` label of the agent endpoint.
@@ -87,8 +89,12 @@ fn serve(program: &Program<'_>, args: impl IntoIterator<Item = OsString>) -> Res
         .map_err(|_| "the host executable could not be located".to_string())?;
     let options = EngineOptions::new(program.service, program.app, expect).suite(suite);
     let engine = Arc::new(DaemonEngine::new(options));
-    serve_stdio(AgentServerConfig::new(engine, declaration))
-        .map_err(|_| "the MCP server stopped with an error".to_string())
+    serve_stdio(AgentServerConfig::new(
+        program.server_name,
+        engine,
+        declaration,
+    ))
+    .map_err(|_| "the MCP server stopped with an error".to_string())
 }
 
 /// Runs the server until its input ends, `args` being the words after the program name. Exits 0, or 2 with one line on
@@ -115,6 +121,7 @@ mod tests {
     fn program(broker: Option<&'static str>) -> Program<'static> {
         Program {
             name: "tv-mcp",
+            server_name: "tv-vault-mcp",
             service: "tv-vault",
             app: "tv-agent",
             engine: "tv-engine",

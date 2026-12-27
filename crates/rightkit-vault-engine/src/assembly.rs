@@ -411,8 +411,14 @@ mod tests {
             data_root: || Err("no store may open here".to_string()),
             identity: || "sample",
             browsers: |data, window| {
-                BrowserCommands::new("sample-host", data.join("hosts"), false, "refused")
-                    .serve_changes(window)
+                BrowserCommands::new(
+                    "com.example.vault",
+                    "sample-host",
+                    data.join("hosts"),
+                    false,
+                    "refused",
+                )
+                .serve_changes(window)
             },
             vault: || Err("no vault may open here".to_string()),
             notice: |_| {},

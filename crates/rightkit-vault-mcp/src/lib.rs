@@ -1,4 +1,4 @@
-//! `rightkit-vault-mcp`: the RightPass agent surface (work order W4-04).
+//! `rightkit-vault-mcp`: the vault agent surface (work order W4-04).
 //!
 //! An agent uses a credential and never reads it. This crate is the facade that lets an MCP-capable
 //! agent, CodeRight or Prana ask for that, and nothing more:
@@ -44,5 +44,5 @@ pub use program::{run_program, Program};
 pub use provider::VaultToolProvider;
 pub use schema::{validate_args, ToolCatalog, TOOL_NAMES};
 pub use sdk::{AgentClient, AuthRequest, BrowserLogin, ServiceCall, SshSign};
-pub use server::{build_host, serve_stdio, AgentServerConfig, MAX_FRAME_BYTES, SERVER_NAME};
+pub use server::{build_host, serve_stdio, AgentServerConfig, MAX_FRAME_BYTES};
 pub use types::{ReceiptView, ServiceInfo, SessionDeclaration, ToolOutcome, ToolStatus};

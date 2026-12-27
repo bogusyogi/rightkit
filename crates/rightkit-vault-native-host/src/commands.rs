@@ -21,6 +21,7 @@ const NOT_LOCATED: &str = "the program could not be located";
 /// Registers the host with the user's browsers for one engine process. It only reports until
 /// [`BrowserCommands::serve_changes`] says otherwise.
 pub struct BrowserCommands {
+    host_name: String,
     host_program: String,
     windows_manifests: PathBuf,
     owns_host: bool,
@@ -30,16 +31,18 @@ pub struct BrowserCommands {
 }
 
 impl BrowserCommands {
-    /// `host_program` is the host's name without `.exe`; `windows_manifests` is where the manifests go on
-    /// Windows. Browsers know one host by its name, so only a copy that `owns_host` may change which
-    /// program they start; any other is refused with `refusal`.
+    /// `host_name` is the native-messaging host name; `host_program` is the host's name without `.exe`;
+    /// `windows_manifests` is where the manifests go on Windows. Browsers know one host by its name, so only a copy
+    /// that `owns_host` may change which program they start; any other is refused with `refusal`.
     pub fn new(
+        host_name: impl Into<String>,
         host_program: impl Into<String>,
         windows_manifests: PathBuf,
         owns_host: bool,
         refusal: impl Into<String>,
     ) -> BrowserCommands {
         BrowserCommands {
+            host_name: host_name.into(),
             host_program: host_program.into(),
             windows_manifests,
             owns_host,
@@ -52,13 +55,20 @@ impl BrowserCommands {
     /// [`BrowserCommands::new`] for an app with more than one copy on a machine: only the installed copy owns the
     /// host, so a tester copy cannot redirect the owner's extension.
     pub fn for_copy<I: PartialEq>(
+        host_name: impl Into<String>,
         host_program: impl Into<String>,
         windows_manifests: PathBuf,
         copy: &I,
         installed: &I,
         refusal: impl Into<String>,
     ) -> BrowserCommands {
-        BrowserCommands::new(host_program, windows_manifests, copy == installed, refusal)
+        BrowserCommands::new(
+            host_name,
+            host_program,
+            windows_manifests,
+            copy == installed,
+            refusal,
+        )
     }
 
     /// Whether this caller may also install and remove.
@@ -96,9 +106,9 @@ impl BrowserCommands {
             .ok_or_else(|| JobError::new(REFUSED, NOT_LOCATED))?;
         let host = folder.join(executable_name(&self.host_program));
         let done = self.places().and_then(|locations| match method {
-            INSTALL => register::install(&manifest_dir(folder), &host, &locations),
-            REMOVE => register::uninstall(&host, &locations),
-            _ => register::status(&host, &locations),
+            INSTALL => register::install(&self.host_name, &manifest_dir(folder), &host, &locations),
+            REMOVE => register::uninstall(&self.host_name, &host, &locations),
+            _ => register::status(&self.host_name, &host, &locations),
         });
         done.map(|report| answer(&report))
             .map_err(|error| JobError::new(REFUSED, error.to_string()))
@@ -155,9 +165,15 @@ mod tests {
     }
 
     fn commands(owns_host: bool, changes: bool) -> BrowserCommands {
-        BrowserCommands::new("rk-test-host", PathBuf::from("unused"), owns_host, REFUSAL)
-            .serve_changes(changes)
-            .locations(nowhere())
+        BrowserCommands::new(
+            "com.example.vault",
+            "rk-test-host",
+            PathBuf::from("unused"),
+            owns_host,
+            REFUSAL,
+        )
+        .serve_changes(changes)
+        .locations(nowhere())
     }
 
     fn call(set: &BrowserCommands, method: &str, dry_run: bool) -> JobResult<Value> {
@@ -201,6 +217,7 @@ mod tests {
     fn only_the_installed_copy_owns_the_browsers_host() {
         let of = |copy: (&str, &str)| {
             BrowserCommands::for_copy(
+                "com.example.vault",
                 "rk-test-host",
                 PathBuf::from("unused"),
                 &copy,

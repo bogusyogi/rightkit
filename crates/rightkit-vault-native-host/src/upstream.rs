@@ -1,7 +1,7 @@
 //! The host's side of the vault broker.
 //!
 //! [`Upstream`] is the one thing the protocol layer calls, so the matching rules can be proved offline against an
-//! in-memory stand-in. [`BrokerUpstream`] is the real one: it connects to the engine's broker as the `rp-extension`
+//! in-memory stand-in. [`BrokerUpstream`] is the real one: it connects to the engine's broker as the app's extension
 //! app and verifies the OS-reported executable of the listening process before the first byte is written
 //! (`Client::connect_expecting`), the same trust the CLI client uses. It reads no environment variable and never
 //! honours a suite override.
@@ -19,7 +19,7 @@ use rightkit_daemon::{
 };
 use serde_json::Value;
 
-/// The broker methods this host may call, and the list the broker must give the `rp-extension` app. Nothing else is
+/// The broker methods this host may call, and the list the broker must give the extension app label. Nothing else is
 /// reachable through [`BrokerUpstream`], whatever the protocol layer asks.
 ///
 /// * `vault.status`: whether a vault exists and is unlocked.
@@ -118,9 +118,9 @@ pub trait Upstream {
 /// How to reach the engine.
 #[derive(Debug, Clone)]
 pub struct UpstreamConfig {
-    /// The broker's service name, for example `rightpass-vault`.
+    /// The broker's service name, for example `vault`.
     pub service: String,
-    /// The `hello` app label, [`crate::BROKER_APP`].
+    /// The `hello` app label the app assigns to its browser extension host.
     pub app: String,
     /// The engine executable's bare file name, expected in this host's own directory.
     pub engine_file_name: String,

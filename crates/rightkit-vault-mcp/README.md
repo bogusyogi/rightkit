@@ -1,13 +1,13 @@
 # rightkit-vault-mcp
 
-The agent surface of RightPass: a typed-tools-only MCP server over stdio, and a thin Rust SDK that calls the same tools. An agent can use a credential. It can never read one.
+The agent surface of a RightKit vault: a typed-tools-only MCP server over stdio, and a thin Rust SDK that calls the same tools. An agent can use a credential. It can never read one.
 
 **Status: unreviewed.** No independent security review has been done. Use synthetic credentials until one has passed.
 
 ## What it does
 
 - `serve_stdio(AgentServerConfig)` / `build_host`: an MCP server with exactly the tools of `schemas/mcp-tools.json` (embedded in `src/mcp-tools.json`, served verbatim by `tools/list`). The set of names is pinned: `list_services`, `auth_request`, `auth_status`, `service_call`, `browser_login`, `cancel_request`, `receipt_get`, `ssh_sign`. A definition file with another tool does not load, and an admission hook refuses any name outside the set.
-- **No vault search, no generic HTTP, no process tool, no clipboard, no approval tool, no plaintext read.** `rp run` is a CLI feature for the owner and is not here.
+- **No vault search, no generic HTTP, no process tool, no clipboard, no approval tool, no plaintext read.**
 - Each tool checks its arguments against its own `inputSchema` first (unknown property, missing required, wrong type: refused with `-32602`), then by kind (aliases, task and request IDs, actions: `A-Z a-z 0-9 . _ : -`; targets: no space, 512 bytes; text: no control character). `params` is flat: strings, integers, booleans.
 - `service_call` is one engine call, `vault.agent.call`. The engine runs the connector gateway in its own process: it plans the request, runs `policy::authorize` on the exact host, method and canonical path with its own clock and grants, reads the credential field out of the unlocked vault only after an allow, sends the request, and answers with the allow-listed, redacted result and a receipt id. An approval-required call sends nothing; the engine files the pending request itself and returns its ID for `auth_status`.
 - Every answer is a `ToolOutcome`: `status`, IDs, an error code from a fixed set, and at most the connector's allow-listed redacted `result`, a `ReceiptView`, a service list or a signature. The engine's answers are parsed into types that name the kept fields (a field this crate does not name is dropped), strings are bounded, and a receipt view is refused unless it is this principal's.

@@ -3215,9 +3215,9 @@
       "pkId": "PK268",
       "id": "ci/consumers/rightkit-vault-mcp/src/main.rs",
       "files": {
-        "Cargo.toml": "cbf64075ad02b014572419e7082f2d6bc3336797a2e684c93c2ce85920ade66f",
+        "Cargo.toml": "b8879ed17ae3e7ae4c3e773456d630ed6b053b6d9c9986478da8a34ebf10d5b7",
         "README.md": "f1581ec0b2c5ab1047751daf974031858f9b78f9f54ad467c39a3ec97dd88cc9",
-        "src/main.rs": "f4cf97c07e62f2bc13e1246b56fff588b65330c673e34866c52bdfa8d08607ae",
+        "src/main.rs": "7e2c3aec65eb1b35d3b0ce8f446d9639ea6cecc93712636c270536fe5a214030",
         "mcp-tools.json": "f5e6e01a7da9bb103997314ff12bedace83eff03dc5e9a600624f52b1f3ac10d"
       }
     },
@@ -3225,9 +3225,9 @@
       "pkId": "PK269",
       "id": "ci/consumers/rightkit-vault-native-host/src/main.rs",
       "files": {
-        "Cargo.toml": "4a152f1ed5eb4d316ca2e4c03940f754404c81a50e6e3b6e5f2c9f0b5f716f19",
+        "Cargo.toml": "6ed7912c0f5bc2a59f2ae9a351e23ca41ed92a59573dd69a01dc541ffe344c10",
         "README.md": "c004a8cd9744e3e5f1db448baa94cbf1fbd5244052d2a36ed8635c0753e30c2f",
-        "src/main.rs": "f3a78e395df46b7649dbc27974b42816e98d738fdd5a20ca160493b9e600ca81"
+        "src/main.rs": "1b2a8dddc27a4e29528929cf86382cfbe04dd251b1e7e760442b2eec9bd269f6"
       }
     },
     "rightkit-vault-ssh": {
@@ -5147,7 +5147,7 @@
       "pkId": "PK278",
       "id": "ci/consumers/rightkit-vault-engine/src/main.rs",
       "files": {
-        "Cargo.toml": "6e567e922a98d49bfd7aca1304f0b7eba8041161b8186c5b7b193efcfa1beacf",
+        "Cargo.toml": "b1752efeaf0990a73aa3691db763ec36f0b3c7899113854c00e3fca37ba97947",
         "README.md": "b93a8d75e6f8eab05e3fdd115c85173d1d91f205f3797eaf7e57287856d966ec",
         "src/main.rs": "3a27b1a8946ea028b386c75caa1165654a3352b55b5f866bc20bbcd065acf4d4"
       }

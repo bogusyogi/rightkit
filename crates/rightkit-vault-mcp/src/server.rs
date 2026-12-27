@@ -16,13 +16,10 @@ use rightkit_mcp::{
     ServerOptions, ToolDescriptor,
 };
 
-/// The name the server reports in `initialize`.
-pub const SERVER_NAME: &str = "rightpass-vault-mcp";
-
 /// One request frame, at most. Tool arguments are small; a frame this large is not a tool call.
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
 
-const INSTRUCTIONS: &str = "RightPass lets you use a credential. It never lets you read one. \
+const INSTRUCTIONS: &str = "This vault lets you use a credential. It never lets you read one. \
 Ask for access with auth_request, poll it with auth_status, then run a typed action with \
 service_call. No tool returns a password, token, key or cookie, and there is no tool that \
 searches the vault, sends arbitrary HTTP, runs a process or approves a request. The owner \
@@ -31,15 +28,21 @@ auth_request answers confirmed_per_call, there is nothing to approve ahead: call
 and the owner confirms that exact request. An unknown_outcome may already have reached the \
 service: do not repeat the call. A halted answer means the owner stopped agent access: stop.";
 
-/// What the server needs: the engine link and the principal this session declares.
+/// What the server needs: the app's MCP server name, the engine link and the principal this session declares.
 pub struct AgentServerConfig {
+    server_name: String,
     engine: Arc<dyn EngineLink>,
     declaration: SessionDeclaration,
 }
 
 impl AgentServerConfig {
-    pub fn new(engine: Arc<dyn EngineLink>, declaration: SessionDeclaration) -> Self {
+    pub fn new(
+        server_name: impl Into<String>,
+        engine: Arc<dyn EngineLink>,
+        declaration: SessionDeclaration,
+    ) -> Self {
         AgentServerConfig {
+            server_name: server_name.into(),
             engine,
             declaration,
         }
@@ -71,14 +74,16 @@ pub fn build_host(config: AgentServerConfig) -> Result<ServerHost, VaultMcpError
         batch_policy: BatchPolicy::Reject,
         ..ServerOptions::default()
     };
-    Ok(
-        ServerHost::new(SERVER_NAME, env!("CARGO_PKG_VERSION"), Arc::new(provider))
-            .with_admission(Arc::new(PinnedTools))
-            .with_request_validation(RequestValidation::Strict)
-            .with_options(options)
-            .with_max_stdio_frame_bytes(MAX_FRAME_BYTES)
-            .with_instructions(INSTRUCTIONS),
+    Ok(ServerHost::new(
+        &config.server_name,
+        env!("CARGO_PKG_VERSION"),
+        Arc::new(provider),
     )
+    .with_admission(Arc::new(PinnedTools))
+    .with_request_validation(RequestValidation::Strict)
+    .with_options(options)
+    .with_max_stdio_frame_bytes(MAX_FRAME_BYTES)
+    .with_instructions(INSTRUCTIONS))
 }
 
 /// Serve MCP over the process's stdin and stdout until the client closes stdin.
