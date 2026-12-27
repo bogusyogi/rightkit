@@ -120,3 +120,19 @@ fn windows_terminal_targets_are_editable_paste_targets() {
         Some("CabinetWClass"),
     ));
 }
+
+#[test]
+fn the_destination_is_the_app_at_recording_start_then_the_one_at_stop() {
+    let app = |process_id| TargetSnapshot {
+        process_id,
+        ..empty_target()
+    };
+    let mut focus = FocusTracker::new();
+    assert_eq!(focus.destination_pid(), None);
+    focus.captured = Some(app(Some(7)));
+    assert_eq!(focus.destination_pid(), Some(7));
+    focus.set_recording_start_target(Some(app(None)));
+    assert_eq!(focus.destination_pid(), Some(7));
+    focus.set_recording_start_target(Some(app(Some(9))));
+    assert_eq!(focus.destination_pid(), Some(9));
+}

@@ -226,7 +226,8 @@ impl FocusTracker {
     pub fn focused_field_context_for_captured_target(&self) -> Option<FocusedFieldContext> {
         #[cfg(target_os = "windows")]
         {
-            focused_field_context(FIELD_CONTEXT_MAX_CHARS)
+            let pid = self.destination_pid().map(|pid| pid as i32);
+            focused_field_context_scoped(pid, FIELD_CONTEXT_MAX_CHARS)
         }
         #[cfg(target_os = "macos")]
         {
@@ -234,13 +235,18 @@ impl FocusTracker {
             // has no AppKit run loop, so its own NSWorkspace frontmost lookup
             // is frozen at the process that launched it (the shell): ~100 of
             // 100 stop-time reads since 0.1.170 targeted the app itself.
-            let pid = self
-                .start_target
-                .as_ref()
-                .and_then(|target| target.process_id)
-                .or_else(|| self.captured.as_ref()?.process_id)? as i32;
+            let pid = self.destination_pid()? as i32;
             focused_field_context_for_pid(pid, FIELD_CONTEXT_MAX_CHARS)
         }
+    }
+
+    /// The app dictation goes to: the one in front when recording started, else the one at stop.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    fn destination_pid(&self) -> Option<u32> {
+        self.start_target
+            .as_ref()
+            .and_then(|target| target.process_id)
+            .or_else(|| self.captured.as_ref()?.process_id)
     }
 
     pub fn current_target(&self) -> Option<TargetSnapshot> {
@@ -451,7 +457,15 @@ where
 /// rejected before either value is read.
 #[cfg(target_os = "windows")]
 pub(crate) fn focused_field_context(max_chars: usize) -> Option<FocusedFieldContext> {
-    use rightkit_automation::win::uia::focused_field_context as read;
+    focused_field_context_scoped(None, max_chars)
+}
+
+/// With `pid`, reads only while that process owns the foreground window.
+#[cfg(target_os = "windows")]
+fn focused_field_context_scoped(pid: Option<i32>, max_chars: usize) -> Option<FocusedFieldContext> {
+    use rightkit_automation::win::uia::{
+        focused_field_context as read, focused_field_context_for as read_for,
+    };
 
     // RightKit's probe refuses password and non-editable elements and bounds
     // both text paths to `max_chars`. Chromium materializes its accessibility
@@ -459,7 +473,10 @@ pub(crate) fn focused_field_context(max_chars: usize) -> Option<FocusedFieldCont
     // after 140 ms, inside the same bounded worker call.
     bounded_uia_probe("focused_field_context", move || {
         let attempt = |max_chars: usize| {
-            let text = read(max_chars)?;
+            let text = match pid {
+                Some(pid) => read_for(pid, max_chars),
+                None => read(max_chars),
+            }?;
             focused_field_context_from_values(
                 false,
                 None,
