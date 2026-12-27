@@ -23,7 +23,7 @@ type credential struct {
 // windowsCredential reads one entry of the signed-in person's Credential Manager. Over SSH Windows gives none.
 func windowsCredential(service, account string) string {
 	library := syscall.NewLazyDLL("advapi32.dll")
-	target, err := syscall.UTF16PtrFromString(service + "/" + account[strings.LastIndex(account, `\\`)+1:])
+	target, err := syscall.UTF16PtrFromString(service + "/" + account[strings.LastIndex(account, `\`)+1:])
 	if err != nil {
 		return ""
 	}
