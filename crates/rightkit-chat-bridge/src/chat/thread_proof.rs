@@ -7,6 +7,7 @@
 use super::{Caller, Store, said};
 use serde_json::{Value, json};
 use std::io::{Read, Seek, SeekFrom};
+use std::time::{Duration, Instant};
 
 const FOLDER: &str = "thread-proofs";
 const REFUSED: &str = "No fresh matching tool call in this thread. Nothing sent. Run @cli@ chat peers --proof again, then alone in the next tool call, every quote kept: @cli@ chat reply --proof ID 'message-id' -- 'text' (or send --proof ID 'recipient' -- 'text'). For several lines or an apostrophe replace -- 'text' with --stdin <<'PROOF', the text, and a last line PROOF; in PowerShell pipe @' text '@ into --stdin.";
@@ -23,6 +24,17 @@ fn has_line(text: &str, mark: &str) -> bool {
     text.lines().any(|line| line == mark)
 }
 
+/// Whether `text`, a tool's own output, shows `mark` as a word of its own: alone on a line, or
+/// quoted in a list or a JSON string, as a call that filters or prints its result shows it.
+fn shows_mark(text: &str, mark: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    !mark.is_empty()
+        && text.match_indices(mark).any(|(at, _)| {
+            let before = &text[..at];
+            (before.ends_with("\\n") || !before.ends_with(word))
+                && !text[at + mark.len()..].starts_with(word)
+        })
+}
 /// The whole commands that send exactly `body`: nothing in them is expanded by the shell, so the
 /// call in the transcript shows the text that was sent.
 fn commands(cli: &str, verb: &str, nonce: &str, to: &str, body: &str) -> Vec<String> {
@@ -139,11 +151,11 @@ fn matches_send(kind: &str, rows: &[Value], mark: &str, cmds: &[String], now: i6
                     return false;
                 }
                 let output = &p["output"];
-                let marked = output.as_str().is_some_and(|s| has_line(s, mark))
+                let marked = output.as_str().is_some_and(|s| shows_mark(s, mark))
                     || output.as_array().is_some_and(|a| {
                         a.iter().any(|v| {
                             v["type"] == "input_text"
-                                && v["text"].as_str().is_some_and(|s| has_line(s, mark))
+                                && v["text"].as_str().is_some_and(|s| shows_mark(s, mark))
                         })
                     });
                 (
@@ -159,7 +171,7 @@ fn matches_send(kind: &str, rows: &[Value], mark: &str, cmds: &[String], now: i6
                 let output = row["type"] == "GENERIC"
                     && row["status"] == "DONE"
                     && row["exit_code"] == 0
-                    && row["content"].as_str().is_some_and(|s| has_line(s, mark));
+                    && row["content"].as_str().is_some_and(|s| shows_mark(s, mark));
                 let call = row["type"] == "PLANNER_RESPONSE"
                     && row["tool_calls"].as_array().is_some_and(|a| {
                         let [tool] = a.as_slice() else { return false };
@@ -233,10 +245,8 @@ fn transcript(kind: &str, session: &str) -> Option<Vec<Value>> {
     let start = meta.len().saturating_sub(1024 * 1024);
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::new();
-    file.take(1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > 1024 * 1024 {
-        return None;
-    }
+    // The chat may add rows meanwhile: only what the file held when it was measured is read.
+    file.take(meta.len() - start).read_to_end(&mut bytes).ok()?;
     bytes
         .split(|b| *b == b'\n')
         .skip(usize::from(start != 0))
@@ -322,10 +332,18 @@ pub(super) fn verify(
         return Err(REFUSED.into());
     }
     let mark = format!("chat-proof {nonce}");
-    let rows = transcript(&kind, &caller.id).ok_or(REFUSED)?;
-    if !matches_send(&kind, &rows, &mark, &cmds, at) {
-        return Err(REFUSED.into());
-    }
+    // The chat's program may still be writing the row of this very call.
+    rightkit_wait::named("chat proof row")
+        .poll_until(
+            Instant::now() + Duration::from_millis(1500),
+            Duration::from_millis(100),
+            || {
+                transcript(&kind, &caller.id)
+                    .is_some_and(|rows| matches_send(&kind, &rows, &mark, &cmds, now()))
+                    .then_some(())
+            },
+        )
+        .ok_or(REFUSED)?;
     store
         .consume_thread_proof(&path, &record)
         .map_err(|_| REFUSED)?;
@@ -415,6 +433,47 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_mark_quoted_in_a_calls_output_counts_and_a_longer_word_does_not() {
+        for shown in [
+            MARK.to_owned(),
+            format!("peers\n{MARK}\nend"),
+            json!([MARK]).to_string(),
+            json!(["prana\tcodex\tbusy", MARK]).to_string(),
+            json!({"exit_code":0,"output":format!("peers\n{MARK}\nend")}).to_string(),
+        ] {
+            assert!(shows_mark(&shown, MARK), "{shown}");
+        }
+        for shown in [
+            format!("{MARK}0"),
+            format!("{MARK}-1"),
+            format!("no{MARK}"),
+            MARK[..MARK.len() - 1].to_owned(),
+            String::new(),
+        ] {
+            assert!(!shows_mark(&shown, MARK), "{shown}");
+        }
+        // The shape a Codex chat's filtered peers call leaves in its transcript.
+        let output = json!({"type":"response_item","payload":{"type":"custom_tool_call_output",
+            "call_id":"prev","output":[
+                {"type":"input_text","text":"Script completed\nWall time 1.2 seconds\nOutput:\n"},
+                {"type":"input_text","text":json!([MARK]).to_string()}]}});
+        let input = format!(
+            "text((await tools.exec_command({{cmd:{}}})).output)\n",
+            json!(CMD)
+        );
+        let call = json!({"type":"response_item","timestamp":"2026-01-01T00:00:00Z",
+            "payload":{"type":"custom_tool_call","name":"exec","input":input}});
+        let cmds = [CMD.to_owned()];
+        assert!(matches_send(
+            "codex",
+            &[output, call.clone()],
+            MARK,
+            &cmds,
+            1767225600
+        ));
+        assert!(!matches_send("codex", &[call], MARK, &cmds, 1767225600));
+    }
     #[test]
     fn agy_requires_one_live_model_command_and_a_prior_tool_receipt() {
         let output = json!({"type":"GENERIC","source":"MODEL","status":"DONE","exit_code":0,
