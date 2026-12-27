@@ -307,7 +307,7 @@ recorded in the `swift` section of `packages/release/rightkit-versions.json`.
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/bogusyogi/rightkit", exact: "0.14.0"),
+    .package(url: "https://github.com/bogusyogi/rightkit", exact: "0.14.1"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: [

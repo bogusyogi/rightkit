@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.14.1 - 2026-12-27
+
+- Fixed (bogusyogi/rightkit#2960): an app closed when its own window was clicked while another app was in front. `RightKitAXElement.element(atPosition:)` read the app's own window from a background queue. It now waits for the main thread there, and off the main thread it no longer returns the app's own interface. `RightKitDockClickMinimize`, `RightKitMiddleClickTrigger` and `RightKitZoomButtonMaximizer` use it.
+
 ## 0.14.0 - 2026-12-27
 
 - Breaking (bogusyogi/rightkit#2960): `RightKitVaultProviderFFI` speaks vault provider ABI 5 (`RKVP_ABI_VERSION`), so a host's library is built with `rightkit-vault-provider-ffi` 0.2.0 or later, whose `export_layout_abi!` defines the new `rkvp_password_fill_at` and `rkvp_password_candidates_at`. An older library does not link; one with another ABI number is refused before any other call.
