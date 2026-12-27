@@ -12510,6 +12510,7 @@ dependencies = [
  "rightkit-env",
  "rightkit-fs",
  "rightkit-google-identity",
+ "rightkit-http",
  "rightkit-job-queue",
  "rightkit-mesh",
  "rightkit-owner-approvals",
@@ -12518,6 +12519,7 @@ dependencies = [
  "rightkit-sidecar",
  "rightkit-wait",
  "rightkit-web-session",
+ "serde",
  "serde_json",
  "tokio",
 ]
