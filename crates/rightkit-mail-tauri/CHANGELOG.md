@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1
+- Requires `rightkit-tauri-shell` 0.9.2 or a later 0.9 release, no longer exactly 0.9.2, so the shell's fixes reach a mail app.
+
 ## 0.3.0 (unpublished)
 - `shell::IMAGE_HOSTS`; mail fields are always redacted from logs; `SettingsConfig` no longer takes size limits.
 - **Breaking:** `UpdateConfig` is the product key alone; the check hosts, artifact hosts and path come from the suite API contract. `shell::update_check_hosts` is re-exported for an app to check its updater endpoint. Not compiled.
