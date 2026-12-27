@@ -270,7 +270,7 @@ func SignWindowsFile(path string) error {
 	account := map[string]any{
 		"Endpoint": os.Getenv("AZURE_ARTIFACT_SIGNING_ENDPOINT"), "CodeSigningAccountName": os.Getenv("AZURE_ARTIFACT_SIGNING_ACCOUNT"),
 		"CertificateProfileName": os.Getenv("AZURE_ARTIFACT_SIGNING_PROFILE"),
-		"ExcludeCredentials": excluded,
+		"ExcludeCredentials":     excluded,
 	}
 	for _, name := range []string{"AZURE_ARTIFACT_SIGNING_ENDPOINT", "AZURE_ARTIFACT_SIGNING_ACCOUNT", "AZURE_ARTIFACT_SIGNING_PROFILE", "AZURE_TENANT_ID", "AZURE_CLIENT_ID"} {
 		if os.Getenv(name) == "" {
