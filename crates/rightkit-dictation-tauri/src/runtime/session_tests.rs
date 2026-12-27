@@ -226,3 +226,29 @@ fn a_late_start_sample_never_replaces_the_frozen_start_target() {
 
     assert_eq!(runtime.start_target, Some(frozen));
 }
+
+#[test]
+fn toggle_waits_once_for_the_aborting_ptt_session_only() {
+    let mut app = recording("held-ctrl");
+    app.prepare_cancel_from(CancelSource::PttChordAbort, |_| {})
+        .expect("chord abort");
+    assert!(matches!(
+        app.prepare_start_dictation(TargetSnapshot::empty(), |_| {}),
+        Err(error) if error == "still finishing the previous dictation"
+    ));
+    assert_eq!(app.take_toggle_handoff().as_deref(), Some("held-ctrl"));
+    assert_eq!(app.take_toggle_handoff(), None);
+    accept(&mut app, "held-ctrl", "aborted chord", true);
+    assert!(!app.is_active_session("held-ctrl"));
+    assert_eq!(insertions_of("aborted chord"), 0);
+
+    let mut manual = recording("escape");
+    manual
+        .prepare_cancel_from(CancelSource::FnEscape, |_| {})
+        .expect("cancel");
+    assert_eq!(manual.take_toggle_handoff(), None);
+    let mut busy = transcribing("busy");
+    busy.prepare_cancel_from(CancelSource::PttChordAbort, |_| {})
+        .expect("noop");
+    assert_eq!(busy.take_toggle_handoff(), None);
+}

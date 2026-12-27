@@ -279,7 +279,7 @@ pub fn cancel_dictation_inner(
     let result = with_backend_transition(|| {
         let prepared = {
             let mut runtime = runtime_lock()?;
-            runtime.prepare_cancel_to_history(|state| observe_state(&mut observed, state))
+            runtime.prepare_cancel_from(source, |state| observe_state(&mut observed, state))
         }?;
         send_prepared_stop(prepared, &mut observed)
     });
@@ -1162,13 +1162,69 @@ fn start_dictation_after_press(
     }
 }
 
+/// Reserve synchronously so Escape can cancel this press. Wait off the
+/// hotkey thread, without holding either the runtime or the transition lock.
+/// A different active session, timeout or cancellation never retries a start.
+fn start_after_chord_abort(shell: &Shell, id: String) -> Result<(), String> {
+    let Some(reservation) = runtime::StartReservation::claim() else {
+        return Ok(());
+    };
+    let shell = shell.clone();
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    std::thread::Builder::new()
+        .name("dictation-chord-handoff".into())
+        .spawn(move || {
+            let token = reservation.token();
+            let withdrawn = || {
+                token.is_cancelled()
+                    || token.stop_requested()
+                    || token.refuse_if_released_before_capture()
+            };
+            let ready = rightkit_wait::named("push-to-talk abort").poll_until(
+                deadline,
+                Duration::from_millis(10),
+                || {
+                    if withdrawn() {
+                        return Some(false);
+                    }
+                    let Ok(app) = runtime_lock() else {
+                        return Some(false);
+                    };
+                    if app.is_active_session(&id) {
+                        return None;
+                    }
+                    Some(app.active_session_id().is_none())
+                },
+            );
+            if withdrawn() {
+                return;
+            }
+            if ready != Some(true) || Instant::now() >= deadline {
+                show_error_pill("still finishing the previous dictation");
+                return;
+            }
+            if let Err(error) = run_reserved_start(&shell, reservation) {
+                telemetry::log_message(
+                    "chord_start_error",
+                    crate::dictation_error::error_log_code(&error),
+                );
+            }
+        })
+        .map(|_| ())
+        .map_err(|error| format!("chord handoff thread: {error}"))
+}
+
 /// Stop when recording, start otherwise. Every failure path reverts the pill out of Recording and
 /// shows an error instead of silently propagating with a stale recording pill on screen.
 pub fn toggle_dictation_inner(shell: &Shell) -> Result<AppState, String> {
-    let stopping_active_recording =
-        matches!(runtime_lock()?.app_state(), AppState::Recording { .. });
-    let result = if stopping_active_recording {
+    let (state, handoff) = {
+        let mut app = runtime_lock()?;
+        (app.app_state(), app.take_toggle_handoff())
+    };
+    let result = if matches!(state, AppState::Recording { .. }) {
         stop_dictation_inner(shell.as_ref())
+    } else if let Some(id) = handoff {
+        start_after_chord_abort(shell, id).map(|()| state)
     } else {
         start_dictation_inner(shell)
     };
