@@ -69,6 +69,17 @@ fn need_text<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or_else(|| invalid(format!("{key} is needed")))
 }
 
+/// `summary` when the approval can show all of it, so the owner never approves a file they were
+/// not shown.
+fn shown_whole(summary: String) -> Result<String> {
+    if summary.chars().count() > approvals::SUMMARY_MAX {
+        return Err(invalid(
+            "that names more than one approval can show; change fewer files at a time",
+        ));
+    }
+    Ok(summary)
+}
+
 /// The approval step every change goes through: no approval id asks for one, an id uses it.
 pub fn act_gate(
     origin: Origin,
@@ -359,11 +370,7 @@ fn create(
         plan.shown.as_bytes(),
         plan.new_sha.as_bytes(),
     ]);
-    let summary = format!(
-        "create {} ({} bytes) in an approved folder",
-        plan.place.name,
-        content.len()
-    );
+    let summary = format!("create {} ({} bytes)", plan.shown, content.len());
     act_gate(origin, "files.patch", &bind, &summary, approval)?;
     apply_create(roots, &plan)
 }
@@ -460,7 +467,6 @@ struct EditPlan {
     old_sha: String,
     new_sha: String,
     shown: String,
-    name: String,
     old_bytes: usize,
     count: usize,
 }
@@ -582,18 +588,12 @@ fn plan_edit(
         return Err(invalid("the edits leave the file as it is"));
     }
     let shown = confine::display(&resolved.path);
-    let name = resolved
-        .path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
     Ok(EditPlan {
         resolved,
         text,
         old_sha,
         new_sha,
         shown,
-        name,
         old_bytes,
         count: pairs.len(),
     })
@@ -617,7 +617,7 @@ fn edit(
     ]);
     let summary = format!(
         "edit {}: {} change(s), {} to {} bytes",
-        plan.name,
+        plan.shown,
         plan.count,
         plan.old_bytes,
         plan.text.len()
@@ -767,11 +767,15 @@ fn multi(roots: &[Root], origin: Origin, files: &[Value], approval: Option<&str>
     let names: Vec<String> = plans
         .iter()
         .map(|plan| match plan {
-            FilePlan::Create(p) => format!("create {}", p.place.name),
-            FilePlan::Edit(p) => format!("edit {}", p.name),
+            FilePlan::Create(p) => format!("create {}", p.shown),
+            FilePlan::Edit(p) => format!("edit {}", p.shown),
         })
         .collect();
-    let summary = format!("change {} files: {}", plans.len(), names.join(", "));
+    let summary = shown_whole(format!(
+        "change {} files: {}",
+        plans.len(),
+        names.join(", ")
+    ))?;
     act_gate(origin, "files.patch", &bind, &summary, approval)?;
     let mut done: Vec<Value> = Vec::with_capacity(plans.len());
     for (position, plan) in plans.iter().enumerate() {
@@ -834,7 +838,7 @@ fn mkdir(roots: &[Root], origin: Origin, path: &str, approval: Option<&str>) -> 
         origin.as_str().as_bytes(),
         shown.as_bytes(),
     ]);
-    let summary = format!("make the folder {} in an approved folder", place.name);
+    let summary = format!("make the folder {shown}");
     act_gate(origin, "files.manage", &bind, &summary, approval)?;
     if !confine::still_here(&place.handle, &place.folder.path) {
         return Err(source_changed());
@@ -937,15 +941,7 @@ fn relocate(
         sha.as_bytes(),
         shown_to.as_bytes(),
     ]);
-    let from_name = from
-        .path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let summary = format!(
-        "{tool_op} {from_name} to {} (both in approved folders)",
-        place.name
-    );
+    let summary = shown_whole(format!("{tool_op} {shown_from} to {shown_to}"))?;
     act_gate(origin, "files.manage", &bind, &summary, approval)?;
     if !confine::still_here(&place.handle, &place.folder.path) {
         return Err(source_changed());
@@ -1033,13 +1029,8 @@ fn trash_op(roots: &[Root], origin: Origin, path: &str, approval: Option<&str>) 
             shown.as_bytes(),
             token.as_bytes(),
         ]);
-        let name = resolved
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
         let summary = format!(
-            "move {} {name} to the Trash",
+            "move {} {shown} to the Trash",
             if meta.is_dir() {
                 "the folder"
             } else {
@@ -1151,4 +1142,16 @@ fn move_to_trash(path: &Path) -> Result<PathBuf> {
         "trash_failed",
         "no free name was found in the Trash",
     ))
+}
+
+#[cfg(test)]
+mod shown_whole_tests {
+    use super::{approvals, shown_whole};
+
+    #[test]
+    fn a_change_that_one_approval_cannot_show_in_full_is_refused() {
+        let most = "a".repeat(approvals::SUMMARY_MAX);
+        assert!(shown_whole(most.clone()).is_ok());
+        assert!(shown_whole(most + "a").is_err());
+    }
 }
