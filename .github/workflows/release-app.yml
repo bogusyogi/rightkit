@@ -4,7 +4,7 @@
 # named built-<full commit>, with one archive for each system:
 #   built-mac.tar.gz      the .app, at the top
 #   built-windows.tar.gz  the .exe, at the top, and whatever else Tauri packs that is not in the repository, at its place in the repository
-# The archives stay in the app's private repository: this repository is public, and so are its workflow artifacts. Nothing is stored here.
+# The archives stay in the app's repository, which is mostly private: this one is public, and so are its workflow artifacts. Nothing is stored here.
 name: release-app
 run-name: "release-app ${{ inputs.app }} @ ${{ inputs.commit }} (${{ inputs.systems }}, ${{ inputs.tier }}, ${{ inputs.upload && 'UPLOAD' || 'dry run' }})"
 on:
@@ -14,7 +14,7 @@ on:
         description: App repository
         required: true
         type: choice
-        options: [bogusyogi/heardright, bogusyogi/viewright, bogusyogi/mailright]
+        options: [bogusyogi/heardright, Orthic-Labs/viewright, bogusyogi/mailright]
       commit:
         description: Full commit the app was built from
         required: true
@@ -43,6 +43,7 @@ on:
         type: boolean
 permissions:
   contents: read
+  id-token: write # Azure signs for this run of this workflow; no Azure key is stored
 concurrency:
   group: release-app-${{ inputs.app }}
   cancel-in-progress: false
@@ -168,24 +169,23 @@ jobs:
           }
           install Microsoft.ArtifactSigning.Client 1.0.128 74bd7d27e6ce1051409c38d9b46bc8df0400ecd643d51ffbf2ac00869061e40b
           install Microsoft.Windows.SDK.BuildTools 10.0.28000.1839 b9a0299eac4cd2495745971939c989f3197a39b58f228dafa7a61e5928bbcbdf
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        if: ${{ matrix.system == 'windows' }}
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
       - name: Package for Windows
         if: ${{ matrix.system == 'windows' }}
         env:
-          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
-          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
-          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
-          AZURE_CLIENT_CERTIFICATE_BASE64: ${{ secrets.AZURE_CLIENT_CERTIFICATE_BASE64 }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          set -euo pipefail
-          certificate="$RUNNER_TEMP/azure-client.pem"
-          trap 'rm -f "$certificate"' EXIT
-          printf '%s' "$AZURE_CLIENT_CERTIFICATE_BASE64" | base64 --decode > "$certificate"
-          AZURE_CLIENT_CERTIFICATE_PATH="$(cygpath -w "$certificate")"
-          export AZURE_CLIENT_CERTIFICATE_PATH
           "$RUNNER_TEMP/tools/right-package" --app "$BUILT" --commit "$COMMIT" --out "$RUNNER_TEMP/package/windows" "app/$CONFIG"
 
       - name: Upload to R2, or say what an upload would do

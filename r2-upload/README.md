@@ -66,7 +66,7 @@ keychain and sets `APPLE_API_KEY_PATH`, `APPLE_API_KEY`, `APPLE_API_ISSUER` and 
 # In CI
 
 `.github/workflows/release-app.yml` runs both tools on a Mac and a Windows runner. It compiles no app: build it anywhere, Linux included, and
-put the result in the app's private repository as a draft release:
+put the result in the app's repository as a draft release:
 
 ```sh
 tar -czf built-mac.tar.gz HeardRight.app
@@ -76,8 +76,17 @@ gh release create "built-$COMMIT" --draft --target "$COMMIT" built-mac.tar.gz
 `built-windows.tar.gz` holds the `.exe` at the top, and the sidecars and other built files at their places in the repository. Then start
 `release-app` with the app, the commit and the tier. It is a dry run unless `upload` is on.
 
-The app's repository needs `right-package.json` at that commit. RightKit's `release` environment needs these secrets: `APP_REPO_TOKEN`,
-`APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_KEYCHAIN_PASSWORD`, `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_BASE64`,
-`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (if the key has one), `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
-`AZURE_CLIENT_CERTIFICATE_BASE64`, `AZURE_ARTIFACT_SIGNING_ENDPOINT`, `AZURE_ARTIFACT_SIGNING_ACCOUNT`, `AZURE_ARTIFACT_SIGNING_PROFILE`,
-`CLOUDFLARE_API_TOKEN` and `RIGHTAPPS_RELEASE_TOKEN`.
+The app's repository needs `right-package.json` at that commit. RightKit's `release` environment needs:
+
+| Secret | What it is |
+|---|---|
+| `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_KEYCHAIN_PASSWORD` | the Developer ID certificate |
+| `APPLE_API_KEY`, `APPLE_API_KEY_BASE64`, `APPLE_API_ISSUER` | Apple's notary |
+| `TAURI_SIGNING_PRIVATE_KEY`, and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has one | the updater key |
+| `CLOUDFLARE_API_TOKEN` | R2 |
+| `RIGHTAPPS_RELEASE_TOKEN` | the update service |
+| `APP_REPO_TOKEN` | reads the app's repository and its draft releases |
+
+and these variables, which are not secret: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_ARTIFACT_SIGNING_ACCOUNT`,
+`AZURE_ARTIFACT_SIGNING_ENDPOINT`, `AZURE_ARTIFACT_SIGNING_PROFILE`. No Azure key is stored: the Entra app `AZURE_CLIENT_ID` needs a federated
+credential for this repository's `release` environment.

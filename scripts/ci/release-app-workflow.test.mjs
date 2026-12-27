@@ -23,7 +23,8 @@ test("nothing of a private app is stored where the public can download it", () =
 
 test("secrets go only to the step that uses them, in the protected environment", () => {
   assert.equal(flow.jobs.package.environment, "release");
-  assert.deepEqual(flow.permissions, { contents: "read" });
+  assert.deepEqual(flow.permissions, { contents: "read", "id-token": "write" });
+  assert.doesNotMatch(text, /secrets\.AZURE_/, "Azure trusts this workflow's own identity; no key of it is stored");
   assert.deepEqual(secretsOf({ ...flow, jobs: { package: { ...flow.jobs.package, steps: [] } } }), []);
   const holders = steps.filter((s) => secretsOf(s).length > 0);
   assert.deepEqual(holders.map((s) => s.name ?? s.with.repository), [

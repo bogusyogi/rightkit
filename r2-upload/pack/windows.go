@@ -260,16 +260,21 @@ func SignWindowsFile(path string) error {
 	if err != nil {
 		return err
 	}
+	// Only the service account in AZURE_CLIENT_ID may answer: with its certificate, or in CI as the az login of that workflow run. The
+	// others wait for a person, or hide the real error.
+	excluded := []string{"ManagedIdentityCredential", "WorkloadIdentityCredential", "SharedTokenCacheCredential", "VisualStudioCredential",
+		"VisualStudioCodeCredential", "AzurePowerShellCredential", "AzureDeveloperCliCredential", "InteractiveBrowserCredential"}
+	if os.Getenv("AZURE_CLIENT_CERTIFICATE_PATH") != "" {
+		excluded = append(excluded, "AzureCliCredential")
+	}
 	account := map[string]any{
 		"Endpoint": os.Getenv("AZURE_ARTIFACT_SIGNING_ENDPOINT"), "CodeSigningAccountName": os.Getenv("AZURE_ARTIFACT_SIGNING_ACCOUNT"),
 		"CertificateProfileName": os.Getenv("AZURE_ARTIFACT_SIGNING_PROFILE"),
-		// Only the service account in AZURE_CLIENT_ID may answer. The others wait for a person, or hide the real error.
-		"ExcludeCredentials": []string{"ManagedIdentityCredential", "WorkloadIdentityCredential", "SharedTokenCacheCredential", "VisualStudioCredential",
-			"VisualStudioCodeCredential", "AzureCliCredential", "AzurePowerShellCredential", "AzureDeveloperCliCredential", "InteractiveBrowserCredential"},
+		"ExcludeCredentials": excluded,
 	}
 	for _, name := range []string{"AZURE_ARTIFACT_SIGNING_ENDPOINT", "AZURE_ARTIFACT_SIGNING_ACCOUNT", "AZURE_ARTIFACT_SIGNING_PROFILE", "AZURE_TENANT_ID", "AZURE_CLIENT_ID"} {
 		if os.Getenv(name) == "" {
-			return fmt.Errorf("%s is not set (a CI job sets it from a secret)", name)
+			return fmt.Errorf("%s is not set (a CI job sets it from a variable)", name)
 		}
 	}
 	text, err := json.Marshal(account)
