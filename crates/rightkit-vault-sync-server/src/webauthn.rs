@@ -138,11 +138,7 @@ pub fn der_to_raw_p256(der: &[u8]) -> Option<[u8; 64]> {
         }
         let mut out = [0u8; 32];
         let offset = 32usize.checked_sub(slice.len())?;
-        if let Some(dest) = out.get_mut(offset..) {
-            dest.copy_from_slice(slice);
-        } else {
-            return None;
-        }
+        out.get_mut(offset..)?.copy_from_slice(slice);
         Some(out)
     };
 
