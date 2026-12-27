@@ -39,6 +39,9 @@ const WORKER_KEYS = [
   'WEB_ORIGINS',
   'RECOVERY_APP',
   'REQUIRE_ED25519',
+  'DEPLOYMENT_MODE',
+  'OWNER_ACCOUNT_ID',
+  'ENROLMENT_CLAIM_SECRET',
 ] as const;
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);

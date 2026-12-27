@@ -1,0 +1,49 @@
+# Single-owner Cloudflare deployment profile (free-plan sized).
+# Placeholders only — never commit real D1 database IDs, R2 bucket names, or secrets.
+# Generated per-user config is written by `scripts/cf-deploy.mjs` into an untracked state directory.
+#
+# Secrets (set via `wrangler secret put`, never stored in wrangler.toml):
+#   SYNC_JWT_SECRET         - 256-bit random key for device session JWTs
+#   ENROLMENT_CLAIM_SECRET  - 256-bit one-time claim secret for POST /v2/owner/claim
+#   SYNC_JWT_SECRET_PREVIOUS (optional, during key rotation only)
+
+name = "REPLACE_WITH_WORKER_NAME"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+workers_dev = false
+
+[triggers]
+# Daily tombstone compaction and housekeeping (uses 6 D1 statements on single DB_0).
+crons = ["17 3 * * *"]
+
+# Single D1 database (no multi-tenant shard routing; free plan: 500 MB database, 50 queries/invocation).
+[[d1_databases]]
+binding = "DB_0"
+database_name = "REPLACE_WITH_D1_DATABASE_NAME"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# Single R2 bucket for sealed attachments (/v2/files) and v1 spilled bodies (free tier: 10 GB).
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "REPLACE_WITH_R2_BUCKET_NAME"
+
+[vars]
+DEPLOYMENT_MODE = "single-owner"
+SHARD_COUNT = "1"
+CF_PLAN = "free"
+# 35 ops/push keeps total D1 statements <= 44 per invocation (under the 50-statement free limit,
+# including owner-lock admission, device check, and a concurrent-writer re-read).
+MAX_SAVE_RECORDS = "35"
+ALLOWED_APPS = "REPLACE_WITH_APP_ID"
+RECOVERY_APP = "REPLACE_WITH_APP_ID"
+# Exact single web-vault origin, separate from the API origin (e.g. https://vault.example.com).
+# Never '*', never a comma-separated list in single-owner mode, never the api. origin.
+WEB_ORIGINS = "REPLACE_WITH_VAULT_ORIGIN"
+RATE_LIMIT_PER_MINUTE = "1200"
+# 250 MiB leaves headroom inside Cloudflare D1's 500 MiB free-plan database limit.
+ACCOUNT_STORAGE_CAP_BYTES = "262144000"
+# 1 GiB of sealed attachments inside R2's 10 GiB free tier.
+FILE_STORAGE_CAP_BYTES = "1073741824"
+TOMBSTONE_COMPACT_DAYS = "90"
+BLOB_SPILL_BYTES = "65536"

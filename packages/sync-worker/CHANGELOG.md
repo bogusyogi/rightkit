@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Single-owner Cloudflare deployment profile (`wrangler.single-owner.toml`, `DEPLOYMENT_MODE=single-owner`): single D1 database (`DB_0`, `SHARD_COUNT=1`), single R2 bucket (`BLOBS`), free-plan default `MAX_SAVE_RECORDS=35`, and strict owner-account enforcement in `admit()` and `/v2/device/session`.
+- First-owner enrolment claim lock (`POST /v2/owner/claim`, `src/v2/owner.ts`, additive migration `migrations/0005_single_owner_claim.sql` `v2_deployment_owner` singleton table): requires constant-time verified `ENROLMENT_CLAIM_SECRET` (`Authorization: Claim <secret>`) and a valid Ed25519 self-signed root `RosterEntry`, atomically claims the deployment and enrols the root device, and permanently rejects subsequent claim attempts (`409 deployment_already_claimed`).
+- Strict single-origin CORS & bearer-only hardening (`src/env.ts`, `src/v2/cors.ts`, `src/index.ts`): validates bare origins in `WEB_ORIGINS`, enforces at most one exact origin separate from the API origin in `single-owner` mode (failing closed on wildcards or multi-origin lists), never reflects arbitrary `Origin`, emits `Vary: Origin` on `/v2/*`, allows `x-rightkit-sha256` for browser attachment uploads, and never sends `Access-Control-Allow-Credentials`.
+- One-command Cloudflare deployment CLI (`scripts/cf-deploy.mjs`) parameterized by app config (`rightkit-sync-cf-config/1`), supporting `deploy`, `upgrade`, `rollback`, `backup`, and `restore` (with `--dry-run`), plus portable SHA-256 and hash-chain verified ciphertext backup/restore (`src/selfhost/backup.ts`, format `rightkit-sync-backup/1`).
+- Docs (`README.md`): recorded the distribution decision (versioned release bundle + publishable `@rightkit/sync-worker` package; zero Worker source in consuming apps), free-plan statement/CPU budget analysis, and adaptive polling vs push-hint decision for Cloudflare's free plan.
+- Tests (`test/selfhost/single-owner.test.mjs`, `test/selfhost/witness-v2.test.mjs`, `test/selfhost/backup-restore.test.mjs`): single-owner profile, first-owner claim lock and race atomicity, strict CORS allowlisting and bearer-only auth, full v2 protocol witness suite, ciphertext backup/restore + tamper detection, and deploy CLI dry-run parameterization.
+
 ## 0.3.0
 
 - Account erase: once the account has a device list, `DELETE /v1/sync/account` takes a token of a device still on the list or one with the claim `act: "erase"` (`401 erase_token_needed`). A revoked device that kept a backend token could delete everything. An erase token opens no other route (`403 erase_only`). Accounts with no device list are unchanged.

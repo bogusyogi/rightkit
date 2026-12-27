@@ -2,7 +2,7 @@
 
 Cloudflare Worker (D1 for records, R2 for large bodies) that implements the server side of `rightkit-sync-http/1`, the HTTP protocol used by the `rightkit-sync` `HttpBackend`, and of `rightkit-sync-v2/1`, the per-account operation log used by `rightkit-vault-sync` (RightPass). One shared worker for all RightKit apps, multi-tenant by `(app, account_id, zone)`, with accounts spread over several D1 databases (shards). HeardRight is the first consumer (design: `heardright/docs/architecture/2026-10-16-non-apple-sync.md`).
 
-Private package: it is deployed, not published.
+Private package today while v1 is being qualified; see [Single-owner user-owned Cloudflare deployment](#single-owner-user-owned-cloudflare-deployment) below for the recorded distribution decision (versioned release bundle + publishable `@rightkit/sync-worker` package — zero Worker source copied into consuming apps).
 
 Status (ruling rightkit#967): the hosted sync service is live and supported. This Worker is deployed for HeardRight, and the `rightkit-sync` `http` feature is its supported client; the earlier "parked" note in `crates/rightkit-sync` is retired. A later self-hosted deployment of the same Worker (for example for RightPass) uses the same protocol.
 
@@ -160,8 +160,11 @@ Worker settings:
 | `ACCOUNT_STORAGE_CAP_BYTES` | 52428800 | Stored ciphertext per account across zones and the operation log. Growth beyond it is refused per record or op; v1 tombstones always pass |
 | `BLOB_SPILL_BYTES` | 65536 | Larger bodies go to R2 under `{app}/{account}/{zone}/{sha256(name)}/{sha256(body)}` (v1 only) |
 | `TOMBSTONE_COMPACT_DAYS` | 90 | See compaction |
-| `WEB_ORIGINS` | unset | Comma-separated exact origins (for example `https://vault.example`) that may call `/v2` from a browser. For an `Origin` on the list the worker answers an `OPTIONS` preflight on `/v2/*` with 204 and sends `Access-Control-Allow-Origin: <origin>` and `Vary: Origin` on every `/v2` response, errors included (`Allow-Methods: GET, POST, DELETE`, `Allow-Headers: authorization, content-type`, `Max-Age: 600`). Never `*`, never credentials. Unset, or an origin not listed: no CORS headers, the browser blocks the call. `/v1` is not covered |
-| `RECOVERY_APP` | `rightpass` | App id of the accounts served by `/v2/recovery`; it must also be in `ALLOWED_APPS` |
+| `WEB_ORIGINS` | unset | Comma-separated exact origins (for example `https://vault.example`) that may call `/v2` from a browser. Each entry must be a bare `https://` origin (or `http://` loopback for dev) with no wildcard, path, query, or credentials. In `DEPLOYMENT_MODE=single-owner`, at most one exact `vault.` origin separate from the `api.` origin is permitted (wildcards or multi-origin lists fail closed). For an `Origin` on the list (and distinct from the API's own origin), the worker answers an `OPTIONS` preflight on `/v2/*` with 204 and sends the allowlisted `Access-Control-Allow-Origin` and `Vary: Origin` on every `/v2` response, errors included (`Allow-Methods: GET, POST, DELETE`, `Allow-Headers: authorization, content-type, x-rightkit-sha256`, `Max-Age: 600`). Never `*`, never reflects an arbitrary `Origin`, never sends `Access-Control-Allow-Credentials` (bearer-only auth). `/v1` is not covered |
+| `RECOVERY_APP` | `rightpass` | App id of the accounts served by `/v2/recovery` and `/v2/device`; it must also be in `ALLOWED_APPS` |
+| `DEPLOYMENT_MODE` | `multi-tenant` | `multi-tenant` or `single-owner`. In `single-owner` mode, `SHARD_COUNT` is forced to `1`, `MAX_SAVE_RECORDS` defaults to `35` on the free plan, `WEB_ORIGINS` accepts at most one exact origin, and every authenticated route enforces the claimed owner row in `v2_deployment_owner` |
+| `OWNER_ACCOUNT_ID` | unset | Optional pinned account id for `single-owner` mode; when set, only this account id may claim or sync |
+| `ENROLMENT_CLAIM_SECRET` | unset (Worker secret) | 256-bit deploy-time one-time secret required by `POST /v2/owner/claim` on a fresh `single-owner` deployment; fails closed (`503 claim_not_configured`) when unset |
 
 Statement cost per request (each statement in a `batch()` counts as a query):
 
@@ -279,3 +282,80 @@ node dist/selfhost/main.js
 | `REQUIRE_ED25519` | no | on | `false` only for local development, with a loopback `SELFHOST_PUBLIC_ORIGIN`; otherwise the process refuses to start |
 
 Limits of this build: one process and one disk, with no replication and no backup of its own. Durability is whatever the host's disk and backups give. The Cloudflare limits in "Limits" do not apply to it, and nothing here was measured against production load. It needs a Node version with the built-in `node:sqlite` module (the RightKit runtime is Node 26). The decision behind the storage layout is `docs/ADR-SYNC-WORKER-STORAGE.md` at the repository root.
+
+## Single-owner user-owned Cloudflare deployment
+
+A personal vault app (such as Ward) deploys this same Worker directly into the **user's own Cloudflare account** so that Orthic hosts no user vault and no sync service.
+
+### Distribution decision (recorded)
+
+- **Decision:** Distribute `@rightkit/sync-worker` from RightKit as a **versioned release bundle and publishable CLI package** (`packages/sync-worker`: Worker source `src/`, SQL `migrations/`, single-owner template `wrangler.single-owner.toml`, and CLI `scripts/cf-deploy.mjs`).
+- **Rule 2.1 boundary:** Consuming apps (such as Ward) ship **zero Worker source code**. An app repo contains only a declarative JSON naming/config file (schema `rightkit-sync-cf-config/1`, e.g. Ward's `deploy/cloudflare/ward-cloudflare.json`) and a plain-language deploy guide that invokes RightKit's `cf-deploy.mjs`.
+- **Rationale:** Keeping Worker code, migrations, backup verification, and Cloudflare CLI automation in one RightKit package prevents drift across apps, ensures every consumer gets security fixes and additive migrations together, and preserves the conformance boundary for swapping in the future Rust Cloudflare carrier behind the same protocol witness suite.
+
+### Single-owner deployment profile (`wrangler.single-owner.toml`)
+
+Configured for Cloudflare's **free plan** with zero multi-tenant shard routing:
+
+- **One D1 database (`DB_0`)** and **`SHARD_COUNT = "1"`** (no SHA-256 shard routing needed; `shardIndex` short-circuits to `0`).
+- **One R2 bucket (`BLOBS`)** for sealed attachments (`/v2/files`) and spilled v1 bodies.
+- **`DEPLOYMENT_MODE = "single-owner"`**, **`CF_PLAN = "free"`**, **`MAX_SAVE_RECORDS = "35"`**:
+  - Single-owner admission adds 1 D1 statement (`SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1`) to the existing admission batch (zero extra round trips).
+  - Worst-case push of 35 ops uses `4 (admission + device + owner) + 4 (prefetch) + 35 (inserts) + 1 (race re-read) = 44 <= 50` D1 statements per invocation.
+  - Account erase uses `1 + 11 = 12 <= 50` D1 statements.
+  - Default storage caps (`ACCOUNT_STORAGE_CAP_BYTES = 262144000` / 250 MiB, `FILE_STORAGE_CAP_BYTES = 1073741824` / 1 GiB) stay comfortably inside Cloudflare's free D1 (500 MB) and R2 (10 GB) tiers.
+- **CPU budget per route (free plan limit: 10 ms CPU/invocation):**
+  - `GET /v2/sync/health`: 0 D1 queries, 1 WebCrypto Ed25519 probe.
+  - `GET /v2/sync/log` / `GET /v2/sync/roster`: 1 D1 batch (3–6 statements), no signature verification.
+  - `POST /v2/sync/log/push` (up to 35 ops): 2 D1 batches + N Ed25519 verifications + N SHA-256 chain links.
+  - `POST /v2/owner/claim`: 1 D1 batch (3 statements) + 1 Ed25519 verification + 1 HMAC-SHA256 JWT sign.
+  - **Measurement status:** Live Cloudflare Workers edge CPU time per route is **not run** yet; pending Cloudflare test credentials to measure and record real edge timings against the 10 ms free-plan ceiling.
+
+### Strict bearer-only auth and separate origins (`api.` vs `vault.`)
+
+- **Bearer-only authentication:** Every protected route requires `Authorization: Bearer <jwt>` (or `Authorization: Claim <secret>` on `/v2/owner/claim` / `Authorization: Pair <secret>` on `/v2/pair/*`). Cookies, query-string tokens, and Basic auth are never accepted; `Set-Cookie` and `Access-Control-Allow-Credentials` are never sent.
+- **Separate origins & exact single-origin CORS:** The sync API lives on its own origin (`https://api.<domain>`) and the static web vault lives on a separate origin (`https://vault.<domain>`). In `single-owner` mode, `WEB_ORIGINS` accepts **at most one** validated bare `https://` origin (or `http://` loopback for local dev). Wildcards (`*`), multi-origin lists, `null`, malformed URLs, or matching the API's own origin all fail closed with no `Access-Control-Allow-Origin` header. Arbitrary `Origin` headers are never reflected; `Vary: Origin` is emitted on `/v2/*` when `WEB_ORIGINS` is active.
+
+### First-owner enrolment claim (`POST /v2/owner/claim`)
+
+A fresh user-owned deployment has no external account backend. To ensure the user's first device claims the deployment and no unauthenticated third party who discovers the URL can claim it:
+
+1. Migration `0005_single_owner_claim.sql` adds `v2_deployment_owner` with `singleton INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1)`. SQLite/D1 enforces at most one owner row per deployment.
+2. During deploy, `scripts/cf-deploy.mjs` generates a random 256-bit `ENROLMENT_CLAIM_SECRET` and uploads it as a Cloudflare Worker secret (never committed to `wrangler.toml`), printing it once to the deployer.
+3. Until claimed, every authenticated sync route returns `403 deployment_unclaimed`.
+4. The first device submits `POST /v2/owner/claim` with header `Authorization: Claim <ENROLMENT_CLAIM_SECRET>` and body `{ app?, entry }` where `entry` is its Ed25519 self-signed root `RosterEntry` (`seq = 1`).
+5. The Worker verifies the claim secret in constant time (SHA-256 of both sides) before inspecting claim state (uniform `401 claim_refused` on any missing/wrong secret; `503 claim_not_configured` if the secret is unset), verifies the Ed25519 root signature, and atomically writes `v2_deployment_owner`, `v2_roster`, and `v2_devices` in one D1 batch.
+6. **One-time lock invariant:** Once `v2_deployment_owner` holds a row, any subsequent `POST /v2/owner/claim` returns `409 deployment_already_claimed`, mutates nothing, and mints no token — even if the original `ENROLMENT_CLAIM_SECRET` is presented again. Enrolled devices renew short-lived (10-minute) device-bound bearer tokens via `POST /v2/device/challenge` + `POST /v2/device/session`.
+7. Account erase (`DELETE /v1/sync/account`) wipes vault data but leaves `v2_deployment_owner` locked so erasing data never re-opens a deployment to third-party claiming.
+
+### Push-hint vs polling decision (Cloudflare free plan)
+
+- **Decision (v1):** **Adaptive client polling** over `GET /v2/sync/log?after=<cursor>` and `GET /v2/sync/roster?after=<seq>` (no server-side push hints, no Durable Object WebSocket hub, no SSE, no APNs/FCM in v1).
+- **Why:**
+  - Cloudflare's Workers free plan provides 100,000 requests/day, 10 ms CPU/invocation, and 50 D1 queries/invocation. Long-lived SSE streams are unsuitable for stateless Workers, and persistent WebSocket fan-out requires Durable Objects with Hibernation — adding a second Cloudflare stateful primitive outside `docs/ADR-SYNC-WORKER-STORAGE.md` and requiring paid-plan headroom for reliable fan-out.
+  - A personal single-owner account with 2–5 active devices polling only while unlocked/foregrounded (on unlock, focus, post-write, and every 30–60 s while active; zero background polling while locked) uses ~1,500–5,000 requests/day (< 5% of the free-plan 100,000/day allowance) and 6 D1 statements per poll.
+  - Zero push-subscription tokens or vendor credentials are stored on the Worker.
+- **Revisit trigger:** If sub-second cross-device wake-ups are needed later on paid plans, an optional, content-free wake-up hint (`{head_seq}` only) over a Durable Object WebSocket room can be layered on as an opt-in optimization while keeping cursor polling as the authoritative mechanism.
+
+### One-command deploy, upgrade, rollback, and ciphertext backup/restore (`scripts/cf-deploy.mjs`)
+
+All commands accept `--config <path-to-app-config.json>` (for example Ward's `deploy/cloudflare/ward-cloudflare.json`) and `--dry-run`:
+
+```sh
+# 1. Fresh single-owner deploy (creates D1 DB + R2 bucket, applies migrations, sets secrets, deploys)
+node scripts/cf-deploy.mjs deploy --config /path/to/ward-cloudflare.json --domain example.com
+
+# 2. Zero-data-loss upgrade (applies additive migrations first, deploys new Worker, checks /v2/sync/health)
+node scripts/cf-deploy.mjs upgrade --config /path/to/ward-cloudflare.json --state-dir .sync-deploy/ward-sync-api
+
+# 3. Rollback Worker code (additive D1 migrations remain safely in place)
+node scripts/cf-deploy.mjs rollback --config /path/to/ward-cloudflare.json --state-dir .sync-deploy/ward-sync-api
+
+# 4. Export ciphertext backup (rightkit-sync-backup/1: SHA-256 verified tables + sealed blobs, zero secrets)
+node scripts/cf-deploy.mjs backup --config /path/to/ward-cloudflare.json --mode cloudflare --state-dir .sync-deploy/ward-sync-api --out ./backup-2026-12-27
+
+# 5. Verify & restore ciphertext backup into a fresh deployment
+node scripts/cf-deploy.mjs restore --config /path/to/ward-cloudflare.json --mode cloudflare --state-dir .sync-deploy/ward-sync-api-new --in ./backup-2026-12-27
+```
+
+Backup/restore also supports `--mode selfhost --data-dir <dir>` using `src/selfhost/backup.ts`, verifying every table SHA-256, every blob SHA-256, gap-free `v2_log` hash-chain links, and `v2_devices` checkpoint floors before touching a fresh target database.
