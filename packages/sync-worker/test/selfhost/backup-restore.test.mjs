@@ -87,7 +87,15 @@ async function startCustomServer(t, dataDir, sourceExtra = {}) {
 
 test('ciphertext backup exports tables and blobs without secrets and restores cleanly into a fresh deployment', async (t) => {
   const workDir = await mkdtemp(join(tmpdir(), 'rk-sync-backup-test-'));
-  t.after(() => rm(workDir, { recursive: true, force: true }));
+  let dst;
+  t.after(async () => {
+    // Windows cannot delete a database that is still open.
+    try {
+      await dst?.close();
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
+  });
 
   const srcData = join(workDir, 'src-data');
   const backupDir = join(workDir, 'backup');
@@ -187,8 +195,7 @@ test('ciphertext backup exports tables and blobs without secrets and restores cl
 
   // Restore into a brand-new empty directory and serve from it.
   await restoreSelfhostBackup({ backupDir, dataDir: dstData, migrationsDir: MIGRATIONS_DIR, nowMs: T0 });
-  const dst = await startCustomServer(t, dstData);
-  t.after(() => dst.close());
+  dst = await startCustomServer(t, dstData);
 
   // Third-party claim on the restored deployment MUST still be blocked (owner lock survived restore).
   const intruder = await newDevice();
