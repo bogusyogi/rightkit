@@ -966,10 +966,16 @@ mod tests {
         )?;
         let restored_raw = std::fs::read(&dst_vault_path)?;
         assert!(restored_raw.starts_with(b"SQLite format 3\0"));
-        assert_eq!(
-            rightkit_password_vault::Vault::open(&dst_vault_path)?.to_bytes()?,
-            expected_bytes
-        );
+        // `local` is this device's sealed activity log: the unlock and the export above are recorded in it.
+        let without_log = |bytes: &[u8]| -> Result<serde_json::Value, serde_json::Error> {
+            let mut file: serde_json::Value = serde_json::from_slice(bytes)?;
+            if let Some(fields) = file.as_object_mut() {
+                fields.remove("local");
+            }
+            Ok(file)
+        };
+        let restored = rightkit_password_vault::Vault::open(&dst_vault_path)?.to_bytes()?;
+        assert_eq!(without_log(&restored)?, without_log(&expected_bytes)?);
         dst_cmds.call(
             "vault.unlock",
             &json!({ "password": "synthetic restore password" }),

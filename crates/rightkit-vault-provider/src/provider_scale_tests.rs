@@ -684,7 +684,7 @@ fn restored_record_store_supports_exact_first_passkey_assertion_after_restore() 
         .passkey_assert_json("evil.example.org", &[0x99u8; 32], &credential_id, true)
         .err()
         .ok_or("wrong rp passkey assertion must fail")?;
-    assert_eq!(wrong_rp.status, Status::Denied);
+    assert_eq!(wrong_rp.status, Status::NoCredential);
 
     let assertion: Value = serde_json::from_slice(&session.passkey_assert_json(
         "example.com",
