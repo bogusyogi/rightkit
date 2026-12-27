@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.2.1 (unpublished)
+## 0.2.2
+
+- `useLocaleChoice` (with `settled`), `followedChoice` and `dateLocale`, listed under 0.2.1, are first published here: 0.2.1 on npm lacks them.
+
+## 0.2.1
 - `useLocaleChoice` takes `settled`: a host read that ended with no stored language follows the system. `followedChoice` is that rule. Moved from an app; additive. Written, not compiled.
 
 

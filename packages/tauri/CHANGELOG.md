@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10
+
+- `useHotkeyConflict`'s `error`, `check` and `onRetryFailed`, listed under 0.4.9, are first published here: 0.4.9 on npm lacks them.
+
 ## 0.4.9
 
 - `useHotkeyConflict` gives `error` and `check`, and takes `onRetryFailed`. Additive. Written, not compiled.
