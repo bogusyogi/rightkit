@@ -50,7 +50,7 @@
     "@rightkit/qa": "0.8.0",
     "@rightkit/qa-chrome": "0.2.0",
     "@rightkit/react-shell": "0.9.5",
-    "@rightkit/release": "0.6.120-rc.60",
+    "@rightkit/release": "0.6.120-rc.61",
     "@rightkit/send-ui": "0.1.0",
     "@rightkit/settings-ui": "0.9.2",
     "@rightkit/social-ui": "0.2.1",
@@ -1019,7 +1019,7 @@
     "rightkit-overlay": "0.2.5",
     "rightkit-overlay-win": "0.1.10",
     "rightkit-owner-approvals": "0.1.6",
-    "rightkit-ownership": "0.4.10",
+    "rightkit-ownership": "0.4.11",
     "rightkit-passkeys": "0.2.6",
     "rightkit-password-vault": "0.3.7",
     "rightkit-pdf": "0.4.0",
@@ -2646,7 +2646,8 @@
       "0.4.1",
       "0.4.2",
       "0.4.6",
-      "0.4.7"
+      "0.4.7",
+      "0.4.10"
     ],
     "rightkit-passkeys": [
       "0.1.0",

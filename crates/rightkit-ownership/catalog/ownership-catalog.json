@@ -7097,6 +7097,17 @@
       ]
     },
     {
+      "package": "@rightkit/relay-worker",
+      "capability": "relay-worker",
+      "summary": "Cloudflare Worker and Durable Object that carry the iroh relay protocol for one owner's devices; `rightkit-mesh` endpoints reach it as their relay URL; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "@rightkit/release",
       "capability": "release-tooling",
       "summary": "Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution.",
