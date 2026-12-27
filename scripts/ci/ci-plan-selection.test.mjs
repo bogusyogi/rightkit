@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectRust, selectNpm } from "./select.mjs";
+import { onlyNewFoldersExcluded, selectRust, selectNpm } from "./select.mjs";
 
 const bridge = "rightkit-chat-bridge";
 const members = [bridge, "dependent", "other", "unrelated"].map((name) => ({ name, dir: `crates/${name}` }));
@@ -40,4 +40,19 @@ test("the #2332 planner fix and a simultaneous contract pin still cover the rele
   assert.deepEqual(rust(changedPaths), { all: false, test: [bridge], check: ["dependent"] });
   const release = { name: "@rightkit/release", dir: "packages/release", deps: [] };
   assert.deepEqual(selectNpm({ changedPaths, packages: [...packages, release] }), { all: false, test: ["packages/ci", "packages/release"] });
+});
+
+test("pnpm-workspace.yaml is covered only when it excludes a folder the base did not have", () => {
+  const file = (...lines) => ["packages:", "  - packages/*", "  - '!packages/old'", ...lines, "linkWorkspacePackages: true", ""].join("\n");
+  const isNew = (dir) => dir === "packages/new";
+  const covered = (next) => onlyNewFoldersExcluded(file(), next, isNew);
+  assert.equal(covered(file("  # Deployed on its own.", "  - '!packages/new'")), true);
+  assert.equal(covered(file("  - '!packages/was-there'")), false, "a package leaving the workspace changes its dependents");
+  assert.equal(covered(file().replace("  - '!packages/old'\n", "")), false, "a package joining the workspace");
+  assert.equal(covered(file("  - '!packages/new'").replace("Packages: true", "Packages: false")), false, "a setting");
+
+  const paths = ["pnpm-workspace.yaml", "packages/other/src/index.ts"];
+  assert.throws(() => npm(paths), /global input/);
+  assert.deepEqual(selectNpm({ changedPaths: paths, packages, workspaceCovered: true }).test, ["packages/other"]);
+  assert.throws(() => selectNpm({ changedPaths: [...paths, "pnpm-lock.yaml"], packages, workspaceCovered: true }), /global input/);
 });

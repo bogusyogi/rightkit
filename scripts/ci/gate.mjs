@@ -50,7 +50,7 @@ import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
 import { dependentChecks, gateBuildCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
-import { changedConfigCrates, changedPnpmImporters, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
+import { changedConfigCrates, changedPnpmImporters, onlyNewFoldersExcluded, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WIN = process.platform === "win32";
@@ -225,10 +225,17 @@ function plan() {
     const after = git("show", `${head}:pnpm-lock.yaml`);
     if (before.status === 0 && after.status === 0) lockImporters = changedPnpmImporters(before.stdout, after.stdout);
   }
+  let workspaceCovered = false;
+  if (!all && changedPaths.includes("pnpm-workspace.yaml")) {
+    const before = git("show", `${base}:pnpm-workspace.yaml`);
+    const after = git("show", `${head}:pnpm-workspace.yaml`);
+    workspaceCovered = before.status === 0 && after.status === 0
+      && onlyNewFoldersExcluded(before.stdout, after.stdout, (dir) => git("cat-file", "-e", `${base}:${dir}`).status !== 0);
+  }
   return {
     host: HOST, base, all, changedPaths: changedPaths.length, config, packages,
     rust: selectRust({ changedPaths, members: rustMembers(config), dependents: crateDependents(), configChanged, all }),
-    npm: selectNpm({ changedPaths, packages, all, lockImporters }),
+    npm: selectNpm({ changedPaths, packages, all, lockImporters, workspaceCovered }),
     root: selectByPaths({ changedPaths, suites: ROOT_SUITES, all }),
     swift: HOST === "macos" ? selectByPaths({ changedPaths, suites: SWIFT_PACKAGES, all }) : [],
   };
