@@ -3,6 +3,7 @@
 
 - Ward's repository is registered at its new address (`Orthic-Labs/ward`) in place of the old one.
 - Prana may use the file dialog plugin and `anyhow` directly, as other apps already do.
+- Fix: the ownership scan refused the never-published RightKit crate that rc.53 allows from a version tag. Both now follow one rule.
 
 ## 0.6.120-rc.53
 - Fix: an app may use a RightKit crate that is never published (`rightkit-mesh-ffi`) from RightKit's repository at a version tag, with the crates it brings from that same commit. It was refused, though it has no other source. Every other git source is still refused.
