@@ -140,13 +140,15 @@ test("L80 host and runner distinguish readable, denied and missing required app 
     for (const [name, result] of [["host", direct], [context, hosted]]) {
       const { read } = checkSuite(result, target, failure, name);
       if (failure) assert.ok(result.stderr.includes(target), name + " did not identify the failed path");
-      t.diagnostic(JSON.stringify({ context: name, read, status: result.status, error: result.stderr.match(/\b(EACCES|ENOENT)\b/)?.[0] }));
+      t.diagnostic(JSON.stringify({ context: name, read, status: result.status, error: result.stderr.match(/\b(EACCES|EPERM|ENOENT)\b/)?.[0] }));
     }
   }
   compare(input); // Also exercise the checkout's actual volume under both identities.
   compare(file);
-  fs.chmodSync(file, 0);
-  compare(file, /EACCES: permission denied, open/);
+  // chmod cannot deny reading on Windows; an access rule can, and Node names that error differently.
+  if (process.platform === "win32") execFileSync(path.join(process.env.SystemRoot, "System32", "icacls.exe"), [file, "/deny", "*S-1-1-0:(RD)"]);
+  else fs.chmodSync(file, 0);
+  compare(file, process.platform === "win32" ? /EPERM: operation not permitted, open/ : /EACCES: permission denied, open/);
   fs.unlinkSync(file);
   compare(file, /ENOENT: no such file or directory, open/);
   fs.copyFileSync(input, file);
