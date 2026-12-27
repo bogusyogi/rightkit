@@ -1414,6 +1414,14 @@
       "sha256": "5c1bd1107ba69772bfc5f12c1d3a10fb1ad70d3b95034a979bc0d9f75c866c06",
       "reviewer": "Independent legion:oracle source review by three reviewers; the last reviewed 02a5a2efc against the published 0.12.0 and rechecked each fix to 71b17b91e. PASS on sampled Swift changes, conditional on a green Swift run at 71b17b91e, after failed credential deletes reported as success were fixed. ProSessionCoordinator.clear and ApprovalKeyStore.setRemembers have no test: both reach the real Keychain. The publishing workflow builds and tests again before the tag.",
       "reviewRef": "agent-review:oracle-rks-0.13.2-02a5a2efc-71b17b91e-PASS-2026-12-26"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.14.0",
+      "sha256": "cabdc984bf5806271cd88e94154bd3ccfbf0b5ae048113ba37df5bc643278b15",
+      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 8638d1217 against the published 0.13.2: PASS, no blocking finding. Its two wording findings (changelog on older libraries, a header comment) were fixed after it; no code changed. Source review only: not built before the tag; the publishing workflow builds and tests. Open: indexedPasswordCandidates has no test and no caller yet, and the new unit test covers the backend's routing, not the C calls.",
+      "reviewRef": "agent-review:oracle-rks-0.14.0-8638d1217-94490a448-PASS-2026-12-27"
     }
   ]
 }
