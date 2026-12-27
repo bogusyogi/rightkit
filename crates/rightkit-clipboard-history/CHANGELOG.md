@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Tests for `search`: queries, prefixes, views, ranking and the words for ages.
+
 ## 0.5.0
 
 - **Breaking:** `host::t` returns `String` and `ClearScope::title` returns `String`; `t` no longer keeps every translation for the life of the process. Not compiled.
