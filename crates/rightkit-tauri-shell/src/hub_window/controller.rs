@@ -33,9 +33,9 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow, Wry};
 
 use super::macos::TitlebarPolicy;
 use super::{
-    apply_surface_size, build_window, fit_work_area, reveal_mode, route_token, show_and_focus,
-    show_only, unminimize, window_snapshot, EventSink, PillOrigin, RenderingPolicy, RevealMode,
-    RevealSource, SurfaceSize, WindowBuild,
+    apply_surface_size, build_window_with_native_options, fit_work_area, reveal_mode, route_token,
+    show_and_focus, show_only, unminimize, window_snapshot, EventSink, NativeWindowOptions,
+    PillOrigin, RenderingPolicy, RevealMode, RevealSource, SurfaceSize, WindowBuild,
 };
 use crate::startup::LegalGateLatch;
 use crate::windows::WorkAreaFit;
@@ -363,7 +363,7 @@ impl HubController {
             .and_then(route_token)
             .filter(|tab| *tab != h.default_tab);
         let route = (h.route)(tab);
-        let win = build_window(
+        let win = build_window_with_native_options(
             app,
             &WindowBuild {
                 label: h.label,
@@ -383,6 +383,7 @@ impl HubController {
                 skip_taskbar: Some(false),
                 always_on_top: None,
             },
+            NativeWindowOptions::default().awake_when((h.qa_hidden)()),
             h.sink,
         )?;
         super::macos::configure_titlebar(app, &win, h.titlebar, h.reveal, h.label, h.sink);
@@ -485,7 +486,7 @@ impl HubController {
         if app.get_webview_window(h.splash.label).is_some() {
             return;
         }
-        let built = build_window(
+        let built = build_window_with_native_options(
             app,
             &WindowBuild {
                 label: h.splash.label,
@@ -505,6 +506,7 @@ impl HubController {
                 skip_taskbar: Some(false),
                 always_on_top: Some(true),
             },
+            NativeWindowOptions::default().awake_when((h.qa_hidden)()),
             h.sink,
         );
         if let Err(err) = built {

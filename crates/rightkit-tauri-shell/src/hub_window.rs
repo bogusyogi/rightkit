@@ -485,7 +485,7 @@ impl NativeWindowOptions {
         self.awake_when(crate::lifecycle::qa_hidden())
     }
 
-    fn awake_when(mut self, hidden: bool) -> Self {
+    pub(crate) fn awake_when(mut self, hidden: bool) -> Self {
         if hidden {
             self.background_throttling =
                 Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);

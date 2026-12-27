@@ -3,6 +3,7 @@
 
 ## Unreleased (RightPass port)
 
+- Fix: `appdriver.SetViewport` reads `innerWidth` and `innerHeight`, as the app sends them. It read `width` and `height`, so every real call failed. `owner.SettledViewport` is the one reader.
 - `legalgate.AcceptOwner` and `journeys.RefuseTimeout`. Moved from RightPass. Not compiled.
 - `owner.LaunchHidden`, `owner.RequireHealth` and `owner.InstalledEngine`; `rightctl.(*Session).RequireHealth`, `rightctl.SessionFolder` and `rightctl.AppPid`; `vaultscreen.RequireNoVault`; `installed.CommandLine`, `installed.EndedClean` and `installed.StartSidecar`; new package `testrun` (run lock, owner-data guard, proved run folder). Moved from RightPass. Not compiled.
 ## Unreleased

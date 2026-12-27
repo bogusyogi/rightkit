@@ -94,19 +94,11 @@ func ClickByText(s Doer, css, text string) error {
 
 // SetViewport asks for a viewport of width by height and returns the size it settled at.
 func SetViewport(s Doer, width, height uint32) (uint32, uint32, error) {
-	var reply struct {
-		Width             uint32 `json:"width"`
-		Height            uint32 `json:"height"`
-		Settled           bool   `json:"settled"`
-		PlacementTimedOut *bool  `json:"placementTimedOut"`
-	}
-	if err := order(s, "set_viewport", owner.Params{"width": width, "height": height}, &reply); err != nil {
+	raw, err := s.Do("set_viewport", owner.Params{"width": width, "height": height})
+	if err != nil {
 		return 0, 0, named("set the viewport", err)
 	}
-	if !reply.Settled || reply.PlacementTimedOut == nil || *reply.PlacementTimedOut || reply.Width == 0 || reply.Height == 0 {
-		return 0, 0, fmt.Errorf("set_viewport did not settle after placement: %+v", reply)
-	}
-	return reply.Width, reply.Height, nil
+	return owner.SettledViewport(raw)
 }
 
 // WaitAny waits until one of locators is present and returns its index.
