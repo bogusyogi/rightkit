@@ -31,8 +31,11 @@ use rightkit_vault_provider::{ops, password_fill_at, Failure, Session, Status};
 use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
+mod sync_ffi;
+pub use sync_ffi::*;
+
 /// The ABI version. `rkvp_abi_version` returns it, and the host side refuses to run against another value.
-pub const ABI_VERSION: i32 = 5;
+pub const ABI_VERSION: i32 = 6;
 /// Largest byte input or text accepted: a vault path, an id, a URL or a client data hash is far below this.
 const MAX_INPUT_BYTES: usize = 1 << 20;
 
@@ -80,7 +83,7 @@ pub struct RkvpAssertRequest {
 }
 
 /// Runs `body`, turning a panic into `Status::Internal`, and returns the code.
-fn run<F: FnOnce() -> Result<(), Failure>>(body: F) -> i32 {
+pub(crate) fn run<F: FnOnce() -> Result<(), Failure>>(body: F) -> i32 {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(Ok(())) => Status::Ok.code(),
         Ok(Err(failure)) => failure.status.code(),
@@ -113,7 +116,7 @@ unsafe fn text<'a>(pointer: *const c_char) -> Result<&'a str, Failure> {
 /// # Safety
 ///
 /// When `len` is not zero, `pointer` points to `len` readable bytes that stay valid and unchanged for `'a`.
-unsafe fn bytes<'a>(pointer: *const u8, len: usize) -> Result<&'a [u8], Failure> {
+pub(crate) unsafe fn bytes<'a>(pointer: *const u8, len: usize) -> Result<&'a [u8], Failure> {
     if len == 0 {
         return Ok(&[]);
     }
@@ -146,7 +149,10 @@ unsafe fn session<'a>(vault: *const RkvpVault) -> Result<&'a Session, Failure> {
 /// # Safety
 ///
 /// `out` is null or points to writable memory for one `RkvpBuffer`.
-unsafe fn publish(out: *mut RkvpBuffer, data: Zeroizing<Vec<u8>>) -> Result<(), Failure> {
+pub(crate) unsafe fn publish(
+    out: *mut RkvpBuffer,
+    data: Zeroizing<Vec<u8>>,
+) -> Result<(), Failure> {
     if out.is_null() {
         return Err(Failure::malformed("argument"));
     }
@@ -163,7 +169,7 @@ unsafe fn publish(out: *mut RkvpBuffer, data: Zeroizing<Vec<u8>>) -> Result<(), 
 /// # Safety
 ///
 /// `out` is null or points to writable memory for one `RkvpBuffer`.
-unsafe fn clear(out: *mut RkvpBuffer) {
+pub(crate) unsafe fn clear(out: *mut RkvpBuffer) {
     if !out.is_null() {
         // SAFETY: not null; writable for one `RkvpBuffer` by the caller's promise.
         unsafe { out.write(RkvpBuffer::EMPTY) };
@@ -171,7 +177,7 @@ unsafe fn clear(out: *mut RkvpBuffer) {
 }
 
 /// A reply as JSON bytes, in a buffer that zeroes itself on free.
-fn json_bytes(value: &Value) -> Result<Zeroizing<Vec<u8>>, Failure> {
+pub(crate) fn json_bytes(value: &Value) -> Result<Zeroizing<Vec<u8>>, Failure> {
     serde_json::to_vec(value)
         .map(Zeroizing::new)
         .map_err(|_| Failure::internal("reply json"))

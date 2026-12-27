@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** `ABI_VERSION` bumped from 5 to 6 for the sans-IO pairing, recovery, and sync C ABI over `rightkit-vault-sync` (`rkvp_pair_join_*`, `rkvp_recovery_*`, `rkvp_sync_*` opaque session entry points with Rust-verified SAS, sealed `EnrollTranscript` bundles, signed `RosterEntry` chains, `v2_log` ops, apply-before-checkpoint gating, and signed-roster revocation proof).
+- Requires `rightkit-vault-provider` 0.1.3 and `rightkit-vault-sync` 0.1.10.
+
 ## 0.2.1
 
 - Tests: added record-store C ABI contract coverage for incremental encrypted chooser index lookups, exact-origin selected password fills, missing-vault refusal without file creation, and hot rollback journal fail-closed status (`Status::RecoveryRequired = 13`) with owner-only recovery.

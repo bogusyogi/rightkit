@@ -709,5 +709,821 @@ final class VaultViewModelsTests: XCTestCase {
         generator.generate()
         XCTAssertEqual(generator.generatedPassword, "Synthetic!Gen99")
     }
+
+    // MARK: 6. Pairing, Recovery, and Sync FFI Bridge Controllers
+
+    @MainActor
+    func testPairingControllerDelegatesToFFIRequiresUserCodeEntryAndPersistsDeviceKeys() async throws {
+        let bridge = MockVaultSyncFFIBridge()
+        let transport = RecordingVaultHTTPTransport()
+        let deviceStore = InMemoryDeviceKeyStore()
+        let controller = VaultPairingController(bridge: bridge, transport: transport, deviceKeys: deviceStore)
+
+        let slot = "00112233445566778899aabbccddeeff"
+        let secret = "ffeeddccbbaa99887766554433221100"
+        try await controller.begin(
+            invitation: "RPI1~acct_pair~\(slot)~\(secret)",
+            serverOrigin: "https://sync.example.com"
+        )
+        XCTAssertEqual(controller.phase, .waitingForOffer(account: "acct_pair", slot: slot, deviceID: "dev_new_1"))
+        XCTAssertEqual(transport.requests.map(\.path), ["/v2/pair/\(slot)/messages"])
+        XCTAssertEqual(transport.requests.first?.authorization, "Pair \(secret)")
+
+        // Offer arrives via relay -> FFI computes SAS code + reveal.
+        transport.enqueue(path: "/v2/pair/\(slot)/messages?after=0", body: """
+        {"messages":[{"n":1,"from":"approver","kind":"offer","body":"{\\"approver\\":\\"root_1\\",\\"root\\":\\"root_1\\",\\"nonceApprover\\":\\"00112233445566778899aabbccddeeff\\"}"}]}
+        """)
+        let gotOffer = try await controller.pollForOffer()
+        XCTAssertTrue(gotOffer)
+        XCTAssertEqual(
+            controller.phase,
+            .awaitingCodeConfirmation(displayedCode: "654321", approver: "root_1", rootDevice: "root_1")
+        )
+
+        // Wrong code (status 12) sets the mismatch error message without bypassing or burning on first attempt.
+        bridge.expectedPairingCode = "654321"
+        XCTAssertThrowsError(try controller.confirmCode(userEnteredCode: "000000"))
+        XCTAssertEqual(
+            controller.phase,
+            .awaitingCodeConfirmation(displayedCode: "654321", approver: "root_1", rootDevice: "root_1")
+        )
+        XCTAssertEqual(controller.lastError, "That code does not match. Check the approving device and try again.")
+        XCTAssertTrue(bridge.closedPairingHandles.isEmpty)
+
+        // User-entered matching code confirms via FFI.
+        try controller.confirmCode(userEnteredCode: "654321")
+        XCTAssertEqual(controller.phase, .awaitingBundle(rootDevice: "root_1"))
+        XCTAssertEqual(bridge.confirmedCodes, ["000000", "654321"])
+
+        // Keychain failure during finishWithBundle keeps the pairing handle open so retry succeeds without losing enrollment.
+        deviceStore.failNextSave = true
+        do {
+            _ = try await controller.completeWithDraftAndBundle(
+                draftJSON: Data(#"{"seq":2}"#.utf8),
+                bundleJSON: Data(#"{"roster":[],"sealed":"deadbeef"}"#.utf8)
+            )
+            XCTFail("expected first Keychain save to fail")
+        } catch {}
+        XCTAssertTrue(bridge.closedPairingHandles.isEmpty)
+        XCTAssertNil(try deviceStore.loadDeviceState(account: "acct_pair"))
+
+        // Retrying finishWithBundle with a DIFFERENT bundle is refused (SHA-256 bound), keeping the handle open.
+        XCTAssertThrowsError(
+            try controller.finishWithBundle(bundleJSON: Data(#"{"roster":[],"sealed":"cafebabe"}"#.utf8))
+        )
+        XCTAssertTrue(bridge.closedPairingHandles.isEmpty)
+        XCTAssertNil(try deviceStore.loadDeviceState(account: "acct_pair"))
+
+        // Retrying finishWithBundle with the IDENTICAL bundle succeeds idempotently, persists device keys, and closes the handle once.
+        let completion = try controller.finishWithBundle(bundleJSON: Data(#"{"roster":[],"sealed":"deadbeef"}"#.utf8))
+        XCTAssertEqual(completion.deviceID, "dev_new_1")
+        XCTAssertEqual(completion.rootKey, Data(repeating: 0x42, count: 32))
+        let persisted = try XCTUnwrap(try deviceStore.loadDeviceState(account: "acct_pair"))
+        XCTAssertEqual(persisted.signSeed, Data(repeating: 0x51, count: 32))
+        XCTAssertEqual(persisted.encSeed, Data(repeating: 0x52, count: 32))
+        XCTAssertEqual(bridge.closedPairingHandles, [1])
+
+        // Double cancel after close does not double-close the FFI handle.
+        controller.cancel()
+        controller.cancel()
+        XCTAssertEqual(bridge.closedPairingHandles, [1])
+
+        // Status 10 (RKVP_DENIED) burns the pairing session and closes its handle.
+        let burnBridge = MockVaultSyncFFIBridge()
+        burnBridge.confirmCodeFailureStatus = 10
+        let burnController = VaultPairingController(bridge: burnBridge, transport: transport, deviceKeys: deviceStore)
+        try await burnController.begin(
+            invitation: "RPI1~acct_pair~\(slot)~\(secret)",
+            serverOrigin: "https://sync.example.com"
+        )
+        try await burnController.receiveOffer(
+            offerJSON: Data(#"{"approver":"root_1","root":"root_1","nonceApprover":"00112233445566778899aabbccddeeff"}"#.utf8)
+        )
+        XCTAssertThrowsError(try burnController.confirmCode(userEnteredCode: "999999"))
+        XCTAssertEqual(burnController.phase, .burned)
+        XCTAssertEqual(burnController.lastError, "Too many wrong codes. Start pairing again.")
+        XCTAssertEqual(burnBridge.closedPairingHandles, [1])
+    }
+
+    @MainActor
+    func testRecoveryControllerPersistsDeviceKeysBeforeEnrollAndRollsBackOnServerFailure() async throws {
+        let bridge = MockVaultSyncFFIBridge()
+        let transport = RecordingVaultHTTPTransport()
+        let deviceStore = InMemoryDeviceKeyStore()
+        let controller = VaultRecoveryController(bridge: bridge, transport: transport, deviceKeys: deviceStore)
+
+        transport.enqueue(path: "/v2/recovery/challenge", body: #"{"challenge":"\#(String(repeating: "ab", count: 32))","audience":"https://evil.example","expiresAt":1700000120000}"#)
+        transport.enqueue(path: "/v2/recovery/session", body: #"{"token":"rec-tok-1","expiresAt":1700000900000,"scope":"recovery"}"#)
+        transport.enqueue(path: "/v2/recovery/bundle", body: #"{"meta":{"format":"rightpass-vault/1"},"roster":[{"seq":1}],"generation":2,"statements":[]}"#)
+
+        let info = try await controller.beginAndFetchBundle(
+            account: "acct_rec",
+            recoveryCode: "RPR1-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV",
+            serverOrigin: "https://sync.example.com"
+        )
+        XCTAssertEqual(info.generation, 2)
+        // Audience passed to Rust MUST be caller's validated origin, NEVER the server's claimed audience.
+        let signJSON = try XCTUnwrap(bridge.lastRecoveryChallengeJSON)
+        let signObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: signJSON) as? [String: Any])
+        XCTAssertEqual(signObj["audience"] as? String, "https://sync.example.com")
+
+        // Verify device keys are ALREADY persisted BEFORE /v2/recovery/enroll is sent, and enroll uses real JSON objects.
+        var keysPersistedBeforeEnrollPost = false
+        var enrollBodyHadObjectEntryAndStatement = false
+        transport.onSend = { request in
+            if request.path == "/v2/recovery/enroll" {
+                keysPersistedBeforeEnrollPost = (try? deviceStore.loadDeviceState(account: "acct_rec")) != nil
+                if let body = request.body,
+                   let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                   obj["entry"] is [String: Any],
+                   obj["statement"] is [String: Any] {
+                    enrollBodyHadObjectEntryAndStatement = true
+                }
+            }
+        }
+        transport.enqueue(path: "/v2/recovery/enroll", statusCode: 201, body: #"{"outcome":"appended","generation":3}"#)
+
+        let result = try await controller.completeEnrollment(
+            rootKey: Data(repeating: 0x7a, count: 32),
+            rootDevice: "root_1",
+            kitGeneration: 2
+        )
+        XCTAssertTrue(keysPersistedBeforeEnrollPost)
+        XCTAssertTrue(enrollBodyHadObjectEntryAndStatement)
+        XCTAssertEqual(result.generation, 3)
+        XCTAssertEqual(result.newRecoveryCode, "RPR1-NEWW-CODE-0000-1111-2222-3333-4444")
+        XCTAssertNotNil(try deviceStore.loadDeviceState(account: "acct_rec"))
+        XCTAssertEqual(bridge.closedRecoveryHandles, [2])
+
+        // If /v2/recovery/enroll fails, pre-persisted device keys are rolled back cleanly.
+        let rollbackStore = InMemoryDeviceKeyStore()
+        let rollbackTransport = RecordingVaultHTTPTransport()
+        rollbackTransport.enqueue(path: "/v2/recovery/challenge", body: #"{"challenge":"\#(String(repeating: "ab", count: 32))","audience":"https://sync.example.com","expiresAt":1700000120000}"#)
+        rollbackTransport.enqueue(path: "/v2/recovery/session", body: #"{"token":"rec-tok-2","expiresAt":1700000900000,"scope":"recovery"}"#)
+        rollbackTransport.enqueue(path: "/v2/recovery/bundle", body: #"{"meta":{"format":"rightpass-vault/1"},"roster":[{"seq":1}],"generation":2,"statements":[]}"#)
+        rollbackTransport.enqueue(path: "/v2/recovery/enroll", statusCode: 403, body: #"{"error":{"code":"recovery_consumed"}}"#)
+
+        let failController = VaultRecoveryController(bridge: bridge, transport: rollbackTransport, deviceKeys: rollbackStore)
+        _ = try await failController.beginAndFetchBundle(
+            account: "acct_rec",
+            recoveryCode: "RPR1-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV",
+            serverOrigin: "https://sync.example.com"
+        )
+        do {
+            _ = try await failController.completeEnrollment(
+                rootKey: Data(repeating: 0x7a, count: 32),
+                rootDevice: "root_1",
+                kitGeneration: 2
+            )
+            XCTFail("expected server rejection")
+        } catch {}
+        XCTAssertNil(try rollbackStore.loadDeviceState(account: "acct_rec"))
+    }
+
+    @MainActor
+    func testSyncCoordinatorEnforcesApplyBeforeCheckpointOrderingAndNeverAdvancesOnApplyFailure() async throws {
+        let bridge = MockVaultSyncFFIBridge()
+        let transport = RecordingVaultHTTPTransport()
+        let deviceStore = InMemoryDeviceKeyStore()
+        try deviceStore.saveDeviceState(VaultPersistedDeviceState(
+            account: "acct_sync",
+            deviceID: "dev_1",
+            rootDevice: "root_1",
+            signSeed: Data(repeating: 0x11, count: 32),
+            encSeed: Data(repeating: 0x22, count: 32),
+            syncSnapshotJSON: #"{"applied":0}"#
+        ))
+
+        let coordinator = VaultSyncCoordinator(
+            bridge: bridge,
+            transport: transport,
+            deviceKeys: deviceStore,
+            serverOrigin: "https://sync.example.com"
+        )
+
+        // Case A: Local apply fails -> confirmApply(appliedOK: false), NO checkpoint POST, snapshot unchanged.
+        transport.enqueue(path: "/v2/device/challenge", body: #"{"challenge":"\#(String(repeating: "cd", count: 32))","expiresAt":1700000120000}"#)
+        transport.enqueue(path: "/v2/device/session", body: #"{"token":"sync-tok-1","expiresIn":600}"#)
+        transport.enqueue(path: "/v2/sync/roster?after=2", body: #"{"entries":[],"more":false}"#)
+        transport.enqueue(path: "/v2/sync/log?after=0&limit=100&device=dev_1", body: #"{"ops":[],"head_seq":1,"head_link":"00","prev_link":"00","more":false}"#)
+        transport.enqueue(path: "/v2/sync/checkpoints", body: #"{"checkpoints":[]}"#)
+
+        struct ApplyFailure: Error {}
+        do {
+            _ = try await coordinator.syncPass(account: "acct_sync") { _ in
+                throw ApplyFailure()
+            }
+            XCTFail("expected apply failure")
+        } catch is ApplyFailure {}
+
+        XCTAssertEqual(bridge.confirmApplyFlags, [false])
+        XCTAssertFalse(transport.requests.contains(where: { $0.method == "POST" && $0.path == "/v2/sync/checkpoints" }))
+        XCTAssertEqual(try deviceStore.loadDeviceState(account: "acct_sync")?.syncSnapshotJSON, #"{"applied":0}"#)
+
+        // Case B: Local apply succeeds -> apply runs BEFORE confirmApply(true) BEFORE POST /v2/sync/checkpoints.
+        var timeline: [String] = []
+        bridge.onConfirmApply = { ok in timeline.append("confirm:\(ok)") }
+        transport.onSend = { req in
+            if req.method == "POST" && req.path == "/v2/sync/checkpoints" {
+                timeline.append("post_checkpoint")
+            }
+        }
+        transport.enqueue(path: "/v2/device/challenge", body: #"{"challenge":"\#(String(repeating: "cd", count: 32))","expiresAt":1700000120000}"#)
+        transport.enqueue(path: "/v2/device/session", body: #"{"token":"sync-tok-2","expiresIn":600}"#)
+        transport.enqueue(path: "/v2/sync/roster?after=2", body: #"{"entries":[],"more":false}"#)
+        transport.enqueue(path: "/v2/sync/log?after=0&limit=100&device=dev_1", body: #"{"ops":[],"head_seq":1,"head_link":"00","prev_link":"00","more":false}"#)
+        transport.enqueue(path: "/v2/sync/checkpoints", body: #"{"checkpoints":[]}"#)
+        transport.enqueue(path: "/v2/sync/checkpoints", method: "POST", statusCode: 200, body: #"{"ok":true}"#)
+
+        let outcome = try await coordinator.syncPass(account: "acct_sync") { ops in
+            XCTAssertEqual(ops.count, 1)
+            timeline.append("apply_local")
+        }
+        XCTAssertEqual(outcome, .synced(appliedOps: 1, pushedOps: 0, appliedSeq: 1, checkpointPosted: true))
+        XCTAssertEqual(timeline, ["apply_local", "confirm:true", "post_checkpoint"])
+        XCTAssertEqual(try deviceStore.loadDeviceState(account: "acct_sync")?.syncSnapshotJSON, #"{"applied":1}"#)
+    }
+
+    @MainActor
+    func testSyncCoordinatorRefusesWipeOnUnverified403ButSignsOutOnRustVerifiedRevocation() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([9]).write(to: vaultURL)
+
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore()
+        let library = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let lockController = VaultSessionLockController(vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store)
+        _ = await lockController.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(lockController.isUnlocked)
+
+        let bridge = MockVaultSyncFFIBridge()
+        let transport = RecordingVaultHTTPTransport()
+        let deviceStore = InMemoryDeviceKeyStore()
+        try deviceStore.saveDeviceState(VaultPersistedDeviceState(
+            account: "acct_sync",
+            deviceID: "dev_1",
+            rootDevice: "root_1",
+            signSeed: Data(repeating: 0x11, count: 32),
+            encSeed: Data(repeating: 0x22, count: 32),
+            syncSnapshotJSON: #"{"applied":0}"#
+        ))
+
+        let coordinator = VaultSyncCoordinator(
+            bridge: bridge,
+            transport: transport,
+            deviceKeys: deviceStore,
+            sessionLock: lockController,
+            serverOrigin: "https://sync.example.com"
+        )
+
+        // 1. Unverified HTTP 403 / server_contradicts_roster MUST NOT wipe keys, vault, or sign out.
+        bridge.stagePullMode = .serverContradictsRoster
+        transport.enqueue(path: "/v2/device/challenge", body: #"{"challenge":"\#(String(repeating: "ef", count: 32))","expiresAt":1700000120000}"#)
+        transport.enqueue(path: "/v2/device/session", body: #"{"token":"sync-tok-3","expiresIn":600}"#)
+        transport.enqueue(path: "/v2/sync/roster?after=2", body: #"{"entries":[],"more":false}"#)
+        transport.enqueue(path: "/v2/sync/log?after=0&limit=100&device=dev_1", statusCode: 403, body: #"{"error":{"code":"device_revoked"}}"#)
+
+        let unverified = try await coordinator.syncPass(account: "acct_sync") { _ in
+            XCTFail("must not apply ops on unverified refusal")
+        }
+        XCTAssertEqual(unverified, .unverifiedRefusal(status: "server_contradicts_roster"))
+        XCTAssertTrue(lockController.isUnlocked)
+        XCTAssertTrue(keys.exists())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vaultURL.path))
+        XCTAssertNotNil(try deviceStore.loadDeviceState(account: "acct_sync"))
+
+        // 2. Rust-verified signed-roster revocation cleanly signs out via VaultSessionLockController and clears device state.
+        bridge.stagePullMode = .verifiedRevoked(by: "root_1", rosterSeq: 3)
+        transport.enqueue(path: "/v2/device/challenge", body: #"{"challenge":"\#(String(repeating: "ef", count: 32))","expiresAt":1700000120000}"#)
+        transport.enqueue(path: "/v2/device/session", body: #"{"token":"sync-tok-4","expiresIn":600}"#)
+        transport.enqueue(path: "/v2/sync/roster?after=2", body: #"{"entries":[{"seq":3,"action":"revoke"}],"more":false}"#)
+        transport.enqueue(path: "/v2/sync/log?after=0&limit=100&device=dev_1", statusCode: 410, body: #"{"error":{"code":"device_revoked"}}"#)
+
+        let revoked = try await coordinator.syncPass(account: "acct_sync") { _ in
+            XCTFail("must not apply ops when revoked")
+        }
+        XCTAssertEqual(revoked, .revoked(by: "root_1", rosterSeq: 3))
+        XCTAssertEqual(lockController.phase, .revoked)
+        XCTAssertFalse(keys.exists())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vaultURL.path))
+        XCTAssertNil(try deviceStore.loadDeviceState(account: "acct_sync"))
+    }
+
+    @MainActor
+    func testSyncCoordinatorSingleFlightSerializesConcurrentPassesWithoutDroppingOutboxEntries() async throws {
+        let gate = ReadGate()
+        let bridge = MockVaultSyncFFIBridge()
+        bridge.trackOutboxInSnapshot = true
+        let transport = RecordingVaultHTTPTransport()
+        transport.gatePath = "/v2/device/challenge"
+        transport.gate = gate
+
+        let deviceStore = InMemoryDeviceKeyStore()
+        try deviceStore.saveDeviceState(VaultPersistedDeviceState(
+            account: "acct_sync",
+            deviceID: "dev_1",
+            rootDevice: "root_1",
+            signSeed: Data(repeating: 0x11, count: 32),
+            encSeed: Data(repeating: 0x22, count: 32),
+            syncSnapshotJSON: #"{"applied":0,"outbox":[]}"#
+        ))
+
+        let coordinator = VaultSyncCoordinator(
+            bridge: bridge,
+            transport: transport,
+            deviceKeys: deviceStore,
+            serverOrigin: "https://sync.example.com"
+        )
+
+        // Enqueue responses for both passes.
+        for tok in ["tok-a", "tok-b"] {
+            transport.enqueue(path: "/v2/device/challenge", body: #"{"challenge":"\#(String(repeating: "cd", count: 32))","expiresAt":1700000120000}"#)
+            transport.enqueue(path: "/v2/device/session", body: #"{"token":"\#(tok)","expiresIn":600}"#)
+            transport.enqueue(path: "/v2/sync/roster?after=2", body: #"{"entries":[],"more":false}"#)
+            transport.enqueue(path: "/v2/sync/log?after=0&limit=100&device=dev_1", body: #"{"ops":[],"head_seq":1,"head_link":"00","prev_link":"00","more":false}"#)
+            transport.enqueue(path: "/v2/sync/checkpoints", body: #"{"checkpoints":[]}"#)
+            transport.enqueue(path: "/v2/sync/checkpoints", method: "POST", statusCode: 200, body: #"{"ok":true}"#)
+        }
+
+        let passA = Task { @MainActor in
+            try await coordinator.syncPass(
+                account: "acct_sync",
+                localWrites: [VaultPendingSyncWrite(collection: "c1", item: "item_A", kind: "put", ciphertext: Data("a".utf8))]
+            ) { _ in }
+        }
+        await gate.reached()
+
+        // Start Pass B concurrently while Pass A is suspended inside transport.send.
+        let passB = Task { @MainActor in
+            try await coordinator.syncPass(
+                account: "acct_sync",
+                localWrites: [VaultPendingSyncWrite(collection: "c1", item: "item_B", kind: "put", ciphertext: Data("b".utf8))]
+            ) { _ in }
+        }
+        await Task.yield()
+
+        // Pass B must NOT have opened a sync session while Pass A is still in flight.
+        XCTAssertEqual(bridge.openedSnapshots.count, 1)
+
+        // Disable gate for Pass B and release Pass A.
+        transport.gate = nil
+        await gate.open()
+
+        _ = try await passA.value
+        _ = try await passB.value
+
+        // Pass B MUST have opened from Pass A's persisted snapshot (containing item_A), and final
+        // persisted snapshot MUST retain BOTH item_A and item_B (zero dropped outbox entries).
+        XCTAssertEqual(bridge.openedSnapshots.count, 2)
+        XCTAssertTrue(bridge.openedSnapshots[1].contains("item_A"))
+        let finalSnapshot = try XCTUnwrap(try deviceStore.loadDeviceState(account: "acct_sync")?.syncSnapshotJSON)
+        XCTAssertTrue(finalSnapshot.contains("item_A"))
+        XCTAssertTrue(finalSnapshot.contains("item_B"))
+    }
+
+    @MainActor
+    func testSyncCoordinatorRefusesReplayedLogPageWithoutAdvancingCursorOrWipingKeys() async throws {
+        let bridge = MockVaultSyncFFIBridge()
+        bridge.stagePullMode = .replayedLogPage
+        let transport = RecordingVaultHTTPTransport()
+        let deviceStore = InMemoryDeviceKeyStore()
+        try deviceStore.saveDeviceState(VaultPersistedDeviceState(
+            account: "acct_sync",
+            deviceID: "dev_1",
+            rootDevice: "root_1",
+            signSeed: Data(repeating: 0x11, count: 32),
+            encSeed: Data(repeating: 0x22, count: 32),
+            syncSnapshotJSON: #"{"applied":1}"#
+        ))
+
+        let coordinator = VaultSyncCoordinator(
+            bridge: bridge,
+            transport: transport,
+            deviceKeys: deviceStore,
+            serverOrigin: "https://sync.example.com"
+        )
+        transport.enqueue(path: "/v2/device/challenge", body: #"{"challenge":"\#(String(repeating: "cd", count: 32))","expiresAt":1700000120000}"#)
+        transport.enqueue(path: "/v2/device/session", body: #"{"token":"sync-tok-replay","expiresIn":600}"#)
+        transport.enqueue(path: "/v2/sync/roster?after=2", body: #"{"entries":[],"more":false}"#)
+        transport.enqueue(path: "/v2/sync/log?after=0&limit=100&device=dev_1", body: #"{"ops":[],"head_seq":1,"head_link":"00","prev_link":"00","more":false}"#)
+        transport.enqueue(path: "/v2/sync/checkpoints", body: #"{"checkpoints":[]}"#)
+
+        do {
+            _ = try await coordinator.syncPass(account: "acct_sync") { _ in
+                XCTFail("must not apply ops on replayed log page")
+            }
+            XCTFail("expected replayed log page failure")
+        } catch let error as ProviderError {
+            XCTAssertEqual(error, .needsApp(.vaultKeyMismatch))
+        }
+        XCTAssertFalse(transport.requests.contains(where: { $0.method == "POST" && $0.path == "/v2/sync/checkpoints" }))
+        XCTAssertEqual(try deviceStore.loadDeviceState(account: "acct_sync")?.syncSnapshotJSON, #"{"applied":1}"#)
+    }
+
+    @MainActor
+    func testSyncCoordinatorSingleFlightCancelsQueuedWaiterWithoutMutatingAndProceedsToNextWaiter() async throws {
+        let gate = ReadGate()
+        let bridge = MockVaultSyncFFIBridge()
+        bridge.trackOutboxInSnapshot = true
+        let transport = RecordingVaultHTTPTransport()
+        transport.gatePath = "/v2/device/challenge"
+        transport.gate = gate
+
+        let deviceStore = InMemoryDeviceKeyStore()
+        try deviceStore.saveDeviceState(VaultPersistedDeviceState(
+            account: "acct_sync",
+            deviceID: "dev_1",
+            rootDevice: "root_1",
+            signSeed: Data(repeating: 0x11, count: 32),
+            encSeed: Data(repeating: 0x22, count: 32),
+            syncSnapshotJSON: #"{"applied":0,"outbox":[]}"#
+        ))
+
+        let coordinator = VaultSyncCoordinator(
+            bridge: bridge,
+            transport: transport,
+            deviceKeys: deviceStore,
+            serverOrigin: "https://sync.example.com"
+        )
+
+        // Enqueue responses for Task 1 and Task 3 only (Task 2 is cancelled before running).
+        for tok in ["tok-1", "tok-3"] {
+            transport.enqueue(path: "/v2/device/challenge", body: #"{"challenge":"\#(String(repeating: "cd", count: 32))","expiresAt":1700000120000}"#)
+            transport.enqueue(path: "/v2/device/session", body: #"{"token":"\#(tok)","expiresIn":600}"#)
+            transport.enqueue(path: "/v2/sync/roster?after=2", body: #"{"entries":[],"more":false}"#)
+            transport.enqueue(path: "/v2/sync/log?after=0&limit=100&device=dev_1", body: #"{"ops":[],"head_seq":1,"head_link":"00","prev_link":"00","more":false}"#)
+            transport.enqueue(path: "/v2/sync/checkpoints", body: #"{"checkpoints":[]}"#)
+            transport.enqueue(path: "/v2/sync/checkpoints", method: "POST", statusCode: 200, body: #"{"ok":true}"#)
+        }
+
+        let task1 = Task { @MainActor in
+            try await coordinator.syncPass(
+                account: "acct_sync",
+                localWrites: [VaultPendingSyncWrite(collection: "c1", item: "item_1", kind: "put", ciphertext: Data("1".utf8))]
+            ) { _ in }
+        }
+        await gate.reached()
+
+        let task2 = Task { @MainActor in
+            try await coordinator.syncPass(
+                account: "acct_sync",
+                localWrites: [VaultPendingSyncWrite(collection: "c1", item: "item_CANCELLED", kind: "put", ciphertext: Data("x".utf8))]
+            ) { _ in
+                XCTFail("cancelled waiter must not apply ops")
+            }
+        }
+        await Task.yield()
+
+        let task3 = Task { @MainActor in
+            try await coordinator.syncPass(
+                account: "acct_sync",
+                localWrites: [VaultPendingSyncWrite(collection: "c1", item: "item_3", kind: "put", ciphertext: Data("3".utf8))]
+            ) { _ in }
+        }
+        await Task.yield()
+
+        // Cancel Task 2 while Task 1 still holds the single-flight gate.
+        task2.cancel()
+
+        // Release Task 1 and disable gate for Task 3.
+        transport.gate = nil
+        await gate.open()
+
+        _ = try await task1.value
+        do {
+            _ = try await task2.value
+            XCTFail("expected cancelled waiter to throw CancellationError")
+        } catch is CancellationError {}
+        _ = try await task3.value
+
+        // Task 2 MUST NOT have opened a session, called syncPreparePush, or persisted item_CANCELLED.
+        XCTAssertEqual(bridge.openedSnapshots.count, 2)
+        XCTAssertEqual(bridge.preparePushCount, 2)
+        let finalSnapshot = try XCTUnwrap(try deviceStore.loadDeviceState(account: "acct_sync")?.syncSnapshotJSON)
+        XCTAssertTrue(finalSnapshot.contains("item_1"))
+        XCTAssertTrue(finalSnapshot.contains("item_3"))
+        XCTAssertFalse(finalSnapshot.contains("item_CANCELLED"))
+    }
+
+    @MainActor
+    func testSyncCoordinatorSingleFlightReleasesGateWhenOwnerThrows() async throws {
+        struct TransportBoom: Error {}
+
+        let gate = ReadGate()
+        let bridge = MockVaultSyncFFIBridge()
+        let transport = RecordingVaultHTTPTransport()
+        transport.gatePath = "/v2/device/challenge"
+        transport.gate = gate
+        transport.throwOnceError = TransportBoom()
+
+        let deviceStore = InMemoryDeviceKeyStore()
+        try deviceStore.saveDeviceState(VaultPersistedDeviceState(
+            account: "acct_sync",
+            deviceID: "dev_1",
+            rootDevice: "root_1",
+            signSeed: Data(repeating: 0x11, count: 32),
+            encSeed: Data(repeating: 0x22, count: 32),
+            syncSnapshotJSON: #"{"applied":0}"#
+        ))
+
+        let coordinator = VaultSyncCoordinator(
+            bridge: bridge,
+            transport: transport,
+            deviceKeys: deviceStore,
+            serverOrigin: "https://sync.example.com"
+        )
+
+        // Enqueue replies for queued Pass 2 and subsequent Pass 3.
+        for tok in ["tok-queued", "tok-followup"] {
+            transport.enqueue(path: "/v2/device/challenge", body: #"{"challenge":"\#(String(repeating: "cd", count: 32))","expiresAt":1700000120000}"#)
+            transport.enqueue(path: "/v2/device/session", body: #"{"token":"\#(tok)","expiresIn":600}"#)
+            transport.enqueue(path: "/v2/sync/roster?after=2", body: #"{"entries":[],"more":false}"#)
+            transport.enqueue(path: "/v2/sync/log?after=0&limit=100&device=dev_1", body: #"{"ops":[],"head_seq":1,"head_link":"00","prev_link":"00","more":false}"#)
+            transport.enqueue(path: "/v2/sync/checkpoints", body: #"{"checkpoints":[]}"#)
+            transport.enqueue(path: "/v2/sync/checkpoints", method: "POST", statusCode: 200, body: #"{"ok":true}"#)
+        }
+
+        let failingOwner = Task { @MainActor in
+            try await coordinator.syncPass(account: "acct_sync") { _ in }
+        }
+        await gate.reached()
+
+        let queuedWaiter = Task { @MainActor in
+            try await coordinator.syncPass(account: "acct_sync") { _ in }
+        }
+        await Task.yield()
+
+        transport.gate = nil
+        await gate.open()
+
+        do {
+            _ = try await failingOwner.value
+            XCTFail("expected transport error from first pass")
+        } catch is TransportBoom {}
+
+        // Queued waiter receives the released gate and completes cleanly.
+        let queuedOutcome = try await queuedWaiter.value
+        XCTAssertEqual(queuedOutcome, .synced(appliedOps: 1, pushedOps: 0, appliedSeq: 1, checkpointPosted: true))
+
+        // Follow-up pass after gate drained also runs without deadlock.
+        let followUpOutcome = try await coordinator.syncPass(account: "acct_sync") { _ in }
+        XCTAssertEqual(followUpOutcome, .synced(appliedOps: 1, pushedOps: 0, appliedSeq: 1, checkpointPosted: true))
+    }
+}
+
+// MARK: - Sync / Pairing / Recovery Test Fakes
+
+private final class InMemoryDeviceKeyStore: VaultDeviceKeyPersistence, @unchecked Sendable {
+    private var states: [String: VaultPersistedDeviceState] = [:]
+    var failNextSave = false
+
+    func saveDeviceState(_ state: VaultPersistedDeviceState) throws {
+        if failNextSave {
+            failNextSave = false
+            throw ProviderError.unavailable
+        }
+        states[state.account] = state
+    }
+
+    func loadDeviceState(account: String) throws -> VaultPersistedDeviceState? {
+        states[account]
+    }
+
+    func updateSyncSnapshot(account: String, snapshotJSON: String) throws {
+        guard let existing = states[account] else { return }
+        states[account] = VaultPersistedDeviceState(
+            account: existing.account,
+            deviceID: existing.deviceID,
+            rootDevice: existing.rootDevice,
+            signSeed: existing.signSeed,
+            encSeed: existing.encSeed,
+            syncSnapshotJSON: snapshotJSON
+        )
+    }
+
+    func clearDeviceState(account: String) throws {
+        states.removeValue(forKey: account)
+    }
+}
+
+private final class RecordingVaultHTTPTransport: VaultHTTPTransport, @unchecked Sendable {
+    private struct QueuedReply {
+        let method: String?
+        let path: String
+        let statusCode: Int
+        let body: Data
+    }
+
+    private var queue: [QueuedReply] = []
+    private(set) var requests: [VaultHTTPRequest] = []
+    var onSend: ((VaultHTTPRequest) -> Void)?
+    var gatePath: String?
+    var gate: ReadGate?
+    var throwOnceError: (any Error)?
+
+    func enqueue(path: String, method: String? = nil, statusCode: Int = 200, body: String) {
+        queue.append(QueuedReply(method: method, path: path, statusCode: statusCode, body: Data(body.utf8)))
+    }
+
+    func send(_ request: VaultHTTPRequest, origin: String) async throws -> VaultHTTPResponse {
+        _ = try VaultOriginPolicy.requestURL(origin: origin, path: request.path)
+        requests.append(request)
+        onSend?(request)
+        if let gate, gatePath == request.path {
+            await gate.pass()
+        }
+        if let error = throwOnceError {
+            throwOnceError = nil
+            throw error
+        }
+        if let idx = queue.firstIndex(where: { $0.path == request.path && ($0.method == nil || $0.method == request.method) }) {
+            let matched = queue.remove(at: idx)
+            return VaultHTTPResponse(statusCode: matched.statusCode, body: matched.body)
+        }
+        return VaultHTTPResponse(statusCode: 200, body: Data(#"{"ok":true}"#.utf8))
+    }
+}
+
+private final class MockVaultSyncFFIBridge: VaultSyncFFIBridge, @unchecked Sendable {
+    enum StagePullMode {
+        case ok
+        case serverContradictsRoster
+        case verifiedRevoked(by: String, rosterSeq: UInt64)
+        case replayedLogPage
+    }
+
+    var expectedPairingCode = "654321"
+    var confirmCodeFailureStatus: Int32 = 12
+    var stagePullMode: StagePullMode = .ok
+    var trackOutboxInSnapshot = false
+    var confirmedCodes: [String] = []
+    var confirmApplyFlags: [Bool] = []
+    var closedPairingHandles: [UInt] = []
+    var closedRecoveryHandles: [UInt] = []
+    var openedSnapshots: [String] = []
+    var preparePushCount = 0
+    private var finishedBundleByHandle: [UInt: Data] = [:]
+    private var currentOutbox: [String] = []
+    var lastRecoveryChallengeJSON: Data?
+    var onConfirmApply: ((Bool) -> Void)?
+
+    func checkABI() throws {}
+
+    func pairJoinBegin(requestJSON: Data) throws -> (handle: VaultPairingHandle, responseJSON: Data) {
+        let reply = """
+        {"account":"acct_pair","slot":"00112233445566778899aabbccddeeff","invitation_secret":"ffeeddccbbaa99887766554433221100","device_id":"dev_new_1","request":{"account":"acct_pair","signKey":"aa","encKey":"bb","commit":"cc"},"relay_message":{"from":"new","kind":"request","body":"{}"}}
+        """
+        return (VaultPairingHandle(rawValue: 1), Data(reply.utf8))
+    }
+
+    func pairJoinClose(_ handle: VaultPairingHandle) {
+        closedPairingHandles.append(handle.rawValue)
+    }
+
+    func pairJoinReceiveOffer(_ handle: VaultPairingHandle, offerJSON: Data) throws -> Data {
+        Data("""
+        {"reveal":{"nonceNew":"00112233445566778899aabbccddeeff"},"relay_message":{"from":"new","kind":"reveal","body":"{}"},"pairing_code":"\(expectedPairingCode)","approver":"root_1","root_device":"root_1"}
+        """.utf8)
+    }
+
+    func pairJoinConfirmCode(_ handle: VaultPairingHandle, code: String) throws -> Data {
+        confirmedCodes.append(code)
+        guard code == expectedPairingCode else {
+            throw VaultCopyStatus.providerError(confirmCodeFailureStatus)
+        }
+        return Data(#"{"confirmed":true,"root_device":"root_1"}"#.utf8)
+    }
+
+    func pairJoinCountersign(_ handle: VaultPairingHandle, draftJSON: Data) throws -> Data {
+        Data(#"{"signature_hex":"aa","relay_message":{"from":"new","kind":"countersignature","body":"aa"}}"#.utf8)
+    }
+
+    func pairJoinFinish(_ handle: VaultPairingHandle, bundleJSON: Data) throws -> Data {
+        if let previous = finishedBundleByHandle[handle.rawValue] {
+            guard previous == bundleJSON else {
+                throw VaultCopyStatus.providerError(2)
+            }
+        } else {
+            finishedBundleByHandle[handle.rawValue] = bundleJSON
+        }
+        let rootB64 = Data(repeating: 0x42, count: 32).base64EncodedString()
+        let signB64 = Data(repeating: 0x51, count: 32).base64EncodedString()
+        let encB64 = Data(repeating: 0x52, count: 32).base64EncodedString()
+        return Data("""
+        {"account":"acct_pair","device_id":"dev_new_1","root_device":"root_1","roster_seq":2,"roster_hash":"aa","generation":1,"root_key_b64":"\(rootB64)","device_sign_seed_b64":"\(signB64)","device_enc_seed_b64":"\(encB64)","header_json":{"format":"rightpass-vault/1"},"sync_snapshot_json":"{\\"applied\\":0}"}
+        """.utf8)
+    }
+
+    func recoveryBegin(requestJSON: Data) throws -> (handle: VaultRecoveryHandle, responseJSON: Data) {
+        let reply = """
+        {"account":"acct_rec","device_id":"dev_rec_1","lookup":"\(String(repeating: "11", count: 32))","verifier":"\(String(repeating: "22", count: 32))","challenge_request":{"account":"acct_rec","lookup":"\(String(repeating: "11", count: 32))"}}
+        """
+        return (VaultRecoveryHandle(rawValue: 2), Data(reply.utf8))
+    }
+
+    func recoveryClose(_ handle: VaultRecoveryHandle) {
+        closedRecoveryHandles.append(handle.rawValue)
+    }
+
+    func recoverySignProof(_ handle: VaultRecoveryHandle, challengeJSON: Data) throws -> Data {
+        lastRecoveryChallengeJSON = challengeJSON
+        return Data("""
+        {"signature":"\(String(repeating: "33", count: 64))","session_request":{"account":"acct_rec","lookup":"\(String(repeating: "11", count: 32))","challenge":"\(String(repeating: "ab", count: 32))","signature":"\(String(repeating: "33", count: 64))"}}
+        """.utf8)
+    }
+
+    func recoveryPrepareEnroll(_ handle: VaultRecoveryHandle, rootKey: Data, bundleJSON: Data) throws -> Data {
+        let signB64 = Data(repeating: 0x61, count: 32).base64EncodedString()
+        let encB64 = Data(repeating: 0x62, count: 32).base64EncodedString()
+        return Data("""
+        {"account":"acct_rec","device_id":"dev_rec_1","root_device":"root_1","generation":3,"roster_seq":3,"roster_hash":"aa","enroll_request":{"entry":{"seq":3,"action":"enroll"},"statement":{"v":1,"generation":3,"device":"dev_rec_1"},"newVerifier":"\(String(repeating: "44", count: 32))"},"new_recovery_code":"RPR1-NEWW-CODE-0000-1111-2222-3333-4444","device_sign_seed_b64":"\(signB64)","device_enc_seed_b64":"\(encB64)","meta":{},"statements":[],"sync_snapshot_json":"{\\"applied\\":0}"}
+        """.utf8)
+    }
+
+    func syncSessionOpen(account: String, rootDevice: String?, signSeed: Data, encSeed: Data, snapshotJSON: String?) throws -> VaultSyncHandle {
+        if let snapshotJSON {
+            openedSnapshots.append(snapshotJSON)
+            if trackOutboxInSnapshot,
+               let data = snapshotJSON.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let outbox = obj["outbox"] as? [String] {
+                currentOutbox = outbox
+            }
+        }
+        return VaultSyncHandle(rawValue: 3)
+    }
+
+    func syncSessionClose(_ handle: VaultSyncHandle) {}
+
+    func syncSessionSnapshot(_ handle: VaultSyncHandle) throws -> Data {
+        Data(#"{"account":"acct_sync","device_id":"dev_1","root_device":"root_1","roster_seq":2,"applied_seq":0,"is_member":true,"self_revoked":false,"snapshot":{"applied":0}}"#.utf8)
+    }
+
+    func syncSignSessionChallenge(_ handle: VaultSyncHandle, challengeJSON: Data) throws -> Data {
+        Data(#"{"account":"acct_sync","device":"dev_1","challenge":"cd","signature":"ef"}"#.utf8)
+    }
+
+    func syncPullRequest(_ handle: VaultSyncHandle, limit: Int) throws -> Data {
+        Data(#"{"roster_path":"/v2/sync/roster?after=2","log_path":"/v2/sync/log?after=0&limit=100&device=dev_1","checkpoints_path":"/v2/sync/checkpoints","challenge_request":{"account":"acct_sync","device":"dev_1"},"roster_after":2,"log_after":0,"device_id":"dev_1"}"#.utf8)
+    }
+
+    func syncStagePull(_ handle: VaultSyncHandle, responseJSON: Data) throws -> Data {
+        switch stagePullMode {
+        case .ok:
+            let ct = Data("sealed-item".utf8).base64EncodedString()
+            return Data("""
+            {"status":"ok","verified_revoked":false,"roster_entries_applied":0,"applied_seq":0,"next_cursor":1,"more":false,"ops":[{"server_seq":1,"op_id":"op_1","account":"acct_sync","device":"root_1","counter":1,"collection":"c1","item":"item_1","revision":"rev_1","parents":[],"kind":"put","key_epoch":1,"roster_seq":2,"ciphertext_hash":"aa","ciphertext_b64":"\(ct)"}],"refused_ops":[],"conflicts":[],"checkpoint_ready":true}
+            """.utf8)
+        case .serverContradictsRoster:
+            return Data(#"{"status":"server_contradicts_roster","verified_revoked":false,"applied_seq":0,"next_cursor":0,"more":false,"ops":[],"refused_ops":[],"conflicts":[],"checkpoint_ready":false}"#.utf8)
+        case .verifiedRevoked(let by, let seq):
+            return Data("""
+            {"status":"revoked","verified_revoked":true,"revoked_by":"\(by)","revoked_roster_seq":\(seq),"applied_seq":0,"next_cursor":0,"more":false,"ops":[],"refused_ops":[],"conflicts":[],"checkpoint_ready":false}
+            """.utf8)
+        case .replayedLogPage:
+            throw VaultCopyStatus.providerError(5)
+        }
+    }
+
+    func syncConfirmApply(_ handle: VaultSyncHandle, appliedOK: Bool) throws -> Data {
+        confirmApplyFlags.append(appliedOK)
+        onConfirmApply?(appliedOK)
+        if appliedOK {
+            if trackOutboxInSnapshot {
+                let outboxJSON = (try? String(data: JSONSerialization.data(withJSONObject: currentOutbox), encoding: .utf8)) ?? "[]"
+                return Data("""
+                {"committed":true,"applied_seq":1,"roster_seq":2,"checkpoint_request":{"checkpoint":{"server_seq":1}},"snapshot":{"applied":1,"outbox":\(outboxJSON)}}
+                """.utf8)
+            }
+            return Data(#"{"committed":true,"applied_seq":1,"roster_seq":2,"checkpoint_request":{"checkpoint":{"server_seq":1}},"snapshot":{"applied":1}}"#.utf8)
+        }
+        return Data(#"{"committed":false,"applied_seq":0,"roster_seq":2,"checkpoint_request":null,"snapshot":{"applied":0}}"#.utf8)
+    }
+
+    func syncPreparePush(_ handle: VaultSyncHandle, requestJSON: Data) throws -> Data {
+        preparePushCount += 1
+        if trackOutboxInSnapshot,
+           let obj = try? JSONSerialization.jsonObject(with: requestJSON) as? [String: Any],
+           let writes = obj["writes"] as? [[String: Any]] {
+            for write in writes {
+                if let item = write["item"] as? String {
+                    currentOutbox.append(item)
+                }
+            }
+            let outboxJSON = (try? String(data: JSONSerialization.data(withJSONObject: currentOutbox), encoding: .utf8)) ?? "[]"
+            return Data("""
+            {"push_path":"/v2/sync/log/push","batches":[],"receipts":[],"pending_count":\(currentOutbox.count),"snapshot":{"applied":1,"outbox":\(outboxJSON)}}
+            """.utf8)
+        }
+        return Data(#"{"push_path":"/v2/sync/log/push","batches":[],"receipts":[],"pending_count":0,"snapshot":{"applied":1}}"#.utf8)
+    }
+
+    func syncApplyPushResponse(_ handle: VaultSyncHandle, responseJSON: Data) throws -> Data {
+        Data(#"{"status":"ok","verified_revoked":false,"accepted":0,"duplicates":0,"conflicts":0,"rejected":[],"needs_repull":false}"#.utf8)
+    }
 }
 #endif

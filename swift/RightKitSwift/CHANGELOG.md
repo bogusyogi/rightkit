@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking (`RightKitVaultProviderFFI`, `RightKitVaultProvider`): `CRightKitVaultProviderFFI` and `RightKitVaultProviderFFI` speak vault provider ABI 6 (`RKVP_ABI_VERSION = 6`, matching `rightkit-vault-provider-ffi` 0.3.0), adding `VaultSyncFFI`, `VaultSyncFFIBridge`, `VaultPairingController`, `VaultRecoveryController`, and single-flight `VaultSyncCoordinator` over `rightkit-vault-sync`.
+
 ## 0.15.0 - 2026-12-28
 
 - Added (`RightKitCredentials`): `SecretsPresencePolicy` (`.userPresence` and `.biometryCurrentSet`) and `SecretsStore.set(_:_:policy:accessibility:)` so biometric-bound Keychain items can enforce `.biometryCurrentSet` without app-side `SecItem*` calls.
