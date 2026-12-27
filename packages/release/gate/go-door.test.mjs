@@ -20,7 +20,7 @@ const managedGate = ({ exists }) => (exists(MANAGED) ? { gate: MANAGED } : { pro
 const preflightReply = { schema: "rustright.preflight/1", commit: SHA_A, status: "pass", checks: [{ id: "standard", status: "pass" }], counts: { pass: 1, fail: 0, total: 1 } };
 
 // A stand-in 0.6.0 gate: `version` answers; every other verb is looked up in `verbs` as [exit, body, stderr].
-function door(argv, { verbs = {}, version = `simple-gate ${MIN_GATE_VERSION} ${SHA_A}`, env = { PATH: "" }, clock = 1000 } = {}) {
+function door(argv, { verbs = {}, version = `simple-gate ${MIN_GATE_VERSION} ${SHA_A}`, env = { PATH: "" }, clock = 1000, logs = {} } = {}) {
   const calls = [];
   const lines = [];
   const spawn = (cmd, args) => {
@@ -29,7 +29,7 @@ function door(argv, { verbs = {}, version = `simple-gate ${MIN_GATE_VERSION} ${S
     const [status, body, stderr] = verbs[args[0]] ?? [0, {}];
     return { status, stdout: typeof body === "string" ? body : JSON.stringify(body), stderr: stderr ?? "" };
   };
-  const code = runGoDoor(argv, { cwd: REPO, env, spawn, exists: () => true, readFile: () => GATE_BYTES, managedGate, now: () => clock, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+  const code = runGoDoor(argv, { cwd: REPO, env, spawn, exists: () => true, readFile: (file) => logs[file] ?? GATE_BYTES, managedGate, now: () => clock, out: (l) => lines.push(l), err: (l) => lines.push(l) });
   return { code, calls, lines, text: lines.join("\n"), verb: (name) => calls.filter((c) => c[1] === name) };
 }
 
@@ -63,6 +63,17 @@ test("preflight and check call `gate preflight` once, relay exit 0, and print th
   const legacy = door(["--to", "check"], { verbs: { preflight: [0, preflightReply] } });
   assert.match(legacy.text, /^rightkit-gate: --to check: pass \(RustRight gate, preflight\)$/m);
   assert.match(legacy.text, /Class A: 1 checks: 1 pass, 0 failed/);
+});
+
+test("a failed preflight names every check that did not pass and shows the end of its log (Ward, 27 December 2026)", () => {
+  const log = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join("\n") + "\nlicence hash differs\n";
+  const checks = [{ id: "standard", status: "pass" }, { id: "legal-root", status: "fail", reason: "exit 1", log: "/gate/logs/legal-root.log" }, { id: "types", status: "not-run", reason: "setup-failed" }];
+  const r = door(["--to", "preflight", "--commit", SHA_A], { logs: { "/gate/logs/legal-root.log": log }, verbs: { preflight: [1, { ...preflightReply, status: "fail", checks, counts: { pass: 1, fail: 1, total: 3 } }] } });
+  assert.equal(r.code, 1);
+  assert.match(r.text, /^  FAIL legal-root \(exit 1\)$/m);
+  assert.match(r.text, /^       licence hash differs$/m);
+  assert.match(r.text, /^  not-run types \(setup-failed\)$/m);
+  assert.doesNotMatch(r.text, /FAIL standard|line 20\b/);
 });
 
 test("the gate's exit code is relayed: 1 is the code failing, 2 and anything else is a refusal", () => {

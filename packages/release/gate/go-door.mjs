@@ -123,9 +123,22 @@ function parseJson(text) {
 }
 
 // One line of what the gate's reply counted (`counts` of preflight.json and test.json); a reply without the numbers prints nothing.
-function summary(reply, legacy) {
+const LOG_LINES = 40;
+
+function summary(reply, legacy, readFile) {
   const c = reply?.counts;
-  return Number.isInteger(c?.total) ? [`rightkit-gate: ${legacy ? "Class A" : "Preflight"}: ${c.total} checks: ${c.pass ?? 0} pass, ${c.fail ?? 0} failed`] : [];
+  if (!Number.isInteger(c?.total)) return [];
+  return [`rightkit-gate: ${legacy ? "Class A" : "Preflight"}: ${c.total} checks: ${c.pass ?? 0} pass, ${c.fail ?? 0} failed`, ...(c.fail ? unpassed(reply.checks, readFile) : [])];
+}
+
+// Every check that did not pass, by name, with the end of its log: a hosted runner's log file is gone with the runner.
+function unpassed(checks, readFile) {
+  return (Array.isArray(checks) ? checks : []).filter((check) => check?.status !== "pass").flatMap((check) => {
+    let log = typeof check.tail === "string" ? check.tail : "";
+    if (check.log) try { log = String(readFile(check.log)); } catch { /* the reply's own words stand */ }
+    const last = log.trimEnd().split(/\r?\n/).filter(Boolean).slice(-LOG_LINES);
+    return [`  ${check.status === "fail" ? "FAIL" : check.status ?? "unknown"} ${check.id ?? "unnamed"}${check.reason ? ` (${check.reason})` : ""}`, ...last.map((line) => `       ${line}`)];
+  });
 }
 
 const spawnOptions = (repo, env) => ({ cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
@@ -187,7 +200,7 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
     reply = s.error ? reply : parseJson(s.stdout) ?? reply;
   }
   if (observed) observed.reply = reply;
-  for (const line of summary(reply, legacy)) out(line);
+  for (const line of summary(reply, legacy, readFile)) out(line);
   if (code === 0) out(`rightkit-gate: ${label}: pass (RustRight gate, ${verb})`);
   else if (reply?.error) err(`rightkit-gate: ${label}: ${reply.error}`);
   if (code !== 0) err(`rightkit-gate: ${label}: ${code === 1 ? "the code failed" : "refused or not a pass"} (gate ${verb} exited ${code})`);

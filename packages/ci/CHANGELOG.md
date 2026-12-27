@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.5.5 (unpublished)
+## 0.5.6
+
+- Generated jobs pin RustRight gate 0.6.38 (`b4b51e87`), the one RightKit's own checks run on. It accepts `workspace` in a `[[check]]` and asks what a release build would refuse for macOS and Windows only. Run `right-git sync` to adopt it.
+
+## 0.5.5
 
 - Compatible number kept on purpose: `seed-locks.mjs` and `GATE_FLOOR_SCRIPT` are gone. No app uses them, and they were never a documented entry point.
 - `sync` refuses (`dropped-step`) when regenerating a managed workflow would drop a step that only the file on disk has. Keep such steps in a `kind: "custom"` workflow, or delete them on purpose and sync again.
