@@ -23,7 +23,9 @@ use windows::core::{
 use windows::Win32::Foundation::{CLASS_E_NOAGGREGATION, E_POINTER, S_OK};
 use windows::Win32::System::Com::{CoTaskMemAlloc, IClassFactory, IClassFactory_Impl};
 
-use super::ffi::{CancelRequest, OperationRequest, OperationResponse};
+use super::ffi::{
+    CancelRequest, OperationRequest, OperationResponse, WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR,
+};
 use crate::plugin::ceremony::{
     self, Deps, Operation, Refusal, Registry, E_FAIL, E_INVALIDARG, NTE_NOT_FOUND,
 };
@@ -83,6 +85,9 @@ unsafe fn bounded<'a>(ptr: *const u8, len: u32, max: usize) -> Result<&'a [u8], 
 
 /// SAFETY: `request` is a valid `OperationRequest` for the duration of the call (checked non-null by the caller).
 unsafe fn read_operation(request: &OperationRequest) -> Result<Operation, Refusal> {
+    if request.request_type != WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR {
+        return Err(Refusal::Unsupported);
+    }
     // SAFETY: the OS owns the request buffers, `cb_encoded_request` bytes at `pb_encoded_request`, for the call.
     let encoded = unsafe {
         bounded(
@@ -166,6 +171,25 @@ unsafe fn run(
     }
 }
 
+/// SAFETY: `request` is the pointer the OS passed to `CancelOperation`.
+unsafe fn cancel(registry: &Registry, request: *const CancelRequest) -> HRESULT {
+    if request.is_null() {
+        return HRESULT(E_INVALIDARG);
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // An id that is not in flight is `NTE_NOT_FOUND`, as in the Microsoft sample: the operation may just have
+        // finished, and the OS needs no more than that.
+        // SAFETY: `request` is non-null and is the OS's valid cancel request for the call.
+        let transaction = guid_bytes(unsafe { &(*request).transaction_id });
+        if registry.cancel(&transaction) {
+            S_OK
+        } else {
+            HRESULT(NTE_NOT_FOUND)
+        }
+    }))
+    .unwrap_or(HRESULT(E_FAIL))
+}
+
 #[implement(IPluginAuthenticator)]
 pub struct PluginAuthenticator {
     shared: Arc<Shared>,
@@ -204,18 +228,8 @@ impl IPluginAuthenticator_Impl for PluginAuthenticator_Impl {
     }
 
     unsafe fn cancel_operation(&self, request: *const CancelRequest) -> HRESULT {
-        if request.is_null() {
-            return HRESULT(E_INVALIDARG);
-        }
-        // An id that is not in flight is `NTE_NOT_FOUND`, as in the Microsoft sample: the operation may just have
-        // finished, and the OS needs no more than that.
-        // SAFETY: `request` is non-null and is the OS's valid cancel request for the call.
-        let transaction = guid_bytes(unsafe { &(*request).transaction_id });
-        if self.shared.registry.cancel(&transaction) {
-            S_OK
-        } else {
-            HRESULT(NTE_NOT_FOUND)
-        }
+        // SAFETY: `request` is the pointer the OS passed to this COM method.
+        unsafe { cancel(&self.shared.registry, request) }
     }
 
     unsafe fn get_lock_status(&self, status: *mut i32) -> HRESULT {
@@ -281,5 +295,98 @@ impl IClassFactory_Impl for Factory_Impl {
             self.shared.activity.lock_removed();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::ceremony::NTE_NOT_SUPPORTED;
+
+    #[test]
+    fn read_operation_accepts_ctap2_cbor_and_rejects_other_request_types() {
+        let encoded = b"encoded-request";
+        let signature = b"request-signature";
+        let tx = GUID::from_u128(0x0011_2233_4455_6677_8899_aabb_ccdd_eeff);
+
+        let valid = OperationRequest {
+            hwnd: core::ptr::null_mut(),
+            transaction_id: tx,
+            cb_request_signature: signature.len() as u32,
+            pb_request_signature: signature.as_ptr(),
+            request_type: WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR,
+            cb_encoded_request: encoded.len() as u32,
+            pb_encoded_request: encoded.as_ptr(),
+        };
+        // SAFETY: `valid` points to live slices `encoded` and `signature` for the duration of the call.
+        let parsed = unsafe { read_operation(&valid) }.map(|op| {
+            (
+                op.window,
+                op.transaction,
+                op.encoded_request,
+                op.request_signature,
+            )
+        });
+        assert_eq!(
+            parsed,
+            Ok((0, guid_bytes(&tx), encoded.to_vec(), signature.to_vec()))
+        );
+
+        assert_eq!(Refusal::Unsupported.hresult(), NTE_NOT_SUPPORTED);
+        for bad_type in [0, 2, -1, i32::MIN, i32::MAX] {
+            let with_buffers = OperationRequest {
+                hwnd: core::ptr::null_mut(),
+                transaction_id: tx,
+                cb_request_signature: signature.len() as u32,
+                pb_request_signature: signature.as_ptr(),
+                request_type: bad_type,
+                cb_encoded_request: encoded.len() as u32,
+                pb_encoded_request: encoded.as_ptr(),
+            };
+            // SAFETY: `with_buffers` points to live slices for the duration of the call.
+            let result = unsafe { read_operation(&with_buffers) };
+            assert_eq!(result.map(|_| ()), Err(Refusal::Unsupported));
+
+            let without_buffers = OperationRequest {
+                hwnd: core::ptr::null_mut(),
+                transaction_id: tx,
+                cb_request_signature: 0,
+                pb_request_signature: core::ptr::null(),
+                request_type: bad_type,
+                cb_encoded_request: 0,
+                pb_encoded_request: core::ptr::null(),
+            };
+            // SAFETY: non-CTAP2 request type fails closed before dereferencing buffers.
+            let result = unsafe { read_operation(&without_buffers) };
+            assert_eq!(result.map(|_| ()), Err(Refusal::Unsupported));
+        }
+    }
+
+    #[test]
+    fn cancel_handles_null_unknown_and_inflight_transactions() {
+        let registry = Arc::new(Registry::default());
+        // SAFETY: null pointer is explicitly handled and returns `E_INVALIDARG`.
+        let hr = unsafe { cancel(&registry, core::ptr::null()) };
+        assert_eq!(hr, HRESULT(E_INVALIDARG));
+
+        let tx = GUID::from_u128(0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00);
+        let cancel_req = CancelRequest {
+            transaction_id: tx,
+            cb_request_signature: 0,
+            pb_request_signature: core::ptr::null(),
+        };
+        // SAFETY: `cancel_req` is a valid local `CancelRequest`.
+        let hr = unsafe { cancel(&registry, &cancel_req) };
+        assert_eq!(hr, HRESULT(NTE_NOT_FOUND));
+
+        let started = registry.begin(guid_bytes(&tx));
+        assert!(started.is_ok());
+        if let Ok(flight) = started {
+            assert!(!flight.token.is_cancelled());
+            // SAFETY: `cancel_req` is a valid local `CancelRequest`.
+            let hr = unsafe { cancel(&registry, &cancel_req) };
+            assert_eq!(hr, S_OK);
+            assert!(flight.token.is_cancelled());
+        }
     }
 }
