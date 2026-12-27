@@ -63,6 +63,34 @@ private final class FakeLibrary: VaultCopyItemLibrary, @unchecked Sendable {
     }
 }
 
+/// Fills from the file and the key alone: any call that needs an open vault fails the request.
+private final class OneShotLibrary: VaultCopyLibrary, @unchecked Sendable {
+    private struct Unexpected: Error {}
+
+    var fills: [String] = []
+
+    func checkABI() throws {}
+    func open(path: String, key: Data) throws -> Int { throw Unexpected() }
+    func close(_ vault: Int) {}
+    func identities(_ vault: Int) throws -> Data { throw Unexpected() }
+    func passwordFill(_ vault: Int, recordID: String, serviceURL: String, expectedUser: String?) throws -> Data {
+        throw Unexpected()
+    }
+
+    func selectedPasswordFill(path: String, key: Data, recordID: String, serviceURL: String,
+                              expectedUser: String?) throws -> Data {
+        fills.append("\(path) \(key.count) \(recordID) \(serviceURL) \(expectedUser ?? "nil")")
+        return Data(#"{"user":"user","password":"synthetic"}"#.utf8)
+    }
+
+    func passkeyAssert(_ vault: Int, rpID: String, clientDataHash: Data, credentialID: Data,
+                       userVerified: Bool) throws -> Data { throw Unexpected() }
+    func saveLogin(path: String, key: Data, targetJSON: String, title: String, username: String,
+                   password: String) throws -> Data { throw Unexpected() }
+    func createPasskey(path: String, key: Data, callerJSON: String, creationJSON: String,
+                       userVerified: Bool) throws -> Data { throw Unexpected() }
+}
+
 final class VaultCopyTests: XCTestCase {
     private var vaultURL = URL(fileURLWithPath: "/")
     private let keys = FakeKeys()
@@ -104,6 +132,15 @@ final class VaultCopyTests: XCTestCase {
         let fill = try await backend.fillPassword(request)
         XCTAssertEqual(fill, PasswordFill(user: "user", password: "synthetic"))
         XCTAssertEqual(library.calls, ["open", "fill", "close"])
+        XCTAssertEqual(keys.reasons.count, 1)
+    }
+
+    func testALibraryWithItsOwnSelectedFillNeverOpensTheVault() async throws {
+        let library = OneShotLibrary()
+        let backend = VaultCopyBackend(library: library, vaultURL: vaultURL, rootKeys: keys)
+        let fill = try await backend.fillPassword(request)
+        XCTAssertEqual(fill, PasswordFill(user: "user", password: "synthetic"))
+        XCTAssertEqual(library.fills, ["\(vaultURL.path) 32 item_1 https://example.com nil"])
         XCTAssertEqual(keys.reasons.count, 1)
     }
 

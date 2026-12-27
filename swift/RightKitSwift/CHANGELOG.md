@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.14.0 - 2026-12-27
+
+- Breaking (bogusyogi/rightkit#2960): `RightKitVaultProviderFFI` speaks vault provider ABI 5 (`RKVP_ABI_VERSION`), so a host's library is built with `rightkit-vault-provider-ffi` 0.2.0 or later, whose `export_layout_abi!` defines the new `rkvp_password_fill_at` and `rkvp_password_candidates_at`. An older library does not link; one with another ABI number is refused before any other call.
+- Added: `VaultCopyLibrary.selectedPasswordFill` fills one chosen password from the vault file and the key the verification released, without keeping a vault open. `VaultCopyBackend.fillPassword` uses it. A host's own library that does not define it keeps its present behavior.
+- Added: `VaultCopyFFI.indexedPasswordCandidates` lists the sign-ins for one website from the encrypted chooser index. A missing or stale index fails, and it never opens the whole vault.
+
 ## 0.13.2 - 2026-12-26
 
 - Security (bogusyogi/rightkit#2960): a credential that could not be deleted was reported as removed. `SyncedCredentialReconciler.removeEverywhere` and `SyncedProBridgeTokenStore.delete` now throw when a copy may still be stored, with sync off too. `GitHubAccountStore`, `CloudflareAccountStore` and `LocalFlyioConnector` stay connected and set `lastError`; `ProviderAccountStore`, `WebSearchCredentialStore` and `LocalMCPConnectorStore` keep the entry. Added `SyncedCredentialReconciler.removeCopies`. `AppleCredentialStore.deleteEverywhere` attempts both copies when the first fails, and `RoleModelRoutingStore.remove` keeps the model choices of an account that stays. `LicenseController.remove` keeps the license and says why, sign-out reports the stored state, `ProSessionCoordinator.clear` keeps Pro when its token stays, and `ApprovalKeyStore.setRemembers(false)` stays on when the password could not be deleted. `AgentModel.removeKey` returns why a key stayed and `AgentSetupForm` shows it. Source-breaking: `LLMAgentKeyStore.remove`, `AgentKeys.remove` and `removeEverywhere` and `removeLocalOnly` of `RightKitIngestSync.AppleSyncedCredentialStore` throw.
