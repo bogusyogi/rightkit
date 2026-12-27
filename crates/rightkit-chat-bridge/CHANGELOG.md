@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Fixed: a proven `chat send` or `chat reply` was refused when the chat's own call had filtered the output of `chat peers --proof`, so that its transcript shows the proof code quoted in a list or a JSON string and not alone on a line. The code now counts wherever it stands as a word of its own in that output. The exact command, its order and its age are checked as before.
+- Fixed: a transcript that grew while it was read, or whose last row was still being written, refused a correct proof. Only what the file held when it was measured is read, and the check looks again for up to 1.5 seconds.
 ## 0.3.6
 
 - Fixed: `chat send --proof` and `chat reply --proof` refused a call that named the app's command by its full path, so a Codex chat without the command on its PATH could only send as an unverified sender. The call may now name the running executable's own absolute path, bare or quoted, as `sh` or PowerShell takes it. Any other path or program, a relative path, a variable and an added command are still refused.
