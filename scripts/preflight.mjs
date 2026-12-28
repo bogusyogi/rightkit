@@ -47,7 +47,7 @@ export function cargoPackage(text) {
 }
 
 /** crates/<dir>/Cargo.toml packages by crate name. */
-function workspaceCrates(root) {
+export function workspaceCrates(root) {
   const crates = new Map();
   for (const dir of listDirs(root, "crates")) {
     const pkg = cargoPackage(readText(root, `crates/${dir}/Cargo.toml`));
@@ -478,8 +478,9 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD", range = pushRan
 }
 
 /** G34: a published crate's packaged contents are frozen at its version (scripts/ci/published-contents.mjs). Same push range as G29: a crate
- * folder with a changed file `cargo package` ships, at a version the feed records as published (registry.cargo), is refused. */
-function publishedContentsFrozen({ repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }) }) {
+ * folder with a changed file `cargo package` ships, at a version the feed records as published (registry.cargo), is refused.
+ * `assumeLive` answers for a feed that lists the version each changed crate had before the push. */
+function publishedContentsFrozen({ repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }), assumeLive = false }) {
   if (!range) return [];
   const { list, run, head, base, readAll } = range;
   const changes = new Map();
@@ -494,7 +495,10 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD", range = pushRan
   const before = readAll(base, files); const after = readAll(head, files);
   const feed = (m) => { try { return JSON.parse(m.get(FEED) ?? "{}"); } catch { return {}; } };
   // Published at EITHER revision: a push that also edits the feed cannot unpublish the version it changes.
-  const published = publishedVersions(feed(before), feed(after));
+  const published = assumeLive
+    ? new Map([...before].filter(([file]) => file.startsWith("crates/")).map(([, text]) => packageIdentity(text, before.get("Cargo.toml") ?? ""))
+      .filter((crate) => crate.name && crate.version).map((crate) => [crate.name, new Set([crate.version])]))
+    : publishedVersions(feed(before), feed(after));
   // Pair by package name, so a crate whose folder moves in the same push is still compared with itself.
   const byName = new Map();
   for (const dir of changes.keys()) {
@@ -576,6 +580,29 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD", range = pushRan
         : { subject: p.crate, problem: `${p.dir}: ${p.crate}'s version moves ${p.was} -> ${p.version}, a version already published; main would then hold this push's files under the number crates.io keeps for other files`, fix: `keep ${p.was} (or raise it); a published version is never reused` });
 }
 
+/** G45: G34 is only as good as its record. For days it listed 0.8.20 of a crate that was live at 0.9.9, and changed crates kept published
+ * versions (bogusyogi/rightkit#2960). Preflight reads files only, so it cannot ask a registry. It asks for a fresh record instead, and
+ * only when that could change G34's answer. A refresh rewrites the same generated files in every branch that makes one, so it is made once
+ * a batch: the rule fails on `main` and `batch/*`, and is a note on any other branch. */
+const RECORD_HOURS = 6;
+function onBatchOrMain({ one, head }, env = process.env) {
+  const refs = (one(["for-each-ref", "--format=%(refname)", `--points-at=${head}`, "refs/heads", "refs/remotes/origin"]) ?? "").split("\n")
+    .map((ref) => ref.replace(/^refs\/(?:heads|remotes\/origin)\//, ""));
+  return [...refs, env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || ""].some((name) => name === "main" || name.startsWith("batch/"));
+}
+function registryRecordFresh({ repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }) }) {
+  if (!range) return [];
+  const text = range.one(["show", `${range.head}:${PUBLISHED}`]);
+  if (!text) return [];
+  const at = JSON.parse(text).refreshedAt;
+  const age = Date.parse(range.one(["show", "-s", "--format=%cI", range.head])) - Date.parse(at);
+  if (age <= RECORD_HOURS * 3_600_000) return [];
+  const refused = new Set(publishedContentsFrozen({ repo, commit, range }).map((p) => p.subject));
+  const names = publishedContentsFrozen({ repo, commit, range, assumeLive: true }).map((p) => p.subject).filter((name) => !refused.has(name));
+  if (!names.length) return [];
+  return [{ subject: "registry-record-fresh", note: !onBatchOrMain(range), problem: `${PUBLISHED} was last refreshed ${at ?? "at an unknown time"}, more than ${RECORD_HOURS} hours before this commit, and this push changes ${names.length} crate(s) at a version it does not list as published (${names.slice(0, 8).join(", ")}${names.length > 8 ? `, and ${names.length - 8} more` : ""}); that version may be live by now`, fix: "node scripts/refresh-registry-record.mjs, commit what it wrote, and raise each version it then lists as published" }];
+}
+
 // G32: no crate an app ships reads a release-switch selector in non-test source (scripts/ci/release-switch-reads.mjs). Gate 0.6.97 Tier 1
 // t8 refused pulse-hub.exe at package for rightkit-control's RIGHTKIT_QA_HIDDEN read (bogusyogi/rightkit#2003); only the built binary showed it.
 function releaseSwitchReads({ root, files }) {
@@ -622,6 +649,7 @@ export const RULES = Object.freeze([
   { id: "eol-pinned", gap: "G25", run: eolPinned },
   { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
   { id: "published-contents-frozen", gap: "G34", run: publishedContentsFrozen },
+  { id: "registry-record-fresh", gap: "G45", run: registryRecordFresh },
   { id: "consumer-locks", gap: "G08", run: consumerLocks },
   { id: "file-url", gap: "G12", run: fileUrls },
   { id: "generated-docs", gap: "G10", run: generatedDocs },
@@ -649,15 +677,15 @@ export const RULES = Object.freeze([
 /** Run the selected rules over an exported tree. A rule that throws is a failure, never a pass. */
 export function runRules({ root, commit, files, repo = REPO, only = null, rules = RULES }) {
   return withKeptReads(() => {
-    const failures = [];
+    const failures = []; const notes = [];
     for (const rule of rules) {
       if (only && !only.includes(rule.id)) continue;
       let found;
       try { found = rule.run({ root, commit, files, repo }); }
       catch (error) { found = [{ problem: `the rule itself failed: ${error.message}` }]; }
-      failures.push(...found.map((f) => ({ rule: rule.id, gap: rule.gap, ...f })));
+      for (const f of found) (f.note ? notes : failures).push({ rule: rule.id, gap: rule.gap, ...f });
     }
-    return { failures };
+    return { failures, notes };
   });
 }
 
@@ -739,7 +767,8 @@ export async function main(argv, { out = console.log, err = console.error, snaps
       }
     } catch (error) { err(`preflight: ${error.message}`); return 2; }
     const rules = rulesFor(sourceBase ? sourceRulesFor(sourceBase) : RULES, folders);
-    const all = runRules({ root, commit, files, repo, only, rules }).failures;
+    const { failures: all, notes } = runRules({ root, commit, files, repo, only, rules });
+    for (const f of notes) { out(`note ${f.rule} (${f.gap}): ${f.problem}`); if (f.fix) out(`     to settle it: ${f.fix}`); }
     // A build that names its workspaces is stopped only by what is about them or about no unit at all (OD-31).
     const failures = folders ? all.filter((failure) => !ofAnotherUnit(failure, folders)) : all;
     for (const f of failures) { out(`FAIL ${f.rule} (${f.gap}): ${f.problem}`); if (f.fix) out(`     fix: ${f.fix}`); }
