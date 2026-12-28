@@ -66,7 +66,7 @@ const commandCases = [
   ['python3 -c "import json; d = {}; print(d[\'stagedCargo\'])"', false],
   ['python3 -c "print(\'cargo rustc PATH=/tmp\')"', false],
   ['node -e "console.log(\'cargo rustc PATH=/tmp\')"', false],
-  ['node packages/release/rightkit-sync.mjs stage cargo rightkit-qa 0.2.9', false],
+  ['node scripts/refresh-registry-record.mjs cargo rightkit-qa 0.2.9', false],
   ['node scripts/inspect.mjs build cargo rustc --test', false],
   ['python3 scripts/inspect.py build cargo rustc', false],
   ['node cargo rustc', false],
@@ -87,7 +87,7 @@ const commandCases = [
   ['grep -c cargo log', false],
   ['xargs -p echo cargo', false],
   ['pnpm exec grep build_analysis.rs log', false],
-  ['npm exec -- node packages/release/rightkit-sync.mjs stage cargo rightkit-qa 0.2.9', false],
+  ['npm exec -- node scripts/refresh-registry-record.mjs cargo rightkit-qa 0.2.9', false],
   ['cat < cargo > rustc', false],
   ['cargo build', true],
   ['"cargo" build', true],
@@ -346,7 +346,7 @@ test('Membrane local declaration admits only its unsigned Windows installer entr
 for (const command of ['rustright remote windows cargo clippy --workspace --all-targets -- -D warnings', 'rustright remote windows cargo test -p rightkit-onnx --all-targets', 'rustright remote mac rustc --version', 'cd /workspace && rustright remote windows cargo check 2>&1 | tail -5']) test(`allows documented remote lane ${command}`, () => assert.equal(managedBuildViolation(command), null));
 for (const command of ['rustright remote windows cargo test && cargo test', 'rustright remote evil cargo test', 'rustright remote windows cargo test; rustc x.rs', 'env PATH=/tmp rustright remote windows cargo test']) test(`rejects remote lane bypass ${command}`, () => assert.ok(managedBuildViolation(command)));
 
-for (const command of ['node packages/release/cli/right-release.mjs publish cargo --crate rightkit-onnx', 'right-release publish cargo --crate rightkit-onnx --dry-run']) test(`allows right-release cargo publication ${command}`, () => assert.equal(managedBuildViolation(command), null));
+for (const command of ['node node_modules/@rightkit/release/cli/right-release.mjs publish cargo --crate rightkit-onnx', 'right-release publish cargo --crate rightkit-onnx --dry-run']) test(`allows right-release cargo publication ${command}`, () => assert.equal(managedBuildViolation(command), null));
 for (const command of ['right-release publish cargo --crate x && cargo publish', 'right-release publish cargo; cargo test']) test(`rejects right-release publication bypass ${command}`, () => assert.ok(managedBuildViolation(command)));
 
 // Issue #293: the cargo and rustup guard fires only for LOCAL execution on the Mac or Dell.

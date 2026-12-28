@@ -1,5 +1,5 @@
 //! Protected trust-registry helpers used by the verdict contract. Port of the subset
-//! of `release/ownership-approval.mjs` that `ownership-verdict.mjs` calls: canonical
+//! of the old Node tool that its verdict called: canonical
 //! repository identity, registry validation, scan-root registration and version
 //! floors. Approval signatures, the key log, key authority and external trust loading
 //! are not ported; the trust document arrives from the scanner worker as it does in
@@ -264,7 +264,7 @@ pub fn validate_trust_registry(trust: &Value) -> Vec<String> {
 }
 
 /// The registry this gate ships, embedded so the crate carries it in its published package. It is
-/// a byte copy of `packages/release/ownership-repositories.json` (#1775). The host's protected
+/// a byte copy of `packages/build-control-policy/src/ownership-repositories.json` (#1775). The host's protected
 /// registry was written by the retired trust-sync and can no longer be refreshed, so a repository
 /// listed here but missing there takes its registration from this list.
 const SHIPPED_REPOSITORIES: &str = include_str!("ownership-repositories.json");

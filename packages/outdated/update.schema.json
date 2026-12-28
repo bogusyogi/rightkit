@@ -136,7 +136,7 @@
         "kind": { "const": "rightkit" },
         "versions": {
           "$ref": "#/$defs/relativePath",
-          "description": "RightKit versions file; its npm section is compared. Defaults to packages/release/rightkit-versions.json."
+          "description": "RightKit versions file; its registry.npm section (or a top-level npm section) is compared. Defaults to ci/published-versions.json."
         },
         "policy": { "$ref": "#/$defs/policy" }
       }

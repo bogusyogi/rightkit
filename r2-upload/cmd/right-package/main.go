@@ -2,17 +2,21 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/bogusyogi/rightkit/r2-upload/pack"
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
 
 func main() {
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "right-package --app BUILT.app|BUILT.exe --commit SHA --out FOLDER [--check] right-package.json")
+		fmt.Fprintln(os.Stderr, "right-package sign|notarize PROGRAM...    programs that are in no app; notarize only on a Mac")
 		flag.PrintDefaults()
 	}
 	app := flag.String("app", "", "the built app; it is copied, never changed")
@@ -20,9 +24,8 @@ func main() {
 	out := flag.String("out", "", "the sealed folder to make; it must not exist yet")
 	check := flag.Bool("check", false, "only say whether packaging could start: sign nothing of the app, send nothing to Apple")
 	flag.Parse()
-	if flag.NArg() == 2 && flag.Arg(0) == "sign" {
-		// How Tauri has each part of a Windows installer signed.
-		if err := pack.SignWindowsFile(flag.Arg(1)); err != nil {
+	if files := flag.Args(); len(files) > 1 && (files[0] == "sign" || files[0] == "notarize") {
+		if err := onPrograms(files[0], files[1:]); err != nil {
 			fail(err)
 		}
 		return
@@ -34,6 +37,27 @@ func main() {
 	if err := run(flag.Arg(0), *app, *commit, *out, *check); err != nil {
 		fail(err)
 	}
+}
+
+func onPrograms(what string, files []string) error {
+	switch {
+	case what == "notarize" && runtime.GOOS != "darwin":
+		return errors.New("programs are notarized on a Mac")
+	case what == "notarize":
+		err := sign.NotarizePrograms(files)
+		if err == nil {
+			fmt.Println("Apple accepted. Its answer cannot be put in a program that is in no app, so a Mac asks Apple when it opens one.")
+		}
+		return err
+	case runtime.GOOS == "darwin":
+		return sign.MacPrograms(files)
+	}
+	for _, file := range files { // also how Tauri has each part of a Windows installer signed
+		if err := pack.SignWindowsFile(file); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func fail(err error) {

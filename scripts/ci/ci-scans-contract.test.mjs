@@ -8,7 +8,7 @@ import { planningWorkflow } from "./shards.mjs";
 const workflow = (name) => parseYaml(fs.readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8"));
 const doc = () => planningWorkflow(workflow("ci.yml"), workflow("ci-closure.yml"));
 
-test("ci.yml satisfies the class A scan contract", () => {
+test("ci.yml satisfies the scan contract", () => {
   assertCiScansDoc(doc());
 });
 
@@ -18,7 +18,6 @@ test("every scan-contract mutation is rejected", () => {
 });
 
 test("the two rules fail loudly on their own", () => {
-  // No hosted job runs Class A, the old scan runner included (98ae420ec).
   const oldScans = doc();
   oldScans.jobs.hygiene.steps.push({ run: 'node scripts/ci/gate.mjs --select "x" --steps scans' });
   assert.throws(() => assertCiScansDoc(oldScans), /hygiene must not run the old scan runner/);

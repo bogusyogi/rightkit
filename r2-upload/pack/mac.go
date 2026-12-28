@@ -3,7 +3,6 @@ package pack
 import (
 	"crypto/ed25519"
 	"debug/macho"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,12 +13,13 @@ import (
 	"time"
 
 	r2upload "github.com/bogusyogi/rightkit/r2-upload"
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
 
 // ready is what is known once everything that can be checked quickly has been.
 type ready struct {
 	info
-	signer
+	sign.Signer
 	hosts  []string // aarch64, x86_64
 	keys   map[[8]byte]ed25519.PublicKey
 	key    *updaterKey
@@ -37,9 +37,9 @@ func (j *Job) checkMac(scratch string) (*ready, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &ready{info: about, signer: signer{j.identity}}
-	if r.identity == "" {
-		r.identity = developerID
+	r := &ready{info: about, Signer: sign.Signer{Identity: j.identity}}
+	if r.Identity == "" {
+		r.Identity = sign.DeveloperID
 	}
 	main := filepath.Join(j.App, "Contents", "MacOS", r.Program)
 	if r.hosts, err = hostsOf(main); err != nil {
@@ -58,11 +58,11 @@ func (j *Job) checkMac(scratch string) (*ready, error) {
 	if j.Config.Mac.Updater != "" {
 		r.keys, r.key, err = j.updaterKeys(main)
 	}
-	if err = errors.Join(err, r.try(scratch)); err != nil {
+	if err = errors.Join(err, r.Try(scratch)); err != nil {
 		return nil, err
 	}
-	if r.real() {
-		if r.notary, err = notaryAccount(); err != nil {
+	if r.Real() {
+		if r.notary, err = sign.NotaryAccount(); err != nil {
 			return nil, err
 		}
 	}
@@ -104,17 +104,17 @@ func (j *Job) packMac(scratch, sealed string) (*contents, error) {
 		return nil, err
 	}
 	app := filepath.Join(scratch, r.Name+".app")
-	if _, err := run(quick, "/usr/bin/ditto", j.App, app); err != nil {
+	if _, err := sign.Run(sign.Quick, "/usr/bin/ditto", j.App, app); err != nil {
 		return nil, err
 	}
 	j.Log("signing " + r.Name + " " + r.Version)
-	if err := r.signApp(app, j.Config.Mac); err != nil {
+	if err := signApp(r.Signer, app, j.Config.Mac); err != nil {
 		return nil, err
 	}
-	if r.real() {
+	if r.Real() {
 		j.Log("Apple is checking the app")
 		archive := filepath.Join(scratch, "app.zip")
-		if _, err := run(quick, "/usr/bin/ditto", "-c", "-k", "--keepParent", app, archive); err != nil {
+		if _, err := sign.Run(sign.Quick, "/usr/bin/ditto", "-c", "-k", "--keepParent", app, archive); err != nil {
 			return nil, err
 		}
 		if err := r.notarize(archive, app); err != nil {
@@ -129,13 +129,13 @@ func (j *Job) packMac(scratch, sealed string) (*contents, error) {
 	if err := makeImage(app, filepath.Join(sealed, image), j.Config.Mac.Background, scratch); err != nil {
 		return nil, err
 	}
-	if err := r.sign(filepath.Join(sealed, image)); err != nil {
+	if err := r.Sign(filepath.Join(sealed, image)); err != nil {
 		return nil, err
 	}
-	if err := r.check(filepath.Join(sealed, image), "", "", false); err != nil {
+	if err := r.Check(filepath.Join(sealed, image), "", "", false); err != nil {
 		return nil, fmt.Errorf("%s: %w", image, err)
 	}
-	if r.real() {
+	if r.Real() {
 		j.Log("Apple is checking the disk image")
 		if err := r.notarize(filepath.Join(sealed, image), filepath.Join(sealed, image)); err != nil {
 			return nil, err
@@ -148,7 +148,7 @@ func (j *Job) packMac(scratch, sealed string) (*contents, error) {
 	if j.Config.Mac.Updater == "" {
 		return made, nil
 	}
-	if _, err := run(quick, "/usr/bin/tar", "-czf", filepath.Join(sealed, updater), "-C", scratch, r.Name+".app/Contents"); err != nil {
+	if _, err := sign.Run(sign.Quick, "/usr/bin/tar", "-czf", filepath.Join(sealed, updater), "-C", scratch, r.Name+".app/Contents"); err != nil {
 		return nil, err
 	}
 	if err := signAndCheckUpdater(filepath.Join(sealed, updater), r.key, r.keys); err != nil {
@@ -162,43 +162,15 @@ func (j *Job) packMac(scratch, sealed string) (*contents, error) {
 	return made, nil
 }
 
-// notaryAccounts lists the ways to sign in to Apple's notary: this Mac's saved sign-in, then the three values a CI job sets.
-// The saved one comes first because a terminal can carry old values that no longer work.
-func notaryAccounts() [][]string {
-	accounts := [][]string{{"--keychain-profile", "apple-dev-notary"}}
-	key, id, issuer := os.Getenv("APPLE_API_KEY_PATH"), os.Getenv("APPLE_API_KEY"), os.Getenv("APPLE_API_ISSUER")
-	if key != "" && id != "" && issuer != "" {
-		accounts = append(accounts, []string{"--key", key, "--key-id", id, "--issuer", issuer})
-	}
-	return accounts
-}
-
-func notaryAccount() ([]string, error) {
-	var problems error
-	for _, account := range notaryAccounts() {
-		_, err := run(quick, "/usr/bin/xcrun", append([]string{"notarytool", "history", "--output-format", "json"}, account...)...)
-		if err == nil {
-			return account, nil
-		}
-		problems = errors.Join(problems, err)
-	}
-	return nil, fmt.Errorf("Apple's notary does not accept this machine's sign-in (a CI job sets APPLE_API_KEY_PATH, APPLE_API_KEY and APPLE_API_ISSUER): %w", problems)
-}
-
 // notarize has Apple check a file, and puts Apple's answer in target so a Mac can open it without a network.
 func (r *ready) notarize(file, target string) error {
-	text, err := run(2*time.Hour, "/usr/bin/xcrun", append([]string{"notarytool", "submit", file, "--wait", "--output-format", "json"}, r.notary...)...)
-	var answer struct{ ID, Status string }
-	if problem := json.Unmarshal([]byte(text), &answer); problem != nil || answer.ID == "" {
-		return errors.Join(fmt.Errorf("Apple's notary gave no answer for %s", filepath.Base(file)), err)
-	}
-	if answer.Status != "Accepted" {
-		reasons, _ := run(quick, "/usr/bin/xcrun", append([]string{"notarytool", "log", answer.ID}, r.notary...)...)
-		return fmt.Errorf("Apple refused %s (%s): %s", filepath.Base(file), answer.Status, reasons)
+	err := sign.Notarize(file, r.notary)
+	if err != nil {
+		return err
 	}
 	// Apple's servers can take a moment to hand out the ticket they have just made.
 	for try := 1; ; try++ {
-		_, err = run(quick, "/usr/bin/xcrun", "stapler", "staple", target)
+		_, err = sign.Run(sign.Quick, "/usr/bin/xcrun", "stapler", "staple", target)
 		if err == nil || try == 6 {
 			break
 		}
@@ -207,7 +179,7 @@ func (r *ready) notarize(file, target string) error {
 	if err != nil {
 		return err
 	}
-	_, err = run(quick, "/usr/bin/xcrun", "stapler", "validate", target)
+	_, err = sign.Run(sign.Quick, "/usr/bin/xcrun", "stapler", "validate", target)
 	return err
 }
 
@@ -220,7 +192,7 @@ func makeImage(app, out, background, scratch string) (err error) {
 			return err
 		}
 	}
-	if _, err := run(quick, "/usr/bin/ditto", app, filepath.Join(stage, name+".app")); err != nil {
+	if _, err := sign.Run(sign.Quick, "/usr/bin/ditto", app, filepath.Join(stage, name+".app")); err != nil {
 		return err
 	}
 	if err := os.Symlink("/Applications", filepath.Join(stage, "Applications")); err != nil {
@@ -232,7 +204,7 @@ func makeImage(app, out, background, scratch string) (err error) {
 		if err := os.Mkdir(filepath.Join(stage, ".background"), 0o755); err != nil {
 			return err
 		}
-		if _, err := run(quick, "/bin/cp", background, filepath.Join(stage, picture)); err != nil {
+		if _, err := sign.Run(sign.Quick, "/bin/cp", background, filepath.Join(stage, picture)); err != nil {
 			return err
 		}
 	}
@@ -240,7 +212,7 @@ func makeImage(app, out, background, scratch string) (err error) {
 	if err := os.WriteFile(filepath.Join(stage, ".DS_Store"), make([]byte, 64<<10), 0o644); err != nil {
 		return err
 	}
-	hdiutil := func(args ...string) error { _, err := run(quick, "/usr/bin/hdiutil", args...); return err }
+	hdiutil := func(args ...string) error { _, err := sign.Run(sign.Quick, "/usr/bin/hdiutil", args...); return err }
 	if err := hdiutil("create", "-fs", "HFS+", "-format", "UDRW", "-volname", name, "-srcfolder", stage, draft); err != nil {
 		return err
 	}

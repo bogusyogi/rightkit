@@ -104,7 +104,7 @@ right-update schedule install|remove|status [--repo <path>] [--interval <minutes
     { "kind": "pnpm", "manifest": "package.json" },
     { "kind": "pnpm", "glob": "packages/*/package.json" },
     { "kind": "swiftpm", "manifest": "Package.swift" },
-    { "kind": "rightkit", "versions": "packages/release/rightkit-versions.json" }
+    { "kind": "rightkit", "versions": "ci/published-versions.json" }
   ]
 }
 ```
@@ -114,7 +114,7 @@ Source kinds:
 - `cargo`: `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, `[workspace.dependencies]` and `[target.*]` tables, compared with crates.io `max_stable_version` (falling back to `max_version`). Path and git dependencies are `unknown`, including a path dependency that also carries a `version` (that version is the publish-time requirement, owned by the release tooling).
 - `pnpm`: `dependencies`, `devDependencies` and `optionalDependencies`. `pnpm outdated --json` supplies latest where it reports one; the npm registry (`/<name>/latest`) is the fallback. `workspace:`, `file:`, `link:` and other non-registry specs are `unknown`.
 - `swiftpm`: `Package.swift` (`exact:`, `from:`) or `project.yml` (`from`, `exactVersion`, `exact`, `version`, `minorVersion`, `majorVersion`). Latest comes from the GitHub tags API. Branch and revision pins, and package URLs that are not on github.com, are `unknown`.
-- `rightkit`: the `npm` section of the versions file, compared with the registry. When `<repo>/.rightgit.json` exists, the workflow drift check from `@rightkit/ci` adds a `rightgit-workflows` entry. `apply` skips these rows (they move through `right-release`).
+- `rightkit`: the `registry.npm` section of the versions file (or a top-level `npm`), compared with the registry. When `<repo>/.rightgit.json` exists, the workflow drift check from `@rightkit/ci` adds a `rightgit-workflows` entry. `apply` skips these rows (they move through `right-release`).
 - `tool`: an external binary. `github-release` reads `releases/latest` and verifies that each platform asset is published. `url` reads a plain-text version from `latest`.
 
 `cargo` and `pnpm` sources take exactly one of `manifest` (a path) or `glob`. A glob uses `*` inside one path segment, skips dot-directories (unless the pattern segment itself starts with a dot), must end in `Cargo.toml` or `package.json`, and an empty match is an error. Registry answers are cached across all manifests in a run.

@@ -6,7 +6,7 @@ canonical package source. Its version is the `RightKitSwift/VERSION` file (0.11.
 resolved through the root `Package.swift` (same products, targets pointing into `RightKitSwift/`) at a plain semver tag
 (for example `0.11.0`). The version consumers
 may pin is recorded in the `swift` and `stagedSwift` sections of
-`packages/release/rightkit-versions.json`, not in `VERSION`. A version in `VERSION` is
+`ci/published-versions.json`, not in `VERSION`. A version in `VERSION` is
 implemented but not published until the manifest records it as published (see the
 lifecycle in `docs/RIGHTKIT-SHARED-PACKAGES.md`). Apps consume it via git URL + version tag,
 see `RightKitSwift/README.md`. The table below is the original extraction contract, kept as

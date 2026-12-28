@@ -25,7 +25,6 @@ Which package is in which app, and how far each app has ported, is in [docs/PORT
 | [`@rightkit/pdf-ui`](packages/pdf-ui) + [`@rightkit/doc-render`](packages/doc-render) + [`rightkit-pdf`](crates/rightkit-pdf) | TypeScript + React, Rust | Read-only PDF viewer; PDF inspect, compose and merge/extract in Rust; sanitized Markdown/HTML rendering |
 | [`@rightkit/theme`](packages/theme), [`@rightkit/settings-ui`](packages/settings-ui) & [`@rightkit/onboarding`](packages/onboarding) | TypeScript + React | Theme tokens, settings sections & legal-first onboarding |
 | [`@rightkit/qa`](packages/qa) | TypeScript (Node) | Shared QA evidence, ownership, browser helpers, and release-backdoor guards |
-| [`@rightkit/release`](packages/release) | Node CLI | Native-host signed release, hardening, explicit GitHub/R2 distribution, and add-on adoption |
 | [`@rightkit/tauri`](packages/tauri) | TypeScript | Typed renderer adapters for shared device, log and diagnostics commands, the app command registry, native fetch and file dialogs |
 | [`@rightkit/app-update`](packages/app-update) | TypeScript | Runtime update policy helper |
 | [`RightKitSwift`](swift/RightKitSwift) | Swift package | Apple-platform license, diagnostics, artifacts, purchases, sync, store, speech, and UI primitives (87 library products on `main`; the latest tag, 0.12.0, has 45) |
@@ -43,13 +42,13 @@ Each shared version moves through four states: implemented, staged, published, a
 
 Every shared RightKit version moves through four states, in this order. Paths below
 are relative to the repository root. The record for the last three states is
-`packages/release/rightkit-versions.json`.
+`ci/published-versions.json`.
 
 | State | Meaning | Recorded in | Changed by |
 |---|---|---|---|
 | implemented | Source at this version in the tree. Not on any registry. | `version` in `crates/*/Cargo.toml` or `packages/*/package.json`; `swift/RightKitSwift/VERSION` | Source edit |
-| staged | The next version the workspace intends to release. May be unpublished. Release checks accept an app pin at this version; pin drift is measured against `registry.*`, not against it. | `stagedCargo`, `stagedNpm`, `stagedSwift` | `node packages/release/rightkit-sync.mjs stage <npm\|cargo> <name> <version>`, which refuses a version below the current one |
-| published | A registry serves the version. | `registry.cargo` and `registry.npm`, verified by `rightkit-sync.mjs`. Swift has no registry: the `swift` section records the tag after `right-release publish swift` pushes it. | `rightkit-sync.mjs` after a registry check, or `node scripts/ci/publish.mjs ledger` for a `publish.yml` receipt; the `swift` section by hand. |
+| staged | The next version the workspace intends to release. May be unpublished. Release checks accept an app pin at this version; pin drift is measured against `registry.*`, not against it. | `stagedCargo`, `stagedNpm`, `stagedSwift` | Source edit |
+| published | A registry serves the version. | `registry.cargo` and `registry.npm`, written by `node scripts/refresh-registry-record.mjs` from what the registries serve. Swift has no registry: the `swift` section records the tag after `publish-swift.yml` pushes it. | `refresh-registry-record.mjs`; the `swift` section by hand. |
 | adopted | An app pins the version. | Top-level `cargo`, `npm` and `swift` (the adopted pins). Consumer manifests: `Cargo.toml` `=x.y.z`, `package.json`, `Package.swift` `exact:`. | Each app, by hand. No command bumps app pins. |
 
 Rules:
@@ -85,9 +84,9 @@ pnpm add --save-exact "@rightkit/license@<version>"  # current version: see INDE
 
 Do not install this SDK from `git+https://github.com/bogusyogi/rightkit.git` or a Git tag. App repos depend on an exact registry package version in `package.json`. Lockfiles pin the resolved package integrity.
 
-Native enforcement is supplied only by the separately published `rightkit-license` crate on crates.io. Tauri apps pin an exact `=x.y.z` registry version recorded in `packages/release/rightkit-versions.json`; Git, path, sibling-checkout, and vendored-copy dependencies are forbidden.
+Native enforcement is supplied only by the separately published `rightkit-license` crate on crates.io. Tauri apps pin an exact `=x.y.z` registry version recorded in `ci/published-versions.json`; Git, path, sibling-checkout, and vendored-copy dependencies are forbidden.
 
-In `packages/release/rightkit-versions.json`, the top-level `cargo` entries are the adopted pins. Release checks accept an exact pin that is in `cargo`, `stagedCargo` or `legacyCargo`. `stagedCargo` holds the next version, and `registry.cargo` holds what crates.io serves. See the lifecycle section above.
+In `ci/published-versions.json`, the top-level `cargo` entries are the adopted pins. Release checks accept an exact pin that is in `cargo`, `stagedCargo` or `legacyCargo`. `stagedCargo` holds the next version, and `registry.cargo` holds what crates.io serves. See the lifecycle section above.
 
 ---
 

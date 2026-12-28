@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
 
 // Config is an app's right-package.json. Its paths are relative to that file.
@@ -28,7 +30,7 @@ type Config struct {
 // Windows says where the Tauri project is that makes the installer, and what the download is called.
 type Windows struct {
 	Installer string `json:"installer"` // also the updater: Windows updates by running the new installer
-	Project   string `json:"project"`   // the folder that has src-tauri in it
+	Project   string `json:"project"`   // the folder pnpm runs tauri in: tauri.conf.json is there or in its src-tauri
 }
 
 // Mac says how the Mac app is signed and what its downloads are called.
@@ -49,12 +51,11 @@ var downloadName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // ReadConfig refuses a setting it does not know, so a misspelt one is never silently left out.
 func ReadConfig(path string) (*Config, error) {
-	file, err := os.Open(path)
+	text, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	decoder := json.NewDecoder(file)
+	decoder := json.NewDecoder(strings.NewReader(string(text)))
 	decoder.DisallowUnknownFields()
 	var c Config
 	if err := decoder.Decode(&c); err != nil {
@@ -81,7 +82,8 @@ func ReadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: windows.installer %q is not a -setup.exe file name", path, c.Windows.Installer)
 		}
 		c.Windows.Project = filepath.Join(c.folder, c.Windows.Project)
-		if err := mustBeFile(filepath.Join(c.Windows.Project, "src-tauri", "tauri.conf.json")); err != nil {
+		err := sign.MustBeFile(filepath.Join(c.Windows.Project, "src-tauri", "tauri.conf.json"))
+		if err != nil && sign.MustBeFile(filepath.Join(c.Windows.Project, "tauri.conf.json")) != nil {
 			return nil, fmt.Errorf("%s: windows.project: %w", path, err)
 		}
 	}
@@ -96,13 +98,13 @@ func ReadConfig(path string) (*Config, error) {
 	}
 	if c.Mac.Background != "" {
 		c.Mac.Background = filepath.Join(c.folder, c.Mac.Background)
-		if err := mustBeFile(c.Mac.Background); err != nil {
+		if err := sign.MustBeFile(c.Mac.Background); err != nil {
 			return nil, fmt.Errorf("%s: mac.background: %w", path, err)
 		}
 	}
 	for program, plist := range c.Mac.Entitlements {
 		c.Mac.Entitlements[program] = filepath.Join(c.folder, plist)
-		if err := mustBeFile(c.Mac.Entitlements[program]); err != nil {
+		if err := sign.MustBeFile(c.Mac.Entitlements[program]); err != nil {
 			return nil, fmt.Errorf("%s: mac.entitlements[%q]: %w", path, program, err)
 		}
 	}
@@ -119,12 +121,4 @@ func (c *Config) distribution() map[string]any {
 		systems = append(systems, "windows")
 	}
 	return map[string]any{"provider": c.Provider, "repository": c.Repository, "systems": systems}
-}
-
-func mustBeFile(path string) error {
-	info, err := os.Stat(path)
-	if err == nil && !info.Mode().IsRegular() {
-		err = fmt.Errorf("%s is not a file", path)
-	}
-	return err
 }

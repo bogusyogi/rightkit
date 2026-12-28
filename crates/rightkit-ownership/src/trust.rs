@@ -1,4 +1,4 @@
-//! Protected external trust. Port of the trust-loading half of `ownership-approval.mjs`:
+//! Protected external trust. Port of the trust-loading half of the old Node tool:
 //! the platform-owned trust file, its location audit (POSIX owner/mode/ACL, Windows
 //! owner/ACE audit through PowerShell), and enrolment detection.
 //!

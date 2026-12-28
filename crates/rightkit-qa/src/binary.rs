@@ -54,7 +54,7 @@ pub const APP_BINARY_ENV: &str = "RIGHTKIT_QA_APP_BINARY";
 /// Older env var read by the suite runner; honored second.
 pub const UI_BINARY_ENV: &str = "RIGHTKIT_QA_UI_BINARY";
 /// The embedded control server's marker; keep identical to `embedded::QA_CONTROL_MARKER` and
-/// `packages/release/qa-control-scan.mjs`. Not feature-gated here: this module only scans files.
+/// `r2-upload/qa.go`. Not feature-gated here: this module only scans files.
 pub const QA_CONTROL_MARKER: &str = "RIGHTKIT-QA-CONTROL-SERVER-PRESENT";
 /// Directory (under the cargo target dir) that holds the stable QA copy.
 pub const STASH_DIR: &str = ".rightkit-qa-bin";

@@ -9,7 +9,7 @@ import { renderSessionCatalog } from './ownership-session-hook.mjs';
 import { ownershipSessionDecision } from './ownership-session-hook.mjs';
 import { installPolicyAssets } from './install-policy-assets.mjs';
 
-const canonical = new URL('../../release/rightkit-ownership.json', import.meta.url);
+const canonical = new URL('../../../crates/rightkit-ownership/catalog/ownership-catalog.json', import.meta.url);
 const snapshot = new URL('./ownership-fingerprints.json', import.meta.url);
 const sessionCatalog = new URL('./ownership-session-catalog.json', import.meta.url);
 // Existing suites run in temp dirs; treat every path as inside a registered product repository.
@@ -22,13 +22,13 @@ const clean = 'export function signIn() { return provider.login(); }';
 
 // SessionStart names the lookup command; the whole catalogue prints only on --catalog (61ed9d979).
 const sessionText = (dir) => [
-  `Look up RightKit ownership with node "${path.join(dir, 'ownership-session-hook-cli.mjs')}" --lookup release-tooling`,
-  `Replace release-tooling with any capability or package. Use --catalog for all ${JSON.parse(readFileSync(sessionCatalog)).capabilities.length} capabilities.`,
+  `Look up RightKit ownership with node "${path.join(dir, 'ownership-session-hook-cli.mjs')}" --lookup structured-logging`,
+  `Replace structured-logging with any capability or package. Use --catalog for all ${JSON.parse(readFileSync(sessionCatalog)).capabilities.length} capabilities.`,
   'Check availability before use. Staged versions need verification & declarations alone do not prove integration.',
 ].join('\n');
 const sourceDir = path.dirname(fileURLToPath(import.meta.url));
 
-test('packaged fingerprint catalog matches canonical release catalog', () => {
+test('packaged fingerprint catalog matches the ownership catalog', () => {
   assert.deepEqual(JSON.parse(readFileSync(snapshot)), JSON.parse(readFileSync(canonical)));
   assert.deepEqual(JSON.parse(readFileSync(sessionCatalog)), JSON.parse(readFileSync(canonical)));
 });
@@ -402,8 +402,8 @@ test('scope: Windows path forms resolve through git toplevel and canonical ident
   assert.equal(canonicalRepositoryIdentity('https://github.com/BogusYogi/MailRight/'), 'https://github.com/bogusyogi/mailright');
 });
 
-test('packaged repository registry matches release registry', () => {
-  assert.deepEqual(JSON.parse(readFileSync(new URL('./ownership-repositories.json', import.meta.url))), JSON.parse(readFileSync(new URL('../../release/ownership-repositories.json', import.meta.url))));
+test('packaged repository registry matches the Rust crate copy', () => {
+  assert.deepEqual(JSON.parse(readFileSync(new URL('./ownership-repositories.json', import.meta.url))), JSON.parse(readFileSync(new URL('../../../crates/rightkit-ownership/src/ownership-repositories.json', import.meta.url))));
   setScopeDependencies({ git: registeredGit, exists: () => true, roots: [] });
 });
 
@@ -490,11 +490,9 @@ test('allowlist: a trusted allowlist only guards repositories registered in trus
   assert.deepEqual(writePackage({ leftpad: '1' }), { decision: 'allow' });
 });
 
-test('allowlist: packaged copies match the release files and cover every registered repository', () => {
-  const release = (name) => readFileSync(new URL(`../../release/${name}`, import.meta.url), 'utf8');
-  assert.equal(readFileSync(new URL('./ownership-dependency-allowlist.json', import.meta.url), 'utf8'), release('ownership-dependency-allowlist.json'));
-  assert.equal(readFileSync(new URL('./ownership-dependency-allowlist.mjs', import.meta.url), 'utf8'), release('ownership-dependency-allowlist.mjs'));
-  const shipped = JSON.parse(release('ownership-dependency-allowlist.json'));
-  for (const { repositoryIdentity } of JSON.parse(release('ownership-repositories.json')).repositories) assert.ok(shipped.repositories.some((entry) => entry.repositoryIdentity === repositoryIdentity), repositoryIdentity);
+test('allowlist: the packaged list covers every registered repository', () => {
+  const packaged = (name) => JSON.parse(readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'));
+  const shipped = packaged('ownership-dependency-allowlist.json');
+  for (const { repositoryIdentity } of packaged('ownership-repositories.json').repositories) assert.ok(shipped.repositories.some((entry) => entry.repositoryIdentity === repositoryIdentity), repositoryIdentity);
   setAllowlistSources({ readTrust: () => null, shipped: null });
 });

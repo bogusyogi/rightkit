@@ -94,7 +94,7 @@ Published version: see [INDEX.md](../../INDEX.md). Changes are in [CHANGELOG.md]
 
 ## Runtime budget
 
-Generated from `runtime-budget.json`; edit that file, then run `node packages/release/runtime-budgets.mjs sync <crate-dir>`.
+Generated from `runtime-budget.json`; change both together.
 
 - Resident memory ceiling: 56.0 MiB.
 - CPU ceiling (idle, steady state): 1%.

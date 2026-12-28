@@ -7,7 +7,7 @@
 //! ([`super::build_record::spawn_broker`]) and returns the [`RawBuild`] the build record is made from, so every later check (the
 //! QA marker, source identity, the launch-time re-hash) runs exactly as for a build the runner spawned itself.
 //!
-//! The attestation (`rightkit.journeys.prebuilt-input/1`, written by `packages/release/qa-journeys-prebuilt.mjs` from the VERIFIED
+//! The attestation (`rightkit.journeys.prebuilt-input/1`, written by `@rightkit/release` from the VERIFIED
 //! carried receipt, never from the listing) binds four things:
 //!
 //! * the broker **request id** and the sha256 of the carried request (shape-checked here; the writer takes both from the verified receipt);

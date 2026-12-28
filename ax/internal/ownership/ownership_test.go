@@ -58,7 +58,7 @@ func put(t *testing.T, root, relPath, content string) {
 }
 
 const (
-	catalogFile = "rightkit/packages/release/rightkit-ownership.json"
+	catalogFile = "rightkit/crates/rightkit-ownership/catalog/ownership-catalog.json"
 	readmeFile  = "rightkit/packages/oauth/README.md"
 	changedFile = "rightkit/packages/oauth/src/signin.mjs"
 )
@@ -211,6 +211,7 @@ func TestReceiptRefusedWhenPacketChanged(t *testing.T) {
 
 // The expected values were produced by the Node implementation over the same
 // repository (same content, identity and commit dates).
+// They were made again after the catalog moved: Node's ownership-review.mjs (3f88968995^) with only its catalog path changed.
 func TestMatchesNodeBytes(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_DATE", "2020-01-02T03:04:05Z")
 	t.Setenv("GIT_COMMITTER_DATE", "2020-01-02T03:04:05Z")
@@ -219,7 +220,7 @@ func TestMatchesNodeBytes(t *testing.T) {
 		"# OAuth <API> & \u2029 token=abcdefgh12345\n",
 		"fn login() { shared_oauth(); }\n",
 		"fn login() { <local> & \u2028 é 😀 \t\b\f "+"\xff\xfe\xe2\x82\x41\xed\xa0\x80"+" }\n")
-	if f.base != "a1826dcffe95ccface1d6f4262251ab9941a506d" || f.head != "e7d9f7e82e463fcb60dc80a04b0725bc0495e507" {
+	if f.base != "f87f4fbb594fb60406289368af2854d0de061dc0" || f.head != "860d51b6b6035d2f65ca73c68aef31cab94544d7" {
 		t.Fatalf("fixture commits differ from the Node run: %s %s", f.base, f.head)
 	}
 	packet := build(t, f)
@@ -231,14 +232,14 @@ func TestMatchesNodeBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := packet.InputHash; got != "69e2b8e63baa36ea198d61e20dbecbcf876cd1690f4a77e91c4060fb2b3db14c" {
+	if got := packet.InputHash; got != "a4fbe912580e76b3942e56c43f94bfd09436c7ed8826435eb927d38235712bf7" {
 		t.Errorf("inputHash %s", got)
 	}
-	if got := packet.RequestID; got != "0f3863449ee1bb4190ee4a3f81c58b01c482effe57b7593a2b83e3b54a0e32e0" {
+	if got := packet.RequestID; got != "f0ae4f6144792d18d04511321e60f047769324b7272f08b746f878e790f66faa" {
 		t.Errorf("requestId %s", got)
 	}
 	// The catalog limit has been raised since the Node run; nothing else in the file may differ.
-	if got := sha256Hex(strings.Replace(string(data), "491520", "98304", 1)); got != "f1fa9fd6a7cd146883a59e9318529e4aba8d66b0511a721d5c8a6fdd3035a50e" {
+	if got := sha256Hex(strings.Replace(string(data), "491520", "98304", 1)); got != "f558192509bd244102d6d4cd39c68c6164c1853ed6d83c26dd56ace4a1ed2aff" {
 		t.Errorf("packet file digest %s:\n%s", got, data)
 	}
 	read, err := ReadJSON(path)
@@ -275,7 +276,7 @@ func TestPacketBuildsAgainstTheRepositoryCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no packet for the repository's own catalog: %v", err)
 	}
-	if got := packet.Source.Catalog.Path; got != "packages/release/rightkit-ownership.json" {
+	if got := packet.Source.Catalog.Path; got != "crates/rightkit-ownership/catalog/ownership-catalog.json" {
 		t.Fatalf("catalog path %q", got)
 	}
 	if got := packet.Source.Catalog.Bytes; got == 0 || got > Limits.MaxCatalogBytes {

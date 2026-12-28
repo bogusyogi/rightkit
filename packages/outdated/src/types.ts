@@ -80,7 +80,7 @@ export interface SwiftpmSource {
 
 export interface RightkitSource {
   kind: "rightkit";
-  /** Path to the RightKit versions file; defaults to packages/release/rightkit-versions.json. */
+  /** Path to the RightKit versions file; defaults to ci/published-versions.json. */
   versions?: string;
   policy?: Policy;
 }

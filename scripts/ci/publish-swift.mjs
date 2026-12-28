@@ -25,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { REPOSITORY, loadApprovedArtifacts } from "./upload.mjs";
+import { REPOSITORY, loadApprovedArtifacts } from "./swift-approvals.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const APPROVED_FILE = path.join(ROOT, "ci", "approved-artifacts.json");

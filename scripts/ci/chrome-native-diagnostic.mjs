@@ -7,7 +7,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { consumerChildEnv } from './npm-recipe-consumer.mjs';
+
+// A child gets the basics of the machine and nothing of the job: no token, no GITHUB_ or RUNNER_ value.
+const ENV_NAMES = new Set(['PATH', 'Path', 'PATHEXT', 'TEMP', 'TMP', 'TMPDIR', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'LANG', 'LC_ALL', 'NODE_EXTRA_CA_CERTS']);
+function consumerChildEnv(env, home) {
+  const child = Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && ENV_NAMES.has(key)));
+  // pnpm 11 ignores auto-install-peers in a userconfig, so the pnpm_config_ variable is what counts.
+  return Object.assign(child, { HOME: home, USERPROFILE: home, npm_config_userconfig: path.join(home, '.npmrc'), npm_config_globalconfig: path.join(home, 'global.npmrc'), npm_config_ignore_scripts: 'true', pnpm_config_auto_install_peers: 'false', CI: 'true', COREPACK_ENABLE_PROJECT_SPEC: '1' });
+}
 
 const FILE = fileURLToPath(import.meta.url);
 const FROZEN = Object.freeze({ runId: '39496214838', runAttempt: '1', repository: 'bogusyogi/rightkit', commit: 'd37da6469cc4bf8a6819bc19778113c62d74f1f1', name: '@rightkit/qa-chrome', version: '0.1.9', file: 'rightkit-qa-chrome-0.1.9.tgz', size: 40513, sha256: 'bab8ff5fdbabfdc7bbdddcec0842fdc3aba398763960f0bf396ff0fd36608ba3' });
