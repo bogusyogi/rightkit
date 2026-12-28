@@ -4,9 +4,9 @@ use super::input::QUERY_MAX;
 use super::output::{AskState, AskView, Output};
 use super::window::{
     PASTE_MS, PASTE_TIMER, Panel, WM_AI_ANSWER, WM_APPS, WM_DEFINE, WM_FILE_ROWS, WM_ICONS,
-    WM_OUTPUT, WM_SLOW_ROWS, with_panel,
+    WM_OUTPUT, WM_RELATED_ROWS, WM_SLOW_ROWS, with_panel,
 };
-use super::{Activation, App, Groups, ListHost, View};
+use super::{Activation, App, Groups, ListHost, Row, View};
 use crate::apps::{self, Running};
 use crate::{chat, store};
 use rightkit_launcher::{
@@ -50,6 +50,7 @@ pub(super) struct Mail<A> {
     pub(super) scanned: Mutex<Option<Scanned>>,
     pub(super) files: Mutex<Option<FileRows>>,
     pub(super) slow: Mutex<Option<(u64, String, Groups<A>)>>,
+    pub(super) related: Mutex<Option<(u64, String, Vec<Row<A>>)>>,
     answer: Mutex<Option<AiAnswer>>,
     definition: Mutex<Option<(u32, dictionary::Found)>>,
     outcome: Mutex<Option<(u32, Outcome)>>,
@@ -64,6 +65,7 @@ impl<A> Default for Mail<A> {
             scanned: Mutex::new(None),
             files: Mutex::new(None),
             slow: Mutex::new(None),
+            related: Mutex::new(None),
             answer: Mutex::new(None),
             definition: Mutex::new(None),
             outcome: Mutex::new(None),
@@ -307,6 +309,11 @@ impl<H: ListHost> Panel<H> {
                         .as_ref()
                         .filter(|(of, _)| *of == text)
                         .map_or(&[][..], |(_, groups)| groups.as_slice()),
+                    related: self
+                        .related
+                        .as_ref()
+                        .filter(|(of, _)| *of == text)
+                        .map_or(&[][..], |(_, rows)| rows.as_slice()),
                     files: if self.file_text == text {
                         self.file_rows.as_slice()
                     } else {
@@ -397,6 +404,7 @@ impl<H: ListHost> Panel<H> {
 
     pub(super) fn run_searches(&mut self) {
         self.run_slow_rows();
+        self.run_related();
         self.run_file_search();
     }
 
@@ -423,6 +431,45 @@ impl<H: ListHost> Panel<H> {
         if spawned.is_err() {
             self.host.log("launcher", &[("rows", "no_thread")]);
         }
+    }
+
+    fn run_related(&mut self) {
+        let text = self.text();
+        let Some(job) = self.host.related_rows(&self.config, &text, &self.items) else {
+            self.related = None;
+            return;
+        };
+        let generation = self.mail.generation();
+        let mail = Arc::clone(&self.mail);
+        let handle = self.handle;
+        let spawned = std::thread::Builder::new()
+            .name("launcher-related".to_string())
+            .spawn(move || {
+                std::thread::sleep(rightkit_launcher::meaning::PAUSE);
+                if mail.generation() != generation {
+                    return;
+                }
+                let rows = job();
+                if mail.generation() != generation {
+                    return;
+                }
+                put(&mail.related, (generation, text, rows));
+                handle.post(WM_RELATED_ROWS);
+            });
+        if spawned.is_err() {
+            self.host.log("launcher", &[("related", "no_thread")]);
+        }
+    }
+
+    pub(super) fn take_related_rows(&mut self) {
+        let Some((generation, text, rows)) = take(&self.mail.related) else {
+            return;
+        };
+        if generation != self.mail.generation() || !self.shown || self.text() != text {
+            return;
+        }
+        self.related = Some((text, rows));
+        self.refresh_rows();
     }
 
     pub(super) fn take_slow_rows(&mut self) {

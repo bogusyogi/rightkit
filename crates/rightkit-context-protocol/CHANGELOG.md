@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking** for exhaustive matches: `ResidentOp::Embed` with `EmbedArgs`, `EmbedRole`, `EmbedDataV1`, `EMBED_MAX_TEXTS` and `EMBED_MAX_TEXT_BYTES`.
+
 ## 0.3.0
 
 - New feature `observable` (default on): the `ObservableEventEnvelopeV1` constructors and the `rightkit-logs` dependency. Not compiled.

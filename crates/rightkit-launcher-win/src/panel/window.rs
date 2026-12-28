@@ -41,6 +41,7 @@ pub(super) const WM_AI_ANSWER: u32 = WM_APP + 11;
 pub(super) const WM_DEFINE: u32 = WM_APP + 12;
 pub(super) const WM_FILES_REVISED: u32 = WM_APP + 13;
 pub(super) const WM_OPEN: u32 = WM_APP + 14;
+pub(super) const WM_RELATED_ROWS: u32 = WM_APP + 15;
 
 pub(super) const REFRESH_TIMER: usize = 1;
 pub(super) const PASTE_TIMER: usize = 2;
@@ -220,6 +221,7 @@ pub(super) struct Panel<H: ListHost> {
     pub(super) rates: Option<rates::Rates>,
     pub(super) usage: Usage,
     pub(super) slow: Option<(String, super::Groups<H::Action>)>,
+    pub(super) related: Option<(String, Vec<super::Row<H::Action>>)>,
     pub(super) chats: Vec<chat::Entry>,
     opened_at: Option<Instant>,
     memory_logged: bool,
@@ -440,6 +442,7 @@ impl<H: ListHost> Panel<H> {
         self.tops.clear();
         self.output = None;
         self.slow = None;
+        self.related = None;
         self.file_rows.clear();
         self.file_text.clear();
         self.prompt = None;
@@ -981,6 +984,7 @@ fn thread_main<H: ListHost>(handle: &'static Handle, spec: Spec, host: H) {
         rates: None,
         usage: Usage::from_document(None),
         slow: None,
+        related: None,
         chats: Vec::new(),
         opened_at: None,
         memory_logged: false,
@@ -1057,6 +1061,9 @@ fn thread_main<H: ListHost>(handle: &'static Handle, spec: Spec, host: H) {
             }
             WM_SLOW_ROWS => {
                 with_panel::<H, _>(|panel| panel.take_slow_rows());
+            }
+            WM_RELATED_ROWS => {
+                with_panel::<H, _>(|panel| panel.take_related_rows());
             }
             WM_AI_ANSWER => {
                 with_panel::<H, _>(|panel| panel.take_ai_answer());

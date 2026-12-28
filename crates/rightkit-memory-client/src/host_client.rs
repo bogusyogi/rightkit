@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rightkit_child_process::{run_with_stdin, RunOptions, RunOutput};
 use rightkit_context_client::{ClientError, ResidentClient};
-use rightkit_context_protocol::ResidentOp;
+use rightkit_context_protocol::{EmbedArgs, EmbedDataV1, EmbedRole, ResidentOp};
 use rightkit_daemon::tool_handover::last_plain_line;
 use serde_json::{json, Value};
 
@@ -189,6 +189,34 @@ impl HostClient {
         )
         .and_then(|client| client.call(ResidentOp::Status, json!({})))
         .map_err(|e| e.message().to_string())
+    }
+
+    /// Vectors for `texts` from the resident's one search model, with its pipeline id. `None`
+    /// whenever it cannot answer at once: not running, loading, occupied or refusing. Loads an
+    /// unloaded model for later calls, so call only while the user's own switch is on.
+    pub fn embed(&self, texts: &[&str], query: bool) -> Option<(String, Vec<Vec<f32>>)> {
+        let suite = rightkit_daemon::Suite::at(self.state.clone()?).ok()?;
+        let client = ResidentClient::connect_to(
+            suite,
+            self.binary.clone()?,
+            Duration::from_millis(500),
+            Duration::from_secs(5),
+        )
+        .ok()?;
+        let args = EmbedArgs {
+            role: if query {
+                EmbedRole::Query
+            } else {
+                EmbedRole::Document
+            },
+            texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+            load: true,
+        };
+        let data = client
+            .call(ResidentOp::Embed, serde_json::to_value(args).ok()?)
+            .ok()?;
+        let data: EmbedDataV1 = serde_json::from_value(data).ok()?;
+        Some((data.pipeline, data.vectors))
     }
 
     /// The supervisor's status word `state` with what the resident reports.
