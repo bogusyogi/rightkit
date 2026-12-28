@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Tests: two computers share new rows, changes, a conflict and deletions through the real `rightkit-vault-sync-server`, which holds no row in the clear.
+
 ## 0.1.2
 
 - Additive: a desktop sync host can keep its sealed records on a `rightkit-sync-http/1` server instead of the Drive app folder: `runtime::SyncHost::hosted` and `runtime::HostedStore`. The default stays Drive. A host that changes store asks for consent and sends its records again.
