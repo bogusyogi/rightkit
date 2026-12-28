@@ -423,6 +423,45 @@ fn parse_lifecycle(path: &str, lines: &[&str], is_indexed: &dyn Fn(&str) -> bool
     current(None)
 }
 
+/// What one document says about itself and about repository files, read without a graph store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentReferences {
+    /// `current`, `superseded` or `archived`, from the document's supersession marker and path.
+    pub status: &'static str,
+    /// The replacement a valid marker names.
+    pub superseded_by: Option<String>,
+    /// Why a supersession marker was not accepted.
+    pub invalid_marker: Option<&'static str>,
+    /// Repository file paths written in the prose outside code fences, with their line numbers.
+    pub paths: Vec<(usize, String)>,
+}
+
+/// The lifecycle and path references of one Markdown document, by the rules the projection uses.
+/// `is_file` answers whether a marker's replacement exists in the repository.
+pub fn document_references(
+    path: &str,
+    text: &str,
+    is_file: &dyn Fn(&str) -> bool,
+) -> DocumentReferences {
+    let lines: Vec<&str> = text.lines().collect();
+    let lifecycle = parse_lifecycle(path, &lines, is_file);
+    let mut paths = Vec::new();
+    let mut in_fence = false;
+    for (index, line) in lines.iter().enumerate() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+        } else if !in_fence {
+            paths.extend(line_paths(line).into_iter().map(|found| (index + 1, found)));
+        }
+    }
+    DocumentReferences {
+        status: lifecycle.status,
+        superseded_by: lifecycle.superseded_by,
+        invalid_marker: lifecycle.invalid_marker.map(|(_, reason)| reason),
+        paths,
+    }
+}
+
 /// Port of `extractDoc`: claims, per-section path references and the lifecycle of one document.
 fn extract_document(
     path: &str,
