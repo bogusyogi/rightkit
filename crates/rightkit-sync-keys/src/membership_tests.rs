@@ -78,6 +78,7 @@ fn computers_claim_a_server_list_each_other_and_are_taken_off() {
     assert!(!first.known().unwrap());
     let code = format!(" https://{address}/#{SECRET}\n");
     first.claim(&code).unwrap();
+    first.claim(&code).unwrap();
     first.keys.create().unwrap();
     first.name("m-first").unwrap();
     assert!(signed_in(first));
