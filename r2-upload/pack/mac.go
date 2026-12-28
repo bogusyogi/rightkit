@@ -55,10 +55,10 @@ func (j *Job) checkMac(scratch string) (*ready, error) {
 	if err := checkSigningSettings(j.App, j.Config.Mac, programs); err != nil {
 		return nil, err
 	}
-	if r.keys, r.key, err = j.updaterKeys(main); err != nil {
-		return nil, err
+	if j.Config.Mac.Updater != "" {
+		r.keys, r.key, err = j.updaterKeys(main)
 	}
-	if err := r.try(scratch); err != nil {
+	if err = errors.Join(err, r.try(scratch)); err != nil {
 		return nil, err
 	}
 	if r.real() {
@@ -142,16 +142,19 @@ func (j *Job) packMac(scratch, sealed string) (*contents, error) {
 		}
 	}
 
+	public, private := j.Config.App+"/installers/mac/current/", j.Config.App+"/updates/mac/current/"
+	made := &contents{version: r.Version, platform: "mac", files: []sealedFile{{Role: "installer", Name: image}},
+		patch: []route{{Role: "installer", Name: image, Key: public + j.Config.Mac.Installer}}}
+	if j.Config.Mac.Updater == "" {
+		return made, nil
+	}
 	if _, err := run(quick, "/usr/bin/tar", "-czf", filepath.Join(sealed, updater), "-C", scratch, r.Name+".app/Contents"); err != nil {
 		return nil, err
 	}
 	if err := signAndCheckUpdater(filepath.Join(sealed, updater), r.key, r.keys); err != nil {
 		return nil, err
 	}
-	made := &contents{version: r.Version, platform: "mac", files: []sealedFile{
-		{Role: "installer", Name: image}, {Role: "updater", Name: updater}, {Role: "updater-signature", Name: updater + ".sig"}}}
-	public, private := j.Config.App+"/installers/mac/current/", j.Config.App+"/updates/mac/current/"
-	made.patch = []route{{Role: "installer", Name: image, Key: public + j.Config.Mac.Installer}}
+	made.files = append(made.files, sealedFile{Role: "updater", Name: updater}, sealedFile{Role: "updater-signature", Name: updater + ".sig"})
 	for _, host := range r.hosts {
 		made.patch = append(made.patch, route{"updater", updater, updater + ".sig", public + j.Config.Mac.Updater, "darwin-" + host})
 		made.update = append(made.update, route{"updater", updater, updater + ".sig", private + j.Config.Mac.Updater, "darwin-" + host})

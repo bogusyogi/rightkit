@@ -6,6 +6,7 @@ package main
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -41,6 +43,7 @@ type File struct {
 	SHA256     string   `json:"sha256"`     // of the download
 	Member     string   `json:"member"`     // its name inside the downloaded .tar.gz, .tgz, .zip or .nupkg
 	FileSHA256 string   `json:"fileSha256"` // of that member
+	Folder     string   `json:"folder"`     // instead of member: everything in this folder of the archive goes into to
 	Executable bool     `json:"executable"`
 }
 
@@ -112,12 +115,14 @@ func readConfig(path string) (*Config, error) {
 			problem = "names an unknown system"
 		case (f.From == "") == (f.URL == ""):
 			problem = "needs either from or url"
-		case f.From != "" && (!inside(f.From) || f.SHA256+f.Member+f.FileSHA256 != ""):
-			problem = "from is a file below this one, and takes no hash or member"
+		case f.From != "" && (!inside(f.From) || f.SHA256+f.Member+f.FileSHA256+f.Folder != ""):
+			problem = "from is a file below this one, and takes no hash, member or folder"
 		case f.URL != "" && (!strings.HasPrefix(f.URL, "https://") || !digest.MatchString(f.SHA256)):
 			problem = "needs an https address and the download's sha256"
 		case (f.Member != "") != (f.FileSHA256 != "") || f.FileSHA256 != "" && !digest.MatchString(f.FileSHA256):
 			problem = "member and fileSha256 go together"
+		case f.Folder != "" && f.Member != "":
+			problem = "takes a member or a folder, not both"
 		}
 		if problem != "" {
 			return nil, fmt.Errorf("%s: %q %s", path, f.To, problem)
@@ -204,6 +209,9 @@ func (s stager) place(f File, from, to string) error {
 			return err
 		}
 	}
+	if f.Folder != "" {
+		return placeFolder(f, from, to, mode)
+	}
 	if f.Member == "" {
 		file, err := os.Open(from)
 		if err != nil {
@@ -226,6 +234,26 @@ func (s stager) place(f File, from, to string) error {
 	return err
 }
 
+// placeFolder needs no hash for each file: the one of the download covers them.
+func placeFolder(f File, from, to string, mode fs.FileMode) error {
+	found := false
+	err := members(from, func(name string, content io.Reader) error {
+		name, inside := strings.CutPrefix(name, strings.TrimSuffix(f.Folder, "/")+"/")
+		if !inside {
+			return nil
+		}
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return fmt.Errorf("%s has a file that would land outside %s: %s", f.URL, f.To, name)
+		}
+		found = true
+		return write(filepath.Join(to, filepath.FromSlash(name)), content, "", mode)
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("%s has nothing in %s", f.URL, f.Folder)
+	}
+	return err
+}
+
 // download keeps each file under its own hash, so it is fetched once and checked every time it is used.
 func (s stager) download(address, sum string) (string, error) {
 	kept := filepath.Join(s.cache, sum)
@@ -241,6 +269,40 @@ func (s stager) download(address, sum string) (string, error) {
 		return "", fmt.Errorf("%s answered %s", address, response.Status)
 	}
 	return kept, write(kept, response.Body, sum, 0o644)
+}
+
+// installerMembers opens a Windows installer with 7-Zip. The installer itself is never run.
+func installerMembers(path string, each func(string, io.Reader) error) error {
+	folder, err := os.MkdirTemp("", "right-stage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(folder)
+	for _, name := range []string{"7zz", "7z", "7za", `C:\Program Files\7-Zip\7z.exe`} {
+		tool, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if said, err := exec.Command(tool, "x", "-y", "-o"+folder, "--", path).CombinedOutput(); err != nil {
+			return fmt.Errorf("7-Zip cannot open the installer: %s", bytes.TrimSpace(said))
+		}
+		return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || !entry.Type().IsRegular() {
+				return err
+			}
+			inside, err := filepath.Rel(folder, path)
+			if err != nil {
+				return err
+			}
+			content, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer content.Close()
+			return each(filepath.ToSlash(inside), content)
+		})
+	}
+	return errors.New("the download is a Windows installer, and 7-Zip is needed to open it")
 }
 
 // members calls each for every plain file of an archive, told apart by its first bytes.
@@ -271,6 +333,14 @@ func members(path string, each func(string, io.Reader) error) error {
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return err
+	}
+	if start := make([]byte, 2); info.Size() > 2 {
+		if _, err := file.ReadAt(start, 0); err != nil {
+			return err
+		}
+		if string(start) == "MZ" {
+			return installerMembers(path, each)
+		}
 	}
 	unzipped, err := gzip.NewReader(file)
 	if err != nil {

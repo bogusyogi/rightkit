@@ -216,7 +216,8 @@ const templateFolder = "RIGHT_PACKAGE_TEMPLATES"
 //go:embed templates
 var installerTemplates embed.FS
 
-func writeTemplates(folder string) error {
+// WriteTemplates puts the shared installer files in folder, for an app that makes its installer from its own NSIS script.
+func WriteTemplates(folder string) error {
 	files, err := fs.Sub(installerTemplates, "templates")
 	if err != nil {
 		return err
@@ -230,7 +231,7 @@ func (j *Job) runTauri(scratch, target, triple, list string) error {
 		return err
 	}
 	templates := filepath.Join(scratch, "installer")
-	if err := writeTemplates(templates); err != nil {
+	if err := WriteTemplates(templates); err != nil {
 		return err
 	}
 	settings, err := json.Marshal(map[string]any{"bundle": map[string]any{

@@ -33,7 +33,7 @@ type Windows struct {
 
 // Mac says how the Mac app is signed and what its downloads are called.
 type Mac struct {
-	// Installer and Updater are the names customers download. They stay the same from version to version.
+	// Installer and Updater are the names customers download, the same for every version. Without Updater the app has no updates.
 	Installer string `json:"installer"`
 	Updater   string `json:"updater"`
 	// Background is the picture behind the icons in the disk image.
@@ -91,7 +91,7 @@ func ReadConfig(path string) (*Config, error) {
 	switch {
 	case !downloadName.MatchString(c.Mac.Installer) || !strings.HasSuffix(c.Mac.Installer, ".dmg"):
 		return nil, fmt.Errorf("%s: mac.installer %q is not a .dmg file name", path, c.Mac.Installer)
-	case !downloadName.MatchString(c.Mac.Updater) || !strings.HasSuffix(c.Mac.Updater, ".app.tar.gz"):
+	case (c.Mac.Updater != "" || c.Repository != "") && (!downloadName.MatchString(c.Mac.Updater) || !strings.HasSuffix(c.Mac.Updater, ".app.tar.gz")):
 		return nil, fmt.Errorf("%s: mac.updater %q is not an .app.tar.gz file name", path, c.Mac.Updater)
 	}
 	if c.Mac.Background != "" {

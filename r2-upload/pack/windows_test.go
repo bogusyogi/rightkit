@@ -239,7 +239,7 @@ func TestWindowsSettings(t *testing.T) {
 // Every file the installer includes from its own folder must be there, or an app only finds out while it is being packaged.
 func TestTheInstallerTemplatesAreComplete(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "installer")
-	if err := writeTemplates(folder); err != nil {
+	if err := WriteTemplates(folder); err != nil {
 		t.Fatal(err)
 	}
 	files, err := os.ReadDir(folder)

@@ -53,16 +53,12 @@ func run(settings, app, commit, out string, check bool) error {
 		return err
 	}
 	job := &pack.Job{Config: config, App: app, Commit: commit, Out: out, Log: func(line string) { fmt.Fprintln(os.Stderr, line) }}
+	work, said := job.Package, out
 	if check {
-		if err := job.Check(); err != nil {
-			return err
-		}
-		fmt.Println("ready to package")
-		return nil
+		work, said = job.Check, "ready to package"
 	}
-	if err := job.Package(); err != nil {
-		return err
+	if err = work(); err == nil {
+		fmt.Println(said)
 	}
-	fmt.Println(out)
-	return nil
+	return err
 }
