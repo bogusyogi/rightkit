@@ -7,20 +7,18 @@ const DB_UUID = "11111111-2222-3333-4444-555555555555";
 const BASE = "https://vault.example.test/api/cf-setup";
 const WORKER_RE = /^app-sync(?:-[a-z0-9]{1,24})?$/;
 
-test("allows only the exact setup methods and paths", () => {
+test("allows only the minimal resource-creation setup methods and paths", () => {
   const allowed: ReadonlyArray<[string, string]> = [
     ["GET", "/user/tokens/verify"],
     ["GET", "/accounts"],
     ["GET", `/accounts/${ACCT}/workers/subdomain`],
     ["GET", `/accounts/${ACCT}/d1/database`],
     ["POST", `/accounts/${ACCT}/d1/database`],
-    ["POST", `/accounts/${ACCT}/d1/database/${DB_UUID}/query`],
     ["GET", `/accounts/${ACCT}/r2/buckets`],
     ["POST", `/accounts/${ACCT}/r2/buckets`],
     ["GET", `/accounts/${ACCT}/workers/scripts/app-sync`],
     ["PUT", `/accounts/${ACCT}/workers/scripts/app-sync`],
     ["PUT", `/accounts/${ACCT}/workers/scripts/app-sync-home`],
-    ["PUT", `/accounts/${ACCT}/workers/scripts/app-sync/secrets`],
     ["POST", `/accounts/${ACCT}/workers/scripts/app-sync/subdomain`],
   ];
   for (const [m, p] of allowed) {
@@ -30,8 +28,10 @@ test("allows only the exact setup methods and paths", () => {
   }
 });
 
-test("refuses deletes, unrelated Cloudflare endpoints, traversal, and non-matching worker names", () => {
+test("refuses D1 SQL queries, Worker secrets, deletes, unrelated endpoints, traversal, and other worker names", () => {
   const refused: ReadonlyArray<[string, string]> = [
+    ["POST", `/accounts/${ACCT}/d1/database/${DB_UUID}/query`],
+    ["PUT", `/accounts/${ACCT}/workers/scripts/app-sync/secrets`],
     ["DELETE", `/accounts/${ACCT}/d1/database/${DB_UUID}`],
     ["DELETE", `/accounts/${ACCT}/r2/buckets/any-bucket`],
     ["DELETE", `/accounts/${ACCT}/workers/scripts/app-sync`],
@@ -90,7 +90,7 @@ test("enforces same-origin, bearer token, query rules, and strips cookies", asyn
     403,
   );
 
-  // Missing Sec-Fetch-Site and Origin refused (cannot be used as open proxy via curl/script from elsewhere)
+  // Missing Sec-Fetch-Site and Origin refused
   assert.equal(
     (
       await relay(
@@ -145,37 +145,4 @@ test("enforces same-origin, bearer token, query rules, and strips cookies", asyn
   assert.equal(seen.headers?.get("authorization"), "Bearer user-supplied-token");
   assert.equal(seen.headers?.get("cookie"), null);
   assert.equal(seen.headers?.get("x-extra"), null);
-});
-
-test("rate limits per caller and returns 429 with Retry-After", async () => {
-  let clock = 10_000;
-  const relay = createCloudflareSetupRelay({
-    workerNamePattern: WORKER_RE,
-    rateLimit: { maxRequests: 2, windowMs: 10_000 },
-    now: () => clock,
-    fetchImpl: async () => new Response(JSON.stringify({ success: true, result: [] }), { status: 200 }),
-  });
-
-  const makeReq = (ip: string) =>
-    new Request(`${BASE}/accounts`, {
-      headers: {
-        origin: "https://vault.example.test",
-        "sec-fetch-site": "same-origin",
-        authorization: "Bearer user-supplied-token",
-        "cf-connecting-ip": ip,
-      },
-    });
-
-  assert.equal((await relay(makeReq("203.0.113.1"))).status, 200);
-  assert.equal((await relay(makeReq("203.0.113.1"))).status, 200);
-  const limited = await relay(makeReq("203.0.113.1"));
-  assert.equal(limited.status, 429);
-  assert.ok(Number(limited.headers.get("retry-after")) >= 1);
-
-  // Another caller is unaffected
-  assert.equal((await relay(makeReq("203.0.113.2"))).status, 200);
-
-  // After window elapses, original caller is allowed again
-  clock += 10_001;
-  assert.equal((await relay(makeReq("203.0.113.1"))).status, 200);
 });

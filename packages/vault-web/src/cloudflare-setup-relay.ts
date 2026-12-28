@@ -3,38 +3,26 @@
 // Cloudflare's management API (`api.cloudflare.com`) rejects browser CORS preflight (`OPTIONS` -> 400/405, zero
 // `Access-Control-Allow-Origin`). This module implements a strict same-origin relay intended to run as a Pages Function
 // or edge handler on the web app's own origin (`/api/cf-setup/*`):
-// - Forwards ONLY to `https://api.cloudflare.com`, and ONLY the allowlisted single-owner setup paths and methods.
+// - Forwards ONLY to `https://api.cloudflare.com`, and ONLY the allowlisted single-owner resource-creation calls.
+// - Never forwards D1 SQL (`/d1/database/.../query`) or Worker secrets (`.../secrets`); the sync Worker applies its own
+//   migrations and generates/stores its own signing secret on first start.
 // - Requires the caller's own `Authorization: Bearer ...` on every request; never adds credentials of its own.
 // - Enforces same-origin requests (`Origin` + `Sec-Fetch-Site: same-origin`) and refuses every other site.
-// - Rate-limits callers in isolate memory so it cannot be abused as an open proxy.
-// - Stores nothing durably and logs nothing: no token, no account ID, no request body, no response body.
+// - Rate limiting is enforced at the Cloudflare edge via a zone `http_ratelimit` rule (not isolate memory).
+// - Stores nothing and logs nothing: no token, no account ID, no request body, no response body.
 
 const CF_API_ORIGIN = "https://api.cloudflare.com";
 const ACCOUNT_ID_RE = /^[0-9a-f]{32}$/;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DEFAULT_WORKER_NAME_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const FORWARDED_REQ_HEADERS = ["authorization", "content-type", "accept"] as const;
-
-export interface CloudflareRelayRateLimit {
-  /** Maximum requests allowed per caller within `windowMs`. Default: 40. */
-  readonly maxRequests?: number;
-  /** Sliding window duration in milliseconds. Default: 60_000. */
-  readonly windowMs?: number;
-  /** Maximum tracked buckets in isolate memory before oldest entries are evicted. Default: 4096. */
-  readonly maxBuckets?: number;
-}
 
 export interface CloudflareSetupRelayOptions {
   /** Path prefix on the web app origin. Default: `"/api/cf-setup"`. */
   readonly routePrefix?: string;
   /** Regex restricting allowed Worker script names (for example `/^app-sync(?:-[a-z0-9]{1,24})?$/`). */
   readonly workerNamePattern?: RegExp;
-  /** Per-caller rate limit configuration. */
-  readonly rateLimit?: CloudflareRelayRateLimit;
   /** Optional custom `fetch` implementation for tests. */
   readonly fetchImpl?: typeof fetch;
-  /** Optional clock for deterministic rate-limit tests. */
-  readonly now?: () => number;
 }
 
 export interface MatchedSetupRoute {
@@ -56,24 +44,15 @@ const ROUTE_SPECS: readonly RouteSpec[] = [
   { method: "GET", re: /^\/accounts$/ },
   // workers.dev subdomain lookup
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/workers\/subdomain$/ },
-  // D1 database creation and SQL migrations
+  // D1 database discovery and creation (no SQL /query route)
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/d1\/database$/ },
   { method: "POST", re: /^\/accounts\/([0-9a-f]{32})\/d1\/database$/ },
-  {
-    method: "POST",
-    re: /^\/accounts\/([0-9a-f]{32})\/d1\/database\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/query$/,
-  },
-  // R2 bucket creation
+  // R2 bucket discovery and creation
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/r2\/buckets$/ },
   { method: "POST", re: /^\/accounts\/([0-9a-f]{32})\/r2\/buckets$/ },
-  // Sync Worker existence check, upload, secrets, and workers.dev activation
+  // Sync Worker existence check, module upload, and workers.dev activation (no /secrets route)
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})$/, workerGroup: 2 },
   { method: "PUT", re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})$/, workerGroup: 2 },
-  {
-    method: "PUT",
-    re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})\/secrets$/,
-    workerGroup: 2,
-  },
   {
     method: "POST",
     re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})\/subdomain$/,
@@ -81,21 +60,20 @@ const ROUTE_SPECS: readonly RouteSpec[] = [
   },
 ];
 
-function refuse(status: number, code: string, extraHeaders?: Readonly<Record<string, string>>): Response {
-  const headers = new Headers({
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
+function refuse(status: number, code: string): Response {
+  return new Response(JSON.stringify({ ok: false, error: code }), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
   });
-  if (extraHeaders) {
-    for (const [k, v] of Object.entries(extraHeaders)) headers.set(k, v);
-  }
-  return new Response(JSON.stringify({ ok: false, error: code }), { status, headers });
 }
 
 /**
  * Checks whether `(method, rawSubpath)` matches the strict single-owner setup allowlist.
- * Returns `null` for any disallowed method, path, traversal, encoded slash, or invalid identifier.
+ * Returns `null` for any disallowed method, path, SQL query, secret write, traversal, or invalid identifier.
  */
 export function matchCloudflareSetupRoute(
   method: string,
@@ -122,63 +100,9 @@ export function matchCloudflareSetupRoute(
       const workerName = match[spec.workerGroup] ?? "";
       if (!workerNamePattern.test(workerName)) return null;
     }
-    if (rawSubpath.endsWith("/query")) {
-      const dbId = match[2] ?? "";
-      if (!UUID_RE.test(dbId)) return null;
-    }
     return { method: upper, cfPath: `/client/v4${rawSubpath}`, accountId };
   }
   return null;
-}
-
-class MemoryRateLimiter {
-  private readonly maxRequests: number;
-  private readonly windowMs: number;
-  private readonly maxBuckets: number;
-  private readonly buckets = new Map<string, number[]>();
-
-  constructor(cfg: CloudflareRelayRateLimit = {}) {
-    this.maxRequests = Math.max(1, cfg.maxRequests ?? 40);
-    this.windowMs = Math.max(1_000, cfg.windowMs ?? 60_000);
-    this.maxBuckets = Math.max(16, cfg.maxBuckets ?? 4096);
-  }
-
-  check(key: string, nowMs: number): { allowed: true } | { allowed: false; retryAfterSec: number } {
-    const cutoff = nowMs - this.windowMs;
-    const existing = this.buckets.get(key);
-    const active = existing ? existing.filter((ts) => ts > cutoff) : [];
-    if (active.length >= this.maxRequests) {
-      this.buckets.set(key, active);
-      const oldest = active[0] ?? nowMs;
-      const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000));
-      return { allowed: false, retryAfterSec };
-    }
-    active.push(nowMs);
-    this.buckets.delete(key);
-    this.buckets.set(key, active);
-
-    // Prune expired or excess buckets so isolate memory stays strictly bounded.
-    if (this.buckets.size > this.maxBuckets) {
-      for (const [k, stamps] of this.buckets) {
-        if (this.buckets.size <= this.maxBuckets) break;
-        const kept = stamps.filter((ts) => ts > cutoff);
-        if (kept.length === 0) {
-          this.buckets.delete(k);
-        } else {
-          this.buckets.delete(k);
-        }
-      }
-    }
-    return { allowed: true };
-  }
-}
-
-function callerRateKey(request: Request): string {
-  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return `ip:${cfIp}`;
-  const xff = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  if (xff) return `xff:${xff}`;
-  return "anon";
 }
 
 function isSameOriginAllowed(request: Request, url: URL): boolean {
@@ -187,29 +111,21 @@ function isSameOriginAllowed(request: Request, url: URL): boolean {
 
   const origin = request.headers.get("origin");
   if (origin !== null) {
-    if (origin !== url.origin) return false;
-    return true;
-  }
-
-  // Non-GET/HEAD browser fetches carry Origin; require either Origin or Sec-Fetch-Site: same-origin.
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return fetchSite === "same-origin";
+    return origin === url.origin;
   }
   return fetchSite === "same-origin";
 }
 
 /**
  * Builds a stateless same-origin Cloudflare setup relay handler (`(request: Request) => Promise<Response>`).
- * Stores nothing durably, logs nothing, never injects its own credentials, enforces same-origin + allowlist + rate limit.
+ * Stores nothing, logs nothing, never injects its own credentials, and enforces same-origin + strict allowlist.
  */
 export function createCloudflareSetupRelay(
   options: CloudflareSetupRelayOptions = {},
 ): (request: Request) => Promise<Response> {
   const rawPrefix = (options.routePrefix ?? "/api/cf-setup").replace(/\/+$/, "");
   const workerNamePattern = options.workerNamePattern ?? DEFAULT_WORKER_NAME_RE;
-  const limiter = new MemoryRateLimiter(options.rateLimit);
   const fetchImpl = options.fetchImpl ?? fetch;
-  const now = options.now ?? (() => Date.now());
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -219,11 +135,6 @@ export function createCloudflareSetupRelay(
 
     if (!isSameOriginAllowed(request, url)) {
       return refuse(403, "same_origin_required");
-    }
-
-    const rate = limiter.check(callerRateKey(request), now());
-    if (!rate.allowed) {
-      return refuse(429, "rate_limited", { "retry-after": String(rate.retryAfterSec) });
     }
 
     const subpath = url.pathname.slice(rawPrefix.length);
