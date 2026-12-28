@@ -1,0 +1,399 @@
+package registry
+
+import (
+	"archive/tar"
+	"bytes"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// bench is a real git repository, a local server in place of the two registries, and a stand-in for the programs that would publish.
+type bench struct {
+	*Publisher
+	t      *testing.T
+	calls  []string
+	slept  []time.Duration
+	live   map[string]string
+	stored func(workspace string) storedPass
+	upload func(crate string) error
+	npm    map[string]npmVersion
+	tags   map[string]string
+}
+
+func newBench(t *testing.T, files map[string]string) *bench {
+	t.Helper()
+	b := &bench{t: t, live: map[string]string{}, npm: map[string]npmVersion{}, tags: map[string]string{}}
+	server := httptest.NewServer(b)
+	t.Cleanup(server.Close)
+	repo := t.TempDir()
+	p, err := New(repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Index, p.NPM, p.Gate, p.Cargo = server.URL, server.URL, "gate", "cargo"
+	p.Log = func(string) {}
+	p.Sleep = func(d time.Duration) { b.slept = append(b.slept, d) }
+	p.Token = func(string) (string, error) { return "test-token", nil }
+	p.Run = b.run
+	b.Publisher = p
+	b.git("init", "-q", "-b", "main")
+	for name, text := range files {
+		file := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.git("add", "-A")
+	b.git("commit", "-qm", "one")
+	b.git("remote", "add", "origin", repo)
+	b.Commit = b.git("rev-parse", "HEAD")
+	tree := b.git("rev-parse", "HEAD^{tree}")
+	b.stored = func(workspace string) storedPass {
+		return storedPass{Commit: b.Commit, Tree: tree, To: "build", ClassA: "pass", Tests: "pass", Build: strings.Repeat("a", 64), Test: strings.Repeat("b", 64), Workspaces: map[string]json.RawMessage{workspace: json.RawMessage("{}")}}
+	}
+	b.upload = func(string) error { return nil }
+	return b
+}
+
+func (b *bench) git(args ...string) string {
+	b.t.Helper()
+	out, err := run(Command{Name: "git", Args: append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...), Dir: b.Repo})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
+}
+
+func (b *bench) run(c Command) (string, error) {
+	args := c.Args
+	if c.Name == "cmd.exe" {
+		c.Name, args = args[3], args[4:]
+	}
+	switch c.Name {
+	case "git":
+		return run(c)
+	case "gate":
+		b.calls = append(b.calls, "gate "+args[0]+" "+args[len(args)-1])
+		out, err := json.Marshal(b.stored(args[len(args)-1]))
+		return string(out), err
+	case "cargo":
+		return b.cargo(args)
+	case "pnpm":
+		b.calls = append(b.calls, "pnpm "+args[0])
+		if args[0] == "pack" {
+			return "", os.WriteFile(filepath.Join(args[2], "rightkit-ax.tgz"), []byte("packed"), 0o644)
+		}
+		return "", nil
+	case "npm":
+		b.calls = append(b.calls, "npm "+strings.Join(args[2:], " "))
+		return "", b.upload("npm")
+	}
+	return "", fmt.Errorf("unexpected program %s", c.Name)
+}
+
+func (b *bench) cargo(args []string) (string, error) {
+	manifest := args[slices.Index(args, "--manifest-path")+1]
+	if args[0] == "metadata" {
+		// The crates as cargo lists them: b needs a, and a uses b only in its tests.
+		root := filepath.Dir(manifest)
+		if _, err := os.Stat(filepath.Join(root, "vendor", "patched", "Cargo.toml")); err != nil {
+			return "", err
+		}
+		one := func(name string, needs string) string {
+			file, _ := json.Marshal(filepath.Join(root, "crates", name, "Cargo.toml"))
+			return fmt.Sprintf(`{"name":%q,"version":"0.1.0","manifest_path":%s,"dependencies":[%s]}`, name, file, needs)
+		}
+		return `{"packages":[` + one("rightkit-bb", `{"name":"rightkit-aa","kind":null}`) + "," + one("rightkit-aa", `{"name":"rightkit-bb","kind":"dev"}`) + `]}`, nil
+	}
+	name := filepath.Base(filepath.Dir(manifest))
+	b.calls = append(b.calls, args[0]+" "+name)
+	if args[0] == "package" {
+		file := filepath.Join(args[slices.Index(args, "--target-dir")+1], "package", name+"-0.1.0.crate")
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return "", err
+		}
+		return "", os.WriteFile(file, []byte(name), 0o644)
+	}
+	err := b.upload(name)
+	if err == nil {
+		b.live[name] = sum(name)
+	}
+	return "", err
+}
+
+func sum(name string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(name))) }
+
+func (b *bench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/")
+	if rest, ok := strings.CutPrefix(path, "@rightkit/ax"); ok {
+		version := strings.TrimPrefix(rest, "/")
+		if version == "" {
+			_ = json.NewEncoder(out).Encode(npmList{Versions: b.npm, Tags: b.tags})
+		} else if live, ok := b.npm[version]; ok {
+			_ = json.NewEncoder(out).Encode(live)
+		} else {
+			http.NotFound(out, r)
+		}
+		return
+	}
+	name := path[strings.LastIndex(path, "/")+1:]
+	if path != "ri/gh/"+name || b.live[name] == "" {
+		http.NotFound(out, r)
+		return
+	}
+	fmt.Fprintf(out, "{\"vers\":\"0.0.9\",\"cksum\":\"old\"}\n{\"vers\":\"0.1.0\",\"cksum\":%q}\n", b.live[name])
+}
+
+func (b *bench) published() []string {
+	var names []string
+	for _, call := range b.calls {
+		if name, ok := strings.CutPrefix(call, "publish "); ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func refused(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("got %v, want an error with %q", err, want)
+	}
+}
+
+var crateFiles = map[string]string{
+	"Cargo.toml": "[workspace]\n", "Cargo.lock": "version = 4\n", "vendor/patched/Cargo.toml": "[package]\n",
+	"crates/rightkit-aa/Cargo.toml": "[package]\n", "crates/rightkit-bb/Cargo.toml": "[package]\n",
+}
+
+func TestCratesGoUpInTheOrderTheyNeedEachOther(t *testing.T) {
+	b := newBench(t, crateFiles)
+	if err := b.Crates([]string{"rightkit-bb", "rightkit-aa"}, false); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"gate stored rightkit-aa", "gate stored rightkit-bb", "package rightkit-aa", "publish rightkit-aa", "package rightkit-bb", "publish rightkit-bb"}
+	if !slices.Equal(b.calls, want) {
+		t.Fatalf("got %q", b.calls)
+	}
+}
+
+func TestACrateIsRefusedBeforeAnythingIsPublished(t *testing.T) {
+	both := []string{"rightkit-aa", "rightkit-bb"}
+	for want, change := range map[string]func(*bench){
+		"already on crates.io": func(b *bench) { b.live["rightkit-bb"] = "x" },
+		"its tests are":        func(b *bench) { b.breakStored(func(s *storedPass) { s.Tests = "fail" }) },
+		"its checks are":       func(b *bench) { b.breakStored(func(s *storedPass) { s.ClassA = "" }) },
+		"answered for tree":    func(b *bench) { b.breakStored(func(s *storedPass) { s.Tree = "f" }) },
+		"answered for commit":  func(b *bench) { b.breakStored(func(s *storedPass) { s.Commit = "f" }) },
+		"answered for stage":   func(b *bench) { b.breakStored(func(s *storedPass) { s.To = "preflight" }) },
+		"no digest":            func(b *bench) { b.breakStored(func(s *storedPass) { s.Build = "" }) },
+		"lists no such":        func(b *bench) { b.breakStored(func(s *storedPass) { s.Workspaces = nil }) },
+		"is not on origin/main": func(b *bench) {
+			b.git("checkout", "-q", "-b", "side")
+			b.git("commit", "-q", "--allow-empty", "-m", "two")
+			b.Commit = b.git("rev-parse", "HEAD")
+		},
+	} {
+		t.Run(want, func(t *testing.T) {
+			b := newBench(t, crateFiles)
+			change(b)
+			refused(t, b.Crates(both, false), want)
+			if got := b.published(); got != nil {
+				t.Fatalf("published %q", got)
+			}
+		})
+	}
+	b := newBench(t, crateFiles)
+	refused(t, b.Crates([]string{"rightkit-cc"}, false), "no crate rightkit-cc")
+	refused(t, b.Crates([]string{"serde"}, false), "not a RightKit crate")
+}
+
+func (b *bench) breakStored(change func(*storedPass)) {
+	good := b.stored
+	b.stored = func(workspace string) storedPass {
+		s := good(workspace)
+		if workspace == "rightkit-bb" {
+			change(&s)
+		}
+		return s
+	}
+}
+
+func TestResumeAndCheck(t *testing.T) {
+	b := newBench(t, crateFiles)
+	b.CheckOnly = true
+	if err := b.Crates([]string{"rightkit-aa"}, false); err != nil || b.published() != nil {
+		t.Fatal(err, b.published())
+	}
+	b.CheckOnly = false
+	b.live["rightkit-aa"] = sum("rightkit-aa")
+	if err := b.Crates([]string{"rightkit-aa", "rightkit-bb"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.published(); !slices.Equal(got, []string{"rightkit-bb"}) {
+		t.Fatalf("published %q", got)
+	}
+}
+
+func TestARateLimitIsWaitedOut(t *testing.T) {
+	b := newBench(t, crateFiles)
+	left := 2
+	b.upload = func(string) error {
+		if left--; left >= 0 {
+			return errors.New("the remote server responded with an error (status 429 Too Many Requests): You have published too many updates")
+		}
+		return nil
+	}
+	if err := b.Crates([]string{"rightkit-aa"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(b.slept, []time.Duration{time.Minute, time.Minute}) {
+		t.Fatalf("slept %v", b.slept)
+	}
+	now := time.Date(2026, 12, 27, 0, 45, 0, 0, time.UTC)
+	wait, limited := rateLimit("429 Too Many Requests: Please try again after Sun, 27 Dec 2026 00:45:39 GMT and see", now)
+	if !limited || wait != 44*time.Second {
+		t.Fatal(wait, limited)
+	}
+	if _, limited := rateLimit("error: crate 429 is broken", now); limited {
+		t.Fatal("another failure was read as a rate limit")
+	}
+}
+
+func TestTheIndexDecidesWhetherACrateIsLive(t *testing.T) {
+	b := newBench(t, crateFiles)
+	b.upload = func(name string) error { b.live[name] = sum(name); return errors.New("connection closed") }
+	if err := b.Crates([]string{"rightkit-aa"}, false); err != nil {
+		t.Fatal("a lost answer was taken for a failure:", err)
+	}
+	b = newBench(t, crateFiles)
+	b.upload = func(name string) error { b.live[name] = "other"; return errors.New("already uploaded") }
+	refused(t, b.Crates([]string{"rightkit-aa"}, false), "not the packaged")
+	b = newBench(t, crateFiles)
+	b.upload = func(string) error { return errors.New("not an owner") }
+	refused(t, b.Crates([]string{"rightkit-aa", "rightkit-bb"}, false), "not an owner")
+	if got := b.published(); !slices.Equal(got, []string{"rightkit-aa"}) {
+		t.Fatalf("went on after a failure: %q", got)
+	}
+}
+
+func TestAnArchiveCannotWriteOutsideItsFolder(t *testing.T) {
+	outside := t.TempDir()
+	for _, headers := range [][]tar.Header{
+		{{Name: "../out", Typeflag: tar.TypeReg, Mode: 0o644}},
+		{{Name: "link", Typeflag: tar.TypeSymlink, Linkname: outside}, {Name: "link/out", Typeflag: tar.TypeReg, Mode: 0o644}},
+	} {
+		if runtime.GOOS == "windows" && headers[0].Typeflag == tar.TypeSymlink {
+			continue
+		}
+		var archive bytes.Buffer
+		w := tar.NewWriter(&archive)
+		for _, h := range headers {
+			if err := w.WriteHeader(&h); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := untar(&archive, t.TempDir()); err == nil {
+			t.Fatalf("%s was written", headers[len(headers)-1].Name)
+		}
+	}
+	if left, _ := os.ReadDir(outside); len(left) != 0 {
+		t.Fatal("a file was written outside")
+	}
+}
+
+// npmBench runs as the named system on every machine, so both ways of signing in are tested everywhere.
+func npmBench(t *testing.T, system, version string) *bench {
+	t.Helper()
+	b := newBench(t, map[string]string{
+		"packages/ax/package.json": fmt.Sprintf(`{"name":"@rightkit/ax","version":%q}`, version),
+		".gate.toml":               "[workspace.ax]\ndir = \"packages/ax\"\n",
+		".gitignore":               "node_modules\n",
+	})
+	if err := os.MkdirAll(filepath.Join(b.Repo, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.Repo, "node_modules", ".modules.yaml"), []byte("storeDir: /store/v10\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".npmrc"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.System, b.Home = system, func() (string, error) { return home, nil }
+	b.upload = func(string) error {
+		live := npmVersion{Version: version}
+		live.Dist.Shasum = fmt.Sprintf("%x", sha1.Sum([]byte("packed")))
+		b.npm[version] = live
+		b.tags["rc"] = version
+		return nil
+	}
+	return b
+}
+
+func TestAnNPMPackageIsCheckedPackedAndPublished(t *testing.T) {
+	for _, system := range []string{"darwin", "windows"} {
+		t.Run(system, func(t *testing.T) {
+			b := npmBench(t, system, "1.0.0")
+			if err := b.Package("@rightkit/ax", ""); err != nil {
+				t.Fatal(err)
+			}
+			if len(b.calls) != 5 || b.calls[0] != "gate preflight ax" || !strings.HasPrefix(b.calls[4], "npm --access public --provenance=false") || strings.Contains(b.calls[4], "test-token") {
+				t.Fatalf("got %q", b.calls)
+			}
+			home, _ := b.Home()
+			if own := strings.Contains(b.calls[4], filepath.Join(home, ".npmrc")); own != (system == "windows") {
+				t.Fatalf("signed in the other system's way: %q", b.calls[4])
+			}
+			refused(t, b.Package("@rightkit/ax", ""), "already on npm")
+		})
+	}
+}
+
+func TestWindowsNeedsItsSignInAndLinuxIsRefused(t *testing.T) {
+	b := npmBench(t, "windows", "1.0.0")
+	empty := t.TempDir()
+	b.Home = func() (string, error) { return empty, nil }
+	b.Token = func(string) (string, error) { t.Error("Windows read a token"); return "", nil }
+	refused(t, b.Package("@rightkit/ax", ""), "no npm sign-in")
+	refused(t, npmBench(t, "linux", "1.0.0").Package("@rightkit/ax", ""), "from the Mac or the Windows machine")
+}
+
+func TestAPreReleaseNeedsItsOwnTag(t *testing.T) {
+	b := npmBench(t, "darwin", "1.0.0-rc.1")
+	refused(t, b.Package("@rightkit/ax", ""), "pre-release")
+	refused(t, b.Package("@rightkit/ax", "latest"), "pre-release")
+	refused(t, b.Package("@rightkit/ax", "v1"), "short lowercase word")
+	if err := b.Package("@rightkit/ax", "rc"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.calls[len(b.calls)-1], "--tag rc") {
+		t.Fatalf("got %q", b.calls)
+	}
+}
+
+func TestAnNPMFailureNamesNoToken(t *testing.T) {
+	b := npmBench(t, "darwin", "1.0.0")
+	b.upload = func(string) error { return errors.New("401 for test-token") }
+	err := b.Package("@rightkit/ax", "")
+	refused(t, err, "401 for <redacted>")
+	refused(t, b.Package("@rightkit/release", "rc"), "only as the archive Gate stored")
+}
