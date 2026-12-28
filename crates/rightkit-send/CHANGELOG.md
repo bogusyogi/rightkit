@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Test (Linux, `mesh`): a file from an own computer lands complete in a server's shared inbox; a sender that is not allowed stores nothing; with no usable inbox the send fails and nothing is stored (bogusyogi/prana#726).
 - `rightkit-send-bench` (bin): loopback benchmark of probe, first byte, completion, cancel-to-clean, goodput, CPU and memory, failures and wrong targets, as a JSON receipt.
 - Test: a shared inbox open to others, group-writable, without set-group-id or reached through a link is refused.
 - Fixed: a `retry` command that carries a `requestId` names the retried transfer under it in `sendRequests`, so a card can follow its own retry.
