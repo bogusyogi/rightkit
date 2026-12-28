@@ -261,4 +261,23 @@ mod tests {
         assert_eq!(pipe.open(repeated.as_bytes(), 1_000), Some(None));
         assert_eq!(pipe.open(signed.as_bytes(), 1_000), Some(Some("go".into())));
     }
+
+    #[test]
+    fn a_command_altered_after_signing_or_signed_with_an_earlier_key_is_refused() {
+        let pipe = OwnerPipe::new("test.v1");
+        pipe.open_with(KEY);
+        let signed = envelope("test.v1", 1, 1_000, "go");
+        for (field, value) in [
+            ("signed", json!("stop")),
+            ("counter", json!(2)),
+            ("ts", json!(1_001)),
+        ] {
+            let mut altered: Value = serde_json::from_slice(&signed).expect("json");
+            altered[field] = value;
+            let altered = altered.to_string();
+            assert_eq!(pipe.open(altered.as_bytes(), 1_000), Some(None), "{field}");
+        }
+        pipe.open_with([8; 32]);
+        assert_eq!(pipe.open(&signed, 1_000), Some(None));
+    }
 }

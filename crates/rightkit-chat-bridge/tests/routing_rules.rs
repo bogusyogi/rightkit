@@ -75,7 +75,9 @@ fn a_resent_id_is_answered_after_a_restart_and_changed_content_is_refused() {
         count: 1,
         bytes: 10,
     });
-    for changed in [other_body, other_file] {
+    let mut other_sender = env.clone();
+    other_sender.from.session = "another-chat".into();
+    for changed in [other_body, other_file, other_sender] {
         assert_eq!(
             restarted
                 .begin_delivery("target-chat", &changed)
@@ -142,7 +144,13 @@ fn receipts_only_move_forward_and_only_from_the_computer_the_message_went_to() {
         apply(receipts::RELEASED, chat, Some(&desk)),
         Err("bad-transition")
     );
-    assert_eq!(folder.store().receipts_after(chat, 0).len(), 2);
+    let kept: Vec<String> = folder
+        .store()
+        .receipts_after(chat, 0)
+        .into_iter()
+        .map(|update| update.state)
+        .collect();
+    assert_eq!(kept, [receipts::PICKED_UP, receipts::REFUSED]);
 }
 
 fn here(title: &str, liveness: &str) -> LocalSession {
@@ -213,6 +221,28 @@ fn a_send_reaches_only_the_exact_chat_through_twins_rename_and_unpair() {
         device(&renamed, "Build on desk"),
         Err(ChatError::NotFound(_))
     ));
+    assert_eq!(device(&renamed, "Release on desk").expect("one"), "desk");
+    // A full address is never read as part of a longer title.
+    let longer = roster::merge(&[], "laptop", &[linked("Rebuild", "live")]);
+    assert!(matches!(
+        device(&longer, "build on desk"),
+        Err(ChatError::NotFound(_))
+    ));
+
+    // A listed name with its account label never reaches another account's chat.
+    let mut other_account = linked("Build", "live");
+    if let Ok(listing) = &mut other_account.listing {
+        listing.chats[0].account = "Claude A".into();
+    }
+    let switched = roster::merge(&[], "laptop", &[other_account]);
+    assert_eq!(
+        device(&switched, "Build on desk [Claude A]").expect("one"),
+        "desk"
+    );
+    assert!(matches!(
+        device(&switched, "Build on desk [Claude B]"),
+        Err(ChatError::NotFound(_))
+    ));
 
     let mut older = here("Build", "stale");
     older.id = "older-id".into();
@@ -228,6 +258,30 @@ fn a_send_reaches_only_the_exact_chat_through_twins_rename_and_unpair() {
             Err(ChatError::NotFound(_))
         ));
     }
+}
+
+#[test]
+fn a_kept_message_stays_unread_until_it_is_read_also_after_a_restart() {
+    let folder = Folder::new("unread");
+    let env = message("when you can");
+    folder
+        .store()
+        .append_inbox("target-chat", &env)
+        .expect("kept");
+    let unread = |ack: bool| -> Vec<String> {
+        folder
+            .store()
+            .take_unread_ack("target-chat", None, ack)
+            .expect("the inbox")
+            .into_iter()
+            .map(|entry| entry.env.id)
+            .collect()
+    };
+    for look in 0..2 {
+        assert_eq!(unread(false), [env.id.as_str()], "look {look}");
+    }
+    assert_eq!(unread(true), [env.id.as_str()]);
+    assert!(unread(false).is_empty());
 }
 
 #[test]

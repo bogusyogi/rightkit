@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the one-press screen capture (`Request::Screen`) waits for `timer_seconds`, as the region, window and toolbar captures do. Not run on Windows.
+
 ## 0.4.2
 - `windows::snip::capture_key`: Escape and Space of an active capture, for a keyboard hook. Moved from a host. Not compiled.
 - `windows::snip::SnipSlot`: holds a captured file until the screen that asks for it takes it. Moved from a host. Not compiled.

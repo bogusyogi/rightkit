@@ -24,6 +24,8 @@ pub const MAX_WORKERS: usize = 8;
 /// Workers that [`answer_in_time_remote`] never takes, so dead shares cannot use up every one and
 /// leave local drives unasked.
 const RESERVED_WORKERS: usize = 2;
+/// How many queries that reach a server may run at once.
+pub(crate) const REMOTE_WORKERS: usize = MAX_WORKERS - RESERVED_WORKERS;
 /// Remote workers running now; each is also one of `WORKERS`.
 static REMOTE: AtomicUsize = AtomicUsize::new(0);
 /// Workers running now, including ones whose answer came too late.
@@ -171,7 +173,7 @@ fn run_in_time<T: Send + 'static>(
         }
         None => None,
     };
-    let far = remote.then(|| Running::claim(&REMOTE, MAX_WORKERS - RESERVED_WORKERS));
+    let far = remote.then(|| Running::claim(&REMOTE, REMOTE_WORKERS));
     let claimed = match far {
         Some(None) => None,
         far => Running::claim(&WORKERS, MAX_WORKERS).map(|running| (running, far.flatten())),
@@ -398,4 +400,21 @@ pub fn df_figures(path: &std::path::Path) -> Option<(u64, u64)> {
 /// 1 GB and a fiftieth of the disk.
 pub fn reclaimable_worth_showing(reclaimable: u64, total: u64) -> bool {
     reclaimable >= 1_000_000_000 && reclaimable.saturating_mul(50) >= total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_network_share_is_named_from_its_mount_line_without_the_user() {
+        let table = "/dev/disk3s1 on /Volumes/Data (apfs, local, journaled)\n\
+            //ann@nas/Media on /Volumes/Media (smbfs, nodev, nosuid)\n\
+            nas:/export on /Volumes/Old Files (nfs)\n";
+        let share = |mount| share_in_mount_table(table, mount);
+        assert_eq!(share("/Volumes/Media").as_deref(), Some("nas/Media"));
+        assert_eq!(share("/Volumes/Old Files").as_deref(), Some("nas:/export"));
+        assert_eq!(share("/Volumes/Data"), None);
+        assert_eq!(share("/Volumes/Med"), None);
+    }
 }

@@ -122,7 +122,9 @@ pub fn find_duplicates(paths: &[PathBuf], options: &DuplicateOptions) -> Duplica
 /// mapped network drive (Windows), or a network mount under `/Volumes` (Mac); false otherwise.
 pub fn is_network_path(path: &Path) -> bool {
     if let Some(text) = path.to_str() {
-        let unc = text.starts_with("\\\\") || text.starts_with("//");
+        // Either slash spells the same Windows path.
+        let text = text.replace('/', "\\");
+        let unc = text.starts_with("\\\\");
         if unc && !text.starts_with("\\\\?\\") {
             return true;
         }
@@ -1196,6 +1198,23 @@ mod tests {
             scan_folder_when(true, "off here", "relative").map(|_| ()),
             Err("Choose a folder by its full path.".to_string())
         );
+    }
+
+    #[test]
+    fn a_unc_path_is_a_network_one_and_a_long_local_path_is_not() {
+        for share in [
+            r"\\server\share",
+            r"\\server\share\folder",
+            "//server/share",
+            r"\\?\UNC\server\share",
+            r"\\?\unc\server\share",
+            "//?/UNC/server/share",
+        ] {
+            assert!(is_network_path(Path::new(share)), "{share}");
+        }
+        for local in [r"\\?\C:\x", "//?/C:/x", r"C:\x", "/home/x"] {
+            assert!(!is_network_path(Path::new(local)), "{local}");
+        }
     }
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);

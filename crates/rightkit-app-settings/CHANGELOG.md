@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 
+- Fixed: a folder, link or pipe named like a command file no longer takes a command's place or holds up the reader, and a file is read only up to the size limit.
 - Test: a command file the host does not accept as signed by the owner is removed, answered `owner_channel_required` and never run.
 
 ## 0.4.8
