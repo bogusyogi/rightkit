@@ -54,6 +54,10 @@ vault = ["cipher"]
 # `vault::s3::S3ConditionalStore`: the Cloudflare R2 / S3-compatible store (Signature V4 over rightkit-http).
 vault-s3 = ["vault", "dep:rightkit-http"]
 
+# `archive` module: sealed transcript archive with a read-only inventory, a byte budget that is off
+# by default, and multipart upload and restore over a listable conditional store.
+archive = ["vault", "dep:flate2"]
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -66,6 +70,7 @@ rightkit-db = { version = "0.5.11", path = "../rightkit-db", default-features = 
 rightkit-transcript-library = { version = "0.1.11", path = "../rightkit-transcript-library", optional = true }
 ring = { version = "0.17", optional = true }
 zeroize = { version = "1.9", optional = true }
+flate2 = { version = "1", optional = true }
 
 [[bench]]
 name = "budget"

@@ -3,6 +3,8 @@
 
 #[cfg(feature = "cipher")]
 pub mod adapter;
+#[cfg(feature = "archive")]
+pub mod archive;
 mod backoff;
 #[cfg(feature = "cipher")]
 pub mod cipher;

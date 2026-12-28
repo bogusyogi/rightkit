@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Additive: feature `archive`, a sealed transcript archive: `archive::inventory` (read-only), a byte budget that is off by default with a 2 GiB cap, sealed multipart upload and verified restore over `ArchiveStore` (`DirectoryStore` included), reconciliation, deletion markers and availability states.
+- Additive: with `http` too, `archive::ServerArchiveStore` keeps the archive on the owner's sync server (`/v2/files`); devices hold no bucket key.
+- Additive: `Archive::catalog`, `archive::session_roots` and `archive::settled_sessions` (new, settled sessions only).
+
 ## 0.4.8
 
 - Additive: `runtime::KeyedAuth::new` takes any `AuthProvider`, not only `DriveAuth`.
