@@ -1867,13 +1867,19 @@ pub fn resolve(peers: &[Peer], query: &str) -> Result<Peer, ChatError> {
 /// Any other name that matches more than one chat is `ChatError::Ambiguous`.
 pub fn resolve_routed(peers: &[Peer], query: &str) -> Result<(Peer, Option<String>), ChatError> {
     match resolve_exact(peers, query) {
-        // A name copied from a listing carries its ` [Claude A]` label: match without it.
+        // A name copied from a listing carries its ` [Claude A]` label: match without it, and
+        // never a chat listed under another account.
         Err(first @ ChatError::NotFound(_)) => {
             let stripped = strip_account_label(query);
             if stripped == query {
                 return Err(first);
             }
-            resolve_exact(peers, &stripped).map_err(|e| match e {
+            let of_account: Vec<Peer> = peers
+                .iter()
+                .filter(|p| p.account.is_empty() || query.contains(&format!(" [{}]", p.account)))
+                .cloned()
+                .collect();
+            resolve_exact(&of_account, &stripped).map_err(|e| match e {
                 ChatError::Ambiguous { .. } => e,
                 _ => first,
             })
