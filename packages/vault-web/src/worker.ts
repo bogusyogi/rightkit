@@ -9,6 +9,7 @@ import { CoreError, type RecoveryPrepared, type SyncAdapter, type SyncReport, ty
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
+import { normalizeSyncOrigin } from "./enroll/transport.js";
 import { type EnrollDatabase, EnrollStoreError, withEnrollStore } from "./enroll/store.js";
 import { prfContextOf, type PrfRecord } from "./enroll/types.js";
 
@@ -148,9 +149,11 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     account = vaultId;
   }
 
-  function requireOrigin(): string {
-    if (deps.syncOrigin === undefined) throw new CoreError("invalid", "Sync is not set up in this build.");
-    return deps.syncOrigin;
+  async function requireOrigin(): Promise<string> {
+    if (deps.syncOrigin !== undefined) return deps.syncOrigin;
+    const stored = (await (await theStore()).readSync()).syncOrigin;
+    if (stored === undefined) throw new CoreError("invalid", "Sync is not set up in this build.");
+    return stored;
   }
 
   /** This vault's sync, opened on first use after unlock from the browser's stored records. */
@@ -185,7 +188,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     if (passing) throw new CoreError("busy", "A sync is already running.");
     passing = true;
     try {
-      const origin = requireOrigin();
+      const origin = await requireOrigin();
       const opened = await syncFor(adapter, origin);
       // Set once the step has returned: the core has taken the queue, so memory and storage must not diverge.
       let taken = false;
@@ -366,6 +369,64 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
           return reply;
         }, now));
       return { status: report.status, serverRefused, roster: report.roster };
+    },
+
+    async "sync.prepare_owner_claim"() {
+      const adapter = requireCore();
+      const db = await theStore();
+      const meta = await db.readMeta();
+      if (meta === undefined) throw new CoreError("invalid", "No vault is stored in this browser.");
+      const records = await db.readSync();
+      // Refuse a browser that already joined an account via pairing/recovery or holds an inconsistent sync record.
+      if (records.pin !== undefined) {
+        const sameRootAtSeq1 =
+          records.deviceKeys !== undefined &&
+          records.pin.rootDevice === meta.deviceId &&
+          records.pin.rosterSeq === 1;
+        if (!sameRootAtSeq1) {
+          throw new CoreError("invalid", "This browser already belongs to an enrolled vault.");
+        }
+      } else if (records.deviceKeys !== undefined) {
+        throw new CoreError("invalid", "This browser already holds device keys without a roster pin.");
+      }
+      const prepared = adapter.prepareOwnerClaim(
+        records.deviceKeys ? meta.deviceId : undefined,
+        records.deviceKeys,
+      );
+      if (!records.deviceKeys || meta.deviceId !== prepared.deviceId || !records.pin) {
+        await db.saveOwnerClaim({ ...meta, deviceId: prepared.deviceId }, prepared.deviceKeys, prepared.pin);
+      }
+      return {
+        account: prepared.account,
+        deviceId: prepared.deviceId,
+        ownerRootSignKey: prepared.ownerRootSignKey,
+        entryJson: prepared.entryJson,
+      };
+    },
+
+    async "sync.verify_ownership"({ origin }) {
+      const adapter = requireCore();
+      const normalized = normalizeSyncOrigin(origin);
+      if (normalized === undefined) throw new CoreError("invalid", "The sync server address must be a bare https origin.");
+      const db = await theStore();
+      const meta = await db.readMeta();
+      const records = await db.readSync();
+      if (meta === undefined || records.deviceKeys === undefined) return { verified: false };
+      const verified = adapter.verifyOwnership(meta, records.deviceKeys, normalized, makeSyncFetch(normalized));
+      return { verified };
+    },
+
+    async "sync.set_origin"({ origin }) {
+      const normalized = normalizeSyncOrigin(origin);
+      if (normalized === undefined) throw new CoreError("invalid", "The sync server address must be a bare https origin.");
+      await (await theStore()).setSyncOrigin(normalized);
+      return { origin: normalized };
+    },
+
+    async "sync.get_origin"() {
+      if (deps.syncOrigin !== undefined) return { origin: deps.syncOrigin };
+      const stored = (await (await theStore()).readSync()).syncOrigin ?? null;
+      return { origin: stored };
     },
 
     async "recovery.prepare"({ account: recoveredAccount, code, bundle, anchor, kitGeneration, password, kit }) {

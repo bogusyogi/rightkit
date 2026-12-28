@@ -12220,6 +12220,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-cloudflare-setup"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "hex",
+ "rightkit-credentials",
+ "rightkit-http",
+ "rightkit-oauth",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+]
+
+[[package]]
 name = "rightkit-code-audit-commands"
 version = "0.3.0"
 dependencies = [
@@ -15838,7 +15853,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -15861,7 +15876,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-worker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -15877,7 +15892,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",

@@ -18,6 +18,7 @@ pub mod blobs;
 pub mod crypto;
 pub mod error;
 pub mod ledger;
+pub mod migrations;
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub mod selfhost;
 pub mod service;
@@ -44,6 +45,10 @@ pub use crypto::{
 };
 pub use error::{Result, ServerError};
 pub use ledger::{FileCaps, FileLedger, LedgerFile, MemoryFileLedger, LEDGER_SCHEMA_SQL};
+pub use migrations::{
+    is_unique_constraint_error, run_migrations_once, split_sql_statements, MigrationBatchExecutor,
+    CREATE_MIGRATIONS_TABLE_SQL,
+};
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub use selfhost::{
     parse_public_origin, serve as serve_selfhost, serve_with_clock as serve_selfhost_with_clock,

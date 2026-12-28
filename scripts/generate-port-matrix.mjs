@@ -70,7 +70,7 @@ export const DOMAINS = [
   { id: "diagnostics", name: "Diagnostics and updates", packages: [
     "rightkit-logs", "@rightkit/logs", "rightkit-crash", "@rightkit/app-update"] },
   { id: "network", name: "Network and sync", packages: [
-    "rightkit-http", "rightkit-sync", "rightkit-vault-sync", "rightkit-vault-sync-server", "rightkit-vault-sync-worker", "rightkit-send"] },
+    "rightkit-http", "rightkit-cloudflare-setup", "rightkit-sync", "rightkit-vault-sync", "rightkit-vault-sync-server", "rightkit-vault-sync-worker", "rightkit-send"] },
   { id: "media", name: "Media and speech", packages: [
     "rightkit-audio", "rightkit-asr", "rightkit-tts", "rightkit-tts-qwen", "rightkit-tts-qwen-sys", "rightkit-vad", "rightkit-ffmpeg",
     "rightkit-playback", "rightkit-record", "rightkit-ocr", "rightkit-speech-client", "rightkit-align"] },

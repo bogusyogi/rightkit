@@ -686,6 +686,9 @@ pub trait SyncStore {
     async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>>;
     async fn has_any_device(&self, scope: &Scope) -> Result<bool>;
     async fn load_deployment_owner(&self) -> Result<Option<(String, String)>>;
+    /// Atomically load the persisted deployment JWT signing secret or store `candidate` once
+    /// (`singleton = 1`, `ON CONFLICT DO NOTHING`) and return the winning secret.
+    async fn load_or_create_jwt_secret(&self, candidate: &str, now_ms: i64) -> Result<String>;
     // Checkpoints
     async fn load_checkpoint_prefetch(
         &self,
@@ -855,6 +858,7 @@ struct MemoryState {
     erased: BTreeMap<Scope, i64>,
     erase_pending: BTreeMap<Scope, u64>,
     owner: Option<(String, String)>,
+    deployment_jwt_secret: Option<String>,
     rate_limits: BTreeMap<(Scope, i64), u64>,
     throttles: BTreeMap<(String, String, i64), u64>,
     device_challenges: BTreeMap<String, MemoryDeviceChallenge>,
@@ -1650,6 +1654,23 @@ impl SyncStore for MemorySyncStore {
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
         Ok(guard.owner.clone())
+    }
+
+    async fn load_or_create_jwt_secret(&self, candidate: &str, _now_ms: i64) -> Result<String> {
+        if candidate.len() < 32 {
+            return Err(ServerError::Encoding(
+                "candidate SYNC_JWT_SECRET must be at least 32 characters".to_owned(),
+            ));
+        }
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if let Some(existing) = &guard.deployment_jwt_secret {
+            return Ok(existing.clone());
+        }
+        guard.deployment_jwt_secret = Some(candidate.to_owned());
+        Ok(candidate.to_owned())
     }
 
     async fn load_checkpoint_prefetch(
