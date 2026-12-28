@@ -36,6 +36,8 @@ struct Computer {
     facts: AtomicBool,
     /// The cursor files the journal carriers were made with.
     cursors: Mutex<Vec<PathBuf>>,
+    /// The server's list of computers, as this one keeps it. `None`: its store has none.
+    list: Mutex<Option<Vec<String>>>,
 }
 
 struct Data {
@@ -171,6 +173,17 @@ impl SyncHost for Computer {
     fn on_direct_local_path(&self, _: &str) -> bool {
         true
     }
+    fn join(&self, ask: &Ask<'_>) -> Result<(), Failure> {
+        ask(json!({ "name": self.device })).map(|_| ())
+    }
+    fn enrol(&self, device: &str, message: &Value) -> Result<Value, Failure> {
+        assert_eq!(message["name"], device);
+        match self.list.lock().unwrap().as_mut() {
+            Some(list) => list.push(device.to_owned()),
+            None => return Err(fail("sync_server_unreachable", "no answer")),
+        }
+        Ok(json!({}))
+    }
     fn peer_json(&self, _: &str, method: &str, params: &Value) -> Result<Value, (String, String)> {
         match *self.peer.lock().unwrap() {
             Some(peer) => peer.on_peer(self.device, method, params),
@@ -210,6 +223,7 @@ fn computer_in(
         hosted: Mutex::new(None),
         facts: AtomicBool::new(false),
         cursors: Mutex::default(),
+        list: Mutex::default(),
     }));
     (host, Box::leak(Box::new(SyncRuntime::new(host))))
 }
@@ -399,11 +413,26 @@ fn a_mistyped_code_can_be_typed_again() {
         runtime.call("sync.key.accept", &wrong).unwrap_err().0,
         "sync_code_refused"
     );
+    let join = json!({ "join": { "name": "typo-target" } });
+    // The key arrives while the server's list cannot be reached. A second try needs no code.
+    let unlisted = runtime.call("sync.key.accept", &right).unwrap_err().0;
+    assert_eq!(unlisted, "sync_peer_refused");
+    assert!(target.keys.enrolled());
+    *owner.list.lock().unwrap() = Some(Vec::new());
     assert_eq!(
-        runtime.call("sync.key.accept", &right).unwrap()["installed"],
+        runtime.call("sync.key.accept", &json!({})).unwrap()["installed"],
         true
     );
-    assert!(target.keys.enrolled());
+    let listed = || owner.list.lock().unwrap().clone().unwrap();
+    assert_eq!(listed(), ["typo-target"]);
+
+    let stranger = json!({ "join": { "name": "typo-other" } });
+    let refused = approving.on_peer("typo-other", "sync.key.transfer", &stranger);
+    assert_eq!(refused.unwrap_err().0, "sync_not_approved");
+    let _ = approving.call("sync.revoke", &json!({ "device": "typo-target" }));
+    let revoked = approving.on_peer("typo-target", "sync.key.transfer", &join);
+    assert_eq!(revoked.unwrap_err().0, "sync_not_approved");
+    assert_eq!(listed(), ["typo-target"]);
     clean(&[owner, target]);
 }
 
