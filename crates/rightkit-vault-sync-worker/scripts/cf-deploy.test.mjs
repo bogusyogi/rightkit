@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -274,9 +274,10 @@ test('cf-deploy renders Rust Worker wrangler TOML (2026-04-01, preview_urls=fals
   assert.equal(deployOut.dryRun, true);
   assert.equal(deployOut.plan.origins.apiOrigin, 'https://api.example.com');
   assert.equal(deployOut.plan.origins.vaultOrigin, 'https://vault.example.com');
-  // Dry-run step plan places initial `wrangler deploy` BEFORE `wrangler secret put`.
-  const deployIdx = deployOut.steps.findIndex((s) => s.startsWith('wrangler deploy'));
-  const secretIdx = deployOut.steps.findIndex((s) => s.startsWith('wrangler secret put'));
+  // Dry-run step plan checks worker absence first and places initial `wrangler deploy` BEFORE `wrangler secret put`.
+  assert.match(deployOut.steps[0], /^wrangler deployments list --name ward-sync-api --json$/);
+  const deployIdx = deployOut.steps.findIndex((s) => s.startsWith('wrangler deploy '));
+  const secretIdx = deployOut.steps.findIndex((s) => s.startsWith('wrangler secret put '));
   assert.ok(deployIdx > 0 && secretIdx > deployIdx, 'initial deploy must precede secret put');
 
   const upgradeOut = JSON.parse(
@@ -348,6 +349,11 @@ test('cmdDeploy deploys Worker BEFORE secret put and isolates wrangler cwd to st
     {
       execWrangler: (args, opts) => {
         calls.push({ args, cwd: opts?.cwd });
+        if (args[0] === 'deployments' && args[1] === 'list') {
+          const err = new Error('workers.api.error.script_not_found [code: 10007]');
+          err.stderr = 'The requested worker does not exist [code: 10007]';
+          throw err;
+        }
         if (args[0] === 'd1' && args[1] === 'create') {
           return 'database_id = "11111111-1111-1111-1111-111111111111"\n';
         }
@@ -360,6 +366,8 @@ test('cmdDeploy deploys Worker BEFORE secret put and isolates wrangler cwd to st
   );
 
   assert.ok(calls.every((c) => c.cwd === stateDir), 'every wrangler call must isolate cwd to stateDir');
+  assert.equal(calls[0].args[0], 'deployments');
+  assert.equal(calls[0].args[1], 'list');
   const deployIdx = calls.findIndex((c) => c.args[0] === 'deploy');
   const jwtSecretIdx = calls.findIndex((c) => c.args[0] === 'secret' && c.args[2] === 'SYNC_JWT_SECRET');
   const claimSecretIdx = calls.findIndex((c) => c.args[0] === 'secret' && c.args[2] === 'ENROLMENT_CLAIM_SECRET');
@@ -367,6 +375,105 @@ test('cmdDeploy deploys Worker BEFORE secret put and isolates wrangler cwd to st
   assert.ok(jwtSecretIdx > deployIdx, 'SYNC_JWT_SECRET must be uploaded after initial deploy');
   assert.ok(claimSecretIdx > deployIdx, 'ENROLMENT_CLAIM_SECRET must be uploaded after initial deploy');
 });
+
+test('cmdDeploy refuses existing or unclear Worker name before d1 create, deploy, or secret put', async (t) => {
+  const workDir = await makeTempDir('rk-sync-existing-worker-');
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+
+  const cfgPath = join(workDir, 'app.json');
+  await writeFile(cfgPath, JSON.stringify({ schema: 'rightkit-sync-cf-config/1', productName: 'Ward', appId: 'ward' }));
+  const appConfig = loadAppConfig(cfgPath);
+
+  // 1. Existing Worker name (no deployment.json in stateDir, no --database-id): refuse with upgrade / --database-id guidance.
+  const existingCalls = [];
+  await assert.rejects(
+    () =>
+      cmdDeploy(
+        appConfig,
+        { domain: 'example.com', 'state-dir': join(workDir, 'fresh-dir-1') },
+        {
+          skipBundleCheck: true,
+          execWrangler: (args) => {
+            existingCalls.push(args);
+            if (args[0] === 'deployments' && args[1] === 'list') {
+              return JSON.stringify([{ id: 'existing-dep-1' }]);
+            }
+            return '';
+          },
+        },
+      ),
+    (err) =>
+      /already exists on Cloudflare/.test(err.message) &&
+      /`upgrade`/.test(err.message) &&
+      /--database-id/.test(err.message),
+  );
+  assert.equal(existingCalls.length, 1);
+  assert.equal(existingCalls.filter((a) => a[0] === 'd1' && a[1] === 'create').length, 0);
+  assert.equal(existingCalls.filter((a) => a[0] === 'r2').length, 0);
+  assert.equal(existingCalls.filter((a) => a[0] === 'deploy').length, 0);
+  assert.equal(existingCalls.filter((a) => a[0] === 'secret').length, 0);
+
+  // 2. Unclear / generic error messages (including "command not found" and "account does not exist"):
+  //    only explicit Cloudflare code 10007 / script_not_found may proceed; everything else fails closed.
+  for (const [idx, errMsg] of [
+    'ECONNRESET: Cloudflare API unreachable',
+    'wrangler: command not found',
+    'account does not exist',
+  ].entries()) {
+    const unclearCalls = [];
+    await assert.rejects(
+      () =>
+        cmdDeploy(
+          appConfig,
+          { domain: 'example.com', 'state-dir': join(workDir, `fresh-dir-unclear-${idx}`) },
+          {
+            skipBundleCheck: true,
+            execWrangler: (args) => {
+              unclearCalls.push(args);
+              throw new Error(errMsg);
+            },
+          },
+        ),
+      (err) =>
+        /could not verify whether worker/.test(err.message) &&
+        /`upgrade`/.test(err.message) &&
+        /--database-id/.test(err.message),
+    );
+    assert.equal(unclearCalls.length, 1);
+    assert.equal(unclearCalls.filter((a) => a[0] === 'd1' && a[1] === 'create').length, 0);
+    assert.equal(unclearCalls.filter((a) => a[0] === 'deploy').length, 0);
+    assert.equal(unclearCalls.filter((a) => a[0] === 'secret').length, 0);
+  }
+});
+
+test(
+  'writeBackupArchive enforces 0700 directory modes and 0600 file modes on Unix',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const workDir = await makeTempDir('rk-sync-backup-perms-');
+    t.after(() => rm(workDir, { recursive: true, force: true }));
+
+    const outDir = join(workDir, 'archive');
+    const { tables } = buildSampleTables();
+    const manifest = await writeBackupArchive({
+      outDir,
+      tables,
+      blobs: [{ key: 'ward/owner-acct/v2-files/0123456789abcdef0123456789abcdef', bytes: new Uint8Array([1, 2, 3]) }],
+    });
+
+    for (const dirPath of [outDir, join(outDir, 'tables'), join(outDir, 'blobs')]) {
+      assert.equal((await stat(dirPath)).mode & 0o777, 0o700, `expected 0700 on ${dirPath}`);
+    }
+    const filesToCheck = [
+      join(outDir, 'manifest.json'),
+      ...Object.values(manifest.tables).map((entry) => join(outDir, entry.file)),
+      ...manifest.blobs.map((entry) => join(outDir, entry.file)),
+    ];
+    for (const filePath of filesToCheck) {
+      assert.equal((await stat(filePath)).mode & 0o777, 0o600, `expected 0600 on ${filePath}`);
+    }
+  },
+);
 
 test('assertCloudflareTargetEmpty chunks D1 checks into <= 4 UNION ALL tables per query and excludes throttle tables', async (t) => {
   assert.equal(ALL_STATE_TABLES.length, 11);
@@ -405,7 +512,7 @@ test('assertCloudflareTargetEmpty chunks D1 checks into <= 4 UNION ALL tables pe
             ]);
           },
         }),
-      new RegExp(`${dirtyTable}=1`),
+      (err) => new RegExp(`${dirtyTable}=1`).test(err.message) && /use a new empty database/.test(err.message),
     );
   }
 });
@@ -636,4 +743,27 @@ test('cloudflare backup fails closed without CF credentials or truncated R2 curs
   const r2Put = recorded.find((a) => a[0] === 'r2' && a[1] === 'object' && a[2] === 'put');
   assert.ok(r2Put, 'expected wrangler r2 object put call');
   assert.equal(r2Put[r2Put.indexOf('--file') + 1], join(backupDir, customRel));
+
+  // Mid-restore failure explicitly instructs operator to use a new empty database.
+  await assert.rejects(
+    () =>
+      cmdRestore(
+        appConfig,
+        { mode: 'cloudflare', 'state-dir': stateDir, in: backupDir },
+        {
+          execWrangler: (args) => {
+            if (args[0] === 'd1' && args.includes('--command')) {
+              const sql = args[args.indexOf('--command') + 1];
+              const tablesInQuery = [...sql.matchAll(/SELECT '([a-z0-9_]+)' AS tbl/g)].map((m) => m[1]);
+              return JSON.stringify([{ success: true, results: tablesInQuery.map((tbl) => ({ tbl, n: 0 })) }]);
+            }
+            if (args[0] === 'r2' && args[1] === 'object' && args[2] === 'put') {
+              throw new Error('R2 timeout');
+            }
+            return '';
+          },
+        },
+      ),
+    /use a new empty database/,
+  );
 });

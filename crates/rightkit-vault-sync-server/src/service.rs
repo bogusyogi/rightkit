@@ -4630,6 +4630,13 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 if method != "POST" {
                     return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
                 }
+                if self.config.jwt_secret.is_empty() {
+                    return Err(ServerError::refused(
+                        503,
+                        "auth_not_configured",
+                        "SYNC_JWT_SECRET is not configured on this deployment",
+                    ));
+                }
                 self.throttle_ip("owner_claim", client_ip, CLAIM_IP_PER_MIN, now_ms)
                     .await?;
                 verify_claim_secret(authorization, self.config.enrolment_claim_secret.as_deref())?;
@@ -14057,6 +14064,50 @@ mod tests {
                 Some(&serde_json::json!("app_not_allowed"))
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn owner_claim_returns_503_when_jwt_secret_empty_before_checking_claim_secret(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let d1 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let claim_body = serde_json::to_vec(&serde_json::json!({
+            "app": "ward",
+            "entry": root,
+        }))?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new("", apps);
+        cfg.single_owner = true;
+        cfg.recovery_app = Some("ward".to_owned());
+        cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
+        let svc = SyncService::new(MemorySyncStore::new(), cfg);
+
+        // Both a valid Claim header and a missing/wrong Claim header must fail closed with
+        // 503 auth_not_configured BEFORE looking at ENROLMENT_CLAIM_SECRET, and claim nothing.
+        for auth in [
+            Some(format!("Claim {CLAIM_SECRET}")),
+            Some("Claim wrong-secret-0123456789abcdef".to_owned()),
+            None,
+        ] {
+            let res = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/owner/claim".to_owned(),
+                authorization: auth,
+                body: claim_body.clone(),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(res.status, 503);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&res.body)?.pointer("/error/code"),
+                Some(&serde_json::json!("auth_not_configured"))
+            );
+        }
+
+        assert!(block_on(svc.store().load_deployment_owner())?.is_none());
         Ok(())
     }
 }

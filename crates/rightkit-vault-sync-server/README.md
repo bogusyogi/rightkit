@@ -79,6 +79,14 @@ Enabling `--features selfhost` builds the standalone `rightkit-vault-sync-server
 - Authentication, throttling, and header validation execute before reading the request body, and body reads are strictly capped at each route's `max_body_bytes()`.
 - On `SIGINT` or `SIGTERM`, stops accepting new connections, cancels the periodic housekeeping loop (bounded by the drain timeout), drains in-flight requests up to a bounded `10 s` timeout (aborting stalled sockets after 10 s), checkpoints SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`), releases `.selfhost.lock`, and exits `0`.
 
+### Backing Up and Restoring a Self-Host Deployment
+
+The legacy TypeScript `backup.ts` self-host export/restore helper was removed alongside `packages/sync-worker`. To back up a native self-host deployment:
+
+1. Stop the `rightkit-vault-sync-server` process cleanly (`SIGINT`/`SIGTERM`, which checkpoints and truncates the SQLite WAL and releases `.selfhost.lock`).
+2. Copy the entire `${SELFHOST_DATA_DIR}` directory (`shard-0.sqlite` and `blobs/`, preserving `0o700`/`0o600` permissions on Unix).
+3. To restore, stop the server on the target host, replace the target `${SELFHOST_DATA_DIR}` with the backed-up directory (preserving permissions), and start `rightkit-vault-sync-server`.
+
 ## Scope & Deliberate Omissions
 
 - **Single-database routing:** Multi-shard database routing (`SHARD_COUNT=4` / `DB_1..DB_N`) is intentionally omitted; deployments bind a single database (`DB_0` in Cloudflare Workers or `${SELFHOST_DATA_DIR}/shard-0.sqlite` in self-host).

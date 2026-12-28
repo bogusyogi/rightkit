@@ -11,7 +11,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const BACKUP_FORMAT = 'rightkit-sync-backup/1';
@@ -252,10 +252,25 @@ export async function verifyLogAndFloors(tables) {
   }
 }
 
+async function ensurePrivateDir(dirPath) {
+  await mkdir(dirPath, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    await chmod(dirPath, 0o700);
+  }
+}
+
+async function writePrivateFile(filePath, data) {
+  await writeFile(filePath, data, { mode: 0o600 });
+  if (process.platform !== 'win32') {
+    await chmod(filePath, 0o600);
+  }
+}
+
 /** Write a verified `rightkit-sync-backup/1` archive directory from table rows and sealed blobs. */
 export async function writeBackupArchive(opts) {
-  await mkdir(join(opts.outDir, 'tables'), { recursive: true });
-  await mkdir(join(opts.outDir, 'blobs'), { recursive: true });
+  await ensurePrivateDir(opts.outDir);
+  await ensurePrivateDir(join(opts.outDir, 'tables'));
+  await ensurePrivateDir(join(opts.outDir, 'blobs'));
 
   const tableEntries = {};
   const decodedForCheck = {};
@@ -267,7 +282,7 @@ export async function writeBackupArchive(opts) {
     const jsonBytes = encoder.encode(`${JSON.stringify(encodedRows, null, 2)}\n`);
     const digest = sha256Hex(jsonBytes);
     const relFile = `tables/${spec.name}.json`;
-    await writeFile(join(opts.outDir, relFile), jsonBytes);
+    await writePrivateFile(join(opts.outDir, relFile), jsonBytes);
     tableEntries[spec.name] = { rows: encodedRows.length, file: relFile, sha256: digest };
   }
 
@@ -278,7 +293,7 @@ export async function writeBackupArchive(opts) {
   for (const blob of sortedBlobs) {
     const digest = sha256Hex(blob.bytes);
     const relFile = `blobs/${digest}.bin`;
-    await writeFile(join(opts.outDir, relFile), blob.bytes);
+    await writePrivateFile(join(opts.outDir, relFile), blob.bytes);
     blobEntries.push({
       key: blob.key,
       size: blob.bytes.byteLength,
@@ -296,8 +311,12 @@ export async function writeBackupArchive(opts) {
     blobs: blobEntries,
   };
   const tmpManifest = join(opts.outDir, 'manifest.json.tmp');
-  await writeFile(tmpManifest, encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`));
-  await rename(tmpManifest, join(opts.outDir, 'manifest.json'));
+  await writePrivateFile(tmpManifest, encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`));
+  const manifestPath = join(opts.outDir, 'manifest.json');
+  await rename(tmpManifest, manifestPath);
+  if (process.platform !== 'win32') {
+    await chmod(manifestPath, 0o600);
+  }
   return manifest;
 }
 

@@ -414,6 +414,7 @@ export async function cmdDeploy(appConfig, flags, deps = {}) {
           workerVersion: WORKER_VERSION,
           plan,
           steps: [
+            `wrangler deployments list --name ${plan.workerName} --json`,
             `wrangler d1 create ${plan.d1DatabaseName}`,
             `wrangler r2 bucket create ${plan.r2BucketName}`,
             `write ${configOutPath}`,
@@ -443,6 +444,11 @@ export async function cmdDeploy(appConfig, flags, deps = {}) {
   const providedDatabaseId = typeof flags['database-id'] === 'string' ? flags['database-id'].trim() : '';
   let databaseId = providedDatabaseId;
   if (!databaseId) {
+    // Refuse before creating D1 or deploying if this Worker name already exists on Cloudflare
+    // (or if Wrangler cannot clearly confirm it is absent), so an existing deployment's D1 binding
+    // and SYNC_JWT_SECRET are never overwritten when running from a different directory.
+    assertWorkerAbsent({ workerName: plan.workerName, cwd: plan.stateDir, wranglerBin, execWrangler });
+
     console.log(`Creating D1 database ${plan.d1DatabaseName}...`);
     const created = execWrangler(['d1', 'create', plan.d1DatabaseName], wranglerOpts({ capture: true }));
     databaseId = parseD1DatabaseId(created) ?? '';
@@ -760,6 +766,36 @@ export function exportCloudflareTables({ configOutPath, cwd, wranglerBin, pageSi
   return tables;
 }
 
+const WORKER_NOT_FOUND_RE = /\b10007\b|workers\.api\.error\.script_not_found|\bscript_not_found\b/i;
+
+/**
+ * Ask Cloudflare whether `workerName` already exists BEFORE creating D1/R2 or deploying.
+ * Refuses if the worker exists OR if Wrangler's answer is unclear (fail closed), naming
+ * `upgrade` and `--database-id` so an existing deployment's D1 binding and secrets are never overwritten.
+ */
+export function assertWorkerAbsent({ workerName, cwd, wranglerBin, execWrangler = runWrangler }) {
+  try {
+    execWrangler(['deployments', 'list', '--name', workerName, '--json'], {
+      cwd,
+      wranglerBin,
+      capture: true,
+    });
+  } catch (err) {
+    const detail = [err?.stderr, err?.stdout, err?.message]
+      .filter((v) => typeof v === 'string' && v.trim() !== '')
+      .join(' ');
+    if (WORKER_NOT_FOUND_RE.test(detail)) {
+      return;
+    }
+    throw new Error(
+      `could not verify whether worker "${workerName}" already exists on Cloudflare (${detail || 'unknown error'}); refusing fresh deploy — use \`upgrade\` with the original --state-dir, or pass --database-id <id> to finish an interrupted deploy against an empty database`,
+    );
+  }
+  throw new Error(
+    `worker "${workerName}" already exists on Cloudflare; refusing fresh deploy so SYNC_JWT_SECRET and D1 bindings are not overwritten — use \`upgrade\` with the original --state-dir, or pass --database-id <id> to finish an interrupted deploy against an empty database`,
+  );
+}
+
 /**
  * Query every durable/session state table in Cloudflare D1 in chunks of <= 4 `UNION ALL` clauses
  * (staying under Cloudflare D1's compound-SELECT limit, code 7500) and refuse if ANY table holds rows.
@@ -786,7 +822,9 @@ export function assertCloudflareTargetEmpty({ configOutPath, cwd, wranglerBin, e
   }
   const nonEmpty = ALL_STATE_TABLES.filter((table) => counts.get(table) > 0).map((table) => `${table}=${counts.get(table)}`);
   if (nonEmpty.length > 0) {
-    throw new Error(`target Cloudflare D1 database is not empty (${nonEmpty.join(', ')}); requires a fresh deployment`);
+    throw new Error(
+      `target Cloudflare D1 database is not empty (${nonEmpty.join(', ')}); cannot overwrite or rerun into a populated or half-restored target — use a new empty database`,
+    );
   }
 }
 
@@ -963,22 +1001,29 @@ export async function cmdRestore(_appConfig, flags, deps = {}) {
 
   const sqlPath = join(stateDir, 'restore.generated.sql');
   writeFileSync(sqlPath, sql, { mode: 0o600 });
-  execWrangler(['d1', 'execute', 'DB_0', '--remote', '--file', sqlPath, '--config', configOutPath], {
-    cwd: stateDir,
-    wranglerBin,
-  });
-
-  const backupRoot = resolve(backupDir);
-  for (const blob of verified.blobs) {
-    // Upload the exact verified entry.file path from the manifest (never reconstructed from sha256).
-    const file = resolve(backupRoot, blob.file);
-    if (!file.startsWith(`${backupRoot}${sep}`)) {
-      throw new Error(`refusing blob path outside backup directory: ${blob.file}`);
-    }
-    execWrangler(['r2', 'object', 'put', `${state.r2BucketName}/${blob.key}`, '--remote', '--file', file], {
+  try {
+    execWrangler(['d1', 'execute', 'DB_0', '--remote', '--file', sqlPath, '--config', configOutPath], {
       cwd: stateDir,
       wranglerBin,
     });
+
+    const backupRoot = resolve(backupDir);
+    for (const blob of verified.blobs) {
+      // Upload the exact verified entry.file path from the manifest (never reconstructed from sha256).
+      const file = resolve(backupRoot, blob.file);
+      if (!file.startsWith(`${backupRoot}${sep}`)) {
+        throw new Error(`refusing blob path outside backup directory: ${blob.file}`);
+      }
+      execWrangler(['r2', 'object', 'put', `${state.r2BucketName}/${blob.key}`, '--remote', '--file', file], {
+        cwd: stateDir,
+        wranglerBin,
+      });
+    }
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `restore failed partway through and may have left partial state in the target deployment; retrying against the same target will be refused — use a new empty database (${detail})`,
+    );
   }
   console.log(JSON.stringify({ restored: true, workerName: state.workerName, blobs: verified.blobs.length }, null, 2));
 }
