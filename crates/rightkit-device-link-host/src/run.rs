@@ -208,6 +208,27 @@ pub struct DeviceLinkHost {
 }
 
 impl DeviceLinkHost {
+    /// Signs one POST to the owner's signaling Worker as this computer: its public key and the
+    /// signature, both hex. None while this computer has no identity.
+    #[must_use]
+    pub fn sign_signal_post(
+        &self,
+        address: &str,
+        path: &str,
+        at_ms: u64,
+        body: &[u8],
+    ) -> Option<(String, String)> {
+        let core = self.shared.core().ok()?;
+        let signature = rightkit_mesh::devicelink::relay_admit::sign_signal_post(
+            &core.identity,
+            address,
+            path,
+            at_ms,
+            body,
+        );
+        Some((core.identity.public_key_hex(), signature))
+    }
+
     /// Start hosting. While another app hosts the circle no thread starts and
     /// [`call`](Self::call) refuses every method.
     pub fn start(init: DeviceHostInit) -> Arc<DeviceLinkHost> {
