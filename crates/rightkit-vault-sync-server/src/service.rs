@@ -26,12 +26,11 @@ use crate::crypto::{check_strict_ed25519_pubkey, DalekVerifier, Ed25519Verifier}
 use crate::error::{Result, ServerError, WireErrorBody, WireErrorInner};
 use crate::store::{
     encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState, CallerGuard,
-    ClaimOwnerResult, CompactReport, CompleteRecoveryEnrollInput, EraseReport, LogHead,
-    LogSnapshot, NewLogRow, OpenPairSlotResult, PairSlotRow, PendingZoneWrite,
-    PostPairMessageInput, PostPairMessageResult, PrepareZoneResult, PruneReport,
-    PutCheckpointResult, RegisterRecoveryInput, RegisterRecoveryResult, RosterWriteGuard,
-    StoredV1Record, SyncStore, ZoneCommitResult, ZoneSavePolicy, ZoneWriteOutcome,
-    ERASE_MARKER_TTL_MS, MAX_ROSTER_ENTRIES,
+    ClaimOwnerResult, CompleteRecoveryEnrollInput, EraseReport, LogHead, LogSnapshot, NewLogRow,
+    OpenPairSlotResult, PairSlotRow, PendingZoneWrite, PostPairMessageInput, PostPairMessageResult,
+    PrepareZoneResult, PruneReport, PutCheckpointResult, RegisterRecoveryInput,
+    RegisterRecoveryResult, RosterWriteGuard, StoredV1Record, SyncStore, ZoneCommitResult,
+    ZoneSavePolicy, ZoneWriteOutcome, ERASE_MARKER_TTL_MS, MAX_ROSTER_ENTRIES,
 };
 use crate::webauthn::{
     parse_assertion, validate_webauthn_credentials, verify_webauthn_assertion, StoredCredential,
@@ -94,12 +93,7 @@ pub const MAX_ZONES_PER_ACCOUNT: u64 = 16;
 pub const MAX_CHANGES_LIMIT: usize = 200;
 pub const MAX_RECORD_BYTES: usize = 1_048_576;
 pub const DEFAULT_BLOB_SPILL_BYTES: usize = 65_536;
-pub const DEFAULT_TOMBSTONE_COMPACT_DAYS: u64 = 90;
-pub const FREE_QUERY_BUDGET: usize = 50;
-pub const PAID_QUERY_BUDGET: usize = 1_000;
-const COMPACT_SELECT_LIMIT: usize = 50;
-const COMPACT_MAX_ROUNDS: usize = 20;
-const PRUNE_QUERY_COST: usize = 6;
+#[cfg(test)]
 const DAY_MS: i64 = 86_400_000;
 const RECOVERY_PROOF_DOMAIN: &str = "rightpass-recovery/1 proof\0";
 
@@ -123,8 +117,6 @@ pub struct ServiceConfig {
     pub storage_cap_bytes: u64,
     pub file_cap_bytes: u64,
     pub blob_spill_bytes: usize,
-    pub tombstone_compact_days: u64,
-    pub query_budget: usize,
     pub single_owner: bool,
     pub owner_account_id: Option<String>,
     pub rate_limit_per_minute: u64,
@@ -143,8 +135,6 @@ impl ServiceConfig {
             storage_cap_bytes: DEFAULT_STORAGE_CAP_BYTES,
             file_cap_bytes: DEFAULT_FILE_STORAGE_CAP_BYTES,
             blob_spill_bytes: DEFAULT_BLOB_SPILL_BYTES,
-            tombstone_compact_days: DEFAULT_TOMBSTONE_COMPACT_DAYS,
-            query_budget: FREE_QUERY_BUDGET,
             single_owner: false,
             owner_account_id: None,
             rate_limit_per_minute: DEFAULT_RATE_LIMIT_PER_MINUTE,
@@ -196,15 +186,6 @@ impl ServiceConfig {
             .and_then(|v| v.trim().parse::<usize>().ok())
             .filter(|&n| n >= 1)
             .unwrap_or(DEFAULT_BLOB_SPILL_BYTES);
-        let tombstone_compact_days = get("TOMBSTONE_COMPACT_DAYS")
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&n| n >= 1)
-            .unwrap_or(DEFAULT_TOMBSTONE_COMPACT_DAYS);
-        let query_budget = if paid_plan {
-            PAID_QUERY_BUDGET
-        } else {
-            FREE_QUERY_BUDGET
-        };
         let web_origins = parse_web_origins(get("WEB_ORIGINS").as_deref(), single_owner);
         let owner_account_id = get("OWNER_ACCOUNT_ID")
             .map(|v| v.trim().to_owned())
@@ -228,8 +209,6 @@ impl ServiceConfig {
             storage_cap_bytes,
             file_cap_bytes,
             blob_spill_bytes,
-            tombstone_compact_days,
-            query_budget,
             single_owner,
             owner_account_id,
             rate_limit_per_minute,
@@ -510,13 +489,6 @@ pub enum ZoneSaveOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ZoneSaveResponse {
     pub outcomes: Vec<ZoneSaveOutcome>,
-}
-
-/// Combined summary returned by [`SyncService::run_scheduled`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct ScheduledReport {
-    pub pruned: PruneReport,
-    pub compacted: CompactReport,
 }
 
 /// Wire body of `POST /v2/sync/checkpoints`.
@@ -944,76 +916,12 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             .await
     }
 
-    /// Compact old v1 tombstones (`deleted_at < now_ms - tombstone_compact_days`) within a D1
-    /// query budget, raising `zones.floor_seq` before dropping any out-of-line `r2_key` body.
-    /// Inline `enc` payloads and tombstone rows themselves are never dropped.
-    pub async fn compact_tombstones(&self, now_ms: i64, budget: usize) -> Result<CompactReport> {
-        let days = i64::try_from(self.config.tombstone_compact_days).unwrap_or(90);
-        let cutoff_ms = now_ms.saturating_sub(days.saturating_mul(DAY_MS));
-        let mut remaining = budget;
-        let mut report = CompactReport::default();
-
-        for _ in 0..COMPACT_MAX_ROUNDS {
-            let limit = COMPACT_SELECT_LIMIT.min(remaining.saturating_sub(1) / 2);
-            if limit < 1 {
-                report.budget_exhausted = true;
-                break;
-            }
-            remaining = remaining.saturating_sub(1);
-            let candidates = self
-                .store
-                .select_compactable_tombstones(cutoff_ms, limit)
-                .await?;
-            if candidates.is_empty() {
-                break;
-            }
-            let distinct_zones: BTreeSet<(&str, &str, &str)> = candidates
-                .iter()
-                .filter(|c| c.r2_key.is_some())
-                .map(|c| (c.app.as_str(), c.account_id.as_str(), c.zone.as_str()))
-                .collect();
-            let batch_cost = distinct_zones.len().saturating_add(candidates.len());
-            remaining = remaining.saturating_sub(batch_cost);
-
-            let batch = self
-                .store
-                .apply_tombstone_compaction(&candidates, now_ms)
-                .await?;
-            report.compacted = report.compacted.saturating_add(batch.compacted);
-            report.zones_raised = report.zones_raised.saturating_add(batch.zones_raised);
-            if !batch.deleted_r2_keys.is_empty() && self.blobs.is_available() {
-                for key in &batch.deleted_r2_keys {
-                    if self
-                        .blobs
-                        .delete_keys(std::slice::from_ref(key))
-                        .await
-                        .is_ok()
-                    {
-                        report.blobs_deleted = report.blobs_deleted.saturating_add(1);
-                    }
-                }
-            }
-            if candidates.len() < limit {
-                break;
-            }
-        }
-        Ok(report)
-    }
-
-    /// Run scheduled housekeeping (`prune_housekeeping` + `compact_tombstones`) inside
-    /// `self.config.query_budget` (50 free / 1,000 paid).
-    pub async fn run_scheduled(&self, now_ms: i64) -> Result<ScheduledReport> {
-        let total = self.config.query_budget;
-        let (pruned, compact_budget) = if total >= PRUNE_QUERY_COST {
-            (
-                self.prune_housekeeping(now_ms).await?,
-                total.saturating_sub(PRUNE_QUERY_COST),
-            )
-        } else {
-            (PruneReport::default(), total)
-        };
-        let compacted = self.compact_tombstones(now_ms, compact_budget).await?;
-        Ok(ScheduledReport { pruned, compacted })
+    /// Run scheduled housekeeping (`prune_housekeeping`).
+    ///
+    /// Tombstone compaction is intentionally omitted: per `HTTP-PROTOCOL.md`, every tombstone
+    /// must keep its sealed `enc` body so offline devices can verify and apply deletions on replay.
+    pub async fn run_scheduled(&self, now_ms: i64) -> Result<PruneReport> {
+        self.prune_housekeeping(now_ms).await
     }
 
     /// `GET /v1/sync/health` payload.
@@ -4131,31 +4039,27 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                         continue;
                     }
                     let enc_sha: [u8; 32] = Sha256::digest(&enc_bytes).into();
-                    let key = v1_spill_blob_key(scope, zone, &item.name, &enc_sha);
-                    let mut put_new = false;
-                    if current.and_then(|c| c.r2_key.as_deref()) != Some(key.as_str()) {
-                        match self
-                            .blobs
-                            .put_if_absent(&key, enc_bytes.into(), size_u64, &enc_sha, now_ms)
-                            .await
-                        {
-                            Ok(PutBlobResult::Stored) => {
-                                put_new = true;
+                    let nonce = random_id("")
+                        .map_err(|_| ServerError::Storage("random source failed".into()))?;
+                    let key = v1_spill_blob_key(scope, zone, &item.name, &enc_sha, &nonce);
+                    match self
+                        .blobs
+                        .put_if_absent(&key, enc_bytes.into(), size_u64, &enc_sha, now_ms)
+                        .await
+                    {
+                        Ok(PutBlobResult::Stored) => {}
+                        Ok(PutBlobResult::AlreadyExists) | Err(_) => {
+                            if let Some(slot) = outcomes.get_mut(pos) {
+                                *slot = Some(ZoneSaveOutcome::Error {
+                                    name: item.name,
+                                    code: "blob_store_error".to_owned(),
+                                    message: "could not store body".to_owned(),
+                                });
                             }
-                            Ok(PutBlobResult::AlreadyExists) => {}
-                            Err(_) => {
-                                if let Some(slot) = outcomes.get_mut(pos) {
-                                    *slot = Some(ZoneSaveOutcome::Error {
-                                        name: item.name,
-                                        code: "blob_store_error".to_owned(),
-                                        message: "could not store body".to_owned(),
-                                    });
-                                }
-                                continue;
-                            }
+                            continue;
                         }
                     }
-                    (None, Some(key), put_new)
+                    (None, Some(key), true)
                 }
                 Some(enc_bytes) => (Some(enc_bytes), None, false),
                 None => (None, None, false),
@@ -5705,11 +5609,18 @@ fn parse_incoming_v1_record(raw: &serde_json::Value) -> ParsedV1Record {
     })
 }
 
-fn v1_spill_blob_key(scope: &Scope, zone: &str, name: &str, enc_sha256: &[u8; 32]) -> String {
+fn v1_spill_blob_key(
+    scope: &Scope,
+    zone: &str,
+    name: &str,
+    enc_sha256: &[u8; 32],
+    nonce_hex: &str,
+) -> String {
     let name_hash = HEXLOWER.encode(&Sha256::digest(name.as_bytes()));
     let body_hash = HEXLOWER.encode(enc_sha256);
+    let leaf = format!("{body_hash}-{nonce_hex}");
     let candidate = format!(
-        "{}/{}/{zone}/{name_hash}/{body_hash}",
+        "{}/{}/{zone}/{name_hash}/{leaf}",
         scope.app(),
         scope.account()
     );
@@ -5718,7 +5629,7 @@ fn v1_spill_blob_key(scope: &Scope, zone: &str, name: &str, enc_sha256: &[u8; 32
     } else {
         let zone_hash = HEXLOWER.encode(&Sha256::digest(zone.as_bytes()));
         format!(
-            "{}/{}/z-{zone_hash}/{name_hash}/{body_hash}",
+            "{}/{}/z-{zone_hash}/{name_hash}/{leaf}",
             scope.app(),
             scope.account()
         )
@@ -9889,20 +9800,6 @@ mod tests {
         ) -> Result<BTreeMap<String, StoredV1Record>> {
             self.0.load_zone_records_by_names(scope, zone, names).await
         }
-        async fn select_compactable_tombstones(
-            &self,
-            cutoff_ms: i64,
-            limit: usize,
-        ) -> Result<Vec<crate::store::TombstoneCandidate>> {
-            self.0.select_compactable_tombstones(cutoff_ms, limit).await
-        }
-        async fn apply_tombstone_compaction(
-            &self,
-            candidates: &[crate::store::TombstoneCandidate],
-            now_ms: i64,
-        ) -> Result<crate::store::CompactBatchResult> {
-            self.0.apply_tombstone_compaction(candidates, now_ms).await
-        }
     }
 
     #[test]
@@ -11664,20 +11561,6 @@ mod tests {
             ) -> Result<BTreeMap<String, StoredV1Record>> {
                 self.0.load_zone_records_by_names(scope, zone, names).await
             }
-            async fn select_compactable_tombstones(
-                &self,
-                cutoff_ms: i64,
-                limit: usize,
-            ) -> Result<Vec<crate::store::TombstoneCandidate>> {
-                self.0.select_compactable_tombstones(cutoff_ms, limit).await
-            }
-            async fn apply_tombstone_compaction(
-                &self,
-                candidates: &[crate::store::TombstoneCandidate],
-                now_ms: i64,
-            ) -> Result<crate::store::CompactBatchResult> {
-                self.0.apply_tombstone_compaction(candidates, now_ms).await
-            }
         }
 
         /// Simulates an erase completing right during `put_if_absent` (after admission passed).
@@ -13330,24 +13213,6 @@ mod tests {
                     .load_zone_records_by_names(scope, zone, names)
                     .await
             }
-            async fn select_compactable_tombstones(
-                &self,
-                cutoff_ms: i64,
-                limit: usize,
-            ) -> Result<Vec<crate::store::TombstoneCandidate>> {
-                self.inner
-                    .select_compactable_tombstones(cutoff_ms, limit)
-                    .await
-            }
-            async fn apply_tombstone_compaction(
-                &self,
-                candidates: &[crate::store::TombstoneCandidate],
-                now_ms: i64,
-            ) -> Result<crate::store::CompactBatchResult> {
-                self.inner
-                    .apply_tombstone_compaction(candidates, now_ms)
-                    .await
-            }
         }
 
         let shared_store = Arc::new(MemorySyncStore::new());
@@ -13530,13 +13395,11 @@ mod tests {
 
         let v1_cfg = ServiceConfig::from_env_lookup(|k| match k {
             "BLOB_SPILL_BYTES" => Some("1024".to_owned()),
-            "TOMBSTONE_COMPACT_DAYS" => Some("30".to_owned()),
             "CF_PLAN" => Some("paid".to_owned()),
             _ => None,
         })?;
         assert_eq!(v1_cfg.blob_spill_bytes, 1024);
-        assert_eq!(v1_cfg.tombstone_compact_days, 30);
-        assert_eq!(v1_cfg.query_budget, PAID_QUERY_BUDGET);
+        assert_eq!(v1_cfg.effective_max_push_ops(), 100);
         Ok(())
     }
 
@@ -13906,13 +13769,12 @@ mod tests {
     }
 
     #[test]
-    fn v1_blob_spill_compaction_floor_and_erase_counts(
+    fn v1_blob_spill_tombstone_preservation_and_erase_counts(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         let mut apps = BTreeSet::new();
         apps.insert("prana".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps.clone());
         cfg.blob_spill_bytes = 32;
-        cfg.tombstone_compact_days = 10;
 
         // Without blob store, large record returns per-record `blob_store_unavailable`.
         let svc_no_blobs = SyncService::new(MemorySyncStore::new(), cfg.clone());
@@ -13949,7 +13811,8 @@ mod tests {
             Some(&serde_json::json!("blob_store_unavailable"))
         );
 
-        // With MemoryBlobStore: spill, fetch, overwrite cleans old blob, compact drops tombstone r2_key & raises floor.
+        // With MemoryBlobStore: spill, fetch, overwrite cleans old blob, and run_scheduled far in
+        // the future preserves both inline and spilled tombstone `enc` payloads.
         let svc = SyncService::with_verifier_and_blobs(
             MemorySyncStore::new(),
             cfg,
@@ -13992,7 +13855,7 @@ mod tests {
             2
         );
 
-        // Overwrite live-big with new bytes -> old spilled blob is cleaned up.
+        // Overwrite live-big with new bytes -> old spilled blob is cleaned up and new random key is used.
         let big_payload_v2 = vec![b'C'; 70];
         let save_v2 = block_on(svc.handle_request(HttpRequest {
             method: "POST".to_owned(),
@@ -14015,31 +13878,15 @@ mod tests {
             2
         );
 
-        // Run scheduled compaction 11 days later (> 10 day threshold).
-        let later_ms = NOW_MS + 11 * DAY_MS;
-        let sched = block_on(svc.run_scheduled(later_ms))?;
-        assert_eq!(sched.compacted.compacted, 2);
-        assert_eq!(sched.compacted.zones_raised, 1);
-        assert_eq!(sched.compacted.blobs_deleted, 1);
-        assert!(!sched.compacted.budget_exhausted);
-        // Only live-big's blob remains.
+        // Run scheduled housekeeping 365 days later: spilled tombstone MUST keep its blob and `enc`!
+        let later_ms = NOW_MS + 365 * DAY_MS;
+        let _pruned = block_on(svc.run_scheduled(later_ms))?;
         assert_eq!(
             block_on(svc.blobs().list_prefix("prana/alice/", 100, None))?
                 .objects
                 .len(),
-            1
+            2
         );
-
-        // Cursor below floor_seq (since=1 < seq 3) -> 410 token_expired; replay (since=0) succeeds!
-        let stale = block_on(svc.handle_request(HttpRequest {
-            method: "GET".to_owned(),
-            path: "/v1/sync/zones/main/changes".to_owned(),
-            query: Some("since=1".to_owned()),
-            authorization: Some(auth.clone()),
-            now_ms: NOW_MS + 2,
-            ..HttpRequest::default()
-        }));
-        assert_eq!(stale.status, 410);
 
         let replay = block_on(svc.handle_request(HttpRequest {
             method: "GET".to_owned(),
@@ -14055,7 +13902,6 @@ mod tests {
             .get("records")
             .and_then(serde_json::Value::as_array)
             .ok_or("missing records")?;
-        // Inline tombstone keeps its `enc`; spilled tombstone now has `enc: null`; live-big has v2 bytes.
         let tomb_inline_rec = recs
             .iter()
             .find(|r| r.get("name") == Some(&serde_json::json!("tomb-inline")))
@@ -14068,7 +13914,10 @@ mod tests {
             .iter()
             .find(|r| r.get("name") == Some(&serde_json::json!("tomb-spilled")))
             .ok_or("missing tomb-spilled")?;
-        assert_eq!(tomb_spilled_rec.get("enc"), Some(&serde_json::Value::Null));
+        assert_eq!(
+            tomb_spilled_rec.get("enc"),
+            Some(&serde_json::json!(BASE64.encode(&big_tomb)))
+        );
         let live_rec = recs
             .iter()
             .find(|r| r.get("name") == Some(&serde_json::json!("live-big")))
@@ -14094,7 +13943,7 @@ mod tests {
                 "erased": {
                     "records": 3,
                     "zones": 1,
-                    "blobs": 1,
+                    "blobs": 2,
                     "log_ops": 0,
                 }
             })
@@ -14104,63 +13953,6 @@ mod tests {
                 .objects
                 .is_empty()
         );
-        Ok(())
-    }
-
-    #[test]
-    fn v1_compaction_respects_query_budget() -> core::result::Result<(), Box<dyn std::error::Error>>
-    {
-        let mut apps = BTreeSet::new();
-        apps.insert("prana".to_owned());
-        let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.blob_spill_bytes = 16;
-        cfg.tombstone_compact_days = 1;
-        // 6 queries for prune + 4 left for compaction -> limit = (4 - 1) / 2 = 1 per round,
-        // and each spilled tombstone consumes 1 (select) + 1 (floor) + 1 (update) = 3, leaving 1 -> stops!
-        cfg.query_budget = 10;
-        let svc = SyncService::with_verifier_and_blobs(
-            MemorySyncStore::new(),
-            cfg,
-            DalekVerifier,
-            MemoryBlobStore::new(),
-        );
-        let auth = bearer("alice", "prana", None)?;
-        assert_eq!(
-            block_on(svc.handle_request(HttpRequest {
-                method: "POST".to_owned(),
-                path: "/v1/sync/zones/main".to_owned(),
-                authorization: Some(auth.clone()),
-                now_ms: NOW_MS,
-                ..HttpRequest::default()
-            }))
-            .status,
-            200
-        );
-        let big = BASE64.encode(&[b'Z'; 40]);
-        assert_eq!(
-            block_on(svc.handle_request(HttpRequest {
-                method: "POST".to_owned(),
-                path: "/v1/sync/zones/main/save".to_owned(),
-                authorization: Some(auth),
-                body: serde_json::to_vec(&serde_json::json!({
-                    "policy": "overwrite",
-                    "records": [
-                        { "name": "t1", "type": "Blob", "updated_at": NOW_MS, "deleted_at": NOW_MS, "enc": big },
-                        { "name": "t2", "type": "Blob", "updated_at": NOW_MS, "deleted_at": NOW_MS, "enc": big }
-                    ]
-                }))?,
-                now_ms: NOW_MS,
-                ..HttpRequest::default()
-            }))
-            .status,
-            200
-        );
-        let later = NOW_MS + 2 * DAY_MS;
-        let run1 = block_on(svc.run_scheduled(later))?;
-        assert_eq!(run1.compacted.compacted, 1);
-        assert!(run1.compacted.budget_exhausted);
-        let run2 = block_on(svc.run_scheduled(later))?;
-        assert_eq!(run2.compacted.compacted, 1);
         Ok(())
     }
 }

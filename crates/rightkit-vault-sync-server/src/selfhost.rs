@@ -47,10 +47,11 @@ use crate::blobs::FsBlobStore;
 use crate::crypto::DalekVerifier;
 use crate::error::{Result, ServerError};
 use crate::service::{
-    block_on, parse_allowed_origin, AdmittedRoute, HttpResponse, RouteHeaders, ScheduledReport,
-    ServiceConfig, SyncService,
+    block_on, parse_allowed_origin, AdmittedRoute, HttpResponse, RouteHeaders, ServiceConfig,
+    SyncService,
 };
 use crate::sqlite::SqliteSyncStore;
+use crate::store::PruneReport;
 
 pub const DEFAULT_SELFHOST_HOST: &str = "127.0.0.1";
 pub const DEFAULT_SELFHOST_PORT: u16 = 8787;
@@ -794,8 +795,8 @@ impl RunningSelfHost {
         &self.service
     }
 
-    /// Run scheduled housekeeping + tombstone compaction immediately (exact equivalent of one periodic tick).
-    pub async fn run_scheduled(&self) -> Result<ScheduledReport> {
+    /// Run scheduled housekeeping immediately (exact equivalent of one periodic tick).
+    pub async fn run_scheduled(&self) -> Result<PruneReport> {
         let now_ms = (self.clock)();
         let svc = Arc::clone(&self.service);
         tokio::task::spawn_blocking(move || block_on(svc.run_scheduled(now_ms)))

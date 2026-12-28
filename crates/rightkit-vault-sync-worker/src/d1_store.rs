@@ -14,15 +14,14 @@ use rightkit_vault_sync::{
 use rightkit_vault_sync_server::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
     AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState, CheckpointPrefetch,
-    ClaimOwnerResult, CompactBatchResult, CompleteRecoveryEnrollInput, DeviceRecord,
-    DeviceSessionLookup, EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow,
-    OpenPairSlotResult, PairMessageRow, PairSlotRow, PendingZoneWrite, PostPairMessageInput,
-    PostPairMessageResult, PrepareZoneResult, PruneReport, PutCheckpointResult, RecoveryBundleData,
-    RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow, RegisterRecoveryInput,
-    RegisterRecoveryResult, Result, RosterAppendSnapshot, RosterHead, RosterPage, RosterWriteGuard,
-    Scope, ServerError, StoredCheckpointRow, StoredLogRow, StoredV1Record, SyncStore,
-    TombstoneCandidate, ZoneCommitResult, ZoneInfo, ZoneSavePolicy, ZoneSavePrefetch,
-    ZoneWriteOutcome, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
+    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
+    EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
+    PairSlotRow, PendingZoneWrite, PostPairMessageInput, PostPairMessageResult, PrepareZoneResult,
+    PruneReport, PutCheckpointResult, RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow,
+    RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult, Result,
+    RosterAppendSnapshot, RosterHead, RosterPage, RosterWriteGuard, Scope, ServerError,
+    StoredCheckpointRow, StoredLogRow, StoredV1Record, SyncStore, ZoneCommitResult, ZoneInfo,
+    ZoneSavePolicy, ZoneSavePrefetch, ZoneWriteOutcome, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
@@ -424,18 +423,6 @@ struct V1RecordD1Row {
 struct VersionSeqRow {
     version: D1U64,
     seq: D1U64,
-}
-
-#[derive(Deserialize)]
-struct TombstoneD1Row {
-    app: String,
-    account_id: String,
-    zone: String,
-    name: String,
-    seq: D1U64,
-    version: D1U64,
-    #[serde(default)]
-    r2_key: Option<String>,
 }
 
 fn d1_to_i64(v: D1U64) -> Result<i64> {
@@ -3846,128 +3833,6 @@ impl SyncStore for D1SyncStore {
             out.insert(rec.name.clone(), rec);
         }
         Ok(out)
-    }
-
-    async fn select_compactable_tombstones(
-        &self,
-        cutoff_ms: i64,
-        limit: usize,
-    ) -> Result<Vec<TombstoneCandidate>> {
-        let stmt = self
-            .db
-            .prepare(
-                "SELECT app, account_id, zone, name, seq, version, r2_key
-                 FROM records
-                 WHERE deleted_at IS NOT NULL AND compacted_at IS NULL AND deleted_at < ?1
-                 LIMIT ?2",
-            )
-            .bind(&[
-                d1_i64(cutoff_ms)?,
-                d1_u64(u64::try_from(limit).map_err(|_| ServerError::Corrupt)?)?,
-            ])
-            .map_err(d1_err)?;
-        let rows: Vec<TombstoneD1Row> = stmt
-            .all()
-            .await
-            .map_err(d1_err)?
-            .results()
-            .map_err(d1_err)?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            out.push(TombstoneCandidate {
-                app: row.app,
-                account_id: row.account_id,
-                zone: row.zone,
-                name: row.name,
-                seq: row.seq.0,
-                version: row.version.0,
-                r2_key: row.r2_key,
-            });
-        }
-        Ok(out)
-    }
-
-    async fn apply_tombstone_compaction(
-        &self,
-        candidates: &[TombstoneCandidate],
-        now_ms: i64,
-    ) -> Result<CompactBatchResult> {
-        if candidates.is_empty() {
-            return Ok(CompactBatchResult::default());
-        }
-
-        let mut floors: BTreeMap<(&str, &str, &str), u64> = BTreeMap::new();
-        for c in candidates {
-            if c.r2_key.is_none() {
-                continue;
-            }
-            let key = (c.app.as_str(), c.account_id.as_str(), c.zone.as_str());
-            let entry = floors.entry(key).or_insert(0);
-            if c.seq > *entry {
-                *entry = c.seq;
-            }
-        }
-        let zone_count = floors.len();
-        let zones_raised = u64::try_from(zone_count).unwrap_or(0);
-
-        let mut stmts = Vec::with_capacity(zone_count.saturating_add(candidates.len()));
-        for ((app, account_id, zone), seq) in floors {
-            let stmt = self
-                .db
-                .prepare(
-                    "UPDATE zones SET floor_seq = MAX(floor_seq, ?4)
-                     WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
-                )
-                .bind(&[
-                    JsValue::from_str(app),
-                    JsValue::from_str(account_id),
-                    JsValue::from_str(zone),
-                    d1_u64(seq)?,
-                ])
-                .map_err(d1_err)?;
-            stmts.push(stmt);
-        }
-        for c in candidates {
-            let stmt = self
-                .db
-                .prepare(
-                    "UPDATE records
-                     SET size_bytes = CASE WHEN r2_key IS NULL THEN size_bytes ELSE 0 END,
-                         r2_key = NULL,
-                         compacted_at = ?5
-                     WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND name = ?4
-                       AND version = ?6 AND deleted_at IS NOT NULL AND compacted_at IS NULL",
-                )
-                .bind(&[
-                    JsValue::from_str(&c.app),
-                    JsValue::from_str(&c.account_id),
-                    JsValue::from_str(&c.zone),
-                    JsValue::from_str(&c.name),
-                    d1_i64(now_ms)?,
-                    d1_u64(c.version)?,
-                ])
-                .map_err(d1_err)?;
-            stmts.push(stmt);
-        }
-
-        let results = self.db.batch(stmts).await.map_err(d1_err)?;
-        let mut compacted = 0u64;
-        let mut deleted_r2_keys = Vec::new();
-        for (i, c) in candidates.iter().enumerate() {
-            let changed = d1_changes(results.get(zone_count.saturating_add(i)));
-            if changed > 0 {
-                compacted = compacted.saturating_add(1);
-                if let Some(key) = &c.r2_key {
-                    deleted_r2_keys.push(key.clone());
-                }
-            }
-        }
-
-        Ok(CompactBatchResult {
-            compacted,
-            zones_raised,
-            deleted_r2_keys,
-        })
     }
 }
 

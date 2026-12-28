@@ -1,19 +1,22 @@
 //! [`crate::SyncServer`] over HTTPS with `rightkit-http`: the routes and shapes of [`crate::wire`], carried by a first-party
-//! client.
+//! client with integrated device-session authentication.
 //!
-//! * **First party.** [`HttpSyncServer::first_party`] builds a `rightkit-http` client that may reach only the one
+//! * **First party.** [`HttpSyncServer::first_party_device`] builds a `rightkit-http` client that may reach only the one
 //!   worker host the app injects, only over HTTPS, with no redirects and no proxy unless the app builds its own
-//!   client and passes it to [`HttpSyncServer::with_client`]. The crate names no host of its own.
-//! * **Token.** The bearer token is read from the [`TokenSource`] before every call, so a refreshed token is used at
-//!   once. It is registered with the HTTP client as a secret and never appears in an error.
-//! * **Retries.** One call is one request. The HTTP client's own retry layer retries a GET after a 5xx or a connect
-//!   failure; it does not replay a POST (every POST here is idempotent by design, but the sync pass owns the retry
-//!   and its backoff, so a retry never happens twice).
+//!   client and passes it to [`HttpSyncServer::with_device_session`]. The crate names no host of its own.
+//! * **Device session.** Every request signs in with this device's key (`session`), renewing short-lived device tokens
+//!   as they expire. Until the server knows the device, the fallback [`TokenSource`] answers; if the server responds
+//!   `401 device_token_needed` to a fallback token, the cached negative sign-in window is cleared and the request is
+//!   retried once with a fresh device token.
+//! * **Retries.** One call is one request (plus at most one retry on `401 device_token_needed` after fallback auth).
+//!   The HTTP client's own retry layer retries a GET after a 5xx or a connect failure; it does not replay a POST
+//!   (every POST here is idempotent by design, but the sync pass owns the retry and its backoff, so a retry never
+//!   happens twice).
 use core::time::Duration;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use rightkit_http::{Client, ClientConfig, ErrorClass, HttpError, Request};
+use rightkit_http::{Client, ClientConfig, ErrorClass, HttpError, Request, Response};
 use zeroize::Zeroizing;
 
 use crate::identity::DeviceKeys;
@@ -23,7 +26,8 @@ use crate::wire::{millis, Answer, Carrier, WireServer, MAX_ANSWER_BYTES};
 
 pub use crate::wire::{base64_decode, base64_encode, error_for_status, push_chunks};
 
-/// Where the bearer token comes from. Called before every request; `None` or empty is `Refused(Auth(401))`.
+/// Where the fallback account bearer token comes from. Called before requests while the device is not yet signed in;
+/// `None` or empty is `Refused(Auth(401))`.
 pub type TokenSource = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// After a refused sign-in the stored token is used for this long before the next try.
@@ -32,7 +36,9 @@ const SESSION_RETRY: Duration = Duration::from_secs(60);
 /// One attachment, 50 MiB at most, on a slow line.
 const FILE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-struct DeviceTokenCache {
+/// First-party HTTP client paired with a device-key session cache and bounded 1x retry when a
+/// deviceless fallback account token receives `401 device_token_needed`.
+pub(crate) struct DeviceSession {
     client: Client,
     base: String,
     audience: String,
@@ -43,24 +49,55 @@ struct DeviceTokenCache {
     kept: Mutex<Option<(Option<Zeroizing<String>>, Instant)>>,
 }
 
-impl DeviceTokenCache {
-    fn new(
-        client: Client,
-        base: String,
-        audience: String,
-        account: String,
+impl DeviceSession {
+    pub(crate) fn first_party(
+        host: &str,
+        account: &str,
         keys: DeviceKeys,
         stored: TokenSource,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, TransportError> {
+        let host = checked_host(host)?;
+        let client = Client::new(ClientConfig::first_party(vec![host.clone()]).https_only(true));
+        let base = format!("https://{host}");
+        Ok(Self {
             client,
-            base,
-            audience,
-            account,
+            base: base.clone(),
+            audience: base,
+            account: account.to_string(),
             keys,
             stored,
             kept: Mutex::new(None),
+        })
+    }
+
+    pub(crate) fn with_client(
+        client: Client,
+        base_url: &str,
+        audience: &str,
+        account: &str,
+        keys: DeviceKeys,
+        stored: TokenSource,
+    ) -> Result<Self, TransportError> {
+        let base = checked_base_url(base_url)?;
+        let aud = checked_base_url(audience)?;
+        if !aud.starts_with("https://") {
+            return Err(TransportError::Rejected(
+                "the session audience must use https://".to_string(),
+            ));
         }
+        Ok(Self {
+            client,
+            base,
+            audience: aud,
+            account: account.to_string(),
+            keys,
+            stored,
+            kept: Mutex::new(None),
+        })
+    }
+
+    pub(crate) fn base(&self) -> &str {
+        &self.base
     }
 
     fn try_sign_in(&self) -> Option<(Zeroizing<String>, Duration)> {
@@ -110,6 +147,63 @@ impl DeviceTokenCache {
             }
         }
     }
+
+    /// Sends a request built by `build`, retrying once with a freshly signed-in device token if
+    /// the request used the fallback token and received `401 device_token_needed`.
+    /// Returns `None` if no non-empty bearer token is available.
+    pub(crate) fn send(
+        &self,
+        build: impl Fn() -> Request,
+        cap: usize,
+    ) -> Option<Result<Response, HttpError>> {
+        let (token, used_fallback) = match self.current() {
+            Some((token, used_fallback)) if !token.is_empty() => (token, used_fallback),
+            _ => return None,
+        };
+        let req = build().bearer(&token).max_response_bytes(cap);
+        let response = match self.client.send_any(&req) {
+            Ok(resp) => resp,
+            Err(err) => return Some(Err(err)),
+        };
+        if response.status == 401 && used_fallback && is_device_token_needed(&response.body) {
+            if let Some(device_token) = self.refresh_after_device_token_needed() {
+                let retry_req = build().bearer(&device_token).max_response_bytes(cap);
+                return Some(self.client.send_any(&retry_req));
+            }
+        }
+        Some(Ok(response))
+    }
+
+    /// Sends a request carrying a large owned body (e.g. up to 50 MiB sealed attachment),
+    /// copying `body` ONLY when sending with a fallback token that may trigger the 1x retry.
+    pub(crate) fn send_with_body(
+        &self,
+        build: impl Fn(Vec<u8>) -> Request,
+        body: Vec<u8>,
+        cap: usize,
+    ) -> Option<Result<Response, HttpError>> {
+        let (token, used_fallback) = match self.current() {
+            Some((token, used_fallback)) if !token.is_empty() => (token, used_fallback),
+            _ => return None,
+        };
+        let retry_body = used_fallback.then(|| body.clone());
+        let req = build(body).bearer(&token).max_response_bytes(cap);
+        let response = match self.client.send_any(&req) {
+            Ok(resp) => resp,
+            Err(err) => return Some(Err(err)),
+        };
+        if response.status == 401 && used_fallback && is_device_token_needed(&response.body) {
+            if let Some(retry_body) = retry_body {
+                if let Some(device_token) = self.refresh_after_device_token_needed() {
+                    let retry_req = build(retry_body)
+                        .bearer(&device_token)
+                        .max_response_bytes(cap);
+                    return Some(self.client.send_any(&retry_req));
+                }
+            }
+        }
+        Some(Ok(response))
+    }
 }
 
 fn is_device_token_needed(body: &[u8]) -> bool {
@@ -124,26 +218,15 @@ fn is_device_token_needed(body: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
-/// Carries requests to `https://{host}` with the token of a [`TokenSource`] or an integrated
-/// device-session token cache that retries once on `401 device_token_needed`.
+/// Carries requests to the sync worker over a [`DeviceSession`], retrying once when a deviceless
+/// fallback account token receives `401 device_token_needed`.
 pub struct HttpCarrier {
-    client: Client,
-    base: String,
-    token: Option<TokenSource>,
-    session: Option<Arc<DeviceTokenCache>>,
+    session: DeviceSession,
 }
 
 pub type HttpSyncServer = WireServer<HttpCarrier>;
 
 impl HttpSyncServer {
-    /// A server at `https://{host}` reached through a first-party client: only `host`, only HTTPS. `host` is a bare
-    /// DNS name (no scheme, port, path or user info).
-    pub fn first_party(host: &str, token: TokenSource) -> Result<HttpSyncServer, TransportError> {
-        let host = checked_host(host)?;
-        let client = Client::new(ClientConfig::first_party(vec![host.clone()]).https_only(true));
-        HttpSyncServer::with_client(client, &host, token)
-    }
-
     /// A first-party HTTPS server integrated with device-key sign-in and bounded 1x retry when a
     /// deviceless fallback account token receives `401 device_token_needed` (for example right
     /// after bootstrap or pairing finishes).
@@ -153,39 +236,8 @@ impl HttpSyncServer {
         keys: DeviceKeys,
         stored: TokenSource,
     ) -> Result<HttpSyncServer, TransportError> {
-        let host = checked_host(host)?;
-        let client = Client::new(ClientConfig::first_party(vec![host.clone()]).https_only(true));
-        let base = format!("https://{host}");
-        let session = Arc::new(DeviceTokenCache::new(
-            client.clone(),
-            base.clone(),
-            base.clone(),
-            account.to_string(),
-            keys,
-            stored,
-        ));
-        Ok(WireServer::new(HttpCarrier {
-            client,
-            base,
-            token: None,
-            session: Some(session),
-        }))
-    }
-
-    /// The same with a client the app configured (a proxy, trust roots, timeouts). The client's address policy is
-    /// the app's responsibility; this crate only ever builds `https://{host}` URLs.
-    pub fn with_client(
-        client: Client,
-        host: &str,
-        token: TokenSource,
-    ) -> Result<HttpSyncServer, TransportError> {
-        let host = checked_host(host)?;
-        Ok(WireServer::new(HttpCarrier {
-            client,
-            base: format!("https://{host}"),
-            token: Some(token),
-            session: None,
-        }))
+        let session = DeviceSession::first_party(host, account, keys, stored)?;
+        Ok(WireServer::new(HttpCarrier { session }))
     }
 
     /// Same as [`HttpSyncServer::first_party_device`], with a caller-configured client, base URL
@@ -199,27 +251,9 @@ impl HttpSyncServer {
         keys: DeviceKeys,
         stored: TokenSource,
     ) -> Result<HttpSyncServer, TransportError> {
-        let base = checked_base_url(base_url)?;
-        let aud = checked_base_url(audience)?;
-        if !aud.starts_with("https://") {
-            return Err(TransportError::Rejected(
-                "the session audience must use https://".to_string(),
-            ));
-        }
-        let session = Arc::new(DeviceTokenCache::new(
-            client.clone(),
-            base.clone(),
-            aud,
-            account.to_string(),
-            keys,
-            stored,
-        ));
-        Ok(WireServer::new(HttpCarrier {
-            client,
-            base,
-            token: None,
-            session: Some(session),
-        }))
+        let session =
+            DeviceSession::with_client(client, base_url, audience, account, keys, stored)?;
+        Ok(WireServer::new(HttpCarrier { session }))
     }
 }
 
@@ -246,7 +280,7 @@ impl Carrier for HttpCarrier {
         json: Option<Vec<u8>>,
     ) -> Result<Answer, TransportError> {
         self.exchange(
-            || request(&self.base, post, path, json.clone()),
+            || request(self.session.base(), post, path, json.clone()),
             MAX_ANSWER_BYTES,
         )
     }
@@ -257,41 +291,19 @@ impl Carrier for HttpCarrier {
 }
 
 impl HttpCarrier {
-    fn next_token(&self) -> Option<(String, bool)> {
-        if let Some(session) = &self.session {
-            return session.current();
+    fn no_token() -> TransportError {
+        TransportError::Refused {
+            code: RefusalCode::Auth(401),
+            message: "no sync token".to_string(),
         }
-        self.token
-            .as_ref()
-            .and_then(|src| (src)())
-            .map(|t| (t, false))
     }
 
     fn exchange(&self, build: impl Fn() -> Request, cap: usize) -> Result<Answer, TransportError> {
-        let (token, used_fallback) = match self.next_token() {
-            Some((token, used_fallback)) if !token.is_empty() => (token, used_fallback),
-            _ => {
-                return Err(TransportError::Refused {
-                    code: RefusalCode::Auth(401),
-                    message: "no sync token".to_string(),
-                })
-            }
-        };
-        let req = build().bearer(&token).max_response_bytes(cap);
-        let response = self.client.send_any(&req).map_err(transport_error)?;
-        if response.status == 401 && used_fallback && is_device_token_needed(&response.body) {
-            if let Some(session) = &self.session {
-                if let Some(device_token) = session.refresh_after_device_token_needed() {
-                    let retry_req = build().bearer(&device_token).max_response_bytes(cap);
-                    let retry_resp = self.client.send_any(&retry_req).map_err(transport_error)?;
-                    return Ok(Answer {
-                        status: retry_resp.status,
-                        retry_after: retry_resp.retry_after(),
-                        body: retry_resp.body,
-                    });
-                }
-            }
-        }
+        let response = self
+            .session
+            .send(build, cap)
+            .ok_or_else(Self::no_token)?
+            .map_err(transport_error)?;
         Ok(Answer {
             status: response.status,
             retry_after: response.retry_after(),
@@ -299,12 +311,7 @@ impl HttpCarrier {
         })
     }
 
-    fn file_call(
-        &self,
-        build: impl Fn() -> Request,
-        cap: usize,
-    ) -> Result<Vec<u8>, TransportError> {
-        let answer = self.exchange(build, cap)?;
+    fn file_answer(answer: Answer) -> Result<Vec<u8>, TransportError> {
         if (200..300).contains(&answer.status) {
             return Ok(answer.body);
         }
@@ -314,6 +321,14 @@ impl HttpCarrier {
             &answer.body,
             answer.retry_after,
         ))
+    }
+
+    fn file_call(
+        &self,
+        build: impl Fn() -> Request,
+        cap: usize,
+    ) -> Result<Vec<u8>, TransportError> {
+        Self::file_answer(self.exchange(build, cap)?)
     }
 }
 
@@ -328,7 +343,7 @@ impl FileStore for HttpCarrier {
             files: Vec<StoredFile>,
         }
         let body = self.file_call(
-            || request(&self.base, false, "/v2/files", None),
+            || request(self.session.base(), false, "/v2/files", None),
             MAX_ANSWER_BYTES,
         )?;
         let listed: Listed = serde_json::from_slice(&body).map_err(|_| unreadable())?;
@@ -339,23 +354,33 @@ impl FileStore for HttpCarrier {
         let cap = usize::try_from(size).map_err(|_| unreadable())?;
         let path = format!("/v2/files/{id}");
         self.file_call(
-            || request(&self.base, false, &path, None).timeout(FILE_TIMEOUT),
+            || request(self.session.base(), false, &path, None).timeout(FILE_TIMEOUT),
             cap,
         )
     }
 
     fn put(&self, id: &str, sha256_hex: &str, sealed: Vec<u8>) -> Result<(), TransportError> {
         let path = format!("/v2/files/{id}");
-        self.file_call(
-            || {
-                request(&self.base, true, &path, None)
-                    .header("content-type", "application/octet-stream")
-                    .header("x-rightkit-sha256", sha256_hex)
-                    .timeout(FILE_TIMEOUT)
-                    .body(sealed.clone())
-            },
-            MAX_ANSWER_BYTES,
-        )
+        let response = self
+            .session
+            .send_with_body(
+                |body| {
+                    request(self.session.base(), true, &path, None)
+                        .header("content-type", "application/octet-stream")
+                        .header("x-rightkit-sha256", sha256_hex)
+                        .timeout(FILE_TIMEOUT)
+                        .body(body)
+                },
+                sealed,
+                MAX_ANSWER_BYTES,
+            )
+            .ok_or_else(Self::no_token)?
+            .map_err(transport_error)?;
+        Self::file_answer(Answer {
+            status: response.status,
+            retry_after: response.retry_after(),
+            body: response.body,
+        })
         .map(|_| ())
     }
 
@@ -363,33 +388,18 @@ impl FileStore for HttpCarrier {
         let json =
             serde_json::to_vec(&serde_json::json!({ "ids": ids })).map_err(|_| unreadable())?;
         self.file_call(
-            || request(&self.base, true, "/v2/files/delete", Some(json.clone())),
+            || {
+                request(
+                    self.session.base(),
+                    true,
+                    "/v2/files/delete",
+                    Some(json.clone()),
+                )
+            },
             MAX_ANSWER_BYTES,
         )
         .map(|_| ())
     }
-}
-
-/// Tokens this device gets by signing in with its own key (`session`), renewed as they run out. While the server does
-/// not know the device yet (the first device of an account, before its roster is there), or refuses, `stored` answers.
-pub fn device_tokens(
-    host: &str,
-    account: &str,
-    keys: DeviceKeys,
-    stored: TokenSource,
-) -> Result<TokenSource, TransportError> {
-    let host = checked_host(host)?;
-    let client = Client::new(ClientConfig::first_party(vec![host.clone()]).https_only(true));
-    let base = format!("https://{host}");
-    let cache = DeviceTokenCache::new(
-        client,
-        base.clone(),
-        base,
-        account.to_string(),
-        keys,
-        stored,
-    );
-    Ok(Box::new(move || cache.current().map(|(tok, _)| tok)))
 }
 
 fn checked_base_url(raw: &str) -> Result<String, TransportError> {

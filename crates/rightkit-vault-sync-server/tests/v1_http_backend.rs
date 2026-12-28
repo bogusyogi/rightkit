@@ -160,7 +160,6 @@ async fn two_device_rightkit_sync_http_backend_full_lifecycle(
     env.insert("SYNC_JWT_SECRET".to_owned(), SECRET.to_owned());
     env.insert("ALLOWED_APPS".to_owned(), "prana".to_owned());
     env.insert("BLOB_SPILL_BYTES".to_owned(), "64".to_owned());
-    env.insert("TOMBSTONE_COMPACT_DAYS".to_owned(), "10".to_owned());
     let cfg = SelfHostConfig::from_env_lookup(|k| env.get(k).cloned())?;
     let running = serve_selfhost_with_clock(cfg, clock).await?;
     let base_url = format!("http://{}", running.addr());
@@ -296,16 +295,18 @@ async fn two_device_rightkit_sync_http_backend_full_lifecycle(
         .map_err(std::io::Error::other)?
     };
 
-    // 4. Device A pulls Device B's update and writes inline + spilled tombstones.
+    // 4. Device A pulls Device B's update and writes inline + spilled tombstones;
+    //    Device B also deletes a record (`note:large`) and Device A observes B's deletion!
     let inline_tomb_bytes = b"sealed-tombstone-inline".to_vec();
     let spilled_tomb_bytes = vec![0x55u8; 200];
-    {
+    let b_delete_tomb_bytes = b"sealed-delete-of-large-from-b".to_vec();
+    let token_after_a_tombs: Vec<u8> = {
         let a = Arc::clone(&dev_a);
         let expected_v2 = updated_bytes.clone();
         let inline_tomb = inline_tomb_bytes.clone();
         let spilled_tomb = spilled_tomb_bytes.clone();
         let since = token_before_compaction.clone();
-        tokio::task::spawn_blocking(move || -> core::result::Result<(), String> {
+        tokio::task::spawn_blocking(move || -> core::result::Result<Vec<u8>, String> {
             let delta = a.fetch_changes(Some(&since)).map_err(|e| e.to_string())?;
             let rec = delta
                 .records
@@ -342,34 +343,81 @@ async fn two_device_rightkit_sync_http_backend_full_lifecycle(
             if tomb_out.iter().any(|o| o.result.is_err()) {
                 return Err(format!("tombstone save failed: {tomb_out:?}"));
             }
+            let after_a = a.fetch_changes(None).map_err(|e| e.to_string())?;
+            after_a
+                .new_token
+                .ok_or_else(|| "missing token after A tombstones".to_owned())
+        })
+        .await?
+        .map_err(std::io::Error::other)?
+    };
+
+    // Device B deletes `note:large` and Device A receives that deletion via incremental fetch_changes!
+    {
+        let b = Arc::clone(&dev_b);
+        let a = Arc::clone(&dev_a);
+        let del_bytes = b_delete_tomb_bytes.clone();
+        let since_a = token_after_a_tombs;
+        tokio::task::spawn_blocking(move || -> core::result::Result<(), String> {
+            let cur = b
+                .fetch_record("note:large")
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "missing note:large before B delete".to_owned())?;
+            let tag = cur
+                .change_tag
+                .as_deref()
+                .ok_or_else(|| "missing change_tag on note:large".to_owned())?;
+            let del_out = b
+                .save_records(
+                    &[sealed_record(
+                        "Note",
+                        "note:large",
+                        NOW_MS + 20,
+                        Some(NOW_MS + 20),
+                        del_bytes.clone(),
+                        Some(tag),
+                    )],
+                    SavePolicy::IfServerUnchanged,
+                )
+                .map_err(|e| e.to_string())?;
+            if del_out.first().is_none_or(|o| o.result.is_err()) {
+                return Err(format!("Device B delete failed: {del_out:?}"));
+            }
+
+            let delta_a = a.fetch_changes(Some(&since_a)).map_err(|e| e.to_string())?;
+            let deleted_on_a = delta_a
+                .records
+                .iter()
+                .find(|r| r.record_name == "note:large")
+                .ok_or_else(|| {
+                    "Device A did not receive Device B's deletion of note:large".to_owned()
+                })?;
+            if deleted_on_a.get(field::DELETED_AT) != Some(&FieldValue::Date(NOW_MS + 20)) {
+                return Err(format!("missing deleted_at on Device A: {deleted_on_a:?}"));
+            }
+            if deleted_on_a.get("enc") != Some(&FieldValue::Bytes(del_bytes)) {
+                return Err("Device B tombstone enc mismatch on Device A".to_owned());
+            }
             Ok(())
         })
         .await?
         .map_err(std::io::Error::other)?;
     }
 
-    // 5. Advance clock +11 days (> 10-day threshold) and run scheduled compaction!
-    let later_ms = NOW_MS + 11 * DAY_MS;
+    // 5. Advance clock +365 days far in the future and run scheduled housekeeping:
+    //    both inline AND spilled tombstones MUST keep their sealed `enc` intact on replay!
+    let later_ms = NOW_MS + 365 * DAY_MS;
     clock_val.store(later_ms, Ordering::SeqCst);
-    let sched = running.run_scheduled().await?;
-    assert_eq!(sched.compacted.compacted, 2);
-    assert_eq!(sched.compacted.zones_raised, 1);
-    assert_eq!(sched.compacted.blobs_deleted, 1);
+    let _pruned = running.run_scheduled().await?;
 
-    // Refresh JWT for later_ms, then verify Device B's old cursor returns `SyncError::TokenExpired`
-    // and replaying from start returns intact inline tombstone + compacted spilled tombstone!
+    // Refresh JWT for later_ms, then verify Device B's full replay returns BOTH inline and spilled
+    // tombstone `enc` payloads intact, and verify `floor_seq` enforcement still returns 410 TokenExpired!
     tok_src.set(mint_v1_jwt(SECRET, "prana", "alice", later_ms / 1000)?);
     {
         let b = Arc::clone(&dev_b);
-        let old_tok = token_before_compaction;
         let expected_inline_tomb = inline_tomb_bytes;
+        let expected_spilled_tomb = spilled_tomb_bytes;
         tokio::task::spawn_blocking(move || -> core::result::Result<(), String> {
-            let stale = b.fetch_changes(Some(&old_tok));
-            if !matches!(stale, Err(SyncError::TokenExpired)) {
-                return Err(format!(
-                    "expected TokenExpired after compaction, got {stale:?}"
-                ));
-            }
             let replay = b.fetch_changes(None).map_err(|e| e.to_string())?;
             let inline_rec = replay
                 .records
@@ -377,15 +425,47 @@ async fn two_device_rightkit_sync_http_backend_full_lifecycle(
                 .find(|r| r.record_name == "tomb:inline")
                 .ok_or_else(|| "missing tomb:inline in replay".to_owned())?;
             if inline_rec.get("enc") != Some(&FieldValue::Bytes(expected_inline_tomb)) {
-                return Err("inline tombstone enc was altered by compaction".to_owned());
+                return Err("inline tombstone enc was altered after run_scheduled".to_owned());
             }
             let spilled_rec = replay
                 .records
                 .iter()
                 .find(|r| r.record_name == "tomb:spilled")
                 .ok_or_else(|| "missing tomb:spilled in replay".to_owned())?;
-            if spilled_rec.get("enc").is_some() {
-                return Err("spilled tombstone enc should be cleared after compaction".to_owned());
+            if spilled_rec.get("enc") != Some(&FieldValue::Bytes(expected_spilled_tomb)) {
+                return Err(
+                    "spilled tombstone enc MUST remain intact after run_scheduled".to_owned(),
+                );
+            }
+            Ok(())
+        })
+        .await?
+        .map_err(std::io::Error::other)?;
+    }
+
+    // Verify `zones.floor_seq` enforcement still answers `410 token_expired` (`SyncError::TokenExpired`)
+    // when a zone carries a raised floor (e.g., opened from an existing database with floor_seq > 0).
+    {
+        let db_path = tmp.path.join("shard-0.sqlite");
+        let conn = rightkit_db::rusqlite::Connection::open(&db_path)?;
+        conn.execute(
+            "UPDATE zones SET floor_seq = last_seq WHERE app = 'prana' AND account_id = 'alice' AND zone = 'notes'",
+            [],
+        )?;
+        drop(conn);
+
+        let b = Arc::clone(&dev_b);
+        let old_tok = token_before_compaction;
+        tokio::task::spawn_blocking(move || -> core::result::Result<(), String> {
+            let stale = b.fetch_changes(Some(&old_tok));
+            if !matches!(stale, Err(SyncError::TokenExpired)) {
+                return Err(format!(
+                    "expected TokenExpired for cursor below floor_seq, got {stale:?}"
+                ));
+            }
+            let replay = b.fetch_changes(None).map_err(|e| e.to_string())?;
+            if replay.records.is_empty() {
+                return Err("expected full replay to succeed after 410 TokenExpired".to_owned());
             }
             Ok(())
         })
@@ -409,5 +489,660 @@ async fn two_device_rightkit_sync_http_backend_full_lifecycle(
     }
 
     running.shutdown().await?;
+    Ok(())
+}
+
+/// Deterministic BOTH-orders test for concurrent spilled-body overwrites on real SQLite + `FsBlobStore`:
+/// - Request X rewrites record `rec:race` with the SAME spilled body `A` (overwrite).
+/// - Request Y rewrites record `rec:race` with a NEW spilled body `B` (overwrite), deleting `prev_r2_key` (`K0`) after commit.
+/// Because every spill key includes 128 random bits and `put_if_absent` is always executed, X's key
+/// `KX` never aliases `K0` and Y deleting `K0` never breaks X's row in either commit order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use data_encoding::BASE64;
+    use rightkit_vault_sync::{DeviceId, Hash, Roster, RosterEntry, SignedCheckpoint};
+    use rightkit_vault_sync_server::{
+        AdmissionSnapshot, AppendRosterResult, AppendRowResult, CallerGuard, CheckpointPrefetch,
+        ClaimOwnerResult, CompleteRecoveryEnrollInput, DalekVerifier, DeviceSessionLookup,
+        EraseDbCounts, EraseState, FsBlobStore, HttpRequest, LogHead, LogSnapshot, NewLogRow,
+        OpenPairSlotResult, PairMessageRow, PairSlotRow, PendingZoneWrite, PostPairMessageInput,
+        PostPairMessageResult, PrepareZoneResult, PruneReport, PutCheckpointResult,
+        RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow,
+        RegisterRecoveryInput, RegisterRecoveryResult, Result as ServerResult,
+        RosterAppendSnapshot, RosterPage, RosterWriteGuard, Scope, ServiceConfig, SqliteSyncStore,
+        StoredCheckpointRow, StoredLogRow, StoredV1Record, SyncService, SyncStore,
+        ZoneCommitResult, ZoneInfo, ZoneSavePrefetch,
+    };
+    use tokio::sync::Notify;
+
+    /// Wraps `SqliteSyncStore` so a designated writer pauses right after prefetch (and `put_if_absent`)
+    /// until the rival writer has committed and deleted `prev_r2_key`.
+    struct HookedSqliteStore {
+        inner: SqliteSyncStore,
+        gate: Mutex<Option<CommitGate>>,
+    }
+
+    struct CommitGate {
+        target_len: u64,
+        hit_commit: Arc<Notify>,
+        allow_commit: Arc<Notify>,
+    }
+
+    impl HookedSqliteStore {
+        fn new(inner: SqliteSyncStore) -> Self {
+            Self {
+                inner,
+                gate: Mutex::new(None),
+            }
+        }
+
+        fn arm(&self, target_len: u64) -> (Arc<Notify>, Arc<Notify>) {
+            let hit = Arc::new(Notify::new());
+            let allow = Arc::new(Notify::new());
+            if let Ok(mut g) = self.gate.lock() {
+                *g = Some(CommitGate {
+                    target_len,
+                    hit_commit: Arc::clone(&hit),
+                    allow_commit: Arc::clone(&allow),
+                });
+            }
+            (hit, allow)
+        }
+    }
+
+    #[async_trait(?Send)]
+    impl SyncStore for HookedSqliteStore {
+        async fn load_roster(&self, scope: &Scope) -> ServerResult<Option<Roster>> {
+            self.inner.load_roster(scope).await
+        }
+        async fn load_admission_snapshot(
+            &self,
+            scope: &Scope,
+            caller_device: Option<&DeviceId>,
+            check_owner: bool,
+            rate_window_start: i64,
+            rate_cost: u64,
+        ) -> ServerResult<AdmissionSnapshot> {
+            self.inner
+                .load_admission_snapshot(
+                    scope,
+                    caller_device,
+                    check_owner,
+                    rate_window_start,
+                    rate_cost,
+                )
+                .await
+        }
+        async fn bump_throttle(
+            &self,
+            scope_name: &str,
+            key: &str,
+            window_start: i64,
+        ) -> ServerResult<u64> {
+            self.inner
+                .bump_throttle(scope_name, key, window_start)
+                .await
+        }
+        async fn claim_owner(
+            &self,
+            scope: &Scope,
+            entry: &RosterEntry,
+            hash: &Hash,
+            entry_json: &str,
+            now_ms: i64,
+        ) -> ServerResult<ClaimOwnerResult> {
+            self.inner
+                .claim_owner(scope, entry, hash, entry_json, now_ms)
+                .await
+        }
+        async fn list_roster_page(
+            &self,
+            scope: &Scope,
+            after: u64,
+            limit: usize,
+        ) -> ServerResult<RosterPage> {
+            self.inner.list_roster_page(scope, after, limit).await
+        }
+        async fn load_roster_append_snapshot(
+            &self,
+            scope: &Scope,
+            entry: &RosterEntry,
+        ) -> ServerResult<RosterAppendSnapshot> {
+            self.inner.load_roster_append_snapshot(scope, entry).await
+        }
+        async fn append_roster_entry(
+            &self,
+            scope: &Scope,
+            guard: RosterWriteGuard<'_>,
+            entry: &RosterEntry,
+            hash: &Hash,
+            entry_json: &str,
+            now_ms: i64,
+        ) -> ServerResult<AppendRosterResult> {
+            self.inner
+                .append_roster_entry(scope, guard, entry, hash, entry_json, now_ms)
+                .await
+        }
+        async fn store_device_challenge(
+            &self,
+            scope: &Scope,
+            challenge_hex: &str,
+            device: &DeviceId,
+            created_at: i64,
+            expires_at: i64,
+        ) -> ServerResult<()> {
+            self.inner
+                .store_device_challenge(scope, challenge_hex, device, created_at, expires_at)
+                .await
+        }
+        async fn consume_device_challenge(
+            &self,
+            scope: &Scope,
+            challenge_hex: &str,
+            device: &DeviceId,
+            now_ms: i64,
+            check_owner: bool,
+        ) -> ServerResult<DeviceSessionLookup> {
+            self.inner
+                .consume_device_challenge(scope, challenge_hex, device, now_ms, check_owner)
+                .await
+        }
+        async fn load_log_snapshot(
+            &self,
+            scope: &Scope,
+            candidate_op_ids: &[String],
+        ) -> ServerResult<LogSnapshot> {
+            self.inner.load_log_snapshot(scope, candidate_op_ids).await
+        }
+        async fn load_log_head(&self, scope: &Scope) -> ServerResult<LogHead> {
+            self.inner.load_log_head(scope).await
+        }
+        async fn load_floors(&self, scope: &Scope) -> ServerResult<BTreeMap<DeviceId, u64>> {
+            self.inner.load_floors(scope).await
+        }
+        async fn load_link_at(&self, scope: &Scope, seq: u64) -> ServerResult<Option<Hash>> {
+            self.inner.load_link_at(scope, seq).await
+        }
+        async fn find_op_by_id(
+            &self,
+            scope: &Scope,
+            op_id: &str,
+        ) -> ServerResult<Option<(u64, Hash)>> {
+            self.inner.find_op_by_id(scope, op_id).await
+        }
+        async fn append_log_row(
+            &self,
+            scope: &Scope,
+            row: &NewLogRow,
+        ) -> ServerResult<AppendRowResult> {
+            self.inner.append_log_row(scope, row).await
+        }
+        async fn read_log_page(
+            &self,
+            scope: &Scope,
+            after_seq: u64,
+            limit: usize,
+        ) -> ServerResult<Vec<StoredLogRow>> {
+            self.inner.read_log_page(scope, after_seq, limit).await
+        }
+        async fn load_erased_at(&self, scope: &Scope) -> ServerResult<Option<i64>> {
+            self.inner.load_erased_at(scope).await
+        }
+        async fn has_any_device(&self, scope: &Scope) -> ServerResult<bool> {
+            self.inner.has_any_device(scope).await
+        }
+        async fn load_deployment_owner(&self) -> ServerResult<Option<(String, String)>> {
+            self.inner.load_deployment_owner().await
+        }
+        async fn load_checkpoint_prefetch(
+            &self,
+            scope: &Scope,
+            cp: &SignedCheckpoint,
+        ) -> ServerResult<CheckpointPrefetch> {
+            self.inner.load_checkpoint_prefetch(scope, cp).await
+        }
+        async fn put_checkpoint(
+            &self,
+            scope: &Scope,
+            cp: &SignedCheckpoint,
+            body_json: &str,
+            erase_cutoff_ms: i64,
+            now_ms: i64,
+        ) -> ServerResult<PutCheckpointResult> {
+            self.inner
+                .put_checkpoint(scope, cp, body_json, erase_cutoff_ms, now_ms)
+                .await
+        }
+        async fn list_checkpoints(&self, scope: &Scope) -> ServerResult<Vec<StoredCheckpointRow>> {
+            self.inner.list_checkpoints(scope).await
+        }
+        async fn open_pair_slot(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            slot: &str,
+            secret_hash: &Hash,
+            now_ms: i64,
+            expires_at: i64,
+        ) -> ServerResult<OpenPairSlotResult> {
+            self.inner
+                .open_pair_slot(scope, caller, slot, secret_hash, now_ms, expires_at)
+                .await
+        }
+        async fn get_pair_slot(&self, slot: &str) -> ServerResult<Option<PairSlotRow>> {
+            self.inner.get_pair_slot(slot).await
+        }
+        async fn post_pair_message(
+            &self,
+            input: PostPairMessageInput<'_>,
+        ) -> ServerResult<PostPairMessageResult> {
+            self.inner.post_pair_message(input).await
+        }
+        async fn get_pair_slot_and_messages(
+            &self,
+            slot: &str,
+            after: u64,
+            limit: u64,
+        ) -> ServerResult<(Option<PairSlotRow>, Vec<PairMessageRow>)> {
+            self.inner
+                .get_pair_slot_and_messages(slot, after, limit)
+                .await
+        }
+        async fn shorten_pair_slot_expiry(
+            &self,
+            slot: &str,
+            new_expires_at: i64,
+        ) -> ServerResult<()> {
+            self.inner
+                .shorten_pair_slot_expiry(slot, new_expires_at)
+                .await
+        }
+        async fn delete_pair_slot(&self, slot: &str) -> ServerResult<()> {
+            self.inner.delete_pair_slot(slot).await
+        }
+        async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> ServerResult<u64> {
+            self.inner.record_recovery_failure(scope, now_ms).await
+        }
+        async fn store_recovery_challenge(
+            &self,
+            scope: &Scope,
+            kind: &str,
+            challenge_hex: &str,
+            lookup: &str,
+            created_at: i64,
+            expires_at: i64,
+        ) -> ServerResult<Option<String>> {
+            self.inner
+                .store_recovery_challenge(
+                    scope,
+                    kind,
+                    challenge_hex,
+                    lookup,
+                    created_at,
+                    expires_at,
+                )
+                .await
+        }
+        async fn consume_recovery_challenge(
+            &self,
+            scope: &Scope,
+            kind: &str,
+            challenge_hex: &str,
+            lookup: &str,
+            now_ms: i64,
+        ) -> ServerResult<Option<RecoveryChallengeConsumed>> {
+            self.inner
+                .consume_recovery_challenge(scope, kind, challenge_hex, lookup, now_ms)
+                .await
+        }
+        async fn update_recovery_webauthn(
+            &self,
+            scope: &Scope,
+            webauthn_json: &str,
+        ) -> ServerResult<()> {
+            self.inner
+                .update_recovery_webauthn(scope, webauthn_json)
+                .await
+        }
+        async fn store_recovery_session(
+            &self,
+            scope: &Scope,
+            token_hash_hex: &str,
+            generation: u64,
+            now_ms: i64,
+            expires_at: i64,
+        ) -> ServerResult<bool> {
+            self.inner
+                .store_recovery_session(scope, token_hash_hex, generation, now_ms, expires_at)
+                .await
+        }
+        async fn lookup_recovery_session(
+            &self,
+            app: &str,
+            token_hash_hex: &str,
+            now_ms: i64,
+        ) -> ServerResult<Option<RecoverySessionRow>> {
+            self.inner
+                .lookup_recovery_session(app, token_hash_hex, now_ms)
+                .await
+        }
+        async fn load_recovery_bundle(&self, scope: &Scope) -> ServerResult<RecoveryBundleData> {
+            self.inner.load_recovery_bundle(scope).await
+        }
+        async fn load_recovery_row(&self, scope: &Scope) -> ServerResult<Option<RecoveryRow>> {
+            self.inner.load_recovery_row(scope).await
+        }
+        async fn claim_recovery_enroll(
+            &self,
+            scope: &Scope,
+            generation: u64,
+            now_ms: i64,
+        ) -> ServerResult<bool> {
+            self.inner
+                .claim_recovery_enroll(scope, generation, now_ms)
+                .await
+        }
+        async fn release_recovery_enroll(
+            &self,
+            scope: &Scope,
+            generation: u64,
+            claimed_at: i64,
+        ) -> ServerResult<()> {
+            self.inner
+                .release_recovery_enroll(scope, generation, claimed_at)
+                .await
+        }
+        async fn complete_recovery_enroll(
+            &self,
+            scope: &Scope,
+            input: CompleteRecoveryEnrollInput<'_>,
+        ) -> ServerResult<u64> {
+            self.inner.complete_recovery_enroll(scope, input).await
+        }
+        async fn register_recovery(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            input: RegisterRecoveryInput<'_>,
+        ) -> ServerResult<RegisterRecoveryResult> {
+            self.inner.register_recovery(scope, caller, input).await
+        }
+        async fn load_erase_state(&self, scope: &Scope) -> ServerResult<EraseState> {
+            self.inner.load_erase_state(scope).await
+        }
+        async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> ServerResult<u64> {
+            self.inner.mark_account_erased(scope, now_ms).await
+        }
+        async fn delete_account_rows(&self, scope: &Scope) -> ServerResult<EraseDbCounts> {
+            self.inner.delete_account_rows(scope).await
+        }
+        async fn clear_erase_pending(&self, scope: &Scope, erase_gen: u64) -> ServerResult<()> {
+            self.inner.clear_erase_pending(scope, erase_gen).await
+        }
+        async fn prune_housekeeping(
+            &self,
+            now_ms: i64,
+            erase_marker_ttl_ms: i64,
+        ) -> ServerResult<PruneReport> {
+            self.inner
+                .prune_housekeeping(now_ms, erase_marker_ttl_ms)
+                .await
+        }
+        async fn charge_rate_limit(
+            &self,
+            scope: &Scope,
+            window_start: i64,
+            cost: u64,
+        ) -> ServerResult<u64> {
+            self.inner
+                .charge_rate_limit(scope, window_start, cost)
+                .await
+        }
+        async fn prepare_zone(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            zone: &str,
+            max_zones: u64,
+            now_ms: i64,
+        ) -> ServerResult<PrepareZoneResult> {
+            self.inner
+                .prepare_zone(scope, caller, zone, max_zones, now_ms)
+                .await
+        }
+        async fn fetch_zone_changes(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            since: u64,
+            limit: usize,
+        ) -> ServerResult<Option<(ZoneInfo, Vec<StoredV1Record>)>> {
+            self.inner
+                .fetch_zone_changes(scope, zone, since, limit)
+                .await
+        }
+        async fn fetch_zone_record(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            name: &str,
+        ) -> ServerResult<Option<(ZoneInfo, Option<StoredV1Record>)>> {
+            self.inner.fetch_zone_record(scope, zone, name).await
+        }
+        async fn load_zone_save_prefetch(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            names: &[String],
+        ) -> ServerResult<ZoneSavePrefetch> {
+            self.inner.load_zone_save_prefetch(scope, zone, names).await
+        }
+        async fn commit_zone_writes(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            zone: &str,
+            writes: &[PendingZoneWrite],
+            now_ms: i64,
+        ) -> ServerResult<ZoneCommitResult> {
+            let pause = {
+                let mut g = self
+                    .gate
+                    .lock()
+                    .map_err(|_| rightkit_vault_sync_server::ServerError::Corrupt)?;
+                let matches = g.as_ref().is_some_and(|gate| {
+                    writes
+                        .first()
+                        .is_some_and(|w| w.size_bytes == gate.target_len)
+                });
+                if matches {
+                    g.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(gate) = pause {
+                gate.hit_commit.notify_one();
+                gate.allow_commit.notified().await;
+            }
+            self.inner
+                .commit_zone_writes(scope, caller, zone, writes, now_ms)
+                .await
+        }
+        async fn load_zone_records_by_names(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            names: &[String],
+        ) -> ServerResult<BTreeMap<String, StoredV1Record>> {
+            self.inner
+                .load_zone_records_by_names(scope, zone, names)
+                .await
+        }
+    }
+
+    let tmp = TempDir::new("spill-race-sqlite")?;
+    let db_path = tmp.path.join("shard-0.sqlite");
+    let blobs_dir = tmp.path.join("blobs");
+    let store = HookedSqliteStore::new(SqliteSyncStore::open(&db_path)?);
+    let blobs = FsBlobStore::open(&blobs_dir)?;
+
+    let mut apps = BTreeSet::new();
+    apps.insert("prana".to_owned());
+    let mut cfg = ServiceConfig::new(SECRET, apps);
+    cfg.blob_spill_bytes = 32;
+    let svc = Arc::new(SyncService::with_verifier_and_blobs(
+        store,
+        cfg,
+        DalekVerifier,
+        blobs,
+    ));
+    let auth = format!(
+        "Bearer {}",
+        mint_v1_jwt(SECRET, "prana", "alice", NOW_MS / 1000)?
+    );
+
+    assert_eq!(
+        svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        })
+        .await
+        .status,
+        200
+    );
+
+    let body_a = vec![b'A'; 128];
+    let body_b = vec![b'B'; 160];
+    let body_a_b64 = BASE64.encode(&body_a);
+    let body_b_b64 = BASE64.encode(&body_b);
+
+    let make_save = |payload_b64: &str,
+                     ts: i64|
+     -> core::result::Result<HttpRequest, Box<dyn std::error::Error>> {
+        Ok(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main/save".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "policy": "overwrite",
+                "records": [{
+                    "name": "rec:race",
+                    "type": "Blob",
+                    "updated_at": ts,
+                    "enc": payload_b64,
+                }]
+            }))?,
+            now_ms: ts,
+            ..HttpRequest::default()
+        })
+    };
+
+    // Seed initial spilled record with body A (key K0).
+    assert_eq!(
+        svc.handle_request(make_save(&body_a_b64, NOW_MS)?)
+            .await
+            .status,
+        200
+    );
+
+    // Order 1: X (same body A) prefetches K0 and stages fresh key KX, pauses before commit;
+    //          Y (new body B) runs completely (commits KY and deletes K0!);
+    //          X resumes and commits KX (winning the row!).
+    //          Under deterministic keys, X skipped put and row now points to deleted K0.
+    //          Under 128-bit random keys + always-put, KX != K0 so changes & get succeed with body A!
+    let (hit_x, allow_x) = svc.store().arm(u64::try_from(body_a.len())?);
+    let req_x1 = make_save(&body_a_b64, NOW_MS + 1)?;
+    let req_y1 = make_save(&body_b_b64, NOW_MS + 2)?;
+    let fut_x1 = svc.handle_request(req_x1);
+    let fut_y1 = async {
+        hit_x.notified().await;
+        let resp_y = svc.handle_request(req_y1).await;
+        allow_x.notify_one();
+        resp_y
+    };
+    let (resp_x1, resp_y1) = tokio::join!(fut_x1, fut_y1);
+    assert_eq!(resp_x1.status, 200);
+    assert_eq!(resp_y1.status, 200);
+
+    let changes_1 = svc
+        .handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 3,
+            ..HttpRequest::default()
+        })
+        .await;
+    assert_eq!(
+        changes_1.status, 200,
+        "changes page must not fail after Order 1 race"
+    );
+    let ch1_json: serde_json::Value = serde_json::from_slice(&changes_1.body)?;
+    assert_eq!(
+        ch1_json.pointer("/records/0/enc"),
+        Some(&serde_json::json!(body_a_b64))
+    );
+
+    // Order 2 (reverse): Y (new body B) prefetches KX and stages KY, pauses before commit;
+    //                    X (same body A) runs completely (commits KX2 and deletes KX!);
+    //                    Y resumes and commits KY (winning the row!).
+    //                    Changes & get must succeed with body B!
+    let (hit_y, allow_y) = svc.store().arm(u64::try_from(body_b.len())?);
+    let req_y2 = make_save(&body_b_b64, NOW_MS + 4)?;
+    let req_x2 = make_save(&body_a_b64, NOW_MS + 5)?;
+    let fut_y2 = svc.handle_request(req_y2);
+    let fut_x2 = async {
+        hit_y.notified().await;
+        let resp_x = svc.handle_request(req_x2).await;
+        allow_y.notify_one();
+        resp_x
+    };
+    let (resp_y2, resp_x2) = tokio::join!(fut_y2, fut_x2);
+    assert_eq!(resp_y2.status, 200);
+    assert_eq!(resp_x2.status, 200);
+
+    let changes_2 = svc
+        .handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 6,
+            ..HttpRequest::default()
+        })
+        .await;
+    assert_eq!(
+        changes_2.status, 200,
+        "changes page must not fail after Order 2 race"
+    );
+    let ch2_json: serde_json::Value = serde_json::from_slice(&changes_2.body)?;
+    assert_eq!(
+        ch2_json.pointer("/records/0/enc"),
+        Some(&serde_json::json!(body_b_b64))
+    );
+
+    let get_2 = svc
+        .handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/records/rec%3Arace".to_owned(),
+            authorization: Some(auth),
+            now_ms: NOW_MS + 7,
+            ..HttpRequest::default()
+        })
+        .await;
+    assert_eq!(get_2.status, 200);
+    let get2_json: serde_json::Value = serde_json::from_slice(&get_2.body)?;
+    assert_eq!(
+        get2_json.pointer("/record/enc"),
+        Some(&serde_json::json!(body_b_b64))
+    );
     Ok(())
 }

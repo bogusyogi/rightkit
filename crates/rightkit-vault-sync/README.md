@@ -126,13 +126,20 @@ routes, key wraps on its v1 record store (zone `wraps`, record `wrap.<recipient>
 create-only). The app injects the worker host and the token source; the crate names no host:
 
 ```rust
-let server = HttpSyncServer::first_party("sync.example.net", Box::new(|| token_store.current()))?;
+let server = HttpSyncServer::first_party_device(
+    "sync.example.net",
+    "acct_123",
+    device_keys,
+    Box::new(|| token_store.current()),
+)?;
 let report = client.sync(&server, now_ms)?;
 ```
 
-`first_party` allows only that host, only over HTTPS, with no redirect and no proxy; an app that needs a proxy builds
-its own `rightkit_http::Client` and calls `with_client`. A push is cut to the worker's `max_push_ops` and 2 MiB
-(`with_push_limits`; defaults are the free plan's 40 and 2 MiB). One call is one request; the sync pass owns the retry.
+`first_party_device` allows only that host, only over HTTPS, with no redirect and no proxy, and integrates device-key
+sign-in with a bounded 1x retry when a deviceless fallback token receives `401 device_token_needed`; an app that needs
+a custom client calls `with_device_session`. A push is cut to the worker's `max_push_ops` and 2 MiB (`with_push_limits`;
+defaults are the free plan's 40 and 2 MiB). One call is one request (plus at most one retry on `401 device_token_needed`);
+the sync pass owns retry backoff.
 
 **Push and the chain.** `ops_push` takes `PushItem { seq, prev_link, op }`: the client computes, from the log it
 verified, the position each operation wants and the chain link it believes precedes it. The worker appends only at

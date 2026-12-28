@@ -965,8 +965,8 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
 
     let after_prune_ms = NOW_MS + PAIR_TTL_MS + 5_000;
     clock_val.store(after_prune_ms, Ordering::SeqCst);
-    let sched = running2.run_scheduled().await?;
-    assert!(sched.pruned.pair_slots >= 1);
+    let pruned = running2.run_scheduled().await?;
+    assert!(pruned.pair_slots >= 1);
 
     let d1_fresh_auth = format!(
         "Bearer {}",
@@ -2250,8 +2250,16 @@ async fn rightkit_vault_sync_http_transport_a_b_c(
         .await?
     };
     assert!(
-        pre_enroll_res.is_err(),
-        "unenrolled Device 2 must fail cleanly before Device 1 appends its roster entry"
+        matches!(
+            &pre_enroll_res,
+            Err(rightkit_vault_sync::Error::Transport(
+                rightkit_vault_sync::TransportError::Refused {
+                    code: rightkit_vault_sync::RefusalCode::Auth(401),
+                    message,
+                }
+            )) if message == "sign in with the device key"
+        ),
+        "unenrolled Device 2 must be refused with Auth(401) device_token_needed before Device 1 appends its roster entry, got: {pre_enroll_res:?}"
     );
 
     // Pair Device 2 with Device 1 and publish Device 2's roster entry + key wraps.
@@ -2340,8 +2348,16 @@ async fn rightkit_vault_sync_http_transport_a_b_c(
         .await?
     };
     assert!(
-        revoked_res.is_err(),
-        "revoked Device 2 must be refused on sync"
+        matches!(
+            &revoked_res,
+            Err(rightkit_vault_sync::Error::Transport(
+                rightkit_vault_sync::TransportError::Refused {
+                    code: rightkit_vault_sync::RefusalCode::Auth(401),
+                    message,
+                }
+            )) if message == "this device is not on the account"
+        ),
+        "revoked Device 2 must be refused with Auth(401) device_revoked, got: {revoked_res:?}"
     );
 
     // Register recovery verifier, authenticate via recovery challenge/session, and enroll Device 3.

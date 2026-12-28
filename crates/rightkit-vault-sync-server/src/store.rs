@@ -599,35 +599,6 @@ pub enum ZoneCommitResult {
     DeviceTokenNeeded,
 }
 
-/// Candidate tombstone row eligible for out-of-line body compaction.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TombstoneCandidate {
-    pub app: String,
-    pub account_id: String,
-    pub zone: String,
-    pub name: String,
-    pub seq: u64,
-    pub version: u64,
-    pub r2_key: Option<String>,
-}
-
-/// Result of one atomic tombstone compaction batch.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CompactBatchResult {
-    pub compacted: u64,
-    pub zones_raised: u64,
-    pub deleted_r2_keys: Vec<String>,
-}
-
-/// Summary of scheduled tombstone compaction across all rounds in one invocation.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct CompactReport {
-    pub compacted: u64,
-    pub zones_raised: u64,
-    pub blobs_deleted: u64,
-    pub budget_exhausted: bool,
-}
-
 /// Portable async storage backend for `rightkit-sync-v2/1`.
 ///
 /// Uses `?Send` so Cloudflare Workers `wasm32` futures (which wrap `!Send` `JsFuture`) and native
@@ -820,7 +791,7 @@ pub trait SyncStore {
         now_ms: i64,
         erase_marker_ttl_ms: i64,
     ) -> Result<PruneReport>;
-    // v1 zones, records & tombstone compaction (`rightkit-sync-http/1`)
+    // v1 zones & records (`rightkit-sync-http/1`)
     async fn charge_rate_limit(&self, scope: &Scope, window_start: i64, cost: u64) -> Result<u64>;
     async fn prepare_zone(
         &self,
@@ -863,16 +834,6 @@ pub trait SyncStore {
         zone: &str,
         names: &[String],
     ) -> Result<BTreeMap<String, StoredV1Record>>;
-    async fn select_compactable_tombstones(
-        &self,
-        cutoff_ms: i64,
-        limit: usize,
-    ) -> Result<Vec<TombstoneCandidate>>;
-    async fn apply_tombstone_compaction(
-        &self,
-        candidates: &[TombstoneCandidate],
-        now_ms: i64,
-    ) -> Result<CompactBatchResult>;
 }
 
 /// In-memory `SyncStore` for unit tests and protocol conformance checks.
@@ -2778,92 +2739,5 @@ impl SyncStore for MemorySyncStore {
             }
         }
         Ok(out)
-    }
-
-    async fn select_compactable_tombstones(
-        &self,
-        cutoff_ms: i64,
-        limit: usize,
-    ) -> Result<Vec<TombstoneCandidate>> {
-        let guard = self
-            .inner
-            .lock()
-            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
-        let mut out = Vec::new();
-        for ((scope, zone, _), r) in &guard.records {
-            if out.len() >= limit {
-                break;
-            }
-            if r.deleted_at.is_some_and(|d| d < cutoff_ms) && r.compacted_at.is_none() {
-                out.push(TombstoneCandidate {
-                    app: scope.app().to_owned(),
-                    account_id: scope.account().to_owned(),
-                    zone: zone.clone(),
-                    name: r.name.clone(),
-                    seq: r.seq,
-                    version: r.version,
-                    r2_key: r.r2_key.clone(),
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    async fn apply_tombstone_compaction(
-        &self,
-        candidates: &[TombstoneCandidate],
-        now_ms: i64,
-    ) -> Result<CompactBatchResult> {
-        let mut guard = self
-            .inner
-            .lock()
-            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
-        // 1. Raise zones.floor_seq BEFORE dropping any r2_key (only where r2_key is present).
-        let mut floors: BTreeMap<(Scope, String), u64> = BTreeMap::new();
-        for c in candidates {
-            if c.r2_key.is_none() {
-                continue;
-            }
-            let scope = Scope::for_authenticated_principal(&c.app, &c.account_id)?;
-            let key = (scope, c.zone.clone());
-            let entry = floors.entry(key).or_insert(0);
-            if c.seq > *entry {
-                *entry = c.seq;
-            }
-        }
-        let zones_raised = u64::try_from(floors.len()).unwrap_or(0);
-        for (zone_key, seq) in floors {
-            if let Some(z) = guard.zones.get_mut(&zone_key) {
-                if seq > z.floor_seq {
-                    z.floor_seq = seq;
-                }
-            }
-        }
-        // 2. Compact each matching candidate row without touching inline `enc`.
-        let mut compacted = 0u64;
-        let mut deleted_r2_keys = Vec::new();
-        for c in candidates {
-            let scope = Scope::for_authenticated_principal(&c.app, &c.account_id)?;
-            let rec_key = (scope, c.zone.clone(), c.name.clone());
-            if let Some(row) = guard.records.get_mut(&rec_key) {
-                if row.version == c.version
-                    && row.deleted_at.is_some()
-                    && row.compacted_at.is_none()
-                {
-                    let dropped = row.r2_key.take();
-                    if let Some(k) = dropped {
-                        row.size_bytes = 0;
-                        deleted_r2_keys.push(k);
-                    }
-                    row.compacted_at = Some(now_ms);
-                    compacted = compacted.saturating_add(1);
-                }
-            }
-        }
-        Ok(CompactBatchResult {
-            compacted,
-            zones_raised,
-            deleted_r2_keys,
-        })
     }
 }

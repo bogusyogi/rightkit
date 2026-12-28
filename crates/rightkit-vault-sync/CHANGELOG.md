@@ -2,7 +2,7 @@
 
 ## 0.1.11
 
-- Additive (`http` feature): `HttpSyncServer::first_party_device` and `HttpSyncServer::with_device_session` integrate device-key sign-in directly with `HttpCarrier` and perform a bounded 1x retry when a deviceless fallback account token receives `401 device_token_needed` (clearing the cached negative sign-in window immediately after bootstrap or pairing instead of stalling for `SESSION_RETRY`).
+- Changed (`http` and `driver` features): unified `HttpSyncServer` and `driver` (`Connect`, `driver::https`, pairing relay, and recovery registration) onto a single `DeviceSession` path (`HttpSyncServer::first_party_device` / `HttpSyncServer::with_device_session`) with bounded 1x retry when a deviceless fallback account token receives `401 device_token_needed`; removed unused `HttpSyncServer::first_party`, `HttpSyncServer::with_client`, and `device_tokens`. `FileStore::put` only copies the sealed body when sending with a fallback token.
 
 ## 0.1.10
 

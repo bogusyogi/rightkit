@@ -47,8 +47,8 @@ axum = { version = "0.8", optional = true, default-features = false, features = 
 http = { version = "1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-rightkit-vault-sync = { version = "0.1.10", path = "../rightkit-vault-sync", default-features = false, features = ["http"] }
-rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["http"] }
+rightkit-vault-sync = { version = "0.1.11", path = "../rightkit-vault-sync", default-features = false, features = ["http"] }
+rightkit-sync = { version = "0.4.8", path = "../rightkit-sync", default-features = false, features = ["http"] }
 rightkit-http = { version = "0.4.5", path = "../rightkit-http", default-features = false }
 
 [lints.clippy]
@@ -61,4 +61,4 @@ indexing_slicing = "deny"
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "library core is pure per-request async with no background work; optional selfhost feature owns caller-started HTTP listener (GuardedListener over TcpListener + axum::serve), task-spawn (one server task, one scheduled housekeeping/compaction loop, and per-request spawn_blocking SQLite/crypto calls), sleep and timer (tokio::time::sleep for per-connection header/idle/unauthenticated-lifetime timeouts and tokio::time::interval for periodic run_scheduled), and runtime-builder (#[tokio::main] in bin/rightkit-vault-sync-server.rs), all bounded by RunningSelfHost::shutdown() with a 10 s drain cap and OS signal handling."
+continuous_reason = "library core is pure per-request async with no background work; optional selfhost feature owns caller-started HTTP listener (GuardedListener over TcpListener + axum::serve), task-spawn (one server task, one scheduled housekeeping loop, and per-request spawn_blocking SQLite/crypto calls), sleep and timer (tokio::time::sleep for per-connection header/idle/unauthenticated-lifetime timeouts and tokio::time::interval for periodic run_scheduled), and runtime-builder (#[tokio::main] in bin/rightkit-vault-sync-server.rs), all bounded by RunningSelfHost::shutdown() with a 10 s drain cap and OS signal handling."

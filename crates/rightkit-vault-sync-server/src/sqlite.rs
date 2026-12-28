@@ -20,14 +20,13 @@ use crate::service::MAX_SEQUENCE;
 use crate::store::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
     AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState, CheckpointPrefetch,
-    ClaimOwnerResult, CompactBatchResult, CompleteRecoveryEnrollInput, DeviceRecord,
-    DeviceSessionLookup, EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow,
-    OpenPairSlotResult, PairMessageRow, PairSlotRow, PendingZoneWrite, PostPairMessageInput,
-    PostPairMessageResult, PrepareZoneResult, PruneReport, PutCheckpointResult, RecoveryBundleData,
-    RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow, RegisterRecoveryInput,
-    RegisterRecoveryResult, RosterAppendSnapshot, RosterHead, RosterPage, RosterWriteGuard,
-    StoredCheckpointRow, StoredLogRow, StoredV1Record, SyncStore, TombstoneCandidate,
-    ZoneCommitResult, ZoneInfo, ZoneSavePolicy, ZoneSavePrefetch, ZoneWriteOutcome,
+    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
+    EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
+    PairSlotRow, PendingZoneWrite, PostPairMessageInput, PostPairMessageResult, PrepareZoneResult,
+    PruneReport, PutCheckpointResult, RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow,
+    RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult, RosterAppendSnapshot,
+    RosterHead, RosterPage, RosterWriteGuard, StoredCheckpointRow, StoredLogRow, StoredV1Record,
+    SyncStore, ZoneCommitResult, ZoneInfo, ZoneSavePolicy, ZoneSavePrefetch, ZoneWriteOutcome,
     MAX_ROSTER_ENTRIES,
 };
 
@@ -3175,121 +3174,6 @@ impl SyncStore for SqliteSyncStore {
     ) -> Result<BTreeMap<String, StoredV1Record>> {
         let conn = self.lock_conn()?;
         load_v1_records_by_names_conn(&conn, scope, zone, names)
-    }
-
-    async fn select_compactable_tombstones(
-        &self,
-        cutoff_ms: i64,
-        limit: usize,
-    ) -> Result<Vec<TombstoneCandidate>> {
-        let conn = self.lock_conn()?;
-        let limit_i64 = to_sql_i64(u64::try_from(limit).map_err(|_| ServerError::Corrupt)?)?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT app, account_id, zone, name, seq, version, r2_key
-                 FROM records
-                 WHERE deleted_at IS NOT NULL AND compacted_at IS NULL AND deleted_at < ?1
-                 LIMIT ?2",
-            )
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        let mapped = stmt
-            .query_map(params![cutoff_ms, limit_i64], |r| {
-                let app: String = r.get(0)?;
-                let account_id: String = r.get(1)?;
-                let zone: String = r.get(2)?;
-                let name: String = r.get(3)?;
-                let seq: i64 = r.get(4)?;
-                let version: i64 = r.get(5)?;
-                let r2_key: Option<String> = r.get(6)?;
-                Ok((app, account_id, zone, name, seq, version, r2_key))
-            })
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        let mut out = Vec::new();
-        for item in mapped {
-            let (app, account_id, zone, name, seq, version, r2_key) =
-                item.map_err(|e| ServerError::Storage(e.to_string()))?;
-            out.push(TombstoneCandidate {
-                app,
-                account_id,
-                zone,
-                name,
-                seq: from_sql_u64(seq)?,
-                version: from_sql_u64(version)?,
-                r2_key,
-            });
-        }
-        Ok(out)
-    }
-
-    async fn apply_tombstone_compaction(
-        &self,
-        candidates: &[TombstoneCandidate],
-        now_ms: i64,
-    ) -> Result<CompactBatchResult> {
-        let mut conn = self.lock_conn()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-
-        // 1. Raise zones.floor_seq BEFORE dropping any r2_key (only where r2_key is present).
-        let mut floors: BTreeMap<(String, String, String), u64> = BTreeMap::new();
-        for c in candidates {
-            if c.r2_key.is_none() {
-                continue;
-            }
-            let key = (c.app.clone(), c.account_id.clone(), c.zone.clone());
-            let entry = floors.entry(key).or_insert(0);
-            if c.seq > *entry {
-                *entry = c.seq;
-            }
-        }
-        let zones_raised = u64::try_from(floors.len()).unwrap_or(0);
-        for ((app, account_id, zone), seq) in floors {
-            tx.execute(
-                "UPDATE zones SET floor_seq = MAX(floor_seq, ?4)
-                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
-                params![app, account_id, zone, to_sql_i64(seq)?],
-            )
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        }
-
-        // 2. Compact matching candidate rows without touching inline `enc`.
-        let mut compacted = 0u64;
-        let mut deleted_r2_keys = Vec::new();
-        for c in candidates {
-            let changed = tx
-                .execute(
-                    "UPDATE records
-                     SET size_bytes = CASE WHEN r2_key IS NULL THEN size_bytes ELSE 0 END,
-                         r2_key = NULL,
-                         compacted_at = ?5
-                     WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND name = ?4
-                       AND version = ?6 AND deleted_at IS NOT NULL AND compacted_at IS NULL",
-                    params![
-                        c.app,
-                        c.account_id,
-                        c.zone,
-                        c.name,
-                        now_ms,
-                        to_sql_i64(c.version)?,
-                    ],
-                )
-                .map_err(|e| ServerError::Storage(e.to_string()))?;
-            if changed > 0 {
-                compacted = compacted.saturating_add(1);
-                if let Some(key) = c.r2_key.as_ref() {
-                    deleted_r2_keys.push(key.clone());
-                }
-            }
-        }
-
-        tx.commit()
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        Ok(CompactBatchResult {
-            compacted,
-            zones_raised,
-            deleted_r2_keys,
-        })
     }
 }
 

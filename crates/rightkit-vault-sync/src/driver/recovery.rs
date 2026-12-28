@@ -37,8 +37,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::http::{base64_decode, base64_encode};
 use crate::recovery as shared_recovery;
-use crate::TokenSource;
-use rightkit_http::{Client, ClientConfig, Request};
+use rightkit_http::Request;
 use rightkit_password_vault::attachment::FIELD_PREFIX;
 use rightkit_password_vault::engine::attachment_dir;
 use rightkit_password_vault::{Error as VaultError, SecretKey, Vault};
@@ -48,7 +47,7 @@ use zeroize::Zeroizing;
 use super::header::{hex_encode, sha256, Header};
 use super::relay::worker_code;
 use super::{
-    now_secs, refuse, text, token_source, with_vault, Fail, JobError, JobResult, SyncHost,
+    device_session, now_secs, refuse, text, with_vault, Fail, JobError, JobResult, SyncHost,
 };
 
 // ---- constants --------------------------------------------------------------------------------------------------
@@ -484,9 +483,9 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
             return Err(host.not_running());
         }
     }
-    let token = token_source(&host.store, &server, &facts.account)
+    let session = device_session(&host.store, &server, &facts.account)
         .map_err(|m| old_code_note(refuse("key_store", m), true, "has already stopped working"))?;
-    match register(&server, &token, &verifier, &facts.header.to_value(), chosen) {
+    match register(&session, &verifier, &facts.header.to_value(), chosen) {
         Ok(accepted) => {
             let saved = update(host, &facts.account, |s| {
                 s.generation = s.generation.max(accepted);
@@ -549,32 +548,31 @@ enum Posted {
     Regressed,
 }
 
-fn post_register(
-    client: &Client,
-    base: &str,
-    token: &TokenSource,
-    body: &Value,
-) -> JobResult<Posted> {
-    let bearer = match token() {
-        Some(token) if !token.is_empty() => Zeroizing::new(token),
-        _ => {
-            return Err(refuse(
+fn post_register(session: &crate::http::DeviceSession, body: &Value) -> JobResult<Posted> {
+    let payload = serde_json::to_vec(body)
+        .map_err(|_| refuse("error", "the registration could not be encoded"))?;
+    let url = format!("{}{REGISTER_PATH}", session.base());
+    let response = session
+        .send(
+            || {
+                Request::post(&url)
+                    .header("content-type", "application/json")
+                    .body(payload.clone())
+            },
+            MAX_REPLY_BYTES,
+        )
+        .ok_or_else(|| {
+            refuse(
                 "auth",
                 "this device has no sync token; store one in the sync settings",
-            ))
-        }
-    };
-    let request = Request::post(format!("{base}{REGISTER_PATH}"))
-        .json(body)
-        .map_err(|_| refuse("error", "the registration could not be encoded"))?
-        .bearer(bearer.as_str())
-        .max_response_bytes(MAX_REPLY_BYTES);
-    let response = client.send_any(&request).map_err(|_| {
-        refuse(
-            UNSURE,
-            "the sync server could not be reached; the recovery code may not have been set",
-        )
-    })?;
+            )
+        })?
+        .map_err(|_| {
+            refuse(
+                UNSURE,
+                "the sync server could not be reached; the recovery code may not have been set",
+            )
+        })?;
     match response.status {
         200..=299 => {
             let accepted = serde_json::from_slice::<Value>(&response.body)
@@ -610,18 +608,15 @@ fn post_register(
 /// `generation_regressed` (a recovery elsewhere moved it past this device; an attempt it refuses changes nothing).
 /// Answers the generation the worker acknowledged, never one below the one offered.
 fn register(
-    server: &str,
-    token: &TokenSource,
+    session: &crate::http::DeviceSession,
     verifier: &str,
     header: &Value,
     start: u64,
 ) -> JobResult<u64> {
-    let client = Client::new(ClientConfig::first_party(vec![server.to_string()]).https_only(true));
-    let base = format!("https://{server}");
     let mut generation = start;
     for _ in 0..=REGRESSION_RETRIES {
         let body = json!({ "verifier": verifier, "meta": header, "generation": generation });
-        match post_register(&client, &base, token, &body)? {
+        match post_register(session, &body)? {
             Posted::Accepted(acknowledged) if acknowledged >= generation => {
                 return Ok(acknowledged)
             }

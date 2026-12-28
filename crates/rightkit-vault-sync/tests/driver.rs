@@ -303,7 +303,7 @@ impl Device {
             secret_key: Arc::new(key.clone()),
             format_prefix: "example".into(),
             notice: |_| {},
-            connect: Arc::new(move |_, _| Ok(Box::new(server.clone()))),
+            connect: Arc::new(move |_, _, _, _| Ok(Box::new(server.clone()))),
         });
         let kdf = KdfParams {
             memory_kib: 19 * 1024,
@@ -1069,7 +1069,7 @@ mod record_store_gate_tests {
             secret_key,
             format_prefix: "example".into(),
             notice: |_| {},
-            connect: Arc::new(move |_, _| Ok(Box::new(srv.clone()))),
+            connect: Arc::new(move |_, _, _, _| Ok(Box::new(srv.clone()))),
         });
         let kdf = KdfParams {
             memory_kib: 19 * 1024,
@@ -1503,4 +1503,313 @@ mod record_store_gate_tests {
         cmds.shutdown();
         Ok(())
     }
+}
+
+/// Proves the driver (`SyncHost` -> `Connect` -> `HttpSyncServer::with_device_session`) clears a
+/// cached negative device sign-in and retries once with a fresh device session token when the
+/// server returns `401 device_token_needed` immediately after first-device roster enrolment.
+#[test]
+fn driver_retries_once_on_401_device_token_needed_through_device_session() -> R {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let base_url = format!("http://{addr}");
+    let audience = "https://sync.example.com".to_string();
+
+    let enrolled = Arc::new(AtomicBool::new(false));
+    let fallback_401s = Arc::new(AtomicUsize::new(0));
+    let device_signins = Arc::new(AtomicUsize::new(0));
+    let device_authed_reqs = Arc::new(AtomicUsize::new(0));
+    let roster_entries: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let stop_srv = Arc::new(AtomicBool::new(false));
+
+    let s_enrolled = Arc::clone(&enrolled);
+    let s_fallback_401s = Arc::clone(&fallback_401s);
+    let s_signins = Arc::clone(&device_signins);
+    let s_dev_reqs = Arc::clone(&device_authed_reqs);
+    let s_roster = Arc::clone(&roster_entries);
+    let s_stop = Arc::clone(&stop_srv);
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+
+    let srv_thread = std::thread::spawn(move || {
+        while !s_stop.load(Ordering::SeqCst) {
+            let Ok((stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let mut reader = BufReader::new(stream);
+            let mut first_line = String::new();
+            if reader.read_line(&mut first_line).is_err() || first_line.is_empty() {
+                continue;
+            }
+            let mut parts = first_line.split_whitespace();
+            let method = parts.next().unwrap_or("").to_string();
+            let path = parts.next().unwrap_or("").to_string();
+            let mut content_len = 0usize;
+            let mut auth = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_err() || line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    } else if k.eq_ignore_ascii_case("authorization") {
+                        auth = v.trim().to_string();
+                    }
+                }
+            }
+            let mut body = vec![0u8; content_len];
+            if content_len > 0 && reader.read_exact(&mut body).is_err() {
+                continue;
+            }
+
+            let is_enrolled = s_enrolled.load(Ordering::SeqCst);
+            let (status, resp_json): (u16, Value) = match (method.as_str(), path.as_str()) {
+                ("POST", "/v2/device/challenge") => {
+                    if !is_enrolled {
+                        (
+                            404,
+                            json!({ "error": { "code": "unknown_device", "message": "not enrolled yet" } }),
+                        )
+                    } else {
+                        (
+                            200,
+                            json!({
+                                "challenge": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+                                "expiresAt": 1_900_000_000_000_u64
+                            }),
+                        )
+                    }
+                }
+                ("POST", "/v2/device/session") => {
+                    s_signins.fetch_add(1, Ordering::SeqCst);
+                    (
+                        200,
+                        json!({ "token": "device-session-token", "expiresIn": 900 }),
+                    )
+                }
+                _ => {
+                    if is_enrolled && auth == "Bearer fallback-acct-token" {
+                        s_fallback_401s.fetch_add(1, Ordering::SeqCst);
+                        (
+                            401,
+                            json!({ "error": { "code": "device_token_needed", "message": "device token required" } }),
+                        )
+                    } else if auth != "Bearer device-session-token"
+                        && auth != "Bearer fallback-acct-token"
+                    {
+                        (
+                            401,
+                            json!({ "error": { "code": "unauthorized", "message": "bad token" } }),
+                        )
+                    } else {
+                        if auth == "Bearer device-session-token" {
+                            s_dev_reqs.fetch_add(1, Ordering::SeqCst);
+                        }
+                        if method == "GET" && path.starts_with("/v2/sync/roster") {
+                            let after: u64 = path
+                                .split_once("after=")
+                                .and_then(|(_, rest)| rest.split('&').next())
+                                .and_then(|s| s.parse().ok())
+                                .unwrap_or(0);
+                            let entries: Vec<Value> = held(&s_roster)
+                                .iter()
+                                .filter(|e| {
+                                    e.get("seq").and_then(Value::as_u64).unwrap_or(0) > after
+                                })
+                                .cloned()
+                                .collect();
+                            (200, json!({ "entries": entries, "more": false }))
+                        } else if method == "POST" && path == "/v2/sync/roster" {
+                            let doc: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                            if let Some(entry) = doc.get("entry").cloned() {
+                                held(&s_roster).push(entry);
+                            }
+                            s_enrolled.store(true, Ordering::SeqCst);
+                            (200, json!({ "outcome": "appended" }))
+                        } else if method == "GET" && path.starts_with("/v2/sync/log") {
+                            (
+                                200,
+                                json!({
+                                    "ops": [],
+                                    "head_seq": 0,
+                                    "head_link": "0000000000000000000000000000000000000000000000000000000000000000",
+                                    "prev_link": "0000000000000000000000000000000000000000000000000000000000000000",
+                                    "floor": 0,
+                                    "account_floor": 0,
+                                    "more": false
+                                }),
+                            )
+                        } else if method == "POST" && path == "/v2/sync/log/push" {
+                            let doc: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                            let count =
+                                doc.get("ops").and_then(Value::as_array).map_or(0, Vec::len);
+                            let mut prev = ZERO_HASH;
+                            let mut outcomes = Vec::new();
+                            for (i, item) in doc
+                                .get("ops")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .enumerate()
+                            {
+                                let seq = (i as u64) + 1;
+                                let op_val = item.get("op").cloned().unwrap_or(Value::Null);
+                                if let Ok(op) =
+                                    serde_json::from_value::<rightkit_vault_sync::SignedOp>(op_val)
+                                {
+                                    prev = chain_link(&prev, seq, &op.envelope_hash());
+                                }
+                                let link_hex: String =
+                                    prev.iter().map(|b| format!("{b:02x}")).collect();
+                                outcomes.push(
+                                    json!({ "status": "accepted", "server_seq": seq, "link": link_hex }),
+                                );
+                            }
+                            let head_hex: String =
+                                prev.iter().map(|b| format!("{b:02x}")).collect();
+                            (
+                                200,
+                                json!({ "outcomes": outcomes, "head_seq": count, "head_link": head_hex }),
+                            )
+                        } else if method == "POST" && path == "/v1/sync/zones/wraps" {
+                            (200, json!({ "zone": "wraps", "created": true }))
+                        } else if method == "GET"
+                            && path.starts_with("/v1/sync/zones/wraps/changes")
+                        {
+                            (
+                                200,
+                                json!({ "records": [], "deleted_record_names": [], "new_token": "0", "more_coming": false }),
+                            )
+                        } else if method == "POST" && path == "/v1/sync/zones/wraps/save" {
+                            let doc: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                            let outcomes: Vec<Value> = doc
+                                .get("records")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .enumerate()
+                                .map(|(i, rec)| {
+                                    json!({
+                                        "status": "ok",
+                                        "name": rec.get("name").and_then(Value::as_str).unwrap_or(""),
+                                        "change_tag": "1",
+                                        "seq": (i as u64) + 1
+                                    })
+                                })
+                                .collect();
+                            (200, json!({ "outcomes": outcomes }))
+                        } else if method == "POST" && path == "/v2/sync/checkpoints" {
+                            (200, json!({ "ok": true }))
+                        } else if method == "GET" && path == "/v2/sync/checkpoints" {
+                            (200, json!({ "checkpoints": [] }))
+                        } else if method == "GET" && path == "/v2/files" {
+                            (200, json!({ "files": [] }))
+                        } else {
+                            (
+                                404,
+                                json!({ "error": { "code": "not_found", "message": path } }),
+                            )
+                        }
+                    }
+                }
+            };
+
+            let resp_bytes = resp_json.to_string();
+            let raw = format!(
+                "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                resp_bytes.len(),
+                resp_bytes
+            );
+            let mut stream = reader.into_inner();
+            let _ = stream.write_all(raw.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+
+    let tag =
+        rightkit_vault_sync::random_id("rk-vault-sync-driver-retry-").map_err(|e| e.to_string())?;
+    let folder = std::env::temp_dir().join(tag);
+    std::fs::create_dir_all(folder.join("data")).map_err(|e| e.to_string())?;
+    let namespace = Namespace::new("app.example.driver-retry-test").map_err(|e| e.to_string())?;
+    let keychain = Arc::new(MemKeychain::default());
+    let store = Store::open(StoreConfig::new(namespace).backend(keychain));
+    store
+        .set_str("sync-token", "fallback-acct-token")
+        .map_err(|e| e.to_string())?;
+    let key = MemSecretKey::default();
+    let vault_file = folder.join("data").join("personal.rkpv");
+
+    let connect_base = base_url.clone();
+    let connect_aud = audience.clone();
+    let host = SyncHost::new(DriverConfig {
+        vault_file: vault_file.clone(),
+        settings_dir: folder.join("data").join("sync"),
+        store: store.clone(),
+        secret_key: Arc::new(key.clone()),
+        format_prefix: "example".into(),
+        notice: |_| {},
+        connect: Arc::new(move |_host, account, keys, stored| {
+            let client = rightkit_http::Client::new(
+                rightkit_http::ClientConfig::default()
+                    .https_only(false)
+                    .address_policy(rightkit_http::AddressPolicy::default().allow_loopback()),
+            );
+            rightkit_vault_sync::HttpSyncServer::with_device_session(
+                client,
+                &connect_base,
+                &connect_aud,
+                account,
+                keys,
+                stored,
+            )
+            .map(|srv| Box::new(srv) as Box<dyn SyncServer>)
+            .map_err(|e| e.to_string())
+        }),
+    });
+    let kdf = KdfParams {
+        memory_kib: 19 * 1024,
+        iterations: 2,
+        lanes: 1,
+    };
+    let vault = VaultCommands::new(vault_file, kdf, Box::new(key.clone()))
+        .with_agent(host.hook(Arc::new(NoAgent)));
+    let dev = Device {
+        folder,
+        store,
+        key,
+        commands: host.commands(Arc::new(vault)),
+    };
+
+    dev.run(
+        "vault.create",
+        json!({ "password": PASSPHRASE, "account": "acct_driver_retry" }),
+    )?;
+    dev.sync_on()?;
+    let status = dev.sync()?;
+    assert_eq!(status["code"], "ok");
+    assert!(
+        fallback_401s.load(Ordering::SeqCst) >= 1,
+        "driver must have encountered 401 device_token_needed on the fallback account token"
+    );
+    assert_eq!(
+        device_signins.load(Ordering::SeqCst),
+        1,
+        "driver must have cleared the cached negative sign-in and signed in once with its device key"
+    );
+    assert!(
+        device_authed_reqs.load(Ordering::SeqCst) >= 1,
+        "driver must have retried and completed the pass with the device session token"
+    );
+
+    drop(dev);
+    stop_srv.store(true, Ordering::SeqCst);
+    let _ = srv_thread.join();
+    Ok(())
 }

@@ -4,12 +4,12 @@ Portable async server core for `rightkit-sync-v2/1`, shared by both the Cloudfla
 
 ## Implemented Routes (Step 1 + Slice 1 + Slice 2 + Slice 3 + Slice 4a + Slice 4c)
 
-- Async `?Send` `SyncStore` trait (compatible with Cloudflare Workers `JsFuture` and native SQLite) with batched `load_admission_snapshot` (including `rate_limits`), `load_log_snapshot`, checkpoint prefetch, pairing mailbox, recovery, v1 zone/record storage, tombstone compaction, account erase, and scheduled housekeeping queries over materialized `v2_devices` rows (avoiding per-request `v2_roster` replays).
+- Async `?Send` `SyncStore` trait (compatible with Cloudflare Workers `JsFuture` and native SQLite) with batched `load_admission_snapshot` (including `rate_limits`), `load_log_snapshot`, checkpoint prefetch, pairing mailbox, recovery, v1 zone/record storage, account erase, and scheduled housekeeping queries over materialized `v2_devices` rows (avoiding per-request `v2_roster` replays).
 - Async `?Send` `BlobStore` trait with `NoopBlobStore` (fails closed `503 blob_store_unavailable`, deletes `0` blobs on erase), `MemoryBlobStore` (tests), and `FsBlobStore` (native atomic temp-file + hard-link no-overwrite commit, strict key/prefix path-traversal rejection, SHA-256 verification), shared by `/v2/files*` attachments and large v1 spilled records (`> BLOB_SPILL_BYTES`).
 - Async `?Send` `Ed25519Verifier` trait with shared strict canonical + small-order input pre-checks (`check_strict_ed25519_pubkey` / `check_strict_ed25519_inputs`), native `DalekVerifier` (Ed25519 via `ed25519-dalek` plus WebAuthn SPKI ES256/RS256 via `p256`/`rsa`), and shared parity test vectors (`ed25519_strict_vectors`).
-- `SyncService<S, V, B>` two-phase admission + execution router (`admit_route` / `admit_route_with_headers` before body read, then `execute_route`) plus strict single-origin CORS (`WEB_ORIGINS`) and scheduled housekeeping + tombstone compaction (`run_scheduled`) for:
+- `SyncService<S, V, B>` two-phase admission + execution router (`admit_route` / `admit_route_with_headers` before body read, then `execute_route`) plus strict single-origin CORS (`WEB_ORIGINS`) and scheduled housekeeping (`run_scheduled`) for:
   - `GET /v1/sync/health` (unauthenticated health probe returning `rightkit-sync-http/1` and `max_save_records`)
-  - `POST /v1/sync/zones/{zone}`, `GET /v1/sync/zones/{zone}/changes?since=&limit=`, `GET /v1/sync/zones/{zone}/records/{name}`, & `POST /v1/sync/zones/{zone}/save` (full `rightkit-sync-http/1` zone & record store for `rightkit-sync` `HttpBackend` / Prana and `rightkit-vault-sync` key wraps, with 16-zone cap, CAS `if_server_unchanged` / `overwrite`, per-record rate-limit accounting, large-body `BlobStore` spill, and tombstone compaction raising `zones.floor_seq`)
+  - `POST /v1/sync/zones/{zone}`, `GET /v1/sync/zones/{zone}/changes?since=&limit=`, `GET /v1/sync/zones/{zone}/records/{name}`, & `POST /v1/sync/zones/{zone}/save` (full `rightkit-sync-http/1` zone & record store for `rightkit-sync` `HttpBackend` / Prana and `rightkit-vault-sync` key wraps, with 16-zone cap, CAS `if_server_unchanged` / `overwrite`, per-record rate-limit accounting, large-body `BlobStore` spill with unique 128-bit random keys, and `zones.floor_seq` `410 token_expired` enforcement; tombstones always retain their sealed `enc` body)
   - `GET /v2/sync/health`
   - `POST /v2/owner/claim` (single-owner first-device enrolment with constant-time `ENROLMENT_CLAIM_SECRET` check, IP throttling, and atomic `v2_deployment_owner` + `v2_roster` + `v2_devices` commit)
   - `GET /v2/sync/roster` & `POST /v2/sync/roster` (paged roster listing and atomic verified `v2_roster` + `v2_devices` enrol/revoke)
@@ -67,9 +67,8 @@ Enabling `--features selfhost` builds the standalone `rightkit-vault-sync-server
 | `SELFHOST_CLIENT_IP_HEADER` | No | unset | Lower-case proxy header (`[a-z0-9-]{1,64}`); last comma-separated IP wins. **Set this ONLY behind a trusted reverse proxy that sets or overwrites the header itself—never when clients connect directly.** Unset uses the TCP peer address and ignores `cf-connecting-ip`. |
 | `SHARD_COUNT` | No | `1` | Must be unset or `1`; multi-shard configurations fail closed. |
 | `DEPLOYMENT_MODE` | No | `multi-tenant` | `multi-tenant` or `single-owner` (unknown values fail closed; free-plan `single-owner` defaults `max_push_ops` to `35`). |
-| `CF_PLAN` | No | `free` | `free` (`query_budget = 50`, `max_push_ops = 35`/`40`) or `paid` (`query_budget = 1000`, `max_push_ops = 100`). |
-| `BLOB_SPILL_BYTES` | No | `65536` | Minimum `1`; v1 record bodies larger than this threshold spill out-of-line to `BlobStore`. |
-| `TOMBSTONE_COMPACT_DAYS` | No | `90` | Minimum `1`; age in days after which scheduled compaction drops out-of-line `r2_key` bodies from v1 tombstones while keeping inline `enc` intact. |
+| `CF_PLAN` | No | `free` | `free` (`max_push_ops = 35`/`40`) or `paid` (`max_push_ops = 100`). |
+| `BLOB_SPILL_BYTES` | No | `65536` | Minimum `1`; v1 record bodies larger than this threshold spill out-of-line to `BlobStore` under a unique 128-bit random key. |
 | `WEB_ORIGINS` | No | unset | Strict exact-origin `/v2/` CORS allowlist (at most 1 origin in `single-owner` mode). |
 
 ### Lifecycle, Timeouts & Graceful Shutdown
@@ -77,7 +76,7 @@ Enabling `--features selfhost` builds the standalone `rightkit-vault-sync-server
 - On startup, prints one JSON ready line to stdout (`{"event":"sync.selfhost.listening","host":"...","port":<bound_port>}`) and flushes immediately.
 - Enforces connection limits (`256` open sockets), per-request header-read timeout (`10 s`, re-armed on every request of a keep-alive connection), idle connection timeout (`30 s`), unauthenticated connection lifetime cap (`60 s` without an authenticated request), and a concurrent buffered file upload semaphore (`4` concurrent `POST /v2/files/{id}` uploads; excess requests return `503 server_busy`).
 - Authentication, throttling, and header validation execute before reading the request body, and body reads are strictly capped at each route's `max_body_bytes()`.
-- On `SIGINT` or `SIGTERM`, stops accepting new connections, cancels the periodic housekeeping/compaction loop (bounded by the drain timeout), drains in-flight requests up to a bounded `10 s` timeout (aborting stalled sockets after 10 s), checkpoints SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`), releases `.selfhost.lock`, and exits `0`.
+- On `SIGINT` or `SIGTERM`, stops accepting new connections, cancels the periodic housekeeping loop (bounded by the drain timeout), drains in-flight requests up to a bounded `10 s` timeout (aborting stalled sockets after 10 s), checkpoints SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`), releases `.selfhost.lock`, and exits `0`.
 
 ## Scope & Deliberate Omissions
 
