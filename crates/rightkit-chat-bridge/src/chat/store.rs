@@ -369,8 +369,8 @@ pub fn origin_key(env: &Envelope) -> &str {
     }
 }
 
-/// The content hash `journal_seen` and the delivery record compare: sender chat, target and body
-/// of an envelope. It leaves out the transport-dependent origin (`origin_key`: the mesh's device
+/// The content hash `journal_seen` and the delivery record compare: sender chat, target, body
+/// and, when there is one, the attachment of an envelope. It leaves out the transport-dependent origin (`origin_key`: the mesh's device
 /// id over the device link, the stated name over ssh), so a retry of one id over the other
 /// transport (C-D19) matches the delivery record instead of reading as a reused id; who sent it
 /// stays in the journal's own key.
@@ -384,6 +384,10 @@ pub fn payload_hash(env: &Envelope) -> String {
     ] {
         data.extend_from_slice(part.as_bytes());
         data.push(0);
+    }
+    // Only when there is one, so records of messages without it still match.
+    if let Some(a) = &env.attachment {
+        data.extend_from_slice(format!("{}\0{}\0{}\0", a.reference, a.count, a.bytes).as_bytes());
     }
     sha256_bytes(&data)
 }
@@ -1326,6 +1330,31 @@ impl Store {
         self.root
             .join("inbox")
             .join(format!("{}.refused.json", session_stem(session)))
+    }
+
+    /// What changes when a chat's unread messages can have changed: the length and write time
+    /// of its inbox, read cursor, eviction and refusal files. No message is read.
+    pub(super) fn inbox_stamp(&self, session: &str) -> String {
+        [
+            self.inbox_path(session),
+            self.cursor_path(session),
+            self.evicted_path(session),
+            self.refused_path(session),
+        ]
+        .iter()
+        .map(|path| match fs::metadata(path) {
+            Ok(meta) => format!(
+                "{}@{}",
+                meta.len(),
+                meta.modified()
+                    .ok()
+                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |at| at.as_nanos())
+            ),
+            Err(_) => "-".to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
     }
 
     // ---- generic records (one JSON file each, in a chat subfolder) -------

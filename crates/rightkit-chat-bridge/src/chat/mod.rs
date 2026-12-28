@@ -4,6 +4,8 @@
 //! ssh and delivers natively on the receiving side.
 //!
 //! Pieces
+//! * `calls`: durable calls to a chat, a new model chat or a registered agent, answered on the
+//!   card they were asked from.
 //! * `envelope`: the JSON message (`from`, `to`, `body`).
 //! * `links`: linked computers (`links.json`) and the two remote commands run
 //!   over ssh: list chats, post one envelope.
@@ -37,6 +39,9 @@
 pub mod antigravity;
 pub mod asking;
 pub mod brand;
+pub mod call_adapters;
+pub mod calls;
+pub mod capability;
 pub mod claude_inbound;
 pub mod cli;
 pub mod codex_hook;
@@ -57,10 +62,12 @@ pub mod muse;
 pub mod plugin_install;
 pub mod read;
 pub mod receipts;
+pub mod return_address;
 pub mod roster;
 pub mod said;
 pub mod sendlog;
 pub mod serve;
+mod stopped;
 pub mod store;
 mod tail;
 mod thread_proof;
@@ -1023,6 +1030,9 @@ fn deliver_local_push(
         state,
         detail,
     };
+    if session.kind == return_address::KIND {
+        return return_address::push(store, env);
+    }
     // Every push names `<cli> chat reply <id>` in its header (Claude and Codex alike, over
     // any route), so the route for that id is stored before the text can reach the chat. If
     // it cannot be stored, nothing is delivered and the receipt says why.
@@ -2503,6 +2513,9 @@ fn deliver_here_by_route(
     if let Some(off) = chat_off(store, &env.id, &session.id) {
         return off;
     }
+    if session.kind == return_address::KIND {
+        return deliver_local_via(store, session, env, reply_socket);
+    }
     let needs_hub = session.kind == "claude" && !direct_post_trusted();
     // The hub owns the reply listener on both platforms: a delivery it posts advertises a
     // real reply address. A CLI without one keeps a local message for its target. The hub is preferred
@@ -2780,6 +2793,9 @@ fn resolve_target_routed(
             .into_iter()
             .next()
     };
+    if let Some((peer, session)) = return_address::target(store, me, to) {
+        return Ok((peer, Some(session), None));
+    }
     if let Some(id) = exact_local_id(to) {
         let mut found = sessions()
             .iter()
@@ -3017,6 +3033,7 @@ fn placeholder(label: &str, alias: &str) -> Peer {
         last_seen_ms: None,
         wake: String::new(),
         account: String::new(),
+        capability: None,
     }
 }
 
@@ -3383,6 +3400,12 @@ fn send_text_routed(
                     None => Err(error),
                 };
             }
+            Err(error @ ChatError::NotFound(_)) if stale == Some(true) => {
+                match unlisted_linked_chat(store, to) {
+                    Some(peer) => (peer, None, None),
+                    None => return Err(error),
+                }
+            }
             Err(error) => return Err(error),
         };
         let now = envelope::now_ms();
@@ -3428,6 +3451,7 @@ fn send_text_routed(
             Within {
                 verdict: HUB_VERDICT_WAIT,
                 from_chat: from_chat.as_ref(),
+                even_if_stale: stale == Some(true),
             },
         )?;
         if stale.is_some() || note.is_some() {
@@ -3673,7 +3697,6 @@ fn no_live_claude_process(
     configs: &[std::path::PathBuf],
     budget: &mut ScanBudget,
 ) -> bool {
-    use std::io::Read;
     let running = roster::live_pids();
     if !claude_process_gone(
         sender.pid,
@@ -3683,6 +3706,18 @@ fn no_live_claude_process(
     ) {
         return false;
     }
+    registered_processes_gone(id, configs, budget, &running)
+}
+
+/// Whether every registry file in `configs` naming the session `id` belongs to a process that is
+/// gone. Anything that cannot be read or compared is `false`.
+fn registered_processes_gone(
+    id: &str,
+    configs: &[std::path::PathBuf],
+    budget: &mut ScanBudget,
+    running: &dyn Fn(u32) -> bool,
+) -> bool {
+    use std::io::Read;
     for dir in configs.iter().map(|config| config.join("sessions")) {
         match plain_dir(&dir) {
             PlainDir::Plain => {}
@@ -3738,7 +3773,7 @@ fn no_live_claude_process(
             };
             let recorded = registry_start(&value);
             let domain = deliver_claude::text_of(&value["pidDomain"]);
-            if !claude_process_gone(pid, recorded.as_deref(), domain.as_deref(), &running) {
+            if !claude_process_gone(pid, recorded.as_deref(), domain.as_deref(), running) {
                 return false;
             }
         }
@@ -3757,54 +3792,91 @@ fn lone_claude_transcript(
     id: &str,
     configs: &[std::path::PathBuf],
     budget: &mut ScanBudget,
-) -> bool {
+) -> Option<std::path::PathBuf> {
     let name = format!("{id}.jsonl");
     let mut found: Vec<std::path::PathBuf> = Vec::new();
     for config in configs {
         match plain_dir(config) {
             PlainDir::Plain => {}
             PlainDir::Absent => continue,
-            PlainDir::Unusable => return false,
+            PlainDir::Unusable => return None,
         }
         let projects = config.join("projects");
         match plain_dir(&projects) {
             PlainDir::Plain => {}
             PlainDir::Absent => continue,
-            PlainDir::Unusable => return false,
+            PlainDir::Unusable => return None,
         }
         let Ok(listing) = std::fs::read_dir(&projects) else {
-            return false;
+            return None;
         };
         for entry in listing {
             let Ok(entry) = entry else {
-                return false;
+                return None;
             };
             if !budget.spend() {
-                return false;
+                return None;
             }
             let folder = entry.path();
             let Ok(meta) = std::fs::symlink_metadata(&folder) else {
-                return false;
+                return None;
             };
             if !not_a_link(&meta) {
-                return false;
+                return None;
             }
             if !meta.is_dir() {
                 continue;
             }
             let path = folder.join(&name);
             match std::fs::symlink_metadata(&path) {
-                Ok(meta) if !not_a_link(&meta) => return false,
+                Ok(meta) if !not_a_link(&meta) => return None,
                 Ok(meta) if meta.is_file() && meta.len() > 0 => found.push(path),
                 Ok(_) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return false,
+                Err(_) => return None,
             }
         }
     }
     found.sort();
     found.dedup();
-    found.len() == 1
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// When the stopped Claude chat `id` was last active (its one transcript's write time, ms), or
+/// `None` when no such chat is proven on this computer or a process still runs it.
+fn stopped_claude_chat(store: &Store, id: &str) -> Option<u64> {
+    let uuid = id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if !uuid {
+        return None;
+    }
+    let mut budget = ScanBudget::new();
+    let configs = offline_claude_configs(store, &mut budget)?;
+    let transcript = lone_claude_transcript(id, &configs, &mut budget)?;
+    if !registered_processes_gone(id, &configs, &mut budget, &roster::live_pids()) {
+        return None;
+    }
+    let written = std::fs::metadata(transcript).ok()?.modified().ok()?;
+    let since = written.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+/// Hand messages kept for stopped chats to those that run again (`sessions`), and drop the
+/// expired ones. The hub's delivery pass calls this.
+fn release_stopped(store: &Store, sessions: &[LocalSession]) {
+    if !store.chat_enabled() {
+        return;
+    }
+    stopped::release(
+        store,
+        envelope::now_ms(),
+        |id| {
+            sessions
+                .iter()
+                .find(|s| s.id == id && s.kind == "claude" && s.liveness != "stale")
+                .cloned()
+        },
+        |session, env| deliver_local_push(store, session, env, None).0,
+    );
 }
 
 /// The id of the Claude chat a reply may be kept for while that chat is not running, or `None`
@@ -3856,7 +3928,7 @@ fn offline_claude_reply_target(
     let mut budget = ScanBudget::new();
     let configs = offline_claude_configs(store, &mut budget)?;
     (no_live_claude_process(wanted, &sender, &configs, &mut budget)
-        && lone_claude_transcript(wanted, &configs, &mut budget))
+        && lone_claude_transcript(wanted, &configs, &mut budget).is_some())
     .then(|| wanted.to_string())
 }
 
@@ -4008,6 +4080,16 @@ pub fn send_reply_traced(
     result
 }
 
+/// `<link>:<uuid>` for a chat the linked computer does not list: with `--even-if-stale` the send
+/// is posted by id, and that computer keeps it if the chat is only stopped.
+fn unlisted_linked_chat(store: &Store, to: &str) -> Option<Peer> {
+    let (device, session) = to.trim().split_once(':')?;
+    let session = session.strip_prefix("claude:").unwrap_or(session);
+    let link = links::find(store, device)?;
+    (session.len() == 36 && exact_local_id(session) == Some(session))
+        .then(|| reply_peer(&link, session))
+}
+
 /// The chat `session` on the linked computer `link`, addressed by its id alone (a reply).
 fn reply_peer(link: &links::Link, session: &str) -> Peer {
     Peer {
@@ -4026,6 +4108,7 @@ fn reply_peer(link: &links::Link, session: &str) -> Peer {
         last_seen_ms: None,
         wake: String::new(),
         account: String::new(),
+        capability: None,
     }
 }
 
@@ -4537,6 +4620,7 @@ pub fn broadcast_from_roster_traced(
             Within {
                 verdict,
                 from_chat: Some(from_chat),
+                even_if_stale: false,
             },
         );
         sending.finish(match &result {
@@ -4597,6 +4681,7 @@ where
 struct Within<'a> {
     verdict: Duration,
     from_chat: Option<&'a FromChat>,
+    even_if_stale: bool,
 }
 
 impl Within<'static> {
@@ -4604,6 +4689,7 @@ impl Within<'static> {
         Within {
             verdict: HUB_VERDICT_WAIT,
             from_chat: None,
+            even_if_stale: false,
         }
     }
 }
@@ -4698,8 +4784,13 @@ fn send_to_peer(
         attachment,
         id,
     } = outgoing;
-    let Within { verdict, from_chat } = within;
-    let env = outgoing_envelope(store, me, from, &peer, text, attachment, id, from_chat)?;
+    let Within {
+        verdict,
+        from_chat,
+        even_if_stale,
+    } = within;
+    let mut env = outgoing_envelope(store, me, from, &peer, text, attachment, id, from_chat)?;
+    env.even_if_stale = even_if_stale;
     if is_self_peer(&peer) {
         let delivery = trace::start(store, id, "delivery.local");
         let receipt = deliver_self(store, &env);
@@ -5078,7 +5169,7 @@ fn receive_inner(
     // burst of deliveries queued behind sweeps that took minutes. A post a CLI process took is
     // received in the hub when one runs (`receive_posted`), which found the chat before it took
     // the post (`found`); with none, it sweeps for itself.
-    let found = match found {
+    let found = match found.or_else(|| return_address::stand_in(store, &env.to.session)) {
         Some(session) => Ok(Some(session)),
         None => {
             let lookup = trace::start(store, &env.id, "receiver.lookup");
@@ -5100,7 +5191,13 @@ fn receive_inner(
         Ok(Some(session)) => session,
         Ok(None) => {
             *reason = "chat_gone";
-            return refuse("That chat isn't open on this computer any more.");
+            return match stopped_claude_chat(store, &env.to.session) {
+                Some(last_active) => {
+                    *reason = "chat_stopped";
+                    stopped::keep_post(store, env, last_active, envelope::now_ms())
+                }
+                None => refuse("That chat isn't open on this computer any more."),
+            };
         }
         // Whether the chat is open is not known: `unknown` (send again), never `refused`.
         Err(roster::LookupTimedOut) => {

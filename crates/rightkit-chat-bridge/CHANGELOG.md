@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- New: a linked computer's message to a stopped Claude chat is kept on the receiving computer (`held`) and handed over once when that same chat is resumed, also after a restart of the bridge; no chat is started. At most 20 per chat and 200 in all, for 24 hours, then dropped with an `expired` receipt. A chat idle more than 6 hours is refused unless the sender passed `--even-if-stale`, which the envelope now carries (`even_if_stale`); `chat send --even-if-stale <link>:<id>` also reaches a chat the linked computer does not list. It was refused before. Tested on Linux only.
+- New `chat::capability`: a session the host app owns through a provider SDK and an external chat are different things, each with its proven send, read back, interrupt, resume and attach; the rest are link-only with a reason, and a row whose message would wait says why (`held`). Additive `capability` field on roster entries, peer rows and the peers JSON.
+- Fixed: a message id sent again with another attachment was read as a repeat of the first message. It is now refused as an id reused with different content.
+- New in `chat::return_address`: an app registers a thread it owns (`register`, `revoke`, `listed`) and sends as its return address; `chat reply` lands only in that thread's inbox. A revoked, expired or unknown address is refused with the reason, and a repeated message id is not delivered again. Additive.
+- New `chat::call_adapters` and `chat::serve::{CallHost, chat_call_catalog, chat_call, chat_call_updates, chat_call_recover}`: the `@` picker's calls. An existing chat gets the ordinary send with its reply bound to the call; a model or agent chat is a fresh Claude session with only the brief and shared context, no MCP, hooks or settings, and at most Read, Grep and Glob for an agent. Other providers, a wrong or revoked profile and a changed agent revision are refused before anything starts. Additive.
+- New `chat::calls`: a durable record for each call to an existing chat, a new model chat or a registered agent (versioned target), one call in flight per target, a late answer landed on its card once also after a restart, agent-asked calls held as proposals until approved, calls from inside a call refused, and a `CallAdapter` trait. Additive.
+- Fixed: a Codex delivery counted as picked up when only its header reached the transcript, so a cut or altered body was never handed over again. The body now goes between markers that carry its length and SHA-256, and one transcript record must hold exactly those bytes. A text written by an older version, without markers, is confirmed as before. The envelope on the wire is unchanged.
+- New in `chat::serve`: `chat_summary` (unread count and a generation, no message), `chat_inbox_page` and `chat_receipts`. Additive.
+
 ## 0.3.8
 
 - **Changed default:** a message no longer carries the user's latest typed turns unless the owner turns `stampUserWords` on. An owner who has set the switch keeps their choice. `chat said <message-id>` still lets a receiving chat read them on request. Decided by the owner of the host app that ships it.

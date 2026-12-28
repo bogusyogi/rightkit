@@ -39,12 +39,14 @@
 //! Codex skips a new hook until its owner trusts it (`/hooks`); the host app never writes trust state. The session id
 //! Codex reports is taken to be the thread id.
 
+use super::envelope::BodyProof;
 use rightkit_child_process::RunOptions;
 #[cfg(unix)]
 use rightkit_hooks::STDIN_CAP;
 use rightkit_hooks::{HookEvent, Reply, Wire};
 #[cfg(unix)]
-use serde_json::{Value, json};
+use serde_json::json;
+use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -714,8 +716,9 @@ fn resend_unconfirmed(dir: &Path, claimed_dir: &Path, sent: &Path, now: u64) {
 /// Codex's harness throws a hook's output away when it is late or not read, and the write still
 /// succeeds (#855), so `.sent` only proves the output was written. Each body emitted for this
 /// chat stays `pending` (`claimed/<id>.pending`) until the end of its `transcript` shows the
-/// message header (`envelope::body_marker`; the wake line carries the id too, never the header):
-/// then the mark goes and the sender gets `picked-up`. True when the transcript was read, which
+/// body: for a text with body markers (`envelope::marked_body`), one transcript record holding
+/// every byte between them; for a text without, the message header (`envelope::body_marker`; the
+/// wake line carries the id too, never the header). Then the mark goes and the sender gets `picked-up`. True when the transcript was read, which
 /// lets `recover_abandoned` judge the bodies still pending; false when nothing waits or it could
 /// not be read. A body already handed over a second time (`.resent`) whose new `.sent` is also
 /// `CLAIM_TIMEOUT_SECS` old is not judged again: it stays pending for `unconfirmed`, and every
@@ -754,43 +757,118 @@ fn confirm_bodies(store: &super::store::Store, claimed_dir: &Path, transcript: &
         return false;
     };
     let text = String::from_utf8_lossy(&bytes);
+    // What each body must show, from the text that was written for it. One whose text cannot be
+    // read is not judged: nothing says what would confirm it.
+    let mut marked: Vec<(&str, BodyProof)> = Vec::new();
+    let mut plain: Vec<&str> = Vec::new();
+    for id in &pending {
+        let written = sent
+            .iter()
+            .find(|(s, _)| s == id)
+            .and_then(|(_, at)| std::fs::read(claimed_dir.join(format!("{id}.{at}.sent"))).ok());
+        let Some(written) = written else {
+            continue;
+        };
+        match BodyProof::of(id, &String::from_utf8_lossy(&written)) {
+            Some(proof) => marked.push((id.as_str(), proof)),
+            None => plain.push(id.as_str()),
+        }
+    }
+    let mut shown: Vec<&str> = plain
+        .iter()
+        .copied()
+        .filter(|id| text.contains(&super::envelope::body_marker(id)))
+        .collect();
+    if records_hold(&bytes[..], &marked, &mut shown).is_err() {
+        return false;
+    }
     // A body old enough to be handed over again is looked for in the whole transcript first:
     // the chat may have written more than the tail holds since it took the message.
-    let due: Vec<&String> = pending
-        .iter()
-        .filter(|id| {
-            !text.contains(&super::envelope::body_marker(id))
+    if bytes.len() as u64 >= super::receipts::TRANSCRIPT_TAIL {
+        let due = |id: &str| {
+            !shown.contains(&id)
                 && sent
                     .iter()
-                    .any(|(s, at)| s == *id && now.saturating_sub(*at) >= CLAIM_TIMEOUT_SECS)
-        })
-        .collect();
-    let mut earlier: Vec<String> = Vec::new();
-    if !due.is_empty() && bytes.len() as u64 >= super::receipts::TRANSCRIPT_TAIL {
-        let markers: Vec<String> = due
-            .iter()
-            .map(|id| super::envelope::body_marker(id))
-            .collect();
-        let Ok(found) = markers_in(Path::new(transcript), &markers) else {
-            return false;
+                    .any(|(s, at)| s == id && now.saturating_sub(*at) >= CLAIM_TIMEOUT_SECS)
         };
-        earlier = due
-            .into_iter()
-            .zip(found)
-            .filter(|(_, seen)| *seen)
-            .map(|(id, _)| id.clone())
-            .collect();
+        let due_plain: Vec<&str> = plain.iter().copied().filter(|id| due(id)).collect();
+        let due_marked: Vec<(&str, BodyProof)> =
+            marked.iter().filter(|(id, _)| due(id)).cloned().collect();
+        if !due_plain.is_empty() {
+            let markers: Vec<String> = due_plain
+                .iter()
+                .map(|id| super::envelope::body_marker(id))
+                .collect();
+            let Ok(found) = markers_in(Path::new(transcript), &markers) else {
+                return false;
+            };
+            shown.extend(
+                due_plain
+                    .into_iter()
+                    .zip(found)
+                    .filter_map(|(id, seen)| seen.then_some(id)),
+            );
+        }
+        if !due_marked.is_empty()
+            && std::fs::File::open(transcript)
+                .and_then(|file| {
+                    records_hold(std::io::BufReader::new(file), &due_marked, &mut shown)
+                })
+                .is_err()
+        {
+            return false;
+        }
     }
-    for id in pending {
+    for id in shown {
         // Only the run that removes the mark reports: one that lost the race to a resend
         // (`resend_unconfirmed`) or an `--ack` (`retrieved`) must not say `picked-up`.
-        if (text.contains(&super::envelope::body_marker(&id)) || earlier.contains(&id))
-            && std::fs::remove_file(claimed_dir.join(format!("{id}.pending"))).is_ok()
-        {
-            super::receipts::body_confirmed(store, &id);
+        if std::fs::remove_file(claimed_dir.join(format!("{id}.pending"))).is_ok() {
+            super::receipts::body_confirmed(store, id);
         }
     }
     true
+}
+
+/// Adds to `shown` each of `wanted` whose whole body one record (one JSON line) of `transcript`
+/// holds in one of its strings, as decoded. A body cut into two records, or a line that is not a
+/// whole record, shows nothing.
+fn records_hold<'a>(
+    mut transcript: impl std::io::BufRead,
+    wanted: &[(&'a str, BodyProof)],
+    shown: &mut Vec<&'a str>,
+) -> std::io::Result<()> {
+    fn holds(value: &Value, id: &str, proof: &BodyProof) -> bool {
+        match value {
+            Value::String(text) => proof.held_by(id, text),
+            Value::Array(items) => items.iter().any(|item| holds(item, id, proof)),
+            Value::Object(fields) => fields.values().any(|item| holds(item, id, proof)),
+            _ => false,
+        }
+    }
+    let mut line = Vec::new();
+    while wanted.iter().any(|(id, _)| !shown.contains(id)) {
+        line.clear();
+        if transcript.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let raw = String::from_utf8_lossy(&line);
+        let named: Vec<&(&str, BodyProof)> = wanted
+            .iter()
+            .filter(|(id, _)| !shown.contains(id) && raw.contains(id))
+            .collect();
+        if named.is_empty() {
+            continue;
+        }
+        let Ok(record) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        for &(id, ref proof) in named {
+            if holds(&record, id, proof) {
+                shown.push(id);
+            }
+        }
+    }
+    Ok(())
 }
 
 const SCAN_CHUNK: usize = 1024 * 1024;
@@ -2416,6 +2494,72 @@ mod body_tests {
         ));
         assert!(!claimed.join("m-long.pending").exists());
         assert!(claimed.join("m-lost.pending").exists());
+    }
+
+    /// A text as this computer writes it for Codex, and the transcript record that holds `shown`.
+    fn marked(id: &str, body: &str) -> String {
+        format!(
+            "[header{}reply]\n{}",
+            super::super::envelope::body_marker(id),
+            super::super::envelope::marked_body(id, body)
+        )
+    }
+
+    fn record(shown: &str) -> String {
+        json!({"type":"response_item","payload":{"content":[{"text":shown}]}}).to_string()
+    }
+
+    #[test]
+    fn only_the_whole_body_in_one_record_confirms_a_marked_text() {
+        let (dir, claimed, store) = thread("marked");
+        let body = "first \"line\"\nsecond \u{e9} line\n";
+        let ids = ["m-whole", "m-header", "m-altered", "m-cut", "m-split"];
+        for id in ids {
+            emitted(&claimed, id, 5, &marked(id, body));
+        }
+        let text = |id: &str| marked(id, body);
+        let split = text("m-split");
+        let (one, two) = split.split_at(split.find("second").expect("the body"));
+        let lines = [
+            record(&format!("preface\n{}", text("m-whole"))),
+            record(&format!(
+                "[header{}reply]",
+                super::super::envelope::body_marker("m-header")
+            )),
+            record(&text("m-altered").replace("second", "sEcond")),
+            record(&text("m-cut").replace("second \u{e9} line\n", "")),
+            record(one),
+            record(two),
+        ];
+        let transcript = dir.join("rollout.jsonl");
+        std::fs::write(&transcript, lines.join("\n")).expect("a transcript");
+        assert!(confirm_bodies(
+            &store,
+            &claimed,
+            &transcript.to_string_lossy()
+        ));
+        let waiting: Vec<&str> = ids
+            .into_iter()
+            .filter(|id| claimed.join(format!("{id}.pending")).exists())
+            .collect();
+        assert_eq!(waiting, ["m-header", "m-altered", "m-cut", "m-split"]);
+    }
+
+    #[test]
+    fn a_marked_body_older_than_the_tail_still_confirms() {
+        let (dir, claimed, store) = thread("marked-long");
+        let text = marked("m-early", "the body");
+        emitted(&claimed, "m-early", CLAIM_TIMEOUT_SECS + 1, &text);
+        let output = "x".repeat(super::super::receipts::TRANSCRIPT_TAIL as usize + 1);
+        let transcript = dir.join("rollout.jsonl");
+        std::fs::write(&transcript, format!("{}\n{output}\n", record(&text)))
+            .expect("a transcript");
+        assert!(confirm_bodies(
+            &store,
+            &claimed,
+            &transcript.to_string_lossy()
+        ));
+        assert!(!claimed.join("m-early.pending").exists());
     }
 
     #[test]

@@ -11,10 +11,20 @@
 //! sweep could take minutes. While the first sweep runs, listing, reading and sending refuse with
 //! the `scanning` answer (`listed`) rather than act on an empty list.
 
+use super::call_adapters::{self, Adapter, CallSetup, CardUpdate, Catalog};
+use super::calls::{
+    Authority, CallError, CallIntent, CallReport, CallState, CallTarget, Calls, Origin, Outcome,
+    Requester, Target as CallTo,
+};
+use super::envelope::now_ms;
 use super::links::{self, Link};
+use super::receipts::Update;
+use super::roster::LocalSession;
 use super::store::Store;
 use super::{self as chat, Peer, brand::brand, identify};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 /// What the host app decides for the serving functions.
 pub trait ServeHost {
@@ -120,6 +130,8 @@ pub struct ChatPeer {
     folder: String,
     /// The Claude account label (see `RosterEntry::account`); "" when there is nothing to tell apart.
     account: String,
+    /// What may really be done with the chat; null for a row that does not say.
+    capability: Option<chat::capability::Capability>,
 }
 
 impl From<Peer> for ChatPeer {
@@ -140,6 +152,7 @@ impl From<Peer> for ChatPeer {
             updated_ms: peer.updated_ms,
             folder,
             account: peer.account,
+            capability: peer.capability,
         }
     }
 }
@@ -209,7 +222,7 @@ pub fn chat_send(
 }
 
 /// A message a chat here has not read yet (`chat inbox`: unread only, not marked read).
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     /// The message id, which `reply` takes.
@@ -232,9 +245,13 @@ pub struct ChatInbox {
 pub fn chat_inbox(host: &dyn ServeHost) -> Result<ChatInbox, String> {
     host.ready()?;
     let store = Store::open_default().map_err(|e| e.to_string())?;
-    let mut inbox = ChatInbox::default();
     let chats = listed(&store)?;
-    for session in chats.sessions() {
+    unread(&store, chats.sessions())
+}
+
+fn unread(store: &Store, sessions: &[LocalSession]) -> Result<ChatInbox, String> {
+    let mut inbox = ChatInbox::default();
+    for session in sessions {
         let refused = store.refused_inbox(&session.id);
         let entries = store
             .take_unread_ack(&session.id, None, false)
@@ -255,8 +272,145 @@ pub fn chat_inbox(host: &dyn ServeHost) -> Result<ChatInbox, String> {
     }
     inbox
         .messages
-        .sort_by_key(|m| std::cmp::Reverse(m.received_ms));
+        .sort_by(|a, b| (b.received_ms, &b.id).cmp(&(a.received_ms, &a.id)));
     Ok(inbox)
+}
+
+/// The most messages one inbox page holds.
+const PAGE_CAP: usize = 500;
+
+/// One page of the unread messages, newest first.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatInboxPage {
+    messages: Vec<ChatMessage>,
+    evicted: u64,
+    /// Every unread message, this page's included.
+    total: usize,
+    /// What `before` takes for the next older page; `None` on the last one.
+    next: Option<String>,
+}
+
+/// `chat_inbox` in pages: the newest `limit` (1 to 500) unread messages older than `before`, a
+/// `next` of an earlier page. Nothing is marked read.
+pub fn chat_inbox_page(
+    host: &dyn ServeHost,
+    before: Option<String>,
+    limit: usize,
+) -> Result<ChatInboxPage, String> {
+    host.ready()?;
+    let store = Store::open_default().map_err(|e| e.to_string())?;
+    let chats = listed(&store)?;
+    page(unread(&store, chats.sessions())?, before.as_deref(), limit)
+}
+
+/// The page of `inbox`, which is newest first. The cursor names the last message handed out, so
+/// a message that arrives between two pages neither repeats nor hides one.
+fn page(inbox: ChatInbox, before: Option<&str>, limit: usize) -> Result<ChatInboxPage, String> {
+    let before = before
+        .map(|cursor| {
+            cursor
+                .split_once(':')
+                .and_then(|(at, id)| Some((at.parse::<u64>().ok()?, id.to_string())))
+                .ok_or_else(|| "not an inbox page cursor".to_string())
+        })
+        .transpose()?;
+    let limit = limit.clamp(1, PAGE_CAP);
+    let total = inbox.messages.len();
+    let mut older: Vec<ChatMessage> = inbox
+        .messages
+        .into_iter()
+        .filter(|m| {
+            before
+                .as_ref()
+                .is_none_or(|(at, id)| (m.received_ms, &m.id) < (*at, id))
+        })
+        .collect();
+    let more = older.len() > limit;
+    older.truncate(limit);
+    let next = older
+        .last()
+        .filter(|_| more)
+        .map(|m| format!("{}:{}", m.received_ms, m.id));
+    Ok(ChatInboxPage {
+        messages: older,
+        evicted: inbox.evicted,
+        total,
+        next,
+    })
+}
+
+/// The inbox without its messages: how many are unread, and a `generation` that changes when
+/// that may have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSummary {
+    generation: String,
+    unread: usize,
+    evicted: u64,
+}
+
+/// What a closed inbox polls. The inbox files are read only when the generation is new.
+pub fn chat_summary(host: &dyn ServeHost) -> Result<ChatSummary, String> {
+    host.ready()?;
+    let store = Store::open_default().map_err(|e| e.to_string())?;
+    let chats = listed(&store)?;
+    Ok(summary(&store, chats.sessions()))
+}
+
+fn summary(store: &Store, sessions: &[LocalSession]) -> ChatSummary {
+    static LAST: Mutex<Option<ChatSummary>> = Mutex::new(None);
+    let mut stamps = format!("{}\n", store.root().display());
+    for session in sessions {
+        stamps.push_str(&session.id);
+        stamps.push('=');
+        stamps.push_str(&store.inbox_stamp(&session.id));
+        stamps.push('\n');
+    }
+    // Taken before the files are read: a change made while they are read gives a new
+    // generation at the next ask.
+    let generation = rightkit_fs::digest::sha256_bytes(stamps.as_bytes());
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(known) = last.as_ref().filter(|k| k.generation == generation) {
+        return known.clone();
+    }
+    let now = ChatSummary {
+        unread: sessions.iter().map(|s| store.unread_count(&s.id)).sum(),
+        evicted: sessions.iter().map(|s| store.inbox_evicted(&s.id)).sum(),
+        generation,
+    };
+    *last = Some(now.clone());
+    now
+}
+
+/// What became of the messages sent from here since `cursor`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReceipts {
+    updates: Vec<Update>,
+    /// What `after` takes next time.
+    cursor: u64,
+}
+
+/// The receipt updates of `chat_send`'s messages numbered after `after` (0: every one kept).
+/// Nothing is marked read.
+pub fn chat_receipts(host: &dyn ServeHost, after: u64) -> Result<ChatReceipts, String> {
+    host.ready()?;
+    let store = Store::open_default().map_err(|e| e.to_string())?;
+    Ok(receipts(&store, after))
+}
+
+fn receipts(store: &Store, after: u64) -> ChatReceipts {
+    let mut updates = store.receipts_after(chat::CLI_CALLER_ID, 0);
+    let newest = updates.iter().map(|u| u.seq).max().unwrap_or(0);
+    // A cursor past the newest is from a list since removed, whose numbers started again.
+    if after <= newest {
+        updates.retain(|u| u.seq > after);
+    }
+    ChatReceipts {
+        updates,
+        cursor: newest,
+    }
 }
 
 /// What a new link reported: its name, its ssh host, the chats it lists and the name it gave.
@@ -311,10 +465,205 @@ pub fn chat_unlink(host: &dyn ServeHost, device: String) -> Result<(), String> {
     }
 }
 
+/// What a host supplies for `@` calls.
+pub trait CallHost: ServeHost {
+    /// The configured profiles, models and agents, read fresh for each call.
+    fn call_setup(&self) -> CallSetup;
+    /// The text of one explicitly shared reference; `None` refuses the call.
+    fn call_context(&self, _reference: &str) -> Option<String> {
+        None
+    }
+}
+
+/// How long a call waits for its answer.
+const CALL_TTL_MS: u64 = 24 * 3600 * 1000;
+
+/// What the `@` picker offers (`ChatCallClient.catalog`).
+pub fn chat_call_catalog(host: &dyn CallHost) -> Result<Catalog, String> {
+    host.ready()?;
+    let (store, me) = open()?;
+    let chats = listed(&store)?;
+    let peers = chat::all_peers_from(&store, &me, chats.sessions());
+    Ok(call_adapters::catalog(&host.call_setup(), &peers))
+}
+
+/// Make the owner's call (`ChatCallClient.call`); only the host's own composer may reach this.
+/// Asking again with the same `call_id` never sends twice. A model or agent call returns when
+/// its chat has answered, so this blocks.
+pub fn chat_call(
+    host: &dyn CallHost,
+    call_id: String,
+    target: CallTo,
+    brief: String,
+    context_refs: Vec<String>,
+) -> Result<CardUpdate, String> {
+    host.ready()?;
+    let (store, me) = open()?;
+    let calls = Calls::new(&store);
+    let text = |e: CallError| e.to_string();
+    let now = now_ms();
+    match calls.get(&call_id, now) {
+        Ok(known) if known.intent.target.target == target && known.intent.brief == brief => {
+            if known.state != CallState::Queued {
+                return Ok(call_adapters::card_of(&known, now));
+            }
+        }
+        Ok(_) => return Err("this call id has a different call".into()),
+        Err(CallError::NotFound) => {
+            let context = context_refs
+                .iter()
+                .map(|r| {
+                    host.call_context(r)
+                        .ok_or_else(|| format!("cannot share {r}"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let authority = match target {
+                CallTo::NewModelChat { .. } => Authority::NoTools,
+                _ => Authority::ReadOnly,
+            };
+            let intent = CallIntent {
+                call_id: call_id.clone(),
+                origin: Origin {
+                    device: me.alias.clone(),
+                    session_id: "composer".into(),
+                    requester: Requester::Owner,
+                },
+                parent_thread: "composer".into(),
+                parent_message: call_id.clone(),
+                target: CallTarget::new(target),
+                brief,
+                context,
+                expires_ms: now + CALL_TTL_MS,
+                authority,
+            };
+            calls.create(intent, None, now).map_err(text)?;
+        }
+        Err(e) => return Err(text(e)),
+    }
+    let chats = listed(&store)?;
+    let peers = chat::all_peers_from(&store, &me, chats.sessions());
+    let setup = host.call_setup();
+    let adapter = Adapter {
+        store: &store,
+        me: &me,
+        sessions: chats.sessions(),
+        peers: &peers,
+        setup: &setup,
+    };
+    let record = calls.dispatch(&call_id, &adapter, now).map_err(text)?;
+    Ok(call_adapters::card_of(&record, now_ms()))
+}
+
+/// Card changes since a cursor.
+#[derive(Serialize)]
+pub struct ChatCallUpdates {
+    updates: Vec<CardUpdate>,
+    /// What `after` takes next time.
+    cursor: u64,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Numbered {
+    last: u64,
+    cards: BTreeMap<String, (u64, CardUpdate)>,
+}
+
+/// Take in replies, send what was waiting for a busy target and give the cards that changed after
+/// `after` (0: every one kept). This is how a later result reaches its card.
+pub fn chat_call_updates(host: &dyn CallHost, after: u64) -> Result<ChatCallUpdates, String> {
+    host.ready()?;
+    let (store, me) = open()?;
+    let calls = Calls::new(&store);
+    let text = |e: CallError| e.to_string();
+    let now = now_ms();
+    let mut waiting = false;
+    for call in calls.list(now).map_err(text)? {
+        waiting |= call.state == CallState::Queued;
+        if matches!(call.state, CallState::Running | CallState::Unknown)
+            && let Some(answer) = call_adapters::reply_of(&store, &call.intent.call_id)
+        {
+            let report = CallReport {
+                execution: None,
+                outcome: Outcome::Answered(answer),
+            };
+            calls
+                .settle(&call.intent.call_id, report, now)
+                .map_err(text)?;
+        }
+    }
+    if waiting {
+        let chats = listed(&store)?;
+        let peers = chat::all_peers_from(&store, &me, chats.sessions());
+        let setup = host.call_setup();
+        let adapter = Adapter {
+            store: &store,
+            me: &me,
+            sessions: chats.sessions(),
+            peers: &peers,
+            setup: &setup,
+        };
+        calls.run_queued(&adapter, now).map_err(text)?;
+    }
+    let now = now_ms();
+    let cards: Vec<CardUpdate> = calls
+        .list(now)
+        .map_err(text)?
+        .iter()
+        .map(|c| call_adapters::card_of(c, now))
+        .collect();
+    let folder = Store::at_chat_folder(&store.root().join("calls"));
+    let mut out = ChatCallUpdates {
+        updates: Vec::new(),
+        cursor: 0,
+    };
+    folder
+        .update_state("updates.json", |numbered: &mut Numbered| {
+            out = number(numbered, cards, after);
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// For the one process that makes calls, at its start: calls left in flight are `unknown`.
+pub fn chat_call_recover(host: &dyn CallHost) -> Result<(), String> {
+    host.ready()?;
+    let store = Store::open_default().map_err(|e| e.to_string())?;
+    Calls::new(&store)
+        .recover(now_ms())
+        .map_err(|e| e.to_string())
+}
+
+/// Give each changed card the next number and return those numbered after `after`.
+fn number(numbered: &mut Numbered, cards: Vec<CardUpdate>, after: u64) -> ChatCallUpdates {
+    for card in cards {
+        if numbered
+            .cards
+            .get(&card.call_id)
+            .is_none_or(|(_, known)| *known != card)
+        {
+            numbered.last += 1;
+            numbered
+                .cards
+                .insert(card.call_id.clone(), (numbered.last, card));
+        }
+    }
+    // A cursor past the newest is from numbers since removed.
+    let after = if after > numbered.last { 0 } else { after };
+    let mut newer: Vec<&(u64, CardUpdate)> =
+        numbered.cards.values().filter(|c| c.0 > after).collect();
+    newer.sort_by_key(|c| c.0);
+    ChatCallUpdates {
+        updates: newer.into_iter().map(|c| c.1.clone()).collect(),
+        cursor: numbered.last,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::envelope::{Envelope, Sender, Target, now_ms};
     use super::super::hub::{SCANNING_ANSWER, test_lane};
-    use super::listed;
+    use super::super::receipts::Update;
+    use super::{ChatInbox, ChatMessage, listed, page, receipts, summary};
 
     #[test]
     fn peers_inbox_and_send_refuse_with_scanning_before_the_first_snapshot() {
@@ -324,5 +673,101 @@ mod tests {
         test_lane::publish_for(&store, vec![test_lane::chat("s-serve")]);
         let chats = listed(&store).map(|c| c.sessions().len());
         assert_eq!(chats, Ok(1));
+    }
+
+    fn envelope(to: &str, body: &str) -> Envelope {
+        Envelope::new(
+            Sender {
+                device: "here".into(),
+                session: "a".into(),
+                name: "Planner".into(),
+                harness: String::new(),
+                device_id: String::new(),
+            },
+            Target {
+                device: "here".into(),
+                session: to.into(),
+            },
+            body,
+        )
+        .expect("an envelope")
+    }
+
+    #[test]
+    fn the_summary_generation_changes_with_an_arrival_and_a_read() {
+        let store = test_lane::store("serve-summary");
+        let session = format!("s-sum-{}", now_ms());
+        let sessions = vec![test_lane::chat(&session)];
+        let empty = summary(&store, &sessions);
+        assert_eq!(empty.unread, 0);
+        assert_eq!(summary(&store, &sessions), empty);
+        let seq = store
+            .append_inbox(&session, &envelope(&session, "hello"))
+            .expect("stored");
+        let one = summary(&store, &sessions);
+        assert_eq!(one.unread, 1);
+        assert_ne!(one.generation, empty.generation);
+        store.ack_inbox(&session, seq).expect("read");
+        let read = summary(&store, &sessions);
+        assert_eq!(read.unread, 0);
+        assert_ne!(read.generation, one.generation);
+    }
+
+    fn message(at: u64, id: &str) -> ChatMessage {
+        ChatMessage {
+            id: id.into(),
+            chat: "c".into(),
+            from: "f".into(),
+            body: "b".into(),
+            received_ms: at,
+        }
+    }
+
+    #[test]
+    fn pages_hand_out_every_message_once_though_one_arrives_between_them() {
+        let inbox = |messages| ChatInbox {
+            messages,
+            evicted: 0,
+        };
+        let ids = |messages: &[ChatMessage]| -> Vec<String> {
+            messages.iter().map(|m| m.id.clone()).collect()
+        };
+        let old = vec![message(3, "c"), message(2, "b"), message(2, "a")];
+        let first = page(inbox(old.clone()), None, 2).expect("a page");
+        assert_eq!(ids(&first.messages), ["c", "b"]);
+        let mut grown = vec![message(4, "d")];
+        grown.extend(old);
+        let second = page(inbox(grown), first.next.as_deref(), 2).expect("a page");
+        assert_eq!(ids(&second.messages), ["a"]);
+        assert_eq!((second.total, second.next), (4, None));
+        assert!(page(inbox(Vec::new()), Some("junk"), 2).is_err());
+    }
+
+    #[test]
+    fn receipts_after_a_cursor_are_only_the_newer_ones() {
+        let store = test_lane::store("serve-receipts");
+        let id = format!("m-{}", now_ms());
+        let before = receipts(&store, 0).cursor;
+        for state in ["seen", "picked-up"] {
+            let update = Update {
+                seq: 0,
+                msg_id: id.clone(),
+                state: state.into(),
+                detail: String::new(),
+                by: String::new(),
+                to: super::chat::CLI_CALLER_ID.into(),
+                ts: 0,
+            };
+            store
+                .append_receipt(super::chat::CLI_CALLER_ID, &update)
+                .expect("stored");
+        }
+        let all = receipts(&store, before);
+        assert_eq!(all.updates.len(), 2);
+        assert!(receipts(&store, all.cursor).updates.is_empty());
+        assert_eq!(
+            receipts(&store, all.cursor + 100).updates.len(),
+            receipts(&store, 0).updates.len()
+        );
     }
 }

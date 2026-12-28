@@ -132,6 +132,10 @@ pub struct Envelope {
     /// anything else in the envelope. Left out of the JSON when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment: Option<Attachment>,
+    /// The sender passed `--even-if-stale`: a stopped chat idle past the stale rule may still
+    /// keep the message (`chat::stopped`). Not signed; it widens nothing else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub even_if_stale: bool,
 }
 
 /// A reference to files sent ahead of a message through the host app Send. `reference` is 32
@@ -436,6 +440,70 @@ pub fn body_marker(id: &str) -> String {
     format!("; id {id}; reply: ")
 }
 
+/// How long a delivered body is and what it hashes to, as its opening body marker says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BodyProof {
+    bytes: usize,
+    sha256: String,
+}
+
+impl BodyProof {
+    fn open(&self, id: &str) -> String {
+        format!(
+            "[{} chat body id {id}; bytes {}; sha256 {}]\n",
+            super::brand::product(),
+            self.bytes,
+            self.sha256
+        )
+    }
+
+    fn close(&self, id: &str) -> String {
+        format!(
+            "\n[{} chat body end id {id}; bytes {}; sha256 {}]",
+            super::brand::product(),
+            self.bytes,
+            self.sha256
+        )
+    }
+
+    /// The proof a text this computer composed names for message `id`; `None` for a text without
+    /// body markers (one composed by an older version). The body cannot forge the line: see
+    /// `defuse_product_lines`.
+    pub(super) fn of(id: &str, composed: &str) -> Option<BodyProof> {
+        let open = format!("\n[{} chat body id {id}; bytes ", super::brand::product());
+        let line = composed.split_once(&open)?.1.split('\n').next()?;
+        let (bytes, sha256) = line.strip_suffix(']')?.split_once("; sha256 ")?;
+        Some(BodyProof {
+            bytes: bytes.parse().ok()?,
+            sha256: sha256.to_string(),
+        })
+    }
+
+    /// Whether `text` holds the whole body of message `id`: its opening marker, then exactly
+    /// `bytes` bytes that hash to `sha256`, then its closing marker.
+    pub(super) fn held_by(&self, id: &str, text: &str) -> bool {
+        let (open, close) = (self.open(id), self.close(id));
+        text.match_indices(&open).any(|(at, _)| {
+            let rest = &text[at + open.len()..];
+            rest.split_at_checked(self.bytes)
+                .is_some_and(|(body, after)| {
+                    after.starts_with(&close)
+                        && rightkit_fs::digest::sha256_bytes(body.as_bytes()) == self.sha256
+                })
+        })
+    }
+}
+
+/// `body` between the opening and closing body markers of message `id`, which carry its length
+/// and SHA-256, so a transcript can be asked for the whole body and not only for its header.
+pub(super) fn marked_body(id: &str, body: &str) -> String {
+    let proof = BodyProof {
+        bytes: body.len(),
+        sha256: rightkit_fs::digest::sha256_bytes(body.as_bytes()),
+    };
+    format!("{}{body}{}", proof.open(id), proof.close(id))
+}
+
 /// The one-line header on every message after a chat's first: who sent it (the computer only
 /// when it is another one), the id, and the reply command. The rulebook is only in the first.
 fn short_header(origin: &Origin, id: &str, reply: Reply) -> String {
@@ -643,6 +711,7 @@ impl Envelope {
             mesh: String::new(),
             mesh_owner: false,
             mesh_role: default_mesh_role(),
+            even_if_stale: false,
             attachment: None,
         };
         envelope.check_meta()?;

@@ -958,11 +958,20 @@ fn peers(local: bool, machine: bool) -> Result<(), String> {
     // One sweep of the local chat folders for the whole answer (#560: this listing swept them up to
     // three times, and a linked computer asks for it about once a minute).
     let sessions = roster::local_sessions(&store);
-    let list = if local {
+    let mut list = if local {
         chat::local_peers_from(&store, &me, &sessions)
     } else {
         chat::listed_peers(&store, &me, mesh::PEERS_WAIT)
     };
+    // App-owned threads, only those whose scope shows them to the chat this command runs in.
+    let viewer = chat::identify(&sessions, &|name| std::env::var(name).ok(), None)
+        .ok()
+        .filter(|caller| caller.detected);
+    list.extend(chat::return_address::listed(
+        &store,
+        &me,
+        viewer.as_ref().map(|caller| caller.id.as_str()),
+    ));
     let liveness = |id: &str| {
         sessions
             .iter()
@@ -973,7 +982,7 @@ fn peers(local: bool, machine: bool) -> Result<(), String> {
     // The liveness a row carries: this computer's sweep for a local chat, the linked computer's
     // own report for a remote one (#621 kept `unknown` for a row with no report).
     let live_of = |peer: &chat::Peer| -> String {
-        if peer.local {
+        if peer.local && peer.kind != chat::return_address::KIND {
             liveness(&peer.session)
         } else if peer.liveness.is_empty() {
             "unknown".to_string()
