@@ -183,7 +183,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-license` | crates.io | 0.3.7 | 0.3.6 | not yet published | licensing, right-suite-api | Right Suite license enforcement primitive — offline verification of server-signed Ed25519 entitlement tokens. The Rust (security) half of @rightkit/license. |
 | `rightkit-llm` | crates.io | 0.9.1 | 0.8.0 | not yet published | llm-providers | Brand-neutral BYOK LLM clients: Anthropic Messages and OpenAI-compatible chat, streaming, tool use, route failover with circuit breaker, pricing, and prompt-cache discipline, plus an opt-in provider for installed command-line assistants. |
 | `rightkit-local-gen` | crates.io | 0.1.5 | 0.1.4 | not yet published | local-image-generation | Keyless local image generation: managed sd.cpp server runtime, memory modes, model profiles, durable job store and artifacts |
-| `rightkit-logs` | crates.io | 0.4.9 | 0.4.9 | ok | structured-logging | Privacy-safe local JSONL logging and diagnostics for Right Suite desktop apps. |
+| `rightkit-logs` | crates.io | 0.4.10 | 0.4.9 | not yet published | structured-logging | Privacy-safe local JSONL logging and diagnostics for Right Suite desktop apps. |
 | `rightkit-mail` | crates.io | 0.1.5 | 0.1.3 | not yet published | mail-client-core | Mail-domain building blocks: Gmail-style search query compiler, SQL predicates and keyset paging, rank fusion, anti-phishing trust heuristics, and remote-image safety checks with a tracker blocklist. |
 | `rightkit-mail-agent-cli` | crates.io | 0.1.1 | 0.1.0 | not yet published | mail-agent-cli | Command-line client of a running mail app's agent service: mail verbs, input limits, gate error codes, the pairing-key read and doctor rows. One request, one JSON document. |
 | `rightkit-mail-engine` | crates.io | 0.2.0 | 0.1.1 | not yet published | mail-engine | Desktop mail engine without its UI toolkit: the database-owning process, its method table and private IPC, sync, outbox, background jobs and the agent service, over a host-supplied identity. |
@@ -315,7 +315,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-win-ui` | crates.io | 0.1.4 | 0.1.4 | ok | win32-ui-toolkit | Win32 UI toolkit: RAII window and GDI wrappers, software canvas, GDI surface and text painter, vector glyphs, shell file icons. Empty on other systems. |
 | `rightkit-workflow` | crates.io | 0.2.5 | 0.2.4 | not yet published | scenario-runtime | Shared scenario interpreter and durable state machine for the RightKit scenario runtime (RK8): perform separated from observe_until, idempotency keys, append-only fsync journal, leases with fencing tokens, cooperative cancellation, retake replay, and a remote worker transport trait boundary |
 
-## npm packages (54)
+## npm packages (53)
 
 | Package | Registry | Source | Published | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -358,7 +358,6 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/qa` | npm | 0.8.0 | 0.7.0 | not yet published | rightkit-qa-journeys | qa-evidence | Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps. |
 | `@rightkit/qa-chrome` | npm | 0.2.0 | 0.1.12 | not yet published | rightkit-qa-chrome | browser-qa | Zero-dependency Chrome for Testing resolver, launcher and graceful close for Right Suite QA harnesses. |
 | `@rightkit/react-shell` | npm | 0.9.5 | 0.9.2 | not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
-| `@rightkit/release` | npm | 0.6.120-rc.62 | 0.6.120-rc.51 | not yet published | right-release, rightkit-gate, rightkit-linux-setup |  | Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution. |
 | `@rightkit/send-ui` | npm | 0.1.0 | 0.1.0 | ok |  | send-ui | Nearby sharing UI for rightkit-send: devices, incoming requests, transfers and per-device trust, over the crate's JSON command surface. |
 | `@rightkit/settings-ui` | npm | 0.9.2 | 0.8.2 | not yet published |  | settings-ui | Settings panel frame, search and standard sections (appearance, updates, license, legal, diagnostics, models, API keys, about) persisted through rightkit-app-settings. The panel shell and primitives (/core) need only React. |
 | `@rightkit/social-ui` | npm | 0.2.1 | 0.2.1 | ok |  | social-ui | Social media management UI: accounts, drafts, approvals and analytics screens with their data layer. |
@@ -376,4 +375,4 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 ## Version records without a manifest
 
-rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/ax (npm), @rightkit/git (npm), @rightkit/shell (npm), @rightkit/updates (npm).
+rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/ax (npm), @rightkit/git (npm), @rightkit/release (npm), @rightkit/shell (npm), @rightkit/updates (npm).

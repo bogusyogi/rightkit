@@ -1,5 +1,5 @@
 //! Protected trust-registry helpers used by the verdict contract. Port of the subset
-//! of `release/ownership-approval.mjs` that `ownership-verdict.mjs` calls: canonical
+//! of the old Node tool that its verdict called: canonical
 //! repository identity, registry validation, scan-root registration and version
 //! floors. Approval signatures, the key log, key authority and external trust loading
 //! are not ported; the trust document arrives from the scanner worker as it does in

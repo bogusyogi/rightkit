@@ -83,10 +83,8 @@ agents may edit the file directly.
   `warnings` entry. Every real gate stays: an unexcepted block-tier finding, a malformed exception entry, incomplete
   coverage, a scanner or catalog floor downgrade, an unregistered repository when a protected registry exists, and the
   `trust.json` write guard. With no trust registry on the host at all, the registry and floor checks are skipped with a warning.
-- `right-release ownership-approval` (draft, sign, verify, import) is a retired
-  no-op that prints this pointer. `verifyException` and the native signing path
-  are gone; the approval keys and key log remain only for the unrelated trust
-  machinery below.
+- Signed approvals are gone, with the tools that drafted, signed and enrolled them. The protected trust file and
+  the key log remain only for the trust checks below.
 
 The local scan describes the checkout on the host that produced it. It does
 not establish coverage on another host; run the report on each required host

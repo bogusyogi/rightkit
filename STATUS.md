@@ -67,7 +67,7 @@ Plan rules that apply to every row: Rust at runtime (signed Swift capture helper
 
 ## (c) Inventory
 
-Scope: 50 crates, 29 npm packages, Swift package and helper, ownership-approval, contracts, scripts. Files in `rightkit/docs/audits/`.
+Scope: 50 crates, 29 npm packages, Swift package and helper, contracts, scripts. Files in `rightkit/docs/audits/`.
 
 | Step | State | Files |
 |---|---|---|
