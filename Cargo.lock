@@ -12090,7 +12090,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.17"
+version = "0.7.18"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",

@@ -12,6 +12,7 @@ mod ffi;
 pub(crate) mod pasteboard;
 pub mod text_select;
 
+pub(crate) use ffi::AXValueCreate;
 pub use ffi::Cf;
 
 use crate::model::*;

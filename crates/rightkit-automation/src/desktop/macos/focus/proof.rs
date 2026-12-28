@@ -8,9 +8,9 @@
 use core_foundation::base::{CFType, TCFType};
 
 use super::super::ffi::{
-    ax_copy, ax_element_pid, ax_frame, ax_selected_range, ax_string, ax_string_bounded,
-    AXIsProcessTrusted, AXUIElementRef, AXUIElementSetMessagingTimeout,
-    AX_MESSAGING_TIMEOUT_SECONDS, MAX_PROOF_UTF8_BYTES,
+    ax_character_count, ax_complete_range, ax_copy, ax_element_pid, ax_frame, ax_selected_range,
+    ax_string, ax_string_bounded, AXIsProcessTrusted, AXUIElementRef,
+    AXUIElementSetMessagingTimeout, AX_MESSAGING_TIMEOUT_SECONDS, MAX_PROOF_UTF8_BYTES,
 };
 use super::super::frontmost::frontmost_pid;
 use super::context::{
@@ -71,6 +71,7 @@ impl EditorFingerprint {
 /// write rather than to text that merely happened to already be there.
 #[derive(Clone, Debug, Default)]
 pub struct FocusedFieldProof {
+    empty_range_baseline: bool,
     value: Option<String>,
     /// Independent marker representation retained when AXValue is empty or
     /// unavailable; confirmation always reads the selected same source.
@@ -239,7 +240,17 @@ pub(in crate::desktop::macos) fn focused_field_proof(
         let owner_window = ax_copy(resolved_ref, "AXWindow")
             .map(|window| CFType::wrap_under_create_rule(window))
             .or_else(|| focused_window_for_pid(pid));
+        let empty_range_baseline = value.as_deref().is_some_and(blank_editor)
+            && marker_value.as_deref().is_none_or(blank_editor)
+            && match ax_character_count(resolved_ref) {
+                Some(0) => true,
+                Some(1) => ax_complete_range(resolved_ref)
+                    .as_deref()
+                    .is_some_and(blank_editor),
+                _ => false,
+            };
         FocusedFieldProof {
+            empty_range_baseline,
             value,
             marker_value,
             source,
@@ -604,6 +615,18 @@ pub(in crate::desktop::macos) fn insertion_confirmed_for_pin_retained(
     {
         return true;
     }
+    // A second, independent proof on the exact retained editor. A read of
+    // the clipboard or a changed character count alone cannot authorize Send.
+    if before.empty_range_baseline && proof_destination_is_current(before) {
+        if let Some((_, owner)) = before.owner.as_ref() {
+            let element = owner.as_CFTypeRef() as AXUIElementRef;
+            if unsafe { ax_complete_range(element) }
+                .is_some_and(|text| exact_inserted_range(&text, needle))
+            {
+                return true;
+            }
+        }
+    }
     // Only compare the marker representation with its own pre-paste baseline.
     before.marker_value.as_deref().is_some_and(|marker_before| {
         let Some((_, owner)) = before.owner.as_ref() else {
@@ -619,9 +642,37 @@ pub(in crate::desktop::macos) fn insertion_confirmed_for_pin_retained(
     })
 }
 
+fn blank_editor(text: &str) -> bool {
+    matches!(text, "" | "\n" | "\r" | "\u{200b}" | " ")
+}
+
+fn exact_inserted_range(text: &str, needle: &str) -> bool {
+    !needle.is_empty()
+        && (text == needle
+            || (needle.contains('\n')
+                && crate::desktop::collapse_line_break_runs(text)
+                    == crate::desktop::collapse_line_break_runs(needle)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_range_requires_the_whole_long_transcript() {
+        assert!(blank_editor("\n"));
+        assert!(blank_editor("\u{200b}"));
+        assert!(!blank_editor("x"));
+        assert!(!blank_editor(" draft"));
+        let text = format!("{}\n\nend", "a".repeat(4094));
+        assert_eq!(text.len(), 4099);
+        assert!(exact_inserted_range(&text, &text));
+        assert!(exact_inserted_range(&text.replace("\n\n", "\n"), &text));
+        assert!(!exact_inserted_range(&text[..4096], &text));
+        assert!(!exact_inserted_range(&format!("draft{text}"), &text));
+        assert!(!exact_inserted_range(&text.replace("end", "and"), &text));
+        assert!(!exact_inserted_range("", ""));
+    }
 
     fn editor_fingerprint_fixture(description: Option<&str>, x: i64, y: i64) -> EditorFingerprint {
         EditorFingerprint {
