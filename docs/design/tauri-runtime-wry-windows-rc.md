@@ -3,6 +3,11 @@
 Issue: bogusyogi/rightkit#229 (first seen in HeardRight, bogusyogi/heardright#177; all Orthic Tauri apps on
 Windows are exposed). Date: 2026-10-17.
 
+> **2026-12-28:** upstream fixed the crash in 2.13 (tauri-apps/tauri#15411). `vendor/tauri-runtime-wry` is now 2.14.0 for tauri 2.13, with
+> only the WebDriver automation change; see its `PATCH.md`. Sections 1, 2 and 4 are about 2.12, which apps still pin as
+> `trw-2.12.3-rk1`. An app that moves to tauri 2.13 moves its pin to `trw-2.14.0-rk1` in the same change. That tag does not exist
+> until the Windows test has passed.
+
 ## 1. Did upstream fix it? No
 
 Checked on the newest published 2.12 (`tauri-runtime-wry` 2.12.2, git sha `59b63ab5`, from

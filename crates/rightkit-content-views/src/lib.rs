@@ -888,7 +888,7 @@ impl<R: Runtime> ContentViews<R> {
         }
         #[cfg(target_os = "macos")]
         {
-            builder = builder.data_store_identifier(spec.profile.store_id);
+            builder = builder.profile_identifier(spec.profile.store_id);
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {

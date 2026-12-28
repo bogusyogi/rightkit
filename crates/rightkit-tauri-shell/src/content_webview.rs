@@ -15,7 +15,7 @@
 //!   in the system browser; every other scheme is refused.
 //! * **Profile slot.** A [`ContentProfile`] gives the window its own persistent cookie and storage
 //!   area: `data_directory` on Windows and Linux (registered with the DevTools tripwire before the
-//!   webview exists), a `data_store_identifier` derived from the slot on macOS 14+ and iOS 17+.
+//!   webview exists), a `profile_identifier` derived from the slot on macOS 14+ and iOS 17+.
 //!   With no profile the window is incognito: nothing outlives it.
 //! * **No IPC.** The webview takes no capability. [`ContentWebviewSpec::validate`] refuses a spec
 //!   whose attested capability documents grant any permission to its label (or to its parent
@@ -414,9 +414,13 @@ pub fn open(app: &AppHandle<Wry>, spec: &ContentWebviewSpec) -> Result<String, S
             // The tripwire must know the folder before the webview exists (it looks for a live
             // remote-debugging port file in every folder an app gives a webview).
             devtools::register_user_data_dir(dir.clone());
-            builder = builder
-                .data_directory(dir)
-                .data_store_identifier(profile.store_identifier());
+            builder = builder.data_directory(dir);
+            // Not on Windows: there it moves the data to a new profile inside the folder, and
+            // people would lose their sign-ins.
+            #[cfg(not(windows))]
+            {
+                builder = builder.profile_identifier(profile.store_identifier());
+            }
         }
         None => builder = builder.incognito(true),
     }

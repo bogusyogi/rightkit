@@ -1,4 +1,4 @@
-//! Gate consumer for `rightkit-tauri-shell` with `wv2-0_39` on a Tauri 2.12 lock.
+//! Gate consumer for `rightkit-tauri-shell` with `wv2-0_39` on a Tauri 2.13 lock.
 //! CI checks plain & engine feature rows through this standalone workspace.
 
 /// Compiles only when Tauri's `PlatformWebview::controller()` and this crate's `webview2-com` 0.39 /
