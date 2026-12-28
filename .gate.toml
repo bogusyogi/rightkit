@@ -659,6 +659,33 @@ package = [
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-web.tgz\"", outputs = ["rightkit-vault-web.tgz"] },
 ]
 
+# Prebuilt Cloudflare Workers (relay, signal, vault-sync) with pinned SHA-256 manifest.
+# Gate builds all three wasm32 artifacts and packs dist/ into one npm tarball; dist/ is never committed.
+[workspace.cloudflare-workers]
+dir = "packages/cloudflare-workers"
+kind = "node"
+systems = ["macos", "linux"]
+extra_reads = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "crates/rightkit-relay-worker",
+  "crates/rightkit-signal-worker",
+  "crates/rightkit-vault-sync-worker",
+  "crates/rightkit-vault-sync-server",
+  "crates/rightkit-vault-sync",
+]
+build = [
+  { cmd = "cargo build --manifest-path ../../Cargo.toml --target-dir \"$GATE_TARGET_DIR\" --locked --release -p rightkit-relay-worker -p rightkit-signal-worker -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_relay_worker.wasm", "wasm32-unknown-unknown/release/rightkit_signal_worker.wasm", "wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
+  { cmd = "node scripts/build-dist.mjs --target-dir \"$GATE_TARGET_DIR\"" },
+]
+tests = ["pnpm run test"]
+package = [
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-cloudflare-workers.tgz\"", outputs = ["rightkit-cloudflare-workers.tgz"] },
+]
+
 [workspace.agent-ui-approvals]
 dir = "packages/agent-ui-approvals"
 kind = "node"

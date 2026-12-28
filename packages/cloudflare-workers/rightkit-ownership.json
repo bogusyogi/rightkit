@@ -1,0 +1,15 @@
+{
+  "package": "@rightkit/cloudflare-workers",
+  "capabilities": [
+    {
+      "capability": "cloudflare-worker-bundles",
+      "summary": "Gate-built prebuilt Cloudflare Worker bundles (relay, signal, vault-sync) and SHA-256 manifest consumed by apps using rightkit-cloudflare-setup; declaration-only detection",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

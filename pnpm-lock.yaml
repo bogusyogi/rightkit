@@ -577,6 +577,8 @@ importers:
 
   packages/ci: {}
 
+  packages/cloudflare-workers: {}
+
   packages/config:
     devDependencies:
       '@types/node':
