@@ -247,6 +247,9 @@ Adrian, typed in the Legion chat on 28 December: "we cannot and will not fucking
 | 5 | Text sent for a label is never logged or stored, and that route cannot read memory |
 | 6 | Indexing embeds one text at a time with limited threads, so voice and interactive calls run beside it. Each text is still embedded whole, up to 2,048 tokens. A lower limit is a Membrane version change with a re-index, and Membrane's owner decides it |
 | 7 | Not on the text model: speech to text, wake word, silence and end of turn (audio), speech out, and vision. One shared copy of each |
+| 8 | Loaded on demand, never kept loaded. The first call loads the model, it answers, and it unloads after the idle time or when its last host closes. On 28 December every lane said its work does not need it to stay loaded; the stop nudge is no reason to hold it. A live voice conversation, if voice ever uses it, holds it for that conversation only |
+
+**Open: the stop nudge.** Adrian, 28 December: "if we are keeping it resident only for Legion, then we might as well go with a smaller model if it has that win". The nudge uses this model only if Membrane's lookup on every prompt ships, which would have it loaded anyway, and it is within .01 AUC of the small model. Otherwise the nudge gets its own small model.
 
 **Open: the base.** Bot trains EmbeddingGemma 2 and Harrier 270M on the same data and folds. EmbeddingGemma 2 stays if it is within .01 AUC on the stop nudge and 2 points on message reading. If Harrier clearly wins both, it must also pass Membrane's memory-search test; it then replaces EmbeddingGemma 2 with one re-index. Never both.
 
