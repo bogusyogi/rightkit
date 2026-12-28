@@ -28,7 +28,28 @@ var endedMarks = []string{
 	`"event":"start_stopped_not_live"`,
 }
 
-// LastPill is the message of the last stamped pill_event in log; empty when there is none.
+// Native session_policy logs event=<state> followed by presentation metadata.
+// Older hosts log the state alone.
+func pillState(kind, message string) string {
+	if kind == "pill_model_push" {
+		for _, field := range strings.Fields(message) {
+			if next, ok := strings.CutPrefix(field, "next="); ok {
+				return next
+			}
+		}
+		return ""
+	}
+	if kind != "pill_event" {
+		return ""
+	}
+	if fields, ok := strings.CutPrefix(message, "event="); ok {
+		state, _, _ := strings.Cut(fields, " ")
+		return state
+	}
+	return message
+}
+
+// LastPill is the state of the last stamped pill_event in log; empty when there is none.
 func LastPill(log string) string {
 	state := ""
 	for _, line := range strings.Split(log, "\n") {
@@ -37,8 +58,10 @@ func LastPill(log string) string {
 			Ts      *uint64 `json:"ts_ms"`
 			Message *string `json:"message"`
 		}
-		if json.Unmarshal([]byte(line), &event) == nil && event.Event == "pill_event" && event.Ts != nil && event.Message != nil {
-			state = *event.Message
+		if json.Unmarshal([]byte(line), &event) == nil && event.Ts != nil && event.Message != nil {
+			if next := pillState(event.Event, *event.Message); next != "" {
+				state = next
+			}
 		}
 	}
 	return state
@@ -54,9 +77,9 @@ func recordingStarted(log string) bool {
 	for _, line := range strings.Split(log, "\n") {
 		var event struct {
 			Event   string `json:"event"`
-			Message any    `json:"message"`
+			Message string `json:"message"`
 		}
-		if json.Unmarshal([]byte(line), &event) == nil && event.Event == "pill_event" && event.Message == "recording" {
+		if json.Unmarshal([]byte(line), &event) == nil && pillState(event.Event, event.Message) == "recording" {
 			return true
 		}
 	}
