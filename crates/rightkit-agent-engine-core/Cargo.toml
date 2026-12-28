@@ -38,7 +38,7 @@ thiserror = {version = "2"}
 tokio = { workspace = true }
 async-trait = {version = "0.1"}
 futures = {version = "0.3"}
-rquickjs = {version = "=0.14.0", features = ["futures"], optional = true}
+rquickjs = {version = "=0.15.0", features = ["futures"], optional = true}
 tracing = {version = "0.1"}
 
 [features]

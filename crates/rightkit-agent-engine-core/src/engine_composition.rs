@@ -779,7 +779,7 @@ fn run_js_runtime(
         let context = rquickjs::AsyncContext::full(&runtime)
             .await
             .map_err(|error| format!("exec JavaScript context init failed: {error}"))?;
-        context
+        let result = context
             .async_with(async move |ctx| {
                 let outstanding = Arc::new(AtomicUsize::new(0));
                 let bridge_outstanding = outstanding.clone();
@@ -870,7 +870,21 @@ fn run_js_runtime(
                     Err(format!("exec script failed: {message}"))
                 }
             })
-            .await
+            .await;
+        match result {
+            Ok(outcome) => outcome,
+            // A job that throws outside the script's own promise, such as one stopped after an `await`.
+            Err(job) => {
+                context
+                    .with(|ctx| {
+                        if let Ok(thrown) = job.into_value(&ctx) {
+                            ctx.throw(thrown);
+                        }
+                        Err(describe_js_error(&ctx, rquickjs::Error::Exception))
+                    })
+                    .await
+            }
+        }
     })
 }
 
@@ -888,4 +902,37 @@ fn describe_js_error(ctx: &rquickjs::Ctx<'_>, error: rquickjs::Error) -> String 
         return format!("exec script failed: {message}");
     }
     format!("exec script failed: {error}")
+}
+
+#[cfg(all(test, feature = "host"))]
+mod js_runtime_tests {
+    use super::*;
+
+    fn run(source: &str) -> Result<String, String> {
+        let (requests, _host) = tokio::sync::mpsc::unbounded_channel();
+        let deadline = Instant::now() + std::time::Duration::from_millis(300);
+        run_js_runtime(
+            source.to_string(),
+            requests,
+            Arc::new(AtomicBool::new(false)),
+            deadline,
+        )
+    }
+
+    #[test]
+    fn a_script_returns_its_value() {
+        assert_eq!(run("await null; return 1 + 1;"), Ok("2".to_string()));
+    }
+
+    // After an `await` the script runs as a queued job, which rquickjs reports on another path.
+    #[test]
+    fn a_stuck_script_is_stopped_before_and_after_an_await() {
+        for source in ["while (true) {}", "await null; while (true) {}"] {
+            assert_eq!(
+                run(source),
+                Err("exec aborted: interrupted by timeout or cancellation".to_string()),
+                "{source}"
+            );
+        }
+    }
 }

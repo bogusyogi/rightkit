@@ -558,6 +558,8 @@ const tools = Object.freeze(Object.fromEntries({names}.map(name => [name, async 
         if payload["ok"] == true { serde_json::to_string(&payload["value"]).map_err(|e| e.to_string()) }
         else { Err(format!("program failed: {}", payload["error"].as_str().unwrap_or("unknown error"))) }
     }).await
+    // A job that throws outside the program's own promise, such as one stopped after an `await`.
+    .unwrap_or_else(|error| Err(error.to_string()))
     // The interrupt handler stops a program at its deadline with QuickJS's own uncatchable
     // exception; the caller is told the documented reason instead of that exception's text.
     .map_err(|error| if Instant::now() >= deadline { "run_program timed out".to_string() } else { error })
@@ -752,6 +754,20 @@ mod tests {
         let r = run("while (true) {}", &[], &d).await;
         assert!(r.is_error);
         assert!(started.elapsed() < PROGRAM_TIMEOUT + Duration::from_secs(5));
+    }
+
+    // After an `await` the program runs as a queued job, which rquickjs reports on another path.
+    #[tokio::test]
+    async fn infinite_loop_after_an_await_is_interrupted() {
+        let d = Recorder::default();
+        let r = run(
+            r#"await tools.read_file({path:"a"}); while (true) {}"#,
+            &["read_file"],
+            &d,
+        )
+        .await;
+        assert!(r.is_error);
+        assert!(r.content.contains("timed out"), "{}", r.content);
     }
 
     #[tokio::test]
