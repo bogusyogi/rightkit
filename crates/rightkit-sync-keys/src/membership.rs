@@ -169,7 +169,7 @@ impl Membership {
         Ok(self.place(CURRENT)?.is_some())
     }
 
-    /// Makes this computer the first one of the server that `setup_code` names.
+    /// Makes this computer the first one of the server that `setup_code` names. Done already when that server lists it.
     pub fn claim(&self, setup_code: &str) -> Result<(), Failure> {
         let code = setup_code.trim();
         let code = code.strip_prefix("https://").unwrap_or(code);
@@ -178,6 +178,15 @@ impl Membership {
             .map(|(server, secret)| (server.trim_end_matches('/'), secret))
             .filter(|(server, secret)| !server.is_empty() && !secret.is_empty())
             .ok_or_else(|| fail("invalid_request", "the setup code is not complete"))?;
+        if let Some(place) = self.place(CURRENT)?.filter(|p| p.server == server) {
+            let listed = self.tokens(&place)?.bearer();
+            if listed
+                .map_err(|e| fail("sync_server_unreachable", e))?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
         let place = match self.place(NEXT)? {
             Some(place) if place.server == server && place.keys()?.id() == &place.root => place,
             _ => {
