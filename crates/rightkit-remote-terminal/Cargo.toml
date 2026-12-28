@@ -1,0 +1,28 @@
+[package]
+publish = false
+name = "rightkit-remote-terminal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Phone terminal client over SSH on any byte stream: pinned host key, public key auth, PTY, named tmux sessions with reattach."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["ssh", "terminal", "tmux", "remote"]
+categories = ["network-programming", "command-line-utilities"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_remote_terminal"
+path = "src/lib.rs"
+
+[dependencies]
+# ring only (no aws-lc, no RSA private-key code: RUSTSEC-2023-0071); client keys are Ed25519 or ECDSA.
+russh = { version = "0.67.1", default-features = false, features = ["ring", "cipher-aes-gcm", "cipher-aes-ctr", "kex-ecdh", "key-ecdsa"] }
+tokio = { version = "1", features = ["rt", "macros", "io-util", "sync", "time"] }
+thiserror = "2.0.17"
+
+[dev-dependencies]
+# Test only: the Windows host path is run against the real keeper, on its Unix build.
+rightkit-pty-keeper = { path = "../rightkit-pty-keeper" }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
