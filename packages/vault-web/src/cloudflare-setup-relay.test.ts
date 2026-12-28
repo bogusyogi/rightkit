@@ -19,6 +19,8 @@ test("allows only the minimal resource-creation setup methods and paths", () => 
     ["GET", `/accounts/${ACCT}/workers/scripts/app-sync`],
     ["PUT", `/accounts/${ACCT}/workers/scripts/app-sync`],
     ["PUT", `/accounts/${ACCT}/workers/scripts/app-sync-home`],
+    ["GET", `/accounts/${ACCT}/workers/scripts/app-sync/settings`],
+    ["GET", `/accounts/${ACCT}/workers/scripts/app-sync/subdomain`],
     ["POST", `/accounts/${ACCT}/workers/scripts/app-sync/subdomain`],
   ];
   for (const [m, p] of allowed) {
@@ -32,6 +34,9 @@ test("refuses D1 SQL queries, Worker secrets, deletes, unrelated endpoints, trav
   const refused: ReadonlyArray<[string, string]> = [
     ["POST", `/accounts/${ACCT}/d1/database/${DB_UUID}/query`],
     ["PUT", `/accounts/${ACCT}/workers/scripts/app-sync/secrets`],
+    ["GET", `/accounts/${ACCT}/workers/scripts/app-sync/secrets`],
+    ["PATCH", `/accounts/${ACCT}/workers/scripts/app-sync/settings`],
+    ["PUT", `/accounts/${ACCT}/workers/scripts/app-sync/settings`],
     ["DELETE", `/accounts/${ACCT}/d1/database/${DB_UUID}`],
     ["DELETE", `/accounts/${ACCT}/r2/buckets/any-bucket`],
     ["DELETE", `/accounts/${ACCT}/workers/scripts/app-sync`],

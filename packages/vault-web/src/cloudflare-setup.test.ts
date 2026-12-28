@@ -440,7 +440,7 @@ test("onClaimed throwing on run 1 lets a second run prove ownership via device c
   assert.equal(setup.getState().step, "done");
 });
 
-test("upload ok then enabling workers.dev fails lets a second run resume when subdomain is still disabled", async () => {
+test("upload ok then enabling workers.dev fails lets a second run resume when settings match OWNER_ROOT_SIGN_KEY and health is unclaimed", async () => {
   let workerExists = false;
   let subdomainEnabled = false;
   let enableAttempts = 0;
@@ -457,6 +457,12 @@ test("upload ok then enabling workers.dev fails lets a second run resume when su
     }
     if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "GET") {
       return jsonResponse({ success: true, result: { enabled: subdomainEnabled } });
+    }
+    if (url.endsWith("/workers/scripts/ward-sync/settings") && method === "GET") {
+      return jsonResponse({
+        success: true,
+        result: { bindings: [{ type: "plain_text", name: "OWNER_ROOT_SIGN_KEY", text: OWNER_KEY }] },
+      });
     }
     if (url.endsWith("/d1/database") && method === "GET") return jsonResponse({ success: true, result: [{ uuid: "db-1", name: "ward-sync-db" }] });
     if (url.endsWith("/r2/buckets") && method === "GET") return jsonResponse({ success: true, result: { buckets: [{ name: "ward-sync-blobs" }] } });
@@ -499,11 +505,151 @@ test("upload ok then enabling workers.dev fails lets a second run resume when su
   assert.equal(workerExists, true);
   assert.equal(subdomainEnabled, false);
 
-  // Run 2: sees subdomain disabled -> resumes, enables workers.dev, checks health, and claims cleanly.
+  // Run 2: verifies matching OWNER_ROOT_SIGN_KEY in settings, enables workers.dev, sees claimed: false, and finishes claiming.
   await setup.connectWithToken("cf_valid_token_1234567890");
   const addr = await setup.provisionAndClaim(OWNER_CLAIM);
   assert.equal(addr, "https://ward-sync.solo.workers.dev");
   assert.equal(subdomainEnabled, true);
   assert.equal(claimed, true);
+  assert.equal(setup.getState().step, "done");
+});
+
+test("existing Worker with workers.dev off and another OWNER_ROOT_SIGN_KEY is refused with 0 uploads", async () => {
+  let uploads = 0;
+  let enableCalls = 0;
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url === "/api/cf-setup/user/tokens/verify") return jsonResponse({ success: true, result: { status: "active" } });
+    if (url === "/api/cf-setup/accounts") return jsonResponse({ success: true, result: [{ id: ACCT, name: "Solo" }] });
+    if (url.endsWith("/workers/subdomain")) return jsonResponse({ success: true, result: { subdomain: "solo" } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "GET") return jsonResponse({ success: true, result: { id: "ward-sync" } });
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "GET") return jsonResponse({ success: true, result: { enabled: false } });
+    if (url.endsWith("/workers/scripts/ward-sync/settings") && method === "GET") {
+      return jsonResponse({
+        success: true,
+        result: { bindings: [{ type: "plain_text", name: "OWNER_ROOT_SIGN_KEY", text: "d".repeat(64) }] },
+      });
+    }
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "PUT") { uploads++; return jsonResponse({ success: true }); }
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "POST") { enableCalls++; return jsonResponse({ success: true }); }
+    return jsonResponse({ success: false }, 500);
+  };
+
+  const setup = createCloudflareSetup({
+    oauthClientId: "",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    fetchImpl: fakeFetch,
+    healthPollDelayMs: 0,
+  });
+
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  await assert.rejects(() => setup.provisionAndClaim(OWNER_CLAIM), /does not match this vault/i);
+  assert.equal(uploads, 0);
+  assert.equal(enableCalls, 0);
+});
+
+test("existing unrelated Worker with workers.dev off and no OWNER_ROOT_SIGN_KEY is refused with 0 uploads", async () => {
+  let uploads = 0;
+  let enableCalls = 0;
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url === "/api/cf-setup/user/tokens/verify") return jsonResponse({ success: true, result: { status: "active" } });
+    if (url === "/api/cf-setup/accounts") return jsonResponse({ success: true, result: [{ id: ACCT, name: "Solo" }] });
+    if (url.endsWith("/workers/subdomain")) return jsonResponse({ success: true, result: { subdomain: "solo" } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "GET") return jsonResponse({ success: true, result: { id: "ward-sync" } });
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "GET") return jsonResponse({ success: true, result: { enabled: false } });
+    if (url.endsWith("/workers/scripts/ward-sync/settings") && method === "GET") {
+      return jsonResponse({ success: true, result: { bindings: [{ type: "plain_text", name: "OTHER_VAR", text: "1" }] } });
+    }
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "PUT") { uploads++; return jsonResponse({ success: true }); }
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "POST") { enableCalls++; return jsonResponse({ success: true }); }
+    return jsonResponse({ success: false }, 500);
+  };
+
+  const setup = createCloudflareSetup({
+    oauthClientId: "",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    fetchImpl: fakeFetch,
+    healthPollDelayMs: 0,
+  });
+
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  await assert.rejects(() => setup.provisionAndClaim(OWNER_CLAIM), /does not match this vault/i);
+  assert.equal(uploads, 0);
+  assert.equal(enableCalls, 0);
+});
+
+test("existing Worker with workers.dev off, matching OWNER_ROOT_SIGN_KEY, and claimed: true finishes via ownership proof with 0 uploads", async () => {
+  let uploads = 0;
+  let subdomainEnabled = false;
+  let verifyCalls = 0;
+  let claimedAddr = "";
+
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url === "/api/cf-setup/user/tokens/verify") return jsonResponse({ success: true, result: { status: "active" } });
+    if (url === "/api/cf-setup/accounts") return jsonResponse({ success: true, result: [{ id: ACCT, name: "Solo" }] });
+    if (url.endsWith("/workers/subdomain")) return jsonResponse({ success: true, result: { subdomain: "solo" } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "GET") return jsonResponse({ success: true, result: { id: "ward-sync" } });
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "GET") return jsonResponse({ success: true, result: { enabled: subdomainEnabled } });
+    if (url.endsWith("/workers/scripts/ward-sync/settings") && method === "GET") {
+      return jsonResponse({
+        success: true,
+        result: { bindings: [{ type: "plain_text", name: "OWNER_ROOT_SIGN_KEY", text: OWNER_KEY }] },
+      });
+    }
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "POST") {
+      subdomainEnabled = true;
+      return jsonResponse({ success: true, result: { enabled: true } });
+    }
+    if (url.endsWith("/v2/sync/health")) {
+      assert.equal(subdomainEnabled, true);
+      return jsonResponse({ ok: true, claimed: true });
+    }
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "PUT") { uploads++; return jsonResponse({ success: true }); }
+    return jsonResponse({ success: false }, 500);
+  };
+
+  const setup = createCloudflareSetup({
+    oauthClientId: "",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    verifyDeviceOwnership: async (origin) => {
+      verifyCalls++;
+      return origin === "https://ward-sync.solo.workers.dev";
+    },
+    onClaimed: async (addr) => {
+      claimedAddr = addr;
+    },
+    fetchImpl: fakeFetch,
+    healthPollDelayMs: 0,
+  });
+
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  const addr = await setup.provisionAndClaim(OWNER_CLAIM);
+  assert.equal(addr, "https://ward-sync.solo.workers.dev");
+  assert.equal(claimedAddr, "https://ward-sync.solo.workers.dev");
+  assert.equal(uploads, 0);
+  assert.equal(verifyCalls, 1);
   assert.equal(setup.getState().step, "done");
 });

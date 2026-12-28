@@ -396,6 +396,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     token: string,
     accountId: string,
     workerOrigin: string,
+    ownerRootSignKey: string,
   ): Promise<"absent" | "unclaimed" | "claimed"> {
     const res = await fetchImpl(`${relayBase}/accounts/${accountId}/workers/scripts/${options.workerName}`, {
       method: "GET",
@@ -410,25 +411,54 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       const data = await parseJsonSafe<CfEnvelope<unknown>>(res);
       throw new Error(cfErrorMessage(res.status, data, "Could not check whether the sync Worker already exists"));
     }
-    // Worker already exists: check whether its workers.dev route is even enabled before probing health.
-    // If a prior run uploaded the script and failed while enabling workers.dev, the route is still off
-    // (unreachable and unclaimed), so resuming setup is safe.
+
+    // Worker already exists: check whether its workers.dev route is enabled.
     const subStatus = await relayJson<{ enabled?: boolean }>(
       token,
       "GET",
       `/accounts/${accountId}/workers/scripts/${options.workerName}/subdomain`,
     );
     if (subStatus.ok && subStatus.data?.result?.enabled === false) {
-      return "unclaimed";
+      // Address is off: inspect script bindings first so we NEVER modify an unrelated Worker or a
+      // claimed server belonging to another vault whose owner disabled workers.dev.
+      const settingsRes = await relayJson<{
+        bindings?: ReadonlyArray<{ type?: string; name?: string; text?: string }>;
+      }>(
+        token,
+        "GET",
+        `/accounts/${accountId}/workers/scripts/${options.workerName}/settings`,
+      );
+      const bindings = settingsRes.ok ? (settingsRes.data?.result?.bindings ?? []) : [];
+      const keyBinding = bindings.find((b) => b.type === "plain_text" && b.name === "OWNER_ROOT_SIGN_KEY");
+      if (!settingsRes.ok || !keyBinding?.text || keyBinding.text !== ownerRootSignKey) {
+        throw new Error(
+          `A sync service named "${options.workerName}" already exists in this Cloudflare account and does not match this vault. Existing data and Worker code were not modified.`,
+        );
+      }
+      // OWNER_ROOT_SIGN_KEY matches this vault: enable workers.dev without uploading anything yet,
+      // then inspect health to confirm whether it is already claimed before deciding whether to upload.
+      const en = await relayJson<unknown>(
+        token,
+        "POST",
+        `/accounts/${accountId}/workers/scripts/${options.workerName}/subdomain`,
+        { enabled: true },
+      );
+      if (!en.ok) {
+        throw new Error(cfErrorMessage(en.status, en.data, "Could not enable the workers.dev address"));
+      }
+      const health = await waitForHealth(workerOrigin);
+      return health.claimed ? "claimed" : "unclaimed";
     }
-    // Route is enabled (or status unreadable): probe its live health before modifying anything.
-    const health = await probeHealthOnce(workerOrigin);
-    if (!health) {
+
+    // Address is enabled (or status unreadable): wait for live health before modifying anything.
+    try {
+      const health = await waitForHealth(workerOrigin);
+      return health.claimed ? "claimed" : "unclaimed";
+    } catch {
       throw new Error(
         `A sync service named "${options.workerName}" already exists and did not answer its health check. Existing data and Worker code were not modified.`,
       );
     }
-    return health.claimed ? "claimed" : "unclaimed";
   }
 
   async function uploadWorker(
@@ -551,7 +581,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       //    - "absent": fresh deploy.
       //    - "unclaimed": previous run did not finish claiming; safe to re-upload and claim.
       //    - "claimed": NEVER overwrite; prove this vault owns it via device sign-in challenge, then finish onClaimed.
-      const existingState = await inspectExistingWorker(token, account.id, signInAddress);
+      const existingState = await inspectExistingWorker(token, account.id, signInAddress, ownerClaim.ownerRootSignKey);
       if (existingState === "claimed") {
         const owns = options.verifyDeviceOwnership ? await options.verifyDeviceOwnership(signInAddress) : false;
         if (!owns) {
