@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use super::*;
 use crate::cipher::{CipherKey, StaticKeys};
@@ -11,10 +12,15 @@ struct Flaky {
     inner: DirectoryStore,
     lose_answer: AtomicBool,
     fail_parts_after_first: AtomicBool,
+    /// Written over the file on the next read, after `upload` has hashed it.
+    rewrite: Mutex<Option<(PathBuf, Vec<u8>)>>,
 }
 
 impl ConditionalStore for Flaky {
     fn get(&self, key: &str) -> SyncResult<Option<StoredObject>> {
+        if let Some((path, bytes)) = self.rewrite.lock().unwrap().take() {
+            std::fs::write(path, bytes).unwrap();
+        }
         self.inner.get(key)
     }
     fn put_if_absent(&self, key: &str, body: &[u8]) -> SyncResult<PutResult> {
@@ -53,6 +59,7 @@ fn store(dir: &Path) -> Arc<Flaky> {
         inner: DirectoryStore::new(dir.join("store")),
         lose_answer: AtomicBool::new(false),
         fail_parts_after_first: AtomicBool::new(false),
+        rewrite: Mutex::new(None),
     })
 }
 
@@ -190,6 +197,36 @@ fn abandoned_upload_is_released_and_a_deletion_beats_the_stored_copy() {
     );
     assert_eq!(archive.usage().pending_cleanup, 0);
     assert_eq!(archive.state("00", false, false), ArchiveState::Unavailable);
+}
+
+#[test]
+fn a_file_rewritten_during_upload_is_not_archived_and_harms_no_committed_copy() {
+    let dir = scratch("rewrite");
+    let source = dir.join("session");
+    std::fs::write(&source, TEXT).unwrap();
+    let store = store(&dir);
+    let mut first = device(&dir, "a", store.clone());
+    allow(&mut first, Some(1 << 20));
+    let changed = TEXT.to_ascii_uppercase();
+
+    *store.rewrite.lock().unwrap() = Some((source.clone(), changed.clone()));
+    assert!(first.upload("scope", "s", &source, 0).is_err());
+    assert_eq!(first.usage().committed, 0);
+    assert!(first.catalog().unwrap().is_empty());
+    assert_eq!(std::fs::read(&source).unwrap(), changed);
+
+    std::fs::write(&source, TEXT).unwrap();
+    let id = committed(first.upload("scope", "s", &source, 1).unwrap());
+
+    // Another device with no record of its own must not overwrite the committed parts.
+    let mut second = device(&dir, "b", store.clone());
+    allow(&mut second, Some(1 << 20));
+    *store.rewrite.lock().unwrap() = Some((source.clone(), changed));
+    assert!(second.upload("scope", "s", &source, 2).is_err());
+    assert_eq!(second.usage().committed, 0);
+    let out = dir.join("restored");
+    second.restore(&id, &out).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), TEXT);
 }
 
 #[test]

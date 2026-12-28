@@ -103,7 +103,8 @@ pub struct Usage {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Upload {
-    /// Sealed, stored and read back. `id` names it in the catalog.
+    /// Sealed and accepted by the store, the manifest last. Nothing is read back here;
+    /// [`Archive::restore`] verifies. `id` names it in the catalog.
     Committed {
         id: String,
     },
@@ -178,6 +179,10 @@ pub(crate) fn hash_reader(mut reader: impl Read) -> SyncResult<(u64, String)> {
 
 fn damaged(what: &str) -> SyncError {
     SyncError::Persistence(format!("archive {what}"))
+}
+
+fn source_changed() -> SyncError {
+    damaged("source changed during upload")
 }
 
 impl Archive {
@@ -324,6 +329,9 @@ impl Archive {
 
     /// Seal and store one transcript. Bytes are reserved before anything is sent; an interrupted
     /// call keeps its reservation and calling again resumes it.
+    ///
+    /// Fails when the file is rewritten during the call: no manifest is written for bytes that
+    /// do not match the content `id` names.
     pub fn upload(
         &mut self,
         scope: &str,
@@ -339,7 +347,8 @@ impl Archive {
             self.save()?;
             return Ok(Upload::Deleted { id });
         }
-        if self.manifest(&id)?.is_some() && self.ledger.objects.contains_key(&id) {
+        let published = self.manifest(&id)?;
+        if published.is_some() && self.ledger.objects.contains_key(&id) {
             self.commit(&id, None)?;
             return Ok(Upload::Committed { id });
         }
@@ -382,15 +391,29 @@ impl Archive {
         };
         let mut stored = 0;
         let mut left = len;
+        let mut sent = digest::Context::new(&digest::SHA256);
         while left > 0 {
             let mut part = vec![0u8; left.min(self.part_bytes as u64) as usize];
             file.read_exact(&mut part).map_err(io_error)?;
             left -= part.len() as u64;
+            let digest = sha_hex(&part);
+            // Never write other bytes over a part another device has already committed.
+            if published.as_ref().is_some_and(|m| {
+                m.parts
+                    .get(manifest.parts.len())
+                    .is_none_or(|p| p.sha256 != digest)
+            }) {
+                return Err(source_changed());
+            }
+            sent.update(&part);
             stored += self.write(&format!("a/{id}/p{:06}", manifest.parts.len()), &part)?;
             manifest.parts.push(PartRef {
                 len: part.len() as u64,
-                sha256: sha_hex(&part),
+                sha256: digest,
             });
+        }
+        if hex(sent.finish().as_ref()) != manifest.sha256 {
+            return Err(source_changed());
         }
         let body = serde_json::to_vec(&manifest).map_err(|_| damaged("manifest encoding"))?;
         let key = format!("a/{id}/m");
