@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: `blueprint export mermaid` ignored the word and wrote the HTML map. A word after `export` is now its format, and an unknown one is refused.
+
 ## 0.2.1
 
 - Fixed: a message another agent's chat sent was kept in the history as the user's own words. It is skipped now, as injected context already was; the parser version rises, so stored transcripts are read again. Tested on Linux only.

@@ -993,6 +993,9 @@ fn cli_request_with_deadline(
                     Value::Array(positional.into_iter().map(Value::String).collect());
             }
             Operation::Traverse => traverse_positionals(&mut input, &positional),
+            Operation::Export if input.get("format").is_none() => {
+                input["format"] = Value::String(value);
+            }
             Operation::Expand | Operation::Impact => {
                 input["seed"] = Value::String(value.clone());
                 input["target"] = Value::String(value);
@@ -1059,5 +1062,17 @@ mod tests {
         let (_, _, input, _, _) = cli_request_with_deadline(&args).expect("parsed");
         assert_eq!(input["from"], "alpha");
         assert_eq!(input["to"], "beta");
+    }
+
+    #[test]
+    fn a_word_after_export_is_its_format() {
+        let format = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            let (_, _, input, _, _) = cli_request_with_deadline(&args).expect("parsed");
+            input["format"].clone()
+        };
+        assert_eq!(format(&["export", "mermaid"]), "mermaid");
+        assert_eq!(format(&["export", "banana"]), "banana");
+        assert_eq!(format(&["export"]), Value::Null);
     }
 }
