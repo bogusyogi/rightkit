@@ -6,7 +6,7 @@ helpers. The views hold no IPC and no product: they render over typed clients th
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.2.1 |
+| Version | 0.4.0 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points
@@ -17,9 +17,25 @@ helpers. The views hold no IPC and no product: they render over typed clients th
 | `@rightkit/system-ui/host` | `configureSystemHost`, `systemHost`, `SystemHost`, `SystemEventMap`. |
 | `@rightkit/system-ui/api` | `SystemClient`, `AppsClient`, the data model and formatting helpers (`bytes`, `ago`, `tone`, ...). |
 | `@rightkit/system-ui/metrics`, `/activityLease`, `/visible`, `/monitorModel` | Live metrics, the activity lease, visibility-aware intervals, the process monitor's state and rules (`useMonitorModel`, `isSystem`, `comparator`). |
+| `@rightkit/system-ui/chatCalls`, `/chatCallPicker` | The `@` calls of a chat composer: `useChatCalls` state and rules, and the unstyled picker, chip and origin card, worded by the host. |
 | `@rightkit/system-ui/storageScreen` | Storage logic: `useStorageScreen`, `useItemPreview`, and the group and pane rules (`VISIBLE_GROUPS`, `VISIBLE_NOTES`, `actionable`, `onNetwork`). |
 | `@rightkit/system-ui/duplicatesScreen` | Duplicates logic: `useDuplicatesScreen`. |
 | `@rightkit/system-ui/tauri` | `tauriSystemHost`, `tauriSystemClient`, `tauriAppsClient`, `tauriSystemSubscribe`: the Tauri implementation (the only entry that imports `@tauri-apps/api`). |
+
+## Chat calls
+
+`useChatCalls().submit(text)` answers what the composer must do:
+
+| Outcome | The host |
+|---|---|
+| `message` | Sends `text` and `references` through its usual send and drops the draft. |
+| `called` | Drops the draft; the chip is cleared and the card follows the call. |
+| `not_taken` (`state`: `refused` or `expired`) | Keeps the draft. The chip stays and the card shows the state and why; another Send is a new call. |
+| `refused` (`reason`: `gone`, `changed`, `unavailable`, `empty`) | Keeps the draft and says why in its own words; nothing was sent. |
+| `unknown` | Keeps the draft. Sending the same again reuses the call id. |
+| `busy` | Keeps the draft; an earlier Send is still out. |
+
+A `refused` or `expired` that arrives later, through `update`, changes only the card: the draft was dropped on `called`.
 
 ## Labels
 

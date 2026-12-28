@@ -56,6 +56,30 @@ export interface ChatInbox {
   evicted: number;
 }
 
+/** The inbox without its messages; `generation` changes when the unread ones may have. */
+export interface ChatSummary {
+  generation: string;
+  unread: number;
+  evicted: number;
+}
+
+/** One page of the unread messages, newest first; `next` asks for the older ones. */
+export interface ChatInboxPage {
+  messages: ChatMessage[];
+  evicted: number;
+  total: number;
+  next: string | null;
+}
+
+/** What later became of a sent message. */
+export interface ChatReceiptUpdate {
+  seq: number;
+  msgId: string;
+  state: string;
+  detail: string;
+  by: string;
+}
+
 export interface ChatLinked {
   device: string;
   ssh: string;
@@ -70,7 +94,17 @@ export interface ChatClient {
   send(target: string, text: string): Promise<ChatReceipt>;
   link(device: string, sshHost: string, remoteBinary: string | null): Promise<ChatLinked>;
   unlink(device: string): Promise<unknown>;
+  /** Without it the unread count is known only while the inbox is open. */
+  summary?(): Promise<ChatSummary>;
+  /** Without it the open inbox is read whole with `inbox`. */
+  inboxPage?(before: string | null, limit: number): Promise<ChatInboxPage>;
+  /** Without it `receiptUpdate` stays null. */
+  receipts?(after: number): Promise<{ updates: ChatReceiptUpdate[]; cursor: number }>;
 }
+
+/** How many messages one inbox page asks for, and the most one read asks for. */
+const PAGE = 50;
+const PAGE_CAP = 500;
 
 /** The receipt states that mean the chat has taken the message. */
 const TOOK_IT = new Set(["delivered", "sent", "queued", "held"]);
@@ -153,6 +187,11 @@ export interface ChatState {
   canSend: boolean;
   sending: boolean;
   send: () => void;
+  /** The newest later word on `receipt`'s message, such as "picked-up". */
+  receiptUpdate: ChatReceiptUpdate | null;
+  /** Whether older unread messages wait behind the ones in `inbox`. */
+  inboxMore: boolean;
+  loadMoreInbox: () => void;
   onDraftKey: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
   receipt: ChatReceipt | null;
   sendError: string | null;
@@ -185,6 +224,29 @@ interface ChatDraft {
   revision: number;
 }
 
+/**
+ * One read at a time. A timer's tick while it runs is dropped. An ask that must not be (`queue`: something changed)
+ * is answered by one more read after it.
+ */
+function useSingleFlight(): (read: () => Promise<unknown>, queue?: boolean) => void {
+  const busy = useRef(false);
+  const again = useRef<(() => Promise<unknown>) | null>(null);
+  const run = useCallback((read: () => Promise<unknown>, queue = false) => {
+    if (busy.current) {
+      if (queue) again.current = read;
+      return;
+    }
+    busy.current = true;
+    void read().finally(() => {
+      busy.current = false;
+      const next = again.current;
+      again.current = null;
+      if (next) run(next);
+    });
+  }, []);
+  return run;
+}
+
 /** The chat screen's state: the status, the chats and the inbox it reads, the selected chat and its draft, and linking. */
 export function useChatState({ client, keptChatKey, keptDraftKey }: {
   client: ChatClient;
@@ -193,7 +255,11 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
 }): ChatState {
   const [status, setStatus] = useState<ChatStatus | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
-  const [inbox, setInbox] = useState<ChatInbox | null>(null);
+  const [summary, setSummary] = useState<ChatSummary | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<ChatInboxPage | null>(null);
+  const [inboxError, setInboxError] = useState<string | null>(null);
+  const [updates, setUpdates] = useState<Record<string, ChatReceiptUpdate>>({});
   const [inboxOpen, setInboxOpen] = useState(false);
   const [peers, setPeers] = useState<ChatPeer[] | null>(null);
   const [peersError, setPeersError] = useState<string | null>(null);
@@ -236,7 +302,6 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
   }, []);
 
   const alive = useRef(false);
-  const peersBusy = useRef(false);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -244,41 +309,96 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
     };
   }, []);
 
-  const refreshLive = useCallback(() => {
-    client.status()
-      .then((value) => {
-        if (!alive.current) return;
-        setStatus(value);
-        setLiveError(null);
-      })
-      .catch((e) => {
-        if (alive.current) setLiveError(String(e));
-      });
-    client.inbox()
-      .then((value) => {
-        if (alive.current) setInbox(value);
-      })
-      .catch((e) => {
-        if (alive.current) setLiveError(String(e));
-      });
-  }, [client]);
+  const statusRead = useSingleFlight();
+  const summaryRead = useSingleFlight();
+  const peersRead = useSingleFlight();
+  const inboxRead = useSingleFlight();
+  const receiptsRead = useSingleFlight();
 
-  const refreshPeers = useCallback(() => {
-    if (peersBusy.current) return;
-    peersBusy.current = true;
-    client.peers()
-      .then((list) => {
-        if (!alive.current) return;
-        setPeers(list);
-        setPeersError(null);
-      })
-      .catch((e) => {
-        if (alive.current) setPeersError(String(e));
-      })
-      .finally(() => {
-        peersBusy.current = false;
-      });
-  }, [client]);
+  const refreshStatus = useCallback((queue = false) => statusRead(() => client.status()
+    .then((value) => {
+      if (!alive.current) return;
+      setStatus(value);
+      setLiveError(null);
+    })
+    .catch((e) => {
+      if (alive.current) setLiveError(String(e));
+    }), queue), [client, statusRead]);
+
+  const refreshPeers = useCallback((queue = false) => peersRead(() => client.peers()
+    .then((list) => {
+      if (!alive.current) return;
+      setPeers(list);
+      setPeersError(null);
+    })
+    .catch((e) => {
+      if (alive.current) setPeersError(String(e));
+    }), queue), [client, peersRead]);
+
+  // Message bodies are read only while the inbox is open. What it shows is dropped when it closes, and `opening`
+  // keeps the answer to a read from before then out of the next time.
+  const open = useRef(false);
+  const opening = useRef(0);
+  const wanted = useRef(PAGE);
+  const shownNext = useRef<string | null>(null);
+  const refreshInbox = useCallback((queue = false) => inboxRead(async () => {
+    if (!open.current) return;
+    const mine = opening.current;
+    try {
+      const value = client.inboxPage
+        ? await client.inboxPage(null, Math.min(wanted.current, PAGE_CAP))
+        : await client.inbox().then((all) => ({ ...all, total: all.messages.length, next: null }));
+      if (!alive.current || mine !== opening.current) return;
+      shownNext.current = value.next;
+      setLoaded(value);
+      setInboxError(null);
+    } catch (e) {
+      if (alive.current && mine === opening.current) setInboxError(String(e));
+    }
+  }, queue), [client, inboxRead]);
+
+  const loadMoreInbox = useCallback(() => {
+    if (!open.current || !shownNext.current) return;
+    wanted.current = Math.min(wanted.current + PAGE, PAGE_CAP);
+    refreshInbox(true);
+  }, [refreshInbox]);
+
+  const generation = useRef<string | null>(null);
+  const refreshSummary = useCallback((queue = false) => summaryRead(async () => {
+    if (!client.summary) return;
+    try {
+      const value = await client.summary();
+      if (!alive.current) return;
+      setSummary(value);
+      setSummaryError(null);
+      const changed = generation.current !== null && generation.current !== value.generation;
+      generation.current = value.generation;
+      if (changed) refreshInbox(true);
+    } catch (e) {
+      if (alive.current) setSummaryError(String(e));
+    }
+  }, queue), [client, summaryRead, refreshInbox]);
+
+  const receiptCursor = useRef(0);
+  const refreshReceipts = useCallback(() => receiptsRead(async () => {
+    if (!client.receipts) return;
+    // A failed read says nothing: the next one asks from the same place.
+    const value = await client.receipts(receiptCursor.current).catch(() => null);
+    if (!value || !alive.current) return;
+    receiptCursor.current = value.cursor;
+    if (value.updates.length === 0) return;
+    setUpdates((all) => {
+      const next = { ...all };
+      for (const update of value.updates) next[update.msgId] = update;
+      return next;
+    });
+  }), [client, receiptsRead]);
+
+  const refreshLive = useCallback((queue = false) => {
+    refreshStatus(queue);
+    refreshSummary(queue);
+    refreshReceipts();
+  }, [refreshStatus, refreshSummary, refreshReceipts]);
 
   useEffect(() => {
     refreshLive();
@@ -291,6 +411,23 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
     const timer = visibleInterval(refreshPeers, 30000);
     return () => clearVisibleInterval(timer);
   }, [refreshPeers]);
+
+  // The slow fallback for what a generation does not show, and the only refresh for a host without `summary`.
+  useEffect(() => {
+    open.current = inboxOpen;
+    if (!inboxOpen) return;
+    refreshInbox(true);
+    const timer = visibleInterval(refreshInbox, 30000);
+    return () => {
+      clearVisibleInterval(timer);
+      open.current = false;
+      opening.current += 1;
+      wanted.current = PAGE;
+      shownNext.current = null;
+      setLoaded(null);
+      setInboxError(null);
+    };
+  }, [inboxOpen, refreshInbox]);
 
   const list = peers ?? [];
   const visible = filterChats(list, query);
@@ -340,6 +477,10 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
       .catch((e) => settle({ sending: false, error: String(e) }));
   };
 
+  const receipt = lastSend?.receipt ?? null;
+  // A closed inbox has its counts from the summary and no message.
+  const inbox: ChatInbox | null = loaded ?? (summary ? { messages: [], evicted: summary.evicted } : null);
+
   const onDraftKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -361,8 +502,8 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
         setLinkDevice("");
         setLinkSsh("");
         setLinkBinary("");
-        refreshLive();
-        refreshPeers();
+        refreshLive(true);
+        refreshPeers(true);
       })
       .catch((e) => {
         if (alive.current) setLinkError(String(e));
@@ -380,8 +521,8 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
       .then(() => {
         if (!alive.current) return;
         setLinkResult({ kind: "unlinked", device });
-        refreshLive();
-        refreshPeers();
+        refreshLive(true);
+        refreshPeers(true);
       })
       .catch((e) => {
         if (alive.current) setLinkError(String(e));
@@ -390,9 +531,12 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
 
   return {
     status,
-    liveError,
+    liveError: liveError ?? summaryError ?? inboxError,
     inbox,
-    inboxCount: inbox?.messages.length ?? 0,
+    inboxCount: loaded?.total ?? summary?.unread ?? 0,
+    inboxMore: loaded?.next != null,
+    loadMoreInbox,
+    receiptUpdate: receipt ? updates[receipt.msgId] ?? null : null,
     inboxOpen,
     setInboxOpen,
     peers,
@@ -411,7 +555,7 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
     sending,
     send,
     onDraftKey,
-    receipt: lastSend?.receipt ?? null,
+    receipt,
     sendError: lastSend?.error ?? null,
     linkDevice,
     setLinkDevice,
