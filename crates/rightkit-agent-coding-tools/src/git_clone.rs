@@ -228,7 +228,10 @@ fn clone(
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        builder.branch(branch);
+        if let Err(error) = builder.branch(branch) {
+            discard_partial_clone(&destination, created_destination);
+            return Err(format!("Clone failed: {error}"));
+        }
     }
     let repo = match builder.clone(&remote_url, &destination) {
         Ok(repo) => repo,

@@ -236,8 +236,11 @@ fn stage(repo: &Repository, args: &Value) -> Result<Value, String> {
 fn staged_diff(repo: &Repository, paths: &[String]) -> Result<String, String> {
     let head_tree = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
     let mut options = git2::DiffOptions::new();
+    options.update_index(false);
     for path in paths {
-        options.pathspec(path);
+        options
+            .pathspec(path)
+            .map_err(|error| format!("Path '{path}': {error}"))?;
     }
     let diff = repo
         .diff_tree_to_index(head_tree.as_ref(), None, Some(&mut options))
@@ -545,12 +548,15 @@ struct DiscardPlan {
 /// are not touched by the checkout and are not listed.
 fn discard_files(repo: &Repository, requested: &[String]) -> Result<Vec<String>, String> {
     let mut options = git2::StatusOptions::new();
+    options.update_index(false);
     options
         .show(git2::StatusShow::Workdir)
         .include_untracked(false)
         .include_ignored(false);
     for path in requested {
-        options.pathspec(path.as_str());
+        options
+            .pathspec(path.as_str())
+            .map_err(|error| format!("Path '{path}': {error}"))?;
     }
     let statuses = repo
         .statuses(Some(&mut options))
@@ -666,7 +672,9 @@ fn discard_checkout(args: &Value, ctx: &ToolContext, files: &[DiscardFile]) -> R
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true);
     for file in files {
-        checkout.path(file.repo_path.as_str());
+        checkout
+            .path(file.repo_path.as_str())
+            .map_err(|error| format!("Discard: {error}"))?;
     }
     repo.checkout_index(None, Some(&mut checkout))
         .map_err(|error| format!("Discard: {error}"))
@@ -810,6 +818,7 @@ async fn discard(args: &Value, ctx: &ToolContext) -> Result<(String, Value), Str
 
 fn is_dirty(repo: &Repository) -> Result<bool, String> {
     let mut options = git2::StatusOptions::new();
+    options.update_index(false);
     options.include_untracked(true).recurse_untracked_dirs(true);
     Ok(!repo
         .statuses(Some(&mut options))
