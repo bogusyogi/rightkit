@@ -1,9 +1,8 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, parse, resolve } from 'node:path';
 import { desktopIntrusionViolation, DESKTOP_INTRUSION_REASON } from './desktop-intrusion-policy.mjs';
 import { localDevelopmentPolicy, localDevelopmentCargoAllowed } from './local-development.mjs';
-import { newestInstalledGate, sealedCandidateEntry } from './host-gate.mjs';
 
 const tools = new Set(['cargo', 'rustc', 'rustdoc']);
 const githubActionsOnly = 'github-actions-only';
@@ -435,8 +434,6 @@ function repoHasDoor(cwd) {
   return candidates.some(hasConfig);
 }
 
-const installedGateEntry = ({ platform }) => newestInstalledGate({ platform })?.entry ?? null;
-
 const RUN_GUARD_SCRIPT = /(?:^|[\\/])gate-guard\.py$/i;
 function guardedGateArgv(argv) {
   if (!['py', 'python', 'python3'].includes(basename(argv[0] ?? '').replace(/\.exe$/i, ''))) return null;
@@ -445,28 +442,23 @@ function guardedGateArgv(argv) {
   return argv.slice(split + 1);
 }
 
-export function agentDoorViolation(command, { platform = process.platform, cwd = process.cwd(), realpath = realpathSync, hasDoor = repoHasDoor, gateEntry = installedGateEntry, candidateEntry = sealedCandidateEntry } = {}) {
+// RightKit deleted its Node gate and the launcher on 28 December 2026. A copy left on a machine is no gate.
+const deletedGate = new Set(['rightkit-host-gate', 'rightkit-gate', 'rightkit-gate.mjs']);
+export function agentDoorViolation(command, { platform = process.platform, cwd = process.cwd(), hasDoor = repoHasDoor } = {}) {
   if (typeof command !== 'string') throw new TypeError('command must be a string');
   if (!['darwin', 'win32'].includes(platform) || !hasDoor(cwd)) return null;
-  let pin = null;
-  try { const entry = gateEntry({ platform }); pin = entry ? realpath(entry) : null; } catch {  }
   for (const invocation of executableInvocations(command)) {
     // The run guard starts the gate it is given after `--`: the door judges that gate, not the wrapper.
     const argv = guardedGateArgv(invocation.argv) ?? invocation.argv;
     const name = basename(argv[0] ?? '');
-    if (name === 'rightkit-host-gate' || name === 'rustright') continue;
+    if (name === 'rustright') continue;
     if (['pnpm', 'npm', 'npx', 'yarn'].includes(name)) {
       const args = skipOptions(argv.slice(1), name === 'pnpm' ? new Set([...packageOptions].filter((option) => option !== '-w')) : packageOptions);
-      if (args[0] === 'exec' && ['rustright', 'rightkit-host-gate'].includes(basename(args[1] ?? ''))) continue;
+      if (args[0] === 'exec' && basename(args[1] ?? '') === 'rustright') continue;
+      if (args[0] === 'exec' && deletedGate.has(basename(args[1] ?? ''))) return 'untrusted-gate';
     }
-    const gateScript = name === 'rightkit-gate' || name === 'rightkit-gate.mjs' ? argv[0]
-      : ['node', 'nodejs'].includes(name) ? argv.find((arg) => /(?:^|[\\/])rightkit-gate\.mjs$/i.test(arg)) : null;
-    if (gateScript) {
-      try { if (pin && realpath(gateScript) === pin) continue; } catch {  }
-      const staged = /[\\/]candidates[\\/]([a-f0-9]{64})[\\/]node_modules[\\/]@rightkit[\\/]release[\\/]bin[\\/]rightkit-gate\.mjs$/i.exec(gateScript);
-      try { const entry = staged ? candidateEntry({ platform, install: staged[1].toLowerCase() }) : null; if (entry && realpath(gateScript) === realpath(entry)) continue; } catch {  }
-      return 'untrusted-gate';
-    }
+    if (deletedGate.has(name)
+      || ['node', 'nodejs'].includes(name) && argv.some((arg) => /(?:^|[\\/])rightkit-gate\.mjs$/i.test(arg))) return 'untrusted-gate';
     const operation = dynamicInvocation(argv);
     if (operation) return operation;
   }
@@ -485,13 +477,13 @@ function denialMessage(blocked) {
     return `[HOOK:rustright-managed-build:block]\nWhy: Local public-repository execution forbidden: ${blocked.slice('github-actions-only:'.length)}\nRequired: Push changes & use managed GitHub Actions (RustRight does not run public-repository builds locally).`;
   }
   if (blocked === 'agent-door:untrusted-gate') {
-    return '[HOOK:rightkit-door:block]\nWhy: untrusted-gate. This entry point could not be verified against the installed gate or a sealed candidate.\nRequired: use the trusted launcher. Run rightkit-host-gate --help for usage.';
+    return '[HOOK:rightkit-door:block]\nWhy: untrusted-gate. The Node gate was deleted; a copy left behind proves nothing.\nRequired: run gate preflight or gate build.';
   }
   if (blocked === 'agent-door:pnpm-lockfile-scripts') {
     return '[HOOK:rightkit-door:block]\nWhy: pnpm install --lockfile-only requires --ignore-scripts to disable lifecycle scripts.\nRequired: add --ignore-scripts to the lockfile command.';
   }
   if (blocked.startsWith('agent-door:')) {
-    return `[HOOK:rightkit-door:block]\nWhy: direct build or test entry is outside the managed door: ${blocked.slice('agent-door:'.length)}\nRequired: run rightkit-host-gate --to preflight, --to compile, --to ci or --to ci-only (preflight then hosted CI without local compilation).`;
+    return `[HOOK:rightkit-door:block]\nWhy: direct build or test entry is outside the managed door: ${blocked.slice('agent-door:'.length)}\nRequired: run gate preflight or gate build.`;
   }
   return `[HOOK:rustright-managed-build:block]\nWhy: RustRight manages local cargo and rustup on this machine; direct local use is forbidden: ${blocked}\nRequired: Run it through RustRight ("rustright cargo ...", "rustright rustc ..." or "rustright rustdoc ..."). Cargo or rustup on another host over ssh is allowed.`;
 }

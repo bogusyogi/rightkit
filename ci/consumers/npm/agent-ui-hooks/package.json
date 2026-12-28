@@ -21,7 +21,6 @@
     "@rightkit/onboarding": "0.6.18",
     "@rightkit/outdated": "0.3.1",
     "@rightkit/platform-ui": "0.4.9",
-    "@rightkit/release": "0.6.52",
     "@rightkit/tauri-shell": "0.1.6",
     "@rightkit/tauri": "0.4.9",
     "@rightkit/terminal-ui": "0.2.0"

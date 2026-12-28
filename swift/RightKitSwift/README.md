@@ -387,7 +387,7 @@ manifests together (`scripts/swift-root-manifest.test.mjs` fails on drift).
 ## Releasing a new version
 
 Bump `swift/RightKitSwift/VERSION`, date the changelog section, let CI pass on that commit (the CI Swift gate runs `swift build`, `swift test` and the generic iOS and watchOS `xcodebuild build` rows on macOS), then run
-`right-release publish swift`, which tags that commit `X.Y.Z` (plain semver) and pushes the tag to `bogusyogi/rightkit`. Record the version in `ci/published-versions.json` (`stagedSwift`, then `swift` once
+`gh workflow run publish-swift.yml`, which tags that commit `X.Y.Z` (plain semver) and pushes the tag to `bogusyogi/rightkit`. Record the version in `ci/published-versions.json` (`stagedSwift`, then `swift` once
 published) so apps can bump their pin.
 
 <!-- credentials-license-lane:start -->

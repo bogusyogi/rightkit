@@ -371,20 +371,6 @@
       ]
     },
     {
-      "id": "M19",
-      "name": "Release tooling",
-      "profile": "desktop",
-      "owners": [
-        {
-          "name": "@rightkit/release",
-          "ecosystem": "npm",
-          "min": "0.4.1",
-          "registryMax": "0.4.1",
-          "allowDev": true
-        }
-      ]
-    },
-    {
       "id": "M20",
       "name": "QA",
       "profile": "desktop",
@@ -539,20 +525,6 @@
       ]
     },
     {
-      "id": "M19",
-      "name": "Release tooling",
-      "profile": "cli",
-      "owners": [
-        {
-          "name": "@rightkit/release",
-          "ecosystem": "npm",
-          "min": "0.4.1",
-          "registryMax": "0.4.1",
-          "allowDev": true
-        }
-      ]
-    },
-    {
       "id": "M20",
       "name": "QA",
       "profile": "cli",
@@ -609,13 +581,6 @@
       "owners": [],
       "ownerPending": "No selected owner (D4 unratified); never fails.",
       "pendingOwners": [
-        {
-          "name": "@rightkit/release",
-          "ecosystem": "npm",
-          "min": "0.4.1",
-          "allowDev": true,
-          "registryMax": "0.4.1"
-        },
         {
           "name": "rightkit-daemon",
           "ecosystem": "cargo",

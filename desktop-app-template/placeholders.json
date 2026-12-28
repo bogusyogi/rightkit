@@ -9,7 +9,7 @@
     {
       "file": "src-tauri/tauri.conf.json",
       "marker": "PLACEHOLDER-REPLACE-WITH-SUITE-UPDATER-PUBKEY",
-      "with": "the suite updater public key, copied from a shipped app (never generate keys); right-release.config.json reads distribution.updaterPublicKey from this file"
+      "with": "the suite updater public key, copied from a shipped app (never generate keys)"
     },
     {
       "file": "src-tauri/icons/README.md",
