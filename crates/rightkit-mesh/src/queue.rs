@@ -480,7 +480,7 @@ mod tests {
             recv: [7; 32],
         })
         .unwrap();
-        let mesh = SyncMesh::start(MeshInit {
+        let mesh = SyncMesh::start_loopback_only(MeshInit {
             seed: [9; 32],
             settings: MeshSettings::for_device_link(None, false, false),
             trust: trust.clone(),

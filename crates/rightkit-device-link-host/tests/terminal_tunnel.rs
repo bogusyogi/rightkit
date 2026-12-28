@@ -77,7 +77,7 @@ fn mesh(
     dir: &std::path::Path,
     services: Vec<(&'static [u8], Arc<dyn StreamService>)>,
 ) -> SyncMesh {
-    SyncMesh::start(MeshInit {
+    let mesh = SyncMesh::start_loopback_only(MeshInit {
         seed: [seed; 32],
         settings: MeshSettings::for_device_link(None, true, false),
         trust: Arc::new(Paired(public_key_for_seed(&[peer_seed; 32]))),
@@ -89,7 +89,13 @@ fn mesh(
         open_alpns: Vec::new(),
         guest_alpns: Vec::new(),
     })
-    .expect("a mesh")
+    .expect("a mesh");
+    let bound = mesh.mesh().endpoint().bound_sockets();
+    assert!(
+        !bound.is_empty() && bound.iter().all(|s| s.ip().is_loopback()),
+        "bound beyond loopback: {bound:?}"
+    );
+    mesh
 }
 
 #[test]
