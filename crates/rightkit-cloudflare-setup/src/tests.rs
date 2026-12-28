@@ -148,10 +148,12 @@ impl MockServer {
     }
 
     fn client(&self) -> CloudflareSetupClient<'static> {
-        let mut cfg = ClientConfig::default();
-        cfg.address_policy = AddressPolicy::default().allow_loopback();
-        cfg.https_only = false;
-        cfg.retry = rightkit_http::RetryPolicy::none();
+        let cfg = ClientConfig {
+            address_policy: AddressPolicy::default().allow_loopback(),
+            https_only: false,
+            retry: rightkit_http::RetryPolicy::none(),
+            ..ClientConfig::default()
+        };
         let http = Client::new(cfg);
         let api = CloudflareApiClient::with_http_and_urls(
             http,
@@ -162,10 +164,12 @@ impl MockServer {
     }
 
     fn loopback_http(&self) -> Client {
-        let mut cfg = ClientConfig::default();
-        cfg.address_policy = AddressPolicy::default().allow_loopback();
-        cfg.https_only = false;
-        cfg.retry = rightkit_http::RetryPolicy::none();
+        let cfg = ClientConfig {
+            address_policy: AddressPolicy::default().allow_loopback(),
+            https_only: false,
+            retry: rightkit_http::RetryPolicy::none(),
+            ..ClientConfig::default()
+        };
         Client::new(cfg)
     }
 }
@@ -179,9 +183,10 @@ impl Drop for MockServer {
     }
 }
 
-fn read_http_request(
-    stream: &mut std::net::TcpStream,
-) -> Option<(String, String, BTreeMap<String, String>, Vec<u8>)> {
+/// Method, path, headers and body.
+type ParsedRequest = (String, String, BTreeMap<String, String>, Vec<u8>);
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> Option<ParsedRequest> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end;
@@ -940,8 +945,10 @@ fn sample_plan() -> SetupPlan {
 
 #[test]
 fn fresh_apply_and_idempotent_second_run_change_nothing() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
+    let initial = MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    };
     let server = MockServer::start(initial)?;
     let sink = MemorySink(Mutex::new(BTreeMap::new()));
     let client = server.client().with_secret_sink(&sink);
@@ -1025,14 +1032,16 @@ fn resumes_after_error_and_after_connection_drop_post_apply() -> Result<(), Stri
         ("PUT", "/workers/scripts/test-signal/secrets"),
     ];
     for (method, path_part) in fail_points {
-        let mut initial = MockState::default();
-        initial.subdomain = Some("resume-sub".into());
-        initial.fail_once = Some((
-            method.to_owned(),
-            path_part.to_owned(),
-            500,
-            json!({ "success": false, "errors": [{ "code": 5000, "message": "injected stop point" }] }),
-        ));
+        let initial = MockState {
+            subdomain: Some("resume-sub".into()),
+            fail_once: Some((
+                method.to_owned(),
+                path_part.to_owned(),
+                500,
+                json!({ "success": false, "errors": [{ "code": 5000, "message": "injected stop point" }] }),
+            )),
+            ..MockState::default()
+        };
         let server = MockServer::start(initial)?;
         let sink = MemorySink(Mutex::new(BTreeMap::new()));
         let client = server.client().with_secret_sink(&sink);
@@ -1061,9 +1070,11 @@ fn resumes_after_error_and_after_connection_drop_post_apply() -> Result<(), Stri
         ("PUT", "/workers/scripts/test-sync", 1u32),
     ];
     for (method, path_part, skip) in drop_points {
-        let mut initial = MockState::default();
-        initial.subdomain = Some("drop-sub".into());
-        initial.drop_after_apply = Some((method.to_owned(), path_part.to_owned(), skip));
+        let initial = MockState {
+            subdomain: Some("drop-sub".into()),
+            drop_after_apply: Some((method.to_owned(), path_part.to_owned(), skip)),
+            ..MockState::default()
+        };
         let server = MockServer::start(initial)?;
         let sink = MemorySink(Mutex::new(BTreeMap::new()));
         let client = server.client().with_secret_sink(&sink);
@@ -1101,8 +1112,10 @@ fn resumes_after_error_and_after_connection_drop_post_apply() -> Result<(), Stri
 
 #[test]
 fn refuses_untagged_worker_even_when_workers_dev_is_off() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
+    let mut initial = MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    };
     initial.workers.insert(
         "test-relay".into(),
         MockWorker {
@@ -1133,8 +1146,10 @@ fn refuses_untagged_worker_even_when_workers_dev_is_off() -> Result<(), String> 
 
 #[test]
 fn refuses_unbound_foreign_d1_and_r2() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
+    let mut initial = MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    };
     initial.d1.insert(
         "foreign-d1-uuid".into(),
         MockD1 {
@@ -1155,8 +1170,10 @@ fn refuses_unbound_foreign_d1_and_r2() -> Result<(), String> {
         })
     ));
 
-    let mut initial2 = MockState::default();
-    initial2.subdomain = Some("example-sub".into());
+    let mut initial2 = MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    };
     initial2.r2.insert("test-sync-blobs".into());
     let server2 = MockServer::start(initial2)?;
     let client2 = server2.client();
@@ -1173,8 +1190,10 @@ fn refuses_unbound_foreign_d1_and_r2() -> Result<(), String> {
 
 #[test]
 fn refuses_wrong_bundle_hash_before_any_api_call() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
+    let initial = MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    };
     let server = MockServer::start(initial)?;
     let client = server.client();
     let token = Secret::new(TEST_TOKEN);
@@ -1194,8 +1213,10 @@ fn refuses_wrong_bundle_hash_before_any_api_call() -> Result<(), String> {
 
 #[test]
 fn set_worker_vars_updates_without_reinstall_and_survives_subsequent_apply() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
+    let mut initial = MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    };
     initial.workers.insert(
         "foreign-worker".into(),
         MockWorker {
@@ -1267,8 +1288,10 @@ fn set_worker_vars_updates_without_reinstall_and_survives_subsequent_apply() -> 
 
 #[test]
 fn refuses_unknown_do_migration_tag_before_upload() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
+    let mut initial = MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    };
     initial.workers.insert(
         "test-relay".into(),
         MockWorker {
@@ -1292,8 +1315,10 @@ fn refuses_unknown_do_migration_tag_before_upload() -> Result<(), String> {
 
 #[test]
 fn refuses_modified_d1_migration_sha256_mismatch() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
+    let initial = MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    };
     let server = MockServer::start(initial)?;
     let sink = MemorySink(Mutex::new(BTreeMap::new()));
     let client = server.client().with_secret_sink(&sink);
@@ -1319,9 +1344,11 @@ fn refuses_modified_d1_migration_sha256_mismatch() -> Result<(), String> {
 
 #[test]
 fn turn_never_promotes_pending_pair_and_preserves_pending_on_failed_delete() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
-    initial.turn_requires_fallback = true;
+    let mut initial = MockState {
+        subdomain: Some("example-sub".into()),
+        turn_requires_fallback: true,
+        ..MockState::default()
+    };
     initial.turn_keys.insert(
         "unmanaged-turn-uid".into(),
         MockTurnKey {
@@ -1465,9 +1492,11 @@ fn turn_never_promotes_pending_pair_and_preserves_pending_on_failed_delete() -> 
 
 #[test]
 fn unauthorized_401_does_not_trigger_fallback_token() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
-    initial.turn_returns_401 = true;
+    let initial = MockState {
+        subdomain: Some("example-sub".into()),
+        turn_returns_401: true,
+        ..MockState::default()
+    };
     let server = MockServer::start(initial)?;
     let sink = MemorySink(Mutex::new(BTreeMap::new()));
     let client = server.client().with_secret_sink(&sink);
@@ -1503,28 +1532,32 @@ fn stops_instead_of_moving_to_paid_plan_and_does_not_misclassify_10074() -> Resu
         Err(SetupError::PaidPlanRequired { .. })
     ));
 
-    let mut initial = MockState::default();
-    initial.subdomain = Some("example-sub".into());
-    initial.fail_once = Some((
-        "POST".into(),
-        "/r2/buckets".into(),
-        402,
-        json!({ "success": false, "errors": [{ "code": 10042, "message": "Please enable R2 in the Cloudflare dashboard" }] }),
-    ));
+    let initial = MockState {
+        subdomain: Some("example-sub".into()),
+        fail_once: Some((
+            "POST".into(),
+            "/r2/buckets".into(),
+            402,
+            json!({ "success": false, "errors": [{ "code": 10042, "message": "Please enable R2 in the Cloudflare dashboard" }] }),
+        )),
+        ..MockState::default()
+    };
     let server = MockServer::start(initial)?;
     let api_err = server
         .client()
         .apply(&Secret::new(TEST_TOKEN), &sample_plan());
     assert!(matches!(api_err, Err(SetupError::PaidPlanRequired { .. })));
 
-    let mut initial2 = MockState::default();
-    initial2.subdomain = Some("example-sub".into());
-    initial2.fail_once = Some((
-        "PUT".into(),
-        "/workers/scripts/test-sync".into(),
-        400,
-        json!({ "success": false, "errors": [{ "code": 10074, "message": "migration tag already applied" }] }),
-    ));
+    let initial2 = MockState {
+        subdomain: Some("example-sub".into()),
+        fail_once: Some((
+            "PUT".into(),
+            "/workers/scripts/test-sync".into(),
+            400,
+            json!({ "success": false, "errors": [{ "code": 10074, "message": "migration tag already applied" }] }),
+        )),
+        ..MockState::default()
+    };
     let server2 = MockServer::start(initial2)?;
     let mig_err = server2
         .client()
@@ -1541,13 +1574,15 @@ fn stops_instead_of_moving_to_paid_plan_and_does_not_misclassify_10074() -> Resu
 
 #[test]
 fn paginates_accounts_d1_and_r2_using_documented_result_info() -> Result<(), String> {
-    let mut initial = MockState::default();
-    initial.accounts = vec![
-        ("acct-page-1".into(), "First Account".into()),
-        (TEST_ACCOUNT_ID.into(), "Second Account".into()),
-    ];
-    initial.subdomain = Some("example-sub".into());
-    initial.page_size = Some(1);
+    let mut initial = MockState {
+        accounts: vec![
+            ("acct-page-1".into(), "First Account".into()),
+            (TEST_ACCOUNT_ID.into(), "Second Account".into()),
+        ],
+        subdomain: Some("example-sub".into()),
+        page_size: Some(1),
+        ..MockState::default()
+    };
     initial.d1.insert(
         "aaa-decoy-uuid".into(),
         MockD1 {

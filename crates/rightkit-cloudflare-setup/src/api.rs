@@ -165,9 +165,11 @@ pub struct CloudflareApiClient {
 impl CloudflareApiClient {
     /// Construct a production API client pinned to Cloudflare's public HTTPS endpoints.
     pub fn new() -> Self {
-        let mut cfg = ClientConfig::default();
-        cfg.https_only = true;
-        cfg.max_redirects = 0;
+        let cfg = ClientConfig {
+            https_only: true,
+            max_redirects: 0,
+            ..ClientConfig::default()
+        };
         Self {
             http: Client::new(cfg),
             api_base_url: DEFAULT_API_BASE_URL.to_owned(),
@@ -772,14 +774,10 @@ impl CloudflareApiClient {
             })?;
         let has_servers = parsed
             .get("iceServers")
-            .and_then(|v| {
-                if let Some(arr) = v.as_array() {
-                    Some(!arr.is_empty())
-                } else {
-                    Some(v.is_object())
-                }
-            })
-            .unwrap_or(false);
+            .is_some_and(|v| match v.as_array() {
+                Some(arr) => !arr.is_empty(),
+                None => v.is_object(),
+            });
         if !has_servers {
             return Err(SetupError::TurnVerificationFailed {
                 message: "Cloudflare TURN credential response contained no iceServers".into(),
