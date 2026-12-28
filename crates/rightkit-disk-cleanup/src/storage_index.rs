@@ -41,6 +41,8 @@ const IDLE_CHECK: Duration = Duration::from_secs(15);
 const OVERSIZED_PAUSE: Duration = Duration::from_secs(600);
 const WAITING_MAX: usize = 100_000;
 const STALE_MAX: usize = 5_000;
+/// Most live rows a merged search reads; more are cut off.
+const LIVE_ROWS_MAX: usize = 8_000;
 
 /// The names and formats of what is saved, and the words shown in the scan.
 #[derive(Clone, Copy, Debug)]
@@ -146,6 +148,41 @@ pub struct SearchResult {
     pub undated: usize,
     pub has_dates: bool,
     pub source: &'static str,
+}
+
+/// What [`StorageIndex::search_merged`] answers: live hits first, then what only the saved scan
+/// holds, and where they came from. Serialises with every field of [`SearchResult`].
+#[derive(Serialize)]
+#[non_exhaustive]
+pub struct MergedSearch {
+    pub rows: Vec<Row>,
+    /// Saved-scan matches a date bound left out for having no date.
+    pub undated: usize,
+    /// The rows carry modified times: no live row is among them and the saved scan keeps dates.
+    pub has_dates: bool,
+    /// The live source's name when it gave rows or the saved scan gave none, else `saved_scan`.
+    pub source: &'static str,
+    /// Every source that was read: the live source's name, `saved_scan`, or both.
+    pub sources: Vec<&'static str>,
+    /// The first `from_live` rows are live; the rest come from the saved scan, as old as it is.
+    pub from_live: usize,
+    /// Matches may have been left out because of the limit.
+    pub cut_off: bool,
+}
+
+/// What makes two rows of a search the same item. Both sources give names as the folder lists
+/// them, so elsewhere paths must be equal; Windows also ignores case, the separator and the
+/// `\\?\` prefix a canonical path carries.
+fn path_key(path: &Path, windows: bool) -> PathBuf {
+    if !windows {
+        return path.to_path_buf();
+    }
+    let text = path.to_string_lossy().replace('/', "\\");
+    let text = match text.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+    };
+    PathBuf::from(text.trim_end_matches('\\').to_lowercase())
 }
 
 enum Refresh {
@@ -1137,6 +1174,82 @@ impl<H: Host> StorageIndex<H> {
         self.search(search)
     }
 
+    /// The live index and the saved scan in one answer of at most `search.limit` rows. A path
+    /// appears once and the live row wins; a file the live index measures at or under the size
+    /// asked stays out, whatever the saved scan says. The saved scan is not read when live rows
+    /// alone fill the limit. With a date range `live` is not asked, since a live index keeps no
+    /// dates, and the saved scan answers alone. An error only when neither source can answer.
+    pub fn search_merged(
+        &'static self,
+        search: &Search,
+        live: impl FnOnce(&Search) -> Option<(Vec<Row>, &'static str)>,
+    ) -> Result<MergedSearch, String> {
+        let answer = if search.changed.is_none() {
+            live(search)
+        } else {
+            None
+        };
+        let live_source = answer.as_ref().map(|(_, source)| *source);
+        let mut hits = answer.map(|(hits, _)| hits).unwrap_or_default();
+        // A source that gave all it was asked for may hold more.
+        let mut cut_off = !hits.is_empty() && hits.len() >= search.fetch();
+        hits.truncate(LIVE_ROWS_MAX);
+        let mut seen = std::collections::HashSet::new();
+        let mut rows = Vec::new();
+        for row in hits {
+            if seen.insert(path_key(&row.path, cfg!(windows)))
+                && search.min_bytes.is_none_or(|min| row.bytes > min)
+            {
+                rows.push(row);
+            }
+        }
+        if rows.len() >= search.limit {
+            cut_off = true;
+            rows.truncate(search.limit);
+        }
+        let from_live = rows.len();
+        let mut sources: Vec<&'static str> = live_source.into_iter().collect();
+        let (mut undated, mut has_dates) = (0, false);
+        if from_live < search.limit {
+            // Enough that dropping every live path still shows whether the limit left one out.
+            let wanted = Search {
+                limit: search.limit.saturating_add(seen.len()).saturating_add(1),
+                ..search.clone()
+            };
+            match self.search(&wanted) {
+                Ok(saved) => {
+                    sources.push(saved.source);
+                    (undated, has_dates) = (saved.undated, saved.has_dates);
+                    for row in saved.rows {
+                        if !seen.insert(path_key(&row.path, cfg!(windows))) {
+                            continue;
+                        }
+                        if rows.len() == search.limit {
+                            cut_off = true;
+                            break;
+                        }
+                        rows.push(row);
+                    }
+                }
+                Err(error) if live_source.is_none() => return Err(error),
+                Err(_) => {}
+            }
+        }
+        let source = match live_source {
+            Some(live) if from_live > 0 || rows.is_empty() => live,
+            _ => "saved_scan",
+        };
+        Ok(MergedSearch {
+            has_dates: from_live == 0 && has_dates,
+            rows,
+            undated,
+            source,
+            sources,
+            from_live,
+            cut_off,
+        })
+    }
+
     /// The scanned root, when `path` lies inside it.
     pub fn scanned_root_of(&self, path: &Path) -> Option<PathBuf> {
         let root = lock(&self.summary)
@@ -1543,5 +1656,25 @@ impl<H: Host> StorageIndex<H> {
         if stale {
             tell_stale(publish);
         }
+    }
+}
+
+#[cfg(test)]
+mod path_key_tests {
+    use super::path_key;
+    use std::path::Path;
+
+    #[test]
+    fn windows_spellings_of_one_path_are_one_item_and_elsewhere_case_counts() {
+        let key = |path: &str, windows| path_key(Path::new(path), windows);
+        assert_eq!(
+            key(r"\\?\C:\Users\A.txt", true),
+            key("c:/users/a.txt", true)
+        );
+        assert_eq!(
+            key(r"\\?\UNC\nas\Media\a", true),
+            key(r"\\nas\media\a", true)
+        );
+        assert_ne!(key("/d/A.txt", false), key("/d/a.txt", false));
     }
 }

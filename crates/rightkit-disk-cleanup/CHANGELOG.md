@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Additive: `Accounting::provenance` (`ByteProvenance`, `ByteSource`) says where the logical, allocated and estimated-reclaim figures of a scan came from; unknown for reports saved earlier.
+- Additive: the `rightkit-search-bench` program, a file-search benchmark over a seeded scratch folder with a JSON receipt.
+- Not compiled or tested yet (the entries below).
+- Additive: `storage_index::{StorageIndex::search_merged, MergedSearch}`, the live index and the saved scan in one bounded answer: a path once with the live row winning, the size and date bounds held, and `sources`, `from_live` and `cut_off` saying what answered. `search_live_first` is unchanged.
+- Fixed: `Search::in_folders` ignored the extensions asked.
+- Fixed: six or more dead network shares could use up every volume worker, so a local drive was listed as not responding. The new `volumes::answer_in_time_remote`, which `drive_list` uses for a share's capacity, leaves two of the workers free; `WorkersFull::running` is now the number running.
+- Fixed: a worker could still be counted when its caller asked about the same mount again, which refused that second query.
+
 ## 0.2.10
 
 - Fixed: `StorageIndex::search_live_first` returned nothing when the size asked dropped every live hit, although the saved scan held a match. It now searches the saved scan then, less the files the live index has just measured as too small, and still answers empty when there is no saved scan. Tested on Linux only.

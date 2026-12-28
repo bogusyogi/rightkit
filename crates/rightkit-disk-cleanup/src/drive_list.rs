@@ -11,7 +11,7 @@ use crate::cli::volumes::{MountedDisk, each_drive, sizes};
 use crate::cli::volumes::{is_disk_image_within, mount_name};
 #[cfg(windows)]
 use crate::eject_windows;
-use crate::volumes::{answer_in_time_for, capacity, share_of};
+use crate::volumes::{answer_in_time_for, answer_in_time_remote, capacity, share_of};
 
 /// The host's values for [`drives`]: on Windows the drive names, each shown before the drive letter;
 /// elsewhere the time limit of the disk image test.
@@ -55,7 +55,7 @@ pub struct Volume {
 fn network_volume(mount: String, name: String, share: Option<Option<String>>) -> Volume {
     let probe = mount.clone();
     let answer = match share {
-        Some(_) => answer_in_time_for(&mount, move || capacity(&probe)),
+        Some(_) => answer_in_time_remote(&mount, move || capacity(&probe)),
         None => None,
     };
     let state = if answer.is_some() {
