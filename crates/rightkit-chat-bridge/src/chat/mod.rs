@@ -3440,30 +3440,32 @@ pub fn send_text_checked_from_roster_traced(
     )
 }
 
-/// A notify-only send (`send --notify`, `serve::ChatSendRequest::notify`): routed as
-/// `send_text_checked_from_roster_traced` with `Some(even_if_stale)`, or as
-/// `send_text_from_roster` with `None`.
-#[allow(clippy::too_many_arguments)]
+/// A notify-only message: its text, its id, and whether it may go to a stale chat.
+pub struct Notice<'a> {
+    pub text: &'a str,
+    pub id: &'a str,
+    pub even_if_stale: bool,
+}
+
+/// A notify-only send (`send --notify`), routed as `send_text_checked_from_roster_traced`.
 pub fn send_notify_from_roster_traced(
     store: &Store,
     me: &Identity,
     from: &Caller,
     to: &str,
-    text: &str,
-    even_if_stale: Option<bool>,
+    notice: Notice<'_>,
     sessions: &[LocalSession],
-    id: &str,
 ) -> Result<SendOutcome, ChatError> {
     send_text_routed(
         store,
         me,
         from,
         to,
-        text,
+        notice.text,
         true,
-        even_if_stale,
+        Some(notice.even_if_stale),
         Some(sessions),
-        id,
+        notice.id,
         None,
     )
 }
@@ -4621,11 +4623,16 @@ pub fn broadcast_from_roster_traced(
     sessions: Option<&[LocalSession]>,
     id: &str,
 ) -> Result<Vec<SendOutcome>, ChatError> {
-    broadcast_routed(store, me, from, picks, text, false, sessions, id)
+    let message = Outgoing {
+        text,
+        notify: false,
+        attachment: None,
+        id,
+    };
+    broadcast_routed(store, me, from, picks, sessions, message)
 }
 
 /// `broadcast_from_roster_traced`, notify-only (`send --notify`).
-#[allow(clippy::too_many_arguments)]
 pub fn broadcast_notify_from_roster_traced(
     store: &Store,
     me: &Identity,
@@ -4635,20 +4642,26 @@ pub fn broadcast_notify_from_roster_traced(
     sessions: Option<&[LocalSession]>,
     id: &str,
 ) -> Result<Vec<SendOutcome>, ChatError> {
-    broadcast_routed(store, me, from, picks, text, true, sessions, id)
+    let message = Outgoing {
+        text,
+        notify: true,
+        attachment: None,
+        id,
+    };
+    broadcast_routed(store, me, from, picks, sessions, message)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn broadcast_routed(
     store: &Store,
     me: &Identity,
     from: &Caller,
     picks: &[Pick],
-    text: &str,
-    notify: bool,
     sessions: Option<&[LocalSession]>,
-    id: &str,
+    message: Outgoing<'_>,
 ) -> Result<Vec<SendOutcome>, ChatError> {
+    let Outgoing {
+        text, notify, id, ..
+    } = message;
     trace::begin(store, id);
     if let Some(off) = chat_off(store, "", "") {
         return Ok(picks
