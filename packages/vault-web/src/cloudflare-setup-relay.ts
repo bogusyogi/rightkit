@@ -50,9 +50,14 @@ const ROUTE_SPECS: readonly RouteSpec[] = [
   // R2 bucket discovery and creation
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/r2\/buckets$/ },
   { method: "POST", re: /^\/accounts\/([0-9a-f]{32})\/r2\/buckets$/ },
-  // Sync Worker existence check, module upload, and workers.dev activation (no /secrets route)
+  // Sync Worker existence check, module upload, and workers.dev status/activation (no /secrets route)
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})$/, workerGroup: 2 },
   { method: "PUT", re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})$/, workerGroup: 2 },
+  {
+    method: "GET",
+    re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})\/subdomain$/,
+    workerGroup: 2,
+  },
   {
     method: "POST",
     re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})\/subdomain$/,

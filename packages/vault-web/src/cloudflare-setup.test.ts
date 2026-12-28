@@ -439,3 +439,71 @@ test("onClaimed throwing on run 1 lets a second run prove ownership via device c
   assert.equal(onClaimedAttempts, 2);
   assert.equal(setup.getState().step, "done");
 });
+
+test("upload ok then enabling workers.dev fails lets a second run resume when subdomain is still disabled", async () => {
+  let workerExists = false;
+  let subdomainEnabled = false;
+  let enableAttempts = 0;
+  let claimed = false;
+
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url === "/api/cf-setup/user/tokens/verify") return jsonResponse({ success: true, result: { status: "active" } });
+    if (url === "/api/cf-setup/accounts") return jsonResponse({ success: true, result: [{ id: ACCT, name: "Solo" }] });
+    if (url.endsWith("/workers/subdomain")) return jsonResponse({ success: true, result: { subdomain: "solo" } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "GET") {
+      return workerExists ? jsonResponse({ success: true, result: { id: "ward-sync" } }) : jsonResponse({ success: false }, 404);
+    }
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "GET") {
+      return jsonResponse({ success: true, result: { enabled: subdomainEnabled } });
+    }
+    if (url.endsWith("/d1/database") && method === "GET") return jsonResponse({ success: true, result: [{ uuid: "db-1", name: "ward-sync-db" }] });
+    if (url.endsWith("/r2/buckets") && method === "GET") return jsonResponse({ success: true, result: { buckets: [{ name: "ward-sync-blobs" }] } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "PUT") {
+      workerExists = true;
+      return jsonResponse({ success: true, result: {} });
+    }
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "POST") {
+      enableAttempts++;
+      if (enableAttempts === 1) return jsonResponse({ success: false, errors: [{ message: "transient 502" }] }, 502);
+      subdomainEnabled = true;
+      return jsonResponse({ success: true, result: { enabled: true } });
+    }
+    if (url.endsWith("/v2/sync/health")) {
+      return subdomainEnabled ? jsonResponse({ ok: true, claimed }) : jsonResponse({ ok: false }, 404);
+    }
+    if (url.endsWith("/v2/owner/claim") && method === "POST") {
+      claimed = true;
+      return jsonResponse({ outcome: "claimed" }, 201);
+    }
+    return jsonResponse({ success: false }, 500);
+  };
+
+  const setup = createCloudflareSetup({
+    oauthClientId: "",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    fetchImpl: fakeFetch,
+    healthPollDelayMs: 0,
+  });
+
+  // Run 1: upload succeeds, enabling workers.dev fails -> Worker exists with subdomain disabled.
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  await assert.rejects(() => setup.provisionAndClaim(OWNER_CLAIM), /Could not enable the workers\.dev address/i);
+  assert.equal(workerExists, true);
+  assert.equal(subdomainEnabled, false);
+
+  // Run 2: sees subdomain disabled -> resumes, enables workers.dev, checks health, and claims cleanly.
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  const addr = await setup.provisionAndClaim(OWNER_CLAIM);
+  assert.equal(addr, "https://ward-sync.solo.workers.dev");
+  assert.equal(subdomainEnabled, true);
+  assert.equal(claimed, true);
+  assert.equal(setup.getState().step, "done");
+});

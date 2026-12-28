@@ -410,7 +410,18 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       const data = await parseJsonSafe<CfEnvelope<unknown>>(res);
       throw new Error(cfErrorMessage(res.status, data, "Could not check whether the sync Worker already exists"));
     }
-    // Worker already exists: probe its live health before modifying anything.
+    // Worker already exists: check whether its workers.dev route is even enabled before probing health.
+    // If a prior run uploaded the script and failed while enabling workers.dev, the route is still off
+    // (unreachable and unclaimed), so resuming setup is safe.
+    const subStatus = await relayJson<{ enabled?: boolean }>(
+      token,
+      "GET",
+      `/accounts/${accountId}/workers/scripts/${options.workerName}/subdomain`,
+    );
+    if (subStatus.ok && subStatus.data?.result?.enabled === false) {
+      return "unclaimed";
+    }
+    // Route is enabled (or status unreadable): probe its live health before modifying anything.
     const health = await probeHealthOnce(workerOrigin);
     if (!health) {
       throw new Error(
