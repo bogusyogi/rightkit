@@ -162,6 +162,15 @@ def verdict(samples, policy, required, idle):
                                   growth_mib=delta, cpu_pct=cpu_pct,
                                   rss_peak_mib=max(values("rss"))/MIB,
                                   writes_mib=(values("writes")[-1]-values("writes")[0])/MIB)
+        if "thread_cpu" in series[0][0]:
+            def counters(group):
+                return {(r["pid"], tid): value for r in group for tid, value in r["thread_cpu"].items()}
+            first, last = counters(series[0]), counters(series[-1])
+            common = first.keys() & last.keys()
+            if common:
+                hottest = max(common, key=lambda k: last[k] - first[k])
+                info["hot_thread"] = dict(pid=hottest[0], tid=hottest[1],
+                                          cpu_pct=100 * (last[hottest] - first[hottest]) / duration)
         if idle and cpu_pct > limits["idle_cpu_pct"]:
             issues.append(role + ": idle CPU")
         # Compare settled windows rather than a transient allocation high-water mark.
@@ -214,6 +223,9 @@ def main():
                 break
             time.sleep(min(args.interval, args.seconds-t))
     result = verdict(samples, policy, required, args.phase in ("idle", "parked"))
+    # The observer can establish resource limits, never that the app performed an action.
+    result["scope"] = "process budgets only"
+    result["journey_verified"] = False
     result.update(platform=sys.platform, phase=args.phase, elapsed=t, samples=len(samples))
     (args.output/"result.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result))

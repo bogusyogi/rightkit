@@ -48,6 +48,14 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(check(rows)["failures"], ["shell: idle CPU"])
         self.assertEqual(check(rows, False)["status"], "pass")
 
+    def test_hottest_thread_is_owned_by_role(self):
+        rows = trace()
+        for t, group in rows:
+            for j, r in enumerate(group):
+                r["thread_cpu"] = {"1": t*.01, "2": t*.2*j}
+        self.assertEqual(check(rows)["metrics"]["shell"]["hot_thread"],
+                         dict(pid=1, tid="2", cpu_pct=20))
+
     def test_missing_and_restart(self):
         rows = trace()
         rows[3][1][2]["start"] += 1
