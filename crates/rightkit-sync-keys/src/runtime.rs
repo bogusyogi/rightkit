@@ -94,6 +94,9 @@ pub struct HostedStore {
     pub tokens: Arc<dyn TokenSource>,
 }
 
+/// Sends one message of a [`SyncHost::join`] to the approving computer.
+pub type Ask<'a> = dyn Fn(Value) -> Result<Value, Failure> + 'a;
+
 /// What only the application can answer.
 pub trait SyncHost: Send + Sync {
     fn switches(&self) -> Switches;
@@ -106,6 +109,21 @@ pub trait SyncHost: Send + Sync {
     /// server answers an error while it cannot name one, never `None`: records would then go to Drive.
     fn hosted(&self) -> Result<Option<HostedStore>, Failure> {
         Ok(None)
+    }
+    /// A server that admits computers by its own list has this one put on it, after the owner approved it and it took the key.
+    /// `ask` sends one message to the approving computer, whose [`SyncHost::enrol`] answers it. A computer already on the list
+    /// answers `Ok`.
+    fn join(&self, _ask: &Ask<'_>) -> Result<(), Failure> {
+        Ok(())
+    }
+    /// The approving side of [`SyncHost::join`]. Called only for the computer whose key the owner last approved and which took it.
+    /// `message` is that computer's own word: check that what it asks to list is `device`. The answer has no field `ready`. A
+    /// revoke waits for this call, so it must end by itself and not call the runtime.
+    fn enrol(&self, _device: &str, _message: &Value) -> Result<Value, Failure> {
+        Err(fail(
+            "sync_no_list",
+            "this computer keeps no list of computers",
+        ))
     }
     fn device_id(&self) -> Option<String>;
     /// Where ledgers, cursors and the deadman record live.
@@ -507,6 +525,10 @@ pub struct SyncRuntime {
     carried: Mutex<Option<JournalRound>>,
     /// The computer asked for the key, and its answer once fetched. It gives the answer once, so it is kept until a code matches.
     requested: Mutex<Option<(String, Option<Vec<u8>>)>>,
+    /// The computer whose key this one took, until the server's list has this one.
+    joining: Mutex<Option<String>>,
+    /// The computer that last took a key the owner approved here.
+    approved: Mutex<Option<String>>,
     /// Records sealed with a newer key than this computer holds were met.
     newer_key: OnceLock<Arc<AtomicBool>>,
 }
@@ -565,6 +587,8 @@ impl SyncRuntime {
             wiping: OnceLock::new(),
             carried: Mutex::new(None),
             requested: Mutex::new(None),
+            joining: Mutex::new(None),
+            approved: Mutex::new(None),
             newer_key: OnceLock::new(),
         }
     }
@@ -1188,12 +1212,22 @@ impl SyncRuntime {
             )
             .map_err(peer_fail)?;
         *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = Some((device, None));
+        *self.joining.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(
             json!({ "code": crate::format_code(&code), "next": "type this code on the approving computer, then type the code it shows here" }),
         )
     }
 
     fn key_accept(&self, params: &Value) -> Result<Value, Failure> {
+        let joining = self
+            .joining
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(device) = joining {
+            self.require_direct_local(&device)?;
+            return self.join(&device);
+        }
         let typed = need(params, "typedCode")?;
         let (device, fetched) = self
             .requested
@@ -1221,7 +1255,7 @@ impl SyncRuntime {
                 }
                 let transfer = unb64(answer["transfer"].as_str().unwrap_or(""))?;
                 *self.requested.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some((device, Some(transfer.clone())));
+                    Some((device.clone(), Some(transfer.clone())));
                 transfer
             }
         };
@@ -1230,11 +1264,33 @@ impl SyncRuntime {
             .map_err(|e| fail("sync_code_refused", e))?;
         self.newer_key().store(false, Ordering::SeqCst);
         *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.joining.lock().unwrap_or_else(|e| e.into_inner()) = Some(device.clone());
+        self.join(&device)
+    }
+
+    /// The key is here. A list that could not be reached is asked again by the next `sync.key.accept`, without a code.
+    fn join(&self, device: &str) -> Result<Value, Failure> {
+        self.host.join(&|message| {
+            let answer = self
+                .host
+                .peer_json(device, "sync.key.transfer", &json!({ "join": message }))
+                .map_err(peer_fail)?;
+            // A version that does not know `join` answers as if asked for the key.
+            if answer.get("ready").is_some() {
+                return Err(fail(
+                    "sync_peer_too_old",
+                    "the approving computer needs a newer version of the app",
+                ));
+            }
+            Ok(answer)
+        })?;
+        *self.joining.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(json!({ "installed": true }))
     }
 
     fn revoke(&self, params: &Value) -> Result<Value, Failure> {
         let device = need(params, "device")?;
+        *self.approved.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let manager = self
             .keys()
             .manager()
@@ -1316,8 +1372,25 @@ impl SyncRuntime {
                     .map_err(|e| ("sync_request_failed".to_string(), e))?;
                 Ok(json!({ "ok": true }))
             }
+            "sync.key.transfer" if !params["join"].is_null() => {
+                let approved = self.approved.lock().unwrap_or_else(|e| e.into_inner());
+                if approved.as_deref() != Some(device) {
+                    return Err(refuse(
+                        "sync_not_approved",
+                        "the owner has not approved that computer here",
+                    ));
+                }
+                // Held until the list has it: a revoke that comes now waits, so it is never undone by this.
+                let enrolled = self.host.enrol(device, &params["join"]);
+                drop(approved);
+                enrolled.map_err(|(code, message)| (code.to_string(), message))
+            }
             "sync.key.transfer" => Ok(match keys.approve_take_transfer(device) {
-                Some(transfer) => json!({ "ready": true, "transfer": b64(&transfer) }),
+                Some(transfer) => {
+                    *self.approved.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(device.to_owned());
+                    json!({ "ready": true, "transfer": b64(&transfer) })
+                }
                 None => json!({ "ready": false }),
             }),
             "sync.wipe" => {

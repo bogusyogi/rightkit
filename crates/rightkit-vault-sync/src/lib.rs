@@ -51,6 +51,8 @@ pub mod recovery_device;
 pub mod roster;
 pub mod session;
 pub mod state;
+#[cfg(feature = "sync-store")]
+pub mod sync_store;
 pub mod transport;
 pub mod wire;
 
@@ -85,6 +87,8 @@ pub use roster::{
 };
 pub use session::{session_bytes, sign_in, sign_session, SessionChallenge};
 pub use state::{ItemView, Refusal, Revision};
+#[cfg(feature = "sync-store")]
+pub use sync_store::DeviceTokens;
 pub use transport::{
     refusal_from_worker, AppendOutcome, FileStore, OpPage, PushItem, PushOutcome, RefusalCode,
     Route, ServerOp, StoredFile, SyncServer, TransportError,

@@ -120,6 +120,10 @@ devices only) or received in a wrap issued after the revocation. See the changes
 
 ## Transport: the sync worker (`rightkit-sync-v2/1`)
 
+`DeviceTokens` (feature `sync-store`, off by default) signs this device in for the plain record store of `rightkit-sync`:
+it is the `TokenSource` of that crate's `HttpBackend`. The first device of a single-owner server calls `claim` once; a
+later one is enrolled with `SyncClient::begin_pairing`, `draft_enrollment` and `finish_enrollment`.
+
 `SyncServer` is the trait the client talks to. `HttpSyncServer` (feature `http`, on by default, over `rightkit-http`)
 carries it to `packages/sync-worker`: the roster, the operation log and the checkpoints on the worker's `/v2/sync`
 routes, key wraps on its v1 record store (zone `wraps`, record `wrap.<recipient>.<collection>.<epoch>.<issuer>`, type `Wrap`,
