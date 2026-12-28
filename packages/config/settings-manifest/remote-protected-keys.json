@@ -51,6 +51,7 @@
     "profileMoney",
     "sync",
     "syncDeadman",
+    "transcriptArchive",
     "assistantGoogleWrite",
     "assistantPresence",
     "assistantRecentInputSeconds",
