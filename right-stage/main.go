@@ -6,6 +6,7 @@ package main
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -269,6 +271,40 @@ func (s stager) download(address, sum string) (string, error) {
 	return kept, write(kept, response.Body, sum, 0o644)
 }
 
+// installerMembers opens a Windows installer with 7-Zip. The installer itself is never run.
+func installerMembers(path string, each func(string, io.Reader) error) error {
+	folder, err := os.MkdirTemp("", "right-stage-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(folder)
+	for _, name := range []string{"7zz", "7z", "7za", `C:\Program Files\7-Zip\7z.exe`} {
+		tool, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if said, err := exec.Command(tool, "x", "-y", "-o"+folder, "--", path).CombinedOutput(); err != nil {
+			return fmt.Errorf("7-Zip cannot open the installer: %s", bytes.TrimSpace(said))
+		}
+		return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || !entry.Type().IsRegular() {
+				return err
+			}
+			inside, err := filepath.Rel(folder, path)
+			if err != nil {
+				return err
+			}
+			content, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer content.Close()
+			return each(filepath.ToSlash(inside), content)
+		})
+	}
+	return errors.New("the download is a Windows installer, and 7-Zip is needed to open it")
+}
+
 // members calls each for every plain file of an archive, told apart by its first bytes.
 func members(path string, each func(string, io.Reader) error) error {
 	file, err := os.Open(path)
@@ -297,6 +333,14 @@ func members(path string, each func(string, io.Reader) error) error {
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return err
+	}
+	if start := make([]byte, 2); info.Size() > 2 {
+		if _, err := file.ReadAt(start, 0); err != nil {
+			return err
+		}
+		if string(start) == "MZ" {
+			return installerMembers(path, each)
+		}
 	}
 	unzipped, err := gzip.NewReader(file)
 	if err != nil {

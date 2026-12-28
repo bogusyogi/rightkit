@@ -58,8 +58,8 @@ func (j *Job) seal(folder string, made *contents) error {
 		return err
 	}
 	tiers := []r2upload.Tier{r2upload.Patch, r2upload.Update}
-	if j.Config.Repository != "" {
-		tiers = tiers[:1] // everything on GitHub is public
+	if j.Config.Repository != "" || len(made.update) == 0 {
+		tiers = tiers[:1] // everything on GitHub is public, and an app that does not update itself has only its installer
 	}
 	for _, tier := range tiers {
 		plan, err := r2upload.NewPlan(folder, tier, "", "")

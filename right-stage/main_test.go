@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -230,5 +231,17 @@ func TestStagesAFolderOfTheDownload(t *testing.T) {
 	s, app, _ = setup(t, map[string][]byte{"/tool.zip": packed.Bytes()}, settings("absent"))
 	if err := s.run(filepath.Join(app, "right-stage.json")); err == nil {
 		t.Error("a folder that is not in the download was accepted")
+	}
+}
+
+// A program that is no installer names the problem; it is never run.
+func TestRefusesAProgramThatIsNoInstaller(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setup.exe")
+	if err := os.WriteFile(path, []byte("MZ but nothing else"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := members(path, func(string, io.Reader) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "7-Zip") {
+		t.Errorf("said %v", err)
 	}
 }

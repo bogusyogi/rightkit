@@ -184,3 +184,16 @@ func TestRefusesBeforeAnyWork(t *testing.T) {
 		})
 	}
 }
+
+// An app that does not update itself has no updater key, so none may be asked for.
+func TestPackagesAnAppWithoutUpdates(t *testing.T) {
+	job, _ := sample(t, "")
+	job.Config.Mac.Updater, job.key = "", nil
+	t.Setenv("TAURI_SIGNING_PRIVATE_KEY", "not a key")
+	if err := job.Package(); err != nil {
+		t.Fatal(err)
+	}
+	if got := namesIn(t, job.Out); len(got) != 2 || filepath.Ext(got[0]) != ".dmg" || got[1] != "release-manifest.json" {
+		t.Errorf("the package holds %v", got)
+	}
+}
