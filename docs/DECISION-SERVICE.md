@@ -234,6 +234,26 @@ Where the model side could go after DS-1 (joint heads, distillation from several
 
 **One model where it fits.** The target is one runtime, one resident copy of each admitted model, and the smallest set of models that passes every family's bar. If one decider passes Ask, commands, commits and memory, it serves all of them. If it fails one family (for example pairwise supersession), a specialist may be admitted for that family alone, measured, never per product. The prohibition is on per-product duplicates, not on measured specialisation.
 
+### 6a. The agreed design (28 December 2026)
+
+Adrian, typed in the Legion chat on 28 December: "we cannot and will not fucking run multiple local models unnecessarily. a Lora per area is the right call". The lanes (Bot, Membrane, CUA, Voice, HeardRight, Legion, RightKit) agreed the following under it. It is arms A1 and A3 above. It changes none of the rulings in section 16.
+
+| # | Rule |
+|---|---|
+| 1 | One text model per computer: EmbeddingGemma 2 Q4, frozen. Search runs with every adapter off |
+| 2 | One owner process, in a RightKit crate taken from `rightkit-context-runtime`. The open host app starts it, Prana first (OD1, OD2). The lease (RK-D12) comes first; Membrane, `rightkit-mail-store` and `rightkit-repo-graph` move only after the section 11 gate (OD3) |
+| 3 | One package per area: a LoRA and its output layer, trained and scored alone, pinned to the base, never merged with another area's. Every training run also scores the output layer alone; if that ties, the area ships it without the LoRA. The tie margin and the sealed set are fixed before training |
+| 4 | Calls: `vector`, `label`, `pairs` (one batch, at most 8 candidates, one deadline, no partial scores) and `spans`. Unloaded or late means "not ready" at once; the model starts to load and the caller uses its own fallback |
+| 5 | Text sent for a label is never logged or stored, and that route cannot read memory |
+| 6 | Indexing embeds one text at a time with limited threads, so voice and interactive calls run beside it. Each text is still embedded whole, up to 2,048 tokens. A lower limit is a Membrane version change with a re-index, and Membrane's owner decides it |
+| 7 | Not on the text model: speech to text, wake word, silence and end of turn (audio), speech out, and vision. One shared copy of each |
+
+**Open: the base.** Bot trains EmbeddingGemma 2 and Harrier 270M on the same data and folds. EmbeddingGemma 2 stays if it is within .01 AUC on the stop nudge and 2 points on message reading. If Harrier clearly wins both, it must also pass Membrane's memory-search test; it then replaces EmbeddingGemma 2 with one re-index. Never both.
+
+**Measured by the Legion chat, not repeated by RightKit.** On the Q4 file with ONNX Runtime 1.30.0 (Mac) and 1.24.4 (Windows), CPU provider, untrained adapters: with adapters off, the output is bit-identical to the stock file, also with three callers at once. 250 tokens take about 135 ms on the Mac and 500 to 620 ms on the Dell. Peak memory on the Mac is 235 MB at 250 tokens and 991 MB at 2,048. Not tested: trained adapters on this file, Core ML and DirectML adapters, a load from a cold disk.
+
+**Order.** ONNX on the CPU first; Core ML and DirectML adapters are a later step. The "adapters off is bit-identical" test becomes a permanent check (S23, journey D-J17). RightKit starts the owner crate after Membrane's current changes are merged.
+
 ## 7. Model policy
 
 Binding text names roles, not models (Prana's C33). The names here are candidates. Figures and sources are in the evidence file.
