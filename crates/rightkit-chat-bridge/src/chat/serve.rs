@@ -194,12 +194,41 @@ pub struct ChatReceipt {
     detail: String,
 }
 
+/// What one send asks for.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSendRequest {
+    pub target: String,
+    pub text: String,
+    /// No reply expected (`chat send --notify`); false when left out.
+    #[serde(default)]
+    pub notify: bool,
+}
+
 /// `chat send <chat> <text>`: the same checks, then the same delivery, from this process.
 pub fn chat_send(
     host: &dyn ServeHost,
     target: String,
     text: String,
 ) -> Result<ChatReceipt, String> {
+    let request = ChatSendRequest {
+        target,
+        text,
+        notify: false,
+    };
+    chat_send_request(host, request)
+}
+
+/// `chat_send` with everything a request can say.
+pub fn chat_send_request(
+    host: &dyn ServeHost,
+    request: ChatSendRequest,
+) -> Result<ChatReceipt, String> {
+    let ChatSendRequest {
+        target,
+        text,
+        notify,
+    } = request;
     host.ready()?;
     let target = target.trim().to_string();
     if target.is_empty() {
@@ -213,7 +242,7 @@ pub fn chat_send(
     let chats = listed(&store)?;
     let sessions = chats.sessions();
     let from = identify(sessions, &env, None).map_err(|e| e.to_string())?;
-    let outcome = chat::send_text_from_roster(&store, &me, &from, &target, &text, sessions)
+    let outcome = chat::send_from_roster(&store, &me, &from, &target, &text, notify, sessions)
         .map_err(|e| e.to_string())?;
     Ok(ChatReceipt {
         msg_id: outcome.msg_id,
@@ -234,6 +263,9 @@ pub struct ChatMessage {
     from: String,
     body: String,
     received_ms: u64,
+    /// No reply expected; `reply` to it is refused.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    notify: bool,
 }
 
 /// The unread messages of every chat here, newest first, and how many the size cap dropped.
@@ -264,6 +296,7 @@ fn unread(store: &Store, sessions: &[LocalSession]) -> Result<ChatInbox, String>
                 .into_iter()
                 .filter(|entry| !refused.contains(&entry.env.id))
                 .map(|entry| ChatMessage {
+                    notify: entry.env.notify,
                     id: entry.env.id,
                     chat: session.name.clone(),
                     from: entry.env.from.name,
@@ -1058,6 +1091,7 @@ mod tests {
             from: "f".into(),
             body: "b".into(),
             received_ms: at,
+            notify: false,
         }
     }
 
