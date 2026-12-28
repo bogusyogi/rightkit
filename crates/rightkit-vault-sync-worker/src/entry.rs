@@ -5,12 +5,18 @@ use futures_util::StreamExt;
 use rightkit_vault_sync_server::{
     check_strict_ed25519_inputs, ed25519_strict_vectors, Ed25519Verifier,
 };
-use rightkit_vault_sync_server::{HttpResponse, ServerError, ServiceConfig, SyncService};
+use rightkit_vault_sync_server::{
+    HttpResponse, RouteHeaders, ServerError, ServiceConfig, SyncService,
+};
 #[cfg(feature = "crypto-selftest")]
 use serde::Serialize;
-use worker::{event, Context, Date, Env, Headers, Method, Request, Response, Result};
+use worker::{
+    event, Context, Date, Env, Headers, Method, Request, Response, Result, ScheduleContext,
+    ScheduledEvent,
+};
 
 use crate::d1_store::D1SyncStore;
+use crate::r2_store::R2BlobStore;
 use crate::webcrypto::WebCryptoEd25519Verifier;
 
 fn method_name(method: Method) -> &'static str {
@@ -40,9 +46,12 @@ fn into_worker_response(resp: HttpResponse) -> Result<Response> {
     for (name, value) in &resp.headers {
         headers.set(name, value)?;
     }
-    Ok(Response::from_bytes(resp.body)?
-        .with_status(resp.status)
-        .with_headers(headers))
+    let base = if resp.status == 204 && resp.body.is_empty() {
+        Response::empty()?
+    } else {
+        Response::from_bytes(resp.body)?
+    };
+    Ok(base.with_status(resp.status).with_headers(headers))
 }
 
 #[cfg(feature = "crypto-selftest")]
@@ -186,44 +195,76 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     };
     let db = env.d1("DB_0")?;
     let store = D1SyncStore::new(db);
-    let service = SyncService::with_verifier(store, config, WebCryptoEd25519Verifier::new());
+    let blobs = R2BlobStore::new(env.bucket("BLOBS").ok());
+    let service =
+        SyncService::with_verifier_and_blobs(store, config, WebCryptoEd25519Verifier::new(), blobs);
+
+    let origin_header = req.headers().get("origin").ok().flatten();
+    let cors = service.cors_plan(&path, &origin, origin_header.as_deref());
+    if let Some(early) = service.preflight_response(method, &cors) {
+        return into_worker_response(early);
+    }
 
     let authorization = req.headers().get("authorization").ok().flatten();
     let client_ip = req.headers().get("cf-connecting-ip").ok().flatten();
+    let x_rightkit_confirm = req.headers().get("x-rightkit-confirm").ok().flatten();
+    let x_rightkit_sha256 = req.headers().get("x-rightkit-sha256").ok().flatten();
+    let content_length = req.headers().get("content-length").ok().flatten();
     let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
 
-    // Authenticate, throttle, and admit BEFORE reading any request body.
-    let admitted = match service
-        .admit_route(
+    // Authenticate, validate headers, throttle, and admit BEFORE reading any request body.
+    let mut resp = match service
+        .admit_route_with_headers(
             method,
             &path,
-            authorization.as_deref(),
-            client_ip.as_deref(),
+            RouteHeaders {
+                authorization: authorization.as_deref(),
+                client_ip: client_ip.as_deref(),
+                x_rightkit_confirm: x_rightkit_confirm.as_deref(),
+                x_rightkit_sha256: x_rightkit_sha256.as_deref(),
+                content_length: content_length.as_deref(),
+            },
             now_ms,
         )
         .await
     {
-        Ok(route) => route,
-        Err(err) => return into_worker_response(HttpResponse::from_error(&err)),
-    };
-
-    let cap = admitted.max_body_bytes();
-    let body = if cap == 0 {
-        Vec::new()
-    } else {
-        match read_bounded_body(&mut req, cap).await {
-            Ok(bytes) => bytes,
-            Err(err) => return into_worker_response(HttpResponse::from_error(&err)),
+        Ok(admitted) => {
+            let cap = admitted.max_body_bytes();
+            let body_res = if cap == 0 {
+                Ok(Vec::new())
+            } else {
+                read_bounded_body(&mut req, cap).await
+            };
+            match body_res {
+                Ok(body) => match service
+                    .execute_route(admitted, query.as_deref(), &origin, &body, now_ms)
+                    .await
+                {
+                    Ok(resp) => resp,
+                    Err(err) => HttpResponse::from_error(&err),
+                },
+                Err(err) => HttpResponse::from_error(&err),
+            }
         }
-    };
-
-    let resp = match service
-        .execute_route(admitted, query.as_deref(), &origin, &body, now_ms)
-        .await
-    {
-        Ok(resp) => resp,
         Err(err) => HttpResponse::from_error(&err),
     };
 
+    service.apply_cors(&mut resp, &cors);
     into_worker_response(resp)
+}
+
+#[event(scheduled)]
+pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    let Ok(config) = build_config(&env) else {
+        return;
+    };
+    let Ok(db) = env.d1("DB_0") else {
+        return;
+    };
+    let store = D1SyncStore::new(db);
+    let blobs = R2BlobStore::new(env.bucket("BLOBS").ok());
+    let service =
+        SyncService::with_verifier_and_blobs(store, config, WebCryptoEd25519Verifier::new(), blobs);
+    let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
+    let _ = service.prune_housekeeping(now_ms).await;
 }

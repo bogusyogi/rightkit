@@ -14,12 +14,13 @@ use rightkit_vault_sync::{
 use rightkit_vault_sync_server::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
     AppendRowResult, CallerDeviceState, CheckpointDeviceState, CheckpointPrefetch,
-    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup, LogHead,
-    LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow, PairSlotRow, PostPairMessageInput,
-    PostPairMessageResult, PutCheckpointResult, RecoveryBundleData, RecoveryChallengeConsumed,
-    RecoveryRow, RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult, Result,
-    RosterAppendSnapshot, RosterHead, RosterPage, Scope, ServerError, StoredCheckpointRow,
-    StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
+    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
+    EraseDbCounts, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
+    PairSlotRow, PostPairMessageInput, PostPairMessageResult, PruneReport, PutCheckpointResult,
+    RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow,
+    RegisterRecoveryInput, RegisterRecoveryResult, Result, RosterAppendSnapshot, RosterHead,
+    RosterPage, Scope, ServerError, StoredCheckpointRow, StoredLogRow, SyncStore,
+    MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
@@ -2374,4 +2375,128 @@ impl SyncStore for D1SyncStore {
             None => Ok(RegisterRecoveryResult::GenerationRegressed),
         }
     }
+
+    async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()> {
+        let stmt = self
+            .db
+            .prepare(
+                "INSERT INTO erased_accounts (app, account_id, erased_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (app, account_id) DO UPDATE SET erased_at = MAX(erased_at, excluded.erased_at)",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_i64(now_ms)?,
+            ])
+            .map_err(d1_err)?;
+        stmt.run().await.map_err(d1_err)?;
+        Ok(())
+    }
+
+    async fn delete_account_rows(&self, scope: &Scope) -> Result<EraseDbCounts> {
+        let app = JsValue::from_str(scope.app());
+        let acct = JsValue::from_str(scope.account());
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let acct_prefix = format!("{acct_key}|");
+
+        let bind_scope = |sql: &str| {
+            self.db
+                .prepare(sql)
+                .bind(&[app.clone(), acct.clone()])
+                .map_err(d1_err)
+        };
+
+        // Policy invariant: `v2_deployment_owner` is intentionally NOT deleted on API erase.
+        let stmts = vec![
+            bind_scope("DELETE FROM records WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope("DELETE FROM zones WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope("DELETE FROM rate_limits WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope("DELETE FROM v2_log WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope("DELETE FROM v2_roster WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope("DELETE FROM v2_devices WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope(
+                "DELETE FROM v2_pair_messages
+                 WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE app = ?1 AND account_id = ?2)",
+            )?,
+            bind_scope("DELETE FROM v2_pair_slots WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope("DELETE FROM v2_recovery WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope("DELETE FROM v2_recovery_tokens WHERE app = ?1 AND account_id = ?2")?,
+            self.db
+                .prepare(
+                    "DELETE FROM v2_throttle WHERE key = ?1 OR substr(key, 1, length(?2)) = ?2",
+                )
+                .bind(&[
+                    JsValue::from_str(&acct_key),
+                    JsValue::from_str(&acct_prefix),
+                ])
+                .map_err(d1_err)?,
+        ];
+
+        let results = self.db.batch(stmts).await.map_err(d1_err)?;
+        Ok(EraseDbCounts {
+            records: d1_changes(results.first()),
+            zones: d1_changes(results.get(1)),
+            log_ops: d1_changes(results.get(3)),
+        })
+    }
+
+    async fn prune_housekeeping(
+        &self,
+        now_ms: i64,
+        erase_marker_ttl_ms: i64,
+    ) -> Result<PruneReport> {
+        let hour_cutoff = now_ms.saturating_sub(3_600_000);
+        let day_cutoff = now_ms.saturating_sub(86_400_000);
+        let erase_cutoff = now_ms.saturating_sub(erase_marker_ttl_ms);
+
+        let stmts = vec![
+            self.db
+                .prepare("DELETE FROM rate_limits WHERE window_start < ?1")
+                .bind(&[d1_i64(hour_cutoff)?])
+                .map_err(d1_err)?,
+            self.db
+                .prepare("DELETE FROM erased_accounts WHERE erased_at < ?1")
+                .bind(&[d1_i64(erase_cutoff)?])
+                .map_err(d1_err)?,
+            self.db
+                .prepare(
+                    "DELETE FROM v2_pair_messages
+                     WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE expires_at < ?1)",
+                )
+                .bind(&[d1_i64(now_ms)?])
+                .map_err(d1_err)?,
+            self.db
+                .prepare("DELETE FROM v2_pair_slots WHERE expires_at < ?1")
+                .bind(&[d1_i64(now_ms)?])
+                .map_err(d1_err)?,
+            self.db
+                .prepare("DELETE FROM v2_recovery_tokens WHERE expires_at < ?1")
+                .bind(&[d1_i64(now_ms)?])
+                .map_err(d1_err)?,
+            self.db
+                .prepare(
+                    "DELETE FROM v2_throttle
+                     WHERE (scope <> 'rec_lock' AND window_start < ?1)
+                        OR (scope = 'rec_lock' AND count < ?2 AND until < ?1)",
+                )
+                .bind(&[d1_i64(hour_cutoff)?, d1_i64(day_cutoff)?])
+                .map_err(d1_err)?,
+        ];
+
+        let results = self.db.batch(stmts).await.map_err(d1_err)?;
+        Ok(PruneReport {
+            rate_windows: d1_changes(results.first()),
+            erase_markers: d1_changes(results.get(1)),
+            pair_slots: d1_changes(results.get(3)),
+            recovery_tokens: d1_changes(results.get(4)),
+            throttle_rows: d1_changes(results.get(5)),
+        })
+    }
+}
+
+fn d1_changes(res: Option<&worker::D1Result>) -> u64 {
+    res.and_then(|r| r.meta().ok().flatten())
+        .and_then(|m| m.changes)
+        .and_then(|c| u64::try_from(c).ok())
+        .unwrap_or(0)
 }

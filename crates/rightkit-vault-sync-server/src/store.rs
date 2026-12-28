@@ -441,6 +441,36 @@ pub struct CompleteRecoveryEnrollInput<'a> {
     pub now_ms: i64,
 }
 
+/// Retention period for `erased_accounts` markers before scheduled housekeeping removes them (7 days).
+pub const ERASE_MARKER_TTL_MS: i64 = 7 * 24 * 3_600_000;
+
+/// Database row counts removed by [`SyncStore::delete_account_rows`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct EraseDbCounts {
+    pub records: u64,
+    pub zones: u64,
+    pub log_ops: u64,
+}
+
+/// Full erase report returned in `DELETE /v1/sync/account` (`{ erased: ... }`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct EraseReport {
+    pub records: u64,
+    pub zones: u64,
+    pub blobs: u64,
+    pub log_ops: u64,
+}
+
+/// Row counts removed by scheduled housekeeping (`prune_housekeeping`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PruneReport {
+    pub rate_windows: u64,
+    pub erase_markers: u64,
+    pub pair_slots: u64,
+    pub recovery_tokens: u64,
+    pub throttle_rows: u64,
+}
+
 /// Portable async storage backend for `rightkit-sync-v2/1`.
 ///
 /// Uses `?Send` so Cloudflare Workers `wasm32` futures (which wrap `!Send` `JsFuture`) and native
@@ -619,6 +649,14 @@ pub trait SyncStore {
         scope: &Scope,
         input: RegisterRecoveryInput<'_>,
     ) -> Result<RegisterRecoveryResult>;
+    // Account erase & scheduled housekeeping
+    async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()>;
+    async fn delete_account_rows(&self, scope: &Scope) -> Result<EraseDbCounts>;
+    async fn prune_housekeeping(
+        &self,
+        now_ms: i64,
+        erase_marker_ttl_ms: i64,
+    ) -> Result<PruneReport>;
 }
 
 /// In-memory `SyncStore` for unit tests and protocol conformance checks.
@@ -1933,6 +1971,128 @@ impl SyncStore for MemorySyncStore {
         }
         Ok(RegisterRecoveryResult::Registered {
             generation: input.generation,
+        })
+    }
+
+    async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let entry = guard.erased.entry(scope.clone()).or_insert(now_ms);
+        if now_ms > *entry {
+            *entry = now_ms;
+        }
+        Ok(())
+    }
+
+    async fn delete_account_rows(&self, scope: &Scope) -> Result<EraseDbCounts> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let log_ops = guard
+            .logs
+            .remove(scope)
+            .map_or(0, |rows| u64::try_from(rows.len()).unwrap_or(0));
+        guard.rosters.remove(scope);
+        guard.devices.remove(scope);
+        guard.checkpoints.remove(scope);
+        guard.floors.remove(scope);
+        guard.rate_limits.retain(|(s, _), _| s != scope);
+        let pair_slots_removed: Vec<String> = guard
+            .pair_slots
+            .iter()
+            .filter(|(_, r)| r.app == scope.app() && r.account_id == scope.account())
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        for slot in pair_slots_removed {
+            guard.pair_slots.remove(&slot);
+            guard.pair_messages.remove(&slot);
+        }
+        guard.recovery.remove(scope);
+        guard
+            .recovery_tokens
+            .retain(|_, t| !(t.scope.app() == scope.app() && t.scope.account() == scope.account()));
+        guard.device_challenges.retain(|_, c| c.scope != *scope);
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let acct_prefix = format!("{acct_key}|");
+        guard
+            .throttles
+            .retain(|(_, key, _), _| key != &acct_key && !key.starts_with(&acct_prefix));
+        guard.recovery_failures.remove(scope);
+        // Deliberately leaves `guard.owner` (`v2_deployment_owner`) untouched so single-owner
+        // deployments remain locked after an API erase until an explicit local operator reset.
+        Ok(EraseDbCounts {
+            records: 0,
+            zones: 0,
+            log_ops,
+        })
+    }
+
+    async fn prune_housekeeping(
+        &self,
+        now_ms: i64,
+        erase_marker_ttl_ms: i64,
+    ) -> Result<PruneReport> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let hour_cutoff = now_ms.saturating_sub(3_600_000);
+        let day_cutoff = now_ms.saturating_sub(86_400_000);
+        let erase_cutoff = now_ms.saturating_sub(erase_marker_ttl_ms);
+
+        let before_rate = guard.rate_limits.len();
+        guard.rate_limits.retain(|(_, w), _| *w >= hour_cutoff);
+        let rate_windows =
+            u64::try_from(before_rate.saturating_sub(guard.rate_limits.len())).unwrap_or(0);
+
+        let before_erase = guard.erased.len();
+        guard.erased.retain(|_, ts| *ts >= erase_cutoff);
+        let erase_markers =
+            u64::try_from(before_erase.saturating_sub(guard.erased.len())).unwrap_or(0);
+
+        let expired_slots: Vec<String> = guard
+            .pair_slots
+            .iter()
+            .filter(|(_, r)| r.expires_at < now_ms)
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        let pair_slots = u64::try_from(expired_slots.len()).unwrap_or(0);
+        for slot in expired_slots {
+            guard.pair_slots.remove(&slot);
+            guard.pair_messages.remove(&slot);
+        }
+
+        let before_rec_toks = guard.recovery_tokens.len();
+        guard.recovery_tokens.retain(|_, t| t.expires_at >= now_ms);
+        let rec_removed = before_rec_toks.saturating_sub(guard.recovery_tokens.len());
+
+        let before_dev_ch = guard.device_challenges.len();
+        guard
+            .device_challenges
+            .retain(|_, c| c.expires_at >= now_ms);
+        let dev_removed = before_dev_ch.saturating_sub(guard.device_challenges.len());
+        let recovery_tokens = u64::try_from(rec_removed.saturating_add(dev_removed)).unwrap_or(0);
+
+        let before_th = guard.throttles.len();
+        guard.throttles.retain(|(_, _, w), _| *w >= hour_cutoff);
+        let th_removed = before_th.saturating_sub(guard.throttles.len());
+
+        let before_rf = guard.recovery_failures.len();
+        guard
+            .recovery_failures
+            .retain(|_, (_, last_ms)| *last_ms >= day_cutoff);
+        let rf_removed = before_rf.saturating_sub(guard.recovery_failures.len());
+        let throttle_rows = u64::try_from(th_removed.saturating_add(rf_removed)).unwrap_or(0);
+
+        Ok(PruneReport {
+            rate_windows,
+            erase_markers,
+            pair_slots,
+            recovery_tokens,
+            throttle_rows,
         })
     }
 }

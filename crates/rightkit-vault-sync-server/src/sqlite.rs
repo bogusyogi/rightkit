@@ -20,16 +20,41 @@ use crate::service::MAX_SEQUENCE;
 use crate::store::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
     AppendRowResult, CallerDeviceState, CheckpointDeviceState, CheckpointPrefetch,
-    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup, LogHead,
-    LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow, PairSlotRow, PostPairMessageInput,
-    PostPairMessageResult, PutCheckpointResult, RecoveryBundleData, RecoveryChallengeConsumed,
-    RecoveryRow, RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult,
-    RosterAppendSnapshot, RosterHead, RosterPage, StoredCheckpointRow, StoredLogRow, SyncStore,
-    MAX_ROSTER_ENTRIES,
+    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
+    EraseDbCounts, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
+    PairSlotRow, PostPairMessageInput, PostPairMessageResult, PruneReport, PutCheckpointResult,
+    RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow,
+    RegisterRecoveryInput, RegisterRecoveryResult, RosterAppendSnapshot, RosterHead, RosterPage,
+    StoredCheckpointRow, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
 };
 
 /// Schema subset from `packages/sync-worker/migrations/` (`0001`..`0005`).
 const SCHEMA_V2_LOG_SQL: &str = "
+CREATE TABLE IF NOT EXISTS zones (
+  app        TEXT    NOT NULL,
+  account_id TEXT    NOT NULL,
+  zone       TEXT    NOT NULL,
+  last_seq   INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (app, account_id, zone)
+);
+CREATE TABLE IF NOT EXISTS records (
+  app        TEXT    NOT NULL,
+  account_id TEXT    NOT NULL,
+  zone       TEXT    NOT NULL,
+  name       TEXT    NOT NULL,
+  type       TEXT    NOT NULL,
+  seq        INTEGER NOT NULL,
+  version    INTEGER NOT NULL DEFAULT 1,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  enc        BLOB,
+  r2_key     TEXT,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (app, account_id, zone, name),
+  CHECK (enc IS NULL OR r2_key IS NULL)
+);
 CREATE TABLE IF NOT EXISTS rate_limits (
   app          TEXT    NOT NULL,
   account_id   TEXT    NOT NULL,
@@ -2175,6 +2200,159 @@ impl SyncStore for SqliteSyncStore {
             None => Ok(RegisterRecoveryResult::GenerationRegressed),
         }
     }
+
+    async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO erased_accounts (app, account_id, erased_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (app, account_id) DO UPDATE SET erased_at = MAX(erased_at, excluded.erased_at)",
+            params![scope.app(), scope.account(), now_ms],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    async fn delete_account_rows(&self, scope: &Scope) -> Result<EraseDbCounts> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        let records = tx
+            .execute(
+                "DELETE FROM records WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let zones = tx
+            .execute(
+                "DELETE FROM zones WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM rate_limits WHERE app = ?1 AND account_id = ?2",
+            params![scope.app(), scope.account()],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let log_ops = tx
+            .execute(
+                "DELETE FROM v2_log WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM v2_roster WHERE app = ?1 AND account_id = ?2",
+            params![scope.app(), scope.account()],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+            params![scope.app(), scope.account()],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM v2_pair_messages
+             WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE app = ?1 AND account_id = ?2)",
+            params![scope.app(), scope.account()],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM v2_pair_slots WHERE app = ?1 AND account_id = ?2",
+            params![scope.app(), scope.account()],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM v2_recovery WHERE app = ?1 AND account_id = ?2",
+            params![scope.app(), scope.account()],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM v2_recovery_tokens WHERE app = ?1 AND account_id = ?2",
+            params![scope.app(), scope.account()],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let acct_prefix = format!("{acct_key}|");
+        tx.execute(
+            "DELETE FROM v2_throttle WHERE key = ?1 OR substr(key, 1, length(?2)) = ?2",
+            params![acct_key, acct_prefix],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        // Policy invariant: `v2_deployment_owner` is intentionally NOT deleted on API erase.
+        tx.commit()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(EraseDbCounts {
+            records: u64::try_from(records).unwrap_or(0),
+            zones: u64::try_from(zones).unwrap_or(0),
+            log_ops: u64::try_from(log_ops).unwrap_or(0),
+        })
+    }
+
+    async fn prune_housekeeping(
+        &self,
+        now_ms: i64,
+        erase_marker_ttl_ms: i64,
+    ) -> Result<PruneReport> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        let hour_cutoff = now_ms.saturating_sub(3_600_000);
+        let day_cutoff = now_ms.saturating_sub(86_400_000);
+        let erase_cutoff = now_ms.saturating_sub(erase_marker_ttl_ms);
+
+        let rate_windows = tx
+            .execute(
+                "DELETE FROM rate_limits WHERE window_start < ?1",
+                params![hour_cutoff],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let erase_markers = tx
+            .execute(
+                "DELETE FROM erased_accounts WHERE erased_at < ?1",
+                params![erase_cutoff],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM v2_pair_messages
+             WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE expires_at < ?1)",
+            params![now_ms],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let pair_slots = tx
+            .execute(
+                "DELETE FROM v2_pair_slots WHERE expires_at < ?1",
+                params![now_ms],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let recovery_tokens = tx
+            .execute(
+                "DELETE FROM v2_recovery_tokens WHERE expires_at < ?1",
+                params![now_ms],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let throttle_rows = tx
+            .execute(
+                "DELETE FROM v2_throttle
+                 WHERE (scope <> 'rec_lock' AND window_start < ?1)
+                    OR (scope = 'rec_lock' AND count < ?2 AND until < ?1)",
+                params![hour_cutoff, day_cutoff],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        tx.commit()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(PruneReport {
+            rate_windows: u64::try_from(rate_windows).unwrap_or(0),
+            erase_markers: u64::try_from(erase_markers).unwrap_or(0),
+            pair_slots: u64::try_from(pair_slots).unwrap_or(0),
+            recovery_tokens: u64::try_from(recovery_tokens).unwrap_or(0),
+            throttle_rows: u64::try_from(throttle_rows).unwrap_or(0),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -3883,6 +4061,326 @@ mod tests {
         let mut wst = [wresp1.status, wresp2.status];
         wst.sort_unstable();
         assert_eq!(wst, [200, 401]);
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_slice3_erase_preserves_owner_lock_and_prune_housekeeping_parity(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::FsBlobStore;
+        use crate::crypto::DalekVerifier;
+        use crate::service::HttpRequest;
+        use crate::store::ERASE_MARKER_TTL_MS;
+        use data_encoding::HEXLOWER;
+        use rightkit_vault_sync::{OpDraft, OpKind, PushItem, SignedOp, ZERO_HASH};
+        use sha2::{Digest, Sha256};
+
+        const SECRET: &str = "sqlite-slice3-jwt-secret-0123456789abcdef";
+        const CLAIM_SECRET: &str = "sqlite-slice3-claim-secret-0123456789abcd";
+        const NOW_MS: i64 = 1_700_000_000_000;
+
+        let temp = TempDbDir::new("slice3-erase-prune")?;
+        let db_path = temp.db_path();
+        let blobs_dir = temp.0.join("blobs");
+        let store = SqliteSyncStore::open(&db_path)?;
+        let blobs = FsBlobStore::open(&blobs_dir)?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.single_owner = true;
+        cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
+        cfg.recovery_app = "ward".to_owned();
+        let svc = SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, blobs);
+
+        let d1 = DeviceKeys::generate()?;
+        let rec1 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+
+        // 1. Claim single-owner deployment.
+        let claim = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            authorization: Some(format!("Claim {CLAIM_SECRET}")),
+            client_ip: Some("203.0.113.40".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "app": "ward",
+                "entry": root,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(claim.status, 201);
+        let tok = serde_json::from_slice::<serde_json::Value>(&claim.body)?
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing claim token")?
+            .to_owned();
+
+        // 2. Push one log op.
+        let op = SignedOp::create(
+            &d1,
+            OpDraft {
+                account: "alice",
+                counter: 1,
+                collection: "vault",
+                item: "s3-item",
+                parents: Vec::new(),
+                kind: OpKind::Put,
+                key_epoch: 1,
+                roster_seq: 1,
+                ciphertext: b"sealed-op-sqlite".to_vec(),
+            },
+        )?;
+        let push = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            authorization: Some(format!("Bearer {tok}")),
+            body: serde_json::to_vec(&serde_json::json!({
+                "ops": [PushItem {
+                    seq: 1,
+                    prev_link: ZERO_HASH,
+                    op,
+                }]
+            }))?,
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(push.status, 200);
+
+        // 3. Upload one sealed file into FsBlobStore.
+        let file_id = "0123456789abcdef0123456789abcdef";
+        let payload = b"sqlite-slice3-sealed-blob".to_vec();
+        let sha_hex = HEXLOWER.encode(Sha256::digest(&payload).as_slice());
+        let put_file = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{file_id}"),
+            authorization: Some(format!("Bearer {tok}")),
+            content_length: Some(payload.len().to_string()),
+            x_rightkit_sha256: Some(sha_hex),
+            body: payload.clone(),
+            now_ms: NOW_MS + 200,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(put_file.status, 200);
+        let get_file = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{file_id}"),
+            authorization: Some(format!("Bearer {tok}")),
+            now_ms: NOW_MS + 250,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(get_file.status, 200);
+        assert_eq!(get_file.body, payload);
+
+        // 4. Open a pairing slot + post one message + register recovery + issue a recovery challenge.
+        let slot = "0123456789abcdef0123456789abcdef";
+        let pair_secret_bytes = [0x42u8; 16];
+        let pair_secret_hex = HEXLOWER.encode(&pair_secret_bytes);
+        let pair_secret_hash_hex = HEXLOWER.encode(Sha256::digest(&pair_secret_bytes).as_slice());
+        let open_pair = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}"),
+            authorization: Some(format!("Bearer {tok}")),
+            client_ip: Some("203.0.113.41".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "secretHash": pair_secret_hash_hex }))?,
+            now_ms: NOW_MS + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open_pair.status, 201);
+        let post_pair = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(format!("Pair {pair_secret_hex}")),
+            client_ip: Some("203.0.113.42".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "from": "new",
+                "kind": "request",
+                "body": "opaque",
+            }))?,
+            now_ms: NOW_MS + 350,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(post_pair.status, 201);
+        let reg = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/register".to_owned(),
+            authorization: Some(format!("Bearer {tok}")),
+            body: serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(&rec1.sign_public()),
+                "meta": { "v": 1 },
+                "generation": 1,
+            }))?,
+            now_ms: NOW_MS + 400,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reg.status, 200);
+        let rec_ch = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/recovery/challenge".to_owned(),
+            client_ip: Some("203.0.113.43".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": HEXLOWER.encode(&[0x55u8; 32]),
+            }))?,
+            now_ms: NOW_MS + 450,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(rec_ch.status, 200);
+
+        // 5. Erase account via DELETE /v1/sync/account.
+        let erase = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(format!("Bearer {tok}")),
+            x_rightkit_confirm: Some("erase-account".to_owned()),
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(erase.status, 200);
+        let erase_json: serde_json::Value = serde_json::from_slice(&erase.body)?;
+        assert_eq!(
+            erase_json
+                .pointer("/erased/log_ops")
+                .and_then(serde_json::Value::as_u64),
+            Some(1)
+        );
+        assert_eq!(
+            erase_json
+                .pointer("/erased/blobs")
+                .and_then(serde_json::Value::as_u64),
+            Some(1)
+        );
+
+        // Verify all account tables are empty in SQLite, erased_accounts has 1 row,
+        // and v2_deployment_owner STILL has 1 row (locked!).
+        let conn = Connection::open(&db_path)?;
+        for table in [
+            "v2_log",
+            "v2_roster",
+            "v2_devices",
+            "v2_pair_slots",
+            "v2_pair_messages",
+            "v2_recovery",
+            "v2_recovery_tokens",
+            "rate_limits",
+        ] {
+            let count: i64 =
+                conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(count, 0, "expected {table} to be empty after erase");
+        }
+        let erased_rows: i64 =
+            conn.query_row("SELECT COUNT(*) FROM erased_accounts", [], |r| r.get(0))?;
+        assert_eq!(erased_rows, 1);
+        let owner_rows: i64 =
+            conn.query_row("SELECT COUNT(*) FROM v2_deployment_owner", [], |r| r.get(0))?;
+        assert_eq!(owner_rows, 1);
+
+        // Old token is refused as revoked.
+        let after_log = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(format!("Bearer {tok}")),
+            now_ms: NOW_MS + 2_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(after_log.status, 401);
+        let after_log_j: serde_json::Value = serde_json::from_slice(&after_log.body)?;
+        assert_eq!(
+            after_log_j
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str),
+            Some("token_revoked")
+        );
+
+        // Single-owner claim remains locked after erase!
+        let d2 = DeviceKeys::generate()?;
+        let root2 = RosterEntry::bootstrap("bob", &d2);
+        let reclaim = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            authorization: Some(format!("Claim {CLAIM_SECRET}")),
+            client_ip: Some("203.0.113.44".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "app": "ward",
+                "entry": root2,
+            }))?,
+            now_ms: NOW_MS + 2_500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(reclaim.status, 409);
+        let reclaim_j: serde_json::Value = serde_json::from_slice(&reclaim.body)?;
+        assert_eq!(
+            reclaim_j
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str),
+            Some("deployment_already_claimed")
+        );
+
+        // 6. Verify prune_housekeeping removes expired rows across all 6 tables while preserving live rows.
+        let prune_now = NOW_MS + 10 * 86_400_000;
+        let old_hour = prune_now - 2 * 3_600_000;
+        let fresh_hour = prune_now - 60_000;
+        let old_erase = prune_now - ERASE_MARKER_TTL_MS - 1_000;
+        let fresh_erase = prune_now - 60_000;
+
+        conn.execute(
+            "INSERT INTO rate_limits (app, account_id, window_start, count) VALUES ('ward', 'old', ?1, 1), ('ward', 'live', ?2, 1)",
+            params![old_hour, fresh_hour],
+        )?;
+        conn.execute(
+            "INSERT INTO erased_accounts (app, account_id, erased_at) VALUES ('ward', 'old', ?1), ('ward', 'live', ?2)",
+            params![old_erase, fresh_erase],
+        )?;
+        conn.execute(
+            "INSERT INTO v2_pair_slots (slot, app, account_id, secret_hash, created_at, expires_at)
+             VALUES ('slot_old', 'ward', 'a', 'aa', ?1, ?2), ('slot_live', 'ward', 'a', 'bb', ?1, ?3)",
+            params![old_hour, prune_now - 1_000, prune_now + 60_000],
+        )?;
+        conn.execute(
+            "INSERT INTO v2_pair_messages (slot, n, sender, kind, body, created_at)
+             VALUES ('slot_old', 1, 'new', 'request', 'x', ?1), ('slot_live', 1, 'new', 'request', 'y', ?1)",
+            params![old_hour],
+        )?;
+        conn.execute(
+            "INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at)
+             VALUES ('tok_old', 'device', 'ward', 'a', '', 0, ?1, ?2), ('tok_live', 'device', 'ward', 'a', '', 0, ?1, ?3)",
+            params![old_hour, prune_now - 1_000, prune_now + 60_000],
+        )?;
+        conn.execute(
+            "INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until)
+             VALUES ('pair_ip', 'old_ip', ?1, 1, 0, 0),
+                    ('pair_ip', 'live_ip', ?2, 1, 0, 0),
+                    ('rec_lock', 'ward|old_rec', 0, ?3, 3, 0),
+                    ('rec_lock', 'ward|live_rec', 0, ?4, 1, 0)",
+            params![old_hour, fresh_hour, prune_now - 2 * 86_400_000, fresh_hour],
+        )?;
+
+        let report = block_on(svc.prune_housekeeping(prune_now))?;
+        assert_eq!(report.rate_windows, 1);
+        // 'alice' from step 5 (at NOW_MS+1000, >7d ago) + 'old' -> 2 expired markers pruned; 'live' survives.
+        assert_eq!(report.erase_markers, 2);
+        assert_eq!(report.pair_slots, 1);
+        assert_eq!(report.recovery_tokens, 1);
+        // All old throttle rows (including step 1/4/5 old IP rows plus old_ip and old_rec) pruned; only live_ip and live_rec survive!
+        assert!(report.throttle_rows >= 2);
+
+        let live_rl: i64 = conn.query_row("SELECT COUNT(*) FROM rate_limits", [], |r| r.get(0))?;
+        let live_er: i64 =
+            conn.query_row("SELECT COUNT(*) FROM erased_accounts", [], |r| r.get(0))?;
+        let live_pm: i64 =
+            conn.query_row("SELECT COUNT(*) FROM v2_pair_messages", [], |r| r.get(0))?;
+        let live_ps: i64 =
+            conn.query_row("SELECT COUNT(*) FROM v2_pair_slots", [], |r| r.get(0))?;
+        let live_rt: i64 =
+            conn.query_row("SELECT COUNT(*) FROM v2_recovery_tokens", [], |r| r.get(0))?;
+        let live_th: i64 = conn.query_row("SELECT COUNT(*) FROM v2_throttle", [], |r| r.get(0))?;
+        assert_eq!(live_rl, 1);
+        assert_eq!(live_er, 1);
+        assert_eq!(live_pm, 1);
+        assert_eq!(live_ps, 1);
+        assert_eq!(live_rt, 1);
+        assert_eq!(live_th, 2);
         Ok(())
     }
 }
