@@ -2,6 +2,7 @@
 
 Live system monitoring for desktop apps.
 
+- `probes`: readings taken only while a panel holds a lease, each with its last good value and age.
 - Crate root: `system_status`, `procs`, `procs_gpu_settled`, `LiveSampler`, memory pressure, and a disk listing that never blocks on a hung mount (stale drives are reported as not responding).
 - `monitor`: extended status (battery, network counters, listening ports) over the process rows.
 - `processes`, `process_inspect`, `process_sampler`: process groups with evidence, per-process inspection with a deadline, and one shared process table.
