@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.11
 
 - Additive (`http` feature): `HttpSyncServer::first_party_device` and `HttpSyncServer::with_device_session` integrate device-key sign-in directly with `HttpCarrier` and perform a bounded 1x retry when a deviceless fallback account token receives `401 device_token_needed` (clearing the cached negative sign-in window immediately after bootstrap or pairing instead of stalling for `SESSION_RETRY`).
 

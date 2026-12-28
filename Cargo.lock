@@ -15031,7 +15031,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "rightkit-child-process",
  "rightkit-db",
@@ -15048,7 +15048,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync-keys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
@@ -15507,7 +15507,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",

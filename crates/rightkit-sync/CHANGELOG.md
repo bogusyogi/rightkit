@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.8
 
 - Additive: `runtime::KeyedAuth::new` takes any `AuthProvider`, not only `DriveAuth`.
 
