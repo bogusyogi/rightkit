@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Additive, Windows and macOS not compiled: `heap::SwitchedHeap`, a `TaggedHeap` with a start-time environment opt-out, `heap::tagging`, and an off-by-default periodic reclaim (`heap::{reclaim, start_reclaim, reclaim_state}`).
+- Fix: a `start_reclaim` whose thread cannot start no longer reports reclaim as on, and can be called again.
 
 ## Unreleased
 

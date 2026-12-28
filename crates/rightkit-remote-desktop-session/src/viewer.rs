@@ -15,6 +15,9 @@ use crate::link::{Incoming, Link, PeerNetwork, SignalRoute, Signaling};
 /// The picture is stale after this long without a frame.
 pub const STALE_AFTER_MS: u64 = 2_000;
 
+/// The least time between two keyframes the app's requests reach the host.
+pub const KEYFRAME_INTERVAL_MS: u64 = 1_000;
+
 /// News for the viewer app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ViewerEvent {
@@ -43,6 +46,7 @@ pub struct ViewerSession<R: SignalRoute> {
     seq: u64,
     path: Path,
     frame_ms: Option<u64>,
+    keyframe_ms: Option<u64>,
     controlling: bool,
     events: Vec<ViewerEvent>,
     ended: bool,
@@ -61,6 +65,7 @@ impl<R: SignalRoute> ViewerSession<R> {
             seq: 0,
             path: Path::None,
             frame_ms: None,
+            keyframe_ms: None,
             controlling: false,
             events: Vec::new(),
             ended: false,
@@ -254,6 +259,26 @@ impl<R: SignalRoute> ViewerSession<R> {
     pub fn request_control(&mut self) -> Result<(), Error> {
         let session_gen = self.hello_gen()?;
         self.send(&Control::ControlRequest { session_gen })
+    }
+
+    /// Asks the host for a keyframe, after the app's decoder failed. Safe to call for every frame
+    /// that fails: within [`KEYFRAME_INTERVAL_MS`] of a request that was sent, this does nothing
+    /// and succeeds.
+    ///
+    /// # Errors
+    /// When not connected.
+    pub fn request_keyframe(&mut self, now_ms: u64) -> Result<(), Error> {
+        let peer = self.link.peer.as_ref().ok_or(Error::NotConnected)?;
+        // Either direction, so a clock set back does not silence the requests.
+        if self
+            .keyframe_ms
+            .is_some_and(|at| now_ms.abs_diff(at) < KEYFRAME_INTERVAL_MS)
+        {
+            return Ok(());
+        }
+        peer.request_keyframe()?;
+        self.keyframe_ms = Some(now_ms);
+        Ok(())
     }
 
     /// Gives control back.

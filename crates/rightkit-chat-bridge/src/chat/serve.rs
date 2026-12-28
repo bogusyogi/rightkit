@@ -21,10 +21,12 @@ use super::links::{self, Link};
 use super::receipts::Update;
 use super::roster::LocalSession;
 use super::store::Store;
-use super::{self as chat, Peer, brand::brand, identify};
+use super::{self as chat, Peer, brand::brand, identify, sendlog};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Mutex;
+use std::thread::JoinHandle;
 
 /// What the host app decides for the serving functions.
 pub trait ServeHost {
@@ -499,58 +501,82 @@ pub fn chat_call(
 ) -> Result<CardUpdate, String> {
     host.ready()?;
     let (store, me) = open()?;
-    let calls = Calls::new(&store);
+    call_in(host, &store, &me, call_id, target, brief, context_refs)
+}
+
+fn call_in(
+    host: &dyn CallHost,
+    store: &Store,
+    me: &chat::Identity,
+    call_id: String,
+    target: CallTo,
+    brief: String,
+    context_refs: Vec<String>,
+) -> Result<CardUpdate, String> {
+    let calls = Calls::new(store);
     let text = |e: CallError| e.to_string();
     let now = now_ms();
-    match calls.get(&call_id, now) {
+    let known = match calls.get(&call_id, now) {
         Ok(known) if known.intent.target.target == target && known.intent.brief == brief => {
             if known.state != CallState::Queued {
                 return Ok(call_adapters::card_of(&known, now));
             }
+            Some(known)
         }
         Ok(_) => return Err("this call id has a different call".into()),
-        Err(CallError::NotFound) => {
-            let context = context_refs
-                .iter()
-                .map(|r| {
-                    host.call_context(r)
-                        .ok_or_else(|| format!("cannot share {r}"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let authority = match target {
-                CallTo::NewModelChat { .. } => Authority::NoTools,
-                _ => Authority::ReadOnly,
-            };
-            let intent = CallIntent {
-                call_id: call_id.clone(),
-                origin: Origin {
-                    device: me.alias.clone(),
-                    session_id: "composer".into(),
-                    requester: Requester::Owner,
-                },
-                parent_thread: "composer".into(),
-                parent_message: call_id.clone(),
-                target: CallTarget::new(target),
-                brief,
-                context,
-                expires_ms: now + CALL_TTL_MS,
-                authority,
-            };
-            calls.create(intent, None, now).map_err(text)?;
-        }
+        Err(CallError::NotFound) => None,
         Err(e) => return Err(text(e)),
+    };
+    // Before anything is recorded: a recorded call is sent even when this request fails.
+    let chats = match (listed(store), &known) {
+        (Ok(chats), _) => chats,
+        (Err(_), Some(known)) => return Ok(call_adapters::card_of(known, now)),
+        (Err(why), None) => return Err(why),
+    };
+    if known.is_none() {
+        let context = context_refs
+            .iter()
+            .map(|r| {
+                host.call_context(r)
+                    .ok_or_else(|| format!("cannot share {r}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let authority = match target {
+            CallTo::NewModelChat { .. } => Authority::NoTools,
+            _ => Authority::ReadOnly,
+        };
+        let intent = CallIntent {
+            call_id: call_id.clone(),
+            origin: Origin {
+                device: me.alias.clone(),
+                session_id: "composer".into(),
+                requester: Requester::Owner,
+            },
+            parent_thread: "composer".into(),
+            parent_message: call_id.clone(),
+            target: CallTarget::new(target),
+            brief,
+            context,
+            expires_ms: now + CALL_TTL_MS,
+            authority,
+        };
+        calls.create(intent, None, now).map_err(text)?;
     }
-    let chats = listed(&store)?;
-    let peers = chat::all_peers_from(&store, &me, chats.sessions());
+    let peers = chat::all_peers_from(store, me, chats.sessions());
     let setup = host.call_setup();
     let adapter = Adapter {
-        store: &store,
-        me: &me,
+        store,
+        me,
         sessions: chats.sessions(),
         peers: &peers,
         setup: &setup,
     };
-    let record = calls.dispatch(&call_id, &adapter, now).map_err(text)?;
+    let record = match calls.dispatch(&call_id, &adapter, now) {
+        // The queue's runner took it first.
+        Err(CallError::State(_)) => calls.get(&call_id, now),
+        sent => sent,
+    }
+    .map_err(text)?;
     Ok(call_adapters::card_of(&record, now_ms()))
 }
 
@@ -568,19 +594,120 @@ struct Numbered {
     cards: BTreeMap<String, (u64, CardUpdate)>,
 }
 
-/// Take in replies, send what was waiting for a busy target and give the cards that changed after
-/// `after` (0: every one kept). This is how a later result reaches its card.
+/// The chat folders whose queue a thread of this process is sending, and the last failure of one
+/// that no poll has reported yet.
+#[derive(Default)]
+struct Runners {
+    running: BTreeSet<PathBuf>,
+    failed: BTreeMap<PathBuf, String>,
+}
+
+static RUNNERS: Mutex<Runners> = Mutex::new(Runners {
+    running: BTreeSet::new(),
+    failed: BTreeMap::new(),
+});
+
+fn runners() -> std::sync::MutexGuard<'static, Runners> {
+    RUNNERS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Held by the one thread sending the queue of a chat folder.
+struct Runner(PathBuf);
+
+impl Runner {
+    fn claim(root: PathBuf) -> Option<Runner> {
+        // `then`, not `then_some`: a refused claim must not release the holder's.
+        let claimed = runners().running.insert(root.clone());
+        claimed.then(|| Runner(root))
+    }
+
+    fn failed(&self, why: String) {
+        sendlog::event(
+            rightkit_logs::Level::Warn,
+            "chat.call.queue.failed",
+            serde_json::json!({ "error": why }),
+        );
+        runners().failed.insert(self.0.clone(), why);
+    }
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.failed("it stopped unexpectedly".into());
+        }
+        runners().running.remove(&self.0);
+    }
+}
+
+/// Send the queued calls on a thread of their own, unless one already does.
+fn run_queue(
+    host: &dyn CallHost,
+    store: &Store,
+    me: &chat::Identity,
+) -> Result<Option<JoinHandle<()>>, String> {
+    let Some(runner) = Runner::claim(store.root().to_path_buf()) else {
+        return Ok(None);
+    };
+    let chats = listed(store)?;
+    let sessions = chats.sessions().to_vec();
+    let peers = chat::all_peers_from(store, me, &sessions);
+    let setup = host.call_setup();
+    let (store, me) = (store.clone(), me.clone());
+    std::thread::Builder::new()
+        .name("chat-calls".into())
+        .spawn(move || {
+            let adapter = Adapter {
+                store: &store,
+                me: &me,
+                sessions: &sessions,
+                peers: &peers,
+                setup: &setup,
+            };
+            if let Err(e) = Calls::new(&store).run_queued(&adapter, now_ms()) {
+                runner.failed(e.to_string());
+            }
+        })
+        .map(Some)
+        .map_err(|e| format!("the queued calls could not be run: {e}"))
+}
+
+/// Take in replies, start sending what was waiting for a busy target and give the cards that
+/// changed after `after` (0: every one kept). This is how a later result reaches its card. The
+/// queue is sent on a thread of this process, which must therefore keep running; its failure is
+/// the error of a later call. A finished call may be dropped once its card is kept here, and the
+/// card once a later `after` acknowledges it.
 pub fn chat_call_updates(host: &dyn CallHost, after: u64) -> Result<ChatCallUpdates, String> {
     host.ready()?;
     let (store, me) = open()?;
-    let calls = Calls::new(&store);
+    updates_in(host, &store, &me, after).map(|(updates, _)| updates)
+}
+
+fn updates_in(
+    host: &dyn CallHost,
+    store: &Store,
+    me: &chat::Identity,
+    after: u64,
+) -> Result<(ChatCallUpdates, Option<std::thread::JoinHandle<()>>), String> {
+    if let Some(why) = runners().failed.remove(store.root()) {
+        return Err(format!("the queued calls could not be run: {why}"));
+    }
+    let calls = Calls::new(store);
     let text = |e: CallError| e.to_string();
     let now = now_ms();
+    let folder = Store::at_chat_folder(&store.root().join("calls"));
+    // Only numbers handed out before this request can have been seen.
+    let numbered = folder.read_state::<Numbered>("updates.json");
+    let acknowledged = if after <= numbered.map_or(0, |n| n.last) {
+        after
+    } else {
+        0
+    };
     let mut waiting = false;
     for call in calls.list(now).map_err(text)? {
         waiting |= call.state == CallState::Queued;
         if matches!(call.state, CallState::Running | CallState::Unknown)
-            && let Some(answer) = call_adapters::reply_of(&store, &call.intent.call_id)
+            && let Some(answer) = call_adapters::reply_of(store, &call.intent.call_id)
         {
             let report = CallReport {
                 execution: None,
@@ -591,37 +718,35 @@ pub fn chat_call_updates(host: &dyn CallHost, after: u64) -> Result<ChatCallUpda
                 .map_err(text)?;
         }
     }
-    if waiting {
-        let chats = listed(&store)?;
-        let peers = chat::all_peers_from(&store, &me, chats.sessions());
-        let setup = host.call_setup();
-        let adapter = Adapter {
-            store: &store,
-            me: &me,
-            sessions: chats.sessions(),
-            peers: &peers,
-            setup: &setup,
-        };
-        calls.run_queued(&adapter, now).map_err(text)?;
-    }
+    let runner = match waiting {
+        true => run_queue(host, store, me)?,
+        false => None,
+    };
     let now = now_ms();
-    let cards: Vec<CardUpdate> = calls
-        .list(now)
-        .map_err(text)?
-        .iter()
-        .map(|c| call_adapters::card_of(c, now))
-        .collect();
-    let folder = Store::at_chat_folder(&store.root().join("calls"));
+    calls
+        .land(now, |call| {
+            let card = call_adapters::card_of(call, now);
+            folder.update_state("updates.json", |numbered: &mut Numbered| {
+                numbered.take(card);
+            })
+        })
+        .map_err(text)?;
+    let kept = calls.list(now).map_err(text)?;
     let mut out = ChatCallUpdates {
         updates: Vec::new(),
         cursor: 0,
     };
     folder
         .update_state("updates.json", |numbered: &mut Numbered| {
-            out = number(numbered, cards, after);
+            let ids: BTreeSet<&str> = kept.iter().map(|c| c.intent.call_id.as_str()).collect();
+            numbered
+                .cards
+                .retain(|id, card| card.0 > acknowledged || ids.contains(id.as_str()));
+            let cards = kept.iter().map(|c| call_adapters::card_of(c, now));
+            out = number(numbered, cards.collect(), after);
         })
         .map_err(|e| e.to_string())?;
-    Ok(out)
+    Ok((out, runner))
 }
 
 /// For the one process that makes calls, at its start: calls left in flight are `unknown`.
@@ -633,19 +758,24 @@ pub fn chat_call_recover(host: &dyn CallHost) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Give each changed card the next number and return those numbered after `after`.
-fn number(numbered: &mut Numbered, cards: Vec<CardUpdate>, after: u64) -> ChatCallUpdates {
-    for card in cards {
-        if numbered
+impl Numbered {
+    /// Keep `card`, under the next number when it changed.
+    fn take(&mut self, card: CardUpdate) {
+        if self
             .cards
             .get(&card.call_id)
             .is_none_or(|(_, known)| *known != card)
         {
-            numbered.last += 1;
-            numbered
-                .cards
-                .insert(card.call_id.clone(), (numbered.last, card));
+            self.last += 1;
+            self.cards.insert(card.call_id.clone(), (self.last, card));
         }
+    }
+}
+
+/// Give each changed card the next number and return those numbered after `after`.
+fn number(numbered: &mut Numbered, cards: Vec<CardUpdate>, after: u64) -> ChatCallUpdates {
+    for card in cards {
+        numbered.take(card);
     }
     // A cursor past the newest is from numbers since removed.
     let after = if after > numbered.last { 0 } else { after };
@@ -660,10 +790,15 @@ fn number(numbered: &mut Numbered, cards: Vec<CardUpdate>, after: u64) -> ChatCa
 
 #[cfg(test)]
 mod tests {
+    use super::super::call_adapters::{CallModel, CallProfile, CardState};
+    use super::super::calls::{CallIntent, CallTarget, Origin, Requester};
     use super::super::envelope::{Envelope, Sender, Target, now_ms};
     use super::super::hub::{SCANNING_ANSWER, test_lane};
     use super::super::receipts::Update;
-    use super::{ChatInbox, ChatMessage, listed, page, receipts, summary};
+    use super::{
+        Authority, CallHost, CallSetup, CallTo, Calls, ChatInbox, ChatMessage, Numbered, ServeHost,
+        Store, call_in, chat, listed, page, receipts, summary, updates_in,
+    };
 
     #[test]
     fn peers_inbox_and_send_refuse_with_scanning_before_the_first_snapshot() {
@@ -673,6 +808,208 @@ mod tests {
         test_lane::publish_for(&store, vec![test_lane::chat("s-serve")]);
         let chats = listed(&store).map(|c| c.sessions().len());
         assert_eq!(chats, Ok(1));
+    }
+
+    struct Host(CallSetup);
+
+    impl ServeHost for Host {
+        fn ready(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    impl CallHost for Host {
+        fn call_setup(&self) -> CallSetup {
+            self.0.clone()
+        }
+    }
+
+    fn me() -> chat::Identity {
+        chat::local_identity(&test_lane::store("serve-me")).expect("a name")
+    }
+
+    fn model() -> CallTo {
+        CallTo::NewModelChat {
+            provider: "claude".into(),
+            profile: "work".into(),
+            model: "some-model".into(),
+        }
+    }
+
+    fn model_intent(id: &str, model: &str) -> CallIntent {
+        CallIntent {
+            call_id: id.into(),
+            origin: Origin {
+                device: "here".into(),
+                session_id: "composer".into(),
+                requester: Requester::Owner,
+            },
+            parent_thread: "composer".into(),
+            parent_message: id.into(),
+            target: CallTarget::new(CallTo::NewModelChat {
+                provider: "claude".into(),
+                profile: "work".into(),
+                model: model.into(),
+            }),
+            brief: "question".into(),
+            context: Vec::new(),
+            expires_ms: now_ms() + 3_600_000,
+            authority: Authority::NoTools,
+        }
+    }
+
+    fn scratch(name: &str) -> (std::path::PathBuf, Store) {
+        let dir = std::env::temp_dir().join(format!("chat-{name}-{}", crate::chat::random_hex(8)));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let store = Store::new(&dir);
+        (dir, store)
+    }
+
+    #[test]
+    fn a_call_refused_while_scanning_records_nothing() {
+        let (dir, store) = scratch("call-scanning");
+        let _lane = test_lane::hold();
+        let refused = call_in(
+            &Host(CallSetup::default()),
+            &store,
+            &me(),
+            "a".into(),
+            model(),
+            "question".into(),
+            Vec::new(),
+        );
+        assert_eq!(refused.err().as_deref(), Some(SCANNING_ANSWER));
+        assert!(Calls::new(&store).list(now_ms()).expect("calls").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_delivered_answer_is_pruned_only_after_its_card_is_kept_and_then_acknowledged() {
+        let (dir, store) = scratch("call-prune");
+        let _lane = test_lane::hold();
+        test_lane::publish_for(&store, Vec::new());
+        let calls = Calls::new(&store);
+        calls
+            .create(model_intent("seed", "some-model"), None, now_ms())
+            .expect("made");
+        calls.decline("seed", now_ms()).expect("declined");
+        Store::at_chat_folder(&store.root().join("calls"))
+            .update_state("calls.json", |book: &mut serde_json::Value| {
+                let seed = book["calls"]["seed"].clone();
+                for n in 0..500_u64 {
+                    let id = format!("c{n}");
+                    let mut call = seed.clone();
+                    call["call_id"] = id.clone().into();
+                    call["created_ms"] = (now_ms() + n).into();
+                    book["calls"][id] = call;
+                }
+            })
+            .expect("seeded");
+        let host = Host(CallSetup::default());
+        let (first, _) = updates_in(&host, &store, &me(), 0).expect("updates");
+        assert_eq!(first.updates.len(), 501);
+        assert_eq!(calls.list(now_ms()).expect("calls").len(), 500);
+        let kept = || {
+            Store::at_chat_folder(&store.root().join("calls"))
+                .read_state::<Numbered>("updates.json")
+                .expect("cards")
+                .cards
+                .len()
+        };
+        assert_eq!(kept(), 501);
+        let (second, _) = updates_in(&host, &store, &me(), first.cursor).expect("updates");
+        assert!(second.updates.is_empty());
+        assert_eq!(kept(), 500);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    fn program(dir: &std::path::Path, body: &str) -> Host {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("claude.sh");
+        let script = format!("#!/bin/sh\nD='{}'\n{body}\n", dir.display());
+        std::fs::write(&path, script).expect("written");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        Host(CallSetup {
+            profiles: vec![CallProfile {
+                provider: "claude".into(),
+                name: "work".into(),
+                config_dir: dir.to_path_buf(),
+                unavailable: None,
+            }],
+            models: ["some-model", "other-model"]
+                .map(|model| CallModel {
+                    provider: "claude".into(),
+                    profile: "work".into(),
+                    model: model.into(),
+                    label: "Some".into(),
+                })
+                .to_vec(),
+            agents: Vec::new(),
+            claude: Some(path),
+        })
+    }
+
+    #[cfg(unix)]
+    const WAIT_FOR_GO: &str = "cat >/dev/null\necho . >>\"$D/starts\"\nn=0\n\
+        while [ ! -e \"$D/go\" ] && [ $n -lt 100 ]; do sleep 0.05; n=$((n+1)); done\n";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_poll_returns_while_the_queue_runs_and_starts_no_second_runner() {
+        let (dir, store) = scratch("call-queue");
+        let host = program(
+            &dir,
+            &format!("{WAIT_FOR_GO}echo '{{\"result\":\"done\"}}'"),
+        );
+        let _lane = test_lane::hold();
+        test_lane::publish_for(&store, Vec::new());
+        let calls = Calls::new(&store);
+        calls
+            .create(model_intent("a", "some-model"), None, now_ms())
+            .expect("made");
+        let (first, runner) = updates_in(&host, &store, &me(), 0).expect("updates");
+        assert!(first.updates.iter().all(|c| c.state != CardState::Replied));
+        calls
+            .create(model_intent("b", "other-model"), None, now_ms())
+            .expect("made");
+        let (_, second) = updates_in(&host, &store, &me(), 0).expect("updates");
+        assert!(second.is_none());
+        std::fs::write(dir.join("go"), "").expect("go");
+        runner.expect("a runner").join().expect("ran");
+        let done = calls.get("a", now_ms()).expect("kept");
+        assert_eq!(done.answer.as_deref(), Some("done"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_runner_that_cannot_keep_its_result_is_reported_by_the_next_poll() {
+        let (dir, store) = scratch("call-failed");
+        let book = store.root().join("calls/calls.json");
+        let book = book.display();
+        let host = program(
+            &dir,
+            &format!(
+                "cat >/dev/null\ncp '{book}' \"$D/saved\"\necho broken >'{book}'\n\
+                 echo '{{\"result\":\"done\"}}'"
+            ),
+        );
+        let _lane = test_lane::hold();
+        test_lane::publish_for(&store, Vec::new());
+        Calls::new(&store)
+            .create(model_intent("a", "some-model"), None, now_ms())
+            .expect("made");
+        let (_, runner) = updates_in(&host, &store, &me(), 0).expect("updates");
+        runner.expect("a runner").join().expect("ran");
+        std::fs::copy(dir.join("saved"), store.root().join("calls/calls.json")).expect("restored");
+        let failed = updates_in(&host, &store, &me(), 0).err().expect("reported");
+        assert!(
+            failed.starts_with("the queued calls could not be run"),
+            "{failed}"
+        );
+        assert!(updates_in(&host, &store, &me(), 0).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn envelope(to: &str, body: &str) -> Envelope {

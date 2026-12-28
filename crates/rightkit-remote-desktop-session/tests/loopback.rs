@@ -13,8 +13,9 @@ use turn_server_proto::api::{TurnServerApi, TurnServerPollRet};
 
 use rightkit_remote_desktop_session::{
     Button, CaptureParams, Closed, Display, Error, FrameSink, Grant, HostEvent, HostSession, Input,
-    Issuance, Ledger, PairKeys, Path, PeerNetwork, Refused, RelayPolicy, Scope, ScreenHost,
-    SignalRoute, SignalSession, Signaling, StopReason, ViewerEvent, ViewerSession,
+    Issuance, KEYFRAME_INTERVAL_MS, Ledger, PairKeys, Path, PeerNetwork, Refused, RelayPolicy,
+    Scope, ScreenHost, SignalRoute, SignalSession, Signaling, StopReason, ViewerEvent,
+    ViewerSession,
 };
 
 const HOST: [u8; 32] = [1; 32];
@@ -39,6 +40,8 @@ impl SignalRoute for Memory {
 struct Desktop {
     sink: Option<FrameSink>,
     capturing: bool,
+    starts: usize,
+    keyframes: usize,
     injected: Vec<Input>,
 }
 
@@ -58,6 +61,7 @@ impl ScreenHost for Recorder {
         let mut desktop = self.0.borrow_mut();
         desktop.sink = Some(frames);
         desktop.capturing = true;
+        desktop.starts += 1;
         true
     }
 
@@ -65,7 +69,9 @@ impl ScreenHost for Recorder {
         self.0.borrow_mut().capturing = false;
     }
 
-    fn keyframe(&mut self) {}
+    fn keyframe(&mut self) {
+        self.0.borrow_mut().keyframes += 1;
+    }
 
     fn set_bitrate(&mut self, _bits_per_second: u32) {}
 
@@ -251,6 +257,100 @@ fn view_then_control_then_revoke() {
         Err(Error::NotConnected)
     ));
     assert_eq!(pair.desktop.borrow().injected.len(), 6);
+}
+
+/// A connected view-only pair with a picture.
+fn watching() -> Pair {
+    let (to_viewer, at_viewer) = mpsc::channel();
+    let (to_host, at_host) = mpsc::channel();
+    let desktop = Rc::new(RefCell::new(Desktop::default()));
+    let host = HostSession::new(
+        Recorder(desktop.clone()),
+        "phone",
+        Some(Grant {
+            scope: Scope::Control,
+            relay: RelayPolicy::default(),
+        }),
+        network(false),
+        signaling(HOST, PHONE, Memory(to_viewer, at_host)),
+        None,
+        now(),
+    )
+    .unwrap();
+    let route = Memory(to_host, at_viewer);
+    let viewer = ViewerSession::new(network(false), signaling(PHONE, HOST, route)).unwrap();
+    let mut pair = Pair {
+        host,
+        viewer,
+        desktop,
+        host_seen: Vec::new(),
+        viewer_seen: Vec::new(),
+    };
+    pair.until("a frame", |p| {
+        p.frames() > 0 && p.viewer.geometry().is_some()
+    });
+    pair
+}
+
+#[test]
+fn the_picture_comes_back_after_the_screen_unlocks() {
+    let mut pair = watching();
+    pair.host.set_locked(true);
+    assert!(!pair.desktop.borrow().capturing);
+    for _ in 0..20 {
+        pair.turn();
+    }
+    assert_eq!(pair.desktop.borrow().starts, 1);
+    let frames = pair.frames();
+
+    pair.host.set_locked(false);
+    // A started capture begins with a keyframe.
+    assert!(pair.desktop.borrow().capturing);
+    assert_eq!(pair.desktop.borrow().starts, 2);
+    pair.until("a new frame", |p| p.frames() > frames);
+}
+
+#[test]
+fn a_broken_decoder_cannot_flood_the_host_with_keyframe_requests() {
+    let mut pair = watching();
+    // No more pictures, so the host has no reason of its own to make a keyframe.
+    pair.desktop.borrow_mut().sink = None;
+    let settle = |pair: &mut Pair| {
+        let until = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < until {
+            let wait = Duration::from_millis(5);
+            pair.host.step(now(), wait);
+            pair.viewer.step(now(), wait);
+        }
+    };
+    settle(&mut pair);
+    pair.desktop.borrow_mut().keyframes = 0;
+    let at = now();
+    let ask_often = |pair: &mut Pair, at: u64| {
+        for _ in 0..20 {
+            pair.viewer.request_keyframe(at).unwrap();
+            pair.host.step(now(), Duration::from_millis(10));
+        }
+        settle(pair);
+    };
+
+    ask_often(&mut pair, at);
+    assert_eq!(pair.desktop.borrow().keyframes, 1);
+    ask_often(&mut pair, at + KEYFRAME_INTERVAL_MS - 1);
+    assert_eq!(pair.desktop.borrow().keyframes, 1);
+    ask_often(&mut pair, at + KEYFRAME_INTERVAL_MS);
+    assert_eq!(pair.desktop.borrow().keyframes, 2);
+
+    pair.host.stop(now());
+    pair.until("viewer end", |p| {
+        p.viewer_seen
+            .iter()
+            .any(|e| matches!(e, ViewerEvent::Ended(_)))
+    });
+    assert!(matches!(
+        pair.viewer.request_keyframe(at + 3 * KEYFRAME_INTERVAL_MS),
+        Err(Error::NotConnected)
+    ));
 }
 
 const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);

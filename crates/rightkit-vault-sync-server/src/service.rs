@@ -3739,7 +3739,13 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                     return Err(other_bytes());
                 }
             }
-            Ok(PutBlobResult::Stored) => {}
+            // These bytes are new under the key, so a committed row has lost its blob and
+            // describes nothing: drop it, or the commit below would keep its size and expiry.
+            Ok(PutBlobResult::Stored) => {
+                if ledger.find(scope, id).await?.is_some_and(|r| r.committed) {
+                    ledger.remove(scope, std::slice::from_ref(&file.id)).await?;
+                }
+            }
         }
         self.commit_file(scope, erase_cutoff_ms, &key, &file).await
     }
@@ -13014,6 +13020,59 @@ mod tests {
             })
         ));
         assert!(block_on(shared_blobs.head(&format!("ward/alice/v2-files/{id2}")))?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn an_upload_replaces_a_committed_row_whose_blob_is_gone(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::MemoryBlobStore;
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let store = MemorySyncStore::new();
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let id = "00000000000000000000000000000001";
+        let left_over = LedgerFile {
+            app: "ward".to_owned(),
+            account: "alice".to_owned(),
+            id: id.to_owned(),
+            size: 5,
+            sha256: Some("old".to_owned()),
+            committed: true,
+            at: NOW_MS - 10,
+            expires_at: Some(NOW_MS - 1),
+        };
+        block_on(
+            store
+                .file_ledger()
+                .backfill(&scope, std::slice::from_ref(&left_over), false),
+        )?;
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let svc = SyncService::with_verifier_and_blobs(
+            store,
+            ServiceConfig::new(SECRET, apps),
+            DalekVerifier,
+            MemoryBlobStore::new(),
+        );
+        let body = b"new-sealed-bytes".to_vec();
+        let answer = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id}"),
+            authorization: Some(bearer("alice", "ward", Some(d1.id()))?),
+            content_length: Some(body.len().to_string()),
+            x_rightkit_sha256: Some(HEXLOWER.encode(Sha256::digest(&body).as_slice())),
+            body: body.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(answer.status, 200);
+        let row = block_on(svc.store().file_ledger().find(&scope, id))?.ok_or("no row")?;
+        assert_eq!(
+            (row.size, row.at, row.expires_at, row.committed),
+            (u64::try_from(body.len())?, NOW_MS, None, true)
+        );
         Ok(())
     }
 

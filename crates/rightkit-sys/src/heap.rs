@@ -343,9 +343,24 @@ pub fn reclaim() -> bool {
 /// The thread could not be started.
 pub fn start_reclaim(switch: &CStr, every: Duration) -> std::io::Result<()> {
     let mut buffer = [0u8; 8];
-    if !switched_on(environment(switch, &mut buffer)) || RECLAIMING.swap(true, Ordering::SeqCst) {
+    if !switched_on(environment(switch, &mut buffer)) {
         return Ok(());
     }
+    start_once(&RECLAIMING, || spawn_reclaim(every))
+}
+
+/// Runs `start` only while `running` is not yet set.
+fn start_once(
+    running: &AtomicBool,
+    start: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if running.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    start().inspect_err(|_| running.store(false, Ordering::SeqCst))
+}
+
+fn spawn_reclaim(every: Duration) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("rk-heap-reclaim".into())
         .spawn(move || {
@@ -434,6 +449,17 @@ pub fn totals() -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_that_fails_can_be_tried_again() {
+        let running = AtomicBool::new(false);
+        let failed = start_once(&running, || Err(std::io::ErrorKind::WouldBlock.into()));
+        assert!(failed.is_err());
+        assert!(!running.load(Ordering::SeqCst));
+        assert!(start_once(&running, || Ok(())).is_ok());
+        assert!(running.load(Ordering::SeqCst));
+        assert!(start_once(&running, || panic!("started twice")).is_ok());
+    }
 
     #[test]
     fn only_an_explicit_value_changes_a_switch() {

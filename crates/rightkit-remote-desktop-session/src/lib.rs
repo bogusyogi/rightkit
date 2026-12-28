@@ -15,7 +15,7 @@ pub use rightkit_remote_desktop::budget::Ledger;
 pub use rightkit_remote_desktop::ice::{Closed, IceServer, Issuance, Path, RelayPolicy};
 pub use rightkit_remote_desktop::session::{Indicator, Input, Refused};
 pub use rightkit_remote_desktop::wire::{Button, Display, Geometry, Modifiers, StopReason};
-pub use viewer::{STALE_AFTER_MS, ViewerEvent, ViewerSession};
+pub use viewer::{KEYFRAME_INTERVAL_MS, STALE_AFTER_MS, ViewerEvent, ViewerSession};
 
 /// Why a session call failed.
 #[derive(Debug, thiserror::Error)]

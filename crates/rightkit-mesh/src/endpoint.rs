@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read, Write};
+use std::net::Ipv4Addr;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -26,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use iroh::endpoint::{
     AfterHandshakeOutcome, BeforeConnectOutcome, Connection, EndpointHooks, IdleTimeout,
-    LocalTransportAddr, QuicTransportConfig, WeakConnectionHandle, presets,
+    LocalTransportAddr, PortmapperConfig, QuicTransportConfig, WeakConnectionHandle, presets,
 };
 use iroh::protocol::{AcceptError, ProtocolHandler, Router, RouterBuilder};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, TransportAddr};
@@ -565,6 +566,13 @@ pub struct MeshInit {
     pub guest_alpns: Vec<&'static [u8]>,
 }
 
+/// Which interfaces the endpoint's sockets are bound on.
+#[derive(Clone, Copy)]
+enum Binding {
+    AllInterfaces,
+    LoopbackOnly,
+}
+
 /// A running mesh endpoint.
 pub struct Mesh {
     router: Router,
@@ -693,7 +701,31 @@ impl Mesh {
         init: MeshInit,
         extra: impl FnOnce(RouterBuilder) -> RouterBuilder,
     ) -> Result<Self, MeshError> {
-        let settings = init.settings;
+        Self::start_bound(init, extra, Binding::AllInterfaces).await
+    }
+
+    /// [`Mesh::start`] for tests and measurements between endpoints in one computer: the only
+    /// socket is on `127.0.0.1`, so no other computer can reach it and macOS asks no firewall
+    /// question. Relay, local discovery and port mapping are off whatever `init.settings` says, so
+    /// peers are reached only by a loopback address given to [`Mesh::note_addrs`]. An app never
+    /// calls this; no setting turns it on.
+    pub async fn start_loopback_only(
+        init: MeshInit,
+        extra: impl FnOnce(RouterBuilder) -> RouterBuilder,
+    ) -> Result<Self, MeshError> {
+        Self::start_bound(init, extra, Binding::LoopbackOnly).await
+    }
+
+    async fn start_bound(
+        init: MeshInit,
+        extra: impl FnOnce(RouterBuilder) -> RouterBuilder,
+        binding: Binding,
+    ) -> Result<Self, MeshError> {
+        let mut settings = init.settings;
+        if matches!(binding, Binding::LoopbackOnly) {
+            settings.use_relay = false;
+            settings.local_discovery = false;
+        }
         if !settings.enabled {
             return Err(MeshError::Disabled);
         }
@@ -720,7 +752,15 @@ impl Mesh {
             .keep_alive_interval(QUIC_KEEP_ALIVE)
             .max_idle_timeout(Some(idle))
             .build();
-        let endpoint = Endpoint::builder(presets::Minimal)
+        let mut endpoint_builder = Endpoint::builder(presets::Minimal);
+        if matches!(binding, Binding::LoopbackOnly) {
+            endpoint_builder = endpoint_builder
+                .portmapper_config(PortmapperConfig::Disabled)
+                .clear_ip_transports()
+                .bind_addr((Ipv4Addr::LOCALHOST, 0))
+                .map_err(|e| MeshError::Endpoint(e.to_string()))?;
+        }
+        let endpoint = endpoint_builder
             .secret_key(secret)
             .relay_mode(relay_mode)
             .transport_config(transport)
@@ -1745,13 +1785,22 @@ pub struct SyncMesh {
 
 impl SyncMesh {
     pub fn start(init: MeshInit) -> Result<Self, MeshError> {
+        Self::start_bound(init, Binding::AllInterfaces)
+    }
+
+    /// See [`Mesh::start_loopback_only`]: for tests and measurements, never for an app.
+    pub fn start_loopback_only(init: MeshInit) -> Result<Self, MeshError> {
+        Self::start_bound(init, Binding::LoopbackOnly)
+    }
+
+    fn start_bound(init: MeshInit, binding: Binding) -> Result<Self, MeshError> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("pulse-mesh")
             .enable_all()
             .build()
             .map_err(|e| MeshError::Endpoint(e.to_string()))?;
-        let mesh = rt.block_on(Mesh::start(init, |router| router))?;
+        let mesh = rt.block_on(Mesh::start_bound(init, |router| router, binding))?;
         Ok(Self { rt, mesh })
     }
 

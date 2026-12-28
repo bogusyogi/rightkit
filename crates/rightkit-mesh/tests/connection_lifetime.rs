@@ -71,7 +71,7 @@ fn device(seed: u8, peer_seed: u8, dir: &std::path::Path) -> Device {
     let trust = Arc::new(Paired(Mutex::new(vec![public_key_for_seed(
         &[peer_seed; 32],
     )])));
-    let mesh = SyncMesh::start(MeshInit {
+    let mesh = SyncMesh::start_loopback_only(MeshInit {
         seed: [seed; 32],
         settings: MeshSettings::for_device_link(None, true, false),
         trust: trust.clone(),
@@ -84,6 +84,11 @@ fn device(seed: u8, peer_seed: u8, dir: &std::path::Path) -> Device {
         guest_alpns: Vec::new(),
     })
     .expect("a mesh");
+    let bound = mesh.mesh().endpoint().bound_sockets();
+    assert!(
+        !bound.is_empty() && bound.iter().all(|s| s.ip().is_loopback()),
+        "bound beyond loopback: {bound:?}"
+    );
     Device { mesh, trust }
 }
 

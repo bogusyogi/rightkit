@@ -3875,7 +3875,7 @@ fn release_stopped(store: &Store, sessions: &[LocalSession]) {
                 .find(|s| s.id == id && s.kind == "claude" && s.liveness != "stale")
                 .cloned()
         },
-        |session, env| deliver_local_push(store, session, env, None).0,
+        |session, env| deliver_local_push(store, session, env, None),
     );
 }
 

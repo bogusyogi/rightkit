@@ -12,7 +12,7 @@ use rightkit_launcher::files::Found;
 use rightkit_launcher::input::{self, Target};
 use rightkit_launcher::picks::{self, Age};
 use rightkit_launcher::rank::{keyword_argument, score};
-use rightkit_launcher::{dictionary, notes};
+use rightkit_launcher::{dictionary, meaning, notes};
 use rightkit_win_ui::glyphs::RowGlyph;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -355,7 +355,7 @@ pub fn rows<H: ResultHost>(host: H, view: &View<'_, Action>, text: &str) -> Vec<
     let related: Vec<Item> = view
         .related
         .iter()
-        .filter(|row| !items.iter().any(|listed| listed.title == row.title))
+        .filter(|row| !items.iter().any(|listed| same_target(listed, row)))
         .cloned()
         .collect();
     items.extend(related);
@@ -363,6 +363,16 @@ pub fn rows<H: ResultHost>(host: H, view: &View<'_, Action>, text: &str) -> Vec<
     items.extend(chat_items(host, view, text, &options));
     items.extend(action_items(host, view, text, &options));
     items
+}
+
+/// Whether two rows lead to one item. A title alone does not say: two notes may share one.
+fn same_target(a: &Item, b: &Item) -> bool {
+    match (&a.action, &b.action) {
+        (Action::Open(a) | Action::NoteEdit(a), Action::Open(b) | Action::NoteEdit(b))
+        | (Action::Paste(a), Action::Paste(b))
+        | (Action::Clip(a, _), Action::Clip(b, _)) => a == b,
+        _ => false,
+    }
 }
 
 /// The rows that are slow to build, as a job for a worker thread.
@@ -433,13 +443,20 @@ pub fn related_rows<H: ResultHost>(
         .filter(|row| NAMED.contains(&row.section))
         .map(|row| row.title.clone())
         .collect();
+    if !meaning::eligible(
+        meaning::Sources::ALL,
+        text,
+        names.iter().map(String::as_str),
+    ) {
+        return None;
+    }
     let (config, text) = (config.clone(), text.to_string());
     Some(Box::new(move || meant_rows(host, &config, &text, &names)))
 }
 
 fn meant_rows<H: ResultHost>(host: H, config: &Config, text: &str, names: &[String]) -> Vec<Item> {
     let options = host.options();
-    let mut texts = Vec::new();
+    let mut texts: Vec<(String, meaning::Kind, String)> = Vec::new();
     let mut rows: BTreeMap<String, Item> = BTreeMap::new();
     if let Some(base) = host.notes_dir().filter(|_| !config.notes_off) {
         for note in notes::list(&base, false, "")
@@ -452,7 +469,7 @@ fn meant_rows<H: ResultHost>(host: H, config: &Config, text: &str, names: &[Stri
             let body: String = body.chars().take(NOTE_CHARS).collect();
             let path = note.path.to_string_lossy().into_owned();
             let key = format!("note:{path}");
-            texts.push(serde_json::json!({ "key": key, "kind": "note", "body": body }));
+            texts.push((key.clone(), meaning::Kind::Note, body.clone()));
             let action = if options.note_editor {
                 Action::NoteEdit(path)
             } else {
@@ -467,7 +484,7 @@ fn meant_rows<H: ResultHost>(host: H, config: &Config, text: &str, names: &[Stri
     for snippet in &config.snippets {
         let key = format!("snippet:{}", snippet.name);
         let body = format!("{}\n{}", snippet.name, snippet.body);
-        texts.push(serde_json::json!({ "key": key, "kind": "snippet", "body": body }));
+        texts.push((key.clone(), meaning::Kind::Snippet, body));
         rows.insert(
             key,
             Item::new(
@@ -479,14 +496,12 @@ fn meant_rows<H: ResultHost>(host: H, config: &Config, text: &str, names: &[Stri
         );
     }
     if options.clipboard {
-        for item in &clip::snapshot().items {
+        for item in clip::snapshot().items.iter().filter(|item| !item.concealed) {
             let Some(body) = item.spoken().map(|(_, preview)| preview) else {
                 continue;
             };
             let key = format!("clip:{}", item.id);
-            texts.push(serde_json::json!({
-                "key": key, "kind": "clipboard", "body": body, "private": item.concealed
-            }));
+            texts.push((key.clone(), meaning::Kind::Clipboard, body.to_string()));
             rows.insert(
                 key,
                 Item::new(
@@ -498,8 +513,19 @@ fn meant_rows<H: ResultHost>(host: H, config: &Config, text: &str, names: &[Stri
             );
         }
     }
+    let request = meaning::request(text, names, || {
+        let texts = texts.iter().map(|(key, kind, body)| meaning::Text {
+            key,
+            kind: *kind,
+            body,
+            private: false,
+        });
+        texts.collect::<Vec<_>>()
+    });
+    let Some(params) = request else {
+        return Vec::new();
+    };
     SENT.store(true, Ordering::Release);
-    let params = serde_json::json!({ "query": text, "names": names, "texts": texts });
     let Ok(answer) = panel_host::engine_call_within("launcher.related", params, RELATED_LIMIT)
     else {
         return Vec::new();

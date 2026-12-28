@@ -99,7 +99,7 @@ fn start(
         display_name: None,
         guest: false,
     };
-    SyncMesh::start(MeshInit {
+    SyncMesh::start_loopback_only(MeshInit {
         seed: [seed; 32],
         settings: MeshSettings {
             enabled: true,

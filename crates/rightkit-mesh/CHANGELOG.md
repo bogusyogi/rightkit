@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Additive. `Mesh::start_loopback_only` and `SyncMesh::start_loopback_only`, for tests and measurements between endpoints in one computer: one socket on `127.0.0.1`, no relay, local discovery or port mapping. The tests use it, so macOS asks no firewall question. `start` is unchanged.
 - Fixed: `SyncMesh::network_change` panicked ("there is no reactor running") when called from a plain thread, its only use.
 - `Mesh::pair_keys` reads the pairing keys held for a peer.
 - `rightkit-mesh-contention` (bin): echo round trips on one stream, alone and while a bulk send runs, with a JSON receipt of the p95 ratio (bar: at most 2x).

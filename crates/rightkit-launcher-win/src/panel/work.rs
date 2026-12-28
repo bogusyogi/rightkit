@@ -34,6 +34,9 @@ const FILES_MAX: usize = 6;
 static ICONS: Mutex<Option<HashMap<String, Arc<fileicon::Icon>>>> = Mutex::new(None);
 static ICONS_ASKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
+/// Rows of a worker thread, with the generation and the text they were made for.
+type Rows<A> = (u64, String, Vec<Row<A>>);
+
 pub(super) struct Scanned {
     pub(super) apps: Option<Vec<App>>,
     pub(super) running: Vec<Running>,
@@ -50,7 +53,7 @@ pub(super) struct Mail<A> {
     pub(super) scanned: Mutex<Option<Scanned>>,
     pub(super) files: Mutex<Option<FileRows>>,
     pub(super) slow: Mutex<Option<(u64, String, Groups<A>)>>,
-    pub(super) related: Mutex<Option<(u64, String, Vec<Row<A>>)>>,
+    pub(super) related: Mutex<Option<Rows<A>>>,
     answer: Mutex<Option<AiAnswer>>,
     definition: Mutex<Option<(u32, dictionary::Found)>>,
     outcome: Mutex<Option<(u32, Outcome)>>,

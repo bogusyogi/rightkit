@@ -4,7 +4,7 @@
 
 - Added `meaning::answer`, the one route a host answers, with `FLOOR` (not measured) and `RELATED`.
 
-- Added `meaning`: the rules of search by meaning, a second lane under name search: per-source switches (all off by default), when it runs, which texts may be embedded (never private ones), vector freshness by content and pipeline, related results below name hits, cancel by keystroke. It loads no model and stores nothing on disk.
+- Added `meaning`: the rules of search by meaning, a second lane under name search: per-source switches (all off by default), when it runs, which texts may be embedded (never private ones), vector freshness by content and pipeline, related results below name hits, the request a host sends, smaller batches after one without an answer. It loads no model and stores nothing on disk.
 
 ## 0.2.5
 
