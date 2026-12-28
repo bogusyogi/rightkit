@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, and types of that crate are in the public API.
+
 ## 0.3.0 (unpublished)
 - Fixed: sealing a store, and `export_encrypted_copy` and `export_plaintext_copy`, failed with `unable to open database` when a directory on the path was a link (macOS `/var` is one). A link at the destination's own name is still refused. Not compiled.
 

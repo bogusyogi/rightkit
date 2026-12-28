@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, `rightkit-context-client` 0.3, `rightkit-memory-core` 0.4, and types of at least one of them are in the public API.
 - Additive (feature `host`): `HostClient::embed`.
 
 ## 0.3.0

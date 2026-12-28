@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking for dependents: needs `rightkit-memory-core` 0.4, `rightkit-memory-store` 0.4, and types of at least one of them are in the public API.
+
 ## 0.4.0 (unpublished)
 
 - **Breaking:** requires `rightkit-memory-store` 0.3; it is re-exported whole. Opening a store upgrades it to schema 2; see that crate.

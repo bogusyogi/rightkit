@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, and types of that crate are in the public API.
+
 ## 0.4.1
 
 - `membrane` types now come from `rightkit-context-protocol` (new dependency, without its `observable` feature), named with `EventKind`; same JSON. Not compiled. (RightKit audit.)

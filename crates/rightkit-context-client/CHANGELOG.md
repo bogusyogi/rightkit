@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, and types of that crate are in the public API.
+
 ## 0.2.1 (unpublished)
 
 - Added on `ClientError`: `certainly_not_sent`, `may_run_in_process(write)` and `write_outcome_unknown`. They state once when a failed request may run in process instead and when a write's outcome is unknown (rightkit#2103). Nothing else changed.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-evidence-application` 0.4, and types of that crate are in the public API.
+
 ## 0.3.0
 
 - Changed: a freeze blocked by an unresolved push or consume names what is blocked and the state file that holds it; no command in this crate clears it. Not compiled.

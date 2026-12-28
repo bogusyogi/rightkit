@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, and types of that crate are in the public API.
+
 ## 0.2.1
 
 - Requires the 0.3.0 context crates. Not compiled.

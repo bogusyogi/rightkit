@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+
+- Requires `rightkit-hooks` 0.5. No API change.
+
 ## 0.3.9
 
 - Fixed: an ssh link that dropped after a post had started was reported as a failed send, so it could be sent twice. It is now `unknown`; only an ssh that never ran the command is a failure.

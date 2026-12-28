@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.3.1
+## 0.4.0
 
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, and types of that crate are in the public API.
 - Dependency: `rusqlite` 0.41 -> 0.43, with fixes for use-after-free bugs. A consumer that names `rusqlite` types directly moves to 0.43 with this release.
 
 ## 0.3.0

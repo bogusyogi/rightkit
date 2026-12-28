@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-context-runtime"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service."
@@ -20,15 +20,15 @@ llmlingua-onnx = ["dep:tokenizers", "dep:rightkit-onnx"]
 [dependencies]
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
-rightkit-memory-client = { version = "0.3.0", path = "../rightkit-memory-client" }
+rightkit-memory-client = { version = "0.4.0", path = "../rightkit-memory-client" }
 rightkit-search = { version = "0.4.6", path = "../rightkit-search", default-features = false }
-rightkit-memory-store = { version = "0.3.0", path = "../rightkit-memory-store" }
-rightkit-memory-core = { version = "0.3.0", path = "../rightkit-memory-core", features = ["embed"] }
-rightkit-context-protocol = { version = "0.3.0", path = "../rightkit-context-protocol" }
-rightkit-repo-graph = { version = "0.5.0", path = "../rightkit-repo-graph" }
-rightkit-context-core = { version = "0.3.0", path = "../rightkit-context-core" }
-rightkit-context-federation = { version = "0.3.0", path = "../rightkit-context-federation" }
-rightkit-context-provider-sdk = { version = "0.2.1", path = "../rightkit-context-provider-sdk" }
+rightkit-memory-store = { version = "0.4.0", path = "../rightkit-memory-store" }
+rightkit-memory-core = { version = "0.4.0", path = "../rightkit-memory-core", features = ["embed"] }
+rightkit-context-protocol = { version = "0.4.0", path = "../rightkit-context-protocol" }
+rightkit-repo-graph = { version = "0.6.0", path = "../rightkit-repo-graph" }
+rightkit-context-core = { version = "0.4.0", path = "../rightkit-context-core" }
+rightkit-context-federation = { version = "0.4.0", path = "../rightkit-context-federation" }
+rightkit-context-provider-sdk = { version = "0.3.0", path = "../rightkit-context-provider-sdk" }
 rightkit-adapt = { version = "0.2.2", path = "../rightkit-adapt" }
 rightkit-agent-transcript = { version = "0.2.0", path = "../rightkit-agent-transcript" }
 rightkit-db = { version = "0.5.3", features = ["bundled", "hooks"], path = "../rightkit-db" }
@@ -40,7 +40,7 @@ rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process
 rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync" }
 rightkit-file-watch = { version = "0.4.2", path = "../rightkit-file-watch" }
-rightkit-hooks = { version = "0.4.0", path = "../rightkit-hooks" }
+rightkit-hooks = { version = "0.5.0", path = "../rightkit-hooks" }
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
