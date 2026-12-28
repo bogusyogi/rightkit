@@ -66,13 +66,15 @@ impl CommandFolder {
     }
 
     /// The owner's side: up to `max` waiting command files in name order, which is send order
-    /// for files named by [`CommandFolder::send`].
+    /// for files named by [`CommandFolder::send`]. Folders, links and pipes are left out: they
+    /// are not commands and must not take a command's place or block its reader.
     pub fn pending(&self, max: usize) -> Vec<PendingCommand> {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return Vec::new();
         };
         let mut files: Vec<PathBuf> = entries
             .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
             .map(|entry| entry.path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
             .collect();
@@ -880,6 +882,19 @@ mod tests {
         let answer = serde_json::json!({ "status": "applied" });
         assert!(folder.answer("1", &answer, Duration::from_secs(60), |_| {}));
         assert!(dir.join("results").join("1.json").is_file());
+    }
+
+    #[test]
+    fn only_regular_files_take_a_commands_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::create_dir(dir.join("0.json")).unwrap();
+        std::fs::write(dir.join("2.json"), b"{}").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/dev/zero", dir.join("1.json")).unwrap();
+        let pending = CommandFolder::new(dir).pending(1);
+        let stems: Vec<&str> = pending.iter().map(|c| c.stem.as_str()).collect();
+        assert_eq!(stems, ["2"]);
     }
 
     #[test]

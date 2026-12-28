@@ -5,6 +5,7 @@
 //! owner's yes. The command names, the key lists and the effects are the host's.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -284,8 +285,13 @@ impl CommandChannel {
     /// wrapping included.
     fn read_command(&self, file: &Path) -> Option<Vec<u8>> {
         let cap = self.limits.max_bytes.saturating_mul(4).max(64 * 1024);
-        let size = fs::metadata(file).ok()?.len();
-        (size <= u64::try_from(cap).unwrap_or(u64::MAX)).then(|| fs::read(file).ok())?
+        let mut bytes = Vec::new();
+        fs::File::open(file)
+            .ok()?
+            .take(cap as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() <= cap).then_some(bytes)
     }
 
     fn run_owner_command(&self, text: &str, host: &impl CommandHost) -> Option<Outcome> {
