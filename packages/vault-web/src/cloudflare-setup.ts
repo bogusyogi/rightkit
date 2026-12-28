@@ -5,9 +5,15 @@
 // 2. Pasted API token created from Cloudflare's pre-filled permission template URL (verified before use and dropped).
 //
 // All `api.cloudflare.com` calls travel through the same-origin setup relay (`/api/cf-setup/*`) using the user's own
-// bearer token because `api.cloudflare.com` rejects direct browser CORS preflight. The token and the one-time
-// `ENROLMENT_CLAIM_SECRET` are never persisted in localStorage, IndexedDB, state, or URLs, and are discarded once setup
-// finishes or fails.
+// bearer token because `api.cloudflare.com` rejects direct browser CORS preflight.
+//
+// Zero-secret bootstrap contract:
+// - The browser never sends D1 SQL (`/query`) or Worker secrets (`/secrets`) through the relay.
+// - The sync Worker applies its own D1 migrations and generates/stores its own signing secret on first start.
+// - The Worker bundle's SHA-256 digests are verified in the browser before upload.
+// - The vault's public Ed25519 root signing key (`OWNER_ROOT_SIGN_KEY`, produced by RightKit's Rust vault core)
+//   is set as a plain-text Worker binding; `POST /v2/owner/claim` runs directly against the user's Worker as the
+//   final setup step.
 
 import { createStore, type Observable } from "./observable.js";
 
@@ -15,6 +21,7 @@ const CF_AUTHORIZE_URL = "https://dash.cloudflare.com/oauth2/auth";
 const CF_TOKEN_URL = "https://dash.cloudflare.com/oauth2/token";
 const CF_TOKEN_TEMPLATE_BASE = "https://dash.cloudflare.com/profile/api-tokens";
 const PKCE_STORAGE_KEY = "rk.cf_setup.pkce.v1";
+const HEX_64_RE = /^[0-9a-f]{64}$/;
 
 /** Minimal dot-delimited OAuth scopes accepted by Cloudflare's OAuth scope registry for single-owner sync setup. */
 export const CLOUDFLARE_SETUP_SCOPES: readonly string[] = Object.freeze([
@@ -25,7 +32,14 @@ export const CLOUDFLARE_SETUP_SCOPES: readonly string[] = Object.freeze([
   "workers-r2.write",
 ]);
 
-export type CloudflareSetupStep = "idle" | "authorizing" | "choosing_account" | "creating" | "done" | "failed";
+export type CloudflareSetupStep =
+  | "idle"
+  | "authorizing"
+  | "choosing_account"
+  | "connected"
+  | "creating"
+  | "done"
+  | "failed";
 
 export interface CloudflareAccountChoice {
   readonly id: string;
@@ -39,13 +53,8 @@ export interface CloudflareSetupState {
   readonly signInAddress: string;
   /** Populated only when `step === "choosing_account"` because the user has multiple Cloudflare accounts. */
   readonly accounts: readonly CloudflareAccountChoice[];
-}
-
-export interface CloudflareD1Migration {
-  /** Stable migration identifier (for example `"0001_init.sql"`), recorded in `_rk_setup_migrations`. */
-  readonly id: string;
-  /** SQL text applied once to the D1 database. */
-  readonly sql: string;
+  /** Selected Cloudflare account label once `step === "connected"` (never holds credentials). */
+  readonly selectedAccountName: string;
 }
 
 export interface CloudflareWorkerModulePart {
@@ -55,20 +64,21 @@ export interface CloudflareWorkerModulePart {
   readonly contentType: string;
   /** Raw bytes of the module part. */
   readonly content: Uint8Array;
+  /** Expected lowercase 64-character SHA-256 hex digest verified before upload. */
+  readonly sha256: string;
 }
 
 export interface CloudflareWorkerBundle {
   readonly mainModule: string;
   readonly compatibilityDate: string;
   readonly parts: readonly CloudflareWorkerModulePart[];
-  /** Optional ordered D1 migrations shipped alongside the Worker bundle. */
-  readonly migrations?: readonly CloudflareD1Migration[];
 }
 
-export interface CloudflareClaimContext {
-  readonly signInAddress: string;
-  /** One-time claim secret stored as `ENROLMENT_CLAIM_SECRET` on the new Worker; passed once and never persisted. */
-  readonly claimSecret: string;
+export interface CloudflareOwnerClaimInput {
+  /** 64-char lowercase hex Ed25519 public root signing key produced by RightKit's Rust vault core. */
+  readonly ownerRootSignKey: string;
+  /** Signed root RosterEntry JSON (`seq = 1`) produced by RightKit's Rust vault core. */
+  readonly entryJson: string;
 }
 
 export interface CloudflareSetupOptions {
@@ -76,7 +86,7 @@ export interface CloudflareSetupOptions {
   readonly relayBasePath?: string;
   /** Cloudflare OAuth client ID (for PKCE sign-in). Leave empty to disable OAuth until a client is configured. */
   readonly oauthClientId: string;
-  /** Registered OAuth redirect URI on this web app's origin (for example `https://vault.example.com/`). */
+  /** Registered OAuth redirect URI on the setup route (for example `https://vault.example.com/setup`). */
   readonly redirectUri: string;
   /** Exact dot-delimited scopes (defaults to `CLOUDFLARE_SETUP_SCOPES`). */
   readonly scopes?: readonly string[];
@@ -88,15 +98,19 @@ export interface CloudflareSetupOptions {
   readonly workerName: string;
   readonly databaseName: string;
   readonly bucketName: string;
-  /** Ordered D1 SQL migrations applied idempotently (optional if supplied by `loadWorkerBundle().migrations`). */
-  readonly migrations?: readonly CloudflareD1Migration[];
-  /** Lazy loader returning the compiled Rust sync Worker bundle parts (main JS + WASM). */
+  /** Lazy loader returning the compiled Rust sync Worker bundle parts (with declared SHA-256 hashes). */
   readonly loadWorkerBundle: () => Promise<CloudflareWorkerBundle>;
   /**
-   * Called once right after the new sync Worker passes its health check, receiving the one-time `claimSecret`
-   * so the caller can complete `POST /v2/owner/claim` immediately. Never persisted in state or storage.
+   * Optional callback that supplies the Rust vault core's root signing key + signed claim entry right after
+   * account selection. When omitted, setup pauses at `step: "connected"` until the caller invokes
+   * `provisionAndClaim(ownerClaim)` (allowing Cloudflare sign-in before master password / vault creation).
    */
-  readonly onClaimReady: (context: CloudflareClaimContext) => Promise<void>;
+  readonly prepareOwnerClaim?: () => Promise<CloudflareOwnerClaimInput>;
+  /**
+   * Optional callback invoked once `POST /v2/owner/claim` succeeds with the verified `signInAddress`
+   * (for example to pin `syncOrigin` in the vault worker).
+   */
+  readonly onClaimed?: (signInAddress: string) => Promise<void>;
   /** Label shown in Cloudflare's pre-filled API token template. */
   readonly tokenTemplateName?: string;
   /** Optional overrides for testing. */
@@ -110,10 +124,19 @@ export interface CloudflareSetupOptions {
 export interface CloudflareSetup extends Observable<CloudflareSetupState> {
   connect(): Promise<void>;
   connectWithToken(token: string): Promise<void>;
-  /** Continues provisioning after `step === "choosing_account"` with the account ID the user chose. */
+  /** Selects which Cloudflare account to use when `step === "choosing_account"`. */
   selectAccount(accountId: string): Promise<void>;
-  /** Completes an OAuth redirect callback if `url` carries `?code=...&state=...`. Returns `true` if handled. */
+  /**
+   * Provisions D1, R2, and the verified Worker bundle on the connected Cloudflare account, checks `/v2/sync/health`,
+   * and executes `POST /v2/owner/claim` as the final step. Returns the verified `signInAddress`.
+   */
+  provisionAndClaim(ownerClaim: CloudflareOwnerClaimInput): Promise<string>;
+  /** Completes an OAuth redirect callback if `url` carries `?code=...&state=...` or `?error=...`. */
   finishCallback(url: string): Promise<boolean>;
+  /** Returns true if `url` carries an OAuth callback query parameter (`code` or `error`). */
+  hasPendingCallback(url: string): boolean;
+  /** Discards any in-memory token and resets to `idle`. */
+  reset(): void;
   readonly tokenTemplateUrl: string;
 }
 
@@ -123,16 +146,15 @@ function base64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function randomBytes(length: number): Uint8Array {
-  const out = new Uint8Array(length);
-  crypto.getRandomValues(out);
+function toHexLower(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i]!.toString(16).padStart(2, "0");
   return out;
 }
 
-function randomHex(byteCount: number): string {
-  const bytes = randomBytes(byteCount);
-  let out = "";
-  for (let i = 0; i < bytes.length; i++) out += bytes[i]!.toString(16).padStart(2, "0");
+function randomBytes(length: number): Uint8Array {
+  const out = new Uint8Array(length);
+  crypto.getRandomValues(out);
   return out;
 }
 
@@ -143,6 +165,24 @@ export async function generatePkcePair(): Promise<{ verifier: string; challenge:
   const challenge = base64Url(digest);
   const state = base64Url(randomBytes(24));
   return { verifier, challenge, state };
+}
+
+/** Verifies the SHA-256 digest of every part in a Worker bundle before upload. Throws on any mismatch. */
+export async function verifyWorkerBundleHashes(bundle: CloudflareWorkerBundle): Promise<void> {
+  if (!bundle.mainModule || bundle.parts.length === 0) {
+    throw new Error("Sync service bundle is empty.");
+  }
+  for (const part of bundle.parts) {
+    if (!HEX_64_RE.test(part.sha256)) {
+      throw new Error(`Sync service bundle has an invalid integrity hash for ${part.name}.`);
+    }
+    const copy = new Uint8Array(part.content.byteLength);
+    copy.set(part.content);
+    const actual = toHexLower(new Uint8Array(await crypto.subtle.digest("SHA-256", copy)));
+    if (actual !== part.sha256) {
+      throw new Error(`Sync service bundle integrity check failed for ${part.name}.`);
+    }
+  }
 }
 
 /** Builds Cloudflare's dashboard API token template URL with the minimum setup permissions pre-selected. */
@@ -160,10 +200,6 @@ interface CfEnvelope<T> {
   readonly success?: boolean;
   readonly result?: T;
   readonly errors?: ReadonlyArray<{ readonly code?: number; readonly message?: string }>;
-}
-
-interface D1QueryResultRow {
-  readonly results?: ReadonlyArray<Record<string, unknown>>;
 }
 
 function cfErrorMessage(status: number, body: CfEnvelope<unknown> | null, fallback: string): string {
@@ -188,10 +224,23 @@ function defaultStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> |
   }
 }
 
+function assertExactOrigin(res: Response, expectedOrigin: string): void {
+  if (!res.url) return;
+  let actualOrigin: string;
+  try {
+    actualOrigin = new URL(res.url).origin;
+  } catch {
+    throw new Error("Sync service answered from an unreadable origin.");
+  }
+  if (actualOrigin !== expectedOrigin) {
+    throw new Error("Sync service redirected to an unexpected origin.");
+  }
+}
+
 /**
  * Creates a `CloudflareSetup` controller implementing OAuth PKCE sign-in, token fallback, account selection when
- * multiple accounts exist, idempotent D1 migrations, existing-Worker protection, Worker/R2/secrets provisioning,
- * health verification, and one-time claim secret handoff via `onClaimReady`.
+ * multiple accounts exist, Worker bundle SHA-256 verification before upload, zero-secret D1/R2/Worker provisioning,
+ * health verification, and final one-time owner claim pinned to `OWNER_ROOT_SIGN_KEY`.
  */
 export function createCloudflareSetup(options: CloudflareSetupOptions): CloudflareSetup {
   const relayBase = (options.relayBasePath ?? "/api/cf-setup").replace(/\/+$/, "");
@@ -211,10 +260,12 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     error: "",
     signInAddress: "",
     accounts: [],
+    selectedAccountName: "",
   });
 
-  // Held in closure memory ONLY while waiting for the user to pick one of multiple Cloudflare accounts.
+  // Held in closure memory ONLY between connect/selectAccount and provisionAndClaim; never persisted.
   let pendingToken: string | null = null;
+  let selectedAccount: CloudflareAccountChoice | null = null;
 
   async function relayJson<T>(
     token: string,
@@ -235,6 +286,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       method,
       headers,
       body: encoded,
+      redirect: "error",
     });
     const data = await parseJsonSafe<CfEnvelope<T>>(res);
     return { status: res.status, ok: res.ok && data?.success !== false, data };
@@ -257,52 +309,6 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       throw new Error(cfErrorMessage(created.status, created.data, "Could not create the D1 database"));
     }
     return created.data.result.uuid;
-  }
-
-  async function applyMigrationsIdempotently(
-    token: string,
-    accountId: string,
-    dbUuid: string,
-    migrations: readonly CloudflareD1Migration[],
-  ): Promise<void> {
-    if (migrations.length === 0) {
-      throw new Error("No database migrations were supplied for sync setup.");
-    }
-    const queryPath = `/accounts/${accountId}/d1/database/${dbUuid}/query`;
-    const initTable = await relayJson<unknown>(token, "POST", queryPath, {
-      sql: "CREATE TABLE IF NOT EXISTS _rk_setup_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL);",
-    });
-    if (!initTable.ok) {
-      throw new Error(cfErrorMessage(initTable.status, initTable.data, "Could not prepare migration tracking table"));
-    }
-
-    const existing = await relayJson<ReadonlyArray<D1QueryResultRow>>(token, "POST", queryPath, {
-      sql: "SELECT id FROM _rk_setup_migrations;",
-    });
-    if (!existing.ok) {
-      throw new Error(cfErrorMessage(existing.status, existing.data, "Could not inspect applied database migrations"));
-    }
-    const applied = new Set<string>();
-    const rows = existing.data?.result?.[0]?.results ?? [];
-    for (const row of rows) {
-      if (typeof row["id"] === "string") applied.add(row["id"]);
-    }
-
-    for (const migration of migrations) {
-      if (applied.has(migration.id)) continue;
-      const run = await relayJson<unknown>(token, "POST", queryPath, { sql: migration.sql });
-      if (!run.ok) {
-        throw new Error(cfErrorMessage(run.status, run.data, `Could not apply database migration ${migration.id}`));
-      }
-      const mark = await relayJson<unknown>(token, "POST", queryPath, {
-        sql: "INSERT OR IGNORE INTO _rk_setup_migrations (id, applied_at) VALUES (?, ?);",
-        params: [migration.id, Date.now()],
-      });
-      if (!mark.ok) {
-        throw new Error(cfErrorMessage(mark.status, mark.data, `Could not record database migration ${migration.id}`));
-      }
-      applied.add(migration.id);
-    }
   }
 
   async function ensureR2Bucket(token: string, accountId: string): Promise<void> {
@@ -338,18 +344,25 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         Authorization: `Bearer ${token}`,
         Accept: "application/json",
       },
+      redirect: "error",
     });
     if (res.status === 404) return;
     if (res.ok) {
       throw new Error(
-        `A sync service named "${options.workerName}" already exists in this Cloudflare account. Existing secrets and Worker code were not modified.`,
+        `A sync service named "${options.workerName}" already exists in this Cloudflare account. Existing data and Worker code were not modified.`,
       );
     }
     const data = await parseJsonSafe<CfEnvelope<unknown>>(res);
     throw new Error(cfErrorMessage(res.status, data, "Could not check whether the sync Worker already exists"));
   }
 
-  async function uploadWorker(token: string, accountId: string, dbUuid: string, bundle: CloudflareWorkerBundle): Promise<void> {
+  async function uploadWorker(
+    token: string,
+    accountId: string,
+    dbUuid: string,
+    bundle: CloudflareWorkerBundle,
+    ownerRootSignKey: string,
+  ): Promise<void> {
     const metadata = {
       main_module: bundle.mainModule,
       compatibility_date: bundle.compatibilityDate,
@@ -362,6 +375,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         { type: "plain_text", name: "ALLOWED_APPS", text: options.appId },
         { type: "plain_text", name: "RECOVERY_APP", text: options.appId },
         { type: "plain_text", name: "WEB_ORIGINS", text: options.webOrigin },
+        { type: "plain_text", name: "OWNER_ROOT_SIGN_KEY", text: ownerRootSignKey },
         { type: "plain_text", name: "RATE_LIMIT_PER_MINUTE", text: "1200" },
         { type: "plain_text", name: "ACCOUNT_STORAGE_CAP_BYTES", text: "262144000" },
         { type: "plain_text", name: "FILE_STORAGE_CAP_BYTES", text: "1073741824" },
@@ -384,6 +398,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         Accept: "application/json",
       },
       body: form,
+      redirect: "error",
     });
     const data = await parseJsonSafe<CfEnvelope<unknown>>(res);
     if (!res.ok || data?.success === false) {
@@ -391,13 +406,19 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     }
   }
 
-  async function waitForHealth(workerOrigin: string): Promise<void> {
+  async function waitForHealth(workerOrigin: string): Promise<{ claimed: boolean }> {
     for (let attempt = 0; attempt < healthAttempts; attempt++) {
       try {
-        const res = await fetchImpl(`${workerOrigin}/v2/sync/health`, { method: "GET" });
+        const res = await fetchImpl(`${workerOrigin}/v2/sync/health`, {
+          method: "GET",
+          redirect: "error",
+        });
+        assertExactOrigin(res, workerOrigin);
         if (res.ok) {
-          const json = await parseJsonSafe<{ ok?: boolean }>(res);
-          if (json?.ok === true) return;
+          const json = await parseJsonSafe<{ ok?: boolean; claimed?: boolean }>(res);
+          if (json?.ok === true) {
+            return { claimed: json.claimed === true };
+          }
         }
       } catch {
         // Worker edge route may still be propagating.
@@ -409,17 +430,55 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     throw new Error("The sync service was created, but its health check did not answer yet. Try again in a moment.");
   }
 
-  async function provisionAccount(token: string, accountId: string): Promise<void> {
-    state.set({ step: "creating", busy: true, error: "", signInAddress: "", accounts: [] });
+  async function runOwnerClaim(workerOrigin: string, entryJson: string): Promise<void> {
+    let parsedEntry: unknown;
     try {
-      // 1. Refuse to overwrite an existing Worker or rotate its live secrets.
-      await assertWorkerDoesNotExist(token, accountId);
+      parsedEntry = JSON.parse(entryJson);
+    } catch {
+      throw new Error("Owner claim entry from the vault core was not valid JSON.");
+    }
+    const res = await fetchImpl(`${workerOrigin}/v2/owner/claim`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ app: options.appId, entry: parsedEntry }),
+      redirect: "error",
+    });
+    assertExactOrigin(res, workerOrigin);
+    const json = await parseJsonSafe<{ outcome?: string; error?: { message?: string } }>(res);
+    if (!res.ok || json?.outcome !== "claimed") {
+      const detail = json?.error?.message ? `: ${json.error.message}` : "";
+      throw new Error(`Could not claim ownership of the sync service (HTTP ${res.status})${detail}`);
+    }
+  }
+
+  async function provisionAccount(
+    token: string,
+    account: CloudflareAccountChoice,
+    ownerClaim: CloudflareOwnerClaimInput,
+  ): Promise<string> {
+    if (!HEX_64_RE.test(ownerClaim.ownerRootSignKey)) {
+      throw new Error("Owner root signing key must be 64 lower-case hex characters.");
+    }
+    state.set({
+      step: "creating",
+      busy: true,
+      error: "",
+      signInAddress: "",
+      accounts: [],
+      selectedAccountName: account.name,
+    });
+    try {
+      // 1. Refuse to overwrite an existing Worker.
+      await assertWorkerDoesNotExist(token, account.id);
 
       // 2. Check workers.dev subdomain.
       const subRes = await relayJson<{ subdomain?: string }>(
         token,
         "GET",
-        `/accounts/${accountId}/workers/subdomain`,
+        `/accounts/${account.id}/workers/subdomain`,
       );
       const subdomain = subRes.data?.result?.subdomain;
       if (!subRes.ok || !subdomain) {
@@ -428,67 +487,108 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         );
       }
 
-      // 3. Load Worker bundle (which may carry the canonical migrations) and create/migrate D1.
+      // 3. Load the shipped Worker bundle and verify EVERY part's SHA-256 hash before upload.
       const bundle = await options.loadWorkerBundle();
-      const migrations = (bundle.migrations && bundle.migrations.length > 0 ? bundle.migrations : options.migrations) ?? [];
-      const dbUuid = await ensureD1Database(token, accountId);
-      await applyMigrationsIdempotently(token, accountId, dbUuid, migrations);
+      await verifyWorkerBundleHashes(bundle);
 
-      // 4. Create (or reuse) R2 bucket.
-      await ensureR2Bucket(token, accountId);
+      // 4. Create (or reuse) D1 database and R2 bucket (no SQL or secrets ever cross the relay).
+      const dbUuid = await ensureD1Database(token, account.id);
+      await ensureR2Bucket(token, account.id);
 
-      // 5. Upload Worker module + bindings + vars.
-      await uploadWorker(token, accountId, dbUuid, bundle);
+      // 5. Upload Worker module + bindings + public OWNER_ROOT_SIGN_KEY var.
+      await uploadWorker(token, account.id, dbUuid, bundle, ownerClaim.ownerRootSignKey);
 
-      // 6. Set fresh per-deployment secrets.
-      const jwtSecret = randomHex(32);
-      const claimSecret = randomHex(32);
-      for (const [name, text] of [
-        ["SYNC_JWT_SECRET", jwtSecret],
-        ["ENROLMENT_CLAIM_SECRET", claimSecret],
-      ] as const) {
-        const sec = await relayJson<unknown>(
-          token,
-          "PUT",
-          `/accounts/${accountId}/workers/scripts/${options.workerName}/secrets`,
-          { name, text, type: "secret_text" },
-        );
-        if (!sec.ok) {
-          throw new Error(cfErrorMessage(sec.status, sec.data, `Could not set Worker secret ${name}`));
-        }
-      }
-
-      // 7. Enable workers.dev subdomain on the script.
+      // 6. Enable workers.dev subdomain on the script.
       const en = await relayJson<unknown>(
         token,
         "POST",
-        `/accounts/${accountId}/workers/scripts/${options.workerName}/subdomain`,
+        `/accounts/${account.id}/workers/scripts/${options.workerName}/subdomain`,
         { enabled: true },
       );
       if (!en.ok) {
         throw new Error(cfErrorMessage(en.status, en.data, "Could not enable the workers.dev address"));
       }
 
-      // 8. Verify health route, then hand the one-time claim secret to the caller once to claim ownership.
+      // 7. Health check triggers Worker self-migration + self-generated signing secret in D1.
       const signInAddress = `https://${options.workerName}.${subdomain}.workers.dev`;
-      await waitForHealth(signInAddress);
-      await options.onClaimReady({ signInAddress, claimSecret });
+      const health = await waitForHealth(signInAddress);
+      if (health.claimed) {
+        throw new Error("This sync service has already been claimed by another vault.");
+      }
 
-      state.set({ step: "done", busy: false, error: "", signInAddress, accounts: [] });
+      // 8. Final setup step: run the one-time owner claim signed by the vault's Rust root signing key.
+      await runOwnerClaim(signInAddress, ownerClaim.entryJson);
+      await options.onClaimed?.(signInAddress);
+
+      pendingToken = null;
+      selectedAccount = null;
+      state.set({
+        step: "done",
+        busy: false,
+        error: "",
+        signInAddress,
+        accounts: [],
+        selectedAccountName: account.name,
+      });
+      return signInAddress;
     } catch (err) {
+      pendingToken = null;
+      selectedAccount = null;
+      const message = err instanceof Error ? err.message : "Cloudflare setup failed.";
       state.set({
         step: "failed",
         busy: false,
-        error: err instanceof Error ? err.message : "Cloudflare setup failed.",
+        error: message,
         signInAddress: "",
         accounts: [],
+        selectedAccountName: "",
       });
+      throw err instanceof Error ? err : new Error(message);
     }
+  }
+
+  async function finalizeAccountSelection(token: string, account: CloudflareAccountChoice): Promise<void> {
+    if (options.prepareOwnerClaim) {
+      try {
+        const ownerClaim = await options.prepareOwnerClaim();
+        await provisionAccount(token, account, ownerClaim);
+      } catch (err) {
+        if (state.getState().step !== "failed") {
+          state.set({
+            step: "failed",
+            busy: false,
+            error: err instanceof Error ? err.message : "Cloudflare setup failed.",
+            signInAddress: "",
+            accounts: [],
+            selectedAccountName: "",
+          });
+        }
+      }
+      return;
+    }
+    pendingToken = token;
+    selectedAccount = account;
+    state.set({
+      step: "connected",
+      busy: false,
+      error: "",
+      signInAddress: "",
+      accounts: [],
+      selectedAccountName: account.name,
+    });
   }
 
   async function startWithToken(token: string, verifyUserToken: boolean): Promise<void> {
     pendingToken = null;
-    state.set({ step: "creating", busy: true, error: "", signInAddress: "", accounts: [] });
+    selectedAccount = null;
+    state.set({
+      step: "authorizing",
+      busy: true,
+      error: "",
+      signInAddress: "",
+      accounts: [],
+      selectedAccountName: "",
+    });
     try {
       if (verifyUserToken) {
         const verified = await relayJson<{ status?: string }>(token, "GET", "/user/tokens/verify");
@@ -513,19 +613,28 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
 
       if (choices.length > 1) {
         pendingToken = token;
-        state.set({ step: "choosing_account", busy: false, error: "", signInAddress: "", accounts: choices });
+        state.set({
+          step: "choosing_account",
+          busy: false,
+          error: "",
+          signInAddress: "",
+          accounts: choices,
+          selectedAccountName: "",
+        });
         return;
       }
 
-      await provisionAccount(token, choices[0]!.id);
+      await finalizeAccountSelection(token, choices[0]!);
     } catch (err) {
       pendingToken = null;
+      selectedAccount = null;
       state.set({
         step: "failed",
         busy: false,
         error: err instanceof Error ? err.message : "Cloudflare setup failed.",
         signInAddress: "",
         accounts: [],
+        selectedAccountName: "",
       });
     }
   }
@@ -535,8 +644,31 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     getState: state.getState,
     tokenTemplateUrl,
 
+    hasPendingCallback(callbackUrl: string): boolean {
+      try {
+        const parsed = new URL(callbackUrl);
+        return parsed.searchParams.has("code") || parsed.searchParams.has("error");
+      } catch {
+        return false;
+      }
+    },
+
+    reset(): void {
+      pendingToken = null;
+      selectedAccount = null;
+      state.set({
+        step: "idle",
+        busy: false,
+        error: "",
+        signInAddress: "",
+        accounts: [],
+        selectedAccountName: "",
+      });
+    },
+
     async connect(): Promise<void> {
       pendingToken = null;
+      selectedAccount = null;
       if (!options.oauthClientId.trim()) {
         state.set({
           step: "failed",
@@ -544,10 +676,18 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           error: "Cloudflare sign-in is not configured in this build. Use a Cloudflare API token instead.",
           signInAddress: "",
           accounts: [],
+          selectedAccountName: "",
         });
         return;
       }
-      state.set({ step: "authorizing", busy: true, error: "", signInAddress: "", accounts: [] });
+      state.set({
+        step: "authorizing",
+        busy: true,
+        error: "",
+        signInAddress: "",
+        accounts: [],
+        selectedAccountName: "",
+      });
       try {
         const { verifier, challenge, state: csrf } = await generatePkcePair();
         storage?.setItem(PKCE_STORAGE_KEY, JSON.stringify({ verifier, state: csrf }));
@@ -568,6 +708,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           error: err instanceof Error ? err.message : "Could not start Cloudflare sign-in.",
           signInAddress: "",
           accounts: [],
+          selectedAccountName: "",
         });
       }
     },
@@ -576,16 +717,49 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       const token = pendingToken;
       const current = state.getState();
       if (!token || current.step !== "choosing_account") {
-        state.set({ step: "failed", busy: false, error: "Sign-in session expired. Start again.", signInAddress: "", accounts: [] });
+        state.set({
+          step: "failed",
+          busy: false,
+          error: "Sign-in session expired. Start again.",
+          signInAddress: "",
+          accounts: [],
+          selectedAccountName: "",
+        });
         return;
       }
-      if (!current.accounts.some((a) => a.id === accountId)) {
-        state.set({ step: "failed", busy: false, error: "Unknown Cloudflare account selected.", signInAddress: "", accounts: [] });
+      const chosen = current.accounts.find((a) => a.id === accountId);
+      if (!chosen) {
+        state.set({
+          step: "failed",
+          busy: false,
+          error: "Unknown Cloudflare account selected.",
+          signInAddress: "",
+          accounts: [],
+          selectedAccountName: "",
+        });
         pendingToken = null;
         return;
       }
       pendingToken = null;
-      await provisionAccount(token, accountId);
+      await finalizeAccountSelection(token, chosen);
+    },
+
+    async provisionAndClaim(ownerClaim: CloudflareOwnerClaimInput): Promise<string> {
+      const token = pendingToken;
+      const account = selectedAccount;
+      if (!token || !account || state.getState().step !== "connected") {
+        const msg = "Cloudflare connection expired. Connect Cloudflare again.";
+        state.set({
+          step: "failed",
+          busy: false,
+          error: msg,
+          signInAddress: "",
+          accounts: [],
+          selectedAccountName: "",
+        });
+        throw new Error(msg);
+      }
+      return provisionAccount(token, account, ownerClaim);
     },
 
     async finishCallback(callbackUrl: string): Promise<boolean> {
@@ -600,12 +774,26 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
 
       if (errParam) {
         const desc = parsed.searchParams.get("error_description") || errParam;
-        state.set({ step: "failed", busy: false, error: `Cloudflare sign-in was cancelled: ${desc}`, signInAddress: "", accounts: [] });
+        state.set({
+          step: "failed",
+          busy: false,
+          error: `Cloudflare sign-in was cancelled: ${desc}`,
+          signInAddress: "",
+          accounts: [],
+          selectedAccountName: "",
+        });
         return true;
       }
 
       if (!rawSaved) {
-        state.set({ step: "failed", busy: false, error: "Sign-in session expired. Start again.", signInAddress: "", accounts: [] });
+        state.set({
+          step: "failed",
+          busy: false,
+          error: "Sign-in session expired. Start again.",
+          signInAddress: "",
+          accounts: [],
+          selectedAccountName: "",
+        });
         return true;
       }
 
@@ -613,16 +801,37 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       try {
         saved = JSON.parse(rawSaved) as { verifier?: string; state?: string };
       } catch {
-        state.set({ step: "failed", busy: false, error: "Sign-in session was unreadable. Start again.", signInAddress: "", accounts: [] });
+        state.set({
+          step: "failed",
+          busy: false,
+          error: "Sign-in session was unreadable. Start again.",
+          signInAddress: "",
+          accounts: [],
+          selectedAccountName: "",
+        });
         return true;
       }
 
       if (!saved.verifier || !saved.state || saved.state !== returnedState) {
-        state.set({ step: "failed", busy: false, error: "Cloudflare sign-in state did not match. Start again.", signInAddress: "", accounts: [] });
+        state.set({
+          step: "failed",
+          busy: false,
+          error: "Cloudflare sign-in state did not match. Start again.",
+          signInAddress: "",
+          accounts: [],
+          selectedAccountName: "",
+        });
         return true;
       }
 
-      state.set({ step: "authorizing", busy: true, error: "", signInAddress: "", accounts: [] });
+      state.set({
+        step: "authorizing",
+        busy: true,
+        error: "",
+        signInAddress: "",
+        accounts: [],
+        selectedAccountName: "",
+      });
       let accessToken: string;
       try {
         const tokRes = await fetchImpl(CF_TOKEN_URL, {
@@ -635,11 +844,19 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
             redirect_uri: options.redirectUri,
             code_verifier: saved.verifier,
           }).toString(),
+          redirect: "error",
         });
         const tokJson = await parseJsonSafe<{ access_token?: string; error_description?: string; error?: string }>(tokRes);
         if (!tokRes.ok || !tokJson?.access_token) {
           const reason = tokJson?.error_description || tokJson?.error || `HTTP ${tokRes.status}`;
-          state.set({ step: "failed", busy: false, error: `Cloudflare token exchange failed: ${reason}`, signInAddress: "", accounts: [] });
+          state.set({
+            step: "failed",
+            busy: false,
+            error: `Cloudflare token exchange failed: ${reason}`,
+            signInAddress: "",
+            accounts: [],
+            selectedAccountName: "",
+          });
           return true;
         }
         accessToken = tokJson.access_token;
@@ -650,6 +867,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           error: `Cloudflare token exchange failed: ${err instanceof Error ? err.message : "network error"}`,
           signInAddress: "",
           accounts: [],
+          selectedAccountName: "",
         });
         return true;
       }
@@ -661,7 +879,14 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     async connectWithToken(rawToken: string): Promise<void> {
       const token = rawToken.trim();
       if (token.length < 10) {
-        state.set({ step: "failed", busy: false, error: "Paste a valid Cloudflare API token.", signInAddress: "", accounts: [] });
+        state.set({
+          step: "failed",
+          busy: false,
+          error: "Paste a valid Cloudflare API token.",
+          signInAddress: "",
+          accounts: [],
+          selectedAccountName: "",
+        });
         return;
       }
       await startWithToken(token, true);

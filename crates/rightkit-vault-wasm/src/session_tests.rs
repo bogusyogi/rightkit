@@ -601,3 +601,56 @@ fn prf_seal_open_round_trip_and_refusals() -> TestRes {
         "stale PRF root key was not refused with StalePrf",
     )
 }
+
+#[test]
+fn prepare_owner_claim_uses_rust_root_key_and_is_idempotent_across_retries() -> TestRes {
+    let s = Session::create("correct-horse-battery-staple", "dev_initial")?;
+    let first_json = s.core.prepare_owner_claim(None, None)?;
+    let first: Value = serde_json::from_str(&first_json)?;
+
+    let account = first
+        .get("account")
+        .and_then(Value::as_str)
+        .ok_or("missing account")?;
+    let device_id = first
+        .get("deviceId")
+        .and_then(Value::as_str)
+        .ok_or("missing deviceId")?;
+    let sign_key = first
+        .get("ownerRootSignKey")
+        .and_then(Value::as_str)
+        .ok_or("missing ownerRootSignKey")?;
+    let entry_json = first
+        .get("entryJson")
+        .and_then(Value::as_str)
+        .ok_or("missing entryJson")?;
+    let device_keys_json = first
+        .get("deviceKeys")
+        .ok_or("missing deviceKeys")?
+        .to_string();
+
+    ensure(sign_key.len() == 64, "ownerRootSignKey must be 64 hex chars")?;
+    let entry: Value = serde_json::from_str(entry_json)?;
+    ensure(entry.get("seq") == Some(&json!(1)), "root entry seq must be 1")?;
+    ensure(entry.get("account") == Some(&json!(account)), "entry account mismatch")?;
+    ensure(entry.get("device") == Some(&json!(device_id)), "entry device mismatch")?;
+    ensure(entry.get("sign_key") == Some(&json!(sign_key)), "entry sign_key mismatch")?;
+
+    // Re-running with the stored sealed deviceKeys MUST reuse the exact same root signing key.
+    let second_json = s
+        .core
+        .prepare_owner_claim(Some(device_id), Some(&device_keys_json))?;
+    let second: Value = serde_json::from_str(&second_json)?;
+    ensure(
+        second.get("deviceId") == Some(&json!(device_id)),
+        "retry deviceId changed",
+    )?;
+    ensure(
+        second.get("ownerRootSignKey") == Some(&json!(sign_key)),
+        "retry ownerRootSignKey changed",
+    )?;
+    ensure(
+        second.get("entryJson") == Some(&json!(entry_json)),
+        "retry entryJson changed",
+    )
+}

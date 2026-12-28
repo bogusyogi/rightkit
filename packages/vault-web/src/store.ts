@@ -52,6 +52,7 @@ export const SYNC_KEYS = {
   pin: "pin",
   recovery: "recoveryRecord",
   generation: "generation",
+  origin: "syncOrigin",
 } as const;
 
 /** What the `sync` store holds. Each field is absent until this browser has joined, or has started a recovery. */
@@ -60,6 +61,7 @@ export interface SyncRecords {
   readonly deviceKeys?: Envelope;
   readonly pin?: SyncPin;
   readonly recoveryRecord?: string;
+  readonly syncOrigin?: string;
 }
 
 /** What a sync step leaves to be stored. */
@@ -100,6 +102,16 @@ export class StoreError extends Error {
 function check<T>(value: unknown, guard: (v: unknown) => v is T, what: string): T {
   if (!guard(value)) throw new StoreError("invalid", `Refused to store or read a ${what} that is not ciphertext-only.`);
   return value;
+}
+
+function isSyncOriginValue(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 256) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && parsed.origin === value && parsed.username === "" && parsed.password === "";
+  } catch {
+    return false;
+  }
 }
 
 const staleError = (): StoreError => new StoreError("stale", "This vault changed in another tab. Unlock it again.");
@@ -221,12 +233,39 @@ export class CiphertextStore {
       const keys = await get(SYNC_KEYS.deviceKeys);
       const pin = await get(SYNC_KEYS.pin);
       const record = await get(SYNC_KEYS.recovery);
+      const origin = await get(SYNC_KEYS.origin);
       return {
         syncState: state === undefined ? undefined : check(state, isSyncText, "sync state"),
         deviceKeys: keys === undefined ? undefined : check(keys, isEnvelope, "device keys"),
         pin: pin === undefined ? undefined : check(pin, isSyncPin, "pin"),
         recoveryRecord: record === undefined ? undefined : check(record, isSyncText, "recovery record"),
+        ...(origin === undefined ? {} : { syncOrigin: check(origin, isSyncOriginValue, "sync origin") }),
       };
+    });
+  }
+
+  /** Persist the root device identity produced by Rust core (`meta.deviceId`, sealed `deviceKeys`, and `pin`). */
+  saveOwnerClaim(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
+    return this.alone(async () => {
+      check(meta, isVaultMeta, "vault header");
+      check(deviceKeys, isEnvelope, "device keys");
+      check(pin, isSyncPin, "pin");
+      const held = await this.readMetaNow();
+      if (held === undefined || held.vaultId !== meta.vaultId) throw staleError();
+      const generation = await this.writeNext([
+        { op: "put", store: "meta", key: META_KEY, value: meta },
+        { op: "put", store: "sync", key: SYNC_KEYS.deviceKeys, value: deviceKeys },
+        { op: "put", store: "sync", key: SYNC_KEYS.pin, value: pin },
+      ]);
+      this.seen = { vaultId: meta.vaultId, generation };
+    });
+  }
+
+  /** Store the pinned bare https sync origin for this vault. */
+  setSyncOrigin(origin: string): Promise<void> {
+    return this.alone(async () => {
+      check(origin, isSyncOriginValue, "sync origin");
+      await this.backend.write([{ op: "put", store: "sync", key: SYNC_KEYS.origin, value: origin }]);
     });
   }
 

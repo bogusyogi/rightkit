@@ -3,8 +3,9 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use js_sys::Uint8Array;
@@ -12,7 +13,8 @@ use rightkit_vault_sync::{
     Action, DeviceId, Hash, Roster, RosterEntry, SignedCheckpoint, ZERO_HASH,
 };
 use rightkit_vault_sync_server::{
-    decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
+    decode_hash_hex, decode_stored_op, encode_hash_hex, is_duplicate_column_error,
+    make_ddl_idempotent, split_sql_statements, AdmissionSnapshot, AppendRosterResult,
     AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState, CheckpointPrefetch,
     ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
     EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
@@ -21,12 +23,16 @@ use rightkit_vault_sync_server::{
     RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult, Result,
     RosterAppendSnapshot, RosterHead, RosterPage, RosterWriteGuard, Scope, ServerError,
     StoredCheckpointRow, StoredLogRow, StoredV1Record, SyncStore, ZoneCommitResult, ZoneInfo,
-    ZoneSavePolicy, ZoneSavePrefetch, ZoneWriteOutcome, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
+    ZoneSavePolicy, ZoneSavePrefetch, ZoneWriteOutcome, CREATE_MIGRATIONS_TABLE_SQL,
+    MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
+use crate::migrations::EMBEDDED_MIGRATIONS;
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
 use worker::D1Database;
+
+static MIGRATED: AtomicBool = AtomicBool::new(false);
 
 /// Cloudflare D1-backed [`SyncStore`].
 pub struct D1SyncStore {
@@ -40,6 +46,56 @@ impl D1SyncStore {
 
     pub(crate) fn db(&self) -> &D1Database {
         &self.db
+    }
+
+    /// Apply all embedded D1 migrations idempotently on first isolate start.
+    /// Subsequent requests on the same isolate skip D1 completely via `MIGRATED`.
+    /// Simultaneous cold starts on separate isolates converge cleanly because every DDL
+    /// statement is rewritten with `IF NOT EXISTS`, duplicate `ALTER TABLE ... ADD COLUMN`
+    /// errors are ignored, and `_rk_migrations` records each ID via `INSERT OR IGNORE`.
+    pub async fn ensure_migrated(&self, now_ms: i64) -> Result<()> {
+        if MIGRATED.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.db
+            .prepare(CREATE_MIGRATIONS_TABLE_SQL)
+            .run()
+            .await
+            .map_err(d1_err)?;
+
+        let applied_rows: Vec<MigrationIdRow> = self
+            .db
+            .prepare("SELECT id FROM _rk_migrations")
+            .all()
+            .await
+            .map_err(d1_err)?
+            .results()
+            .map_err(d1_err)?;
+        let applied: BTreeSet<String> = applied_rows.into_iter().map(|r| r.id).collect();
+
+        for &(id, sql) in EMBEDDED_MIGRATIONS {
+            if applied.contains(id) {
+                continue;
+            }
+            for raw_stmt in split_sql_statements(sql) {
+                let stmt = make_ddl_idempotent(&raw_stmt);
+                if let Err(err) = self.db.prepare(&stmt).run().await {
+                    if !is_duplicate_column_error(&err.to_string()) {
+                        return Err(d1_err(err));
+                    }
+                }
+            }
+            self.db
+                .prepare("INSERT OR IGNORE INTO _rk_migrations (id, applied_at) VALUES (?1, ?2)")
+                .bind(&[JsValue::from_str(id), d1_i64(now_ms)?])
+                .map_err(d1_err)?
+                .run()
+                .await
+                .map_err(d1_err)?;
+        }
+
+        MIGRATED.store(true, Ordering::Release);
+        Ok(())
     }
 }
 
@@ -233,6 +289,16 @@ struct CountRow {
 struct OwnerRow {
     app: String,
     account_id: String,
+}
+
+#[derive(Deserialize)]
+struct SecretRow {
+    jwt_secret: String,
+}
+
+#[derive(Deserialize)]
+struct MigrationIdRow {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -1815,6 +1881,40 @@ impl SyncStore for D1SyncStore {
             .prepare("SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1");
         let found: Option<OwnerRow> = stmt.first(None).await.map_err(d1_err)?;
         Ok(found.map(|r| (r.app, r.account_id)))
+    }
+
+    async fn load_or_create_jwt_secret(&self, candidate: &str, now_ms: i64) -> Result<String> {
+        if candidate.len() < 32 {
+            return Err(ServerError::Encoding(
+                "candidate SYNC_JWT_SECRET must be at least 32 characters".to_owned(),
+            ));
+        }
+        let read_stmt = self
+            .db
+            .prepare("SELECT jwt_secret FROM v2_deployment_secrets WHERE singleton = 1");
+        if let Some(found) = read_stmt.first::<SecretRow>(None).await.map_err(d1_err)? {
+            return Ok(found.jwt_secret);
+        }
+        self.db
+            .prepare(
+                "INSERT INTO v2_deployment_secrets (singleton, jwt_secret, created_at)
+                 VALUES (1, ?1, ?2)
+                 ON CONFLICT (singleton) DO NOTHING",
+            )
+            .bind(&[JsValue::from_str(candidate), d1_i64(now_ms)?])
+            .map_err(d1_err)?
+            .run()
+            .await
+            .map_err(d1_err)?;
+        let winner: Option<SecretRow> = self
+            .db
+            .prepare("SELECT jwt_secret FROM v2_deployment_secrets WHERE singleton = 1")
+            .first(None)
+            .await
+            .map_err(d1_err)?;
+        winner
+            .map(|r| r.jwt_secret)
+            .ok_or_else(|| ServerError::Storage("failed to persist deployment JWT secret".to_owned()))
     }
 
     async fn load_checkpoint_prefetch(

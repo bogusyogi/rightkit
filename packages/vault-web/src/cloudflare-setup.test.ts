@@ -1,314 +1,293 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
 import {
   buildCloudflareTokenTemplateUrl,
   CLOUDFLARE_SETUP_SCOPES,
   createCloudflareSetup,
   generatePkcePair,
-  type CloudflareClaimContext,
-  type CloudflareSetupOptions,
+  verifyWorkerBundleHashes,
+  type CloudflareOwnerClaimInput,
+  type CloudflareWorkerBundle,
 } from "./cloudflare-setup.js";
 
-const ACCT = "03ae77ccd7a07bcbb2dcfde47fa7ba3a";
-const ACCT_2 = "99999999999999999999999999999999";
-const DB_UUID = "11111111-2222-3333-4444-555555555555";
+const ACCT = "a".repeat(32);
+const ACCT_2 = "b".repeat(32);
+const OWNER_KEY = "c".repeat(64);
+const OWNER_CLAIM: CloudflareOwnerClaimInput = {
+  ownerRootSignKey: OWNER_KEY,
+  entryJson: JSON.stringify({ seq: 1, action: "Enroll", account: "acc_1", device: "dev_root", sign_key: OWNER_KEY }),
+};
 
-function memoryStorage() {
+function sha256Hex(data: Uint8Array): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function makeBundle(overrideHash?: string): CloudflareWorkerBundle {
+  const js = new TextEncoder().encode("export default { fetch() { return new Response('ok'); } };");
+  const wasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  return {
+    mainModule: "index.js",
+    compatibilityDate: "2026-01-01",
+    parts: [
+      { name: "index.js", contentType: "application/javascript+module", content: js, sha256: overrideHash ?? sha256Hex(js) },
+      { name: "index_bg.wasm", contentType: "application/wasm", content: wasm, sha256: sha256Hex(wasm) },
+    ],
+  };
+}
+
+function makeMemoryStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
   const map = new Map<string, string>();
   return {
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem: (k: string, v: string) => void map.set(k, v),
-    removeItem: (k: string) => void map.delete(k),
-  };
-}
-
-interface FakeServerState {
-  accounts?: Array<{ id: string; name: string }>;
-  existingWorker?: boolean;
-  failR2Once?: boolean;
-  failTokenExchangeThrow?: boolean;
-  dbCreated: boolean;
-  appliedMigrations: Set<string>;
-  executedCreateTables: string[];
-  secrets: Record<string, string>;
-  claimed: boolean;
-  calls: Array<{ method: string; url: string; auth: string | null }>;
-}
-
-function makeFakeServer(overrides: Partial<FakeServerState> = {}): {
-  server: FakeServerState;
-  fetchImpl: typeof fetch;
-} {
-  const server: FakeServerState = {
-    accounts: [{ id: ACCT, name: "Personal" }],
-    existingWorker: false,
-    failR2Once: false,
-    failTokenExchangeThrow: false,
-    dbCreated: false,
-    appliedMigrations: new Set<string>(),
-    executedCreateTables: [],
-    secrets: {},
-    claimed: false,
-    calls: [],
-    ...overrides,
-  };
-
-  const fetchImpl: typeof fetch = async (input, init) => {
-    const url = String(input);
-    const method = (init?.method ?? "GET").toUpperCase();
-    const headers = new Headers(init?.headers);
-    server.calls.push({ method, url, auth: headers.get("authorization") });
-
-    if (url === "https://dash.cloudflare.com/oauth2/token") {
-      if (server.failTokenExchangeThrow) throw new Error("network offline");
-      return new Response(JSON.stringify({ access_token: "cf-oauth-access-token-123" }), { status: 200 });
-    }
-    if (url.endsWith("/user/tokens/verify")) {
-      return new Response(JSON.stringify({ success: true, result: { status: "active" } }), { status: 200 });
-    }
-    if (url.endsWith("/accounts")) {
-      return new Response(JSON.stringify({ success: true, result: server.accounts }), { status: 200 });
-    }
-    if (url.includes("/workers/scripts/app-sync") && method === "GET") {
-      return server.existingWorker
-        ? new Response(JSON.stringify({ success: true, result: { id: "app-sync" } }), { status: 200 })
-        : new Response(JSON.stringify({ success: false, errors: [{ code: 10007, message: "script not found" }] }), { status: 404 });
-    }
-    if (url.endsWith("/workers/subdomain") && method === "GET") {
-      return new Response(JSON.stringify({ success: true, result: { subdomain: "alice" } }), { status: 200 });
-    }
-    if (url.endsWith("/d1/database") && method === "GET") {
-      return new Response(
-        JSON.stringify({ success: true, result: server.dbCreated ? [{ uuid: DB_UUID, name: "app-sync-db" }] : [] }),
-        { status: 200 },
-      );
-    }
-    if (url.endsWith("/d1/database") && method === "POST") {
-      server.dbCreated = true;
-      return new Response(JSON.stringify({ success: true, result: { uuid: DB_UUID } }), { status: 200 });
-    }
-    if (url.endsWith(`/d1/database/${DB_UUID}/query`) && method === "POST") {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { sql?: string; params?: unknown[] };
-      const sql = body.sql ?? "";
-      if (sql.startsWith("CREATE TABLE IF NOT EXISTS _rk_setup_migrations")) {
-        return new Response(JSON.stringify({ success: true, result: [{ results: [] }] }), { status: 200 });
-      }
-      if (sql.startsWith("SELECT id FROM _rk_setup_migrations")) {
-        const rows = [...server.appliedMigrations].map((id) => ({ id }));
-        return new Response(JSON.stringify({ success: true, result: [{ results: rows }] }), { status: 200 });
-      }
-      if (sql.startsWith("INSERT OR IGNORE INTO _rk_setup_migrations")) {
-        server.appliedMigrations.add(String(body.params?.[0] ?? ""));
-        return new Response(JSON.stringify({ success: true, result: [{ results: [] }] }), { status: 200 });
-      }
-      // Simulate real SQLite/D1 rejecting duplicate plain CREATE TABLE
-      if (server.executedCreateTables.includes(sql)) {
-        return new Response(
-          JSON.stringify({ success: false, errors: [{ message: "table already exists" }] }),
-          { status: 400 },
-        );
-      }
-      server.executedCreateTables.push(sql);
-      return new Response(JSON.stringify({ success: true, result: [{ results: [] }] }), { status: 200 });
-    }
-    if (url.endsWith("/r2/buckets") && method === "GET") {
-      return new Response(JSON.stringify({ success: true, result: { buckets: [] } }), { status: 200 });
-    }
-    if (url.endsWith("/r2/buckets") && method === "POST") {
-      if (server.failR2Once) {
-        server.failR2Once = false;
-        return new Response(
-          JSON.stringify({ success: false, errors: [{ message: "Please enable R2 through the Cloudflare Dashboard." }] }),
-          { status: 403 },
-        );
-      }
-      return new Response(JSON.stringify({ success: true, result: { name: "app-sync-blobs" } }), { status: 200 });
-    }
-    if (url.endsWith("/workers/scripts/app-sync") && method === "PUT") {
-      return new Response(JSON.stringify({ success: true, result: {} }), { status: 200 });
-    }
-    if (url.endsWith("/workers/scripts/app-sync/secrets") && method === "PUT") {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { name: string; text: string };
-      server.secrets[body.name] = body.text;
-      return new Response(JSON.stringify({ success: true, result: {} }), { status: 200 });
-    }
-    if (url.endsWith("/workers/scripts/app-sync/subdomain") && method === "POST") {
-      return new Response(JSON.stringify({ success: true, result: { enabled: true } }), { status: 200 });
-    }
-    if (url === "https://app-sync.alice.workers.dev/v2/sync/health") {
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    }
-    if (url === "https://app-sync.alice.workers.dev/v2/owner/claim" && method === "POST") {
-      const expected = `Claim ${server.secrets["ENROLMENT_CLAIM_SECRET"] ?? ""}`;
-      if (headers.get("authorization") === expected) {
-        server.claimed = true;
-        return new Response(JSON.stringify({ token: "claimed-device-jwt" }), { status: 201 });
-      }
-      return new Response(JSON.stringify({ error: { code: "claim_refused" } }), { status: 401 });
-    }
-    return new Response(JSON.stringify({ success: false, errors: [{ message: `unexpected ${method} ${url}` }] }), { status: 404 });
-  };
-
-  return { server, fetchImpl };
-}
-
-function baseOptions(
-  fetchImpl: typeof fetch,
-  overrides: Partial<CloudflareSetupOptions> = {},
-): CloudflareSetupOptions {
-  return {
-    oauthClientId: "test-client-id",
-    redirectUri: "https://vault.example.test/callback",
-    appId: "demo",
-    webOrigin: "https://vault.example.test",
-    workerName: "app-sync",
-    databaseName: "app-sync-db",
-    bucketName: "app-sync-blobs",
-    migrations: [
-      { id: "0001_init.sql", sql: "CREATE TABLE t1 (id INTEGER);" },
-      { id: "0002_log.sql", sql: "CREATE TABLE t2 (id INTEGER);" },
-    ],
-    loadWorkerBundle: async () => ({
-      mainModule: "index.js",
-      compatibilityDate: "2026-04-01",
-      parts: [
-        { name: "index.js", contentType: "application/javascript+module", content: new TextEncoder().encode("export default {};") },
-        { name: "index_bg.wasm", contentType: "application/wasm", content: Uint8Array.from([0x00, 0x61, 0x73, 0x6d]) },
-      ],
-    }),
-    onClaimReady: async ({ signInAddress, claimSecret }) => {
-      const res = await fetchImpl(`${signInAddress}/v2/owner/claim`, {
-        method: "POST",
-        headers: { Authorization: `Claim ${claimSecret}` },
-      });
-      if (!res.ok) throw new Error("claim failed");
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => {
+      map.set(k, v);
     },
-    storage: memoryStorage(),
-    healthPollAttempts: 1,
-    healthPollDelayMs: 0,
-    fetchImpl,
-    ...overrides,
+    removeItem: (k) => {
+      map.delete(k);
+    },
   };
 }
 
-test("generatePkcePair produces distinct verifier, S256 challenge, and state", async () => {
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+test("generatePkcePair produces RFC 7636 S256 verifier, challenge, and state", async () => {
   const pair = await generatePkcePair();
   assert.ok(pair.verifier.length >= 43);
   assert.ok(pair.challenge.length >= 43);
+  assert.ok(pair.state.length >= 32);
   assert.notEqual(pair.verifier, pair.challenge);
-  assert.ok(pair.state.length >= 30);
 });
 
-test("tokenTemplateUrl includes exact setup permissions and scopes omit offline_access", () => {
-  const url = buildCloudflareTokenTemplateUrl("My Vault");
-  assert.ok(url.startsWith("https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys="));
-  assert.ok(url.includes("workers_scripts"));
-  assert.ok(url.includes("d1"));
-  assert.ok(url.includes("workers_r2"));
-  assert.ok(url.includes("account_settings"));
-  assert.equal(CLOUDFLARE_SETUP_SCOPES.includes("offline_access"), false);
-});
-
-test("OAuth PKCE flow hands claimSecret once to onClaimReady and completes owner claim", async () => {
-  const { server, fetchImpl } = makeFakeServer();
-  let redirectedTo = "";
-  let receivedClaim: CloudflareClaimContext | null = null;
-  const setup = createCloudflareSetup(
-    baseOptions(fetchImpl, {
-      navigate: (u) => {
-        redirectedTo = u;
-      },
-      onClaimReady: async (ctx) => {
-        receivedClaim = ctx;
-        const res = await fetchImpl(`${ctx.signInAddress}/v2/owner/claim`, {
-          method: "POST",
-          headers: { Authorization: `Claim ${ctx.claimSecret}` },
-        });
-        assert.equal(res.status, 201);
-      },
-    }),
+test("buildCloudflareTokenTemplateUrl includes minimal permission groups", () => {
+  const url = new URL(buildCloudflareTokenTemplateUrl("Ward Setup"));
+  assert.equal(url.origin, "https://dash.cloudflare.com");
+  assert.equal(url.pathname, "/profile/api-tokens");
+  assert.equal(url.searchParams.get("name"), "Ward Setup");
+  const perms = JSON.parse(url.searchParams.get("permissionGroupKeys") ?? "[]") as Array<{ key: string }>;
+  assert.deepEqual(
+    perms.map((p) => p.key),
+    ["account_settings", "workers_scripts", "d1", "workers_r2"],
   );
-
-  await setup.connect();
-  const authUrl = new URL(redirectedTo);
-  assert.equal(authUrl.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(authUrl.searchParams.get("scope"), CLOUDFLARE_SETUP_SCOPES.join(" "));
-
-  const state = authUrl.searchParams.get("state")!;
-  await setup.finishCallback(`https://vault.example.test/callback?code=auth-code-1&state=${encodeURIComponent(state)}`);
-
-  assert.equal(setup.getState().step, "done");
-  assert.equal(setup.getState().signInAddress, "https://app-sync.alice.workers.dev");
-  assert.equal(server.claimed, true);
-  assert.ok(receivedClaim !== null);
-  assert.equal((receivedClaim as CloudflareClaimContext).claimSecret, server.secrets["ENROLMENT_CLAIM_SECRET"]);
-  // Claim secret is never leaked into public state
-  assert.equal(JSON.stringify(setup.getState()).includes(server.secrets["ENROLMENT_CLAIM_SECRET"]!), false);
+  assert.ok(CLOUDFLARE_SETUP_SCOPES.includes("d1.write"));
 });
 
-test("re-running after an R2 failure skips already-applied D1 migrations and finishes", async () => {
-  const { server, fetchImpl } = makeFakeServer({ failR2Once: true });
-  const setup = createCloudflareSetup(baseOptions(fetchImpl));
-
-  await setup.connectWithToken("pasted-user-cf-token-999");
-  assert.equal(setup.getState().step, "failed");
-  assert.match(setup.getState().error, /R2/);
-  assert.equal(server.appliedMigrations.size, 2);
-
-  // User enables R2 in dashboard and retries: must not fail on duplicate CREATE TABLE
-  await setup.connectWithToken("pasted-user-cf-token-999");
-  assert.equal(setup.getState().step, "done");
-  assert.equal(server.claimed, true);
-  assert.equal(server.executedCreateTables.length, 2);
+test("verifyWorkerBundleHashes rejects tampered bytes before upload", async () => {
+  await verifyWorkerBundleHashes(makeBundle());
+  await assert.rejects(
+    () => verifyWorkerBundleHashes(makeBundle("0".repeat(64))),
+    /integrity check failed/i,
+  );
 });
 
-test("refuses to overwrite an existing Worker or rotate its live secrets", async () => {
-  const { server, fetchImpl } = makeFakeServer({ existingWorker: true });
-  const setup = createCloudflareSetup(baseOptions(fetchImpl));
+test("two-phase OAuth PKCE callback survives reload, picks account, verifies hash, uploads OWNER_ROOT_SIGN_KEY, and runs owner claim last", async () => {
+  const storage = makeMemoryStorage();
+  let redirectedTo = "";
+  const calls: Array<{ method: string; url: string }> = [];
+  let uploadedMetadata = "";
+  let claimedAddress = "";
 
-  await setup.connectWithToken("pasted-user-cf-token-999");
-  assert.equal(setup.getState().step, "failed");
-  assert.match(setup.getState().error, /already exists/);
-  assert.equal(Object.keys(server.secrets).length, 0);
-  assert.equal(server.calls.some((c) => c.method === "PUT" && c.url.includes("/workers/scripts/")), false);
-});
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    calls.push({ method, url });
 
-test("pauses for account selection when multiple Cloudflare accounts exist and provisions chosen account", async () => {
-  const { server, fetchImpl } = makeFakeServer({
-    accounts: [
-      { id: ACCT, name: "Work" },
-      { id: ACCT_2, name: "Personal" },
-    ],
+    if (url === "https://dash.cloudflare.com/oauth2/token") {
+      return jsonResponse({ access_token: "cf_oauth_token_1234567890" });
+    }
+    if (url === "/api/cf-setup/accounts" && method === "GET") {
+      return jsonResponse({
+        success: true,
+        result: [
+          { id: ACCT, name: "Personal Account" },
+          { id: ACCT_2, name: "Work Account" },
+        ],
+      });
+    }
+    if (url === `/api/cf-setup/accounts/${ACCT_2}/workers/scripts/ward-sync` && method === "GET") {
+      return jsonResponse({ success: false, errors: [{ code: 10007, message: "script not found" }] }, 404);
+    }
+    if (url === `/api/cf-setup/accounts/${ACCT_2}/workers/subdomain`) {
+      return jsonResponse({ success: true, result: { subdomain: "work-sub" } });
+    }
+    if (url === `/api/cf-setup/accounts/${ACCT_2}/d1/database` && method === "GET") {
+      return jsonResponse({ success: true, result: [] });
+    }
+    if (url === `/api/cf-setup/accounts/${ACCT_2}/d1/database` && method === "POST") {
+      return jsonResponse({ success: true, result: { uuid: "11111111-2222-3333-4444-555555555555" } });
+    }
+    if (url === `/api/cf-setup/accounts/${ACCT_2}/r2/buckets` && method === "GET") {
+      return jsonResponse({ success: true, result: { buckets: [] } });
+    }
+    if (url === `/api/cf-setup/accounts/${ACCT_2}/r2/buckets` && method === "POST") {
+      return jsonResponse({ success: true, result: { name: "ward-sync-blobs" } });
+    }
+    if (url === `/api/cf-setup/accounts/${ACCT_2}/workers/scripts/ward-sync` && method === "PUT") {
+      const form = init?.body as FormData;
+      const metaBlob = form.get("metadata") as Blob;
+      uploadedMetadata = await metaBlob.text();
+      return jsonResponse({ success: true, result: { id: "ward-sync" } });
+    }
+    if (url === `/api/cf-setup/accounts/${ACCT_2}/workers/scripts/ward-sync/subdomain` && method === "POST") {
+      return jsonResponse({ success: true, result: { enabled: true } });
+    }
+    if (url === "https://ward-sync.work-sub.workers.dev/v2/sync/health") {
+      return jsonResponse({ ok: true, protocol: "rightkit-sync-v2/1", claimed: false });
+    }
+    if (url === "https://ward-sync.work-sub.workers.dev/v2/owner/claim" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { app?: string; entry?: { sign_key?: string } };
+      assert.equal(body.app, "ward");
+      assert.equal(body.entry?.sign_key, OWNER_KEY);
+      return jsonResponse({ outcome: "claimed", app: "ward", account: "acc_1", device: "dev_root" }, 201);
+    }
+    return jsonResponse({ success: false, errors: [{ message: `unexpected ${method} ${url}` }] }, 500);
+  };
+
+  // Phase 1 instance starts OAuth and redirects.
+  const beforeReload = createCloudflareSetup({
+    oauthClientId: "client_test_123",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    fetchImpl: fakeFetch,
+    navigate: (u) => {
+      redirectedTo = u;
+    },
+    storage,
+    healthPollDelayMs: 0,
   });
-  const setup = createCloudflareSetup(baseOptions(fetchImpl));
 
-  await setup.connectWithToken("pasted-user-cf-token-999");
-  assert.equal(setup.getState().step, "choosing_account");
-  assert.equal(setup.getState().busy, false);
-  assert.equal(setup.getState().accounts.length, 2);
-  assert.equal(server.dbCreated, false);
+  await beforeReload.connect();
+  const authUrl = new URL(redirectedTo);
+  assert.equal(authUrl.origin, "https://dash.cloudflare.com");
+  const csrf = authUrl.searchParams.get("state")!;
 
-  await setup.selectAccount(ACCT_2);
-  assert.equal(setup.getState().step, "done");
-  assert.ok(server.calls.some((c) => c.url.includes(`/accounts/${ACCT_2}/d1/database`)));
-  assert.equal(server.calls.some((c) => c.url.includes(`/accounts/${ACCT}/d1/database`)), false);
+  // Simulate full page reload: a brand new controller instance reads PKCE from sessionStorage.
+  const afterReload = createCloudflareSetup({
+    oauthClientId: "client_test_123",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    onClaimed: async (addr) => {
+      claimedAddress = addr;
+    },
+    fetchImpl: fakeFetch,
+    storage,
+    healthPollDelayMs: 0,
+  });
+
+  const callbackUrl = `https://ward.orthiclabs.com/setup?code=auth_code_xyz&state=${encodeURIComponent(csrf)}`;
+  assert.equal(afterReload.hasPendingCallback(callbackUrl), true);
+  assert.equal(await afterReload.finishCallback(callbackUrl), true);
+  assert.equal(afterReload.getState().step, "choosing_account");
+  assert.equal(afterReload.getState().accounts.length, 2);
+
+  await afterReload.selectAccount(ACCT_2);
+  assert.equal(afterReload.getState().step, "connected");
+  assert.equal(afterReload.getState().selectedAccountName, "Work Account");
+
+  // Phase 2: vault core prepared the Rust root key, now provision and claim.
+  const addr = await afterReload.provisionAndClaim(OWNER_CLAIM);
+  assert.equal(addr, "https://ward-sync.work-sub.workers.dev");
+  assert.equal(claimedAddress, "https://ward-sync.work-sub.workers.dev");
+  assert.equal(afterReload.getState().step, "done");
+
+  // Verify zero SQL /query and zero /secrets calls crossed the relay.
+  assert.equal(calls.some((c) => c.url.includes("/query")), false);
+  assert.equal(calls.some((c) => c.url.includes("/secrets")), false);
+
+  // Verify OWNER_ROOT_SIGN_KEY binding was uploaded as plain_text.
+  const meta = JSON.parse(uploadedMetadata) as { bindings: Array<{ name: string; type: string; text?: string }> };
+  const keyBinding = meta.bindings.find((b) => b.name === "OWNER_ROOT_SIGN_KEY");
+  assert.deepEqual(keyBinding, { type: "plain_text", name: "OWNER_ROOT_SIGN_KEY", text: OWNER_KEY });
+
+  // Verify POST /v2/owner/claim was the LAST network call.
+  const lastCall = calls[calls.length - 1]!;
+  assert.equal(lastCall.method, "POST");
+  assert.equal(lastCall.url, "https://ward-sync.work-sub.workers.dev/v2/owner/claim");
 });
 
-test("finishCallback transitions cleanly to failed when token exchange throws", async () => {
-  const { fetchImpl } = makeFakeServer({ failTokenExchangeThrow: true });
-  let redirectedTo = "";
-  const setup = createCloudflareSetup(
-    baseOptions(fetchImpl, {
-      navigate: (u) => {
-        redirectedTo = u;
-      },
-    }),
-  );
+test("provisionAndClaim refuses tampered Worker bundle BEFORE uploading anything", async () => {
+  const calls: string[] = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    calls.push(`${method} ${url}`);
+    if (url === "/api/cf-setup/user/tokens/verify") return jsonResponse({ success: true, result: { status: "active" } });
+    if (url === "/api/cf-setup/accounts") return jsonResponse({ success: true, result: [{ id: ACCT, name: "Solo" }] });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "GET") return jsonResponse({ success: false }, 404);
+    if (url.endsWith("/workers/subdomain")) return jsonResponse({ success: true, result: { subdomain: "solo" } });
+    return jsonResponse({ success: false }, 500);
+  };
 
-  await setup.connect();
-  const state = new URL(redirectedTo).searchParams.get("state")!;
-  await setup.finishCallback(`https://vault.example.test/callback?code=abc&state=${encodeURIComponent(state)}`);
+  const setup = createCloudflareSetup({
+    oauthClientId: "",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle("f".repeat(64)),
+    fetchImpl: fakeFetch,
+    healthPollDelayMs: 0,
+  });
+
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  assert.equal(setup.getState().step, "connected");
+  await assert.rejects(() => setup.provisionAndClaim(OWNER_CLAIM), /integrity check failed/i);
   assert.equal(setup.getState().step, "failed");
-  assert.equal(setup.getState().busy, false);
-  assert.match(setup.getState().error, /network offline/);
+  assert.equal(calls.some((c) => c.startsWith("PUT ") || c.startsWith("POST ")), false);
+});
+
+test("provisionAndClaim fails closed when /v2/sync/health reports already claimed", async () => {
+  let claimCalled = false;
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url === "/api/cf-setup/user/tokens/verify") return jsonResponse({ success: true, result: { status: "active" } });
+    if (url === "/api/cf-setup/accounts") return jsonResponse({ success: true, result: [{ id: ACCT, name: "Solo" }] });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "GET") return jsonResponse({ success: false }, 404);
+    if (url.endsWith("/workers/subdomain")) return jsonResponse({ success: true, result: { subdomain: "solo" } });
+    if (url.endsWith("/d1/database") && method === "GET") return jsonResponse({ success: true, result: [{ uuid: "db-1", name: "ward-sync-db" }] });
+    if (url.endsWith("/r2/buckets") && method === "GET") return jsonResponse({ success: true, result: { buckets: [{ name: "ward-sync-blobs" }] } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "PUT") return jsonResponse({ success: true, result: {} });
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "POST") return jsonResponse({ success: true, result: { enabled: true } });
+    if (url.endsWith("/v2/sync/health")) return jsonResponse({ ok: true, claimed: true });
+    if (url.endsWith("/v2/owner/claim")) {
+      claimCalled = true;
+      return jsonResponse({ outcome: "claimed" }, 201);
+    }
+    return jsonResponse({ success: false }, 500);
+  };
+
+  const setup = createCloudflareSetup({
+    oauthClientId: "",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    fetchImpl: fakeFetch,
+    healthPollDelayMs: 0,
+  });
+
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  await assert.rejects(() => setup.provisionAndClaim(OWNER_CLAIM), /already been claimed/i);
+  assert.equal(claimCalled, false);
 });

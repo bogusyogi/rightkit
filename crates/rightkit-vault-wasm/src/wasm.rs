@@ -182,6 +182,22 @@ impl VaultCore {
     pub fn account_id(&self) -> String {
         self.inner.account().to_string()
     }
+
+    /// Prepare the vault's root signing key, signed root `RosterEntry`, sealed device keys, and pin
+    /// for single-owner sync deployment claim (`POST /v2/owner/claim`).
+    #[wasm_bindgen(js_name = prepareOwnerClaim)]
+    pub fn prepare_owner_claim(
+        &self,
+        existing_device_id: Option<String>,
+        existing_device_keys_json: Option<String>,
+    ) -> Result<String, JsError> {
+        self.inner
+            .prepare_owner_claim(
+                existing_device_id.as_deref(),
+                existing_device_keys_json.as_deref(),
+            )
+            .map_err(thrown)
+    }
 }
 
 /// Open the vault with the PRF-wrapped root key, for the main worker's `unlock_prf`.

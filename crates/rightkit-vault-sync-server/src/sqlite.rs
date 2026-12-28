@@ -87,6 +87,11 @@ CREATE TABLE IF NOT EXISTS v2_deployment_owner (
   root_device TEXT    NOT NULL,
   claimed_at  INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS v2_deployment_secrets (
+  singleton  INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1),
+  jwt_secret TEXT    NOT NULL,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS v2_roster (
   app        TEXT    NOT NULL,
   account_id TEXT    NOT NULL,
@@ -232,8 +237,8 @@ fn ensure_v1_compat_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// SQLite `PRAGMA user_version` for the `0001`..`0006` schema supported by this binary.
-pub const SQLITE_SCHEMA_VERSION: i32 = 6;
+/// SQLite `PRAGMA user_version` for the `0001`..`0007` schema supported by this binary.
+pub const SQLITE_SCHEMA_VERSION: i32 = 7;
 
 /// SQLite-backed [`SyncStore`] for the native self-host carrier.
 pub struct SqliteSyncStore {
@@ -1861,6 +1866,39 @@ impl SyncStore for SqliteSyncStore {
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()
+        .map_err(|e| ServerError::Storage(e.to_string()))
+    }
+
+    async fn load_or_create_jwt_secret(&self, candidate: &str, now_ms: i64) -> Result<String> {
+        if candidate.len() < 32 {
+            return Err(ServerError::Encoding(
+                "candidate SYNC_JWT_SECRET must be at least 32 characters".to_owned(),
+            ));
+        }
+        let conn = self.lock_conn()?;
+        if let Some(existing) = conn
+            .query_row(
+                "SELECT jwt_secret FROM v2_deployment_secrets WHERE singleton = 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?
+        {
+            return Ok(existing);
+        }
+        conn.execute(
+            "INSERT INTO v2_deployment_secrets (singleton, jwt_secret, created_at)
+             VALUES (1, ?1, ?2)
+             ON CONFLICT (singleton) DO NOTHING",
+            params![candidate, now_ms],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        conn.query_row(
+            "SELECT jwt_secret FROM v2_deployment_secrets WHERE singleton = 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
         .map_err(|e| ServerError::Storage(e.to_string()))
     }
 
@@ -6482,6 +6520,132 @@ mod tests {
         assert_eq!(bytes_before, bytes_after);
         assert!(!db_path.with_extension("sqlite-wal").exists());
         assert!(!db_path.with_extension("sqlite-shm").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_first_requests_migrate_once_and_share_one_jwt_secret(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::migrations::{
+            is_duplicate_column_error, make_ddl_idempotent, split_sql_statements,
+            CREATE_MIGRATIONS_TABLE_SQL,
+        };
+        use std::sync::{Arc, Barrier};
+
+        let migrations_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rightkit-vault-sync-worker/migrations");
+        let migration_files: Vec<(String, String)> = [
+            "0001_init.sql",
+            "0002_erase_and_compaction.sql",
+            "0003_account_log.sql",
+            "0004_pair_and_recovery.sql",
+            "0005_single_owner_claim.sql",
+            "0006_file_ledger.sql",
+            "0007_deployment_secrets.sql",
+        ]
+        .iter()
+        .map(|name| -> core::result::Result<(String, String), Box<dyn std::error::Error>> {
+            let sql = std::fs::read_to_string(migrations_dir.join(name))?;
+            Ok(((*name).to_owned(), sql))
+        })
+        .collect::<core::result::Result<_, _>>()?;
+
+        let temp = TempDbDir::new("simultaneous-first-requests")?;
+        let db_path = temp.db_path();
+        // Pre-create empty WAL database file so both racing connections contend cleanly on first start.
+        {
+            let conn = Connection::open(&db_path)?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))?;
+            conn.execute_batch("PRAGMA journal_mode = WAL;")?;
+        }
+
+        let barrier = Arc::new(Barrier::new(2));
+        let run_first_request = |candidate: String, now_ms: i64| {
+            let path = db_path.clone();
+            let migs = migration_files.clone();
+            let b = Arc::clone(&barrier);
+            std::thread::spawn(move || -> core::result::Result<String, String> {
+                let conn = Connection::open(&path).map_err(|e| e.to_string())?;
+                conn.busy_timeout(std::time::Duration::from_secs(5))
+                    .map_err(|e| e.to_string())?;
+                // Synchronize both threads right before their first-start migration + secret bootstrap.
+                b.wait();
+
+                conn.execute_batch(CREATE_MIGRATIONS_TABLE_SQL)
+                    .map_err(|e| e.to_string())?;
+
+                for (id, sql) in &migs {
+                    let already: i64 = conn
+                        .query_row(
+                            "SELECT COUNT(*) FROM _rk_migrations WHERE id = ?1",
+                            params![id],
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if already > 0 {
+                        continue;
+                    }
+                    for raw_stmt in split_sql_statements(sql) {
+                        let stmt = make_ddl_idempotent(&raw_stmt);
+                        if let Err(err) = conn.execute_batch(&stmt) {
+                            if !is_duplicate_column_error(&err.to_string()) {
+                                return Err(format!("migration {id} failed: {err}"));
+                            }
+                        }
+                    }
+                    conn.execute(
+                        "INSERT OR IGNORE INTO _rk_migrations (id, applied_at) VALUES (?1, ?2)",
+                        params![id, now_ms],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+
+                conn.execute(
+                    "INSERT INTO v2_deployment_secrets (singleton, jwt_secret, created_at)
+                     VALUES (1, ?1, ?2)
+                     ON CONFLICT (singleton) DO NOTHING",
+                    params![candidate, now_ms],
+                )
+                .map_err(|e| e.to_string())?;
+                let secret: String = conn
+                    .query_row(
+                        "SELECT jwt_secret FROM v2_deployment_secrets WHERE singleton = 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok(secret)
+            })
+        };
+
+        let cand_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned();
+        let cand_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned();
+        let t1 = run_first_request(cand_a.clone(), 1_700_000_000_001);
+        let t2 = run_first_request(cand_b.clone(), 1_700_000_000_002);
+
+        let sec_a = t1.join().map_err(|_| "thread 1 panicked")??;
+        let sec_b = t2.join().map_err(|_| "thread 2 panicked")??;
+
+        // Both simultaneous first requests MUST agree on the exact same single winning secret.
+        assert_eq!(sec_a, sec_b);
+        assert!(sec_a == cand_a || sec_a == cand_b);
+
+        // Verify migrations recorded exactly once (7 files) and exactly 1 deployment secret row exists.
+        let verify_conn = Connection::open(&db_path)?;
+        let mig_count: i64 =
+            verify_conn.query_row("SELECT COUNT(*) FROM _rk_migrations", [], |r| r.get(0))?;
+        assert_eq!(mig_count, 7);
+        let secret_count: i64 =
+            verify_conn.query_row("SELECT COUNT(*) FROM v2_deployment_secrets", [], |r| r.get(0))?;
+        assert_eq!(secret_count, 1);
+
+        // Verify SqliteSyncStore::load_or_create_jwt_secret returns the exact same winning secret.
+        let store = SqliteSyncStore::open(&db_path)?;
+        let loaded = block_on(store.load_or_create_jwt_secret(
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            1_700_000_000_003,
+        ))?;
+        assert_eq!(loaded, sec_a);
         Ok(())
     }
 }
