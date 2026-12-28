@@ -7,6 +7,23 @@ import XCTest
 
 @MainActor
 final class PillModelTests: XCTestCase {
+    func testRecordingFramesOnlyPublishChangedSeconds() {
+        let model = PillTestFixture.model()
+        model.mode = .recording
+        model.recordingStarted = Date.distantFuture
+        var updates: [Int] = []
+        let subscription = model.$recordingElapsed.dropFirst().sink { updates.append($0) }
+        defer { subscription.cancel() }
+        for frame in 0..<60 {
+            model.integrateLevels(now: Double(frame) / 60)
+        }
+        XCTAssertTrue(updates.isEmpty)
+        model.recordingStarted = Date(timeIntervalSinceNow: -2)
+        model.integrateLevels(now: 1)
+        XCTAssertEqual(updates.count, 1)
+        XCTAssertGreaterThanOrEqual(model.recordingElapsed, 2)
+    }
+
     func testDuplicateRecordingStateDoesNotRestartCapsuleAnimation() {
         XCTAssertTrue(RightKitPillModel.shouldTransitionModePresentation(from: .idle, to: .recording))
         // A refused transition leaves nothing presented; the retry must fire.
