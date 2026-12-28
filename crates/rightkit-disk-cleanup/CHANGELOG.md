@@ -4,7 +4,6 @@
 
 - Additive: `Accounting::provenance` (`ByteProvenance`, `ByteSource`) says where the logical, allocated and estimated-reclaim figures of a scan came from; unknown for reports saved earlier.
 - Additive: the `rightkit-search-bench` program, a file-search benchmark over a seeded scratch folder with a JSON receipt.
-- Not compiled or tested yet (the entries below).
 - Additive: `storage_index::{StorageIndex::search_merged, MergedSearch}`, the live index and the saved scan in one bounded answer: a path once with the live row winning, the size and date bounds held, and `sources`, `from_live` and `cut_off` saying what answered. `search_live_first` is unchanged.
 - Fixed: `Search::in_folders` ignored the extensions asked.
 - Fixed: six or more dead network shares could use up every volume worker, so a local drive was listed as not responding. The new `volumes::answer_in_time_remote`, which `drive_list` uses for a share's capacity, leaves two of the workers free; `WorkersFull::running` is now the number running.
