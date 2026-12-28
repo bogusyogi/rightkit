@@ -562,6 +562,25 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_alias_stays_when_an_older_copy_is_merged() {
+        let older = Names::from([(uuid('a'), entry("Before", 5, 1))]);
+        let mut here = older.clone();
+        rename_entry(here.get_mut(&uuid('a')).expect("the account"), "After", 9);
+        assert!(!merge(&mut here, &older));
+        assert_eq!(label_in(&here, &uuid('a')), "After");
+    }
+
+    #[test]
+    fn the_newest_rename_wins_a_merge_from_either_side() {
+        let older = Names::from([(uuid('a'), entry("Zulu", 5, 1))]);
+        let newer = Names::from([(uuid('a'), entry("Alpha", 6, 1))]);
+        for (mut mine, theirs) in [(older.clone(), newer.clone()), (newer, older)] {
+            merge(&mut mine, &theirs);
+            assert_eq!(label_in(&mine, &uuid('a')), "Alpha");
+        }
+    }
+
+    #[test]
     fn a_stamp_from_the_future_and_a_key_that_is_no_account_are_dropped() {
         let far = now_ms() + 3_600_000;
         let doc = json!({ "schema": 1, "accounts": {
