@@ -3,6 +3,7 @@ package pack
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -232,5 +233,38 @@ func TestWindowsSettings(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "app")); err != nil {
 		t.Error(err)
+	}
+}
+
+// Every file the installer includes from its own folder must be there, or an app only finds out while it is being packaged.
+func TestTheInstallerTemplatesAreComplete(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "installer")
+	if err := writeTemplates(folder); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needed := regexp.MustCompile(`(?:__FILEDIR__|RK_TEMPLATES)\}\\([A-Za-z0-9.-]+)`)
+	found := 0
+	for _, file := range files {
+		text, err := os.ReadFile(filepath.Join(folder, file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, include := range needed.FindAllStringSubmatch(string(text), -1) {
+			found++
+			if _, err := os.Stat(filepath.Join(folder, include[1])); err != nil {
+				t.Errorf("%s includes %s, which is not there", file.Name(), include[1])
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no include was found")
+	}
+	main, err := os.ReadFile(filepath.Join(folder, "nsis-in-place-upgrade.nsi"))
+	if err != nil || !strings.Contains(string(main), "!uninstfinalize") {
+		t.Error("the main template does not sign the uninstaller:", err)
 	}
 }
