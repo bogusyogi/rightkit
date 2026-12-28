@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: several dead network shares held the drive list up two seconds each; they are now asked at the same time. A share that answers its name but not its size keeps its name on the next listing.
+- Fixed: `duplicates::is_network_path` refused a local long path written with forward slashes (`//?/C:/...`) as a network path.
 - Additive: `Accounting::provenance` (`ByteProvenance`, `ByteSource`) says where the logical, allocated and estimated-reclaim figures of a scan came from; unknown for reports saved earlier.
 - Additive: the `rightkit-search-bench` program, a file-search benchmark over a seeded scratch folder with a JSON receipt.
 - Additive: `storage_index::{StorageIndex::search_merged, MergedSearch}`, the live index and the saved scan in one bounded answer: a path once with the live row winning, the size and date bounds held, and `sources`, `from_live` and `cut_off` saying what answered. `search_live_first` is unchanged.
