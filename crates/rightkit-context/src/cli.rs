@@ -530,7 +530,8 @@ pub struct DeleteArgs {
 
 #[derive(Debug, Args)]
 pub struct HistoryArgs {
-    /// `search <text> [--scope S] [--limit N] [--kind text|tool_call|tool_result] --json`, `status --json`, or
+    /// `search <text> [--scope S] [--limit N] [--kind text|tool_call|tool_result] --json`, `status --json`,
+    /// `pilot --tasks <file> --json`, or
     /// `erase --conversation ID | --source ID`.
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     pub words: Vec<String>,
