@@ -1,5 +1,10 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- `RightKitDictationPill`: with `RIGHTKIT_OFFSCREEN_QA` defined the pill, splash and hub transitions never order a window in or take focus. Nothing defines it by default.
+- `RightKitDictationPill`: the recording time is published only when its second changes, not on every frame.
+
 ## 0.16.0 - 2026-12-28
 
 - Breaking (`RightKitVaultProviderFFI`, `RightKitVaultProvider`): `CRightKitVaultProviderFFI` and `RightKitVaultProviderFFI` speak vault provider ABI 6 (`RKVP_ABI_VERSION = 6`, matching `rightkit-vault-provider-ffi` 0.3.0), adding `VaultSyncFFI`, `VaultSyncFFIBridge`, `VaultPairingController`, `VaultRecoveryController`, and single-flight `VaultSyncCoordinator` over `rightkit-vault-sync`.

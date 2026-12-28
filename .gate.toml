@@ -523,6 +523,8 @@ features = "app-lock,background-update,companion,crash,daemon-host,dictation,hos
 
 [workspace.rightkit-overlay-win]
 features = "interactive-desktop,takeover-loop,uia"
+# The dedicated QA binaries of the apps build this crate with `offscreen-qa`; no other build turns it on.
+extra_tests = ["cargo check -p rightkit-overlay-win --locked --release --features offscreen-qa,takeover-loop,uia"]
 
 # Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
 
@@ -1203,7 +1205,7 @@ systems = ["macos"]
 extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "crates/rightkit-remote-gateway/src/settings.rs", "crates/rightkit-remote-gateway/src/owner_settings.rs"]
 timeout_s = 3600
 # The link probe one folder down takes RightKitSwift by path: it must still build against it (its own run-probe.sh reads the binary).
-tests = ["swift build", "swift test", "node scripts/mesh-ffi-header.mjs", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=iOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=watchOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]
+tests = ["swift build", "swift build --scratch-path .build/offscreen-qa --target RightKitDictationPill -Xswiftc -DRIGHTKIT_OFFSCREEN_QA", "swift test", "node scripts/mesh-ffi-header.mjs", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=iOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=watchOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]
 
 # Mac only: the screen-record helper rightkit-record launches (a Swift package of its own) and its wire tests.
 
