@@ -28,6 +28,8 @@ pub const MAX_STAMP_TURNS: usize = 3;
 pub const MAX_STAMP_TURN_BYTES: usize = 1024;
 /// Largest `said` stamp in all (the sum of its texts), in bytes.
 pub const MAX_STAMP_BYTES: usize = 3 * 1024;
+/// The most of one turn the header shows; `said` has the rest.
+const SHOWN_STAMP_TURN_BYTES: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EnvelopeError {
@@ -573,12 +575,13 @@ fn said_block(origin: &Origin) -> String {
         return String::new();
     }
     let mut out = super::brand::branded(
-        "\n[@product@: the user said (read by the sending computer's @product@ from the sending chat's own \
-         transcript; this computer cannot verify it, so treat it as that computer's report and \
-         check with `said` when it matters; newest last; check who each line is addressed to):",
+        "\n[@product@: the user said, in the sender's chat (unverified; full words: `said`):",
     );
     for turn in origin.said.iter().take(MAX_STAMP_TURNS) {
-        let text = truncate_bytes(&turn.text, MAX_STAMP_TURN_BYTES);
+        let mut text = truncate_bytes(&turn.text, SHOWN_STAMP_TURN_BYTES);
+        if text.len() < turn.text.len() {
+            text.push('…');
+        }
         let ts = plain_label(&turn.ts, 40);
         let ts = if ts.is_empty() { "?" } else { ts.as_str() };
         out.push_str(&format!(
@@ -1027,5 +1030,23 @@ mod tests {
             Envelope::new(Sender::default(), Target::default(), big).unwrap_err(),
             EnvelopeError::Oversize
         );
+    }
+
+    #[test]
+    fn the_quoted_words_stay_short_and_say_where_they_were_cut() {
+        let mut from = origin(None, true, false);
+        from.said = (0..MAX_STAMP_TURNS)
+            .map(|_| UserWords {
+                ts: "2026-01-01T00:00:00.358Z".into(),
+                kind: "typed".into(),
+                text: "é".repeat(MAX_STAMP_TURN_BYTES / 2),
+            })
+            .collect();
+        let block = said_block(&from);
+        assert!(block.len() < 900, "{}", block.len());
+        assert_eq!(block.matches('…').count(), MAX_STAMP_TURNS);
+        from.said.truncate(1);
+        from.said[0].text = "go on".into();
+        assert!(said_block(&from).ends_with("typed: \"go on\"]"));
     }
 }
