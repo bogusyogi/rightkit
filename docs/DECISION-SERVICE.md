@@ -157,7 +157,7 @@ Adrian's rule, in his words above: nothing stays running that the user cannot se
 | Sharing | The resident serves other apps over `rightkit-daemon`'s convention: discovery, a current-user-only socket or pipe, a per-app method allowlist |
 | The last host quits | The resident stops. The next call is a one-shot until an app opens again |
 | Nobody needs Pulse | Any open host app serves; with none open, the call is a one-shot |
-| The tagger stays with voice | U loads in whichever process is doing voice, and only while that app is active |
+| Voice comes first | Turn decisions run on the shared model in its owner process, ahead of indexing (6a, rule 6) |
 | Callers share inference only | Never each other's data, grants or indexes. Person and sensitive-domain checks stay in each caller's own gate |
 | The phone is separate | iOS apps cannot share a process (OD4) |
 | The always-on computer | The box (or a rented Linux host) runs `pulse-engine` as a service by Adrian's decision 12, and it is visible to Adrian as a paired device of role `server`; it is the one host that runs with no app open. Prana's agent there thinks through its model route (RL5), as on every computer, so **it needs no local decision model** (OD9 withdrawn, 4 Dec): rung 0 runs there, and anything else hands up as visible agent work. Arms are chosen on the Mac, the Dell and the phone. The embedder runs there only if the server spike shows the Q4 build fits on demand. One resident per machine still holds where one runs; which computer runs a piece of work is Prana's placement (C48) and claims (C15), not this service's concern |
@@ -212,7 +212,7 @@ One caution from `rightkit-daemon`'s own README: its only built-in check is "sam
 | Thresholds | Its own held-out examples, to set when to suggest, act and hand up | No. Measurement | Mail triage acts at a different confidence from a file deletion |
 | Training | Its verified rows, pooled with every other product's | Yes, once, shared | One fine-tune or adapter, versioned as a model revision |
 
-Two exceptions are task-shaped, not product-shaped: U, the per-word tagger, and S, the step model. Their outputs are fixed labels a general decider cannot give, so each is its own small model with its own data. Whether U can share the embedder's backbone without slowing voice is a later qualification question; until then U is separate.
+Two exceptions are task-shaped, not product-shaped: U, the per-word tagger, and S, the step model. Their outputs are fixed labels a general decider cannot give, so each has its own data. S is its own small model. U is no longer one: since 28 December its work is split between the two shared models of 6a.
 
 **Can EmbeddingGemma 2 do both?** Four ways, measured in DS-1.
 
@@ -236,11 +236,11 @@ Where the model side could go after DS-1 (joint heads, distillation from several
 
 ### 6a. The agreed design (28 December 2026)
 
-Adrian, typed in the Legion chat on 28 December: "we cannot and will not fucking run multiple local models unnecessarily. a Lora per area is the right call". The lanes (Bot, Membrane, CUA, Voice, HeardRight, Legion, RightKit) agreed the following under it. It is arms A1 and A3 above. It changes none of the rulings in section 16.
+Adrian, typed in the Legion chat on 28 December: "we cannot and will not fucking run multiple local models unnecessarily. a Lora per area is the right call". And later that day: "if they cannot use the same model, then we are indeed looking for a sub 2b model to do slightly more heavy lifting like polish and tool calls etc to be offloaded from bigger models, so those 2 tasks can be handled by 1 with their specific LORA's but for embedding which is used by all + this kind of classifier work, i'd prefer 1 model instead of 2". The lanes (Bot, Membrane, CUA, Voice, HeardRight, Legion, RightKit) agreed the following under it. For the model that reads, it is arms A1 and A3 above. It changes none of the rulings in section 16.
 
 | # | Rule |
 |---|---|
-| 1 | One text model per computer: EmbeddingGemma 2 Q4, frozen. Search runs with every adapter off |
+| 1 | At most two text models per computer. One reads: EmbeddingGemma 2 Q4, frozen, for search (every adapter off) and all sorting work, turn decisions in a voice conversation included. One writes: under 2B parameters, loaded on demand, for polish and tool calls. Rules 2 to 7 describe the first |
 | 2 | One owner process, in a RightKit crate taken from `rightkit-context-runtime`. The open host app starts it, Prana first (OD1, OD2). The lease (RK-D12) comes first; Membrane, `rightkit-mail-store` and `rightkit-repo-graph` move only after the section 11 gate (OD3) |
 | 3 | One package per area: a LoRA and its output layer, trained and scored alone, pinned to the base, never merged with another area's. Every training run also scores the output layer alone; if that ties, the area ships it without the LoRA. The tie margin and the sealed set are fixed before training |
 | 4 | Calls: `vector`, `label`, `pairs` (one batch, at most 8 candidates, one deadline, no partial scores) and `spans`. Unloaded or late means "not ready" at once; the model starts to load and the caller uses its own fallback |
@@ -251,6 +251,8 @@ Adrian, typed in the Legion chat on 28 December: "we cannot and will not fucking
 **Open: the base.** Bot trains EmbeddingGemma 2 and Harrier 270M on the same data and folds. EmbeddingGemma 2 stays if it is within .01 AUC on the stop nudge and 2 points on message reading. If Harrier clearly wins both, it must also pass Membrane's memory-search test; it then replaces EmbeddingGemma 2 with one re-index. Never both.
 
 **Measured by the Legion chat, not repeated by RightKit.** On the Q4 file with ONNX Runtime 1.30.0 (Mac) and 1.24.4 (Windows), CPU provider, untrained adapters: with adapters off, the output is bit-identical to the stock file, also with three callers at once. 250 tokens take about 135 ms on the Mac and 500 to 620 ms on the Dell. Peak memory on the Mac is 235 MB at 250 tokens and 991 MB at 2,048. Not tested: trained adapters on this file, Core ML and DirectML adapters, a load from a cold disk.
+
+**Open: the writer.** Candidates are LFM3-1.7B, LFM2.5-1.2B and Qwen3.5-0.8B, with Qwen3.5-2B as the upper limit, each judged with a trained LoRA per job. The smallest one that passes both polish (HeardRight's test) and tool calls (CUA's test) wins; if none does, none is installed. Per-word labels on the first model are scored on the same dictations. RightKit builds nothing for it until a base wins: today it links ONNX Runtime only, and reaches a writer only as an HTTP client of a separately installed `llama-server`. It needs a runtime that switches LoRAs per request, under the same owner, lease and "not ready" rule.
 
 **Order.** ONNX on the CPU first; Core ML and DirectML adapters are a later step. The "adapters off is bit-identical" test becomes a permanent check (S23, journey D-J17). RightKit starts the owner crate after Membrane's current changes are merged.
 
@@ -263,7 +265,7 @@ Binding text names roles, not models (Prana's C33). The names here are candidate
 | Embedder | EmbeddingGemma 2 text build, frozen | The 256-dimension hash embedder |
 | Decider | Arms A1, A2, and (R11) A3 and A4 where DS-1 part A finds a runtime route; ARBITER-272M, GLiDE-0.4B, GLiDE-0.8B, Liquid d1-2B, Laya's newer engine, Laya classic | Catalog and grammar; ScaleDown hosted |
 | Span extraction | d1-2B, GLiNER2.5-Decide | ScaleDown's Extract, hosted |
-| Tagger U | A ModernBERT-class encoder, about 150M | R0 and R1 in code; cloud polish |
+| Tagger U | Not a model of its own since 28 December: see 6a | R0 and R1 in code; cloud polish |
 | Step model S | Later | The cloud agent |
 
 Each arm runs on two tracks: untuned, and trained on the same training rows where it has a documented training route. An arm with no route is recorded as untrainable, not dropped. That compares what each architecture can become on Adrian's data, not only how it arrives.
@@ -409,7 +411,7 @@ The previous admitted revision stays installed. One switch returns every consume
 | 3 | Contract types, manifest fields, method names, the client | The Prana lead, in RightKit and Pulse | Prana's CW1 |
 | 4 | Hosted backend, suggest assembly, pills on the surfaces. Runs inside Prana's engine through the RightKit library: rung 0 is code and rung 2 is hosted, so no model loads, and neither the resident nor the client binary is needed yet | The Prana lead | Prana's CW2a; the pills gate in section 9; mockup approval |
 | 5 | Local runtime, resident, client binary, embed methods, leases on every load, shadow, calibration | The Prana lead | Prana's CW3-V |
-| 6 | HeardRight commands through the service; U as the tagger backend | HeardRight's agent | Its 7 November order: KWS repair first |
+| 6 | HeardRight commands through the service; turn decisions and polish through the models of 6a | HeardRight's agent | Its 7 November order: KWS repair first |
 | 7 | Legion's backend; CodeRight's bounded classifier | Each agent | D-J6; D-J15 |
 | 7a | Membrane's families in shadow, then admitted one switch at a time | The Prana lead for Membrane | Binding B-J1; each family's bar |
 | 8 | Membrane and MailRight embed through the resident | Each owner | Section 11; OD3 signed |
