@@ -12,6 +12,10 @@ Cloudflare Workers (`wasm32-unknown-unknown` + D1/R2) host crate over `rightkit-
 - Gates the internal `GET /__selftest/ed25519` parity harness strictly behind the opt-in Cargo feature `crypto-selftest` (plus `ENABLE_CRYPTO_SELFTEST=1`); default builds compile with zero self-test routes.
 - Compiles natively as an `rlib` stub for workspace checks while targeting `wasm32-unknown-unknown` (`cdylib`) for Cloudflare Workers deployment.
 
+## One Deployment Per App
+
+The same `rightkit-vault-sync-worker` WASM bundle serves every RightKit app, but each app (for example Ward or Prana) runs its **own independent Cloudflare Worker deployment** with dedicated secrets (`SYNC_JWT_SECRET`, `ENROLMENT_CLAIM_SECRET`), D1 database (`DB_0`), R2 bucket (`BLOBS`), and `WEB_ORIGINS`.
+
 ## Bindings, CORS & Post-Erase Policy
 
 - **Single D1 database (`DB_0`):** Unlike the TypeScript Worker's `SHARD_COUNT=4` multi-shard layout, the Rust deployment binds a single D1 database (`DB_0`). Multi-shard routing (`DB_1..DB_N`) is deliberately omitted.

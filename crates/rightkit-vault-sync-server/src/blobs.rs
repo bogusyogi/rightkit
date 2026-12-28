@@ -438,15 +438,61 @@ fn format_hardlink_unsupported_error(err: std::io::Error) -> ServerError {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn create_private_dir_all(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_private_new(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_private_rw(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        opts.mode(0o600);
+        let file = opts.open(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        opts.open(path)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn probe_hard_links(root: &std::path::Path) -> Result<()> {
     let suffix = rightkit_vault_sync::random_id("")
         .map_err(|_| ServerError::Storage("no random probe name".to_owned()))?;
     let probe_a = root.join(format!(".hardlink-probe-a-{suffix}"));
     let probe_b = root.join(format!(".hardlink-probe-b-{suffix}"));
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe_a)
+    let file = open_private_new(&probe_a)
         .map_err(|err| ServerError::Storage(format!("blob root is not writable: {err}")))?;
     // Windows cannot unlink an open file.
     drop(file);
@@ -462,7 +508,7 @@ impl FsBlobStore {
     /// writes, and sweep stale `.tmp-*` files older than 1 hour.
     pub fn open(root: impl Into<std::path::PathBuf>) -> Result<Self> {
         let root = root.into();
-        std::fs::create_dir_all(&root).map_err(|e| ServerError::Storage(e.to_string()))?;
+        create_private_dir_all(&root).map_err(|e| ServerError::Storage(e.to_string()))?;
         probe_hard_links(&root)?;
         let store = Self { root };
         let _ = store.cleanup_stale_temps(std::time::Duration::from_secs(3_600));
@@ -475,12 +521,7 @@ impl FsBlobStore {
     fn take_commit_turn(&self, file: &std::fs::File) -> std::io::Result<std::fs::File> {
         use std::io::{Read as _, Seek as _, Write as _};
 
-        let mut order = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.root.join(COMMIT_ORDER_FILE))?;
+        let mut order = open_private_rw(&self.root.join(COMMIT_ORDER_FILE))?;
         order.lock()?;
         let mut text = String::new();
         order.read_to_string(&mut text)?;
@@ -712,18 +753,15 @@ impl BlobStore for FsBlobStore {
         let Some(parent) = target.parent() else {
             return Err(ServerError::Storage("missing blob parent dir".to_owned()));
         };
-        std::fs::create_dir_all(parent).map_err(|e| ServerError::Storage(e.to_string()))?;
+        create_private_dir_all(parent).map_err(|e| ServerError::Storage(e.to_string()))?;
 
         // Random, so two stores over one root (or a restarted container with the same process id)
         // never share a temp file.
         let suffix = rightkit_vault_sync::random_id("")
             .map_err(|_| ServerError::Storage("no random temp name".to_owned()))?;
         let tmp_path = parent.join(format!(".tmp-{suffix}"));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let mut file =
+            open_private_new(&tmp_path).map_err(|e| ServerError::Storage(e.to_string()))?;
 
         // The slow part is done before the lock; the turn is held until the file has its name.
         let turn = file

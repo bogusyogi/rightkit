@@ -2,12 +2,13 @@
 
 Portable async server core for `rightkit-sync-v2/1`, shared by both the Cloudflare Workers (`wasm32-unknown-unknown` + D1/R2 via `rightkit-vault-sync-worker`) and native single-binary self-host (`sqlite` feature via `rightkit-db`).
 
-## Implemented Routes (Step 1 + Slice 1 + Slice 2 + Slice 3)
+## Implemented Routes (Step 1 + Slice 1 + Slice 2 + Slice 3 + Slice 4a)
 
 - Async `?Send` `SyncStore` trait (compatible with Cloudflare Workers `JsFuture` and native SQLite) with batched `load_admission_snapshot` (including `rate_limits`), `load_log_snapshot`, checkpoint prefetch, pairing mailbox, recovery, account erase, and scheduled housekeeping queries over materialized `v2_devices` rows (avoiding per-request `v2_roster` replays).
-- Async `?Send` `BlobStore` trait with `NoopBlobStore` (fails closed `503 blob_store_unavailable`, deletes `0` blobs on erase), `MemoryBlobStore` (tests), and `FsBlobStore` (native atomic temp-file + rename, strict key/prefix path-traversal rejection, SHA-256 verification).
+- Async `?Send` `BlobStore` trait with `NoopBlobStore` (fails closed `503 blob_store_unavailable`, deletes `0` blobs on erase), `MemoryBlobStore` (tests), and `FsBlobStore` (native atomic temp-file + hard-link no-overwrite commit, strict key/prefix path-traversal rejection, SHA-256 verification).
 - Async `?Send` `Ed25519Verifier` trait with shared strict canonical + small-order input pre-checks (`check_strict_ed25519_pubkey` / `check_strict_ed25519_inputs`), native `DalekVerifier` (Ed25519 via `ed25519-dalek` plus WebAuthn SPKI ES256/RS256 via `p256`/`rsa`), and shared parity test vectors (`ed25519_strict_vectors`).
 - `SyncService<S, V, B>` two-phase admission + execution router (`admit_route` / `admit_route_with_headers` before body read, then `execute_route`) plus strict single-origin CORS (`WEB_ORIGINS`) and scheduled pruning (`prune_housekeeping`) for:
+  - `GET /v1/sync/health` (unauthenticated health probe returning `rightkit-sync-http/1` and `max_save_records`)
   - `GET /v2/sync/health`
   - `POST /v2/owner/claim` (single-owner first-device enrolment with constant-time `ENROLMENT_CLAIM_SECRET` check, IP throttling, and atomic `v2_deployment_owner` + `v2_roster` + `v2_devices` commit)
   - `GET /v2/sync/roster` & `POST /v2/sync/roster` (paged roster listing and atomic verified `v2_roster` + `v2_devices` enrol/revoke)
@@ -35,7 +36,47 @@ Portable async server core for `rightkit-sync-v2/1`, shared by both the Cloudfla
 - Running the same pre-check in both `DalekVerifier` and `WebCryptoEd25519Verifier` keeps native and Cloudflare Workers verification behavior identical.
 - `POST /v2/owner/claim`, `POST /v2/sync/roster`, `POST /v2/recovery/register`, and `POST /v2/recovery/enroll` all enforce `check_strict_ed25519_pubkey` so no non-canonical `y >= p` key can ever be enrolled or stored as a recovery verifier.
 
+## One Deployment Per App
+
+The same `rightkit-vault-sync-server` core and binary (and `rightkit-vault-sync-worker` bundle) serve every RightKit app, but each app (for example Ward or Prana) runs its **own independent deployment** with dedicated secrets (`SYNC_JWT_SECRET`, `ENROLMENT_CLAIM_SECRET`), database (`DB_0` or `shard-0.sqlite`), blob store (`BLOBS` or `blobs/`), and `WEB_ORIGINS`.
+
+## Native Self-Host Binary (`selfhost` feature)
+
+Enabling `--features selfhost` builds the standalone `rightkit-vault-sync-server` HTTP binary over `axum 0.8` + `tokio`, `SqliteSyncStore`, `FsBlobStore`, and `DalekVerifier` without affecting the `wasm32` Cloudflare Workers build.
+
+### Storage Layout, Permissions & TS Migration Compatibility
+
+- Opens `${SELFHOST_DATA_DIR}/shard-0.sqlite` via `SqliteSyncStore::open` (WAL with fallback, `DurabilityProfile::Full`, `busy_timeout`, `PRAGMA user_version = 5`, refusing any database with `user_version > 5`) and `${SELFHOST_DATA_DIR}/blobs/` via `FsBlobStore::open` (with upfront hard-link support probe).
+- Holds an exclusive OS lock on `${SELFHOST_DATA_DIR}/.selfhost.lock` (`0o600` on Unix) so two server processes cannot open the same data folder concurrently; enforces `0o700` on `${SELFHOST_DATA_DIR}` and `blobs/` directories and `0o600` on blob files, `.commit-order`, and `.selfhost.lock` on Unix.
+- Fails closed on startup if `SHARD_COUNT` is anything other than `1`, if any `shard-<N>.sqlite` (`N >= 1`) exists in `SELFHOST_DATA_DIR`, or if `${SELFHOST_DATA_DIR}/blobs/` contains legacy TypeScript `DirBlobStore` (`*.blob` / `*.key`) files.
+- Schema matches `packages/sync-worker/migrations/0001..0005.sql` (`zones`, `records`, `rate_limits`, `erased_accounts`, `v2_deployment_owner`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle` plus all indexes), so an existing single-shard TypeScript `shard-0.sqlite` database opens cleanly with all rows intact.
+- **One-way handoff:** Once the Rust server has opened a data directory, the legacy TypeScript server **must not** reopen that same directory (the Rust server updates `PRAGMA user_version`, `.selfhost.lock`, and uses `FsBlobStore` layout).
+
+### Environment Variables
+
+| Variable | Required | Default | Rules |
+|---|---|---|---|
+| `SELFHOST_DATA_DIR` | Yes | — | Directory for `shard-0.sqlite` and `blobs/` (created `0o700` on Unix). |
+| `SELFHOST_PUBLIC_ORIGIN` | Yes | — | Bare origin (`https://...`, or `http://` only for `localhost`, `127.0.0.1`, `[::1]`). Recovery and device-session proofs always bind to this origin, never to `Host`. |
+| `SYNC_JWT_SECRET` | Yes | — | HS256 signing secret, at least 32 characters (never echoed in error messages). |
+| `ALLOWED_APPS` | Yes | — | Comma-separated app IDs matching `[A-Za-z0-9._:@-]{1,128}`. |
+| `SELFHOST_HOST` | No | `127.0.0.1` | Bind address (loopback by default). |
+| `SELFHOST_PORT` | No | `8787` | TCP port `0..=65535` (`0` picks an ephemeral port). |
+| `SELFHOST_COMPACT_HOURS` | No | `24` | Scheduled housekeeping interval (`1..=744` hours; optional `SELFHOST_COMPACT_INTERVAL_MS` overrides for ops/tests). |
+| `SELFHOST_CLIENT_IP_HEADER` | No | unset | Lower-case proxy header (`[a-z0-9-]{1,64}`); last comma-separated IP wins. **Set this ONLY behind a trusted reverse proxy that sets or overwrites the header itself—never when clients connect directly.** Unset uses the TCP peer address and ignores `cf-connecting-ip`. |
+| `SHARD_COUNT` | No | `1` | Must be unset or `1`; multi-shard configurations fail closed. |
+| `DEPLOYMENT_MODE` | No | `multi-tenant` | `multi-tenant` or `single-owner` (unknown values fail closed; free-plan `single-owner` defaults `max_push_ops` to `35`). |
+| `WEB_ORIGINS` | No | unset | Strict exact-origin `/v2/` CORS allowlist (at most 1 origin in `single-owner` mode). |
+
+### Lifecycle, Timeouts & Graceful Shutdown
+
+- On startup, prints one JSON ready line to stdout (`{"event":"sync.selfhost.listening","host":"...","port":<bound_port>}`) and flushes immediately.
+- Enforces connection limits (`256` open sockets), header-read timeout (`10 s`), idle connection timeout (`30 s`), and a concurrent buffered file upload semaphore (`4` concurrent `POST /v2/files/{id}` uploads; excess requests return `503 server_busy`).
+- Authentication, throttling, and header validation execute before reading the request body, and body reads are strictly capped at each route's `max_body_bytes()`.
+- On `SIGINT` or `SIGTERM`, stops accepting new connections, cancels the periodic housekeeping timer, drains in-flight requests up to a bounded `10 s` timeout (aborting stalled sockets after 10 s), checkpoints SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`), releases `.selfhost.lock`, and exits `0`.
+
 ## Scope & Deliberate Omissions
 
-- **v2-only storage quota:** Account storage quota tracks `v2_log.bytes_cum` (and `FILE_STORAGE_CAP_BYTES` for `/v2/files`) only; legacy v1 `records` table quota accounting is intentionally omitted.
-- **Single-database routing:** Multi-shard database routing (`SHARD_COUNT=4` / `DB_1..DB_N`) is intentionally omitted; deployments bind a single database (`DB_0` in Cloudflare Workers or a single SQLite file in self-host).
+- **v1 zones/records routes:** `/v1/sync/zones/...` routes are **not yet ported** (planned for the next slice for `rightkit-sync` `HttpBackend` / Prana); `GET /v1/sync/health` and `DELETE /v1/sync/account` are preserved.
+- **v2-only storage quota:** Account storage quota currently tracks `v2_log.bytes_cum` and `FILE_STORAGE_CAP_BYTES` for `/v2/files` only.
+- **Single-database routing:** Multi-shard database routing (`SHARD_COUNT=4` / `DB_1..DB_N`) is intentionally omitted; deployments bind a single database (`DB_0` in Cloudflare Workers or `${SELFHOST_DATA_DIR}/shard-0.sqlite` in self-host).

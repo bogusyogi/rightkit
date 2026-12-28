@@ -15533,9 +15533,11 @@ name = "rightkit-vault-sync-server"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "data-encoding",
  "ed25519-dalek 3.0.0",
  "hmac",
+ "http",
  "p256",
  "rightkit-db",
  "rightkit-vault-sync",
@@ -15545,6 +15547,7 @@ dependencies = [
  "sha2 0.10.9",
  "sha2 0.11.1",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

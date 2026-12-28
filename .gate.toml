@@ -200,7 +200,7 @@ extra_tests = ["cargo test -p rightkit-password-vault --locked --release --featu
 features = "driver,record-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-vault-sync-server]
-features = "sqlite,rightkit-db/bundled"
+features = "selfhost,rightkit-db/bundled"
 
 # The Worker itself exists only for Cloudflare's target; the native build is a stub.
 [workspace.rightkit-vault-sync-worker]

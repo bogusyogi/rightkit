@@ -28,7 +28,7 @@ use crate::store::{
     RosterWriteGuard, StoredCheckpointRow, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
 };
 
-/// Schema subset from `packages/sync-worker/migrations/` (`0001`..`0005`).
+/// Full schema parity with `packages/sync-worker/migrations/` (`0001`..`0005`).
 const SCHEMA_V2_LOG_SQL: &str = "
 CREATE TABLE IF NOT EXISTS zones (
   app        TEXT    NOT NULL,
@@ -36,25 +36,28 @@ CREATE TABLE IF NOT EXISTS zones (
   zone       TEXT    NOT NULL,
   last_seq   INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
+  floor_seq  INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (app, account_id, zone)
 );
 CREATE TABLE IF NOT EXISTS records (
-  app        TEXT    NOT NULL,
-  account_id TEXT    NOT NULL,
-  zone       TEXT    NOT NULL,
-  name       TEXT    NOT NULL,
-  type       TEXT    NOT NULL,
-  seq        INTEGER NOT NULL,
-  version    INTEGER NOT NULL DEFAULT 1,
-  updated_at INTEGER NOT NULL,
-  deleted_at INTEGER,
-  enc        BLOB,
-  r2_key     TEXT,
-  size_bytes INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
+  app          TEXT    NOT NULL,
+  account_id   TEXT    NOT NULL,
+  zone         TEXT    NOT NULL,
+  name         TEXT    NOT NULL,
+  type         TEXT    NOT NULL,
+  seq          INTEGER NOT NULL,
+  version      INTEGER NOT NULL DEFAULT 1,
+  updated_at   INTEGER NOT NULL,
+  deleted_at   INTEGER,
+  enc          BLOB,
+  r2_key       TEXT,
+  size_bytes   INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL,
+  compacted_at INTEGER,
   PRIMARY KEY (app, account_id, zone, name),
   CHECK (enc IS NULL OR r2_key IS NULL)
 );
+CREATE INDEX IF NOT EXISTS idx_records_feed ON records (app, account_id, zone, seq);
 CREATE TABLE IF NOT EXISTS rate_limits (
   app          TEXT    NOT NULL,
   account_id   TEXT    NOT NULL,
@@ -62,6 +65,7 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   count        INTEGER NOT NULL,
   PRIMARY KEY (app, account_id, window_start)
 );
+CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits (window_start);
 CREATE TABLE IF NOT EXISTS erased_accounts (
   app        TEXT    NOT NULL,
   account_id TEXT    NOT NULL,
@@ -129,6 +133,8 @@ CREATE TABLE IF NOT EXISTS v2_pair_slots (
   next_n      INTEGER NOT NULL DEFAULT 1,
   has_request INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS v2_pair_slots_account ON v2_pair_slots (app, account_id);
+CREATE INDEX IF NOT EXISTS v2_pair_slots_expiry ON v2_pair_slots (expires_at);
 CREATE TABLE IF NOT EXISTS v2_pair_messages (
   slot       TEXT    NOT NULL,
   n          INTEGER NOT NULL,
@@ -161,6 +167,8 @@ CREATE TABLE IF NOT EXISTS v2_recovery_tokens (
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS v2_recovery_tokens_account ON v2_recovery_tokens (app, account_id);
+CREATE INDEX IF NOT EXISTS v2_recovery_tokens_expiry ON v2_recovery_tokens (expires_at);
 CREATE TABLE IF NOT EXISTS v2_throttle (
   scope        TEXT    NOT NULL,
   key          TEXT    NOT NULL,
@@ -170,15 +178,81 @@ CREATE TABLE IF NOT EXISTS v2_throttle (
   until        INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (scope, key, window_start)
 );
+CREATE INDEX IF NOT EXISTS v2_throttle_key ON v2_throttle (key);
 ";
+
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|e| ServerError::Storage(e.to_string()))?
+    {
+        let name: String = row
+            .get(1)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn ensure_v1_compat_columns(conn: &Connection) -> Result<()> {
+    if !table_has_column(conn, "zones", "floor_seq")? {
+        conn.execute(
+            "ALTER TABLE zones ADD COLUMN floor_seq INTEGER NOT NULL DEFAULT 0",
+            [],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    }
+    if !table_has_column(conn, "records", "compacted_at")? {
+        conn.execute("ALTER TABLE records ADD COLUMN compacted_at INTEGER", [])
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+    }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_records_compactable ON records (deleted_at)
+         WHERE deleted_at IS NOT NULL AND compacted_at IS NULL",
+        [],
+    )
+    .map_err(|e| ServerError::Storage(e.to_string()))?;
+    Ok(())
+}
+
+/// SQLite `PRAGMA user_version` for the `0001`..`0005` schema supported by this binary.
+pub const SQLITE_SCHEMA_VERSION: i32 = 5;
 
 /// SQLite-backed [`SyncStore`] for the native self-host carrier.
 pub struct SqliteSyncStore {
     conn: Mutex<Connection>,
 }
 
+fn initialize_schema(conn: &Connection) -> Result<()> {
+    let user_version: i32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    if user_version > SQLITE_SCHEMA_VERSION {
+        return Err(ServerError::Storage(format!(
+            "database schema version {user_version} is newer than supported version {SQLITE_SCHEMA_VERSION}"
+        )));
+    }
+    conn.execute_batch(SCHEMA_V2_LOG_SQL)
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    ensure_v1_compat_columns(conn)?;
+    if user_version < SQLITE_SCHEMA_VERSION {
+        conn.execute_batch(&format!("PRAGMA user_version = {SQLITE_SCHEMA_VERSION};"))
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+    }
+    Ok(())
+}
+
 impl SqliteSyncStore {
-    /// Open or create a durable SQLite database with the `0003_account_log.sql` schema.
+    /// Open or create a durable SQLite database compatible with `packages/sync-worker/migrations/` (`0001`..`0005`).
     pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
         let mut opts = DbOptions::new(path);
         opts.durability = DurabilityProfile::Full;
@@ -186,21 +260,27 @@ impl SqliteSyncStore {
         let conn = opts
             .open_writer()
             .map_err(|e| ServerError::Storage(e.to_string()))?;
-        conn.execute_batch(SCHEMA_V2_LOG_SQL)
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        initialize_schema(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
     }
 
-    /// Open an in-memory SQLite database with the `0003_account_log.sql` schema (for tests).
+    /// Open an in-memory SQLite database with the `0001`..`0005` schema (for tests).
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory().map_err(|e| ServerError::Storage(e.to_string()))?;
-        conn.execute_batch(SCHEMA_V2_LOG_SQL)
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        initialize_schema(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Checkpoint the WAL cleanly before graceful process shutdown.
+    pub fn flush(&self) -> Result<()> {
+        let conn = self.lock_conn()?;
+        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(())
     }
 
     /// Seed a roster entry and matching `v2_devices` projection row (test-only helper).
@@ -5307,6 +5387,319 @@ mod tests {
         let state_end = block_on(store.load_erase_state(&scope))?;
         assert!(!state_end.erase_pending);
         assert_eq!(state_end.erased_at, Some(NOW_MS + 200));
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_opens_and_reads_existing_ts_migrations_0001_to_0005_database(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::auth::mint_device_token;
+        use crate::service::{HttpRequest, ServiceConfig, SyncService};
+        use data_encoding::HEXLOWER;
+        use sha2::{Digest, Sha256};
+        use std::collections::BTreeSet;
+
+        const SECRET: &str = "ts-migration-compat-secret-0123456789abcdef";
+        const CLAIM_SECRET: &str = "ts-migration-claim-secret-0123456789abcdef";
+        const NOW_MS: i64 = 1_700_000_000_000;
+        const NOW_S: i64 = 1_700_000_000;
+
+        let migrations_dir =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/sync-worker/migrations");
+        let migration_files = [
+            "0001_init.sql",
+            "0002_erase_and_compaction.sql",
+            "0003_account_log.sql",
+            "0004_pair_and_recovery.sql",
+            "0005_single_owner_claim.sql",
+        ];
+
+        let temp = TempDbDir::new("ts-migrations-compat")?;
+        let db_path = temp.db_path();
+
+        let d1 = DeviceKeys::generate()?;
+        let rec_key = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let root_json = serde_json::to_string(&root)?;
+        let root_hash_hex = encode_hash_hex(&root.hash());
+        let zero_hex = encode_hash_hex(&ZERO_HASH);
+        let sign_key_hex = encode_hash_hex(&d1.sign_public());
+
+        let op1 = SignedOp::create(
+            &d1,
+            OpDraft {
+                account: "alice",
+                counter: 1,
+                collection: "vault",
+                item: "ts-item-1",
+                parents: Vec::new(),
+                kind: OpKind::Put,
+                key_epoch: 1,
+                roster_seq: 1,
+                ciphertext: b"ts-migrated-ciphertext".to_vec(),
+            },
+        )?;
+        let link1 = rightkit_vault_sync::chain_link(&ZERO_HASH, 1, &op1.envelope_hash());
+        let link1_hex = encode_hash_hex(&link1);
+        let op1_meta = crate::store::encode_stored_op_meta(&op1)?;
+
+        let mut cp1 = SignedCheckpoint {
+            account: "alice".to_owned(),
+            device: d1.id().clone(),
+            counter: 1,
+            server_seq: 1,
+            chain_link: link1,
+            roster_seq: 1,
+            roster_hash: root.hash(),
+            heads_digest: [0x77u8; 32],
+            signature: Vec::new(),
+        };
+        cp1.signature = d1.sign(&cp1.signing_bytes());
+        let cp1_json = serde_json::to_string(&cp1)?;
+
+        let slot = "0123456789abcdef0123456789abcdef";
+        let secret_bytes = [0x42u8; 16];
+        let secret_hash: [u8; 32] = Sha256::digest(secret_bytes.as_slice()).into();
+        let secret_hash_hex = HEXLOWER.encode(secret_hash.as_slice());
+
+        let rec_token = "ts_migrated_recovery_session_token_0123456789";
+        let rec_token_hash: [u8; 32] =
+            Sha256::digest(format!("rightpass-recovery-session|{rec_token}").as_bytes()).into();
+        let rec_token_hash_hex = HEXLOWER.encode(rec_token_hash.as_slice());
+
+        // 1. Build a TS-migrated SQLite database from raw 0001..0005 SQL files and seed all 11 tables.
+        {
+            let raw_conn = Connection::open(&db_path)?;
+            for file in migration_files {
+                let sql = std::fs::read_to_string(migrations_dir.join(file))?;
+                raw_conn.execute_batch(&sql)?;
+            }
+            raw_conn.execute(
+                "INSERT INTO v2_deployment_owner (singleton, app, account_id, root_device, claimed_at)
+                 VALUES (1, 'ward', 'alice', ?1, ?2)",
+                params![d1.id().as_str(), NOW_MS - 500],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO v2_roster (app, account_id, seq, hash, prev_hash, action, device, signer, log_seq, entry, created_at)
+                 VALUES ('ward', 'alice', 1, ?1, ?2, 'Enroll', ?3, ?3, 0, ?4, ?5)",
+                params![root_hash_hex, zero_hex, d1.id().as_str(), root_json, NOW_MS - 500],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO v2_devices (app, account_id, device, sign_key, enrolled_seq, ck_counter, ck_seq, ck_body, ck_at)
+                 VALUES ('ward', 'alice', ?1, ?2, 1, 1, 1, ?3, ?4)",
+                params![d1.id().as_str(), sign_key_hex, cp1_json, NOW_MS - 200],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO v2_log (app, account_id, seq, op_id, link, prev_link, device, size_bytes, bytes_cum, op, ciphertext, created_at)
+                 VALUES ('ward', 'alice', 1, ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)",
+                params![
+                    op1.op_id,
+                    link1_hex,
+                    zero_hex,
+                    d1.id().as_str(),
+                    i64::try_from(op1.ciphertext.len())?,
+                    op1_meta,
+                    op1.ciphertext.as_slice(),
+                    NOW_MS - 300,
+                ],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO v2_pair_slots (slot, app, account_id, secret_hash, created_at, expires_at, next_n, has_request)
+                 VALUES (?1, 'ward', 'alice', ?2, ?3, ?4, 2, 1)",
+                params![slot, secret_hash_hex, NOW_MS - 100, NOW_MS + 300_000],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO v2_pair_messages (slot, n, sender, kind, body, created_at)
+                 VALUES (?1, 1, 'new', 'request', 'ts-sealed-pair-request', ?2)",
+                params![slot, NOW_MS - 50],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO v2_recovery (app, account_id, verifier, generation, state, meta, statements, webauthn, updated_at)
+                 VALUES ('ward', 'alice', ?1, 2, 'active', '{\"kdf\":\"argon2id\"}', '[]', '[]', ?2)",
+                params![encode_hash_hex(&rec_key.sign_public()), NOW_MS - 100],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at)
+                 VALUES (?1, 'session', 'ward', 'alice', '', 2, ?2, ?3)",
+                params![rec_token_hash_hex, NOW_MS - 50, NOW_MS + 600_000],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO erased_accounts (app, account_id, erased_at)
+                 VALUES ('ward', 'former-user', ?1)",
+                params![NOW_MS - 1_000],
+            )?;
+            let rate_window = (NOW_MS / 60_000) * 60_000;
+            raw_conn.execute(
+                "INSERT INTO rate_limits (app, account_id, window_start, count)
+                 VALUES ('ward', 'alice', ?1, 5)",
+                params![rate_window],
+            )?;
+            raw_conn.execute(
+                "INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until)
+                 VALUES ('ip_device', 'ts-ip-key', ?1, 3, 0, 0)",
+                params![rate_window],
+            )?;
+        }
+
+        // 2. Open the TS-migrated DB with Rust `SqliteSyncStore::open` (zero errors, zero data loss).
+        let store = SqliteSyncStore::open(&db_path)?;
+        let alice_scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let former_scope = Scope::for_authenticated_principal("ward", "former-user")?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.single_owner = true;
+        cfg.recovery_app = "ward".to_owned();
+        cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
+        let svc = SyncService::new(store, cfg);
+        let auth = format!(
+            "Bearer {}",
+            mint_device_token(SECRET, "ward", "alice", d1.id(), NOW_S)?
+        );
+
+        // Verify v2_deployment_owner is honored and claim is locked.
+        assert_eq!(
+            block_on(svc.store().load_deployment_owner())?,
+            Some(("ward".to_owned(), "alice".to_owned()))
+        );
+        let d_other = DeviceKeys::generate()?;
+        let claim_resp = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            authorization: Some(format!("Claim {CLAIM_SECRET}")),
+            client_ip: Some("198.51.100.10".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "app": "ward",
+                "entry": RosterEntry::bootstrap("mallory", &d_other),
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(claim_resp.status, 409);
+
+        // Verify v2_roster is readable.
+        let roster_resp = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/roster".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(roster_resp.status, 200);
+        let roster_json: serde_json::Value = serde_json::from_slice(&roster_resp.body)?;
+        assert_eq!(roster_json.get("head_seq"), Some(&serde_json::json!(1)));
+
+        // Verify v2_log + v2_devices checkpoint floor are readable.
+        let log_resp = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: Some(format!("after=0&limit=10&device={}", d1.id().as_str())),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(log_resp.status, 200);
+        let log_json: serde_json::Value = serde_json::from_slice(&log_resp.body)?;
+        assert_eq!(log_json.get("head_seq"), Some(&serde_json::json!(1)));
+        assert_eq!(log_json.get("floor"), Some(&serde_json::json!(1)));
+        assert_eq!(
+            log_json.pointer("/ops/0/op/item"),
+            Some(&serde_json::json!("ts-item-1"))
+        );
+
+        // Verify v2_devices checkpoint body is readable.
+        let cp_resp = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/checkpoints".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(cp_resp.status, 200);
+        let cp_json: serde_json::Value = serde_json::from_slice(&cp_resp.body)?;
+        assert_eq!(
+            cp_json.pointer("/checkpoints/0/counter"),
+            Some(&serde_json::json!(1))
+        );
+
+        // Verify v2_pair_slots + v2_pair_messages are readable.
+        let pair_resp = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/pair/{slot}/messages"),
+            authorization: Some(auth),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(pair_resp.status, 200);
+        let pair_json: serde_json::Value = serde_json::from_slice(&pair_resp.body)?;
+        assert_eq!(
+            pair_json.pointer("/messages/0/body"),
+            Some(&serde_json::json!("ts-sealed-pair-request"))
+        );
+
+        // Verify v2_recovery + v2_recovery_tokens are readable.
+        let bundle_resp = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/recovery/bundle".to_owned(),
+            authorization: Some(format!("Bearer {rec_token}")),
+            client_ip: Some("198.51.100.10".to_owned()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bundle_resp.status, 200);
+        let bundle_json: serde_json::Value = serde_json::from_slice(&bundle_resp.body)?;
+        assert_eq!(bundle_json.get("generation"), Some(&serde_json::json!(2)));
+        assert_eq!(
+            bundle_json.pointer("/meta/kdf"),
+            Some(&serde_json::json!("argon2id"))
+        );
+
+        // Verify erased_accounts, rate_limits, and v2_throttle rows were preserved and active.
+        assert_eq!(
+            block_on(svc.store().load_erased_at(&former_scope))?,
+            Some(NOW_MS - 1_000)
+        );
+        let rate_window = (NOW_MS / 60_000) * 60_000;
+        let snap = block_on(svc.store().load_admission_snapshot(
+            &alice_scope,
+            Some(d1.id()),
+            true,
+            rate_window,
+            1,
+        ))?;
+        // 5 seeded + 4 authenticated requests above + 1 here = 10.
+        assert_eq!(snap.rate_count, 10);
+        assert_eq!(
+            block_on(
+                svc.store()
+                    .bump_throttle("ip_device", "ts-ip-key", rate_window)
+            )?,
+            4
+        );
+        svc.store().flush()?;
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_refuses_newer_schema_user_version(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let temp = TempDbDir::new("newer-schema-version")?;
+        let db_path = temp.db_path();
+        {
+            let raw = Connection::open(&db_path)?;
+            raw.execute_batch("PRAGMA user_version = 99;")?;
+        }
+        let err = match SqliteSyncStore::open(&db_path) {
+            Ok(_) => return Err("expected newer schema version to be refused".into()),
+            Err(e) => e,
+        };
+        let msg = err.to_string();
+        assert!(msg.contains("99"), "expected version 99 in error: {msg}");
+        assert!(
+            msg.contains(&SQLITE_SCHEMA_VERSION.to_string()),
+            "expected supported version in error: {msg}"
+        );
         Ok(())
     }
 }

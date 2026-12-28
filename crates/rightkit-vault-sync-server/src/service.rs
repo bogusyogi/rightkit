@@ -37,10 +37,12 @@ use crate::webauthn::{
 
 type HmacSha256 = Hmac<Sha256>;
 
+pub const PROTOCOL_V1: &str = "rightkit-sync-http/1";
 pub const PROTOCOL_V2: &str = "rightkit-sync-v2/1";
 pub const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
 pub const MAX_BATCH: usize = 100;
 pub const DEFAULT_MAX_PUSH_OPS: usize = 40;
+pub const SINGLE_OWNER_FREE_MAX_PUSH_OPS: usize = 35;
 pub const MAX_LOG_PAGE: usize = 200;
 pub const MAX_ROSTER_PAGE: usize = 200;
 pub const MAX_ROSTER_ENTRY_BYTES: usize = 8 * 1024;
@@ -143,16 +145,6 @@ impl ServiceConfig {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .collect();
-        let max_push_ops = get("MAX_SAVE_RECORDS")
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(DEFAULT_MAX_PUSH_OPS);
-        let storage_cap_bytes = get("ACCOUNT_STORAGE_CAP_BYTES")
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(DEFAULT_STORAGE_CAP_BYTES);
-        let file_cap_bytes = get("FILE_STORAGE_CAP_BYTES")
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&n| n >= 1)
-            .unwrap_or(DEFAULT_FILE_STORAGE_CAP_BYTES);
         let single_owner = match get("DEPLOYMENT_MODE").as_deref().map(str::trim) {
             None | Some("") | Some("multi-tenant") => false,
             Some("single-owner") => true,
@@ -162,6 +154,25 @@ impl ServiceConfig {
                 ))
             }
         };
+        let paid_plan = matches!(get("CF_PLAN").as_deref().map(str::trim), Some("paid"));
+        let default_max_push_ops = if paid_plan {
+            MAX_BATCH
+        } else if single_owner {
+            SINGLE_OWNER_FREE_MAX_PUSH_OPS
+        } else {
+            DEFAULT_MAX_PUSH_OPS
+        };
+        let max_push_ops = get("MAX_SAVE_RECORDS")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(default_max_push_ops);
+        let storage_cap_bytes = get("ACCOUNT_STORAGE_CAP_BYTES")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_STORAGE_CAP_BYTES);
+        let file_cap_bytes = get("FILE_STORAGE_CAP_BYTES")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(DEFAULT_FILE_STORAGE_CAP_BYTES);
         let web_origins = parse_web_origins(get("WEB_ORIGINS").as_deref(), single_owner);
         let owner_account_id = get("OWNER_ACCOUNT_ID")
             .map(|v| v.trim().to_owned())
@@ -215,6 +226,7 @@ pub struct AdmittedRecoverySession {
 /// Authenticated and admitted route ready for host-side body reading and execution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdmittedRoute {
+    HealthV1,
     Health,
     OwnerClaim,
     DeviceChallenge,
@@ -334,7 +346,8 @@ impl AdmittedRoute {
     /// Maximum request body size (bytes) permitted for this route; `0` means no body is read.
     pub const fn max_body_bytes(&self) -> usize {
         match self {
-            Self::Health
+            Self::HealthV1
+            | Self::Health
             | Self::ListRoster { .. }
             | Self::ListCheckpoints { .. }
             | Self::PairDelete { .. }
@@ -554,6 +567,14 @@ pub struct DeviceSessionResponse {
     pub token: String,
     #[serde(rename = "expiresIn")]
     pub expires_in: i64,
+}
+
+/// Wire body of `GET /v1/sync/health` (exact parity with `packages/sync-worker/src/index.ts`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthV1Response {
+    pub ok: bool,
+    pub protocol: &'static str,
+    pub max_save_records: usize,
 }
 
 /// Wire body of `GET /v2/sync/health` (exact parity with `packages/sync-worker/src/v2/routes.ts`).
@@ -779,6 +800,15 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         self.store
             .prune_housekeeping(now_ms, ERASE_MARKER_TTL_MS)
             .await
+    }
+
+    /// `GET /v1/sync/health` payload.
+    pub fn health_v1(&self) -> HealthV1Response {
+        HealthV1Response {
+            ok: true,
+            protocol: PROTOCOL_V1,
+            max_save_records: self.config.effective_max_push_ops(),
+        }
     }
 
     /// `GET /v2/sync/health` payload.
@@ -3560,6 +3590,13 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         let client_ip = headers.client_ip;
         let trimmed = path.trim_end_matches('/');
 
+        if trimmed == "/v1/sync/health" {
+            if method != "GET" {
+                return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
+            }
+            return Ok(AdmittedRoute::HealthV1);
+        }
+
         if trimmed == "/v1/sync/account" {
             if method != "DELETE" {
                 return Err(ServerError::refused(
@@ -3932,6 +3969,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         }
 
         match admitted {
+            AdmittedRoute::HealthV1 => Ok(HttpResponse::json(200, &self.health_v1(), &[])),
             AdmittedRoute::Health => Ok(HttpResponse::json(200, &self.health(), &[])),
             AdmittedRoute::OwnerClaim => {
                 let claimed = self.claim_owner_body(body, now_ms).await?;
@@ -4700,7 +4738,7 @@ fn parse_device(raw: Option<&str>) -> Result<Option<DeviceId>> {
     Ok(Some(id))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "selfhost"))]
 pub(crate) fn block_on<F: core::future::Future>(fut: F) -> F::Output {
     use std::task::{Context, Poll, Waker};
 
@@ -12115,6 +12153,69 @@ mod tests {
             })
         ));
         assert!(block_on(shared_blobs.head(&format!("ward/alice/v2-files/{id2}")))?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn v1_health_returns_protocol_and_rejects_non_get(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let svc = test_service(MemorySyncStore::new(), DEFAULT_STORAGE_CAP_BYTES);
+        let ok = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/health".to_owned(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ok.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&ok.body)?;
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "ok": true,
+                "protocol": "rightkit-sync-http/1",
+                "max_save_records": 35,
+            })
+        );
+
+        let bad_method = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/health".to_owned(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_method.status, 405);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bad_method.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("method_not_allowed"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn max_push_ops_defaults_follow_deployment_mode_and_plan(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let single_free = ServiceConfig::from_env_lookup(|k| match k {
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            _ => None,
+        })?;
+        assert_eq!(single_free.effective_max_push_ops(), 35);
+
+        let multi_free = ServiceConfig::from_env_lookup(|_| None)?;
+        assert_eq!(multi_free.effective_max_push_ops(), 40);
+
+        let single_paid = ServiceConfig::from_env_lookup(|k| match k {
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            "CF_PLAN" => Some("paid".to_owned()),
+            _ => None,
+        })?;
+        assert_eq!(single_paid.effective_max_push_ops(), 100);
+
+        let explicit = ServiceConfig::from_env_lookup(|k| match k {
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            "MAX_SAVE_RECORDS" => Some("22".to_owned()),
+            _ => None,
+        })?;
+        assert_eq!(explicit.effective_max_push_ops(), 22);
         Ok(())
     }
 }
