@@ -790,6 +790,7 @@ fn number(numbered: &mut Numbered, cards: Vec<CardUpdate>, after: u64) -> ChatCa
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::super::call_adapters::{CallModel, CallProfile, CardState};
     use super::super::calls::{CallIntent, CallTarget, Origin, Requester};
     use super::super::envelope::{Envelope, Sender, Target, now_ms};
