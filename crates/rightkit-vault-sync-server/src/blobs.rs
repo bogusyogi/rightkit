@@ -54,7 +54,7 @@ pub enum PutBlobResult {
 #[async_trait(?Send)]
 pub trait BlobStore {
     /// Upload payload source (`Vec<u8>` on native/tests, `worker::Data` stream on Cloudflare R2).
-    type PutSource;
+    type PutSource: From<Vec<u8>>;
 
     /// Returns `false` when no blob backend is configured (e.g., Worker without `BLOBS` binding).
     fn is_available(&self) -> bool {

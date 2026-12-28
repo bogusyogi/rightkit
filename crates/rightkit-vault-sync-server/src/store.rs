@@ -518,6 +518,116 @@ pub struct PruneReport {
     pub throttle_rows: u64,
 }
 
+/// Summary of one `POST /v1/sync/zones/{zone}` call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrepareZoneResult {
+    Created,
+    AlreadyExists,
+    ZoneLimit,
+    TokenRevoked,
+    EraseInProgress,
+    DeviceRevoked,
+    DeviceTokenNeeded,
+}
+
+/// Stored metadata of one v1 sync zone (`zones` table).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ZoneInfo {
+    pub last_seq: u64,
+    pub floor_seq: u64,
+}
+
+/// Stored row in the v1 `records` table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredV1Record {
+    pub name: String,
+    pub record_type: String,
+    pub seq: u64,
+    pub version: u64,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+    pub enc: Option<Vec<u8>>,
+    pub r2_key: Option<String>,
+    pub size_bytes: u64,
+    pub compacted_at: Option<i64>,
+}
+
+/// Prefetched state for one `POST /v1/sync/zones/{zone}/save` batch.
+#[derive(Clone, Debug, Default)]
+pub struct ZoneSavePrefetch {
+    pub zone: Option<ZoneInfo>,
+    pub used_bytes: u64,
+    pub existing: BTreeMap<String, StoredV1Record>,
+}
+
+/// Write policy for `POST /v1/sync/zones/{zone}/save`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneSavePolicy {
+    Overwrite,
+    IfServerUnchanged,
+}
+
+/// One validated v1 record write staged for atomic commit.
+#[derive(Clone, Debug)]
+pub struct PendingZoneWrite {
+    pub name: String,
+    pub record_type: String,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+    pub enc: Option<Vec<u8>>,
+    pub r2_key: Option<String>,
+    pub size_bytes: u64,
+    pub policy: ZoneSavePolicy,
+    pub expected_version: Option<u64>,
+}
+
+/// Per-row result of [`SyncStore::commit_zone_writes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneWriteOutcome {
+    Saved { version: u64, seq: u64 },
+    Lost,
+}
+
+/// Batch result of [`SyncStore::commit_zone_writes`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ZoneCommitResult {
+    Committed(Vec<ZoneWriteOutcome>),
+    ZoneMissing,
+    TokenRevoked,
+    EraseInProgress,
+    DeviceRevoked,
+    DeviceTokenNeeded,
+}
+
+/// Candidate tombstone row eligible for out-of-line body compaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TombstoneCandidate {
+    pub app: String,
+    pub account_id: String,
+    pub zone: String,
+    pub name: String,
+    pub seq: u64,
+    pub version: u64,
+    pub r2_key: Option<String>,
+}
+
+/// Result of one atomic tombstone compaction batch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompactBatchResult {
+    pub compacted: u64,
+    pub zones_raised: u64,
+    pub deleted_r2_keys: Vec<String>,
+}
+
+/// Summary of scheduled tombstone compaction across all rounds in one invocation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CompactReport {
+    pub compacted: u64,
+    pub zones_raised: u64,
+    pub blobs_deleted: u64,
+    pub budget_exhausted: bool,
+}
+
 /// Portable async storage backend for `rightkit-sync-v2/1`.
 ///
 /// Uses `?Send` so Cloudflare Workers `wasm32` futures (which wrap `!Send` `JsFuture`) and native
@@ -710,6 +820,59 @@ pub trait SyncStore {
         now_ms: i64,
         erase_marker_ttl_ms: i64,
     ) -> Result<PruneReport>;
+    // v1 zones, records & tombstone compaction (`rightkit-sync-http/1`)
+    async fn charge_rate_limit(&self, scope: &Scope, window_start: i64, cost: u64) -> Result<u64>;
+    async fn prepare_zone(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        max_zones: u64,
+        now_ms: i64,
+    ) -> Result<PrepareZoneResult>;
+    async fn fetch_zone_changes(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        since: u64,
+        limit: usize,
+    ) -> Result<Option<(ZoneInfo, Vec<StoredV1Record>)>>;
+    async fn fetch_zone_record(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        name: &str,
+    ) -> Result<Option<(ZoneInfo, Option<StoredV1Record>)>>;
+    async fn load_zone_save_prefetch(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        names: &[String],
+    ) -> Result<ZoneSavePrefetch>;
+    async fn commit_zone_writes(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        writes: &[PendingZoneWrite],
+        now_ms: i64,
+    ) -> Result<ZoneCommitResult>;
+    async fn load_zone_records_by_names(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        names: &[String],
+    ) -> Result<BTreeMap<String, StoredV1Record>>;
+    async fn select_compactable_tombstones(
+        &self,
+        cutoff_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<TombstoneCandidate>>;
+    async fn apply_tombstone_compaction(
+        &self,
+        candidates: &[TombstoneCandidate],
+        now_ms: i64,
+    ) -> Result<CompactBatchResult>;
 }
 
 /// In-memory `SyncStore` for unit tests and protocol conformance checks.
@@ -736,6 +899,8 @@ struct MemoryState {
     recovery: BTreeMap<Scope, MemoryRecoveryRow>,
     recovery_tokens: BTreeMap<String, MemoryRecoveryToken>,
     recovery_failures: BTreeMap<Scope, (u64, i64)>,
+    zones: BTreeMap<(Scope, String), ZoneInfo>,
+    records: BTreeMap<(Scope, String, String), StoredV1Record>,
 }
 
 #[derive(Clone, Default)]
@@ -2240,11 +2405,18 @@ impl SyncStore for MemorySyncStore {
             .throttles
             .retain(|(_, key, _), _| key != &acct_key && !key.starts_with(&acct_prefix));
         guard.recovery_failures.remove(scope);
+        let before_records = guard.records.len();
+        guard.records.retain(|(s, _, _), _| s != scope);
+        let records =
+            u64::try_from(before_records.saturating_sub(guard.records.len())).unwrap_or(0);
+        let before_zones = guard.zones.len();
+        guard.zones.retain(|(s, _), _| s != scope);
+        let zones = u64::try_from(before_zones.saturating_sub(guard.zones.len())).unwrap_or(0);
         // Deliberately leaves `guard.owner` (`v2_deployment_owner`) and `guard.erase_pending`
         // untouched; `clear_erase_pending` clears the pending marker only after the final blob sweep.
         Ok(EraseDbCounts {
-            records: 0,
-            zones: 0,
+            records,
+            zones,
             log_ops,
         })
     }
@@ -2323,6 +2495,375 @@ impl SyncStore for MemorySyncStore {
             pair_slots,
             recovery_tokens,
             throttle_rows,
+        })
+    }
+
+    async fn charge_rate_limit(&self, scope: &Scope, window_start: i64, cost: u64) -> Result<u64> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let entry = guard
+            .rate_limits
+            .entry((scope.clone(), window_start))
+            .or_insert(0);
+        *entry = entry.saturating_add(cost);
+        Ok(*entry)
+    }
+
+    async fn prepare_zone(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        max_zones: u64,
+        _now_ms: i64,
+    ) -> Result<PrepareZoneResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if guard
+            .erased
+            .get(scope)
+            .is_some_and(|&t| t >= caller.erase_cutoff_ms)
+        {
+            return Ok(PrepareZoneResult::TokenRevoked);
+        }
+        if guard.erase_pending.contains_key(scope) {
+            return Ok(PrepareZoneResult::EraseInProgress);
+        }
+        let devs = guard.devices.get(scope);
+        match caller.device {
+            Some(dev) => {
+                if !devs.is_some_and(|m| m.get(dev).is_some_and(|r| !r.revoked)) {
+                    return Ok(PrepareZoneResult::DeviceRevoked);
+                }
+            }
+            None => {
+                if devs.is_some_and(|m| !m.is_empty()) {
+                    return Ok(PrepareZoneResult::DeviceTokenNeeded);
+                }
+            }
+        }
+        let key = (scope.clone(), zone.to_owned());
+        if guard.zones.contains_key(&key) {
+            return Ok(PrepareZoneResult::AlreadyExists);
+        }
+        let count = u64::try_from(guard.zones.keys().filter(|(s, _)| s == scope).count())
+            .unwrap_or(u64::MAX);
+        if count >= max_zones {
+            return Ok(PrepareZoneResult::ZoneLimit);
+        }
+        guard.zones.insert(key, ZoneInfo::default());
+        Ok(PrepareZoneResult::Created)
+    }
+
+    async fn fetch_zone_changes(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        since: u64,
+        limit: usize,
+    ) -> Result<Option<(ZoneInfo, Vec<StoredV1Record>)>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let Some(&info) = guard.zones.get(&(scope.clone(), zone.to_owned())) else {
+            return Ok(None);
+        };
+        let mut rows: Vec<StoredV1Record> = guard
+            .records
+            .iter()
+            .filter(|((s, z, _), r)| s == scope && z == zone && r.seq > since)
+            .map(|(_, r)| r.clone())
+            .collect();
+        rows.sort_by_key(|r| r.seq);
+        rows.truncate(limit);
+        Ok(Some((info, rows)))
+    }
+
+    async fn fetch_zone_record(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        name: &str,
+    ) -> Result<Option<(ZoneInfo, Option<StoredV1Record>)>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let Some(&info) = guard.zones.get(&(scope.clone(), zone.to_owned())) else {
+            return Ok(None);
+        };
+        let row = guard
+            .records
+            .get(&(scope.clone(), zone.to_owned(), name.to_owned()))
+            .cloned();
+        Ok(Some((info, row)))
+    }
+
+    async fn load_zone_save_prefetch(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        names: &[String],
+    ) -> Result<ZoneSavePrefetch> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let info = guard.zones.get(&(scope.clone(), zone.to_owned())).copied();
+        let used_bytes = guard
+            .records
+            .iter()
+            .filter(|((s, _, _), _)| s == scope)
+            .fold(0u64, |acc, (_, r)| acc.saturating_add(r.size_bytes));
+        let mut existing = BTreeMap::new();
+        for name in names {
+            if let Some(row) = guard
+                .records
+                .get(&(scope.clone(), zone.to_owned(), name.clone()))
+            {
+                existing.insert(name.clone(), row.clone());
+            }
+        }
+        Ok(ZoneSavePrefetch {
+            zone: info,
+            used_bytes,
+            existing,
+        })
+    }
+
+    async fn commit_zone_writes(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        writes: &[PendingZoneWrite],
+        _now_ms: i64,
+    ) -> Result<ZoneCommitResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if guard
+            .erased
+            .get(scope)
+            .is_some_and(|&t| t >= caller.erase_cutoff_ms)
+        {
+            return Ok(ZoneCommitResult::TokenRevoked);
+        }
+        if guard.erase_pending.contains_key(scope) {
+            return Ok(ZoneCommitResult::EraseInProgress);
+        }
+        let devs = guard.devices.get(scope);
+        match caller.device {
+            Some(dev) => {
+                if !devs.is_some_and(|m| m.get(dev).is_some_and(|r| !r.revoked)) {
+                    return Ok(ZoneCommitResult::DeviceRevoked);
+                }
+            }
+            None => {
+                if devs.is_some_and(|m| !m.is_empty()) {
+                    return Ok(ZoneCommitResult::DeviceTokenNeeded);
+                }
+            }
+        }
+        let zone_key = (scope.clone(), zone.to_owned());
+        let Some(base_seq) = guard.zones.get(&zone_key).map(|z| z.last_seq) else {
+            return Ok(ZoneCommitResult::ZoneMissing);
+        };
+        let mut outcomes = Vec::with_capacity(writes.len());
+        for (idx, w) in writes.iter().enumerate() {
+            let offset = u64::try_from(idx.saturating_add(1)).unwrap_or(1);
+            let seq = base_seq.saturating_add(offset);
+            let rec_key = (scope.clone(), zone.to_owned(), w.name.clone());
+            let cur = guard.records.get(&rec_key).cloned();
+            let outcome = match w.policy {
+                ZoneSavePolicy::Overwrite => {
+                    let version = cur.as_ref().map_or(1, |r| r.version.saturating_add(1));
+                    guard.records.insert(
+                        rec_key,
+                        StoredV1Record {
+                            name: w.name.clone(),
+                            record_type: w.record_type.clone(),
+                            seq,
+                            version,
+                            updated_at: w.updated_at,
+                            deleted_at: w.deleted_at,
+                            enc: w.enc.clone(),
+                            r2_key: w.r2_key.clone(),
+                            size_bytes: w.size_bytes,
+                            compacted_at: None,
+                        },
+                    );
+                    ZoneWriteOutcome::Saved { version, seq }
+                }
+                ZoneSavePolicy::IfServerUnchanged => match w.expected_version {
+                    None => {
+                        if cur.is_some() {
+                            ZoneWriteOutcome::Lost
+                        } else {
+                            guard.records.insert(
+                                rec_key,
+                                StoredV1Record {
+                                    name: w.name.clone(),
+                                    record_type: w.record_type.clone(),
+                                    seq,
+                                    version: 1,
+                                    updated_at: w.updated_at,
+                                    deleted_at: w.deleted_at,
+                                    enc: w.enc.clone(),
+                                    r2_key: w.r2_key.clone(),
+                                    size_bytes: w.size_bytes,
+                                    compacted_at: None,
+                                },
+                            );
+                            ZoneWriteOutcome::Saved { version: 1, seq }
+                        }
+                    }
+                    Some(exp) => {
+                        if cur.as_ref().is_some_and(|r| r.version == exp) {
+                            let version = exp.saturating_add(1);
+                            guard.records.insert(
+                                rec_key,
+                                StoredV1Record {
+                                    name: w.name.clone(),
+                                    record_type: w.record_type.clone(),
+                                    seq,
+                                    version,
+                                    updated_at: w.updated_at,
+                                    deleted_at: w.deleted_at,
+                                    enc: w.enc.clone(),
+                                    r2_key: w.r2_key.clone(),
+                                    size_bytes: w.size_bytes,
+                                    compacted_at: None,
+                                },
+                            );
+                            ZoneWriteOutcome::Saved { version, seq }
+                        } else {
+                            ZoneWriteOutcome::Lost
+                        }
+                    }
+                },
+            };
+            outcomes.push(outcome);
+        }
+        if let Some(z) = guard.zones.get_mut(&zone_key) {
+            let count = u64::try_from(writes.len()).unwrap_or(0);
+            z.last_seq = z.last_seq.saturating_add(count);
+        }
+        Ok(ZoneCommitResult::Committed(outcomes))
+    }
+
+    async fn load_zone_records_by_names(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        names: &[String],
+    ) -> Result<BTreeMap<String, StoredV1Record>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let mut out = BTreeMap::new();
+        for name in names {
+            if let Some(row) = guard
+                .records
+                .get(&(scope.clone(), zone.to_owned(), name.clone()))
+            {
+                out.insert(name.clone(), row.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    async fn select_compactable_tombstones(
+        &self,
+        cutoff_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<TombstoneCandidate>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let mut out = Vec::new();
+        for ((scope, zone, _), r) in &guard.records {
+            if out.len() >= limit {
+                break;
+            }
+            if r.deleted_at.is_some_and(|d| d < cutoff_ms) && r.compacted_at.is_none() {
+                out.push(TombstoneCandidate {
+                    app: scope.app().to_owned(),
+                    account_id: scope.account().to_owned(),
+                    zone: zone.clone(),
+                    name: r.name.clone(),
+                    seq: r.seq,
+                    version: r.version,
+                    r2_key: r.r2_key.clone(),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    async fn apply_tombstone_compaction(
+        &self,
+        candidates: &[TombstoneCandidate],
+        now_ms: i64,
+    ) -> Result<CompactBatchResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        // 1. Raise zones.floor_seq BEFORE dropping any r2_key (only where r2_key is present).
+        let mut floors: BTreeMap<(Scope, String), u64> = BTreeMap::new();
+        for c in candidates {
+            if c.r2_key.is_none() {
+                continue;
+            }
+            let scope = Scope::for_authenticated_principal(&c.app, &c.account_id)?;
+            let key = (scope, c.zone.clone());
+            let entry = floors.entry(key).or_insert(0);
+            if c.seq > *entry {
+                *entry = c.seq;
+            }
+        }
+        let zones_raised = u64::try_from(floors.len()).unwrap_or(0);
+        for (zone_key, seq) in floors {
+            if let Some(z) = guard.zones.get_mut(&zone_key) {
+                if seq > z.floor_seq {
+                    z.floor_seq = seq;
+                }
+            }
+        }
+        // 2. Compact each matching candidate row without touching inline `enc`.
+        let mut compacted = 0u64;
+        let mut deleted_r2_keys = Vec::new();
+        for c in candidates {
+            let scope = Scope::for_authenticated_principal(&c.app, &c.account_id)?;
+            let rec_key = (scope, c.zone.clone(), c.name.clone());
+            if let Some(row) = guard.records.get_mut(&rec_key) {
+                if row.version == c.version
+                    && row.deleted_at.is_some()
+                    && row.compacted_at.is_none()
+                {
+                    let dropped = row.r2_key.take();
+                    if let Some(k) = dropped {
+                        row.size_bytes = 0;
+                        deleted_r2_keys.push(k);
+                    }
+                    row.compacted_at = Some(now_ms);
+                    compacted = compacted.saturating_add(1);
+                }
+            }
+        }
+        Ok(CompactBatchResult {
+            compacted,
+            zones_raised,
+            deleted_r2_keys,
         })
     }
 }

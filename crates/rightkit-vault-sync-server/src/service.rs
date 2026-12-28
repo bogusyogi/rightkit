@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
+use data_encoding::{BASE64, BASE64URL_NOPAD, HEXLOWER};
 use hmac::{Hmac, KeyInit, Mac};
 use rightkit_vault_sync::{
     chain_link, random_id, session_bytes, Action, DeviceId, Hash, OpKind, OpPage, PushItem,
@@ -19,17 +19,19 @@ use crate::auth::{
     Scope, DEVICE_SESSION_TTL_S,
 };
 use crate::blobs::{
-    BlobEntry, BlobStore, NoopBlobStore, PutBlobResult, DEFAULT_FILE_STORAGE_CAP_BYTES, MAX_FILES,
-    MAX_FILE_BYTES,
+    validate_blob_key, BlobEntry, BlobStore, NoopBlobStore, PutBlobResult,
+    DEFAULT_FILE_STORAGE_CAP_BYTES, MAX_FILES, MAX_FILE_BYTES,
 };
 use crate::crypto::{check_strict_ed25519_pubkey, DalekVerifier, Ed25519Verifier};
 use crate::error::{Result, ServerError, WireErrorBody, WireErrorInner};
 use crate::store::{
     encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState, CallerGuard,
-    ClaimOwnerResult, CompleteRecoveryEnrollInput, EraseReport, LogHead, LogSnapshot, NewLogRow,
-    OpenPairSlotResult, PairSlotRow, PostPairMessageInput, PostPairMessageResult, PruneReport,
+    ClaimOwnerResult, CompactReport, CompleteRecoveryEnrollInput, EraseReport, LogHead,
+    LogSnapshot, NewLogRow, OpenPairSlotResult, PairSlotRow, PendingZoneWrite,
+    PostPairMessageInput, PostPairMessageResult, PrepareZoneResult, PruneReport,
     PutCheckpointResult, RegisterRecoveryInput, RegisterRecoveryResult, RosterWriteGuard,
-    SyncStore, ERASE_MARKER_TTL_MS, MAX_ROSTER_ENTRIES,
+    StoredV1Record, SyncStore, ZoneCommitResult, ZoneSavePolicy, ZoneWriteOutcome,
+    ERASE_MARKER_TTL_MS, MAX_ROSTER_ENTRIES,
 };
 use crate::webauthn::{
     parse_assertion, validate_webauthn_credentials, verify_webauthn_assertion, StoredCredential,
@@ -88,6 +90,17 @@ pub const RECOVERY_ENROLL_BYTES: usize = 32 * 1024;
 pub const RECOVERY_MAX_STATEMENTS: usize = 256;
 pub const RECOVERY_BUNDLE_MAX_CHARS: usize = 1_900_000;
 pub const FILES_DELETE_MAX_BODY_BYTES: usize = 64 * 1024;
+pub const MAX_ZONES_PER_ACCOUNT: u64 = 16;
+pub const MAX_CHANGES_LIMIT: usize = 200;
+pub const MAX_RECORD_BYTES: usize = 1_048_576;
+pub const DEFAULT_BLOB_SPILL_BYTES: usize = 65_536;
+pub const DEFAULT_TOMBSTONE_COMPACT_DAYS: u64 = 90;
+pub const FREE_QUERY_BUDGET: usize = 50;
+pub const PAID_QUERY_BUDGET: usize = 1_000;
+const COMPACT_SELECT_LIMIT: usize = 50;
+const COMPACT_MAX_ROUNDS: usize = 20;
+const PRUNE_QUERY_COST: usize = 6;
+const DAY_MS: i64 = 86_400_000;
 const RECOVERY_PROOF_DOMAIN: &str = "rightpass-recovery/1 proof\0";
 
 mod hex_32 {
@@ -109,6 +122,9 @@ pub struct ServiceConfig {
     pub max_push_ops: usize,
     pub storage_cap_bytes: u64,
     pub file_cap_bytes: u64,
+    pub blob_spill_bytes: usize,
+    pub tombstone_compact_days: u64,
+    pub query_budget: usize,
     pub single_owner: bool,
     pub owner_account_id: Option<String>,
     pub rate_limit_per_minute: u64,
@@ -126,6 +142,9 @@ impl ServiceConfig {
             max_push_ops: DEFAULT_MAX_PUSH_OPS,
             storage_cap_bytes: DEFAULT_STORAGE_CAP_BYTES,
             file_cap_bytes: DEFAULT_FILE_STORAGE_CAP_BYTES,
+            blob_spill_bytes: DEFAULT_BLOB_SPILL_BYTES,
+            tombstone_compact_days: DEFAULT_TOMBSTONE_COMPACT_DAYS,
+            query_budget: FREE_QUERY_BUDGET,
             single_owner: false,
             owner_account_id: None,
             rate_limit_per_minute: DEFAULT_RATE_LIMIT_PER_MINUTE,
@@ -173,6 +192,19 @@ impl ServiceConfig {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|&n| n >= 1)
             .unwrap_or(DEFAULT_FILE_STORAGE_CAP_BYTES);
+        let blob_spill_bytes = get("BLOB_SPILL_BYTES")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(DEFAULT_BLOB_SPILL_BYTES);
+        let tombstone_compact_days = get("TOMBSTONE_COMPACT_DAYS")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(DEFAULT_TOMBSTONE_COMPACT_DAYS);
+        let query_budget = if paid_plan {
+            PAID_QUERY_BUDGET
+        } else {
+            FREE_QUERY_BUDGET
+        };
         let web_origins = parse_web_origins(get("WEB_ORIGINS").as_deref(), single_owner);
         let owner_account_id = get("OWNER_ACCOUNT_ID")
             .map(|v| v.trim().to_owned())
@@ -195,6 +227,9 @@ impl ServiceConfig {
             max_push_ops,
             storage_cap_bytes,
             file_cap_bytes,
+            blob_spill_bytes,
+            tombstone_compact_days,
+            query_budget,
             single_owner,
             owner_account_id,
             rate_limit_per_minute,
@@ -300,6 +335,27 @@ pub enum AdmittedRoute {
     EraseAccount {
         scope: Scope,
     },
+    ZonePrepare {
+        scope: Scope,
+        erase_cutoff_ms: i64,
+        device: Option<DeviceId>,
+        zone: String,
+    },
+    ZoneChanges {
+        scope: Scope,
+        zone: String,
+    },
+    ZoneGetRecord {
+        scope: Scope,
+        zone: String,
+        name: String,
+    },
+    ZoneSave {
+        scope: Scope,
+        erase_cutoff_ms: i64,
+        device: Option<DeviceId>,
+        zone: String,
+    },
     PushLog {
         scope: Scope,
         erase_cutoff_ms: i64,
@@ -343,6 +399,22 @@ const DUMMY_SIGNATURE: [u8; 64] = [
 ];
 
 impl AdmittedRoute {
+    /// Returns `true` when this admitted route proved caller identity (bearer JWT, claim secret,
+    /// pairing secret, or recovery session). Unauthenticated routes return `false`.
+    pub const fn is_authenticated(&self) -> bool {
+        !matches!(
+            self,
+            Self::HealthV1
+                | Self::Health
+                | Self::DeviceChallenge
+                | Self::DeviceSession
+                | Self::RecoveryChallenge
+                | Self::RecoveryWebAuthnChallenge
+                | Self::RecoverySession
+                | Self::RecoveryWebAuthnSession
+        )
+    }
+
     /// Maximum request body size (bytes) permitted for this route; `0` means no body is read.
     pub const fn max_body_bytes(&self) -> usize {
         match self {
@@ -356,9 +428,11 @@ impl AdmittedRoute {
             | Self::ListFiles { .. }
             | Self::GetFile { .. }
             | Self::EraseAccount { .. }
+            | Self::ZoneChanges { .. }
+            | Self::ZoneGetRecord { .. }
             | Self::PullLog { .. } => 0,
             Self::OwnerClaim => MAX_ROSTER_ENTRY_BYTES + 1024,
-            Self::AppendRoster { .. } => ROSTER_POST_MAX_BODY_BYTES,
+            Self::AppendRoster { .. } | Self::ZonePrepare { .. } => ROSTER_POST_MAX_BODY_BYTES,
             Self::PutCheckpoint { .. } => CHECKPOINT_POST_MAX_BODY_BYTES,
             Self::PairOpen { .. } => PAIR_OPEN_MAX_BODY_BYTES,
             Self::PairPostMessage { .. } => PAIR_MAX_REQUEST_BYTES,
@@ -372,9 +446,77 @@ impl AdmittedRoute {
             Self::RecoveryEnroll { .. } => RECOVERY_ENROLL_BYTES,
             Self::DeleteFiles { .. } => FILES_DELETE_MAX_BODY_BYTES,
             Self::PutFile { .. } => MAX_FILE_BYTES,
-            Self::PushLog { .. } => MAX_BODY_BYTES,
+            Self::ZoneSave { .. } | Self::PushLog { .. } => MAX_BODY_BYTES,
         }
     }
+}
+
+/// Wire body of `POST /v1/sync/zones/{zone}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ZonePrepareResponse {
+    pub zone: String,
+    pub created: bool,
+}
+
+/// Wire record for `rightkit-sync-http/1` (`GET .../changes`, `GET .../records/{name}`, conflicts).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WireRecord {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub record_type: String,
+    pub seq: u64,
+    pub change_tag: String,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+    pub enc: Option<String>,
+}
+
+/// Wire body of `GET /v1/sync/zones/{zone}/changes`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ZoneChangesResponse {
+    pub records: Vec<WireRecord>,
+    pub deleted_record_names: Vec<String>,
+    pub new_token: String,
+    pub more_coming: bool,
+}
+
+/// Wire body of `GET /v1/sync/zones/{zone}/records/{name}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ZoneRecordResponse {
+    pub record: Option<WireRecord>,
+}
+
+/// Per-record outcome inside `POST /v1/sync/zones/{zone}/save`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ZoneSaveOutcome {
+    Ok {
+        name: String,
+        change_tag: String,
+        seq: u64,
+    },
+    Conflict {
+        name: String,
+        server_record: Option<WireRecord>,
+    },
+    Error {
+        name: String,
+        code: String,
+        message: String,
+    },
+}
+
+/// Wire body of `POST /v1/sync/zones/{zone}/save`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ZoneSaveResponse {
+    pub outcomes: Vec<ZoneSaveOutcome>,
+}
+
+/// Combined summary returned by [`SyncService::run_scheduled`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ScheduledReport {
+    pub pruned: PruneReport,
+    pub compacted: CompactReport,
 }
 
 /// Wire body of `POST /v2/sync/checkpoints`.
@@ -800,6 +942,78 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         self.store
             .prune_housekeeping(now_ms, ERASE_MARKER_TTL_MS)
             .await
+    }
+
+    /// Compact old v1 tombstones (`deleted_at < now_ms - tombstone_compact_days`) within a D1
+    /// query budget, raising `zones.floor_seq` before dropping any out-of-line `r2_key` body.
+    /// Inline `enc` payloads and tombstone rows themselves are never dropped.
+    pub async fn compact_tombstones(&self, now_ms: i64, budget: usize) -> Result<CompactReport> {
+        let days = i64::try_from(self.config.tombstone_compact_days).unwrap_or(90);
+        let cutoff_ms = now_ms.saturating_sub(days.saturating_mul(DAY_MS));
+        let mut remaining = budget;
+        let mut report = CompactReport::default();
+
+        for _ in 0..COMPACT_MAX_ROUNDS {
+            let limit = COMPACT_SELECT_LIMIT.min(remaining.saturating_sub(1) / 2);
+            if limit < 1 {
+                report.budget_exhausted = true;
+                break;
+            }
+            remaining = remaining.saturating_sub(1);
+            let candidates = self
+                .store
+                .select_compactable_tombstones(cutoff_ms, limit)
+                .await?;
+            if candidates.is_empty() {
+                break;
+            }
+            let distinct_zones: BTreeSet<(&str, &str, &str)> = candidates
+                .iter()
+                .filter(|c| c.r2_key.is_some())
+                .map(|c| (c.app.as_str(), c.account_id.as_str(), c.zone.as_str()))
+                .collect();
+            let batch_cost = distinct_zones.len().saturating_add(candidates.len());
+            remaining = remaining.saturating_sub(batch_cost);
+
+            let batch = self
+                .store
+                .apply_tombstone_compaction(&candidates, now_ms)
+                .await?;
+            report.compacted = report.compacted.saturating_add(batch.compacted);
+            report.zones_raised = report.zones_raised.saturating_add(batch.zones_raised);
+            if !batch.deleted_r2_keys.is_empty() && self.blobs.is_available() {
+                for key in &batch.deleted_r2_keys {
+                    if self
+                        .blobs
+                        .delete_keys(std::slice::from_ref(key))
+                        .await
+                        .is_ok()
+                    {
+                        report.blobs_deleted = report.blobs_deleted.saturating_add(1);
+                    }
+                }
+            }
+            if candidates.len() < limit {
+                break;
+            }
+        }
+        Ok(report)
+    }
+
+    /// Run scheduled housekeeping (`prune_housekeeping` + `compact_tombstones`) inside
+    /// `self.config.query_budget` (50 free / 1,000 paid).
+    pub async fn run_scheduled(&self, now_ms: i64) -> Result<ScheduledReport> {
+        let total = self.config.query_budget;
+        let (pruned, compact_budget) = if total >= PRUNE_QUERY_COST {
+            (
+                self.prune_housekeeping(now_ms).await?,
+                total.saturating_sub(PRUNE_QUERY_COST),
+            )
+        } else {
+            (PruneReport::default(), total)
+        };
+        let compacted = self.compact_tombstones(now_ms, compact_budget).await?;
+        Ok(ScheduledReport { pruned, compacted })
     }
 
     /// `GET /v1/sync/health` payload.
@@ -3555,6 +3769,575 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         })
     }
 
+    async fn v1_row_to_wire(&self, row: &StoredV1Record) -> Result<WireRecord> {
+        let enc = if let Some(inline) = &row.enc {
+            Some(BASE64.encode(inline))
+        } else if let Some(key) = &row.r2_key {
+            if !self.blobs.is_available() {
+                return Err(ServerError::refused(
+                    500,
+                    "blob_missing",
+                    "stored body is unavailable",
+                ));
+            }
+            let Some(bytes) = self.blobs.get(key).await? else {
+                return Err(ServerError::refused(
+                    500,
+                    "blob_missing",
+                    "stored body is unavailable",
+                ));
+            };
+            Some(BASE64.encode(&bytes))
+        } else {
+            None
+        };
+        Ok(WireRecord {
+            name: row.name.clone(),
+            record_type: row.record_type.clone(),
+            seq: row.seq,
+            change_tag: row.version.to_string(),
+            updated_at: row.updated_at,
+            deleted_at: row.deleted_at,
+            enc,
+        })
+    }
+
+    /// `POST /v1/sync/zones/{zone}` (idempotent zone prepare).
+    async fn prepare_zone_route(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        now_ms: i64,
+    ) -> Result<ZonePrepareResponse> {
+        match self
+            .store
+            .prepare_zone(scope, caller, zone, MAX_ZONES_PER_ACCOUNT, now_ms)
+            .await?
+        {
+            PrepareZoneResult::Created => Ok(ZonePrepareResponse {
+                zone: zone.to_owned(),
+                created: true,
+            }),
+            PrepareZoneResult::AlreadyExists => Ok(ZonePrepareResponse {
+                zone: zone.to_owned(),
+                created: false,
+            }),
+            PrepareZoneResult::ZoneLimit => Err(ServerError::refused(
+                403,
+                "zone_limit",
+                "at most 16 zones per account",
+            )),
+            PrepareZoneResult::TokenRevoked => Err(ServerError::refused(
+                401,
+                "token_revoked",
+                "account was erased; sign in again",
+            )),
+            PrepareZoneResult::EraseInProgress => Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            )),
+            PrepareZoneResult::DeviceRevoked => Err(ServerError::refused(
+                401,
+                "device_revoked",
+                "device was revoked; sign in again",
+            )),
+            PrepareZoneResult::DeviceTokenNeeded => Err(ServerError::refused(
+                401,
+                "device_token_needed",
+                "device token required once a device is enrolled",
+            )),
+        }
+    }
+
+    /// `GET /v1/sync/zones/{zone}/changes?since=&limit=`.
+    async fn fetch_zone_changes(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        query: Option<&str>,
+    ) -> Result<ZoneChangesResponse> {
+        let params = parse_query(query)?;
+        let limit = parse_v1_changes_limit(params.get("limit").map(String::as_str))?;
+        let (since, malformed_cursor) =
+            parse_v1_changes_since(params.get("since").map(String::as_str));
+
+        let fetch_limit = limit.saturating_add(1);
+        let Some((info, rows)) = self
+            .store
+            .fetch_zone_changes(scope, zone, since, fetch_limit)
+            .await?
+        else {
+            return Err(ServerError::refused(
+                404,
+                "zone_missing",
+                "zone does not exist; call prepare first",
+            ));
+        };
+        if malformed_cursor || since > info.last_seq || (since != 0 && since < info.floor_seq) {
+            return Err(ServerError::refused(
+                410,
+                "token_expired",
+                "cursor is no longer valid; replay from the start",
+            ));
+        }
+
+        let mut more = rows.len() > limit;
+        let mut page: Vec<StoredV1Record> = Vec::new();
+        let mut bytes = 0usize;
+        for row in rows.into_iter().take(limit) {
+            let row_bytes = usize::try_from(row.size_bytes).unwrap_or(usize::MAX);
+            if !page.is_empty() && bytes.saturating_add(row_bytes) > PAGE_BYTE_BUDGET {
+                more = true;
+                break;
+            }
+            bytes = bytes.saturating_add(row_bytes);
+            page.push(row);
+        }
+
+        let last_seq_included = page.last().map(|r| r.seq);
+        let mut records = Vec::with_capacity(page.len());
+        for row in &page {
+            records.push(self.v1_row_to_wire(row).await?);
+        }
+        let new_token = match (more, last_seq_included) {
+            (true, Some(seq)) => seq,
+            _ => info.last_seq,
+        };
+        Ok(ZoneChangesResponse {
+            records,
+            deleted_record_names: Vec::new(),
+            new_token: new_token.to_string(),
+            more_coming: more,
+        })
+    }
+
+    /// `GET /v1/sync/zones/{zone}/records/{name}`.
+    async fn fetch_zone_record(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        name: &str,
+    ) -> Result<ZoneRecordResponse> {
+        let Some((_, row_opt)) = self.store.fetch_zone_record(scope, zone, name).await? else {
+            return Err(ServerError::refused(
+                404,
+                "zone_missing",
+                "zone does not exist; call prepare first",
+            ));
+        };
+        let record = match row_opt {
+            Some(row) => Some(self.v1_row_to_wire(&row).await?),
+            None => None,
+        };
+        Ok(ZoneRecordResponse { record })
+    }
+
+    async fn rollback_v1_blobs(&self, staged: &[StagedV1Write]) {
+        let keys: Vec<String> = staged
+            .iter()
+            .filter(|w| w.newly_put)
+            .filter_map(|w| w.write.r2_key.clone())
+            .collect();
+        if !keys.is_empty() && self.blobs.is_available() {
+            let _ = self.blobs.delete_keys(&keys).await;
+        }
+    }
+
+    /// `POST /v1/sync/zones/{zone}/save`.
+    async fn save_zone_records(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<ZoneSaveResponse> {
+        let raw_body: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|_| ServerError::refused(400, "bad_json", "request body is not valid JSON"))?;
+        let Some(obj) = raw_body.as_object() else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "body must be an object",
+            ));
+        };
+        let policy = match obj.get("policy").and_then(serde_json::Value::as_str) {
+            Some("overwrite") => ZoneSavePolicy::Overwrite,
+            Some("if_server_unchanged") => ZoneSavePolicy::IfServerUnchanged,
+            _ => {
+                return Err(ServerError::refused(
+                    400,
+                    "bad_policy",
+                    "policy must be \"overwrite\" or \"if_server_unchanged\"",
+                ))
+            }
+        };
+        let Some(raw_records) = obj.get("records").and_then(serde_json::Value::as_array) else {
+            return Err(ServerError::refused(
+                400,
+                "bad_batch",
+                "records must be an array",
+            ));
+        };
+        let max_records = self.config.effective_max_push_ops();
+        if raw_records.len() > max_records {
+            return Err(ServerError::refused(
+                400,
+                "bad_batch",
+                "records exceeds max_save_records",
+            ));
+        }
+
+        // Admission charged cost 1; charge the remaining (len - 1) units so total cost matches len.
+        if raw_records.len() > 1 {
+            let extra = u64::try_from(raw_records.len().saturating_sub(1))
+                .map_err(|_| ServerError::Corrupt)?;
+            let count = self
+                .store
+                .charge_rate_limit(scope, rate_window_start(now_ms), extra)
+                .await?;
+            if count > self.config.rate_limit_per_minute {
+                return Err(ServerError::RateLimited {
+                    retry_after_s: retry_after_seconds(now_ms),
+                });
+            }
+        }
+
+        let parsed: Vec<ParsedV1Record> =
+            raw_records.iter().map(parse_incoming_v1_record).collect();
+        let valid_names: Vec<String> = parsed
+            .iter()
+            .filter_map(|p| match p {
+                ParsedV1Record::Valid(item) => Some(item.name.clone()),
+                ParsedV1Record::Invalid { .. } => None,
+            })
+            .collect();
+
+        let prefetch = self
+            .store
+            .load_zone_save_prefetch(scope, zone, &valid_names)
+            .await?;
+        if prefetch.zone.is_none() {
+            return Err(ServerError::refused(
+                404,
+                "zone_missing",
+                "zone does not exist; call prepare first",
+            ));
+        }
+
+        let mut used = prefetch.used_bytes;
+        let mut outcomes: Vec<Option<ZoneSaveOutcome>> = vec![None; parsed.len()];
+        let mut staged: Vec<StagedV1Write> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+
+        for (pos, entry) in parsed.into_iter().enumerate() {
+            let item = match entry {
+                ParsedV1Record::Valid(v) => v,
+                ParsedV1Record::Invalid {
+                    name,
+                    code,
+                    message,
+                } => {
+                    if let Some(slot) = outcomes.get_mut(pos) {
+                        *slot = Some(ZoneSaveOutcome::Error {
+                            name,
+                            code: code.to_owned(),
+                            message: message.to_owned(),
+                        });
+                    }
+                    continue;
+                }
+            };
+
+            if !seen.insert(item.name.clone()) {
+                if let Some(slot) = outcomes.get_mut(pos) {
+                    *slot = Some(ZoneSaveOutcome::Error {
+                        name: item.name,
+                        code: "invalid_record".to_owned(),
+                        message: "duplicate name in one save".to_owned(),
+                    });
+                }
+                continue;
+            }
+
+            let size = item.enc.as_ref().map_or(0usize, Vec::len);
+            if size > MAX_RECORD_BYTES {
+                if let Some(slot) = outcomes.get_mut(pos) {
+                    *slot = Some(ZoneSaveOutcome::Error {
+                        name: item.name,
+                        code: "record_too_large".to_owned(),
+                        message: "record body exceeds 1048576 bytes".to_owned(),
+                    });
+                }
+                continue;
+            }
+            let size_u64 = u64::try_from(size).map_err(|_| ServerError::Corrupt)?;
+            let current = prefetch.existing.get(&item.name);
+            let current_size = current.map_or(0u64, |c| c.size_bytes);
+            if size_u64 > current_size
+                && used.saturating_add(size_u64.saturating_sub(current_size))
+                    > self.config.storage_cap_bytes
+            {
+                if let Some(slot) = outcomes.get_mut(pos) {
+                    *slot = Some(ZoneSaveOutcome::Error {
+                        name: item.name,
+                        code: "quota_exceeded".to_owned(),
+                        message: "account storage cap reached".to_owned(),
+                    });
+                }
+                continue;
+            }
+
+            let mut expected_version: Option<u64> = None;
+            if policy == ZoneSavePolicy::IfServerUnchanged {
+                let mismatch = match item.expected_tag.as_deref() {
+                    None => current.is_some(),
+                    Some(tag) => {
+                        !is_valid_v1_tag(tag)
+                            || current.is_none_or(|c| c.version.to_string() != tag)
+                    }
+                };
+                if mismatch {
+                    let server_record = match current {
+                        Some(c) => Some(self.v1_row_to_wire(c).await?),
+                        None => None,
+                    };
+                    if let Some(slot) = outcomes.get_mut(pos) {
+                        *slot = Some(ZoneSaveOutcome::Conflict {
+                            name: item.name,
+                            server_record,
+                        });
+                    }
+                    continue;
+                }
+                if let Some(tag) = item.expected_tag.as_deref() {
+                    let ver = tag.parse::<u64>().map_err(|_| ServerError::Corrupt)?;
+                    expected_version = Some(ver);
+                }
+            }
+
+            let (inline_enc, r2_key, newly_put) = match item.enc {
+                Some(enc_bytes) if size > self.config.blob_spill_bytes => {
+                    if !self.blobs.is_available() {
+                        if let Some(slot) = outcomes.get_mut(pos) {
+                            *slot = Some(ZoneSaveOutcome::Error {
+                                name: item.name,
+                                code: "blob_store_unavailable".to_owned(),
+                                message: "large bodies are not enabled on this worker".to_owned(),
+                            });
+                        }
+                        continue;
+                    }
+                    let enc_sha: [u8; 32] = Sha256::digest(&enc_bytes).into();
+                    let key = v1_spill_blob_key(scope, zone, &item.name, &enc_sha);
+                    let mut put_new = false;
+                    if current.and_then(|c| c.r2_key.as_deref()) != Some(key.as_str()) {
+                        match self
+                            .blobs
+                            .put_if_absent(&key, enc_bytes.into(), size_u64, &enc_sha, now_ms)
+                            .await
+                        {
+                            Ok(PutBlobResult::Stored) => {
+                                put_new = true;
+                            }
+                            Ok(PutBlobResult::AlreadyExists) => {}
+                            Err(_) => {
+                                if let Some(slot) = outcomes.get_mut(pos) {
+                                    *slot = Some(ZoneSaveOutcome::Error {
+                                        name: item.name,
+                                        code: "blob_store_error".to_owned(),
+                                        message: "could not store body".to_owned(),
+                                    });
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    (None, Some(key), put_new)
+                }
+                Some(enc_bytes) => (Some(enc_bytes), None, false),
+                None => (None, None, false),
+            };
+
+            used = if size_u64 >= current_size {
+                used.saturating_add(size_u64.saturating_sub(current_size))
+            } else {
+                used.saturating_sub(current_size.saturating_sub(size_u64))
+            };
+            let prev_r2_key = current.and_then(|c| c.r2_key.clone());
+            staged.push(StagedV1Write {
+                pos,
+                prev_r2_key,
+                newly_put,
+                write: PendingZoneWrite {
+                    name: item.name,
+                    record_type: item.record_type,
+                    updated_at: item.updated_at,
+                    deleted_at: item.deleted_at,
+                    enc: inline_enc,
+                    r2_key,
+                    size_bytes: size_u64,
+                    policy,
+                    expected_version,
+                },
+            });
+        }
+
+        if !staged.is_empty() {
+            let writes: Vec<PendingZoneWrite> = staged.iter().map(|s| s.write.clone()).collect();
+            let commit_res = match self
+                .store
+                .commit_zone_writes(scope, caller, zone, &writes, now_ms)
+                .await
+            {
+                Ok(r) => r,
+                Err(err) => {
+                    self.rollback_v1_blobs(&staged).await;
+                    return Err(err);
+                }
+            };
+
+            let write_outcomes = match commit_res {
+                ZoneCommitResult::Committed(v) => v,
+                ZoneCommitResult::ZoneMissing => {
+                    self.rollback_v1_blobs(&staged).await;
+                    return Err(ServerError::refused(
+                        404,
+                        "zone_missing",
+                        "zone does not exist; call prepare first",
+                    ));
+                }
+                ZoneCommitResult::TokenRevoked => {
+                    self.rollback_v1_blobs(&staged).await;
+                    return Err(ServerError::refused(
+                        401,
+                        "token_revoked",
+                        "account was erased; sign in again",
+                    ));
+                }
+                ZoneCommitResult::EraseInProgress => {
+                    self.rollback_v1_blobs(&staged).await;
+                    return Err(ServerError::refused(
+                        409,
+                        "erase_in_progress",
+                        "account erase did not finish; retry DELETE /v1/sync/account",
+                    ));
+                }
+                ZoneCommitResult::DeviceRevoked => {
+                    self.rollback_v1_blobs(&staged).await;
+                    return Err(ServerError::refused(
+                        401,
+                        "device_revoked",
+                        "device was revoked; sign in again",
+                    ));
+                }
+                ZoneCommitResult::DeviceTokenNeeded => {
+                    self.rollback_v1_blobs(&staged).await;
+                    return Err(ServerError::refused(
+                        401,
+                        "device_token_needed",
+                        "device token required once a device is enrolled",
+                    ));
+                }
+            };
+
+            let mut lost_indices: Vec<usize> = Vec::new();
+            let mut any_saved_new_blob = false;
+            for (idx, (st, out)) in staged.iter().zip(write_outcomes).enumerate() {
+                match out {
+                    ZoneWriteOutcome::Saved { version, seq } => {
+                        if st.newly_put {
+                            any_saved_new_blob = true;
+                        }
+                        if let Some(old_key) = &st.prev_r2_key {
+                            if st.write.r2_key.as_deref() != Some(old_key.as_str())
+                                && self.blobs.is_available()
+                            {
+                                let _ = self.blobs.delete_keys(std::slice::from_ref(old_key)).await;
+                            }
+                        }
+                        if let Some(slot) = outcomes.get_mut(st.pos) {
+                            *slot = Some(ZoneSaveOutcome::Ok {
+                                name: st.write.name.clone(),
+                                change_tag: version.to_string(),
+                                seq,
+                            });
+                        }
+                    }
+                    ZoneWriteOutcome::Lost => {
+                        lost_indices.push(idx);
+                    }
+                }
+            }
+
+            if !lost_indices.is_empty() {
+                let mut lost_names = Vec::with_capacity(lost_indices.len());
+                let mut lost_blobs = Vec::new();
+                for &idx in &lost_indices {
+                    if let Some(st) = staged.get(idx) {
+                        lost_names.push(st.write.name.clone());
+                        if st.newly_put {
+                            if let Some(k) = &st.write.r2_key {
+                                lost_blobs.push(k.clone());
+                            }
+                        }
+                    }
+                }
+                if !lost_blobs.is_empty() && self.blobs.is_available() {
+                    let _ = self.blobs.delete_keys(&lost_blobs).await;
+                }
+                let fresh = self
+                    .store
+                    .load_zone_records_by_names(scope, zone, &lost_names)
+                    .await?;
+                for &idx in &lost_indices {
+                    if let Some(st) = staged.get(idx) {
+                        let server_record = match fresh.get(&st.write.name) {
+                            Some(row) => Some(self.v1_row_to_wire(row).await?),
+                            None => None,
+                        };
+                        if let Some(slot) = outcomes.get_mut(st.pos) {
+                            *slot = Some(ZoneSaveOutcome::Conflict {
+                                name: st.write.name.clone(),
+                                server_record,
+                            });
+                        }
+                    }
+                }
+            }
+
+            if any_saved_new_blob {
+                let erase_state = self.store.load_erase_state(scope).await?;
+                if erase_state
+                    .erased_at
+                    .is_some_and(|t| t >= caller.erase_cutoff_ms)
+                {
+                    self.rollback_v1_blobs(&staged).await;
+                    return Err(ServerError::refused(
+                        401,
+                        "token_revoked",
+                        "account was erased; sign in again",
+                    ));
+                }
+                if erase_state.erase_pending {
+                    self.rollback_v1_blobs(&staged).await;
+                    return Err(ServerError::refused(
+                        409,
+                        "erase_in_progress",
+                        "account erase did not finish; retry DELETE /v1/sync/account",
+                    ));
+                }
+            }
+        }
+
+        let final_outcomes: Vec<ZoneSaveOutcome> = outcomes.into_iter().flatten().collect();
+        Ok(ZoneSaveResponse {
+            outcomes: final_outcomes,
+        })
+    }
+
     /// Match route + method and run authentication, throttling, and admission BEFORE reading any request body.
     pub async fn admit_route(
         &self,
@@ -3617,6 +4400,72 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             self.admit_principal_with_mode(&principal, &scope, 1, now_ms, true)
                 .await?;
             return Ok(AdmittedRoute::EraseAccount { scope });
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/v1/sync/zones/") {
+            let parts: Vec<&str> = rest.split('/').collect();
+            enum V1ZoneAction<'a> {
+                Prepare(&'a str),
+                Changes(&'a str),
+                Save(&'a str),
+                GetRecord(&'a str, &'a str),
+            }
+            let action = match parts.as_slice() {
+                [raw_zone] if !raw_zone.is_empty() => V1ZoneAction::Prepare(raw_zone),
+                [raw_zone, "changes"] if !raw_zone.is_empty() => V1ZoneAction::Changes(raw_zone),
+                [raw_zone, "save"] if !raw_zone.is_empty() => V1ZoneAction::Save(raw_zone),
+                [raw_zone, "records", raw_name] if !raw_zone.is_empty() && !raw_name.is_empty() => {
+                    V1ZoneAction::GetRecord(raw_zone, raw_name)
+                }
+                _ => return Err(ServerError::refused(404, "not_found", "unknown route")),
+            };
+            match action {
+                V1ZoneAction::Prepare(_) | V1ZoneAction::Save(_) if method != "POST" => {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                }
+                V1ZoneAction::Changes(_) | V1ZoneAction::GetRecord(_, _) if method != "GET" => {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
+                }
+                _ => {}
+            }
+            let principal = self.authenticate_header(authorization, now_ms)?;
+            let scope = principal.scope()?;
+            self.admit_principal(&principal, &scope, 1, now_ms).await?;
+
+            let decode_zone = |raw: &str| -> Result<String> {
+                let decoded = percent_decode_path_segment(raw)
+                    .filter(|z| is_valid_v1_zone(z))
+                    .ok_or_else(|| ServerError::refused(400, "bad_zone", "invalid zone name"))?;
+                Ok(decoded)
+            };
+
+            return match action {
+                V1ZoneAction::Prepare(raw_zone) => Ok(AdmittedRoute::ZonePrepare {
+                    scope,
+                    erase_cutoff_ms: principal.erase_cutoff_ms(),
+                    device: principal.device,
+                    zone: decode_zone(raw_zone)?,
+                }),
+                V1ZoneAction::Changes(raw_zone) => Ok(AdmittedRoute::ZoneChanges {
+                    scope,
+                    zone: decode_zone(raw_zone)?,
+                }),
+                V1ZoneAction::Save(raw_zone) => Ok(AdmittedRoute::ZoneSave {
+                    scope,
+                    erase_cutoff_ms: principal.erase_cutoff_ms(),
+                    device: principal.device,
+                    zone: decode_zone(raw_zone)?,
+                }),
+                V1ZoneAction::GetRecord(raw_zone, raw_name) => {
+                    let zone = decode_zone(raw_zone)?;
+                    let name = percent_decode_path_segment(raw_name)
+                        .filter(|n| is_valid_v1_name(n))
+                        .ok_or_else(|| {
+                            ServerError::refused(400, "bad_name", "invalid record name")
+                        })?;
+                    Ok(AdmittedRoute::ZoneGetRecord { scope, zone, name })
+                }
+            };
         }
 
         if trimmed == "/v2/files" || trimmed.starts_with("/v2/files/") {
@@ -4130,6 +4979,44 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             }
             AdmittedRoute::EraseAccount { scope } => {
                 let res = self.erase_account(&scope, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::ZonePrepare {
+                scope,
+                erase_cutoff_ms,
+                device,
+                zone,
+            } => {
+                let caller = CallerGuard {
+                    erase_cutoff_ms,
+                    device: device.as_ref(),
+                };
+                let res = self
+                    .prepare_zone_route(&scope, caller, &zone, now_ms)
+                    .await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::ZoneChanges { scope, zone } => {
+                let res = self.fetch_zone_changes(&scope, &zone, query).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::ZoneGetRecord { scope, zone, name } => {
+                let res = self.fetch_zone_record(&scope, &zone, &name).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::ZoneSave {
+                scope,
+                erase_cutoff_ms,
+                device,
+                zone,
+            } => {
+                let caller = CallerGuard {
+                    erase_cutoff_ms,
+                    device: device.as_ref(),
+                };
+                let res = self
+                    .save_zone_records(&scope, caller, &zone, body, now_ms)
+                    .await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
             AdmittedRoute::PushLog {
@@ -4662,6 +5549,182 @@ fn percent_decode(raw: &str) -> Result<String> {
         .map_err(|_| ServerError::refused(400, "bad_query", "invalid UTF-8 in query string"))
 }
 
+struct IncomingV1Record {
+    name: String,
+    record_type: String,
+    updated_at: i64,
+    deleted_at: Option<i64>,
+    enc: Option<Vec<u8>>,
+    expected_tag: Option<String>,
+}
+
+enum ParsedV1Record {
+    Valid(IncomingV1Record),
+    Invalid {
+        name: String,
+        code: &'static str,
+        message: &'static str,
+    },
+}
+
+struct StagedV1Write {
+    pos: usize,
+    prev_r2_key: Option<String>,
+    newly_put: bool,
+    write: PendingZoneWrite,
+}
+
+fn percent_decode_path_segment(raw: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut iter = raw.bytes();
+    while let Some(b) = iter.next() {
+        if b == b'%' {
+            let hi = decode_hex_nibble(iter.next()?)?;
+            let lo = decode_hex_nibble(iter.next()?)?;
+            out.push((hi << 4) | lo);
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn is_valid_v1_zone(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn is_valid_v1_name(s: &str) -> bool {
+    (1..=128).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'@' | b'-'))
+}
+
+fn is_valid_v1_tag(s: &str) -> bool {
+    (1..=15).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parse_v1_changes_limit(raw: Option<&str>) -> Result<usize> {
+    let Some(val) = raw else {
+        return Ok(MAX_CHANGES_LIMIT);
+    };
+    let n = val
+        .parse::<u64>()
+        .map_err(|_| ServerError::refused(400, "bad_limit", "limit must be a positive integer"))?;
+    if n == 0 || n > MAX_SEQUENCE {
+        return Err(ServerError::refused(
+            400,
+            "bad_limit",
+            "limit must be a positive integer",
+        ));
+    }
+    let clamped = usize::try_from(n).unwrap_or(MAX_CHANGES_LIMIT);
+    Ok(clamped.min(MAX_CHANGES_LIMIT))
+}
+
+fn parse_v1_changes_since(raw: Option<&str>) -> (u64, bool) {
+    let Some(val) = raw else {
+        return (0, false);
+    };
+    if val.is_empty() {
+        return (0, false);
+    }
+    if !is_valid_v1_tag(val) {
+        return (0, true);
+    }
+    match val.parse::<u64>() {
+        Ok(n) if n <= MAX_SEQUENCE => (n, false),
+        _ => (0, true),
+    }
+}
+
+fn parse_safe_nonneg_i64(val: &serde_json::Value) -> Option<i64> {
+    let n = val.as_u64()?;
+    if n > MAX_SEQUENCE {
+        return None;
+    }
+    i64::try_from(n).ok()
+}
+
+fn parse_incoming_v1_record(raw: &serde_json::Value) -> ParsedV1Record {
+    let name = raw
+        .as_object()
+        .and_then(|o| o.get("name"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let bad = |message: &'static str| ParsedV1Record::Invalid {
+        name: name.clone(),
+        code: "invalid_record",
+        message,
+    };
+    let Some(obj) = raw.as_object() else {
+        return bad("record must be an object");
+    };
+    if !is_valid_v1_name(&name) {
+        return bad("invalid name");
+    }
+    let Some(record_type) = obj
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .filter(|t| is_valid_v1_zone(t))
+    else {
+        return bad("invalid type");
+    };
+    let Some(updated_at) = obj.get("updated_at").and_then(parse_safe_nonneg_i64) else {
+        return bad("invalid updated_at");
+    };
+    let deleted_at = match obj.get("deleted_at") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => match parse_safe_nonneg_i64(v) {
+            Some(ts) => Some(ts),
+            None => return bad("invalid deleted_at"),
+        },
+    };
+    let enc = match obj.get("enc") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => match BASE64.decode(s.as_bytes()) {
+            Ok(bytes) => Some(bytes),
+            Err(_) => return bad("enc is not valid base64"),
+        },
+        Some(_) => return bad("enc must be a base64 string"),
+    };
+    let expected_tag = match obj.get("change_tag") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => Some(s.clone()),
+        Some(_) => return bad("change_tag must be a string"),
+    };
+    ParsedV1Record::Valid(IncomingV1Record {
+        name,
+        record_type: record_type.to_owned(),
+        updated_at,
+        deleted_at,
+        enc,
+        expected_tag,
+    })
+}
+
+fn v1_spill_blob_key(scope: &Scope, zone: &str, name: &str, enc_sha256: &[u8; 32]) -> String {
+    let name_hash = HEXLOWER.encode(&Sha256::digest(name.as_bytes()));
+    let body_hash = HEXLOWER.encode(enc_sha256);
+    let candidate = format!(
+        "{}/{}/{zone}/{name_hash}/{body_hash}",
+        scope.app(),
+        scope.account()
+    );
+    if validate_blob_key(&candidate).is_ok() {
+        candidate
+    } else {
+        let zone_hash = HEXLOWER.encode(&Sha256::digest(zone.as_bytes()));
+        format!(
+            "{}/{}/z-{zone_hash}/{name_hash}/{body_hash}",
+            scope.app(),
+            scope.account()
+        )
+    }
+}
+
 fn parse_query(raw: Option<&str>) -> Result<HashMap<String, String>> {
     let mut map = HashMap::new();
     let Some(q) = raw else {
@@ -4756,6 +5819,7 @@ pub(crate) fn block_on<F: core::future::Future>(fut: F) -> F::Output {
 mod tests {
     use super::*;
     use crate::auth::mint_test_jwt;
+    use crate::blobs::MemoryBlobStore;
     use crate::store::{DeviceRecord, MemorySyncStore};
     use async_trait::async_trait;
     use rightkit_vault_sync::{sign_session, DeviceKeys, OpDraft, PairingProof, SignedOp};
@@ -8760,6 +9824,85 @@ mod tests {
         ) -> Result<PruneReport> {
             self.0.prune_housekeeping(now_ms, erase_marker_ttl_ms).await
         }
+        async fn charge_rate_limit(
+            &self,
+            scope: &Scope,
+            window_start: i64,
+            cost: u64,
+        ) -> Result<u64> {
+            self.0.charge_rate_limit(scope, window_start, cost).await
+        }
+        async fn prepare_zone(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            zone: &str,
+            max_zones: u64,
+            now_ms: i64,
+        ) -> Result<PrepareZoneResult> {
+            self.0
+                .prepare_zone(scope, caller, zone, max_zones, now_ms)
+                .await
+        }
+        async fn fetch_zone_changes(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            since: u64,
+            limit: usize,
+        ) -> Result<Option<(crate::store::ZoneInfo, Vec<StoredV1Record>)>> {
+            self.0.fetch_zone_changes(scope, zone, since, limit).await
+        }
+        async fn fetch_zone_record(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            name: &str,
+        ) -> Result<Option<(crate::store::ZoneInfo, Option<StoredV1Record>)>> {
+            self.0.fetch_zone_record(scope, zone, name).await
+        }
+        async fn load_zone_save_prefetch(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            names: &[String],
+        ) -> Result<crate::store::ZoneSavePrefetch> {
+            self.0.load_zone_save_prefetch(scope, zone, names).await
+        }
+        async fn commit_zone_writes(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            zone: &str,
+            writes: &[PendingZoneWrite],
+            now_ms: i64,
+        ) -> Result<ZoneCommitResult> {
+            self.0
+                .commit_zone_writes(scope, caller, zone, writes, now_ms)
+                .await
+        }
+        async fn load_zone_records_by_names(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            names: &[String],
+        ) -> Result<BTreeMap<String, StoredV1Record>> {
+            self.0.load_zone_records_by_names(scope, zone, names).await
+        }
+        async fn select_compactable_tombstones(
+            &self,
+            cutoff_ms: i64,
+            limit: usize,
+        ) -> Result<Vec<crate::store::TombstoneCandidate>> {
+            self.0.select_compactable_tombstones(cutoff_ms, limit).await
+        }
+        async fn apply_tombstone_compaction(
+            &self,
+            candidates: &[crate::store::TombstoneCandidate],
+            now_ms: i64,
+        ) -> Result<crate::store::CompactBatchResult> {
+            self.0.apply_tombstone_compaction(candidates, now_ms).await
+        }
     }
 
     #[test]
@@ -10456,6 +11599,85 @@ mod tests {
             ) -> Result<PruneReport> {
                 self.0.prune_housekeeping(now_ms, erase_marker_ttl_ms).await
             }
+            async fn charge_rate_limit(
+                &self,
+                scope: &Scope,
+                window_start: i64,
+                cost: u64,
+            ) -> Result<u64> {
+                self.0.charge_rate_limit(scope, window_start, cost).await
+            }
+            async fn prepare_zone(
+                &self,
+                scope: &Scope,
+                caller: CallerGuard<'_>,
+                zone: &str,
+                max_zones: u64,
+                now_ms: i64,
+            ) -> Result<PrepareZoneResult> {
+                self.0
+                    .prepare_zone(scope, caller, zone, max_zones, now_ms)
+                    .await
+            }
+            async fn fetch_zone_changes(
+                &self,
+                scope: &Scope,
+                zone: &str,
+                since: u64,
+                limit: usize,
+            ) -> Result<Option<(crate::store::ZoneInfo, Vec<StoredV1Record>)>> {
+                self.0.fetch_zone_changes(scope, zone, since, limit).await
+            }
+            async fn fetch_zone_record(
+                &self,
+                scope: &Scope,
+                zone: &str,
+                name: &str,
+            ) -> Result<Option<(crate::store::ZoneInfo, Option<StoredV1Record>)>> {
+                self.0.fetch_zone_record(scope, zone, name).await
+            }
+            async fn load_zone_save_prefetch(
+                &self,
+                scope: &Scope,
+                zone: &str,
+                names: &[String],
+            ) -> Result<crate::store::ZoneSavePrefetch> {
+                self.0.load_zone_save_prefetch(scope, zone, names).await
+            }
+            async fn commit_zone_writes(
+                &self,
+                scope: &Scope,
+                caller: CallerGuard<'_>,
+                zone: &str,
+                writes: &[PendingZoneWrite],
+                now_ms: i64,
+            ) -> Result<ZoneCommitResult> {
+                self.0
+                    .commit_zone_writes(scope, caller, zone, writes, now_ms)
+                    .await
+            }
+            async fn load_zone_records_by_names(
+                &self,
+                scope: &Scope,
+                zone: &str,
+                names: &[String],
+            ) -> Result<BTreeMap<String, StoredV1Record>> {
+                self.0.load_zone_records_by_names(scope, zone, names).await
+            }
+            async fn select_compactable_tombstones(
+                &self,
+                cutoff_ms: i64,
+                limit: usize,
+            ) -> Result<Vec<crate::store::TombstoneCandidate>> {
+                self.0.select_compactable_tombstones(cutoff_ms, limit).await
+            }
+            async fn apply_tombstone_compaction(
+                &self,
+                candidates: &[crate::store::TombstoneCandidate],
+                now_ms: i64,
+            ) -> Result<crate::store::CompactBatchResult> {
+                self.0.apply_tombstone_compaction(candidates, now_ms).await
+            }
         }
 
         /// Simulates an erase completing right during `put_if_absent` (after admission passed).
@@ -12037,6 +13259,95 @@ mod tests {
                     .prune_housekeeping(now_ms, erase_marker_ttl_ms)
                     .await
             }
+            async fn charge_rate_limit(
+                &self,
+                scope: &Scope,
+                window_start: i64,
+                cost: u64,
+            ) -> Result<u64> {
+                self.inner
+                    .charge_rate_limit(scope, window_start, cost)
+                    .await
+            }
+            async fn prepare_zone(
+                &self,
+                scope: &Scope,
+                caller: CallerGuard<'_>,
+                zone: &str,
+                max_zones: u64,
+                now_ms: i64,
+            ) -> Result<PrepareZoneResult> {
+                self.inner
+                    .prepare_zone(scope, caller, zone, max_zones, now_ms)
+                    .await
+            }
+            async fn fetch_zone_changes(
+                &self,
+                scope: &Scope,
+                zone: &str,
+                since: u64,
+                limit: usize,
+            ) -> Result<Option<(crate::store::ZoneInfo, Vec<StoredV1Record>)>> {
+                self.inner
+                    .fetch_zone_changes(scope, zone, since, limit)
+                    .await
+            }
+            async fn fetch_zone_record(
+                &self,
+                scope: &Scope,
+                zone: &str,
+                name: &str,
+            ) -> Result<Option<(crate::store::ZoneInfo, Option<StoredV1Record>)>> {
+                self.inner.fetch_zone_record(scope, zone, name).await
+            }
+            async fn load_zone_save_prefetch(
+                &self,
+                scope: &Scope,
+                zone: &str,
+                names: &[String],
+            ) -> Result<crate::store::ZoneSavePrefetch> {
+                self.inner.load_zone_save_prefetch(scope, zone, names).await
+            }
+            async fn commit_zone_writes(
+                &self,
+                scope: &Scope,
+                caller: CallerGuard<'_>,
+                zone: &str,
+                writes: &[PendingZoneWrite],
+                now_ms: i64,
+            ) -> Result<ZoneCommitResult> {
+                self.inner
+                    .commit_zone_writes(scope, caller, zone, writes, now_ms)
+                    .await
+            }
+            async fn load_zone_records_by_names(
+                &self,
+                scope: &Scope,
+                zone: &str,
+                names: &[String],
+            ) -> Result<BTreeMap<String, StoredV1Record>> {
+                self.inner
+                    .load_zone_records_by_names(scope, zone, names)
+                    .await
+            }
+            async fn select_compactable_tombstones(
+                &self,
+                cutoff_ms: i64,
+                limit: usize,
+            ) -> Result<Vec<crate::store::TombstoneCandidate>> {
+                self.inner
+                    .select_compactable_tombstones(cutoff_ms, limit)
+                    .await
+            }
+            async fn apply_tombstone_compaction(
+                &self,
+                candidates: &[crate::store::TombstoneCandidate],
+                now_ms: i64,
+            ) -> Result<crate::store::CompactBatchResult> {
+                self.inner
+                    .apply_tombstone_compaction(candidates, now_ms)
+                    .await
+            }
         }
 
         let shared_store = Arc::new(MemorySyncStore::new());
@@ -12216,6 +13527,640 @@ mod tests {
             _ => None,
         })?;
         assert_eq!(explicit.effective_max_push_ops(), 22);
+
+        let v1_cfg = ServiceConfig::from_env_lookup(|k| match k {
+            "BLOB_SPILL_BYTES" => Some("1024".to_owned()),
+            "TOMBSTONE_COMPACT_DAYS" => Some("30".to_owned()),
+            "CF_PLAN" => Some("paid".to_owned()),
+            _ => None,
+        })?;
+        assert_eq!(v1_cfg.blob_spill_bytes, 1024);
+        assert_eq!(v1_cfg.tombstone_compact_days, 30);
+        assert_eq!(v1_cfg.query_budget, PAID_QUERY_BUDGET);
+        Ok(())
+    }
+
+    #[test]
+    fn v1_zone_prepare_limit_and_isolation() -> core::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let mut apps = BTreeSet::new();
+        apps.insert("prana".to_owned());
+        apps.insert("ward".to_owned());
+        let svc = SyncService::new(MemorySyncStore::new(), ServiceConfig::new(SECRET, apps));
+        let alice = bearer("alice", "prana", None)?;
+        let bob = bearer("bob", "prana", None)?;
+        let alice_ward = bearer("alice", "ward", None)?;
+
+        // Bad zone name -> 400 bad_zone.
+        let bad = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/bad%20zone".to_owned(),
+            authorization: Some(alice.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad.status, 400);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bad.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("bad_zone"))
+        );
+
+        // Idempotent prepare: created true then false.
+        let first = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/notes".to_owned(),
+            authorization: Some(alice.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(first.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&first.body)?,
+            serde_json::json!({ "zone": "notes", "created": true })
+        );
+        let second = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/notes".to_owned(),
+            authorization: Some(alice.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(second.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&second.body)?,
+            serde_json::json!({ "zone": "notes", "created": false })
+        );
+
+        // Cross-account and cross-app isolation: bob and alice/ward do not see alice/prana's zone.
+        let bob_changes = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/notes/changes".to_owned(),
+            authorization: Some(bob),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bob_changes.status, 404);
+        let ward_changes = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/notes/changes".to_owned(),
+            authorization: Some(alice_ward),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ward_changes.status, 404);
+
+        // Create remaining 15 zones (total 16), then 17th fails with 403 zone_limit.
+        for i in 1..16u64 {
+            let r = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: format!("/v1/sync/zones/z-{i}"),
+                authorization: Some(alice.clone()),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 200);
+        }
+        let over = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/z-overflow".to_owned(),
+            authorization: Some(alice),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(over.status, 403);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&over.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("zone_limit"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn v1_save_changes_get_record_conflicts_and_validation(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let mut apps = BTreeSet::new();
+        apps.insert("prana".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.storage_cap_bytes = 64;
+        let svc = SyncService::new(MemorySyncStore::new(), cfg);
+        let auth = bearer("alice", "prana", None)?;
+
+        // Before prepare -> 404 zone_missing.
+        let missing = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(missing.status, 404);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&missing.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("zone_missing"))
+        );
+
+        let prep = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(prep.status, 200);
+
+        // Save with mixed valid, duplicate name, bad base64, and quota_exceeded.
+        let enc_a = BASE64.encode(b"hello-world");
+        let enc_big = BASE64.encode(&[b'x'; 80]);
+        let save1 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main/save".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "policy": "if_server_unchanged",
+                "records": [
+                    { "name": "rec:1", "type": "Note", "updated_at": NOW_MS, "enc": enc_a },
+                    { "name": "rec:1", "type": "Note", "updated_at": NOW_MS, "enc": enc_a },
+                    { "name": "rec:bad", "type": "Note", "updated_at": NOW_MS, "enc": "!!!not-base64!!!" },
+                    { "name": "rec:cap", "type": "Note", "updated_at": NOW_MS, "enc": enc_big }
+                ]
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(save1.status, 200);
+        let body1: serde_json::Value = serde_json::from_slice(&save1.body)?;
+        let out1 = body1
+            .get("outcomes")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("missing outcomes")?;
+        assert_eq!(out1.len(), 4);
+        assert_eq!(
+            out1.first().and_then(|v| v.get("status")),
+            Some(&serde_json::json!("ok"))
+        );
+        assert_eq!(
+            out1.first().and_then(|v| v.get("change_tag")),
+            Some(&serde_json::json!("1"))
+        );
+        assert_eq!(
+            out1.get(1).and_then(|v| v.get("code")),
+            Some(&serde_json::json!("invalid_record"))
+        );
+        assert_eq!(
+            out1.get(2).and_then(|v| v.get("code")),
+            Some(&serde_json::json!("invalid_record"))
+        );
+        assert_eq!(
+            out1.get(3).and_then(|v| v.get("code")),
+            Some(&serde_json::json!("quota_exceeded"))
+        );
+
+        // Stale if_server_unchanged -> conflict returning server_record.
+        let save_conflict = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main/save".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "policy": "if_server_unchanged",
+                "records": [
+                    { "name": "rec:1", "type": "Note", "updated_at": NOW_MS + 1, "enc": BASE64.encode(b"conflict") }
+                ]
+            }))?,
+            now_ms: NOW_MS + 1,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(save_conflict.status, 200);
+        let conflict_body: serde_json::Value = serde_json::from_slice(&save_conflict.body)?;
+        assert_eq!(
+            conflict_body.pointer("/outcomes/0/status"),
+            Some(&serde_json::json!("conflict"))
+        );
+        assert_eq!(
+            conflict_body.pointer("/outcomes/0/server_record/change_tag"),
+            Some(&serde_json::json!("1"))
+        );
+        assert_eq!(
+            conflict_body.pointer("/outcomes/0/server_record/enc"),
+            Some(&serde_json::json!(enc_a))
+        );
+
+        // Matching change_tag -> succeeds and increments version to "2".
+        let enc_v2 = BASE64.encode(b"updated-v2");
+        let save2 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main/save".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "policy": "if_server_unchanged",
+                "records": [
+                    { "name": "rec:1", "type": "Note", "change_tag": "1", "updated_at": NOW_MS + 2, "enc": enc_v2 },
+                    { "name": "rec:2", "type": "Note", "updated_at": NOW_MS + 2, "enc": BASE64.encode(b"second") }
+                ]
+            }))?,
+            now_ms: NOW_MS + 2,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(save2.status, 200);
+        let body2: serde_json::Value = serde_json::from_slice(&save2.body)?;
+        assert_eq!(
+            body2.pointer("/outcomes/0/change_tag"),
+            Some(&serde_json::json!("2"))
+        );
+        assert_eq!(
+            body2.pointer("/outcomes/1/status"),
+            Some(&serde_json::json!("ok"))
+        );
+
+        // GET single record (percent-encoded colon) and absent record.
+        let got = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/records/rec%3A1".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 3,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(got.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&got.body)?.pointer("/record/enc"),
+            Some(&serde_json::json!(enc_v2))
+        );
+        let absent = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/records/nope".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 3,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(absent.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&absent.body)?,
+            serde_json::json!({ "record": null })
+        );
+
+        // Changes pagination (limit=1) + 410 token_expired on ahead / malformed cursor.
+        let page1 = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            query: Some("since=0&limit=1".to_owned()),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 4,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(page1.status, 200);
+        let p1_json: serde_json::Value = serde_json::from_slice(&page1.body)?;
+        assert_eq!(p1_json.get("more_coming"), Some(&serde_json::json!(true)));
+        let tok1 = p1_json
+            .get("new_token")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing new_token")?
+            .to_owned();
+
+        let page2 = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            query: Some(format!("since={tok1}&limit=10")),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 4,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(page2.status, 200);
+        let p2_json: serde_json::Value = serde_json::from_slice(&page2.body)?;
+        assert_eq!(p2_json.get("more_coming"), Some(&serde_json::json!(false)));
+
+        let expired_ahead = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            query: Some("since=9999".to_owned()),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 4,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(expired_ahead.status, 410);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&expired_ahead.body)?
+                .pointer("/error/code"),
+            Some(&serde_json::json!("token_expired"))
+        );
+
+        let expired_bad = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            query: Some("since=not-a-number".to_owned()),
+            authorization: Some(auth),
+            now_ms: NOW_MS + 4,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(expired_bad.status, 410);
+        Ok(())
+    }
+
+    #[test]
+    fn v1_save_rate_limit_charges_by_record_count(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let mut apps = BTreeSet::new();
+        apps.insert("prana".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.rate_limit_per_minute = 5;
+        let svc = SyncService::new(MemorySyncStore::new(), cfg);
+        let auth = bearer("alice", "prana", None)?;
+
+        // Prepare costs 1 (total 1/5).
+        let prep = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(prep.status, 200);
+
+        // Save 5 records costs 5 (total 6/5 -> 429 rate_limited).
+        let enc = BASE64.encode(b"x");
+        let records: Vec<serde_json::Value> = (0..5)
+            .map(|i| {
+                serde_json::json!({
+                    "name": format!("r{i}"),
+                    "type": "Note",
+                    "updated_at": NOW_MS,
+                    "enc": enc,
+                })
+            })
+            .collect();
+        let save = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main/save".to_owned(),
+            authorization: Some(auth),
+            body: serde_json::to_vec(&serde_json::json!({
+                "policy": "overwrite",
+                "records": records,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(save.status, 429);
+        assert!(save
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
+        Ok(())
+    }
+
+    #[test]
+    fn v1_blob_spill_compaction_floor_and_erase_counts(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let mut apps = BTreeSet::new();
+        apps.insert("prana".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps.clone());
+        cfg.blob_spill_bytes = 32;
+        cfg.tombstone_compact_days = 10;
+
+        // Without blob store, large record returns per-record `blob_store_unavailable`.
+        let svc_no_blobs = SyncService::new(MemorySyncStore::new(), cfg.clone());
+        let auth = bearer("alice", "prana", None)?;
+        assert_eq!(
+            block_on(svc_no_blobs.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v1/sync/zones/main".to_owned(),
+                authorization: Some(auth.clone()),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }))
+            .status,
+            200
+        );
+        let big_payload = vec![b'B'; 64];
+        let no_blob_res = block_on(svc_no_blobs.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main/save".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "policy": "overwrite",
+                "records": [
+                    { "name": "big", "type": "Blob", "updated_at": NOW_MS, "enc": BASE64.encode(&big_payload) }
+                ]
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(no_blob_res.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&no_blob_res.body)?
+                .pointer("/outcomes/0/code"),
+            Some(&serde_json::json!("blob_store_unavailable"))
+        );
+
+        // With MemoryBlobStore: spill, fetch, overwrite cleans old blob, compact drops tombstone r2_key & raises floor.
+        let svc = SyncService::with_verifier_and_blobs(
+            MemorySyncStore::new(),
+            cfg,
+            DalekVerifier,
+            MemoryBlobStore::new(),
+        );
+        assert_eq!(
+            block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v1/sync/zones/main".to_owned(),
+                authorization: Some(auth.clone()),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }))
+            .status,
+            200
+        );
+        let inline_tomb = BASE64.encode(b"tiny-tomb");
+        let big_tomb = vec![b'T'; 80];
+        let save = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main/save".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "policy": "overwrite",
+                "records": [
+                    { "name": "live-big", "type": "Blob", "updated_at": NOW_MS, "enc": BASE64.encode(&big_payload) },
+                    { "name": "tomb-inline", "type": "Note", "updated_at": NOW_MS, "deleted_at": NOW_MS, "enc": inline_tomb },
+                    { "name": "tomb-spilled", "type": "Blob", "updated_at": NOW_MS, "deleted_at": NOW_MS, "enc": BASE64.encode(&big_tomb) }
+                ]
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(save.status, 200);
+        assert_eq!(
+            block_on(svc.blobs().list_prefix("prana/alice/", 100, None))?
+                .objects
+                .len(),
+            2
+        );
+
+        // Overwrite live-big with new bytes -> old spilled blob is cleaned up.
+        let big_payload_v2 = vec![b'C'; 70];
+        let save_v2 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v1/sync/zones/main/save".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "policy": "overwrite",
+                "records": [
+                    { "name": "live-big", "type": "Blob", "updated_at": NOW_MS + 1, "enc": BASE64.encode(&big_payload_v2) }
+                ]
+            }))?,
+            now_ms: NOW_MS + 1,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(save_v2.status, 200);
+        assert_eq!(
+            block_on(svc.blobs().list_prefix("prana/alice/", 100, None))?
+                .objects
+                .len(),
+            2
+        );
+
+        // Run scheduled compaction 11 days later (> 10 day threshold).
+        let later_ms = NOW_MS + 11 * DAY_MS;
+        let sched = block_on(svc.run_scheduled(later_ms))?;
+        assert_eq!(sched.compacted.compacted, 2);
+        assert_eq!(sched.compacted.zones_raised, 1);
+        assert_eq!(sched.compacted.blobs_deleted, 1);
+        assert!(!sched.compacted.budget_exhausted);
+        // Only live-big's blob remains.
+        assert_eq!(
+            block_on(svc.blobs().list_prefix("prana/alice/", 100, None))?
+                .objects
+                .len(),
+            1
+        );
+
+        // Cursor below floor_seq (since=1 < seq 3) -> 410 token_expired; replay (since=0) succeeds!
+        let stale = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            query: Some("since=1".to_owned()),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 2,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(stale.status, 410);
+
+        let replay = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            query: Some("since=0".to_owned()),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 2,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(replay.status, 200);
+        let replay_json: serde_json::Value = serde_json::from_slice(&replay.body)?;
+        let recs = replay_json
+            .get("records")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("missing records")?;
+        // Inline tombstone keeps its `enc`; spilled tombstone now has `enc: null`; live-big has v2 bytes.
+        let tomb_inline_rec = recs
+            .iter()
+            .find(|r| r.get("name") == Some(&serde_json::json!("tomb-inline")))
+            .ok_or("missing tomb-inline")?;
+        assert_eq!(
+            tomb_inline_rec.get("enc"),
+            Some(&serde_json::json!(inline_tomb))
+        );
+        let tomb_spilled_rec = recs
+            .iter()
+            .find(|r| r.get("name") == Some(&serde_json::json!("tomb-spilled")))
+            .ok_or("missing tomb-spilled")?;
+        assert_eq!(tomb_spilled_rec.get("enc"), Some(&serde_json::Value::Null));
+        let live_rec = recs
+            .iter()
+            .find(|r| r.get("name") == Some(&serde_json::json!("live-big")))
+            .ok_or("missing live-big")?;
+        assert_eq!(
+            live_rec.get("enc"),
+            Some(&serde_json::json!(BASE64.encode(&big_payload_v2)))
+        );
+
+        // DELETE /v1/sync/account reports exact v1 records/zones/blobs counts and leaves 0 blobs.
+        let erase = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(auth),
+            x_rightkit_confirm: Some("erase-account".to_owned()),
+            now_ms: NOW_MS + 3,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(erase.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&erase.body)?,
+            serde_json::json!({
+                "erased": {
+                    "records": 3,
+                    "zones": 1,
+                    "blobs": 1,
+                    "log_ops": 0,
+                }
+            })
+        );
+        assert!(
+            block_on(svc.blobs().list_prefix("prana/alice/", 100, None))?
+                .objects
+                .is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn v1_compaction_respects_query_budget() -> core::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let mut apps = BTreeSet::new();
+        apps.insert("prana".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.blob_spill_bytes = 16;
+        cfg.tombstone_compact_days = 1;
+        // 6 queries for prune + 4 left for compaction -> limit = (4 - 1) / 2 = 1 per round,
+        // and each spilled tombstone consumes 1 (select) + 1 (floor) + 1 (update) = 3, leaving 1 -> stops!
+        cfg.query_budget = 10;
+        let svc = SyncService::with_verifier_and_blobs(
+            MemorySyncStore::new(),
+            cfg,
+            DalekVerifier,
+            MemoryBlobStore::new(),
+        );
+        let auth = bearer("alice", "prana", None)?;
+        assert_eq!(
+            block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v1/sync/zones/main".to_owned(),
+                authorization: Some(auth.clone()),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }))
+            .status,
+            200
+        );
+        let big = BASE64.encode(&[b'Z'; 40]);
+        assert_eq!(
+            block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v1/sync/zones/main/save".to_owned(),
+                authorization: Some(auth),
+                body: serde_json::to_vec(&serde_json::json!({
+                    "policy": "overwrite",
+                    "records": [
+                        { "name": "t1", "type": "Blob", "updated_at": NOW_MS, "deleted_at": NOW_MS, "enc": big },
+                        { "name": "t2", "type": "Blob", "updated_at": NOW_MS, "deleted_at": NOW_MS, "enc": big }
+                    ]
+                }))?,
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }))
+            .status,
+            200
+        );
+        let later = NOW_MS + 2 * DAY_MS;
+        let run1 = block_on(svc.run_scheduled(later))?;
+        assert_eq!(run1.compacted.compacted, 1);
+        assert!(run1.compacted.budget_exhausted);
+        let run2 = block_on(svc.run_scheduled(later))?;
+        assert_eq!(run2.compacted.compacted, 1);
         Ok(())
     }
 }

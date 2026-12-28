@@ -14,13 +14,15 @@ use rightkit_vault_sync::{
 use rightkit_vault_sync_server::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
     AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState, CheckpointPrefetch,
-    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
-    EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
-    PairSlotRow, PostPairMessageInput, PostPairMessageResult, PruneReport, PutCheckpointResult,
-    RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow,
-    RegisterRecoveryInput, RegisterRecoveryResult, Result, RosterAppendSnapshot, RosterHead,
-    RosterPage, RosterWriteGuard, Scope, ServerError, StoredCheckpointRow, StoredLogRow, SyncStore,
-    MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
+    ClaimOwnerResult, CompactBatchResult, CompleteRecoveryEnrollInput, DeviceRecord,
+    DeviceSessionLookup, EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow,
+    OpenPairSlotResult, PairMessageRow, PairSlotRow, PendingZoneWrite, PostPairMessageInput,
+    PostPairMessageResult, PrepareZoneResult, PruneReport, PutCheckpointResult, RecoveryBundleData,
+    RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow, RegisterRecoveryInput,
+    RegisterRecoveryResult, Result, RosterAppendSnapshot, RosterHead, RosterPage, RosterWriteGuard,
+    Scope, ServerError, StoredCheckpointRow, StoredLogRow, StoredV1Record, SyncStore,
+    TombstoneCandidate, ZoneCommitResult, ZoneInfo, ZoneSavePolicy, ZoneSavePrefetch,
+    ZoneWriteOutcome, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
@@ -63,6 +65,14 @@ fn d1_blob(bytes: &[u8]) -> JsValue {
         JsValue::null()
     } else {
         JsValue::from(Uint8Array::from(bytes))
+    }
+}
+
+/// Bind optional SQLite `BLOB` preserving empty non-null byte slices (`Some(&[])`).
+fn d1_blob_opt(bytes: Option<&[u8]>) -> JsValue {
+    match bytes {
+        Some(b) => JsValue::from(Uint8Array::from(b)),
+        None => JsValue::null(),
     }
 }
 
@@ -380,8 +390,71 @@ struct GenerationOnlyRow {
     generation: D1U64,
 }
 
+#[derive(Deserialize)]
+struct ZoneOnlyRow {
+    zone: String,
+}
+
+#[derive(Deserialize)]
+struct ZoneInfoRow {
+    last_seq: D1U64,
+    floor_seq: D1U64,
+}
+
+#[derive(Deserialize)]
+struct V1RecordD1Row {
+    name: String,
+    #[serde(rename = "type")]
+    record_type: String,
+    seq: D1U64,
+    version: D1U64,
+    updated_at: D1U64,
+    #[serde(default)]
+    deleted_at: Option<D1U64>,
+    #[serde(default)]
+    enc: D1Blob,
+    #[serde(default)]
+    r2_key: Option<String>,
+    size_bytes: D1U64,
+    #[serde(default)]
+    compacted_at: Option<D1U64>,
+}
+
+#[derive(Deserialize)]
+struct VersionSeqRow {
+    version: D1U64,
+    seq: D1U64,
+}
+
+#[derive(Deserialize)]
+struct TombstoneD1Row {
+    app: String,
+    account_id: String,
+    zone: String,
+    name: String,
+    seq: D1U64,
+    version: D1U64,
+    #[serde(default)]
+    r2_key: Option<String>,
+}
+
 fn d1_to_i64(v: D1U64) -> Result<i64> {
     i64::try_from(v.0).map_err(|_| ServerError::Corrupt)
+}
+
+fn v1_record_from_d1(row: V1RecordD1Row) -> Result<StoredV1Record> {
+    Ok(StoredV1Record {
+        name: row.name,
+        record_type: row.record_type,
+        seq: row.seq.0,
+        version: row.version.0,
+        updated_at: d1_to_i64(row.updated_at)?,
+        deleted_at: row.deleted_at.map(d1_to_i64).transpose()?,
+        enc: row.enc.0,
+        r2_key: row.r2_key,
+        size_bytes: row.size_bytes.0,
+        compacted_at: row.compacted_at.map(d1_to_i64).transpose()?,
+    })
 }
 
 fn pair_slot_from_d1(row: PairSlotFullRow) -> Result<PairSlotRow> {
@@ -3047,6 +3120,853 @@ impl SyncStore for D1SyncStore {
             pair_slots: d1_changes(results.get(3)),
             recovery_tokens: d1_changes(results.get(4)),
             throttle_rows: d1_changes(results.get(5)),
+        })
+    }
+
+    async fn charge_rate_limit(&self, scope: &Scope, window_start: i64, cost: u64) -> Result<u64> {
+        let stmt = self
+            .db
+            .prepare(
+                "INSERT INTO rate_limits (app, account_id, window_start, count)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (app, account_id, window_start) DO UPDATE SET count = count + ?4
+                 RETURNING count",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_i64(window_start)?,
+                d1_u64(cost)?,
+            ])
+            .map_err(d1_err)?;
+        let rows: Vec<RateCountRow> = stmt
+            .all()
+            .await
+            .map_err(d1_err)?
+            .results()
+            .map_err(d1_err)?;
+        Ok(rows.into_iter().next().map_or(cost, |r| r.count.0))
+    }
+
+    async fn prepare_zone(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        max_zones: u64,
+        now_ms: i64,
+    ) -> Result<PrepareZoneResult> {
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let dev_js = caller
+            .device
+            .map_or(JsValue::NULL, |d| JsValue::from_str(d.as_str()));
+        let dev_param = caller.device.map_or("", DeviceId::as_str);
+
+        let insert_stmt = self
+            .db
+            .prepare(
+                "INSERT INTO zones (app, account_id, zone, last_seq, floor_seq, created_at)
+                 SELECT ?1, ?2, ?3, 0, 0, ?4
+                 WHERE (SELECT COUNT(*) FROM zones WHERE app = ?1 AND account_id = ?2) < ?5
+                   AND NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?1 AND account_id = ?2 AND erased_at >= ?6)
+                   AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?7 AND window_start = 0)
+                   AND ((?8 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2 AND device = ?8 AND revoked_seq IS NULL))
+                     OR (?8 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2)))
+                 ON CONFLICT (app, account_id, zone) DO NOTHING
+                 RETURNING zone",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+                d1_i64(now_ms)?,
+                d1_u64(max_zones)?,
+                d1_i64(caller.erase_cutoff_ms)?,
+                JsValue::from_str(&acct_key),
+                dev_js,
+            ])
+            .map_err(d1_err)?;
+
+        let exists_stmt = self
+            .db
+            .prepare("SELECT zone FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+            ])
+            .map_err(d1_err)?;
+
+        let erased_stmt = self
+            .db
+            .prepare("SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+
+        let pending_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS n FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            )
+            .bind(&[JsValue::from_str(&acct_key)])
+            .map_err(d1_err)?;
+
+        let devs_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS known,
+                        COALESCE(SUM(CASE WHEN device = ?3 AND revoked_seq IS NULL THEN 1 ELSE 0 END), 0) AS active
+                 FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(dev_param),
+            ])
+            .map_err(d1_err)?;
+
+        let count_stmt = self
+            .db
+            .prepare("SELECT COUNT(*) AS n FROM zones WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+
+        let results = self
+            .db
+            .batch(vec![
+                insert_stmt,
+                exists_stmt,
+                erased_stmt,
+                pending_stmt,
+                devs_stmt,
+                count_stmt,
+            ])
+            .await
+            .map_err(d1_err)?;
+
+        let created: Vec<ZoneOnlyRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if created.iter().any(|r| r.zone == zone) {
+            return Ok(PrepareZoneResult::Created);
+        }
+
+        let erased_rows: Vec<ErasedRow> = results
+            .get(2)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if erased_rows
+            .into_iter()
+            .next()
+            .and_then(|r| i64::try_from(r.erased_at.0).ok())
+            .is_some_and(|t| t >= caller.erase_cutoff_ms)
+        {
+            return Ok(PrepareZoneResult::TokenRevoked);
+        }
+
+        let pending_rows: Vec<CountRow> = results
+            .get(3)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if pending_rows.into_iter().next().is_some_and(|r| r.n.0 > 0) {
+            return Ok(PrepareZoneResult::EraseInProgress);
+        }
+
+        let dev_rows: Vec<AdmitDeviceRow> = results
+            .get(4)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let (known, active) = dev_rows
+            .into_iter()
+            .next()
+            .map_or((0, 0), |r| (r.known.0, r.active.0));
+        match caller.device {
+            Some(_) if active == 0 => return Ok(PrepareZoneResult::DeviceRevoked),
+            None if known > 0 => return Ok(PrepareZoneResult::DeviceTokenNeeded),
+            _ => {}
+        }
+
+        let existing: Vec<ZoneOnlyRow> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if existing.iter().any(|r| r.zone == zone) {
+            return Ok(PrepareZoneResult::AlreadyExists);
+        }
+
+        let zone_count_rows: Vec<CountRow> = results
+            .get(5)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let count = zone_count_rows.into_iter().next().map_or(0, |r| r.n.0);
+        if count >= max_zones {
+            Ok(PrepareZoneResult::ZoneLimit)
+        } else {
+            Ok(PrepareZoneResult::AlreadyExists)
+        }
+    }
+
+    async fn fetch_zone_changes(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        since: u64,
+        limit: usize,
+    ) -> Result<Option<(ZoneInfo, Vec<StoredV1Record>)>> {
+        let zone_stmt = self
+            .db
+            .prepare(
+                "SELECT last_seq, floor_seq FROM zones
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+            ])
+            .map_err(d1_err)?;
+
+        let rec_stmt = self
+            .db
+            .prepare(
+                "SELECT name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, compacted_at
+                 FROM records
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND seq > ?4
+                 ORDER BY seq ASC
+                 LIMIT ?5",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+                d1_u64(since)?,
+                d1_u64(u64::try_from(limit).map_err(|_| ServerError::Corrupt)?)?,
+            ])
+            .map_err(d1_err)?;
+
+        let results = self
+            .db
+            .batch(vec![zone_stmt, rec_stmt])
+            .await
+            .map_err(d1_err)?;
+        let zone_rows: Vec<ZoneInfoRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let Some(z) = zone_rows.into_iter().next() else {
+            return Ok(None);
+        };
+        let rec_rows: Vec<V1RecordD1Row> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let mut out = Vec::with_capacity(rec_rows.len());
+        for row in rec_rows {
+            out.push(v1_record_from_d1(row)?);
+        }
+        Ok(Some((
+            ZoneInfo {
+                last_seq: z.last_seq.0,
+                floor_seq: z.floor_seq.0,
+            },
+            out,
+        )))
+    }
+
+    async fn fetch_zone_record(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        name: &str,
+    ) -> Result<Option<(ZoneInfo, Option<StoredV1Record>)>> {
+        let zone_stmt = self
+            .db
+            .prepare(
+                "SELECT last_seq, floor_seq FROM zones
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+            ])
+            .map_err(d1_err)?;
+
+        let rec_stmt = self
+            .db
+            .prepare(
+                "SELECT name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, compacted_at
+                 FROM records
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND name = ?4",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+                JsValue::from_str(name),
+            ])
+            .map_err(d1_err)?;
+
+        let results = self
+            .db
+            .batch(vec![zone_stmt, rec_stmt])
+            .await
+            .map_err(d1_err)?;
+        let zone_rows: Vec<ZoneInfoRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let Some(z) = zone_rows.into_iter().next() else {
+            return Ok(None);
+        };
+        let rec_rows: Vec<V1RecordD1Row> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let record = rec_rows
+            .into_iter()
+            .next()
+            .map(v1_record_from_d1)
+            .transpose()?;
+        Ok(Some((
+            ZoneInfo {
+                last_seq: z.last_seq.0,
+                floor_seq: z.floor_seq.0,
+            },
+            record,
+        )))
+    }
+
+    async fn load_zone_save_prefetch(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        names: &[String],
+    ) -> Result<ZoneSavePrefetch> {
+        let zone_stmt = self
+            .db
+            .prepare(
+                "SELECT last_seq, floor_seq FROM zones
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+            ])
+            .map_err(d1_err)?;
+
+        let used_stmt = self
+            .db
+            .prepare(
+                "SELECT COALESCE(SUM(size_bytes), 0) AS n FROM records
+                 WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+
+        let mut stmts = vec![zone_stmt, used_stmt];
+        if !names.is_empty() {
+            let names_json =
+                serde_json::to_string(names).map_err(|e| ServerError::Storage(e.to_string()))?;
+            let existing_stmt = self
+                .db
+                .prepare(
+                    "SELECT name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, compacted_at
+                     FROM records
+                     WHERE app = ?1 AND account_id = ?2 AND zone = ?3
+                       AND name IN (SELECT value FROM json_each(?4))",
+                )
+                .bind(&[
+                    JsValue::from_str(scope.app()),
+                    JsValue::from_str(scope.account()),
+                    JsValue::from_str(zone),
+                    JsValue::from_str(&names_json),
+                ])
+                .map_err(d1_err)?;
+            stmts.push(existing_stmt);
+        }
+
+        let results = self.db.batch(stmts).await.map_err(d1_err)?;
+        let zone_rows: Vec<ZoneInfoRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let zone_info = zone_rows.into_iter().next().map(|z| ZoneInfo {
+            last_seq: z.last_seq.0,
+            floor_seq: z.floor_seq.0,
+        });
+
+        let used_rows: Vec<CountRow> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let used_bytes = used_rows.into_iter().next().map_or(0, |r| r.n.0);
+
+        let mut existing = BTreeMap::new();
+        if let Some(res) = results.get(2) {
+            let rows: Vec<V1RecordD1Row> = res.results().map_err(d1_err)?;
+            for row in rows {
+                let rec = v1_record_from_d1(row)?;
+                existing.insert(rec.name.clone(), rec);
+            }
+        }
+
+        Ok(ZoneSavePrefetch {
+            zone: zone_info,
+            used_bytes,
+            existing,
+        })
+    }
+
+    async fn commit_zone_writes(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        writes: &[PendingZoneWrite],
+        now_ms: i64,
+    ) -> Result<ZoneCommitResult> {
+        if writes.is_empty() {
+            return Ok(ZoneCommitResult::Committed(Vec::new()));
+        }
+
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let dev_js = caller
+            .device
+            .map_or(JsValue::NULL, |d| JsValue::from_str(d.as_str()));
+        let dev_param = caller.device.map_or("", DeviceId::as_str);
+
+        let mut stmts = Vec::with_capacity(writes.len().saturating_add(1));
+        for (idx, w) in writes.iter().enumerate() {
+            let offset = u64::try_from(idx.saturating_add(1)).map_err(|_| ServerError::Corrupt)?;
+            let deleted_js = match w.deleted_at {
+                Some(ts) => d1_i64(ts)?,
+                None => JsValue::NULL,
+            };
+            let r2_js = match w.r2_key.as_deref() {
+                Some(k) => JsValue::from_str(k),
+                None => JsValue::NULL,
+            };
+            let enc_js = d1_blob_opt(w.enc.as_deref());
+
+            let stmt = match (w.policy, w.expected_version) {
+                (ZoneSavePolicy::Overwrite, _) => self
+                    .db
+                    .prepare(
+                        "INSERT INTO records (app, account_id, zone, name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, created_at, compacted_at)
+                         SELECT ?1, ?2, ?3, ?4, ?5,
+                                (SELECT last_seq + ?14 FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3),
+                                1, ?6, ?7, ?8, ?9, ?10, ?15, NULL
+                         WHERE EXISTS (SELECT 1 FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3)
+                           AND NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?1 AND account_id = ?2 AND erased_at >= ?11)
+                           AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?12 AND window_start = 0)
+                           AND ((?13 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2 AND device = ?13 AND revoked_seq IS NULL))
+                             OR (?13 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2)))
+                         ON CONFLICT (app, account_id, zone, name) DO UPDATE SET
+                           type = excluded.type,
+                           seq = excluded.seq,
+                           version = records.version + 1,
+                           updated_at = excluded.updated_at,
+                           deleted_at = excluded.deleted_at,
+                           enc = excluded.enc,
+                           r2_key = excluded.r2_key,
+                           size_bytes = excluded.size_bytes,
+                           compacted_at = NULL
+                         RETURNING version, seq",
+                    )
+                    .bind(&[
+                        JsValue::from_str(scope.app()),
+                        JsValue::from_str(scope.account()),
+                        JsValue::from_str(zone),
+                        JsValue::from_str(&w.name),
+                        JsValue::from_str(&w.record_type),
+                        d1_i64(w.updated_at)?,
+                        deleted_js,
+                        enc_js,
+                        r2_js,
+                        d1_u64(w.size_bytes)?,
+                        d1_i64(caller.erase_cutoff_ms)?,
+                        JsValue::from_str(&acct_key),
+                        dev_js.clone(),
+                        d1_u64(offset)?,
+                        d1_i64(now_ms)?,
+                    ])
+                    .map_err(d1_err)?,
+                (ZoneSavePolicy::IfServerUnchanged, None) => self
+                    .db
+                    .prepare(
+                        "INSERT INTO records (app, account_id, zone, name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, created_at, compacted_at)
+                         SELECT ?1, ?2, ?3, ?4, ?5,
+                                (SELECT last_seq + ?14 FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3),
+                                1, ?6, ?7, ?8, ?9, ?10, ?15, NULL
+                         WHERE EXISTS (SELECT 1 FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3)
+                           AND NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?1 AND account_id = ?2 AND erased_at >= ?11)
+                           AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?12 AND window_start = 0)
+                           AND ((?13 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2 AND device = ?13 AND revoked_seq IS NULL))
+                             OR (?13 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2)))
+                         ON CONFLICT (app, account_id, zone, name) DO NOTHING
+                         RETURNING version, seq",
+                    )
+                    .bind(&[
+                        JsValue::from_str(scope.app()),
+                        JsValue::from_str(scope.account()),
+                        JsValue::from_str(zone),
+                        JsValue::from_str(&w.name),
+                        JsValue::from_str(&w.record_type),
+                        d1_i64(w.updated_at)?,
+                        deleted_js,
+                        enc_js,
+                        r2_js,
+                        d1_u64(w.size_bytes)?,
+                        d1_i64(caller.erase_cutoff_ms)?,
+                        JsValue::from_str(&acct_key),
+                        dev_js.clone(),
+                        d1_u64(offset)?,
+                        d1_i64(now_ms)?,
+                    ])
+                    .map_err(d1_err)?,
+                (ZoneSavePolicy::IfServerUnchanged, Some(expected)) => self
+                    .db
+                    .prepare(
+                        "UPDATE records
+                         SET type = ?5,
+                             seq = (SELECT last_seq + ?14 FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3),
+                             version = version + 1,
+                             updated_at = ?6,
+                             deleted_at = ?7,
+                             enc = ?8,
+                             r2_key = ?9,
+                             size_bytes = ?10,
+                             compacted_at = NULL
+                         WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND name = ?4 AND version = ?15
+                           AND EXISTS (SELECT 1 FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3)
+                           AND NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?1 AND account_id = ?2 AND erased_at >= ?11)
+                           AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?12 AND window_start = 0)
+                           AND ((?13 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2 AND device = ?13 AND revoked_seq IS NULL))
+                             OR (?13 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2)))
+                         RETURNING version, seq",
+                    )
+                    .bind(&[
+                        JsValue::from_str(scope.app()),
+                        JsValue::from_str(scope.account()),
+                        JsValue::from_str(zone),
+                        JsValue::from_str(&w.name),
+                        JsValue::from_str(&w.record_type),
+                        d1_i64(w.updated_at)?,
+                        deleted_js,
+                        enc_js,
+                        r2_js,
+                        d1_u64(w.size_bytes)?,
+                        d1_i64(caller.erase_cutoff_ms)?,
+                        JsValue::from_str(&acct_key),
+                        dev_js.clone(),
+                        d1_u64(offset)?,
+                        d1_u64(expected)?,
+                    ])
+                    .map_err(d1_err)?,
+            };
+            stmts.push(stmt);
+        }
+
+        let total_n = u64::try_from(writes.len()).map_err(|_| ServerError::Corrupt)?;
+        let bump_stmt = self
+            .db
+            .prepare(
+                "UPDATE zones SET last_seq = last_seq + ?4
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3
+                   AND NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?1 AND account_id = ?2 AND erased_at >= ?5)
+                   AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?6 AND window_start = 0)
+                   AND ((?7 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2 AND device = ?7 AND revoked_seq IS NULL))
+                     OR (?7 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2)))",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+                d1_u64(total_n)?,
+                d1_i64(caller.erase_cutoff_ms)?,
+                JsValue::from_str(&acct_key),
+                dev_js,
+            ])
+            .map_err(d1_err)?;
+        stmts.push(bump_stmt);
+
+        let results = self.db.batch(stmts).await.map_err(d1_err)?;
+        if d1_changes(results.get(writes.len())) > 0 {
+            let mut outcomes = Vec::with_capacity(writes.len());
+            for i in 0..writes.len() {
+                let rows: Vec<VersionSeqRow> = results
+                    .get(i)
+                    .ok_or(ServerError::Corrupt)?
+                    .results()
+                    .map_err(d1_err)?;
+                match rows.into_iter().next() {
+                    Some(row) => outcomes.push(ZoneWriteOutcome::Saved {
+                        version: row.version.0,
+                        seq: row.seq.0,
+                    }),
+                    None => outcomes.push(ZoneWriteOutcome::Lost),
+                }
+            }
+            return Ok(ZoneCommitResult::Committed(outcomes));
+        }
+
+        // Guard failed or zone missing: diagnose in one batch (zero rows were written).
+        let erased_stmt = self
+            .db
+            .prepare("SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let pending_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS n FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            )
+            .bind(&[JsValue::from_str(&acct_key)])
+            .map_err(d1_err)?;
+        let devs_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS known,
+                        COALESCE(SUM(CASE WHEN device = ?3 AND revoked_seq IS NULL THEN 1 ELSE 0 END), 0) AS active
+                 FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(dev_param),
+            ])
+            .map_err(d1_err)?;
+        let diag = self
+            .db
+            .batch(vec![erased_stmt, pending_stmt, devs_stmt])
+            .await
+            .map_err(d1_err)?;
+
+        let erased_rows: Vec<ErasedRow> = diag
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if erased_rows
+            .into_iter()
+            .next()
+            .and_then(|r| i64::try_from(r.erased_at.0).ok())
+            .is_some_and(|t| t >= caller.erase_cutoff_ms)
+        {
+            return Ok(ZoneCommitResult::TokenRevoked);
+        }
+        let pending_rows: Vec<CountRow> = diag
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if pending_rows.into_iter().next().is_some_and(|r| r.n.0 > 0) {
+            return Ok(ZoneCommitResult::EraseInProgress);
+        }
+        let dev_rows: Vec<AdmitDeviceRow> = diag
+            .get(2)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let (known, active) = dev_rows
+            .into_iter()
+            .next()
+            .map_or((0, 0), |r| (r.known.0, r.active.0));
+        match caller.device {
+            Some(_) if active == 0 => Ok(ZoneCommitResult::DeviceRevoked),
+            None if known > 0 => Ok(ZoneCommitResult::DeviceTokenNeeded),
+            _ => Ok(ZoneCommitResult::ZoneMissing),
+        }
+    }
+
+    async fn load_zone_records_by_names(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        names: &[String],
+    ) -> Result<BTreeMap<String, StoredV1Record>> {
+        if names.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let names_json =
+            serde_json::to_string(names).map_err(|e| ServerError::Storage(e.to_string()))?;
+        let stmt = self
+            .db
+            .prepare(
+                "SELECT name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, compacted_at
+                 FROM records
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3
+                   AND name IN (SELECT value FROM json_each(?4))",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(zone),
+                JsValue::from_str(&names_json),
+            ])
+            .map_err(d1_err)?;
+        let rows: Vec<V1RecordD1Row> = stmt
+            .all()
+            .await
+            .map_err(d1_err)?
+            .results()
+            .map_err(d1_err)?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let rec = v1_record_from_d1(row)?;
+            out.insert(rec.name.clone(), rec);
+        }
+        Ok(out)
+    }
+
+    async fn select_compactable_tombstones(
+        &self,
+        cutoff_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<TombstoneCandidate>> {
+        let stmt = self
+            .db
+            .prepare(
+                "SELECT app, account_id, zone, name, seq, version, r2_key
+                 FROM records
+                 WHERE deleted_at IS NOT NULL AND compacted_at IS NULL AND deleted_at < ?1
+                 LIMIT ?2",
+            )
+            .bind(&[
+                d1_i64(cutoff_ms)?,
+                d1_u64(u64::try_from(limit).map_err(|_| ServerError::Corrupt)?)?,
+            ])
+            .map_err(d1_err)?;
+        let rows: Vec<TombstoneD1Row> = stmt
+            .all()
+            .await
+            .map_err(d1_err)?
+            .results()
+            .map_err(d1_err)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(TombstoneCandidate {
+                app: row.app,
+                account_id: row.account_id,
+                zone: row.zone,
+                name: row.name,
+                seq: row.seq.0,
+                version: row.version.0,
+                r2_key: row.r2_key,
+            });
+        }
+        Ok(out)
+    }
+
+    async fn apply_tombstone_compaction(
+        &self,
+        candidates: &[TombstoneCandidate],
+        now_ms: i64,
+    ) -> Result<CompactBatchResult> {
+        if candidates.is_empty() {
+            return Ok(CompactBatchResult::default());
+        }
+
+        let mut floors: BTreeMap<(&str, &str, &str), u64> = BTreeMap::new();
+        for c in candidates {
+            if c.r2_key.is_none() {
+                continue;
+            }
+            let key = (c.app.as_str(), c.account_id.as_str(), c.zone.as_str());
+            let entry = floors.entry(key).or_insert(0);
+            if c.seq > *entry {
+                *entry = c.seq;
+            }
+        }
+        let zone_count = floors.len();
+        let zones_raised = u64::try_from(zone_count).unwrap_or(0);
+
+        let mut stmts = Vec::with_capacity(zone_count.saturating_add(candidates.len()));
+        for ((app, account_id, zone), seq) in floors {
+            let stmt = self
+                .db
+                .prepare(
+                    "UPDATE zones SET floor_seq = MAX(floor_seq, ?4)
+                     WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+                )
+                .bind(&[
+                    JsValue::from_str(app),
+                    JsValue::from_str(account_id),
+                    JsValue::from_str(zone),
+                    d1_u64(seq)?,
+                ])
+                .map_err(d1_err)?;
+            stmts.push(stmt);
+        }
+        for c in candidates {
+            let stmt = self
+                .db
+                .prepare(
+                    "UPDATE records
+                     SET size_bytes = CASE WHEN r2_key IS NULL THEN size_bytes ELSE 0 END,
+                         r2_key = NULL,
+                         compacted_at = ?5
+                     WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND name = ?4
+                       AND version = ?6 AND deleted_at IS NOT NULL AND compacted_at IS NULL",
+                )
+                .bind(&[
+                    JsValue::from_str(&c.app),
+                    JsValue::from_str(&c.account_id),
+                    JsValue::from_str(&c.zone),
+                    JsValue::from_str(&c.name),
+                    d1_i64(now_ms)?,
+                    d1_u64(c.version)?,
+                ])
+                .map_err(d1_err)?;
+            stmts.push(stmt);
+        }
+
+        let results = self.db.batch(stmts).await.map_err(d1_err)?;
+        let mut compacted = 0u64;
+        let mut deleted_r2_keys = Vec::new();
+        for (i, c) in candidates.iter().enumerate() {
+            let changed = d1_changes(results.get(zone_count.saturating_add(i)));
+            if changed > 0 {
+                compacted = compacted.saturating_add(1);
+                if let Some(key) = &c.r2_key {
+                    deleted_r2_keys.push(key.clone());
+                }
+            }
+        }
+
+        Ok(CompactBatchResult {
+            compacted,
+            zones_raised,
+            deleted_r2_keys,
         })
     }
 }

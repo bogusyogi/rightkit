@@ -15540,6 +15540,8 @@ dependencies = [
  "http",
  "p256",
  "rightkit-db",
+ "rightkit-http",
+ "rightkit-sync",
  "rightkit-vault-sync",
  "rsa",
  "serde",

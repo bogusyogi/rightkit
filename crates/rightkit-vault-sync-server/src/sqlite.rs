@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use rightkit_db::{
-    rusqlite::{params, Connection, OptionalExtension, TransactionBehavior},
+    rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior},
     DbOptions, DurabilityProfile,
 };
 use rightkit_vault_sync::{
@@ -20,12 +20,15 @@ use crate::service::MAX_SEQUENCE;
 use crate::store::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
     AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState, CheckpointPrefetch,
-    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
-    EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
-    PairSlotRow, PostPairMessageInput, PostPairMessageResult, PruneReport, PutCheckpointResult,
-    RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow,
-    RegisterRecoveryInput, RegisterRecoveryResult, RosterAppendSnapshot, RosterHead, RosterPage,
-    RosterWriteGuard, StoredCheckpointRow, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES,
+    ClaimOwnerResult, CompactBatchResult, CompleteRecoveryEnrollInput, DeviceRecord,
+    DeviceSessionLookup, EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow,
+    OpenPairSlotResult, PairMessageRow, PairSlotRow, PendingZoneWrite, PostPairMessageInput,
+    PostPairMessageResult, PrepareZoneResult, PruneReport, PutCheckpointResult, RecoveryBundleData,
+    RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow, RegisterRecoveryInput,
+    RegisterRecoveryResult, RosterAppendSnapshot, RosterHead, RosterPage, RosterWriteGuard,
+    StoredCheckpointRow, StoredLogRow, StoredV1Record, SyncStore, TombstoneCandidate,
+    ZoneCommitResult, ZoneInfo, ZoneSavePolicy, ZoneSavePrefetch, ZoneWriteOutcome,
+    MAX_ROSTER_ENTRIES,
 };
 
 /// Full schema parity with `packages/sync-worker/migrations/` (`0001`..`0005`).
@@ -254,6 +257,24 @@ fn initialize_schema(conn: &Connection) -> Result<()> {
 impl SqliteSyncStore {
     /// Open or create a durable SQLite database compatible with `packages/sync-worker/migrations/` (`0001`..`0005`).
     pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
+        let path = path.into();
+        // Check `PRAGMA user_version` read-only BEFORE `open_writer()` switches journal mode to WAL
+        // so opening a newer-schema database leaves the file completely untouched.
+        if path.exists() {
+            let ro = Connection::open_with_flags(
+                &path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+            let user_version: i32 = ro
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            if user_version > SQLITE_SCHEMA_VERSION {
+                return Err(ServerError::Storage(format!(
+                    "database schema version {user_version} is newer than supported version {SQLITE_SCHEMA_VERSION}"
+                )));
+            }
+        }
         let mut opts = DbOptions::new(path);
         opts.durability = DurabilityProfile::Full;
         opts.foreign_keys = true;
@@ -2834,6 +2855,589 @@ impl SyncStore for SqliteSyncStore {
             throttle_rows: u64::try_from(throttle_rows).unwrap_or(0),
         })
     }
+
+    async fn charge_rate_limit(&self, scope: &Scope, window_start: i64, cost: u64) -> Result<u64> {
+        let conn = self.lock_conn()?;
+        let count: i64 = conn
+            .query_row(
+                "INSERT INTO rate_limits (app, account_id, window_start, count)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (app, account_id, window_start) DO UPDATE SET count = count + excluded.count
+                 RETURNING count",
+                params![scope.app(), scope.account(), window_start, to_sql_i64(cost)?],
+                |r| r.get(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        from_sql_u64(count)
+    }
+
+    async fn prepare_zone(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        max_zones: u64,
+        now_ms: i64,
+    ) -> Result<PrepareZoneResult> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        if let Some(reason) = check_caller_guard_tx(&tx, scope, caller)? {
+            return Ok(match reason {
+                CallerGuardRefusal::TokenRevoked => PrepareZoneResult::TokenRevoked,
+                CallerGuardRefusal::EraseInProgress => PrepareZoneResult::EraseInProgress,
+                CallerGuardRefusal::DeviceRevoked => PrepareZoneResult::DeviceRevoked,
+                CallerGuardRefusal::DeviceTokenNeeded => PrepareZoneResult::DeviceTokenNeeded,
+            });
+        }
+
+        let changed = tx
+            .execute(
+                "INSERT OR IGNORE INTO zones (app, account_id, zone, last_seq, floor_seq, created_at)
+                 SELECT ?1, ?2, ?3, 0, 0, ?4
+                 WHERE (SELECT COUNT(*) FROM zones WHERE app = ?1 AND account_id = ?2) < ?5",
+                params![
+                    scope.app(),
+                    scope.account(),
+                    zone,
+                    now_ms,
+                    to_sql_i64(max_zones)?,
+                ],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        let present: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+                params![scope.app(), scope.account(), zone],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        tx.commit()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        if present.is_none() {
+            Ok(PrepareZoneResult::ZoneLimit)
+        } else if changed > 0 {
+            Ok(PrepareZoneResult::Created)
+        } else {
+            Ok(PrepareZoneResult::AlreadyExists)
+        }
+    }
+
+    async fn fetch_zone_changes(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        since: u64,
+        limit: usize,
+    ) -> Result<Option<(ZoneInfo, Vec<StoredV1Record>)>> {
+        let conn = self.lock_conn()?;
+        let Some(info) = load_zone_info_conn(&conn, scope, zone)? else {
+            return Ok(None);
+        };
+        let limit_i64 = to_sql_i64(u64::try_from(limit).map_err(|_| ServerError::Corrupt)?)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, compacted_at
+                 FROM records
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND seq > ?4
+                 ORDER BY seq ASC LIMIT ?5",
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let mapped = stmt
+            .query_map(
+                params![
+                    scope.app(),
+                    scope.account(),
+                    zone,
+                    to_sql_i64(since)?,
+                    limit_i64,
+                ],
+                decode_v1_record_row,
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for item in mapped {
+            out.push(item.map_err(|e| ServerError::Storage(e.to_string()))??);
+        }
+        Ok(Some((info, out)))
+    }
+
+    async fn fetch_zone_record(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        name: &str,
+    ) -> Result<Option<(ZoneInfo, Option<StoredV1Record>)>> {
+        let conn = self.lock_conn()?;
+        let Some(info) = load_zone_info_conn(&conn, scope, zone)? else {
+            return Ok(None);
+        };
+        let row = conn
+            .query_row(
+                "SELECT name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, compacted_at
+                 FROM records
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND name = ?4",
+                params![scope.app(), scope.account(), zone, name],
+                decode_v1_record_row,
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let record = match row {
+            Some(r) => Some(r?),
+            None => None,
+        };
+        Ok(Some((info, record)))
+    }
+
+    async fn load_zone_save_prefetch(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        names: &[String],
+    ) -> Result<ZoneSavePrefetch> {
+        let conn = self.lock_conn()?;
+        let info = load_zone_info_conn(&conn, scope, zone)?;
+        let used_raw: i64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(size_bytes), 0) FROM records WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+                |r| r.get(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let used_bytes = from_sql_u64(used_raw)?;
+        let existing = load_v1_records_by_names_conn(&conn, scope, zone, names)?;
+        Ok(ZoneSavePrefetch {
+            zone: info,
+            used_bytes,
+            existing,
+        })
+    }
+
+    async fn commit_zone_writes(
+        &self,
+        scope: &Scope,
+        caller: CallerGuard<'_>,
+        zone: &str,
+        writes: &[PendingZoneWrite],
+        now_ms: i64,
+    ) -> Result<ZoneCommitResult> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        if let Some(reason) = check_caller_guard_tx(&tx, scope, caller)? {
+            return Ok(match reason {
+                CallerGuardRefusal::TokenRevoked => ZoneCommitResult::TokenRevoked,
+                CallerGuardRefusal::EraseInProgress => ZoneCommitResult::EraseInProgress,
+                CallerGuardRefusal::DeviceRevoked => ZoneCommitResult::DeviceRevoked,
+                CallerGuardRefusal::DeviceTokenNeeded => ZoneCommitResult::DeviceTokenNeeded,
+            });
+        }
+
+        let zone_exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+                params![scope.app(), scope.account(), zone],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        if zone_exists.is_none() {
+            return Ok(ZoneCommitResult::ZoneMissing);
+        }
+
+        let mut outcomes = Vec::with_capacity(writes.len());
+        for (idx, w) in writes.iter().enumerate() {
+            let offset = to_sql_i64(
+                u64::try_from(idx.saturating_add(1)).map_err(|_| ServerError::Corrupt)?,
+            )?;
+            let size_i64 = to_sql_i64(w.size_bytes)?;
+            let enc_slice = w.enc.as_deref();
+            let r2_ref = w.r2_key.as_deref();
+
+            let row_opt: Option<(i64, i64)> = match w.policy {
+                ZoneSavePolicy::Overwrite => tx
+                    .query_row(
+                        "INSERT INTO records (app, account_id, zone, name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, (SELECT last_seq FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3) + ?12, 1, ?6, ?7, ?8, ?9, ?10, ?11)
+                         ON CONFLICT (app, account_id, zone, name) DO UPDATE SET
+                           type = excluded.type, seq = excluded.seq, version = records.version + 1,
+                           updated_at = excluded.updated_at, deleted_at = excluded.deleted_at, enc = excluded.enc,
+                           r2_key = excluded.r2_key, size_bytes = excluded.size_bytes, compacted_at = NULL
+                         RETURNING version, seq",
+                        params![
+                            scope.app(),
+                            scope.account(),
+                            zone,
+                            w.name,
+                            w.record_type,
+                            w.updated_at,
+                            w.deleted_at,
+                            enc_slice,
+                            r2_ref,
+                            size_i64,
+                            now_ms,
+                            offset,
+                        ],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|e| ServerError::Storage(e.to_string()))?,
+                ZoneSavePolicy::IfServerUnchanged => match w.expected_version {
+                    None => tx
+                        .query_row(
+                            "INSERT INTO records (app, account_id, zone, name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, created_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, (SELECT last_seq FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3) + ?12, 1, ?6, ?7, ?8, ?9, ?10, ?11)
+                             ON CONFLICT (app, account_id, zone, name) DO NOTHING
+                             RETURNING version, seq",
+                            params![
+                                scope.app(),
+                                scope.account(),
+                                zone,
+                                w.name,
+                                w.record_type,
+                                w.updated_at,
+                                w.deleted_at,
+                                enc_slice,
+                                r2_ref,
+                                size_i64,
+                                now_ms,
+                                offset,
+                            ],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()
+                        .map_err(|e| ServerError::Storage(e.to_string()))?,
+                    Some(exp) => tx
+                        .query_row(
+                            "UPDATE records SET type = ?5,
+                               seq = (SELECT last_seq FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3) + ?12,
+                               version = version + 1, updated_at = ?6, deleted_at = ?7,
+                               enc = ?8, r2_key = ?9, size_bytes = ?10, compacted_at = NULL
+                             WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND name = ?4 AND version = ?11
+                             RETURNING version, seq",
+                            params![
+                                scope.app(),
+                                scope.account(),
+                                zone,
+                                w.name,
+                                w.record_type,
+                                w.updated_at,
+                                w.deleted_at,
+                                enc_slice,
+                                r2_ref,
+                                size_i64,
+                                to_sql_i64(exp)?,
+                                offset,
+                            ],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()
+                        .map_err(|e| ServerError::Storage(e.to_string()))?,
+                },
+            };
+
+            match row_opt {
+                Some((ver, seq)) => outcomes.push(ZoneWriteOutcome::Saved {
+                    version: from_sql_u64(ver)?,
+                    seq: from_sql_u64(seq)?,
+                }),
+                None => outcomes.push(ZoneWriteOutcome::Lost),
+            }
+        }
+
+        if !writes.is_empty() {
+            let bump = to_sql_i64(u64::try_from(writes.len()).map_err(|_| ServerError::Corrupt)?)?;
+            tx.execute(
+                "UPDATE zones SET last_seq = last_seq + ?4 WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+                params![scope.app(), scope.account(), zone, bump],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        }
+
+        tx.commit()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(ZoneCommitResult::Committed(outcomes))
+    }
+
+    async fn load_zone_records_by_names(
+        &self,
+        scope: &Scope,
+        zone: &str,
+        names: &[String],
+    ) -> Result<BTreeMap<String, StoredV1Record>> {
+        let conn = self.lock_conn()?;
+        load_v1_records_by_names_conn(&conn, scope, zone, names)
+    }
+
+    async fn select_compactable_tombstones(
+        &self,
+        cutoff_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<TombstoneCandidate>> {
+        let conn = self.lock_conn()?;
+        let limit_i64 = to_sql_i64(u64::try_from(limit).map_err(|_| ServerError::Corrupt)?)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT app, account_id, zone, name, seq, version, r2_key
+                 FROM records
+                 WHERE deleted_at IS NOT NULL AND compacted_at IS NULL AND deleted_at < ?1
+                 LIMIT ?2",
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let mapped = stmt
+            .query_map(params![cutoff_ms, limit_i64], |r| {
+                let app: String = r.get(0)?;
+                let account_id: String = r.get(1)?;
+                let zone: String = r.get(2)?;
+                let name: String = r.get(3)?;
+                let seq: i64 = r.get(4)?;
+                let version: i64 = r.get(5)?;
+                let r2_key: Option<String> = r.get(6)?;
+                Ok((app, account_id, zone, name, seq, version, r2_key))
+            })
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let mut out = Vec::new();
+        for item in mapped {
+            let (app, account_id, zone, name, seq, version, r2_key) =
+                item.map_err(|e| ServerError::Storage(e.to_string()))?;
+            out.push(TombstoneCandidate {
+                app,
+                account_id,
+                zone,
+                name,
+                seq: from_sql_u64(seq)?,
+                version: from_sql_u64(version)?,
+                r2_key,
+            });
+        }
+        Ok(out)
+    }
+
+    async fn apply_tombstone_compaction(
+        &self,
+        candidates: &[TombstoneCandidate],
+        now_ms: i64,
+    ) -> Result<CompactBatchResult> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+
+        // 1. Raise zones.floor_seq BEFORE dropping any r2_key (only where r2_key is present).
+        let mut floors: BTreeMap<(String, String, String), u64> = BTreeMap::new();
+        for c in candidates {
+            if c.r2_key.is_none() {
+                continue;
+            }
+            let key = (c.app.clone(), c.account_id.clone(), c.zone.clone());
+            let entry = floors.entry(key).or_insert(0);
+            if c.seq > *entry {
+                *entry = c.seq;
+            }
+        }
+        let zones_raised = u64::try_from(floors.len()).unwrap_or(0);
+        for ((app, account_id, zone), seq) in floors {
+            tx.execute(
+                "UPDATE zones SET floor_seq = MAX(floor_seq, ?4)
+                 WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+                params![app, account_id, zone, to_sql_i64(seq)?],
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        }
+
+        // 2. Compact matching candidate rows without touching inline `enc`.
+        let mut compacted = 0u64;
+        let mut deleted_r2_keys = Vec::new();
+        for c in candidates {
+            let changed = tx
+                .execute(
+                    "UPDATE records
+                     SET size_bytes = CASE WHEN r2_key IS NULL THEN size_bytes ELSE 0 END,
+                         r2_key = NULL,
+                         compacted_at = ?5
+                     WHERE app = ?1 AND account_id = ?2 AND zone = ?3 AND name = ?4
+                       AND version = ?6 AND deleted_at IS NOT NULL AND compacted_at IS NULL",
+                    params![
+                        c.app,
+                        c.account_id,
+                        c.zone,
+                        c.name,
+                        now_ms,
+                        to_sql_i64(c.version)?,
+                    ],
+                )
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            if changed > 0 {
+                compacted = compacted.saturating_add(1);
+                if let Some(key) = c.r2_key.as_ref() {
+                    deleted_r2_keys.push(key.clone());
+                }
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(CompactBatchResult {
+            compacted,
+            zones_raised,
+            deleted_r2_keys,
+        })
+    }
+}
+
+enum CallerGuardRefusal {
+    TokenRevoked,
+    EraseInProgress,
+    DeviceRevoked,
+    DeviceTokenNeeded,
+}
+
+fn check_caller_guard_tx(
+    tx: &Connection,
+    scope: &Scope,
+    caller: CallerGuard<'_>,
+) -> Result<Option<CallerGuardRefusal>> {
+    let erased_at: Option<i64> = tx
+        .query_row(
+            "SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2",
+            params![scope.app(), scope.account()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    if erased_at.is_some_and(|t| t >= caller.erase_cutoff_ms) {
+        return Ok(Some(CallerGuardRefusal::TokenRevoked));
+    }
+    let acct_key = format!("{}|{}", scope.app(), scope.account());
+    let pending: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            params![acct_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    if pending.is_some() {
+        return Ok(Some(CallerGuardRefusal::EraseInProgress));
+    }
+    // `v2_devices` is trusted only because every row is written alongside a verified
+    // `v2_roster` entry in the same atomic transaction.
+    match caller.device {
+        Some(dev) => {
+            let active: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM v2_devices
+                     WHERE app = ?1 AND account_id = ?2 AND device = ?3 AND revoked_seq IS NULL",
+                    params![scope.app(), scope.account(), dev.as_str()],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            if active.is_none() {
+                return Ok(Some(CallerGuardRefusal::DeviceRevoked));
+            }
+        }
+        None => {
+            let any_dev: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2 LIMIT 1",
+                    params![scope.app(), scope.account()],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            if any_dev.is_some() {
+                return Ok(Some(CallerGuardRefusal::DeviceTokenNeeded));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn load_zone_info_conn(conn: &Connection, scope: &Scope, zone: &str) -> Result<Option<ZoneInfo>> {
+    let row: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT last_seq, floor_seq FROM zones WHERE app = ?1 AND account_id = ?2 AND zone = ?3",
+            params![scope.app(), scope.account(), zone],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    match row {
+        Some((last_seq, floor_seq)) => Ok(Some(ZoneInfo {
+            last_seq: from_sql_u64(last_seq)?,
+            floor_seq: from_sql_u64(floor_seq)?,
+        })),
+        None => Ok(None),
+    }
+}
+
+fn decode_v1_record_row(r: &Row<'_>) -> rightkit_db::rusqlite::Result<Result<StoredV1Record>> {
+    let name: String = r.get(0)?;
+    let record_type: String = r.get(1)?;
+    let seq_raw: i64 = r.get(2)?;
+    let ver_raw: i64 = r.get(3)?;
+    let updated_at: i64 = r.get(4)?;
+    let deleted_at: Option<i64> = r.get(5)?;
+    let enc: Option<Vec<u8>> = r.get(6)?;
+    let r2_key: Option<String> = r.get(7)?;
+    let size_raw: i64 = r.get(8)?;
+    let compacted_at: Option<i64> = r.get(9)?;
+    Ok((|| {
+        Ok(StoredV1Record {
+            name,
+            record_type,
+            seq: from_sql_u64(seq_raw)?,
+            version: from_sql_u64(ver_raw)?,
+            updated_at,
+            deleted_at,
+            enc,
+            r2_key,
+            size_bytes: from_sql_u64(size_raw)?,
+            compacted_at,
+        })
+    })())
+}
+
+fn load_v1_records_by_names_conn(
+    conn: &Connection,
+    scope: &Scope,
+    zone: &str,
+    names: &[String],
+) -> Result<BTreeMap<String, StoredV1Record>> {
+    if names.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let names_json =
+        serde_json::to_string(names).map_err(|e| ServerError::Encoding(e.to_string()))?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT name, type, seq, version, updated_at, deleted_at, enc, r2_key, size_bytes, compacted_at
+             FROM records
+             WHERE app = ?1 AND account_id = ?2 AND zone = ?3
+               AND name IN (SELECT value FROM json_each(?4))",
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    let mapped = stmt
+        .query_map(
+            params![scope.app(), scope.account(), zone, names_json],
+            decode_v1_record_row,
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    let mut out = BTreeMap::new();
+    for item in mapped {
+        let rec = item.map_err(|e| ServerError::Storage(e.to_string()))??;
+        out.insert(rec.name.clone(), rec);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -5690,6 +6294,7 @@ mod tests {
             let raw = Connection::open(&db_path)?;
             raw.execute_batch("PRAGMA user_version = 99;")?;
         }
+        let bytes_before = std::fs::read(&db_path)?;
         let err = match SqliteSyncStore::open(&db_path) {
             Ok(_) => return Err("expected newer schema version to be refused".into()),
             Err(e) => e,
@@ -5700,6 +6305,11 @@ mod tests {
             msg.contains(&SQLITE_SCHEMA_VERSION.to_string()),
             "expected supported version in error: {msg}"
         );
+        // Opening a newer schema DB MUST leave the file untouched (no WAL mode switch, no sidecars).
+        let bytes_after = std::fs::read(&db_path)?;
+        assert_eq!(bytes_before, bytes_after);
+        assert!(!db_path.with_extension("sqlite-wal").exists());
+        assert!(!db_path.with_extension("sqlite-shm").exists());
         Ok(())
     }
 }

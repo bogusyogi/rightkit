@@ -381,7 +381,7 @@ pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) 
     let service =
         SyncService::with_verifier_and_blobs(store, config, WebCryptoEd25519Verifier::new(), blobs);
     let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
-    if let Err(err) = service.prune_housekeeping(now_ms).await {
+    if let Err(err) = service.run_scheduled(now_ms).await {
         console_error!(
             "rightkit-sync-worker scheduled housekeeping failed: {}",
             err.log_class()

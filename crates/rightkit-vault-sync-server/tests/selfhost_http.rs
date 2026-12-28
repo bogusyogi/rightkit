@@ -19,16 +19,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
+use hmac::{Hmac, KeyInit as _, Mac as _};
 use p256::ecdsa::{signature::Signer as _, Signature as P256Sig, SigningKey};
 use p256::pkcs8::EncodePublicKey as _;
+use rightkit_http::{AddressPolicy, Client as HttpClient, ClientConfig as HttpClientConfig};
 use rightkit_vault_sync::{
-    chain_link, sign_session, Action, DeviceKeys, OpDraft, OpKind, PairingProof, PushItem,
-    RosterEntry, SessionChallenge, SignedCheckpoint, SignedOp, ZERO_HASH,
+    chain_link, enroll_with_recovery, sign_session, Action, Config as SyncClientConfig, DeviceKeys,
+    HttpSyncServer, NewDeviceSession, OpDraft, OpKind, PairingProof, PushItem, RosterEntry,
+    SessionChallenge, SignedCheckpoint, SignedOp, SyncClient, TokenSource, ZERO_HASH,
 };
 use rightkit_vault_sync_server::{
     mint_device_token, parse_public_origin, serve_selfhost_with_clock, serve_selfhost_with_options,
     ClockFn, SelfHostConfig, SelfHostOptions, CLAIM_IP_PER_MIN, DEFAULT_COMPACT_HOURS,
-    DEFAULT_SELFHOST_HOST, DEFAULT_SELFHOST_PORT, PAIR_TTL_MS,
+    DEFAULT_SELFHOST_HOST, DEFAULT_SELFHOST_PORT, DEVICE_CHALLENGE_TTL_MS, DEVICE_SESSION_TTL_S,
+    PAIR_TTL_MS, RECOVERY_CHALLENGE_TTL_MS,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -961,8 +965,8 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
 
     let after_prune_ms = NOW_MS + PAIR_TTL_MS + 5_000;
     clock_val.store(after_prune_ms, Ordering::SeqCst);
-    let prune = running2.run_scheduled().await?;
-    assert!(prune.pair_slots >= 1);
+    let sched = running2.run_scheduled().await?;
+    assert!(sched.pruned.pair_slots >= 1);
 
     let d1_fresh_auth = format!(
         "Bearer {}",
@@ -1378,6 +1382,7 @@ async fn selfhost_enforces_header_timeout_bounded_shutdown_drain_and_upload_conc
             clock,
             header_read_timeout: Duration::from_millis(200),
             idle_timeout: Duration::from_secs(5),
+            unauth_conn_timeout: Duration::from_secs(60),
             max_open_connections: 16,
             max_concurrent_file_uploads: 1,
         },
@@ -1489,5 +1494,971 @@ fn the_program_says_why_it_does_not_start() -> Result<(), Box<dyn std::error::Er
     assert!(!out.status.success());
     assert!(said.contains("shard-1.sqlite"), "{said}");
     assert!(!said.contains("a-secret-of-this-test"), "{said}");
+    Ok(())
+}
+
+type HmacSha256 = Hmac<Sha256>;
+
+fn mint_account_jwt(
+    secret: &str,
+    app: &str,
+    account: &str,
+    iat_secs: i64,
+) -> core::result::Result<String, Box<dyn std::error::Error>> {
+    let header = BASE64URL_NOPAD.encode(br#"{"alg":"HS256","typ":"JWT"}"#);
+    let exp = iat_secs.saturating_add(DEVICE_SESSION_TTL_S);
+    let payload_json = serde_json::to_vec(&serde_json::json!({
+        "sub": account,
+        "app": app,
+        "aud": "rightkit-sync",
+        "scp": "sync",
+        "iat": iat_secs,
+        "exp": exp,
+    }))?;
+    let payload = BASE64URL_NOPAD.encode(&payload_json);
+    let signing_input = format!("{header}.{payload}");
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())?;
+    mac.update(signing_input.as_bytes());
+    let sig = BASE64URL_NOPAD.encode(&mac.finalize().into_bytes());
+    Ok(format!("{signing_input}.{sig}"))
+}
+
+fn make_revoke_entry(
+    account: &str,
+    seq: u64,
+    prev_hash: [u8; 32],
+    signer: &DeviceKeys,
+    target: &DeviceKeys,
+) -> RosterEntry {
+    let mut entry = RosterEntry {
+        seq,
+        prev_hash,
+        account: account.to_owned(),
+        action: Action::Revoke,
+        device: target.id().clone(),
+        sign_key: target.sign_public(),
+        enc_key: target.enc_public(),
+        log_seq: 0,
+        log_link: ZERO_HASH,
+        signer: signer.id().clone(),
+        pairing: None,
+        signature: Vec::new(),
+        subject_signature: Vec::new(),
+    };
+    entry.sign(signer);
+    entry
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn witness_v2_case_5_inactive_grant_revoked_and_expired_token_over_http(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("clock-case-5")?;
+    let clock_val = Arc::new(AtomicI64::new(NOW_MS));
+    let clock_ref = Arc::clone(&clock_val);
+    let clock: ClockFn = Arc::new(move || clock_ref.load(Ordering::SeqCst));
+    let running = serve_selfhost_with_clock(config_from_map(&base_env(&tmp.path))?, clock).await?;
+    let addr = running.addr();
+
+    let d1 = DeviceKeys::generate()?;
+    let d2 = DeviceKeys::generate()?;
+    let root = RosterEntry::bootstrap("alice", &d1);
+    let claim_auth = format!("Claim {CLAIM_SECRET}");
+    let claim = send_http(
+        addr,
+        "POST",
+        "/v2/owner/claim",
+        &[
+            ("Authorization", &claim_auth),
+            ("Content-Type", "application/json"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?,
+    )
+    .await?;
+    assert_eq!(claim.status, 201);
+    let d1_tok = claim
+        .json()?
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing d1 token")?
+        .to_owned();
+    let d1_auth = format!("Bearer {d1_tok}");
+
+    let enr_d2 = make_enroll_entry("alice", 2, root.hash(), &d1, &d2);
+    assert_eq!(
+        send_http(
+            addr,
+            "POST",
+            "/v2/sync/roster",
+            &[
+                ("Authorization", &d1_auth),
+                ("Content-Type", "application/json"),
+            ],
+            &serde_json::to_vec(&serde_json::json!({ "entry": enr_d2 }))?,
+        )
+        .await?
+        .status,
+        200
+    );
+
+    // Revoke d2 and verify d2's freshly minted token is refused across all authenticated v2 routes.
+    let d2_auth = format!(
+        "Bearer {}",
+        mint_device_token(SECRET, "ward", "alice", d2.id(), NOW_MS / 1000)?
+    );
+    let rev_d2 = make_revoke_entry("alice", 3, enr_d2.hash(), &d1, &d2);
+    assert_eq!(
+        send_http(
+            addr,
+            "POST",
+            "/v2/sync/roster",
+            &[
+                ("Authorization", &d1_auth),
+                ("Content-Type", "application/json"),
+            ],
+            &serde_json::to_vec(&serde_json::json!({ "entry": rev_d2 }))?,
+        )
+        .await?
+        .status,
+        200
+    );
+    for (method, path) in [
+        ("GET", "/v2/sync/log"),
+        ("GET", "/v2/sync/roster"),
+        ("GET", "/v2/files"),
+        ("POST", "/v2/recovery/register"),
+    ] {
+        let r = send_http(addr, method, path, &[("Authorization", &d2_auth)], b"{}").await?;
+        assert_eq!(
+            r.status, 401,
+            "expected 401 for revoked device on {method} {path}"
+        );
+    }
+
+    // Advance clock +11 minutes (> 10 min TTL + 60 s skew) -> d1's token expires across all routes!
+    clock_val.store(NOW_MS + 11 * 60_000, Ordering::SeqCst);
+    for (method, path) in [
+        ("GET", "/v2/sync/log"),
+        ("GET", "/v2/sync/roster"),
+        ("GET", "/v2/files"),
+        ("POST", "/v2/recovery/register"),
+    ] {
+        let r = send_http(addr, method, path, &[("Authorization", &d1_auth)], b"{}").await?;
+        assert_eq!(
+            r.status, 401,
+            "expected 401 for expired token on {method} {path}"
+        );
+    }
+
+    running.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn device_session_case_2_enrolled_device_token_expires_over_http(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("clock-dev-case-2")?;
+    let clock_val = Arc::new(AtomicI64::new(NOW_MS));
+    let clock_ref = Arc::clone(&clock_val);
+    let clock: ClockFn = Arc::new(move || clock_ref.load(Ordering::SeqCst));
+    let running = serve_selfhost_with_clock(config_from_map(&base_env(&tmp.path))?, clock).await?;
+    let addr = running.addr();
+
+    let d1 = DeviceKeys::generate()?;
+    let root = RosterEntry::bootstrap("alice", &d1);
+    let claim_auth = format!("Claim {CLAIM_SECRET}");
+    assert_eq!(
+        send_http(
+            addr,
+            "POST",
+            "/v2/owner/claim",
+            &[
+                ("Authorization", &claim_auth),
+                ("Content-Type", "application/json"),
+            ],
+            &serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?,
+        )
+        .await?
+        .status,
+        201
+    );
+
+    // Sign in via /v2/device/challenge -> /v2/device/session.
+    let ch = send_http(
+        addr,
+        "POST",
+        "/v2/device/challenge",
+        &[("Content-Type", "application/json")],
+        &serde_json::to_vec(
+            &serde_json::json!({ "account": "alice", "device": d1.id().as_str() }),
+        )?,
+    )
+    .await?;
+    assert_eq!(ch.status, 200);
+    let ch_json = ch.json()?;
+    let ch_hex = ch_json
+        .get("challenge")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing challenge")?;
+    let ch_exp = ch_json
+        .get("expiresAt")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("missing expiresAt")?;
+    let ch_bytes: [u8; 32] = HEXLOWER
+        .decode(ch_hex.as_bytes())?
+        .try_into()
+        .map_err(|_| "bad challenge len")?;
+    let sig = sign_session(
+        &d1,
+        "alice",
+        &SessionChallenge {
+            challenge: ch_bytes,
+            audience: PUBLIC_ORIGIN.to_owned(),
+            expires_at: ch_exp,
+        },
+    )?;
+    let sess = send_http(
+        addr,
+        "POST",
+        "/v2/device/session",
+        &[("Content-Type", "application/json")],
+        &serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "device": d1.id().as_str(),
+            "challenge": ch_hex,
+            "signature": HEXLOWER.encode(&sig),
+        }))?,
+    )
+    .await?;
+    assert_eq!(sess.status, 200);
+    let tok = sess
+        .json()?
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing token")?
+        .to_owned();
+    let auth = format!("Bearer {tok}");
+
+    assert_eq!(
+        send_http(
+            addr,
+            "GET",
+            "/v2/sync/log",
+            &[("Authorization", &auth)],
+            &[]
+        )
+        .await?
+        .status,
+        200
+    );
+
+    // Advance clock +11 minutes -> token is now expired (`401`).
+    clock_val.store(NOW_MS + 11 * 60_000, Ordering::SeqCst);
+    assert_eq!(
+        send_http(
+            addr,
+            "GET",
+            "/v2/sync/log",
+            &[("Authorization", &auth)],
+            &[]
+        )
+        .await?
+        .status,
+        401
+    );
+
+    running.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn device_session_case_3_forged_foreign_and_expired_challenge_over_http(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("clock-dev-case-3")?;
+    let clock_val = Arc::new(AtomicI64::new(NOW_MS));
+    let clock_ref = Arc::clone(&clock_val);
+    let clock: ClockFn = Arc::new(move || clock_ref.load(Ordering::SeqCst));
+    let running = serve_selfhost_with_clock(config_from_map(&base_env(&tmp.path))?, clock).await?;
+    let addr = running.addr();
+
+    let d1 = DeviceKeys::generate()?;
+    let foreign = DeviceKeys::generate()?;
+    let root = RosterEntry::bootstrap("alice", &d1);
+    let claim_auth = format!("Claim {CLAIM_SECRET}");
+    assert_eq!(
+        send_http(
+            addr,
+            "POST",
+            "/v2/owner/claim",
+            &[
+                ("Authorization", &claim_auth),
+                ("Content-Type", "application/json"),
+            ],
+            &serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?,
+        )
+        .await?
+        .status,
+        201
+    );
+
+    // 1. Forged signature signed by foreign key -> 401 device_refused.
+    let ch1 = send_http(
+        addr,
+        "POST",
+        "/v2/device/challenge",
+        &[("Content-Type", "application/json")],
+        &serde_json::to_vec(
+            &serde_json::json!({ "account": "alice", "device": d1.id().as_str() }),
+        )?,
+    )
+    .await?
+    .json()?;
+    let ch1_hex = ch1
+        .get("challenge")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing ch1")?;
+    let ch1_exp = ch1
+        .get("expiresAt")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("missing ch1 exp")?;
+    let ch1_bytes: [u8; 32] = HEXLOWER
+        .decode(ch1_hex.as_bytes())?
+        .try_into()
+        .map_err(|_| "bad ch1 len")?;
+    let forged_sig = sign_session(
+        &foreign,
+        "alice",
+        &SessionChallenge {
+            challenge: ch1_bytes,
+            audience: PUBLIC_ORIGIN.to_owned(),
+            expires_at: ch1_exp,
+        },
+    )?;
+    let r_forged = send_http(
+        addr,
+        "POST",
+        "/v2/device/session",
+        &[("Content-Type", "application/json")],
+        &serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "device": d1.id().as_str(),
+            "challenge": ch1_hex,
+            "signature": HEXLOWER.encode(&forged_sig),
+        }))?,
+    )
+    .await?;
+    assert_eq!(r_forged.status, 401);
+    assert_eq!(
+        r_forged.json()?.pointer("/error/code"),
+        Some(&serde_json::json!("device_refused"))
+    );
+
+    // 2. Valid signature on challenge that expired (+3 min > DEVICE_CHALLENGE_TTL_MS = 2 min) -> 401 device_refused.
+    let ch2 = send_http(
+        addr,
+        "POST",
+        "/v2/device/challenge",
+        &[("Content-Type", "application/json")],
+        &serde_json::to_vec(
+            &serde_json::json!({ "account": "alice", "device": d1.id().as_str() }),
+        )?,
+    )
+    .await?
+    .json()?;
+    let ch2_hex = ch2
+        .get("challenge")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing ch2")?;
+    let ch2_exp = ch2
+        .get("expiresAt")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("missing ch2 exp")?;
+    let ch2_bytes: [u8; 32] = HEXLOWER
+        .decode(ch2_hex.as_bytes())?
+        .try_into()
+        .map_err(|_| "bad ch2 len")?;
+    let valid_sig = sign_session(
+        &d1,
+        "alice",
+        &SessionChallenge {
+            challenge: ch2_bytes,
+            audience: PUBLIC_ORIGIN.to_owned(),
+            expires_at: ch2_exp,
+        },
+    )?;
+    clock_val.store(NOW_MS + DEVICE_CHALLENGE_TTL_MS + 60_000, Ordering::SeqCst);
+    let r_expired = send_http(
+        addr,
+        "POST",
+        "/v2/device/session",
+        &[("Content-Type", "application/json")],
+        &serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "device": d1.id().as_str(),
+            "challenge": ch2_hex,
+            "signature": HEXLOWER.encode(&valid_sig),
+        }))?,
+    )
+    .await?;
+    assert_eq!(r_expired.status, 401);
+    assert_eq!(
+        r_expired.json()?.pointer("/error/code"),
+        Some(&serde_json::json!("device_refused"))
+    );
+
+    running.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recovery_case_expired_challenge_and_verify_first_anti_dos_over_http(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("clock-recovery")?;
+    let clock_val = Arc::new(AtomicI64::new(NOW_MS));
+    let clock_ref = Arc::clone(&clock_val);
+    let clock: ClockFn = Arc::new(move || clock_ref.load(Ordering::SeqCst));
+    let mut env = base_env(&tmp.path);
+    env.insert(
+        "SELFHOST_CLIENT_IP_HEADER".to_owned(),
+        "x-forwarded-for".to_owned(),
+    );
+    let running = serve_selfhost_with_clock(config_from_map(&env)?, clock).await?;
+    let addr = running.addr();
+
+    let d1 = DeviceKeys::generate()?;
+    let rec_key = DeviceKeys::generate()?;
+    let root = RosterEntry::bootstrap("alice", &d1);
+    let claim_auth = format!("Claim {CLAIM_SECRET}");
+    let claim = send_http(
+        addr,
+        "POST",
+        "/v2/owner/claim",
+        &[
+            ("Authorization", &claim_auth),
+            ("Content-Type", "application/json"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?,
+    )
+    .await?;
+    assert_eq!(claim.status, 201);
+    let d1_tok = claim
+        .json()?
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing d1 token")?
+        .to_owned();
+    let d1_auth = format!("Bearer {d1_tok}");
+
+    assert_eq!(
+        send_http(
+            addr,
+            "POST",
+            "/v2/recovery/register",
+            &[
+                ("Authorization", &d1_auth),
+                ("Content-Type", "application/json"),
+            ],
+            &serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(rec_key.sign_public().as_slice()),
+                "meta": { "version": 1 },
+                "generation": 1,
+                "webauthn": [],
+            }))?,
+        )
+        .await?
+        .status,
+        200
+    );
+
+    // 1. Expired recovery challenge (+3 min > RECOVERY_CHALLENGE_TTL_MS = 2 min) -> 401 recovery_failed.
+    let lookup = HEXLOWER.encode([0x77u8; 32].as_slice());
+    let ch1 = send_http(
+        addr,
+        "POST",
+        "/v2/recovery/challenge",
+        &[
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "198.51.100.1"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({ "account": "alice", "lookup": lookup }))?,
+    )
+    .await?
+    .json()?;
+    let ch1_hex = ch1
+        .get("challenge")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing ch1")?;
+    let ch1_exp = ch1
+        .get("expiresAt")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or("missing ch1 exp")?;
+    let msg1 = format!(
+        "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{ch1_hex}\n{PUBLIC_ORIGIN}\n{ch1_exp}"
+    );
+    let sig1 = rec_key.sign(msg1.as_bytes());
+    clock_val.store(
+        NOW_MS + RECOVERY_CHALLENGE_TTL_MS + 60_000,
+        Ordering::SeqCst,
+    );
+    let r_exp = send_http(
+        addr,
+        "POST",
+        "/v2/recovery/session",
+        &[
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "198.51.100.1"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "lookup": lookup,
+            "challenge": ch1_hex,
+            "signature": HEXLOWER.encode(sig1.as_slice()),
+        }))?,
+    )
+    .await?;
+    assert_eq!(r_exp.status, 401);
+    assert_eq!(
+        r_exp.json()?.pointer("/error/code"),
+        Some(&serde_json::json!("recovery_failed"))
+    );
+
+    // 2. Stranger sends 12 failed recovery guesses from distinct IPs -> owner's valid proof STILL returns 200!
+    let bad_sig = HEXLOWER.encode([0xabu8; 64].as_slice());
+    let dummy_ch = HEXLOWER.encode([0x11u8; 32].as_slice());
+    for i in 10..22u8 {
+        let ip = format!("203.0.113.{i}");
+        let fail = send_http(
+            addr,
+            "POST",
+            "/v2/recovery/session",
+            &[
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-For", &ip),
+            ],
+            &serde_json::to_vec(&serde_json::json!({
+                "account": "alice",
+                "lookup": lookup,
+                "challenge": dummy_ch,
+                "signature": bad_sig,
+            }))?,
+        )
+        .await?;
+        assert_eq!(fail.status, 401);
+    }
+
+    let ch2 = send_http(
+        addr,
+        "POST",
+        "/v2/recovery/challenge",
+        &[
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "198.51.100.99"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({ "account": "alice", "lookup": lookup }))?,
+    )
+    .await?
+    .json()?;
+    let ch2_hex = ch2
+        .get("challenge")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing ch2")?;
+    let ch2_exp = ch2
+        .get("expiresAt")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or("missing ch2 exp")?;
+    let msg2 = format!(
+        "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{ch2_hex}\n{PUBLIC_ORIGIN}\n{ch2_exp}"
+    );
+    let sig2 = rec_key.sign(msg2.as_bytes());
+    let owner_ok = send_http(
+        addr,
+        "POST",
+        "/v2/recovery/session",
+        &[
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", "198.51.100.99"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "lookup": lookup,
+            "challenge": ch2_hex,
+            "signature": HEXLOWER.encode(sig2.as_slice()),
+        }))?,
+    )
+    .await?;
+    assert_eq!(owner_ok.status, 200);
+
+    running.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selfhost_keepalive_second_request_header_timeout_and_unauth_lifetime(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("keepalive-and-unauth")?;
+    let clock: ClockFn = Arc::new(|| NOW_MS);
+    let running = serve_selfhost_with_options(
+        config_from_map(&base_env(&tmp.path))?,
+        SelfHostOptions {
+            clock,
+            header_read_timeout: Duration::from_millis(200),
+            idle_timeout: Duration::from_secs(5),
+            unauth_conn_timeout: Duration::from_millis(350),
+            max_open_connections: 16,
+            max_concurrent_file_uploads: 2,
+        },
+    )
+    .await?;
+    let addr = running.addr();
+
+    // 1. Keep-alive connection: Request 1 succeeds, Request 2 stalls mid-headers -> closed by header_read_timeout!
+    let mut ka = TcpStream::connect(addr).await?;
+    let req1 =
+        format!("GET /v2/sync/health HTTP/1.1\r\nHost: {addr}\r\nConnection: keep-alive\r\n\r\n");
+    ka.write_all(req1.as_bytes()).await?;
+    ka.flush().await?;
+    let mut resp1_buf = vec![0u8; 1024];
+    let n1 = tokio::time::timeout(Duration::from_secs(2), ka.read(&mut resp1_buf)).await??;
+    assert!(n1 > 0);
+    assert!(std::str::from_utf8(resp1_buf.get(..n1).unwrap_or(&[]))?.starts_with("HTTP/1.1 200"));
+
+    // Send incomplete 2nd request header (no \r\n\r\n).
+    ka.write_all(b"GET /v2/sync/health HTTP/1.1\r\n").await?;
+    ka.flush().await?;
+    let mut tail = Vec::new();
+    let ka_closed = tokio::time::timeout(Duration::from_secs(2), ka.read_to_end(&mut tail))
+        .await
+        .map_err(|_| "keep-alive 2nd request slow headers were not timed out")?;
+    if let Ok(n) = ka_closed {
+        assert_eq!(n, 0);
+    }
+
+    // 2. Unauthenticated keep-alive connection sending health pings every 100 ms is closed after unauth_conn_timeout (350 ms).
+    let mut anon = TcpStream::connect(addr).await?;
+    let mut closed = false;
+    for _ in 0..10 {
+        if anon.write_all(req1.as_bytes()).await.is_err() || anon.flush().await.is_err() {
+            closed = true;
+            break;
+        }
+        let mut buf = vec![0u8; 1024];
+        match tokio::time::timeout(Duration::from_millis(500), anon.read(&mut buf)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => {
+                closed = true;
+                break;
+            }
+            Ok(Ok(_)) => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(_) => {
+                closed = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        closed,
+        "unauthenticated keep-alive connection stayed open past unauth_conn_timeout"
+    );
+
+    running.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rightkit_vault_sync_http_transport_a_b_c(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("vault-sync-http-abc")?;
+    let clock_val = Arc::new(AtomicI64::new(NOW_MS));
+    let clock_ref = Arc::clone(&clock_val);
+    let clock: ClockFn = Arc::new(move || clock_ref.load(Ordering::SeqCst));
+
+    // Multi-tenant mode so Device 1 bootstraps directly via `POST /v2/sync/roster` with an account JWT.
+    let mut env = base_env(&tmp.path);
+    env.insert("DEPLOYMENT_MODE".to_owned(), "multi-tenant".to_owned());
+    let running = serve_selfhost_with_clock(config_from_map(&env)?, clock).await?;
+    let addr = running.addr();
+    let base_url = format!("http://{addr}");
+
+    let make_http_client = || {
+        HttpClient::new(
+            HttpClientConfig::default()
+                .https_only(false)
+                .address_policy(AddressPolicy::default().allow_loopback()),
+        )
+    };
+    let account_jwt = mint_account_jwt(SECRET, "ward", "alice", NOW_MS / 1000)?;
+    let make_fallback = |jwt: String| -> TokenSource { Box::new(move || Some(jwt.clone())) };
+
+    // Deterministic device seeds so SyncClient and HttpSyncServer hold matching DeviceKeys.
+    let d1_sign = [0x11u8; 32];
+    let d1_enc = [0x12u8; 32];
+    let d2_sign = [0x21u8; 32];
+    let d2_enc = [0x22u8; 32];
+    let d3_sign = [0x31u8; 32];
+    let d3_enc = [0x32u8; 32];
+    let rec_dev_sign = [0x41u8; 32];
+    let rec_dev_enc = [0x42u8; 32];
+
+    let d1_keys = DeviceKeys::from_seeds(&d1_sign, &d1_enc)?;
+    let d1_id = d1_keys.id().clone();
+    let d2_keys = DeviceKeys::from_seeds(&d2_sign, &d2_enc)?;
+    let d2_id = d2_keys.id().clone();
+    let d3_keys = DeviceKeys::from_seeds(&d3_sign, &d3_enc)?;
+
+    // (a) First device: bootstrap, automatic 1x retry on 401 device_token_needed -> sign_in, push, pull.
+    let mut c1 = SyncClient::create("alice", d1_keys, SyncClientConfig::default())?;
+    c1.register_collection("vault", &[0x99u8; 32])?;
+    c1.put("vault", "item-1", b"from-device-1".to_vec())?;
+    let srv1 = Arc::new(HttpSyncServer::with_device_session(
+        make_http_client(),
+        &base_url,
+        PUBLIC_ORIGIN,
+        "alice",
+        DeviceKeys::from_seeds(&d1_sign, &d1_enc)?,
+        make_fallback(account_jwt.clone()),
+    )?);
+
+    let (mut c1, rep1) = {
+        let s1 = Arc::clone(&srv1);
+        tokio::task::spawn_blocking(move || {
+            let rep = c1.sync(s1.as_ref(), u64::try_from(NOW_MS).unwrap_or(0));
+            (c1, rep)
+        })
+        .await?
+    };
+    let rep1 = rep1?;
+    assert_eq!(rep1.head_seq, 1);
+    assert!(c1.pending_ops().is_empty());
+
+    // (b) Second device paired by first, starting from empty state:
+    //     Read BEFORE Device 1 appends Device 2 -> 401 (caches negative sign_in for 60 s).
+    let mut c2 = SyncClient::join("alice", d2_keys, d1_id.clone(), SyncClientConfig::default())?;
+    let srv2 = Arc::new(HttpSyncServer::with_device_session(
+        make_http_client(),
+        &base_url,
+        PUBLIC_ORIGIN,
+        "alice",
+        DeviceKeys::from_seeds(&d2_sign, &d2_enc)?,
+        make_fallback(account_jwt.clone()),
+    )?);
+    let (mut c2, pre_enroll_res) = {
+        let s2 = Arc::clone(&srv2);
+        tokio::task::spawn_blocking(move || {
+            let res = c2.sync(s2.as_ref(), u64::try_from(NOW_MS).unwrap_or(0));
+            (c2, res)
+        })
+        .await?
+    };
+    assert!(
+        pre_enroll_res.is_err(),
+        "unenrolled Device 2 must fail cleanly before Device 1 appends its roster entry"
+    );
+
+    // Pair Device 2 with Device 1 and publish Device 2's roster entry + key wraps.
+    let d2_for_pair = DeviceKeys::from_seeds(&d2_sign, &d2_enc)?;
+    let (mut new_sess, req) = NewDeviceSession::start(&d2_for_pair, "alice")?;
+    let (mut app_sess, offer) = c1.begin_pairing(&req)?;
+    let (reveal, code_new) = new_sess.receive_offer(&offer)?;
+    let code_app = app_sess.receive_reveal(&reveal)?;
+    assert_eq!(code_new, code_app);
+    new_sess.confirm_code(&code_app)?;
+    app_sess.confirm_code(&code_new)?;
+    let draft = c1.draft_enrollment(&app_sess)?;
+    let subj_sig = new_sess.countersign(&d2_for_pair, &draft)?;
+    c1.finish_enrollment(draft, subj_sig)?;
+    c1.grant_keys(&d2_id)?;
+
+    let (mut c1, rep1_pair) = {
+        let s1 = Arc::clone(&srv1);
+        tokio::task::spawn_blocking(move || {
+            let rep = c1.sync(s1.as_ref(), u64::try_from(NOW_MS + 1_000).unwrap_or(0));
+            (c1, rep)
+        })
+        .await?
+    };
+    let _ = rep1_pair?;
+
+    // Immediately sync Device 2 (wall clock has NOT advanced 60 s!):
+    // `HttpCarrier` clears cached `None` on `401 device_token_needed`, signs in once, and finishes cleanly!
+    let (mut c2, rep2_after) = {
+        let s2 = Arc::clone(&srv2);
+        tokio::task::spawn_blocking(move || {
+            // Pass a future `now_ms` to bypass SyncClient's own local exponential backoff timer;
+            // `DeviceTokenCache` uses `Instant::now()` which is only milliseconds after the failed pre-read.
+            let rep = c2.sync(s2.as_ref(), u64::try_from(NOW_MS + 120_000).unwrap_or(0));
+            (c2, rep)
+        })
+        .await?
+    };
+    let rep2_after = rep2_after?;
+    assert_eq!(rep2_after.head_seq, 1);
+    assert!(c2.item("vault", "item-1").is_some());
+
+    c2.put("vault", "item-2", b"from-device-2".to_vec())?;
+    let (mut c2, rep2_push) = {
+        let s2 = Arc::clone(&srv2);
+        tokio::task::spawn_blocking(move || {
+            let rep = c2.sync(s2.as_ref(), u64::try_from(NOW_MS + 121_000).unwrap_or(0));
+            (c2, rep)
+        })
+        .await?
+    };
+    assert_eq!(rep2_push?.head_seq, 2);
+
+    let (mut c1, rep1_pull) = {
+        let s1 = Arc::clone(&srv1);
+        tokio::task::spawn_blocking(move || {
+            let rep = c1.sync(s1.as_ref(), u64::try_from(NOW_MS + 122_000).unwrap_or(0));
+            (c1, rep)
+        })
+        .await?
+    };
+    assert_eq!(rep1_pull?.head_seq, 2);
+    assert!(c1.item("vault", "item-2").is_some());
+
+    // (c) Revoked device (`d2`) + device enrolled via recovery (`d3`).
+    c1.revoke(&d2_id)?;
+    let rec_dev_keys = DeviceKeys::from_seeds(&rec_dev_sign, &rec_dev_enc)?;
+    c1.enroll_recovery(&rec_dev_keys)?;
+    let (c1, rep1_rev) = {
+        let s1 = Arc::clone(&srv1);
+        tokio::task::spawn_blocking(move || {
+            let rep = c1.sync(s1.as_ref(), u64::try_from(NOW_MS + 123_000).unwrap_or(0));
+            (c1, rep)
+        })
+        .await?
+    };
+    let _ = rep1_rev?;
+
+    // Revoked Device 2 is refused cleanly (401, no infinite retry loop).
+    let (_, revoked_res) = {
+        let s2 = Arc::clone(&srv2);
+        tokio::task::spawn_blocking(move || {
+            let res = c2.sync(s2.as_ref(), u64::try_from(NOW_MS + 124_000).unwrap_or(0));
+            (c2, res)
+        })
+        .await?
+    };
+    assert!(
+        revoked_res.is_err(),
+        "revoked Device 2 must be refused on sync"
+    );
+
+    // Register recovery verifier, authenticate via recovery challenge/session, and enroll Device 3.
+    let rec_auth_key = DeviceKeys::generate()?;
+    let new_rec_verifier = DeviceKeys::generate()?;
+    let d1_dev_auth = format!(
+        "Bearer {}",
+        mint_device_token(SECRET, "ward", "alice", &d1_id, NOW_MS / 1000)?
+    );
+    assert_eq!(
+        send_http(
+            addr,
+            "POST",
+            "/v2/recovery/register",
+            &[
+                ("Authorization", &d1_dev_auth),
+                ("Content-Type", "application/json"),
+            ],
+            &serde_json::to_vec(&serde_json::json!({
+                "verifier": HEXLOWER.encode(rec_auth_key.sign_public().as_slice()),
+                "meta": { "version": 1 },
+                "generation": 1,
+                "webauthn": [],
+            }))?,
+        )
+        .await?
+        .status,
+        200
+    );
+
+    let lookup = HEXLOWER.encode([0x55u8; 32].as_slice());
+    let rec_ch = send_http(
+        addr,
+        "POST",
+        "/v2/recovery/challenge",
+        &[("Content-Type", "application/json")],
+        &serde_json::to_vec(&serde_json::json!({ "account": "alice", "lookup": lookup }))?,
+    )
+    .await?
+    .json()?;
+    let rec_ch_hex = rec_ch
+        .get("challenge")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing rec challenge")?;
+    let rec_exp = rec_ch
+        .get("expiresAt")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or("missing rec expiresAt")?;
+    let rec_msg = format!(
+        "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{rec_ch_hex}\n{PUBLIC_ORIGIN}\n{rec_exp}"
+    );
+    let rec_sig = rec_auth_key.sign(rec_msg.as_bytes());
+    let rec_sess = send_http(
+        addr,
+        "POST",
+        "/v2/recovery/session",
+        &[("Content-Type", "application/json")],
+        &serde_json::to_vec(&serde_json::json!({
+            "account": "alice",
+            "lookup": lookup,
+            "challenge": rec_ch_hex,
+            "signature": HEXLOWER.encode(rec_sig.as_slice()),
+        }))?,
+    )
+    .await?;
+    assert_eq!(rec_sess.status, 200);
+    let rec_tok = rec_sess
+        .json()?
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing rec session token")?
+        .to_owned();
+
+    let rec_dev_for_enroll = DeviceKeys::from_seeds(&rec_dev_sign, &rec_dev_enc)?;
+    let d3_for_enroll = DeviceKeys::from_seeds(&d3_sign, &d3_enc)?;
+    let d3_entry =
+        enroll_with_recovery(c1.confirmed_roster(), &rec_dev_for_enroll, &d3_for_enroll)?;
+    let enroll_resp = send_http(
+        addr,
+        "POST",
+        "/v2/recovery/enroll",
+        &[
+            ("Authorization", &format!("Bearer {rec_tok}")),
+            ("Content-Type", "application/json"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({
+            "entry": d3_entry,
+            "statement": { "recovered": true },
+            "newVerifier": HEXLOWER.encode(new_rec_verifier.sign_public().as_slice()),
+        }))?,
+    )
+    .await?;
+    assert_eq!(enroll_resp.status, 201);
+
+    // Device 3 signs in cleanly via `HttpSyncServer::with_device_session` and syncs the full log!
+    let mut c3 = SyncClient::join("alice", d3_keys, d1_id, SyncClientConfig::default())?;
+    let srv3 = Arc::new(HttpSyncServer::with_device_session(
+        make_http_client(),
+        &base_url,
+        PUBLIC_ORIGIN,
+        "alice",
+        DeviceKeys::from_seeds(&d3_sign, &d3_enc)?,
+        make_fallback(account_jwt),
+    )?);
+    let (c3, rep3) = {
+        let s3 = Arc::clone(&srv3);
+        tokio::task::spawn_blocking(move || {
+            let rep = c3.sync(s3.as_ref(), u64::try_from(NOW_MS + 125_000).unwrap_or(0));
+            (c3, rep)
+        })
+        .await?
+    };
+    let rep3 = rep3?;
+    assert_eq!(rep3.head_seq, 2);
+    assert!(c3.item("vault", "item-1").is_some());
+    assert!(c3.item("vault", "item-2").is_some());
+
+    running.shutdown().await?;
     Ok(())
 }
