@@ -81,7 +81,17 @@ fn owner_orders() -> impl Iterator<Item = &'static str> {
         .chain(std::iter::once("health"))
 }
 
+pub(super) struct DevRead {
+    pub name: &'static str,
+    pub read: fn(&Value) -> Option<Value>,
+}
+
+fn admitted_read(order: Option<DevRead>, dev: bool) -> Option<DevRead> {
+    order.filter(|o| dev && !o.name.is_empty() && !owner_orders().any(|m| m == o.name))
+}
+
 struct OwnerDoor {
+    dev_read: Option<DevRead>,
     tester: Option<&'static HostExpectation>,
     token: String,
     default_label: String,
@@ -301,6 +311,10 @@ impl<R: Runtime> Handler for OwnerService<R> {
         let params = admitted(&self.owner.token, params).map_err(|e| *e)?;
         if method == "health" {
             return Ok(self.health());
+        }
+        if let Some(order) = self.owner.dev_read.as_ref().filter(|o| o.name == method) {
+            return (order.read)(&params)
+                .ok_or_else(|| ServiceError::new("read_refused", "observation unavailable"));
         }
         self.dispatch(&self.owner, cx, method, &params)
             .map_err(|e| *e)
@@ -594,6 +608,7 @@ impl<R: Runtime> OwnerService<R> {
 /// What the owner door needs beyond the app and its session: native targets, the viewport
 /// placement gate and the storage keys the app names readable.
 pub struct OwnerParts {
+    pub(super) dev_read: Option<DevRead>,
     pub natives: Arc<Vec<NativeTarget>>,
     pub placement: Arc<PlacementGate>,
     pub storage_keys: &'static [&'static str],
@@ -608,6 +623,7 @@ pub fn host_owner<R: Runtime>(
     parts: OwnerParts,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let OwnerParts {
+        dev_read,
         natives,
         placement,
         storage_keys,
@@ -629,8 +645,11 @@ pub fn host_owner<R: Runtime>(
         configured_window_label(opened.window_label.as_deref()).as_deref(),
         &declared,
     );
-    let allow = Allowlist::new().allow(QA_APP, owner_orders());
+    let dev_read = admitted_read(dev_read, opened.tester.is_some());
+    let orders = owner_orders().chain(dev_read.iter().map(|o| o.name));
+    let allow = Allowlist::new().allow(QA_APP, orders);
     let door = OwnerDoor {
+        dev_read,
         tester: opened.tester.as_ref(),
         token: opened.token.clone(),
         default_label,
@@ -661,8 +680,9 @@ pub fn host_owner<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        admitted, configured_window_label, created_window_labels, declared_window_label,
-        effect_kind, readable_storage_key, EffectKind, OWNER_METHODS,
+        admitted, admitted_read, configured_window_label, created_window_labels,
+        declared_window_label, effect_kind, readable_storage_key, DevRead, EffectKind,
+        OWNER_METHODS,
     };
     use serde_json::json;
 
@@ -762,5 +782,20 @@ mod tests {
         // A config whose only `main` is not created binds the created window, not `main`.
         assert_eq!(declared_window_label(None, &declared), "hub");
         assert!(created_window_labels([("main", false)]).is_empty());
+    }
+
+    #[test]
+    fn read_order_needs_dev_admission_and_cannot_replace_an_order() {
+        let order = |name| {
+            Some(DevRead {
+                name,
+                read: |_| None,
+            })
+        };
+        assert!(admitted_read(None, true).is_none());
+        assert!(admitted_read(order("observe"), false).is_none());
+        assert!(admitted_read(order("health"), true).is_none());
+        assert!(admitted_read(order("batch"), true).is_none());
+        assert!(admitted_read(order("observe"), true).is_some());
     }
 }

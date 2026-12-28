@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.17
+
+- Added: one optional read order restricted to the authenticated tester of a private dev session.
+
 ## 0.6.16
 
 - Added: feature `multiwebview`, for an app that puts more than one page in a window (`tauri/unstable`, `Window::add_child`). The window's own page is found and takes orders once a second page is attached; before, every order answered `window_not_found`. Off by default, and nothing changes for an app that leaves it off.
