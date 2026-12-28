@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Breaking (`WASM_ABI_VERSION = 6`): requires `rightkit-vault-wasm` 0.4.0.
+- Added stateless same-origin Cloudflare setup relay (`createCloudflareSetupRelay`, `matchCloudflareSetupRoute`) and browser setup client (`createCloudflareSetup`, `verifyWorkerBundleHashes`, `generatePkcePair`, `buildCloudflareTokenTemplateUrl`) with zero-secret `OWNER_ROOT_SIGN_KEY` claim, page-baked SHA-256 bundle verification, resumable unfinished setup via `health.claimed` + device challenge verification, OAuth PKCE callback surviving reload, and multi-account selection.
+- Added `sync.prepare_owner_claim` (refusing already-paired/enrolled browsers), `sync.verify_ownership`, `sync.set_origin` (refusing replacement once pinned), and `sync.get_origin` worker commands.
+
 ## 0.5.1
 
 - Added `WORKER_TRUSTED_TYPE_POLICY` (`"rightkit-worker"`) and `createTrustedWorker(url, options)` (`src/trusted-worker.ts`, accepting `URL | string` such as Vite `?worker&url` imports) to construct dedicated workers with a cached same-origin Trusted Types `TrustedScriptURL` policy under strict `require-trusted-types-for 'script'` CSPs, with validated `URL` fallback when `trustedTypes` is absent.

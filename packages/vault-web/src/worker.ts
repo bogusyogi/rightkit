@@ -377,6 +377,18 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       const meta = await db.readMeta();
       if (meta === undefined) throw new CoreError("invalid", "No vault is stored in this browser.");
       const records = await db.readSync();
+      // Refuse a browser that already joined an account via pairing/recovery or holds an inconsistent sync record.
+      if (records.pin !== undefined) {
+        const sameRootAtSeq1 =
+          records.deviceKeys !== undefined &&
+          records.pin.rootDevice === meta.deviceId &&
+          records.pin.rosterSeq === 1;
+        if (!sameRootAtSeq1) {
+          throw new CoreError("invalid", "This browser already belongs to an enrolled vault.");
+        }
+      } else if (records.deviceKeys !== undefined) {
+        throw new CoreError("invalid", "This browser already holds device keys without a roster pin.");
+      }
       const prepared = adapter.prepareOwnerClaim(
         records.deviceKeys ? meta.deviceId : undefined,
         records.deviceKeys,
@@ -390,6 +402,18 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
         ownerRootSignKey: prepared.ownerRootSignKey,
         entryJson: prepared.entryJson,
       };
+    },
+
+    async "sync.verify_ownership"({ origin }) {
+      const adapter = requireCore();
+      const normalized = normalizeSyncOrigin(origin);
+      if (normalized === undefined) throw new CoreError("invalid", "The sync server address must be a bare https origin.");
+      const db = await theStore();
+      const meta = await db.readMeta();
+      const records = await db.readSync();
+      if (meta === undefined || records.deviceKeys === undefined) return { verified: false };
+      const verified = adapter.verifyOwnership(meta, records.deviceKeys, normalized, makeSyncFetch(normalized));
+      return { verified };
     },
 
     async "sync.set_origin"({ origin }) {

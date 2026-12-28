@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking (`ABI_VERSION = 6`): added `Core::prepare_owner_claim` / `VaultCore.prepareOwnerClaim` (generates or reopens the vault's root `DeviceKeys` in Rust core and signs the root `RosterEntry` for single-owner claim, refusing half-pair inputs) and `verify_device_ownership` / `VaultSync.verifyOwnership` (proves enrollment on a sync origin via `/v2/device/challenge` and `/v2/device/session`).
+
 ## 0.3.2
 
 - Requires `rightkit-vault-sync` 0.2.0.

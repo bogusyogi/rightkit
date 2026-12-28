@@ -44,7 +44,7 @@ pub use prf::{canary_open, canary_seal, PrfInput};
 pub use recovery::RecoveryKeys;
 pub use roster::roster_verify;
 pub use session::{generate_password, seconds, Core};
-pub use sync::{Call, Fetch, RecoverySession, Reply, WebSync};
+pub use sync::{verify_device_ownership, Call, Fetch, RecoverySession, Reply, WebSync};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to
 /// `pkg.d.ts`.

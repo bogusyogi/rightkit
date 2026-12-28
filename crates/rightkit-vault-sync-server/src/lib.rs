@@ -46,7 +46,7 @@ pub use crypto::{
 pub use error::{Result, ServerError};
 pub use ledger::{FileCaps, FileLedger, LedgerFile, MemoryFileLedger, LEDGER_SCHEMA_SQL};
 pub use migrations::{
-    is_duplicate_column_error, make_ddl_idempotent, split_sql_statements,
+    is_unique_constraint_error, run_migrations_once, split_sql_statements, MigrationBatchExecutor,
     CREATE_MIGRATIONS_TABLE_SQL,
 };
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]

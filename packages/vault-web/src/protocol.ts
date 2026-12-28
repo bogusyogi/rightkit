@@ -56,6 +56,8 @@ export interface CommandMap {
     params: Record<string, never>;
     result: { account: string; deviceId: string; ownerRootSignKey: string; entryJson: string };
   };
+  /** Prove this vault's stored device is enrolled on `origin` via `/v2/device/challenge` + `/v2/device/session`. */
+  "sync.verify_ownership": { params: { origin: string }; result: { verified: boolean } };
   /** Pin this browser's sync server origin (bare https origin) in storage for runtime exact-origin enforcement. */
   "sync.set_origin": { params: { origin: string }; result: { origin: string } };
   /** Read the pinned sync server origin, or null if none is configured. */

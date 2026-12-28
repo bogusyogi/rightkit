@@ -760,6 +760,16 @@ impl Core {
         let root = self.vault.export_root_key().map_err(from_vault)?;
 
         let (keys, sealed) = match (existing_device_id, existing_device_keys_json) {
+            (None, None) => {
+                let mut seeds = Zeroizing::new([0u8; 64]);
+                getrandom::fill(seeds.as_mut_slice()).map_err(|_| CoreError::internal())?;
+                let (sign_seed, enc_seed) = seeds_of(&seeds)?;
+                let keys = DeviceKeys::from_seeds(sign_seed, enc_seed)
+                    .map_err(|_| CoreError::internal())?;
+                let dev_id = keys.id().as_str().to_string();
+                let sealed = seal_device_keys(root.expose(), &account, &dev_id, &seeds)?;
+                (keys, sealed)
+            }
             (Some(dev_id), Some(keys_json)) if !dev_id.is_empty() && !keys_json.is_empty() => {
                 let envelope: EnvelopeWire = serde_json::from_str(keys_json)
                     .map_err(|_| CoreError::format("The stored device keys are not readable."))?;
@@ -777,14 +787,9 @@ impl Core {
                 (keys, envelope)
             }
             _ => {
-                let mut seeds = Zeroizing::new([0u8; 64]);
-                getrandom::fill(seeds.as_mut_slice()).map_err(|_| CoreError::internal())?;
-                let (sign_seed, enc_seed) = seeds_of(&seeds)?;
-                let keys = DeviceKeys::from_seeds(sign_seed, enc_seed)
-                    .map_err(|_| CoreError::internal())?;
-                let dev_id = keys.id().as_str().to_string();
-                let sealed = seal_device_keys(root.expose(), &account, &dev_id, &seeds)?;
-                (keys, sealed)
+                return Err(CoreError::invalid(
+                    "Both existing device id and sealed device keys must be provided together.",
+                ));
             }
         };
 

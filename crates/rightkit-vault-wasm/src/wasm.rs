@@ -491,4 +491,24 @@ impl VaultSync {
             .map_err(thrown)
             .map(|report| JsString::from(report.as_str()))
     }
+
+    /// Prove that this vault's stored device is enrolled on `origin` via `/v2/device/challenge`
+    /// and `/v2/device/session` Ed25519 sign-in.
+    #[wasm_bindgen(js_name = verifyOwnership)]
+    pub fn verify_ownership(
+        core: &VaultCore,
+        meta_json: &str,
+        device_keys_json: &str,
+        origin: &str,
+        fetch: &Function,
+    ) -> Result<bool, JsError> {
+        crate::sync::verify_device_ownership(
+            &core.inner,
+            meta_json,
+            device_keys_json,
+            origin,
+            &|call| call_js(fetch, call),
+        )
+        .map_err(thrown)
+    }
 }

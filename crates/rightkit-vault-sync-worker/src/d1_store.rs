@@ -13,11 +13,11 @@ use rightkit_vault_sync::{
     Action, DeviceId, Hash, Roster, RosterEntry, SignedCheckpoint, ZERO_HASH,
 };
 use rightkit_vault_sync_server::{
-    decode_hash_hex, decode_stored_op, encode_hash_hex, is_duplicate_column_error,
-    make_ddl_idempotent, split_sql_statements, AdmissionSnapshot, AppendRosterResult,
-    AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState, CheckpointPrefetch,
-    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
-    EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
+    decode_hash_hex, decode_stored_op, encode_hash_hex, is_unique_constraint_error,
+    run_migrations_once, AdmissionSnapshot, AppendRosterResult, AppendRowResult, CallerDeviceState,
+    CallerGuard, CheckpointDeviceState, CheckpointPrefetch, ClaimOwnerResult,
+    CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup, EraseDbCounts, EraseState,
+    LogHead, LogSnapshot, MigrationBatchExecutor, NewLogRow, OpenPairSlotResult, PairMessageRow,
     PairSlotRow, PendingZoneWrite, PostPairMessageInput, PostPairMessageResult, PrepareZoneResult,
     PruneReport, PutCheckpointResult, RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow,
     RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult, Result,
@@ -48,22 +48,56 @@ impl D1SyncStore {
         &self.db
     }
 
-    /// Apply all embedded D1 migrations idempotently on first isolate start.
-    /// Subsequent requests on the same isolate skip D1 completely via `MIGRATED`.
-    /// Simultaneous cold starts on separate isolates converge cleanly because every DDL
-    /// statement is rewritten with `IF NOT EXISTS`, duplicate `ALTER TABLE ... ADD COLUMN`
-    /// errors are ignored, and `_rk_migrations` records each ID via `INSERT OR IGNORE`.
+    /// Apply all embedded D1 migrations once via [`run_migrations_once`] on first isolate start
+    /// (single-owner deployments only). Each migration runs in ONE D1 `db.batch(...)` transaction
+    /// starting with `INSERT INTO _rk_migrations` so simultaneous cold starts never execute DDL twice.
     pub async fn ensure_migrated(&self, now_ms: i64) -> Result<()> {
         if MIGRATED.load(Ordering::Acquire) {
             return Ok(());
         }
+        let _ = run_migrations_once(self, EMBEDDED_MIGRATIONS, now_ms).await?;
+        MIGRATED.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl MigrationBatchExecutor for D1SyncStore {
+    async fn ensure_tracking_table(&self) -> Result<()> {
         self.db
             .prepare(CREATE_MIGRATIONS_TABLE_SQL)
             .run()
             .await
             .map_err(d1_err)?;
+        Ok(())
+    }
 
-        let applied_rows: Vec<MigrationIdRow> = self
+    async fn adopt_wrangler_migrations(&self, now_ms: i64) -> Result<()> {
+        let found: Option<CountRow> = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations'",
+            )
+            .first(None)
+            .await
+            .map_err(d1_err)?;
+        if found.is_some_and(|r| r.n.0 > 0) {
+            self.db
+                .prepare(
+                    "INSERT OR IGNORE INTO _rk_migrations (id, applied_at)
+                     SELECT name, ?1 FROM d1_migrations",
+                )
+                .bind(&[d1_i64(now_ms)?])
+                .map_err(d1_err)?
+                .run()
+                .await
+                .map_err(d1_err)?;
+        }
+        Ok(())
+    }
+
+    async fn applied_migrations(&self) -> Result<BTreeSet<String>> {
+        let rows: Vec<MigrationIdRow> = self
             .db
             .prepare("SELECT id FROM _rk_migrations")
             .all()
@@ -71,31 +105,36 @@ impl D1SyncStore {
             .map_err(d1_err)?
             .results()
             .map_err(d1_err)?;
-        let applied: BTreeSet<String> = applied_rows.into_iter().map(|r| r.id).collect();
+        Ok(rows.into_iter().map(|r| r.id).collect())
+    }
 
-        for &(id, sql) in EMBEDDED_MIGRATIONS {
-            if applied.contains(id) {
-                continue;
-            }
-            for raw_stmt in split_sql_statements(sql) {
-                let stmt = make_ddl_idempotent(&raw_stmt);
-                if let Err(err) = self.db.prepare(&stmt).run().await {
-                    if !is_duplicate_column_error(&err.to_string()) {
-                        return Err(d1_err(err));
-                    }
+    async fn apply_migration_batch(
+        &self,
+        id: &str,
+        statements: &[String],
+        now_ms: i64,
+    ) -> Result<bool> {
+        let mut batch = Vec::with_capacity(statements.len().saturating_add(1));
+        batch.push(
+            self.db
+                .prepare("INSERT INTO _rk_migrations (id, applied_at) VALUES (?1, ?2)")
+                .bind(&[JsValue::from_str(id), d1_i64(now_ms)?])
+                .map_err(d1_err)?,
+        );
+        for stmt in statements {
+            batch.push(self.db.prepare(stmt));
+        }
+        match self.db.batch(batch).await {
+            Ok(_) => Ok(true),
+            Err(err) => {
+                let msg = err.to_string();
+                if is_unique_constraint_error(&msg) {
+                    Ok(false)
+                } else {
+                    Err(ServerError::Storage(msg))
                 }
             }
-            self.db
-                .prepare("INSERT OR IGNORE INTO _rk_migrations (id, applied_at) VALUES (?1, ?2)")
-                .bind(&[JsValue::from_str(id), d1_i64(now_ms)?])
-                .map_err(d1_err)?
-                .run()
-                .await
-                .map_err(d1_err)?;
         }
-
-        MIGRATED.store(true, Ordering::Release);
-        Ok(())
     }
 }
 

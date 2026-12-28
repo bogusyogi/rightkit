@@ -261,10 +261,18 @@ export class CiphertextStore {
     });
   }
 
-  /** Store the pinned bare https sync origin for this vault. */
+  /** Store the pinned bare https sync origin for this vault. Refuses replacing an already-pinned different origin. */
   setSyncOrigin(origin: string): Promise<void> {
     return this.alone(async () => {
       check(origin, isSyncOriginValue, "sync origin");
+      const existing = await this.backend.get("sync", SYNC_KEYS.origin);
+      if (existing !== undefined) {
+        const pinned = check(existing, isSyncOriginValue, "sync origin");
+        if (pinned !== origin) {
+          throw new StoreError("invalid", "This vault is already pinned to another sync server.");
+        }
+        return;
+      }
       await this.backend.write([{ op: "put", store: "sync", key: SYNC_KEYS.origin, value: origin }]);
     });
   }

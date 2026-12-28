@@ -101,11 +101,23 @@ export interface CloudflareSetupOptions {
   /** Lazy loader returning the compiled Rust sync Worker bundle parts (with declared SHA-256 hashes). */
   readonly loadWorkerBundle: () => Promise<CloudflareWorkerBundle>;
   /**
+   * Build-time SHA-256 hex hashes baked into the SRI-protected page (`{ [partName]: sha256Hex }`).
+   * When supplied, every downloaded Worker part is verified against these page-baked hashes
+   * (protecting against a tampered bundle manifest) rather than trusting the fetched manifest alone.
+   */
+  readonly expectedPartHashes?: Readonly<Record<string, string>>;
+  /**
    * Optional callback that supplies the Rust vault core's root signing key + signed claim entry right after
    * account selection. When omitted, setup pauses at `step: "connected"` until the caller invokes
    * `provisionAndClaim(ownerClaim)` (allowing Cloudflare sign-in before master password / vault creation).
    */
   readonly prepareOwnerClaim?: () => Promise<CloudflareOwnerClaimInput>;
+  /**
+   * Proves that an already-claimed Worker at `signInAddress` belongs to THIS vault via a real
+   * `/v2/device/challenge` -> `/v2/device/session` device sign-in handshake (never by replaying a roster entry).
+   * Required to finish setup when a prior run succeeded at `POST /v2/owner/claim` but failed in `onClaimed`.
+   */
+  readonly verifyDeviceOwnership?: (signInAddress: string) => Promise<boolean>;
   /**
    * Optional callback invoked once `POST /v2/owner/claim` succeeds with the verified `signInAddress`
    * (for example to pin `syncOrigin` in the vault worker).
@@ -167,20 +179,44 @@ export async function generatePkcePair(): Promise<{ verifier: string; challenge:
   return { verifier, challenge, state };
 }
 
-/** Verifies the SHA-256 digest of every part in a Worker bundle before upload. Throws on any mismatch. */
-export async function verifyWorkerBundleHashes(bundle: CloudflareWorkerBundle): Promise<void> {
+/**
+ * Verifies the SHA-256 digest of every part in a Worker bundle before upload.
+ * When `expectedPartHashes` (baked into the SRI-protected page) is provided, every expected part
+ * must be present, no unexpected parts are permitted, and every part's actual SHA-256 must match
+ * the page-baked hash. Throws on any mismatch.
+ */
+export async function verifyWorkerBundleHashes(
+  bundle: CloudflareWorkerBundle,
+  expectedPartHashes?: Readonly<Record<string, string>>,
+): Promise<void> {
   if (!bundle.mainModule || bundle.parts.length === 0) {
     throw new Error("Sync service bundle is empty.");
   }
+  const seen = new Set<string>();
   for (const part of bundle.parts) {
-    if (!HEX_64_RE.test(part.sha256)) {
-      throw new Error(`Sync service bundle has an invalid integrity hash for ${part.name}.`);
+    if (seen.has(part.name)) {
+      throw new Error(`Sync service bundle lists duplicate part ${part.name}.`);
+    }
+    seen.add(part.name);
+    const expected = expectedPartHashes ? expectedPartHashes[part.name] : part.sha256;
+    if (!expected || !HEX_64_RE.test(expected)) {
+      throw new Error(`Sync service bundle has an invalid or unexpected integrity hash for ${part.name}.`);
+    }
+    if (!HEX_64_RE.test(part.sha256) || part.sha256 !== expected) {
+      throw new Error(`Sync service bundle integrity check failed for ${part.name}.`);
     }
     const copy = new Uint8Array(part.content.byteLength);
     copy.set(part.content);
     const actual = toHexLower(new Uint8Array(await crypto.subtle.digest("SHA-256", copy)));
-    if (actual !== part.sha256) {
+    if (actual !== expected) {
       throw new Error(`Sync service bundle integrity check failed for ${part.name}.`);
+    }
+  }
+  if (expectedPartHashes) {
+    for (const expectedName of Object.keys(expectedPartHashes)) {
+      if (!seen.has(expectedName)) {
+        throw new Error(`Sync service bundle is missing required part ${expectedName}.`);
+      }
     }
   }
 }
@@ -337,7 +373,30 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     );
   }
 
-  async function assertWorkerDoesNotExist(token: string, accountId: string): Promise<void> {
+  async function probeHealthOnce(workerOrigin: string): Promise<{ ok: true; claimed: boolean } | null> {
+    try {
+      const res = await fetchImpl(`${workerOrigin}/v2/sync/health`, {
+        method: "GET",
+        redirect: "error",
+      });
+      assertExactOrigin(res, workerOrigin);
+      if (res.ok) {
+        const json = await parseJsonSafe<{ ok?: boolean; claimed?: boolean }>(res);
+        if (json?.ok === true) {
+          return { ok: true, claimed: json.claimed === true };
+        }
+      }
+    } catch {
+      // Unreachable or still propagating.
+    }
+    return null;
+  }
+
+  async function inspectExistingWorker(
+    token: string,
+    accountId: string,
+    workerOrigin: string,
+  ): Promise<"absent" | "unclaimed" | "claimed"> {
     const res = await fetchImpl(`${relayBase}/accounts/${accountId}/workers/scripts/${options.workerName}`, {
       method: "GET",
       headers: {
@@ -346,14 +405,19 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       },
       redirect: "error",
     });
-    if (res.status === 404) return;
-    if (res.ok) {
+    if (res.status === 404) return "absent";
+    if (!res.ok) {
+      const data = await parseJsonSafe<CfEnvelope<unknown>>(res);
+      throw new Error(cfErrorMessage(res.status, data, "Could not check whether the sync Worker already exists"));
+    }
+    // Worker already exists: probe its live health before modifying anything.
+    const health = await probeHealthOnce(workerOrigin);
+    if (!health) {
       throw new Error(
-        `A sync service named "${options.workerName}" already exists in this Cloudflare account. Existing data and Worker code were not modified.`,
+        `A sync service named "${options.workerName}" already exists and did not answer its health check. Existing data and Worker code were not modified.`,
       );
     }
-    const data = await parseJsonSafe<CfEnvelope<unknown>>(res);
-    throw new Error(cfErrorMessage(res.status, data, "Could not check whether the sync Worker already exists"));
+    return health.claimed ? "claimed" : "unclaimed";
   }
 
   async function uploadWorker(
@@ -408,21 +472,8 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
 
   async function waitForHealth(workerOrigin: string): Promise<{ claimed: boolean }> {
     for (let attempt = 0; attempt < healthAttempts; attempt++) {
-      try {
-        const res = await fetchImpl(`${workerOrigin}/v2/sync/health`, {
-          method: "GET",
-          redirect: "error",
-        });
-        assertExactOrigin(res, workerOrigin);
-        if (res.ok) {
-          const json = await parseJsonSafe<{ ok?: boolean; claimed?: boolean }>(res);
-          if (json?.ok === true) {
-            return { claimed: json.claimed === true };
-          }
-        }
-      } catch {
-        // Worker edge route may still be propagating.
-      }
+      const probed = await probeHealthOnce(workerOrigin);
+      if (probed) return { claimed: probed.claimed };
       if (attempt + 1 < healthAttempts && healthDelayMs > 0) {
         await new Promise((r) => setTimeout(r, healthDelayMs));
       }
@@ -471,10 +522,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       selectedAccountName: account.name,
     });
     try {
-      // 1. Refuse to overwrite an existing Worker.
-      await assertWorkerDoesNotExist(token, account.id);
-
-      // 2. Check workers.dev subdomain.
+      // 1. Resolve workers.dev subdomain first so we can inspect any existing Worker's live health.
       const subRes = await relayJson<{ subdomain?: string }>(
         token,
         "GET",
@@ -486,10 +534,35 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           "Your Cloudflare account does not have a workers.dev subdomain yet. Claim one once in the Cloudflare dashboard under Workers & Pages, then retry.",
         );
       }
+      const signInAddress = `https://${options.workerName}.${subdomain}.workers.dev`;
+
+      // 2. Check existing Worker state:
+      //    - "absent": fresh deploy.
+      //    - "unclaimed": previous run did not finish claiming; safe to re-upload and claim.
+      //    - "claimed": NEVER overwrite; prove this vault owns it via device sign-in challenge, then finish onClaimed.
+      const existingState = await inspectExistingWorker(token, account.id, signInAddress);
+      if (existingState === "claimed") {
+        const owns = options.verifyDeviceOwnership ? await options.verifyDeviceOwnership(signInAddress) : false;
+        if (!owns) {
+          throw new Error("This sync service has already been claimed by another vault.");
+        }
+        await options.onClaimed?.(signInAddress);
+        pendingToken = null;
+        selectedAccount = null;
+        state.set({
+          step: "done",
+          busy: false,
+          error: "",
+          signInAddress,
+          accounts: [],
+          selectedAccountName: account.name,
+        });
+        return signInAddress;
+      }
 
       // 3. Load the shipped Worker bundle and verify EVERY part's SHA-256 hash before upload.
       const bundle = await options.loadWorkerBundle();
-      await verifyWorkerBundleHashes(bundle);
+      await verifyWorkerBundleHashes(bundle, options.expectedPartHashes);
 
       // 4. Create (or reuse) D1 database and R2 bucket (no SQL or secrets ever cross the relay).
       const dbUuid = await ensureD1Database(token, account.id);
@@ -510,14 +583,16 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       }
 
       // 7. Health check triggers Worker self-migration + self-generated signing secret in D1.
-      const signInAddress = `https://${options.workerName}.${subdomain}.workers.dev`;
       const health = await waitForHealth(signInAddress);
       if (health.claimed) {
-        throw new Error("This sync service has already been claimed by another vault.");
+        const owns = options.verifyDeviceOwnership ? await options.verifyDeviceOwnership(signInAddress) : false;
+        if (!owns) {
+          throw new Error("This sync service has already been claimed by another vault.");
+        }
+      } else {
+        // 8. Final setup step: run the one-time owner claim signed by the vault's Rust root signing key.
+        await runOwnerClaim(signInAddress, ownerClaim.entryJson);
       }
-
-      // 8. Final setup step: run the one-time owner claim signed by the vault's Rust root signing key.
-      await runOwnerClaim(signInAddress, ownerClaim.entryJson);
       await options.onClaimed?.(signInAddress);
 
       pendingToken = null;

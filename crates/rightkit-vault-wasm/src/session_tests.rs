@@ -652,5 +652,25 @@ fn prepare_owner_claim_uses_rust_root_key_and_is_idempotent_across_retries() -> 
     ensure(
         second.get("entryJson") == Some(&json!(entry_json)),
         "retry entryJson changed",
+    )?;
+
+    // Half-pair arguments MUST be refused rather than silently minting fresh keys.
+    ensure(
+        s.core.prepare_owner_claim(Some(device_id), None).err().map(|e| e.code())
+            == Some(Code::Invalid),
+        "deviceId without deviceKeys was not refused",
+    )?;
+    ensure(
+        s.core
+            .prepare_owner_claim(None, Some(&device_keys_json))
+            .err()
+            .map(|e| e.code())
+            == Some(Code::Invalid),
+        "deviceKeys without deviceId was not refused",
+    )?;
+    ensure(
+        s.core.prepare_owner_claim(Some(""), Some("")).err().map(|e| e.code())
+            == Some(Code::Invalid),
+        "empty strings were not refused",
     )
 }

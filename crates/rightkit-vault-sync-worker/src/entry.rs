@@ -1,6 +1,8 @@
 //! Cloudflare Workers `#[event(fetch)]` and `#[event(scheduled)]` glue over
 //! [`rightkit_vault_sync_server::SyncService`].
 
+use std::cell::RefCell;
+
 use futures_util::StreamExt;
 use rightkit_vault_sync_server::{
     apply_cors_headers, encode_hash_hex, eval_cors_plan, parse_web_origins, AdmittedRoute,
@@ -43,21 +45,37 @@ fn build_config(env: &Env) -> rightkit_vault_sync_server::Result<ServiceConfig> 
     })
 }
 
-/// Ensure D1 migrations have run on this isolate and, for single-owner deployments without an
-/// operator-configured `SYNC_JWT_SECRET`, generate/load the per-deployment signing secret in D1.
+thread_local! {
+    static CACHED_JWT_SECRET: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// For single-owner deployments: ensure D1 migrations have run once on this isolate and, when
+/// `SYNC_JWT_SECRET` is not set as an env secret, generate/load and cache the signing secret for
+/// the life of the isolate. Multi-tenant deployments keep their own migration workflow untouched.
 async fn bootstrap_store_and_config(
     store: &D1SyncStore,
     config: &mut ServiceConfig,
     now_ms: i64,
 ) -> rightkit_vault_sync_server::Result<()> {
+    if !config.single_owner {
+        return Ok(());
+    }
     store.ensure_migrated(now_ms).await?;
-    if config.single_owner && config.jwt_secret.is_empty() {
+    if config.jwt_secret.is_empty() {
+        if let Some(cached) = CACHED_JWT_SECRET.with(|cell| cell.borrow().clone()) {
+            config.jwt_secret = cached;
+            return Ok(());
+        }
         let mut entropy = [0u8; 32];
         getrandom::fill(&mut entropy).map_err(|_| {
             ServerError::Storage("failed to generate deployment signing secret".to_owned())
         })?;
         let candidate = encode_hash_hex(&entropy);
-        config.jwt_secret = store.load_or_create_jwt_secret(&candidate, now_ms).await?;
+        let secret = store.load_or_create_jwt_secret(&candidate, now_ms).await?;
+        CACHED_JWT_SECRET.with(|cell| {
+            *cell.borrow_mut() = Some(secret.clone());
+        });
+        config.jwt_secret = secret;
     }
     Ok(())
 }

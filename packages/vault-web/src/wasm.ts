@@ -88,6 +88,13 @@ export interface VaultSyncStatic {
     state: string | undefined,
     origin: string,
   ): VaultSyncHandle;
+  verifyOwnership?(
+    core: VaultCoreHandle,
+    metaJson: string,
+    deviceKeysJson: string,
+    origin: string,
+    fetch: SyncFetch,
+  ): boolean;
 }
 
 /** The surface of one `RecoveryNew` instance: a recovery of an account into a browser that holds no vault. */
@@ -205,6 +212,8 @@ export interface VaultCoreAdapter {
   openSync(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, state: string | undefined, origin: string): SyncAdapter;
   /** Prepare the vault's root signing key + signed root RosterEntry inside Rust core for single-owner claim. */
   prepareOwnerClaim(existingDeviceId?: string, existingDeviceKeys?: Envelope): OwnerClaimPrepared;
+  /** Prove this vault's stored device is enrolled on `origin` via a real device sign-in challenge. */
+  verifyOwnership(meta: VaultMeta, deviceKeys: Envelope, origin: string, fetch: SyncFetch): boolean;
   heapBytes(): number;
   dispose(): void;
 }
@@ -385,6 +394,12 @@ function wrap(core: VaultCoreHandle, sync: VaultSyncStatic): VaultCoreAdapter {
         throw unreadable();
       }
       return { account, deviceId, ownerRootSignKey, entryJson, deviceKeys, pin };
+    }),
+    verifyOwnership: (meta, deviceKeys, origin, fetch) => guard(core, () => {
+      if (typeof sync.verifyOwnership !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return sync.verifyOwnership(core, JSON.stringify(meta), JSON.stringify(deviceKeys), origin, fetch);
     }),
     heapBytes: () => core.heapBytes(),
     dispose: () => core.free(),

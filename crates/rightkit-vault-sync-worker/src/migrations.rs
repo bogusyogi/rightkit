@@ -33,7 +33,7 @@ pub const EMBEDDED_MIGRATIONS: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rightkit_vault_sync_server::{make_ddl_idempotent, split_sql_statements};
+    use rightkit_vault_sync_server::split_sql_statements;
 
     #[test]
     fn all_embedded_migrations_split_cleanly_including_triggers() {
@@ -42,8 +42,7 @@ mod tests {
             let stmts = split_sql_statements(sql);
             assert!(!stmts.is_empty(), "migration {id} yielded zero statements");
             for stmt in &stmts {
-                let idempotent = make_ddl_idempotent(stmt);
-                assert!(!idempotent.trim().is_empty());
+                assert!(!stmt.trim().is_empty());
             }
             if id == "0006_file_ledger.sql" {
                 let trigger_count = stmts

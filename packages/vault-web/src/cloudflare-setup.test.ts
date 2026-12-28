@@ -77,10 +77,25 @@ test("buildCloudflareTokenTemplateUrl includes minimal permission groups", () =>
   assert.ok(CLOUDFLARE_SETUP_SCOPES.includes("d1.write"));
 });
 
-test("verifyWorkerBundleHashes rejects tampered bytes before upload", async () => {
-  await verifyWorkerBundleHashes(makeBundle());
+test("verifyWorkerBundleHashes rejects tampered bytes and tampered manifest hashes against page-baked hashes", async () => {
+  const valid = makeBundle();
+  const baked: Record<string, string> = Object.fromEntries(valid.parts.map((p) => [p.name, p.sha256]));
+  await verifyWorkerBundleHashes(valid, baked);
   await assert.rejects(
     () => verifyWorkerBundleHashes(makeBundle("0".repeat(64))),
+    /integrity check failed/i,
+  );
+  // Attacker replaces BOTH part bytes and bundle.json hash -> page-baked hashes still refuse it.
+  const evilBytes = new TextEncoder().encode("export default { fetch() { return new Response('evil'); } };");
+  const tamperedBoth: CloudflareWorkerBundle = {
+    ...valid,
+    parts: [
+      { name: "index.js", contentType: "application/javascript+module", content: evilBytes, sha256: sha256Hex(evilBytes) },
+      valid.parts[1]!,
+    ],
+  };
+  await assert.rejects(
+    () => verifyWorkerBundleHashes(tamperedBoth, baked),
     /integrity check failed/i,
   );
 });
@@ -253,7 +268,7 @@ test("provisionAndClaim refuses tampered Worker bundle BEFORE uploading anything
   assert.equal(calls.some((c) => c.startsWith("PUT ") || c.startsWith("POST ")), false);
 });
 
-test("provisionAndClaim fails closed when /v2/sync/health reports already claimed", async () => {
+test("provisionAndClaim fails closed when /v2/sync/health reports already claimed by another vault", async () => {
   let claimCalled = false;
   const fakeFetch: typeof fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -283,6 +298,7 @@ test("provisionAndClaim fails closed when /v2/sync/health reports already claime
     databaseName: "ward-sync-db",
     bucketName: "ward-sync-blobs",
     loadWorkerBundle: async () => makeBundle(),
+    verifyDeviceOwnership: async () => false,
     fetchImpl: fakeFetch,
     healthPollDelayMs: 0,
   });
@@ -290,4 +306,136 @@ test("provisionAndClaim fails closed when /v2/sync/health reports already claime
   await setup.connectWithToken("cf_valid_token_1234567890");
   await assert.rejects(() => setup.provisionAndClaim(OWNER_CLAIM), /already been claimed/i);
   assert.equal(claimCalled, false);
+});
+
+test("health timeout on run 1 lets a second run resume on unclaimed Worker and finish claiming", async () => {
+  let workerExists = false;
+  let healthReady = false;
+  let claimed = false;
+  let uploads = 0;
+
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url === "/api/cf-setup/user/tokens/verify") return jsonResponse({ success: true, result: { status: "active" } });
+    if (url === "/api/cf-setup/accounts") return jsonResponse({ success: true, result: [{ id: ACCT, name: "Solo" }] });
+    if (url.endsWith("/workers/subdomain")) return jsonResponse({ success: true, result: { subdomain: "solo" } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "GET") {
+      return workerExists ? jsonResponse({ success: true, result: { id: "ward-sync" } }) : jsonResponse({ success: false }, 404);
+    }
+    if (url.endsWith("/d1/database") && method === "GET") return jsonResponse({ success: true, result: [{ uuid: "db-1", name: "ward-sync-db" }] });
+    if (url.endsWith("/r2/buckets") && method === "GET") return jsonResponse({ success: true, result: { buckets: [{ name: "ward-sync-blobs" }] } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "PUT") {
+      workerExists = true;
+      uploads++;
+      return jsonResponse({ success: true, result: {} });
+    }
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "POST") return jsonResponse({ success: true, result: { enabled: true } });
+    if (url.endsWith("/v2/sync/health")) {
+      return healthReady ? jsonResponse({ ok: true, claimed }) : jsonResponse({ ok: false }, 503);
+    }
+    if (url.endsWith("/v2/owner/claim") && method === "POST") {
+      claimed = true;
+      return jsonResponse({ outcome: "claimed" }, 201);
+    }
+    return jsonResponse({ success: false }, 500);
+  };
+
+  const setup = createCloudflareSetup({
+    oauthClientId: "",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    fetchImpl: fakeFetch,
+    healthPollAttempts: 2,
+    healthPollDelayMs: 0,
+  });
+
+  // Run 1: Worker uploads, health times out before claim.
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  await assert.rejects(() => setup.provisionAndClaim(OWNER_CLAIM), /health check did not answer/i);
+  assert.equal(workerExists, true);
+  assert.equal(claimed, false);
+
+  // Run 2: health now answers claimed: false -> resumes upload and claims cleanly.
+  healthReady = true;
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  const addr = await setup.provisionAndClaim(OWNER_CLAIM);
+  assert.equal(addr, "https://ward-sync.solo.workers.dev");
+  assert.equal(claimed, true);
+  assert.equal(uploads, 2);
+  assert.equal(setup.getState().step, "done");
+});
+
+test("onClaimed throwing on run 1 lets a second run prove ownership via device challenge without overwriting Worker", async () => {
+  let workerExists = false;
+  let claimed = false;
+  let uploads = 0;
+  let onClaimedAttempts = 0;
+  let verifyCalls = 0;
+
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url === "/api/cf-setup/user/tokens/verify") return jsonResponse({ success: true, result: { status: "active" } });
+    if (url === "/api/cf-setup/accounts") return jsonResponse({ success: true, result: [{ id: ACCT, name: "Solo" }] });
+    if (url.endsWith("/workers/subdomain")) return jsonResponse({ success: true, result: { subdomain: "solo" } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "GET") {
+      return workerExists ? jsonResponse({ success: true, result: { id: "ward-sync" } }) : jsonResponse({ success: false }, 404);
+    }
+    if (url.endsWith("/d1/database") && method === "GET") return jsonResponse({ success: true, result: [{ uuid: "db-1", name: "ward-sync-db" }] });
+    if (url.endsWith("/r2/buckets") && method === "GET") return jsonResponse({ success: true, result: { buckets: [{ name: "ward-sync-blobs" }] } });
+    if (url.endsWith("/workers/scripts/ward-sync") && method === "PUT") {
+      workerExists = true;
+      uploads++;
+      return jsonResponse({ success: true, result: {} });
+    }
+    if (url.endsWith("/workers/scripts/ward-sync/subdomain") && method === "POST") return jsonResponse({ success: true, result: { enabled: true } });
+    if (url.endsWith("/v2/sync/health")) return jsonResponse({ ok: true, claimed });
+    if (url.endsWith("/v2/owner/claim") && method === "POST") {
+      claimed = true;
+      return jsonResponse({ outcome: "claimed" }, 201);
+    }
+    return jsonResponse({ success: false }, 500);
+  };
+
+  const setup = createCloudflareSetup({
+    oauthClientId: "",
+    redirectUri: "https://ward.orthiclabs.com/setup",
+    appId: "ward",
+    webOrigin: "https://ward.orthiclabs.com",
+    workerName: "ward-sync",
+    databaseName: "ward-sync-db",
+    bucketName: "ward-sync-blobs",
+    loadWorkerBundle: async () => makeBundle(),
+    verifyDeviceOwnership: async (origin) => {
+      verifyCalls++;
+      return origin === "https://ward-sync.solo.workers.dev";
+    },
+    onClaimed: async () => {
+      onClaimedAttempts++;
+      if (onClaimedAttempts === 1) throw new Error("transient storage write failure");
+    },
+    fetchImpl: fakeFetch,
+    healthPollDelayMs: 0,
+  });
+
+  // Run 1: Worker uploads and claims, then onClaimed throws.
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  await assert.rejects(() => setup.provisionAndClaim(OWNER_CLAIM), /transient storage write failure/);
+  assert.equal(claimed, true);
+  assert.equal(uploads, 1);
+
+  // Run 2: existing Worker answers claimed: true -> proves ownership via device challenge, skips upload, finishes onClaimed.
+  await setup.connectWithToken("cf_valid_token_1234567890");
+  const addr = await setup.provisionAndClaim(OWNER_CLAIM);
+  assert.equal(addr, "https://ward-sync.solo.workers.dev");
+  assert.equal(verifyCalls, 1);
+  assert.equal(uploads, 1, "already-claimed Worker must never be overwritten");
+  assert.equal(onClaimedAttempts, 2);
+  assert.equal(setup.getState().step, "done");
 });
