@@ -112,6 +112,7 @@ fn invalid(why: impl Into<String>) -> Refusal {
 /// `maxNodes` (1 to 600, default 300), `maxDepth` (1 to 20, default 12).
 pub fn observe(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
     settings.require_screen_observe()?;
+    let _running = crate::take_over::enter()?;
     user_in_control()?;
     let seen = imp::observe(settings, origin, args)?;
     crate::take_over::observed();
@@ -129,6 +130,7 @@ pub fn act(
     args: &Value,
 ) -> Result<Value> {
     settings.require_screen_act()?;
+    let _running = crate::take_over::enter()?;
     user_in_control()?;
     crate::take_over::check_act()?;
     // `wait` (Zenon's `computer` wait, tools-desktop.ts:384) touches nothing: it only pauses, up to
