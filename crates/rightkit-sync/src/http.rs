@@ -1,7 +1,7 @@
 //! Blocking HTTP backend for the `rightkit-sync-http/1` protocol (feature `http`).
 //!
 //! The protocol is specified in `HTTP-PROTOCOL.md` in this crate and implemented server-side
-//! by `packages/sync-worker`. The `Backend` and `AuthProvider` traits are synchronous, so
+//! by `rightkit-vault-sync-server` / `rightkit-vault-sync-worker`. The `Backend` and `AuthProvider` traits are synchronous, so
 //! this uses `rightkit-http`'s blocking client (ureq with the platform certificate verifier).
 //! Call it from the engine's worker thread, never from an async task.
 //!

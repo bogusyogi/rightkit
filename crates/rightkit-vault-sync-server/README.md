@@ -22,7 +22,7 @@ Portable async server core for `rightkit-sync-v2/1`, shared by both the Cloudfla
   - `DELETE /v1/sync/account` (confirmed idempotent account erase supporting `act: "erase"` tokens, double blob sweep, atomic database row deletion, and `erased_accounts` token revocation)
 - HS256 JWT bearer authentication (`authenticate`) with key rotation (`SYNC_JWT_SECRET` / `SYNC_JWT_SECRET_PREVIOUS`), `act: "erase"` scope isolation (`403 erase_only` on non-erase routes), `erased_accounts` revocation check, device-token enforcement once `v2_devices` is populated, `DEPLOYMENT_MODE=single-owner` owner binding (`v2_deployment_owner`), and fixed-window per-account (`rate_limits`) and per-IP/account (`v2_throttle`) rate limits returning `429 rate_limited` + `Retry-After`.
 - Strict CORS (`WEB_ORIGINS`) on `/v2/` routes only: accepts bare `https://` origins (or `http://` loopback only), fails closed to empty in `single-owner` mode when more than one origin or any invalid origin is supplied, never reflects arbitrary `Origin` or emits `*` / `Access-Control-Allow-Credentials`, never emits `Access-Control-Allow-Origin` for the API's own origin, adds `Vary: Origin` whenever `WEB_ORIGINS` is configured, and answers matching `OPTIONS /v2/*` preflights with `204` before authentication.
-- Exact wire JSON and `0001`..`0005` table parity (`zones`, `records`, `rate_limits`, `erased_accounts`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle`, `v2_deployment_owner`) with `packages/sync-worker`.
+- Canonical wire JSON and `0001`..`0005` table schema (`zones`, `records`, `rate_limits`, `erased_accounts`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle`, `v2_deployment_owner`) shared with `rightkit-vault-sync-worker/migrations/`.
 - `MemorySyncStore` (always available) and `SqliteSyncStore` (behind optional `sqlite` feature).
 
 ## Post-Erase Single-Owner Lock & Half-Done Erase Policy
@@ -50,7 +50,7 @@ Enabling `--features selfhost` builds the standalone `rightkit-vault-sync-server
 - Opens `${SELFHOST_DATA_DIR}/shard-0.sqlite` via `SqliteSyncStore::open` (WAL with fallback, `DurabilityProfile::Full`, `busy_timeout`, `PRAGMA user_version = 5`, refusing any database with `user_version > 5`) and `${SELFHOST_DATA_DIR}/blobs/` via `FsBlobStore::open` (with upfront hard-link support probe).
 - Holds an exclusive OS lock on `${SELFHOST_DATA_DIR}/.selfhost.lock` (`0o600` on Unix) so two server processes cannot open the same data folder concurrently; enforces `0o700` on `${SELFHOST_DATA_DIR}` and `blobs/` directories and `0o600` on blob files, `.commit-order`, and `.selfhost.lock` on Unix.
 - Fails closed on startup if `SHARD_COUNT` is anything other than `1`, if any `shard-<N>.sqlite` (`N >= 1`) exists in `SELFHOST_DATA_DIR`, or if `${SELFHOST_DATA_DIR}/blobs/` contains legacy TypeScript `DirBlobStore` (`*.blob` / `*.key`) files.
-- Schema matches `packages/sync-worker/migrations/0001..0005.sql` (`zones`, `records`, `rate_limits`, `erased_accounts`, `v2_deployment_owner`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle` plus all indexes), so an existing single-shard TypeScript `shard-0.sqlite` database opens cleanly with all rows intact.
+- Schema matches `crates/rightkit-vault-sync-worker/migrations/0001..0005.sql` (`zones`, `records`, `rate_limits`, `erased_accounts`, `v2_deployment_owner`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle` plus all indexes), so an existing single-shard `shard-0.sqlite` database opens cleanly with all rows intact.
 - **One-way handoff:** Once the Rust server has opened a data directory, the legacy TypeScript server **must not** reopen that same directory (the Rust server updates `PRAGMA user_version`, `.selfhost.lock`, and uses `FsBlobStore` layout).
 
 ### Environment Variables
@@ -61,6 +61,7 @@ Enabling `--features selfhost` builds the standalone `rightkit-vault-sync-server
 | `SELFHOST_PUBLIC_ORIGIN` | Yes | — | Bare origin (`https://...`, or `http://` only for `localhost`, `127.0.0.1`, `[::1]`). Recovery and device-session proofs always bind to this origin, never to `Host`. |
 | `SYNC_JWT_SECRET` | Yes | — | HS256 signing secret, at least 32 characters (never echoed in error messages). |
 | `ALLOWED_APPS` | Yes | — | Comma-separated app IDs matching `[A-Za-z0-9._:@-]{1,128}`. |
+| `RECOVERY_APP` | For v2 device/recovery | — (fail-closed) | Explicit app ID enabled for `/v2/device/*`, `/v2/recovery/*`, and default-app `/v2/owner/claim`. Must be listed in `ALLOWED_APPS`; missing or empty fails closed (`403 app_not_allowed`). |
 | `SELFHOST_HOST` | No | `127.0.0.1` | Bind address (loopback by default). |
 | `SELFHOST_PORT` | No | `8787` | TCP port `0..=65535` (`0` picks an ephemeral port). |
 | `SELFHOST_COMPACT_HOURS` | No | `24` | Scheduled housekeeping interval (`1..=744` hours; optional `SELFHOST_COMPACT_INTERVAL_MS` overrides for ops/tests). |
@@ -77,6 +78,14 @@ Enabling `--features selfhost` builds the standalone `rightkit-vault-sync-server
 - Enforces connection limits (`256` open sockets), per-request header-read timeout (`10 s`, re-armed on every request of a keep-alive connection), idle connection timeout (`30 s`), unauthenticated connection lifetime cap (`60 s` without an authenticated request), and a concurrent buffered file upload semaphore (`4` concurrent `POST /v2/files/{id}` uploads; excess requests return `503 server_busy`).
 - Authentication, throttling, and header validation execute before reading the request body, and body reads are strictly capped at each route's `max_body_bytes()`.
 - On `SIGINT` or `SIGTERM`, stops accepting new connections, cancels the periodic housekeeping loop (bounded by the drain timeout), drains in-flight requests up to a bounded `10 s` timeout (aborting stalled sockets after 10 s), checkpoints SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`), releases `.selfhost.lock`, and exits `0`.
+
+### Backing Up and Restoring a Self-Host Deployment
+
+The legacy TypeScript `backup.ts` self-host export/restore helper was removed alongside `packages/sync-worker`. To back up a native self-host deployment:
+
+1. Stop the `rightkit-vault-sync-server` process cleanly (`SIGINT`/`SIGTERM`, which checkpoints and truncates the SQLite WAL and releases `.selfhost.lock`).
+2. Copy the entire `${SELFHOST_DATA_DIR}` directory (`shard-0.sqlite` and `blobs/`, preserving `0o700`/`0o600` permissions on Unix).
+3. To restore, stop the server on the target host, replace the target `${SELFHOST_DATA_DIR}` with the backed-up directory (preserving permissions), and start `rightkit-vault-sync-server`.
 
 ## Scope & Deliberate Omissions
 

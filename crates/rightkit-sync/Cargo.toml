@@ -29,8 +29,8 @@ cipher = ["dep:ring", "dep:zeroize"]
 memory-rows = ["cipher", "dep:rightkit-child-process", "dep:rightkit-time"]
 # `http` module: blocking `HttpBackend` and `HttpAuth` for the `rightkit-sync-http/1` protocol,
 # over `rightkit-http`'s blocking client (ureq, platform verifier).
-# Supported (rightkit#967 ruling): `packages/sync-worker` is deployed for HeardRight and serves this protocol,
-# so the feature is the client of the hosted sync service. Run it behind `cipher::EncryptingBackend`.
+# Supported (rightkit#967 ruling): `rightkit-vault-sync-server` / `rightkit-vault-sync-worker` serves
+# this protocol, so the feature is the supported client of the hosted sync service. Run it behind `cipher::EncryptingBackend`.
 http = ["dep:rightkit-http", "rightkit-fs/digest"]
 # `drive` module: blocking `DriveBackend` and `DriveAuth` over the Google Drive v3 REST API and the
 # `drive.appdata` scope (own-cloud sync: the user's own Drive quota, no service of ours). The

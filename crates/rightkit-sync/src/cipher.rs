@@ -64,12 +64,11 @@
 //!   can have. A direct caller of `fetch_changes`, `fetch_record` or `save_records` still gets
 //!   the retryable error.
 //! - Tombstone without `enc` (a `deletedAt` date but no sealed field): quarantined like any
-//!   other unauthenticated record, never passed through as a deletion. A server may drop the
-//!   out-of-line body of an old tombstone when it compacts (`packages/sync-worker`) but must
-//!   keep the sealed `enc`, so every honest tombstone still authenticates. A tombstone
-//!   without `enc` therefore cannot come from an honest server; it could be a forged
-//!   deletion, and no client acts on it. Every deletion a client applies is authenticated.
-//!   Counted in [`CipherStats::unauthenticated_tombstones`].
+//!   other unauthenticated record, never passed through as a deletion. `rightkit-vault-sync-server`
+//!   does not compact tombstones and always keeps their sealed `enc`, so every honest tombstone
+//!   still authenticates. A tombstone without `enc` therefore cannot come from an honest server;
+//!   it could be a forged deletion, and no client acts on it. Every deletion a client applies is
+//!   authenticated. Counted in [`CipherStats::unauthenticated_tombstones`].
 //! - Corrupt ciphertext (authentication failure under a held key version, or broken framing,
 //!   or a record without `enc` that is not a tombstone): the record is quarantined. It is returned as a shell with no
 //!   fields (never a tombstone), so the mapper rejects it and the engine counts it and moves

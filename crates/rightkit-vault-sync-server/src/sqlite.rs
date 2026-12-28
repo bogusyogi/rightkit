@@ -30,7 +30,7 @@ use crate::store::{
     MAX_ROSTER_ENTRIES,
 };
 
-/// Full schema parity with `packages/sync-worker/migrations/` (`0001`..`0005`).
+/// Full schema parity with `crates/rightkit-vault-sync-worker/migrations/` (`0001`..`0005`).
 const SCHEMA_V2_LOG_SQL: &str = "
 CREATE TABLE IF NOT EXISTS zones (
   app        TEXT    NOT NULL,
@@ -254,7 +254,7 @@ fn initialize_schema(conn: &Connection) -> Result<()> {
 }
 
 impl SqliteSyncStore {
-    /// Open or create a durable SQLite database compatible with `packages/sync-worker/migrations/` (`0001`..`0005`).
+    /// Open or create a durable SQLite database compatible with `crates/rightkit-vault-sync-worker/migrations/` (`0001`..`0005`).
     pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
         // Check `PRAGMA user_version` read-only BEFORE `open_writer()` switches journal mode to WAL
@@ -3682,7 +3682,7 @@ mod tests {
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
         cfg.single_owner = true;
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
         cfg.rate_limit_per_minute = 5;
         let svc = SyncService::new(store, cfg);
@@ -4370,7 +4370,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::new(store, cfg);
         let tok = mint_device_token(SECRET, "ward", "alice", d1.id(), NOW_MS / 1000)?;
         let auth = format!("Bearer {tok}");
@@ -4744,7 +4744,7 @@ mod tests {
             let mut apps = BTreeSet::new();
             apps.insert("ward".to_owned());
             let mut cfg = ServiceConfig::new(SECRET, apps);
-            cfg.recovery_app = "ward".to_owned();
+            cfg.recovery_app = Some("ward".to_owned());
             SyncService::new(s, cfg)
         };
         let svc_a = make_svc(store_a);
@@ -4933,7 +4933,7 @@ mod tests {
             let mut apps = BTreeSet::new();
             apps.insert("ward".to_owned());
             let mut cfg = ServiceConfig::new(SECRET, apps);
-            cfg.recovery_app = "ward".to_owned();
+            cfg.recovery_app = Some("ward".to_owned());
             SyncService::new(s, cfg)
         };
         let svc_a = make_svc(store_a);
@@ -5144,7 +5144,7 @@ mod tests {
         let mut cfg = ServiceConfig::new(SECRET, apps);
         cfg.single_owner = true;
         cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, blobs);
 
         let d1 = DeviceKeys::generate()?;
@@ -5489,7 +5489,7 @@ mod tests {
             let mut apps = BTreeSet::new();
             apps.insert("ward".to_owned());
             let mut cfg = ServiceConfig::new(SECRET, apps);
-            cfg.recovery_app = "ward".to_owned();
+            cfg.recovery_app = Some("ward".to_owned());
             Ok(SyncService::with_verifier_and_blobs(
                 s,
                 cfg,
@@ -5772,7 +5772,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::new(store, cfg);
 
         // Externally minted deviceless token with +45s clock skew (within CLOCK_SKEW_S = 60s).
@@ -5892,8 +5892,8 @@ mod tests {
         const NOW_MS: i64 = 1_700_000_000_000;
         const NOW_S: i64 = 1_700_000_000;
 
-        let migrations_dir =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/sync-worker/migrations");
+        let migrations_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rightkit-vault-sync-worker/migrations");
         let migration_files = [
             "0001_init.sql",
             "0002_erase_and_compaction.sql",
@@ -6038,7 +6038,7 @@ mod tests {
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
         cfg.single_owner = true;
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
         let svc = SyncService::new(store, cfg);
         let auth = format!(

@@ -125,7 +125,7 @@ it is the `TokenSource` of that crate's `HttpBackend`. The first device of a sin
 later one is enrolled with `SyncClient::begin_pairing`, `draft_enrollment` and `finish_enrollment`.
 
 `SyncServer` is the trait the client talks to. `HttpSyncServer` (feature `http`, on by default, over `rightkit-http`)
-carries it to `packages/sync-worker`: the roster, the operation log and the checkpoints on the worker's `/v2/sync`
+carries it to `rightkit-vault-sync-server` / `rightkit-vault-sync-worker`: the roster, the operation log and the checkpoints on the worker's `/v2/sync`
 routes, key wraps on its v1 record store (zone `wraps`, record `wrap.<recipient>.<collection>.<epoch>.<issuer>`, type `Wrap`,
 create-only). The app injects the worker host and the token source; the crate names no host:
 

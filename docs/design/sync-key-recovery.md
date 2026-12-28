@@ -186,7 +186,7 @@ kit verified, and recovery success or failure reason.
 3. `KeyManager`: device signing key and trusted-head storage, `enroll_first_device` (returns the
    kit once), `approve_device`, `recover`, `remove_and_rotate`, `replace_recovery_key`.
 4. `KeyringBackend` over any `Backend` (the `_keyring` zone, entries in `enc`, conditional writes).
-5. Worker: a device id claim and a per-device revocation check (sync-worker); the account backend
+5. Worker: a device id claim and a per-device revocation check (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`); the account backend
    stops tokens for removed devices.
 
 ## Appendix: passkey PRF evidence (later phase)

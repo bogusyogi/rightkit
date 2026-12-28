@@ -1,6 +1,12 @@
-# Single-owner Cloudflare deployment profile (free-plan sized).
+# Single-owner Cloudflare deployment profile (free-plan sized) for `rightkit-vault-sync-worker`.
 # Placeholders only — never commit real D1 database IDs, R2 bucket names, or secrets.
 # Generated per-user config is written by `scripts/cf-deploy.mjs` into an untracked state directory.
+#
+# Build the Worker bundle first from a Gate-built wasm32-unknown-unknown artifact:
+#   node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs \
+#     --wasm <gate-built/rightkit_vault_sync_worker.wasm> \
+#     --out crates/rightkit-vault-sync-worker/build \
+#     --wasm-bindgen /path/to/verified/wasm-bindgen-0.2.131/wasm-bindgen
 #
 # Secrets (set via `wrangler secret put`, never stored in wrangler.toml):
 #   SYNC_JWT_SECRET         - 256-bit random key for device session JWTs
@@ -8,15 +14,17 @@
 #   SYNC_JWT_SECRET_PREVIOUS (optional, during key rotation only)
 
 name = "REPLACE_WITH_WORKER_NAME"
-main = "src/index.ts"
-compatibility_date = "2025-09-01"
+main = "build/index.js"
+compatibility_date = "2026-04-01"
 workers_dev = false
+preview_urls = false
 
 [triggers]
-# Daily tombstone compaction and housekeeping (uses 6 D1 statements on single DB_0).
+# Daily housekeeping (prunes expired pairing slots/messages, recovery tokens, old rate-limit windows,
+# stale throttle entries, and erase markers older than 7 days; tombstones always retain sealed `enc`).
 crons = ["17 3 * * *"]
 
-# Single D1 database (no multi-tenant shard routing; free plan: 500 MB database, 50 queries/invocation).
+# Single D1 database (free plan: 500 MB database, 50 queries/invocation).
 [[d1_databases]]
 binding = "DB_0"
 database_name = "REPLACE_WITH_D1_DATABASE_NAME"
@@ -30,7 +38,6 @@ bucket_name = "REPLACE_WITH_R2_BUCKET_NAME"
 
 [vars]
 DEPLOYMENT_MODE = "single-owner"
-SHARD_COUNT = "1"
 CF_PLAN = "free"
 # 35 ops/push keeps total D1 statements <= 44 per invocation (under the 50-statement free limit,
 # including owner-lock admission, device check, and a concurrent-writer re-read).
@@ -45,5 +52,4 @@ RATE_LIMIT_PER_MINUTE = "1200"
 ACCOUNT_STORAGE_CAP_BYTES = "262144000"
 # 1 GiB of sealed attachments inside R2's 10 GiB free tier.
 FILE_STORAGE_CAP_BYTES = "1073741824"
-TOMBSTONE_COMPACT_DAYS = "90"
 BLOB_SPILL_BYTES = "65536"

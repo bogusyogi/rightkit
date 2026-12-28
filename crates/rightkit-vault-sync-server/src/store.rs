@@ -41,7 +41,7 @@ pub struct NewLogRow {
     pub device: DeviceId,
     pub size_bytes: u64,
     pub bytes_cum: u64,
-    /// `SignedOp` metadata JSON without `ciphertext` (matches `packages/sync-worker/src/v2/log.ts`).
+    /// `SignedOp` metadata JSON without `ciphertext`.
     pub op_meta_json: String,
     /// Raw ciphertext bytes (empty for tombstones, stored as `NULL` in SQL).
     pub ciphertext: Vec<u8>,
