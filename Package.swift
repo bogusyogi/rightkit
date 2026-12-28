@@ -5,7 +5,7 @@ import PackageDescription
 // repository root, so apps pin `https://github.com/bogusyogi/rightkit` by exact tag and get this file.
 // It mirrors swift/RightKitSwift/Package.swift (the manifest CI builds and tests in place) with every
 // target given an explicit `path:` under swift/RightKitSwift. Keep the two in step: change both in one commit;
-// scripts/swift-root-manifest.mjs fails on products, targets, dependencies or paths that drift.
+// scripts/swift-root-manifest.test.mjs fails on products, targets, dependencies or paths that drift.
 // Resource paths (.process/.copy) and linker settings are relative to the target path, so they are unchanged.
 
 // Shared platform infrastructure for the Right Suite's native Apple apps. It owns licensing,
