@@ -75,6 +75,7 @@ windows = { version = "0.62.2", default-features = false, features = [
   "Win32_System_Search",
   "Win32_System_Services",
   "Win32_System_Shutdown",
+  "Win32_System_StationsAndDesktops",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",
   "Win32_System_Threading",
