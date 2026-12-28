@@ -130,15 +130,8 @@ pnpm exec legal-snapshot --root /path/to/app --config legal-snapshot.config.json
 ```
 
 `rightkit-legal npm-licenses` takes the same options as `generate-npm-license-appendix` and delegates to it.
-`rightkit-legal rust-licenses [--root APP] [--config right-release.config.mjs] [--output FILE] [--check]` has one
-source: `right-release license-notices cargo` (`cargo-license-notices.mjs` in `@rightkit/release`, which runs
-`cargo about generate --locked --fail` through the managed cargo client). This package keeps no licence metadata and no
-cargo logic: it finds `@rightkit/release` installed for the app (or the entry file given with `--right-release FILE`),
-forwards the options and returns the route's exit status. The app declares `legal.cargoNotices` (`output`, `template`,
-optional `config`, `manifestPath`, `features`, `allFeatures`) in `right-release.config.mjs`; `--check` writes nothing and
-fails when the file on disk differs. It needs `@rightkit/release` with the `license-notices cargo` route (PK17-5); without
-it the command reports what is missing and exits nonzero. Add the output as an appendix in `legal-snapshot.config.json`
-and run `legal-snapshot` so its hash binds into the manifest.
+Rust licences come from `right-package notices right-notices.json` (`r2-upload/README.md`). Add its output as an appendix in
+`legal-snapshot.config.json` and run `legal-snapshot` so its hash binds into the manifest.
 
 All bins accept `--help` & exit nonzero on failure.
 

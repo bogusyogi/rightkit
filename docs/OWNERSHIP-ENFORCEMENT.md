@@ -1,5 +1,9 @@
 # RightKit ownership reporting & lookup
 
+> **28 December 2026:** the Node release tool and its approval keys are deleted. `right-release ownership-report`, `right-release ownership
+> trust-*` and the `.mjs` scanner files named below no longer exist. Gate runs the ownership check with the Rust crate
+> `rightkit-ownership`; the rules below about what counts as a finding still hold.
+
 `crates/rightkit-ownership/catalog/ownership-catalog.json` is the canonical capability catalog.
 `rightkit-versions.json` supplies registry pins. A value in `npm`, `cargo`, or
 `swift` is reported as registry-pinned by the manifest; staged values are
