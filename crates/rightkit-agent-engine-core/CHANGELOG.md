@@ -1,5 +1,6 @@
 # Changelog
 ## 0.3.0
+- Security: `rquickjs` 0.15, whose QuickJS fixes use-after-free bugs (RUSTSEC-2026-0709). A script that gets stuck after an `await` is still stopped at its deadline.
 - Fixed: `CompactionRolloutLineage::truncate_at` cuts at the fork's own segment, so a session that compacted more than once keeps its later segments up to the fork. Not compiled.
 
 - Fixed: an application that fails on the store or the authority is not kept as a receipt, so the same proposal can be retried; applications run one at a time. Not compiled.

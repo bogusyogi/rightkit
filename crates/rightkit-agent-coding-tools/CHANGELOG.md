@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- Security: `rquickjs` 0.15, whose QuickJS fixes use-after-free bugs (RUSTSEC-2026-0709). A script that gets stuck after an `await` is still stopped at its deadline.
 - Additive: `BrowserSession::console_error_count`. Not compiled.
 - Fixed: `git_write` push stops after 10 minutes: the sideband and negotiation steps abort, and a timeout says the remote may still have taken the push. Not compiled.
 - Fixed: copy and move keep a replaced destination for undo only when it is UTF-8 and at most 8 MiB; otherwise the answer says undo cannot restore it. Not compiled.
