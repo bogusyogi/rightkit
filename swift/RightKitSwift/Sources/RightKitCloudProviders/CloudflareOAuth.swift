@@ -28,21 +28,44 @@ public struct CloudflareOAuth: CloudflareOAuthClientProtocol {
     private static let authorizeURL = URL(string: "https://dash.cloudflare.com/oauth2/auth")!
     private static let tokenURL = URL(string: "https://dash.cloudflare.com/oauth2/token")!
     private static let revokeURL = URL(string: "https://dash.cloudflare.com/oauth2/revoke")!
-    private static let scopes = ["account:read", "workers:write", "pages:write", "d1:write", "r2:write"]
+
+    /// Dot-delimited default scopes matching Cloudflare's OAuth scope registry (`GET /client/v4/oauth/scopes`).
+    /// Includes `page.write` so CodeRight callers that omit `scopes` keep Pages access.
+    public static let defaultScopes: [String] = [
+        "account-settings.read",
+        "memberships.read",
+        "workers-scripts.write",
+        "page.write",
+        "d1.write",
+        "workers-r2.write",
+        "offline_access",
+    ]
+
+    /// Minimal dot-delimited scopes required for Ward single-owner sync setup (no Pages scope).
+    public static let wardSyncSetupScopes: [String] = [
+        "account-settings.read",
+        "memberships.read",
+        "workers-scripts.write",
+        "d1.write",
+        "workers-r2.write",
+        "offline_access",
+    ]
 
     private let runner: any WebAuthRunning
-
     private let redirectURI: URL
+    private let scopes: [String]
     private let log: Logger
     private let configuredClientID: @Sendable () -> String
 
     public init(
         redirectURI: URL,
         logSubsystem: String,
+        scopes: [String] = Self.defaultScopes,
         clientID: @escaping @Sendable () -> String,
         runner: any WebAuthRunning = SystemWebAuthRunner()
     ) {
         self.redirectURI = redirectURI
+        self.scopes = scopes
         self.log = Logger(subsystem: logSubsystem, category: "cloudflare-oauth")
         self.configuredClientID = clientID
         self.runner = runner
@@ -51,7 +74,7 @@ public struct CloudflareOAuth: CloudflareOAuthClientProtocol {
     public func authorize() async throws -> CloudflareOAuthCredential {
         let signIn = OAuthSignIn(client: try client(), runner: runner)
         do {
-            return try Self.credential(from: try await signIn.signIn(prefersEphemeralSession: true))
+            return try Self.credential(from: try await signIn.signIn(prefersEphemeralSession: true), fallbackScopes: scopes)
         } catch let error as OAuthError {
             throw Self.failure(error)
         }
@@ -64,7 +87,7 @@ public struct CloudflareOAuth: CloudflareOAuthClientProtocol {
             scope: credential.scopes.joined(separator: " ")
         )
         do {
-            return try Self.credential(from: try await client().refresh(current))
+            return try Self.credential(from: try await client().refresh(current), fallbackScopes: scopes)
         } catch let error as OAuthError {
             throw Self.failure(error)
         }
@@ -85,7 +108,7 @@ public struct CloudflareOAuth: CloudflareOAuthClientProtocol {
             tokenURL: Self.tokenURL,
             clientID: try Self.validClientID(configuredClientID()),
             redirectURI: redirectURI,
-            scopes: Self.scopes,
+            scopes: scopes,
             revocationURL: Self.revokeURL
         )
         do {
@@ -95,14 +118,14 @@ public struct CloudflareOAuth: CloudflareOAuthClientProtocol {
         }
     }
 
-    static func credential(from tokens: TokenSet) throws -> CloudflareOAuthCredential {
+    static func credential(from tokens: TokenSet, fallbackScopes: [String] = defaultScopes) throws -> CloudflareOAuthCredential {
         guard !tokens.accessToken.isEmpty else {
             throw CloudflareOAuthFailure.message("Cloudflare returned no access token.")
         }
         guard let refreshToken = tokens.refreshToken, !refreshToken.isEmpty else {
             throw CloudflareOAuthFailure.message("Cloudflare returned no refresh token.")
         }
-        let granted = (tokens.scope ?? scopes.joined(separator: " "))
+        let granted = (tokens.scope ?? fallbackScopes.joined(separator: " "))
             .split(separator: " ")
             .map(String.init)
         return CloudflareOAuthCredential(

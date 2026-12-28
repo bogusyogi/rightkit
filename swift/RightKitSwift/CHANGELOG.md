@@ -1,5 +1,9 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- Changed (`RightKitCloudProviders`): `CloudflareOAuth.init` now accepts an optional `scopes: [String]` parameter (defaulting to dot-delimited `CloudflareOAuth.defaultScopes`, keeping `page.write` for CodeRight callers) and exposes `CloudflareOAuth.wardSyncSetupScopes`. Replaces invalid colon-delimited scope strings (`account:read`, `workers:write`, `pages:write`, `d1:write`, `r2:write`) that Cloudflare's OAuth server refuses.
+
 ## 0.16.0 - 2026-12-28
 
 - Breaking (`RightKitVaultProviderFFI`, `RightKitVaultProvider`): `CRightKitVaultProviderFFI` and `RightKitVaultProviderFFI` speak vault provider ABI 6 (`RKVP_ABI_VERSION = 6`, matching `rightkit-vault-provider-ffi` 0.3.0), adding `VaultSyncFFI`, `VaultSyncFFIBridge`, `VaultPairingController`, `VaultRecoveryController`, and single-flight `VaultSyncCoordinator` over `rightkit-vault-sync`.
