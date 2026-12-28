@@ -16,6 +16,7 @@
 - Fixed (`RightKitLauncher`): a snippet that includes itself by its other word (name or keyword) is left as written.
 - Fixed (`RightKitInboxClient`): a chat row's detail line starts with the Claude account label (`LinkedChatPeer.account`) when the engine sends one.
 - Added (`RightKitMemoryClient`): `MemorySyncStatus.keyOutOfDate`, so a host can say that the sync key held here is older than the newest one.
+- Added (`RightKitLauncher`): search by meaning as a second lane: `meaningSearch`, `relatedCall`, `relatedClips`, `RightKitLauncherSections.related` and `RightKitLauncherList.append`. Parsed only, not compiled.
 
 ## 0.16.0 - 2026-12-28
 

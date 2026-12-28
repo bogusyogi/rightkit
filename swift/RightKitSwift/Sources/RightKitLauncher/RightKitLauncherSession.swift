@@ -65,6 +65,18 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
                                                  ask: .here, webEngine: .google)
     public var dismiss: () -> Void = {}
     public var onConfigChange: (RightKitLauncherConfig) -> Void = { _ in }
+    /// Calls the engine's `launcher.related`; set while search by meaning is possible.
+    public var relatedCall: (@MainActor (_ method: String, _ params: Data) async throws -> Data)?
+    /// The user's switch for search by meaning. Off: nothing is read or sent.
+    public var meaningSearch = false {
+        didSet {
+            guard oldValue, !meaningSearch, let call = relatedCall,
+                  let off = try? JSONSerialization.data(withJSONObject: ["off": true]) else { return }
+            relatedTask?.cancel()
+            Task { _ = try? await call("launcher.related", off) }
+        }
+    }
+    private var relatedTask: Task<Void, Never>?
     /// Puts a snippet's text into the app that was in front.
     public var pasteText: (String, NSRunningApplication?) -> Void = { _, _ in }
     public private(set) var previousApp: NSRunningApplication?
@@ -111,6 +123,9 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
 
     /// Opens the clipboard's own view on one entry.
     open func openClip(_ id: String) {}
+
+    /// The clipboard entries that may be found by meaning.
+    open func relatedClips() -> [RightKitLauncherRelatedClip<Row>] { [] }
 
     // MARK: - State
 
@@ -211,6 +226,59 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
         recompute(keepSelection: false)
         services.meter.record(.rows, stamp)
         ended()
+        startRelated()
+    }
+
+    private func startRelated() {
+        relatedTask?.cancel()
+        let text = typed
+        guard meaningSearch, relatedCall != nil, showsList, !text.isEmpty else { return }
+        relatedTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.findRelated(text)
+        }
+    }
+
+    private func findRelated(_ text: String) async {
+        guard let call = relatedCall, typed == text, showsList, confirming == nil else { return }
+        var texts: [[String: Any]] = []
+        var rows: [String: Row] = [:]
+        if config.notesEnabled {
+            for note in services.notes.live.prefix(500) {
+                let key = "note:\(note.id)"
+                texts.append(["key": key, "kind": "note", "body": String(note.text.prefix(8192))])
+                rows[key] = noteRow(note).moved(to: .related)
+            }
+        }
+        for (position, snippet) in config.snippets.enumerated() {
+            let key = "snippet:\(position)"
+            texts.append(["key": key, "kind": "snippet", "body": snippet.name + "\n" + snippet.body])
+            let expanded = filled(RightKitSnippetNesting.expand(
+                snippet.body, snippets: config.snippets,
+                visiting: [snippet.name.lowercased(), snippet.keyword.lowercased()].filter { !$0.isEmpty }),
+                "argument", "")
+            let firstLine = expanded.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? ""
+            rows[key] = Row(id: key, section: .related,
+                            words.snippet(snippet.name, firstLine: String(firstLine.prefix(140)))) { [weak self] in
+                guard let self else { return }
+                self.pasteText(expanded, self.previousApp)
+            }
+        }
+        for clip in relatedClips() {
+            texts.append(["key": clip.key, "kind": "clipboard", "body": clip.body, "private": clip.isPrivate])
+            rows[clip.key] = clip.row
+        }
+        let names = items.filter { $0.section != .assistant && $0.section != .web }.map(\.title)
+        guard let params = try? JSONSerialization.data(
+                withJSONObject: ["query": text, "names": names, "texts": texts]),
+              let data = try? await call("launcher.related", params),
+              let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let keys = answer["keys"] as? [String],
+              !Task.isCancelled, typed == text, showsList, confirming == nil
+        else { return }
+        let shown = Set(items.map(\.title))
+        list.append(keys.compactMap { rows[$0] }.filter { !shown.contains($0.title) })
     }
 
     /// The view drew the rows of the last keystroke.

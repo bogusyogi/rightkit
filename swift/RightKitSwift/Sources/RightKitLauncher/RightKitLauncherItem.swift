@@ -18,6 +18,12 @@ public protocol RightKitLauncherSections: RawRepresentable, Equatable, Sendable 
     static var notes: Self { get }
     static var assistant: Self { get }
     static var web: Self { get }
+    /// Rows found by meaning.
+    static var related: Self { get }
+}
+
+extension RightKitLauncherSections {
+    public static var related: Self { .notes }
 }
 
 /// What one row says and the symbol it shows.
@@ -169,5 +175,31 @@ public protocol RightKitLauncherWords {
     func definition(_ word: String, found: String?) -> RightKitLauncherText
     func file(_ name: String, folder: String, isDirectory: Bool) -> RightKitLauncherText
     func searchCut(_ cut: RightKitFileSearch.Cut) -> RightKitLauncherText
+}
+
+extension RightKitLauncherItem {
+    /// The same row under another heading.
+    public func moved(to section: Kind) -> Self {
+        var row = Self(id: "\(section):\(id)", section: section,
+                       RightKitLauncherText(title, subtitle, symbol), iconPath: iconPath,
+                       image: image, keepsOpen: keepsOpen, clipID: clipID, run: run)
+        row.note = note
+        return row
+    }
+}
+
+/// A clipboard entry that may be found by meaning, and the row that shows it.
+public struct RightKitLauncherRelatedClip<Row> {
+    public let key: String
+    public let body: String
+    public let isPrivate: Bool
+    public let row: Row
+
+    public init(key: String, body: String, isPrivate: Bool, row: Row) {
+        self.key = key
+        self.body = body
+        self.isPrivate = isPrivate
+        self.row = row
+    }
 }
 #endif

@@ -63,6 +63,12 @@ public struct RightKitLauncherList<Row: RightKitLauncherRow> {
         if !select(id: before) { clamp() }
     }
 
+    /// Adds rows that arrive after the list was shown, below everything else.
+    public mutating func append(_ rows: [Row]) {
+        guard !rows.isEmpty else { return }
+        items += rows
+    }
+
     @discardableResult
     public mutating func select(id: String?) -> Bool {
         guard let id, let position = items.firstIndex(where: { $0.id == id }) else { return false }
