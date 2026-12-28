@@ -25,9 +25,10 @@ import (
 
 // Config is an app's right-stage.json. Its paths are relative to that file and stay inside its folder.
 type Config struct {
-	Clear []string `json:"clear"` // folders emptied first, so nothing from an earlier build is packed
-	Files []File   `json:"files"`
-	Lists []List   `json:"lists"`
+	Clear   []string `json:"clear"` // folders emptied first, so nothing from an earlier build is packed
+	Files   []File   `json:"files"`
+	Lists   []List   `json:"lists"`
+	Helpers []Helper `json:"helpers"` // built only on a Mac
 }
 
 // File is one file to place: downloaded from URL, or copied from From, which is already in the repository.
@@ -126,6 +127,11 @@ func readConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: the list %q needs a place below this file, known systems and no field called files", path, l.To)
 		}
 	}
+	for _, h := range c.Helpers {
+		if problem := h.problem(inside); problem != "" {
+			return nil, fmt.Errorf("%s: the helper %q %s", path, h.To, problem)
+		}
+	}
 	return &c, nil
 }
 
@@ -162,6 +168,14 @@ func (s stager) run(path string) error {
 				return fmt.Errorf("%s: %w", l.To, err)
 			}
 			fmt.Println("listed", l.To)
+		}
+	}
+	for _, h := range c.Helpers {
+		if s.system == "macos" {
+			if err := h.build(root); err != nil {
+				return fmt.Errorf("%s: %w", h.To, err)
+			}
+			fmt.Println("built", h.To)
 		}
 	}
 	return nil

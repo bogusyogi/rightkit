@@ -12,6 +12,8 @@ An app calls it from the package step in its `.gate.toml`, before `tauri build`.
 - `files`: each has `to` and either `from` (a file in the repository) or `url` with the download's `sha256`. For a file inside a `.tar.gz` or zip, add `member` and `fileSha256`. `systems` limits it to `macos`, `windows` or `linux`; `executable` makes it one.
 - `lists`: a JSON file naming every other file in its folder with its size and SHA-256, after the `fields` given.
 
+- `helpers`: small Mac apps built from a Swift package (`package`, `product`, `archs`) into `to`, with `info` for their Info.plist, the app's own version from the JSON file `version`, `resources`, a provisioning `profile`, and `appIntents` for a module whose actions Shortcuts should offer. Name each one's place in the app under `bundle.macOS.files` for Tauri, and its entitlements in `right-package.json`.
+
 A download that is not the pinned file is refused. Downloads are kept in the user's cache folder and checked again at every use.
 
 Signing on the Mac changes programs and libraries, so name such a list in `mac.hashLists` of `right-package.json` too.
