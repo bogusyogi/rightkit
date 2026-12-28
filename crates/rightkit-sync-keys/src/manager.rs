@@ -89,8 +89,8 @@ impl KeyManager {
         format!("sync-keys/{}/scope", self.account_id)
     }
 
-    fn reseal_name(&self) -> String {
-        format!("sync-keys/{}/reseal", self.account_id)
+    fn reseal_name(&self, version: u32) -> String {
+        format!("sync-keys/{}/reseal-v{}", self.account_id, version)
     }
 
     /// The key id this computer's sync state belongs to: the first key it held of the current line. A rotation keeps it, so
@@ -103,8 +103,16 @@ impl KeyManager {
         }
     }
 
-    pub(crate) fn resealing(&self) -> Result<Option<Reseal>> {
-        Ok(self.read_text(&self.reseal_name())?.map(|text| {
+    /// What is left to seal again under the current key, and that key's version.
+    pub(crate) fn resealing(&self) -> Result<Option<(u32, Reseal)>> {
+        let Some(version) = self.read_pointer()? else {
+            return Ok(None);
+        };
+        Ok(self.reseal_mark(version)?.map(|what| (version, what)))
+    }
+
+    fn reseal_mark(&self, version: u32) -> Result<Option<Reseal>> {
+        Ok(self.read_text(&self.reseal_name(version))?.map(|text| {
             if text == "all" {
                 Reseal::All
             } else {
@@ -113,25 +121,26 @@ impl KeyManager {
         }))
     }
 
-    pub(crate) fn resealed(&self) -> Result<()> {
-        self.store.delete(&self.reseal_name())?;
+    /// The store is sealed under `version`. What a newer key left to do has a mark of its own, which stays.
+    pub(crate) fn resealed(&self, version: u32) -> Result<()> {
+        self.store.delete(&self.reseal_name(version))?;
         Ok(())
     }
 
-    /// Before the pointer moves from `current` to a newer key of its line.
-    fn succeed(&self, current: &DataKey, reseal: Reseal) -> Result<()> {
+    /// Moves the pointer from `current` to `next`, a newer key of its line. The mark of `next` is there first. What `current` still
+    /// left to do for the whole store goes over to it.
+    fn succeed(&self, current: &DataKey, next: u32, reseal: Reseal) -> Result<()> {
         let scope = Secret::from_string(current.key_id().as_str().to_owned());
         self.store
             .put(&self.scope_name(), &scope, WriteIntent::CreateOnly)?;
-        match reseal {
-            Reseal::All => self.store.set_str(&self.reseal_name(), "all")?,
-            Reseal::Own => {
-                let own = Secret::from_string("own".to_owned());
-                self.store
-                    .put(&self.reseal_name(), &own, WriteIntent::CreateOnly)?;
-            }
-        }
-        Ok(())
+        let unfinished = self.reseal_mark(current.version())?;
+        let what = match (reseal, unfinished) {
+            (Reseal::All, _) | (_, Some(Reseal::All)) => "all",
+            (Reseal::Own, _) => "own",
+        };
+        self.store.set_str(&self.reseal_name(next), what)?;
+        self.write_pointer(next)?;
+        self.resealed(current.version())
     }
 
     fn obeyed_name(&self) -> String {
@@ -343,8 +352,7 @@ impl KeyManager {
         } else {
             self.read_version(next)?.ok_or(Error::Corrupt)?
         };
-        self.succeed(&current, Reseal::All)?;
-        self.write_pointer(next)?;
+        self.succeed(&current, next, Reseal::All)?;
         Ok(key)
     }
 
@@ -379,11 +387,11 @@ impl KeyManager {
             }
             if let Some(cur) = &current {
                 if first_version(cur.version()) == first_version(key.version()) {
-                    self.succeed(cur, Reseal::Own)?;
-                } else {
-                    self.store.delete(&self.scope_name())?;
-                    self.resealed()?;
+                    self.succeed(cur, key.version(), Reseal::Own)?;
+                    return Ok(InstallOutcome::Advanced);
                 }
+                self.store.delete(&self.scope_name())?;
+                self.resealed(cur.version())?;
             }
             self.write_pointer(key.version())?;
             return Ok(InstallOutcome::Advanced);
@@ -417,10 +425,10 @@ impl KeyManager {
         if let Some(current) = self.read_pointer()? {
             for v in 1..=current {
                 self.store.delete(&self.version_name(v))?;
+                self.resealed(v)?;
             }
         }
         self.store.delete(&self.scope_name())?;
-        self.resealed()?;
         self.store.delete(&self.pointer_name())?;
         Ok(())
     }
@@ -509,6 +517,22 @@ mod tests {
         assert_eq!(m.current().unwrap_err(), Error::Corrupt);
     }
 
+    #[test]
+    fn what_is_left_to_seal_again_belongs_to_one_key_and_passes_to_the_next() {
+        let m = manager(&acct("left"));
+        m.create_if_absent().unwrap();
+        assert_eq!(m.resealing().unwrap(), None);
+        m.rotate().unwrap();
+        assert_eq!(m.resealing().unwrap(), Some((2, Reseal::All)));
+        // Given a newer key before the store was sealed again, it still has the whole store to do.
+        m.install(&DataKey::generate(3).unwrap(), false).unwrap();
+        assert_eq!(m.resealing().unwrap(), Some((3, Reseal::All)));
+        m.resealed(2).unwrap();
+        assert_eq!(m.resealing().unwrap(), Some((3, Reseal::All)));
+        m.resealed(3).unwrap();
+        m.install(&DataKey::generate(4).unwrap(), false).unwrap();
+        assert_eq!(m.resealing().unwrap(), Some((4, Reseal::Own)));
+    }
     #[test]
     fn install_advances_is_idempotent_and_refuses_conflicts() {
         let m = manager(&acct("install"));

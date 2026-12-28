@@ -1477,6 +1477,90 @@ fn what_a_computer_sent_under_the_replaced_key_is_sent_again_and_nothing_else() 
     clean(&[a, b]);
 }
 
+/// The session of `inner`, which changes the key just before the request that `at` counts down to.
+struct KeyChangesAt {
+    inner: Arc<dyn TokenSource>,
+    at: Arc<AtomicU32>,
+    change: Box<dyn Fn() + Send + Sync>,
+}
+
+impl TokenSource for KeyChangesAt {
+    fn bearer(&self) -> SyncResult<Option<String>> {
+        let next = |left: u32| left.checked_sub(1);
+        if self.at.try_update(Ordering::SeqCst, Ordering::SeqCst, next) == Ok(1) {
+            (self.change)();
+        }
+        self.inner.bearer()
+    }
+    fn account_scope(&self) -> Option<String> {
+        self.inner.account_scope()
+    }
+}
+
+#[test]
+fn a_key_changed_while_the_store_is_sealed_again_leaves_every_row_readable() {
+    let ((a, ra), (b, rb)) = (computer("twice-a"), computer("twice-b"));
+    let (threads, server, store) = real_server(&a.dir);
+    let at = Arc::new(AtomicU32::new(0));
+    let mut changing = store.clone();
+    changing.tokens = Arc::new(KeyChangesAt {
+        inner: store.tokens.clone(),
+        at: at.clone(),
+        change: Box::new(|| {
+            a.keys.manager().unwrap().rotate().unwrap();
+        }),
+    });
+    let (here, there) = (syncs(a, &changing), syncs(b, &store));
+    let now = rightkit_time::unix_millis_now();
+    ra.call("sync.key.create", &json!({})).unwrap();
+    for id in ["milk", "rice"] {
+        here.write(id, "words", now);
+    }
+    ra.run_once();
+
+    // The second change comes at each request of the round that seals the store under the first one.
+    let raw = Remote::Hosted(store.clone()).zone(Family::Facts.zone());
+    let version = || {
+        a.keys
+            .manager()
+            .unwrap()
+            .require_current()
+            .unwrap()
+            .version()
+    };
+    let mut request = 1;
+    loop {
+        a.keys.manager().unwrap().rotate().unwrap();
+        let first = version();
+        at.store(request, Ordering::SeqCst);
+        ra.run_once();
+        let whole_round_passed = at.swap(0, Ordering::SeqCst) > 0;
+        assert_eq!(version(), first + u32::from(!whole_round_passed));
+        ra.run_once();
+        let sealed = raw.fetch_changes(None).unwrap().records;
+        assert_eq!(sealed.len(), 2);
+        for record in &sealed {
+            assert_eq!(
+                sealed_version(record),
+                Some(version()),
+                "a row was left behind by the change at request {request}"
+            );
+        }
+        if whole_round_passed {
+            break;
+        }
+        request += 1;
+    }
+    assert!(request > 3, "the change met only {request} requests");
+
+    share_key(a, b);
+    rb.run_once();
+    assert_eq!(ids(&there), ["milk", "rice"]);
+
+    threads.block_on(server.shutdown()).unwrap();
+    clean(&[a, b]);
+}
+
 #[test]
 fn an_approval_runs_out() {
     let (approving, by) = computer("once-a");

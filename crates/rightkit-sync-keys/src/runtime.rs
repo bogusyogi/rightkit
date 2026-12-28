@@ -934,13 +934,9 @@ impl SyncRuntime {
     /// after that.
     fn reseal(&self, run: &Running) -> Result<(), String> {
         let manager = self.keys().manager()?;
-        let Some(what) = manager.resealing().map_err(|e| e.to_string())? else {
+        let Some((current, what)) = manager.resealing().map_err(|e| e.to_string())? else {
             return Ok(());
         };
-        let current = manager
-            .require_current()
-            .map_err(|e| e.to_string())?
-            .version();
         let mut zones: Vec<(&'static str, Option<&SyncEngine<FamilyMapper>>)> = run
             .engines
             .iter()
@@ -964,7 +960,7 @@ impl SyncRuntime {
             reseal_zone(run.remote.zone(zone).as_ref(), &cipher, current, only)
                 .map_err(|e| format!("{zone}: {e}"))?;
         }
-        manager.resealed().map_err(|e| e.to_string())
+        manager.resealed(current).map_err(|e| e.to_string())
     }
 
     fn deadman(&self) -> Deadman {
