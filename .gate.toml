@@ -1393,3 +1393,17 @@ features = "engine-commands"
 
 [workspace.rightkit-shorts]
 features = "engine-commands"
+
+[[check]]
+id = "desktop-resources-win"
+workspace = "qa-owner-go"
+systems = ["windows"]
+cmd = "py -3.11 -B qa/go/measure/test_resources.py"
+reads = ["qa/go/measure"]
+
+[[check]]
+id = "desktop-resources-mac"
+workspace = "qa-owner-go"
+systems = ["macos"]
+cmd = "python3 -B qa/go/measure/test_resources.py"
+reads = ["qa/go/measure"]
