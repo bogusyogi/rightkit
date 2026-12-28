@@ -1,0 +1,46 @@
+[package]
+name = "rightkit-cloudflare-setup"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Shared Cloudflare Workers setup client: OAuth PKCE sign-in, SHA-256 verified bundle upload, D1/R2/Durable Objects provisioning, TURN key management, var updates, and ownership tagging without wrangler or Node."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["cloudflare", "workers", "oauth", "d1", "r2"]
+categories = ["api-bindings", "web-programming"]
+include = ["src/**", "examples/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = ["secrets"]
+# Store Cloudflare OAuth tokens and generated Worker secrets in the OS credential store.
+secrets = ["rightkit-oauth/secrets", "dep:rightkit-credentials"]
+
+[[example]]
+name = "cf_setup"
+required-features = ["secrets"]
+
+[dependencies]
+rightkit-http = { path = "../rightkit-http", version = "0.4.5", features = ["gzip"] }
+rightkit-oauth = { path = "../rightkit-oauth", version = "0.11.3", default-features = false }
+rightkit-credentials = { path = "../rightkit-credentials", version = "0.5.18", optional = true }
+getrandom = "0.4"
+hex = "0.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "synchronous request-response Cloudflare API client and one-shot OAuth loopback flow via rightkit-oauth; no background threads, timers, or long-lived listeners."

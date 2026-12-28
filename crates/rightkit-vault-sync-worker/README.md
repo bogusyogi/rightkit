@@ -46,7 +46,7 @@ The same `rightkit-vault-sync-worker` WASM bundle serves every RightKit app, but
 
 - `migrations/0001_init.sql`..`0005_single_owner_claim.sql` define the canonical D1/SQLite schema.
 - `wrangler.single-owner.toml` is the placeholder single-owner Cloudflare Free Plan profile (`compatibility_date = "2026-04-01"`, `preview_urls = false`, `DB_0`, `BLOBS`, `MAX_SAVE_RECORDS = "35"`, explicit `RECOVERY_APP`).
-- `scripts/cf-deploy.mjs` (backed by pure-Node `scripts/backup.mjs`, tested by `scripts/cf-deploy.test.mjs`) provides single-owner Cloudflare `deploy`, `upgrade`, `rollback`, `backup`, and `restore` over `DB_0` + `BLOBS`. To apply migrations directly without `cf-deploy.mjs`, run `wrangler d1 migrations apply DB_0 --remote --config <wrangler.toml>`.
+- Single-owner Cloudflare deployment, upgrades, and variable updates are handled directly by `rightkit-cloudflare-setup` (which supersedes `scripts/cf-deploy.mjs` and `scripts/backup.mjs` without requiring `wrangler` or Node on the user's computer). To apply migrations manually with `wrangler`, run `wrangler d1 migrations apply DB_0 --remote --config <wrangler.toml>`.
 
 ## Scope & Deliberate Omissions
 

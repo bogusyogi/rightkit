@@ -1,6 +1,6 @@
 # Single-owner Cloudflare deployment profile (free-plan sized) for `rightkit-vault-sync-worker`.
 # Placeholders only — never commit real D1 database IDs, R2 bucket names, or secrets.
-# Generated per-user config is written by `scripts/cf-deploy.mjs` into an untracked state directory.
+# Direct programmatic deployment and upgrades live in `crates/rightkit-cloudflare-setup`.
 #
 # Build the Worker bundle first from a Gate-built wasm32-unknown-unknown artifact:
 #   node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs \

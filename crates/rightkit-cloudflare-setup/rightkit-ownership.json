@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-cloudflare-setup",
+  "capabilities": [
+    {
+      "capability": "cloudflare-worker-setup",
+      "summary": "Direct Cloudflare API provisioning for prebuilt Workers, D1 databases, R2 buckets, Durable Object migrations, vars, secrets, cron schedules, and Realtime TURN keys over rightkit-oauth and rightkit-http without wrangler or Node; declaration-only detection",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
