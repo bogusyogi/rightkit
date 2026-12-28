@@ -42,6 +42,7 @@ type Mac struct {
 	// entitlements, and the name codesign gives it.
 	Entitlements map[string]string `json:"entitlements"`
 	Identifiers  map[string]string `json:"identifiers"`
+	HashLists    []string          `json:"hashLists"` // by path inside the app: each lists the hashes of the files beside it
 }
 
 var downloadName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)

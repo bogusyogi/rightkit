@@ -3,6 +3,9 @@
 package pack
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -41,13 +44,15 @@ func sample(t *testing.T, text string) (job *Job, dir string) {
 	write(t, filepath.Join(app, "Contents/Info.plist"), info("sample"))
 	write(t, filepath.Join(app, "Contents/MacOS/sample"), string(program))
 	write(t, filepath.Join(app, "Contents/Resources/tool"), string(program))
+	sum := fmt.Sprintf("%x", sha256.Sum256(program))
+	write(t, filepath.Join(app, "Contents/Resources/manifest.json"), `{"schema":1,"files":[{"path":"tool","sha256":"`+sum+`","bytes":1}]}`)
 	write(t, filepath.Join(app, helper+"Contents/Info.plist"), info("helper"))
 	write(t, filepath.Join(app, helper+"Contents/MacOS/helper"), string(program))
 	write(t, filepath.Join(dir, "helper.plist"), entitlements)
 	write(t, filepath.Join(dir, "background.tiff"), "picture")
 	config, err := ReadConfig(write(t, filepath.Join(dir, "right-package.json"), `{"app":"sample","provider":"r2-rightapps","mac":{
 		"installer":"Sample_aarch64.dmg","updater":"Sample.app.tar.gz","background":"background.tiff",
-		"entitlements":{"Contents/Library/LoginItems/Helper.app":"helper.plist"},"identifiers":{"Contents/Resources/tool":"test.tool"}}}`))
+		"entitlements":{"Contents/Library/LoginItems/Helper.app":"helper.plist"},"identifiers":{"Contents/Resources/tool":"test.tool"},"hashLists":["Contents/Resources/manifest.json"]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +122,20 @@ func TestPackagesARealApp(t *testing.T) {
 	if err != nil || has["com.apple.security.network.client"] != true {
 		t.Errorf("the helper's entitlements are %v: %v", has, err)
 	}
+	// Signing changed the tool, and the app looks it up in the list: the list says what the customer has.
+	var list struct {
+		Schema int
+		Files  []struct {
+			Sha256 string
+			Bytes  int
+		}
+	}
+	text, _ := os.ReadFile(filepath.Join(updated, "Contents/Resources/manifest.json"))
+	tool, _ := os.ReadFile(filepath.Join(updated, "Contents/Resources/tool"))
+	if err := json.Unmarshal(text, &list); err != nil || list.Schema != 1 || len(list.Files) != 1 ||
+		list.Files[0].Sha256 != fmt.Sprintf("%x", sha256.Sum256(tool)) || list.Files[0].Bytes != len(tool) {
+		t.Errorf("the hash list is %s: %v", text, err)
+	}
 	if job.Package() == nil {
 		t.Error("a finished package was replaced")
 	}
@@ -139,6 +158,12 @@ func TestRefusesBeforeAnyWork(t *testing.T) {
 			}
 			job.Config.Mac.Entitlements = nil
 		}, "would lose them"},
+		"a file that is not the one in its hash list": {"", func(job *Job, _ string) {
+			list := filepath.Join(job.App, "Contents/Resources/manifest.json")
+			if err := os.WriteFile(list, []byte(`{"files":[{"path":"tool","sha256":"00"}]}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "is not the file"},
 		"an app built with another updater key": {"", func(job *Job, _ string) {
 			private, _ := testKey(t, 2, "")
 			job.key, _ = openUpdaterKey(private, "")
