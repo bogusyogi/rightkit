@@ -15876,7 +15876,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-ssh"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",

@@ -12,10 +12,10 @@ Made inside the brief:
    about 100 lines in `wire.rs`, every read bounds-checked. That keeps the unverified dependency surface to
    `ed25519-dalek` 2, `p256` 0.13, `sha2` and `zeroize`. The engine may use `ssh-key` (features `ed25519`, `p256`)
    to import an OpenSSH private key file; that stays outside this crate and never needs RSA.
-2. **RSA is refused.** The only RSA code in the RustCrypto tree is `rsa` 0.9, which carries RUSTSEC-2023-0071 (Marvin
-   timing side channel, no fixed release). An RSA identity is never listed, `rsa-sha2-256/512` flags (2, 4) and
-   `ssh-rsa` are `FAILURE`. Owners with an RSA key generate an ed25519 key. Revisit only when a fixed, maintained
-   pure-Rust RSA lands.
+2. **RSA is refused.** When this was decided, the only RSA code in the RustCrypto tree was `rsa` 0.9, which carries
+   RUSTSEC-2023-0071 (Marvin timing side channel). An RSA identity is never listed, `rsa-sha2-256/512` flags (2, 4) and
+   `ssh-rsa` are `FAILURE`. Owners with an RSA key generate an ed25519 key. `rsa` 0.10 fixes the side channel, so
+   accepting RSA can be looked at again; until that is decided, it stays refused.
 3. **Session-bind covers ed25519 and ecdsa-sha2-nistp256 host keys.** A host key of another type cannot be verified
    without RSA or P-384, so its `session-bind` answers `FAILURE` and a host-constrained key is refused for that
    server. The owner pins `HostKeyAlgorithms ssh-ed25519` for such a host. Unconstrained keys still sign.
