@@ -476,6 +476,13 @@ pub struct FileListResponse {
     pub files: Vec<StoredFileSummary>,
 }
 
+/// The bytes of one `POST /v2/files/{id}` and what the client says they are.
+struct FileUpload<S> {
+    declared_size: u64,
+    sha256: [u8; 32],
+    source: S,
+}
+
 /// Wire body of `POST /v2/files/{id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FileStoreResponse {
@@ -3135,11 +3142,14 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         scope: &Scope,
         iat_ms: i64,
         id: &str,
-        declared_size: u64,
-        sha256: [u8; 32],
-        source: B::PutSource,
+        upload: FileUpload<B::PutSource>,
         now_ms: i64,
     ) -> Result<FileStoreResponse> {
+        let FileUpload {
+            declared_size,
+            sha256,
+            source,
+        } = upload;
         let blobs = self.require_blobs()?;
         let key = Self::file_key(scope, id);
         if let Some(existing) = blobs.head(&key).await? {
@@ -3865,7 +3875,17 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                     ));
                 };
                 let res = self
-                    .put_file_stream(&scope, iat_ms, &id, declared_size, sha256, source, now_ms)
+                    .put_file_stream(
+                        &scope,
+                        iat_ms,
+                        &id,
+                        FileUpload {
+                            declared_size,
+                            sha256,
+                            source,
+                        },
+                        now_ms,
+                    )
                     .await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }

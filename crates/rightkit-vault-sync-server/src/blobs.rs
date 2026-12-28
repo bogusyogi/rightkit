@@ -388,13 +388,12 @@ fn sync_dir(dir: &std::path::Path) -> Result<()> {
 /// Filesystem-backed [`BlobStore`] for the native self-host carrier.
 ///
 /// Enforces strict cross-platform segment validation (including Windows reserved names and
-/// characters), writes atomically without overwrite via same-directory temp file + `sync_all`
-/// + `hard_link` + temp unlink + parent directory fsync, verifies size and SHA-256 on writes,
+/// characters), writes atomically without overwrite (same-directory temp file, `sync_all`,
+/// `hard_link`, temp unlink, parent directory fsync), verifies size and SHA-256 on writes,
 /// ignores `.tmp-*` files on listing, and cleans stale `.tmp-*` artifacts on open.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct FsBlobStore {
     root: std::path::PathBuf,
-    tmp_counter: std::sync::atomic::AtomicU64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -403,10 +402,7 @@ impl FsBlobStore {
     pub fn open(root: impl Into<std::path::PathBuf>) -> Result<Self> {
         let root = root.into();
         std::fs::create_dir_all(&root).map_err(|e| ServerError::Storage(e.to_string()))?;
-        let store = Self {
-            root,
-            tmp_counter: std::sync::atomic::AtomicU64::new(1),
-        };
+        let store = Self { root };
         let _ = store.cleanup_stale_temps(std::time::Duration::from_secs(3_600));
         Ok(store)
     }
@@ -613,20 +609,24 @@ impl BlobStore for FsBlobStore {
         };
         std::fs::create_dir_all(parent).map_err(|e| ServerError::Storage(e.to_string()))?;
 
-        let seq = self
-            .tmp_counter
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp_path = parent.join(format!(".tmp-{}-{seq}", std::process::id()));
+        // Random, so two stores over one root (or a restarted container with the same process id)
+        // never share a temp file.
+        let suffix = rightkit_vault_sync::random_id("")
+            .map_err(|_| ServerError::Storage("no random temp name".to_owned()))?;
+        let tmp_path = parent.join(format!(".tmp-{suffix}"));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
 
         let write_result = (|| -> std::io::Result<()> {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp_path)?;
             file.write_all(&body)?;
             file.sync_all()?;
             Ok(())
         })();
+        // Windows cannot unlink an open file.
+        drop(file);
         if let Err(err) = write_result {
             let _ = std::fs::remove_file(&tmp_path);
             return Err(ServerError::Storage(err.to_string()));
