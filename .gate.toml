@@ -524,7 +524,7 @@ features = "app-lock,background-update,companion,crash,daemon-host,dictation,hos
 [workspace.rightkit-overlay-win]
 features = "interactive-desktop,takeover-loop,uia"
 # The dedicated QA binaries of the apps build this crate with `offscreen-qa`; no other build turns it on.
-extra_tests = ["cargo check -p rightkit-overlay-win --locked --release --features offscreen-qa,takeover-loop,uia"]
+extra_build = [{ cmd = "cargo check -p rightkit-overlay-win --locked --release --features offscreen-qa,takeover-loop,uia" }]
 
 # Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
 
