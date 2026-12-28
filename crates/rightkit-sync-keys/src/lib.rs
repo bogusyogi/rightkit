@@ -25,6 +25,8 @@ mod error;
 mod host;
 mod key;
 mod manager;
+#[cfg(feature = "membership")]
+pub mod membership;
 pub mod methods;
 mod provider;
 #[cfg(feature = "report")]

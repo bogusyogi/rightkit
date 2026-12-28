@@ -59,6 +59,13 @@ impl HostKeys {
         self.app
     }
 
+    /// A store of the same kind as the key's, for what else this application keeps beside it.
+    #[cfg(feature = "membership")]
+    pub(crate) fn store_beside(&self, name: &str) -> Result<Store, String> {
+        let namespace = Namespace::new(format!("{}.{name}", self.namespace));
+        (self.open)(namespace.map_err(|e| e.to_string())?)
+    }
+
     pub fn manager(&self) -> Result<KeyManager, String> {
         let namespace = Namespace::new(self.namespace.to_string()).map_err(|e| e.to_string())?;
         KeyManager::new((self.open)(namespace)?, self.account).map_err(|e| e.to_string())

@@ -1145,6 +1145,29 @@ fn a_move_from_drive_to_a_hosted_store_waits_for_consent_and_then_sends_everythi
 }
 
 #[test]
+fn a_computer_that_was_off_is_told_of_its_revoke_when_it_is_back() {
+    let ((owner, revoking), (target, runtime)) = (computer("back-owner"), computer("back-target"));
+    share_key(owner, target);
+    let gone = revoking.call("sync.revoke", &json!({ "device": "back-target" }));
+    assert_eq!(gone.unwrap()["notified"], false);
+    revoking.run_once();
+    assert!(has_data(target));
+
+    *owner.peer.lock().unwrap() = Some(runtime);
+    owner.sync.store(false, Ordering::SeqCst);
+    revoking.run_once();
+    assert!(!has_data(target) && !target.keys.enrolled());
+
+    // Told once. Approved again, it is left alone.
+    let key = owner.keys.manager().unwrap().require_current().unwrap();
+    target.keys.manager().unwrap().install(&key, true).unwrap();
+    revoking.run_once();
+    assert!(target.keys.enrolled());
+    assert_eq!(std::fs::read_dir(revoking.untold()).unwrap().count(), 0);
+    clean(&[owner, target]);
+}
+
+#[test]
 fn a_computer_that_was_off_finds_its_revocation_on_the_hosted_store() {
     let server = Server::start();
     let ((owner, revoking), (target, runtime)) = (computer("hosted-owner"), computer("hosted-off"));
