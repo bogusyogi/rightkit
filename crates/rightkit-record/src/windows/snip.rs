@@ -944,6 +944,9 @@ fn begin(request: Request) {
         } else {
             (0, 0)
         };
+        ACTIVE.store(true, Ordering::Relaxed);
+        wait_for_timer();
+        ACTIVE.store(false, Ordering::Relaxed);
         capture_and_deliver(monitor_geo(at).monitor);
         return;
     }
