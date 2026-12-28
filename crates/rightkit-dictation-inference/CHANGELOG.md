@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Windows Zephyr Send alignment on long recordings now skips unrelated decoder context when the full search region fits near the end. Preserve original timestamps and the existing deadline.
+
 ## 0.3.3
 
 - Retry failed accelerator predictions once on CPU & confirm pending voice commands in shorter context.
