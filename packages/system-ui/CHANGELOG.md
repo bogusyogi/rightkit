@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Additive. The phone access row and `setMode` carry `terminal`, the per-phone SSH terminal switch.
+
 - Additive. Phone pairing page: `desktopRelay` per phone, `relayWorker` and `setRelayWorker`.
 
 - Additive. The phone access row and `setMode` carry `desktop`, the per-phone remote desktop switch.

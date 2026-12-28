@@ -25,6 +25,7 @@ export interface PhoneAccess {
   read?: PhoneReadMode;
   send?: PhoneSendMode;
   admin?: boolean;
+  terminal?: boolean;
   desktop?: boolean;
   desktopRelay?: boolean;
   error?: string;
@@ -59,7 +60,7 @@ export interface PhonePairingClient {
   phoneAsks(): Promise<{ asks?: PhoneAsk[] }>;
   pairStart(pin?: string, proof?: OwnerProof): Promise<PairingStarted>;
   pairReject(pairingId: string): Promise<unknown>;
-  phoneAccessSet(deviceId: string, change: { read?: PhoneReadMode; send?: PhoneSendMode; desktop?: boolean; desktopRelay?: boolean }): Promise<unknown>;
+  phoneAccessSet(deviceId: string, change: { read?: PhoneReadMode; send?: PhoneSendMode; terminal?: boolean; desktop?: boolean; desktopRelay?: boolean }): Promise<unknown>;
   relayWorkerSet?(address: string): Promise<unknown>;
   phoneAdminSet(deviceId: string, allow: boolean): Promise<unknown>;
   phoneAnswer(askId: string, allow: boolean): Promise<unknown>;
@@ -194,7 +195,7 @@ export function usePhonePairing({ pairingOpen, client, owner, run, isListenOff, 
       await client.relayWorkerSet?.(address);
       setAccess(await client.phoneAccess());
     });
-  const setMode = (p: PhoneAccess, change: { read?: PhoneReadMode; send?: PhoneSendMode; desktop?: boolean; desktopRelay?: boolean }) =>
+  const setMode = (p: PhoneAccess, change: { read?: PhoneReadMode; send?: PhoneSendMode; terminal?: boolean; desktop?: boolean; desktopRelay?: boolean }) =>
     run(async () => {
       await client.phoneAccessSet(p.deviceId, change);
       setAccess(await client.phoneAccess());
