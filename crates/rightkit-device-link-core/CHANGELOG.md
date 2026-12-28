@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Additive. Per-phone `desktop_relay` grant, the owner's signaling Worker address (no default) and `relay_admit::sign_signal_post`.
+- Additive. A separate per-phone `desktop` scope (`PolicyStore::set_desktop`/`desktop_allowed`), off by default and never implied by pairing or chat access.
+- Additive. A separate per-phone `terminal` scope (`PolicyStore::set_terminal`/`terminal_allowed`), off by default and never implied by pairing or chat access. `phone.hello` answers `terminal.allowed`.
+- Additive. `send.files.end` answers `timing` (`chunkCalls`, `chunkBytes`, `wallMs`, `hostMs`, `betweenMs`) for the transfer's serial chunk calls. Chunk size is unchanged.
+- Test: a repeated phone send is not sent again, and no more than the shown number of sends are held.
+
 ## 0.2.1
 
 - Additive. `relay_admit::sign_relay_access`: an owner device's signature over changes to the access list a relay keeps itself.
