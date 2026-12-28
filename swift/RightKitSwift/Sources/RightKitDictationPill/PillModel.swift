@@ -732,7 +732,10 @@ public final class RightKitPillModel: ObservableObject {
             return
         }
         if let recordingStarted {
-            recordingElapsed = max(0, Int(Date().timeIntervalSince(recordingStarted)))
+            let seconds = max(0, Int(Date().timeIntervalSince(recordingStarted)))
+            if recordingElapsed != seconds {
+                recordingElapsed = seconds
+            }
         }
         barLevels = fitted(views.barLevels(.recording, level, now, barLevels, reduceMotion))
     }
