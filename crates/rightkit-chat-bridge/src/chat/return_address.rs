@@ -331,7 +331,8 @@ mod tests {
         );
         assert!(replay.detail.contains("not delivered again"), "{replay:?}");
         assert_eq!(again.read_inbox(&one.inbox_key()).len(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
+        // The trace writer keeps its database open for the thread; Windows then refuses the delete.
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -366,7 +367,8 @@ mod tests {
         }
         assert!(store.read_inbox(&new.inbox_key()).is_empty());
         assert!(store.read_inbox(&short.inbox_key()).is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
+        // The trace writer keeps its database open for the thread; Windows then refuses the delete.
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
