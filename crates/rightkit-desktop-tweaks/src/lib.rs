@@ -7,6 +7,7 @@
 
 #[cfg(windows)]
 pub mod auto_quit;
+pub mod display_off;
 #[cfg(windows)]
 pub mod key_router;
 #[cfg(windows)]

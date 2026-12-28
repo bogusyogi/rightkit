@@ -205,6 +205,36 @@ fn a_send_card_shows_its_own_request_and_not_the_newest_send() {
 }
 
 #[test]
+fn a_retried_send_follows_only_its_own_new_request() {
+    let (mut model, dir, request) = sending_to_the_other_device("retry");
+    let state = |requests: &str, rows: &str| {
+        fetched(&format!(
+            r#"{{"running":true,"updatedAt":{},"chat":{{"enabled":false}},
+                "sendRequests":{{{requests}}},"transfers":[{rows}]}}"#,
+            wall_ms()
+        ))
+    };
+    let failed = r#"{"id":"1","direction":"send","state":"failed","retryable":true}"#;
+    let row = |id: &str| {
+        format!(r#"{{"id":"{id}","direction":"send","state":"sending","retryable":false}}"#)
+    };
+    let first = format!(r#""{request}":"1""#);
+    model.apply(state(&first, failed));
+    model.perform(Command::Retry);
+    let again = model.send_request.clone().expect("a request");
+    assert_ne!(again, request);
+    model.apply(state(&first, &format!("{failed},{}", row("2"))));
+    assert_eq!(shown_transfer(&model), None);
+    let named = format!(r#"{first},"{again}":"3""#);
+    model.apply(state(
+        &named,
+        &format!("{failed},{},{}", row("3"), row("2")),
+    ));
+    assert_eq!(shown_transfer(&model), Some("3"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_service_that_names_no_requests_is_followed_by_the_next_send() {
     let (mut model, dir, _) = sending_to_the_other_device("older");
     model.apply(fetched(&format!(

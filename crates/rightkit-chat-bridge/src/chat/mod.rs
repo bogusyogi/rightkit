@@ -4,6 +4,8 @@
 //! ssh and delivers natively on the receiving side.
 //!
 //! Pieces
+//! * `calls`: durable calls to a chat, a new model chat or a registered agent, answered on the
+//!   card they were asked from.
 //! * `envelope`: the JSON message (`from`, `to`, `body`).
 //! * `links`: linked computers (`links.json`) and the two remote commands run
 //!   over ssh: list chats, post one envelope.
@@ -37,6 +39,9 @@
 pub mod antigravity;
 pub mod asking;
 pub mod brand;
+pub mod call_adapters;
+pub mod calls;
+pub mod capability;
 pub mod claude_inbound;
 pub mod cli;
 pub mod codex_hook;
@@ -57,10 +62,12 @@ pub mod muse;
 pub mod plugin_install;
 pub mod read;
 pub mod receipts;
+pub mod return_address;
 pub mod roster;
 pub mod said;
 pub mod sendlog;
 pub mod serve;
+mod stopped;
 pub mod store;
 mod tail;
 mod thread_proof;
@@ -1023,6 +1030,9 @@ fn deliver_local_push(
         state,
         detail,
     };
+    if session.kind == return_address::KIND {
+        return return_address::push(store, env);
+    }
     // Every push names `<cli> chat reply <id>` in its header (Claude and Codex alike, over
     // any route), so the route for that id is stored before the text can reach the chat. If
     // it cannot be stored, nothing is delivered and the receipt says why.
@@ -1197,12 +1207,61 @@ fn save_reply_route_for(
                 to_pid: session.pid,
                 to_start: registry_start(&session.raw),
                 to_cwd: Some(session.cwd.clone()).filter(|c| !c.is_empty()),
+                notify: env.notify,
             },
             None,
         )
         .map_err(|e| {
             format!("could not store the reply route ({e}), so the message was not delivered")
         })
+}
+
+/// The route a `<cli> chat reply <id>` follows. A notify-only message has one (its receipts and
+/// `said` use it) but takes no reply, so it is refused here, before anything is sent.
+pub(crate) fn answerable_route(store: &Store, id: &str) -> Result<store::ReplyRoute, String> {
+    let route = store
+        .reply_route(id)
+        .ok_or("no route for that message id (routes are kept 30 days)")?;
+    if route.notify {
+        return Err(
+            "that message was sent notify-only: its sender expects no reply, so nothing was sent"
+                .to_string(),
+        );
+    }
+    Ok(route)
+}
+
+/// Whether a reply that names no route of its own, from chat `to_session` back to chat
+/// `from_session`, could only be an answer to notify-only messages: every one that chat sent here
+/// since `since_ms` was one.
+pub(crate) fn only_notices(
+    store: &Store,
+    to_session: &str,
+    from_session: &str,
+    since_ms: u64,
+) -> bool {
+    let mut routes = store
+        .reply_routes_since(since_ms)
+        .into_iter()
+        .filter(|r| r.to_session == to_session && r.from_session == from_session)
+        .peekable();
+    routes.peek().is_some() && routes.all(|r| r.notify)
+}
+
+/// Why a notify-only message must not go to `peer`: its computer does not say it takes notices,
+/// so it could show the message as one to reply to. `None` for a chat on this computer.
+fn notify_refusal(store: &Store, peer: &Peer) -> Option<String> {
+    if peer.local
+        || links::find(store, &peer.device).is_some_and(|l| links::takes_notify(store, &l))
+    {
+        return None;
+    }
+    Some(brand::branded(&format!(
+        "Nothing was sent: {} does not say its @product@ takes notify-only messages (an older \
+         version, or its chat list has not been read), so it could ask its chat for a reply. \
+         Update @product@ there, or send without --notify",
+        peer.device
+    )))
 }
 
 /// The process a local sender's own command proved its Claude chat runs in (`sender_process_of`,
@@ -1478,6 +1537,7 @@ fn origin_in(store: Option<&Store>, env: &Envelope) -> envelope::Origin {
             Vec::new()
         },
         attachment: attachment_note(env),
+        notify: env.notify,
     }
 }
 
@@ -2503,6 +2563,9 @@ fn deliver_here_by_route(
     if let Some(off) = chat_off(store, &env.id, &session.id) {
         return off;
     }
+    if session.kind == return_address::KIND {
+        return deliver_local_via(store, session, env, reply_socket);
+    }
     let needs_hub = session.kind == "claude" && !direct_post_trusted();
     // The hub owns the reply listener on both platforms: a delivery it posts advertises a
     // real reply address. A CLI without one keeps a local message for its target. The hub is preferred
@@ -2603,7 +2666,11 @@ fn deliver_here_by_route(
                     true,
                 );
             }
-            let how_read = if wanted {
+            let how_read = if env.notify {
+                brand::branded(
+                    "@product@ isn't running here and the chat's hook did not take the message. Kept in the chat inbox: read it with `@cli@ chat inbox`. Notify only: it takes no reply.",
+                )
+            } else if wanted {
                 brand::branded(
                     "@product@ isn't running here and the chat's hook did not claim the message in time (or could not take it). Kept in the chat inbox: read it with `@cli@ chat inbox`, answer with `@cli@ chat reply <id>`.",
                 )
@@ -2780,6 +2847,9 @@ fn resolve_target_routed(
             .into_iter()
             .next()
     };
+    if let Some((peer, session)) = return_address::target(store, me, to) {
+        return Ok((peer, Some(session), None));
+    }
     if let Some(id) = exact_local_id(to) {
         let mut found = sessions()
             .iter()
@@ -3017,6 +3087,7 @@ fn placeholder(label: &str, alias: &str) -> Peer {
         last_seen_ms: None,
         wake: String::new(),
         account: String::new(),
+        capability: None,
     }
 }
 
@@ -3096,6 +3167,7 @@ pub fn send_self_traced(
             None,
             Outgoing {
                 text,
+                notify: false,
                 attachment: None,
                 id,
             },
@@ -3181,6 +3253,7 @@ pub fn send_text_checked(
         from,
         to,
         text,
+        false,
         Some(even_if_stale),
         None,
         &new_trace_id(),
@@ -3204,6 +3277,7 @@ pub fn send_text_checked_from_roster(
         from,
         to,
         text,
+        false,
         Some(even_if_stale),
         Some(sessions),
         &new_trace_id(),
@@ -3257,6 +3331,19 @@ pub fn send_text_from_roster(
     text: &str,
     sessions: &[LocalSession],
 ) -> Result<SendOutcome, ChatError> {
+    send_from_roster(store, me, from, to, text, false, sessions)
+}
+
+/// `send_text_from_roster`, with the notify-only mark when `notify`.
+pub(crate) fn send_from_roster(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    to: &str,
+    text: &str,
+    notify: bool,
+    sessions: &[LocalSession],
+) -> Result<SendOutcome, ChatError> {
     let extended: Vec<LocalSession>;
     let mut sessions = sessions;
     if let Some(id) = exact_local_id(to)
@@ -3281,6 +3368,7 @@ pub fn send_text_from_roster(
         from,
         to,
         text,
+        notify,
         None,
         Some(sessions),
         &new_trace_id(),
@@ -3296,7 +3384,7 @@ pub fn send_text_traced(
     text: &str,
     id: &str,
 ) -> Result<SendOutcome, ChatError> {
-    send_text_routed(store, me, from, to, text, None, None, id, None)
+    send_text_routed(store, me, from, to, text, false, None, None, id, None)
 }
 
 /// The `reply` command's send to a chat on this computer, after the command proved the reply
@@ -3313,7 +3401,18 @@ fn send_local_reply_traced(
     id: &str,
     answering: &str,
 ) -> Result<SendOutcome, ChatError> {
-    send_text_routed(store, me, from, to, text, None, None, id, Some(answering))
+    send_text_routed(
+        store,
+        me,
+        from,
+        to,
+        text,
+        false,
+        None,
+        None,
+        id,
+        Some(answering),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3333,9 +3432,40 @@ pub fn send_text_checked_from_roster_traced(
         from,
         to,
         text,
+        false,
         Some(even_if_stale),
         Some(sessions),
         id,
+        None,
+    )
+}
+
+/// A notify-only message: its text, its id, and whether it may go to a stale chat.
+pub struct Notice<'a> {
+    pub text: &'a str,
+    pub id: &'a str,
+    pub even_if_stale: bool,
+}
+
+/// A notify-only send (`send --notify`), routed as `send_text_checked_from_roster_traced`.
+pub fn send_notify_from_roster_traced(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    to: &str,
+    notice: Notice<'_>,
+    sessions: &[LocalSession],
+) -> Result<SendOutcome, ChatError> {
+    send_text_routed(
+        store,
+        me,
+        from,
+        to,
+        notice.text,
+        true,
+        Some(notice.even_if_stale),
+        Some(sessions),
+        notice.id,
         None,
     )
 }
@@ -3347,6 +3477,7 @@ fn send_text_routed(
     from: &Caller,
     to: &str,
     text: &str,
+    notify: bool,
     // None: no stale check and no naming (reply, phone, gateway). Some(flag): `send`.
     stale: Option<bool>,
     sessions: Option<&[LocalSession]>,
@@ -3382,6 +3513,12 @@ fn send_text_routed(
                     Some(target) => send_offline_reply(store, me, from, &target, text, id),
                     None => Err(error),
                 };
+            }
+            Err(error @ ChatError::NotFound(_)) if stale == Some(true) => {
+                match unlisted_linked_chat(store, to) {
+                    Some(peer) => (peer, None, None),
+                    None => return Err(error),
+                }
             }
             Err(error) => return Err(error),
         };
@@ -3422,12 +3559,14 @@ fn send_text_routed(
             known,
             Outgoing {
                 text,
+                notify,
                 attachment: None,
                 id,
             },
             Within {
                 verdict: HUB_VERDICT_WAIT,
                 from_chat: from_chat.as_ref(),
+                even_if_stale: stale == Some(true),
             },
         )?;
         if stale.is_some() || note.is_some() {
@@ -3673,7 +3812,6 @@ fn no_live_claude_process(
     configs: &[std::path::PathBuf],
     budget: &mut ScanBudget,
 ) -> bool {
-    use std::io::Read;
     let running = roster::live_pids();
     if !claude_process_gone(
         sender.pid,
@@ -3683,6 +3821,18 @@ fn no_live_claude_process(
     ) {
         return false;
     }
+    registered_processes_gone(id, configs, budget, &running)
+}
+
+/// Whether every registry file in `configs` naming the session `id` belongs to a process that is
+/// gone. Anything that cannot be read or compared is `false`.
+fn registered_processes_gone(
+    id: &str,
+    configs: &[std::path::PathBuf],
+    budget: &mut ScanBudget,
+    running: &dyn Fn(u32) -> bool,
+) -> bool {
+    use std::io::Read;
     for dir in configs.iter().map(|config| config.join("sessions")) {
         match plain_dir(&dir) {
             PlainDir::Plain => {}
@@ -3738,7 +3888,7 @@ fn no_live_claude_process(
             };
             let recorded = registry_start(&value);
             let domain = deliver_claude::text_of(&value["pidDomain"]);
-            if !claude_process_gone(pid, recorded.as_deref(), domain.as_deref(), &running) {
+            if !claude_process_gone(pid, recorded.as_deref(), domain.as_deref(), running) {
                 return false;
             }
         }
@@ -3757,54 +3907,91 @@ fn lone_claude_transcript(
     id: &str,
     configs: &[std::path::PathBuf],
     budget: &mut ScanBudget,
-) -> bool {
+) -> Option<std::path::PathBuf> {
     let name = format!("{id}.jsonl");
     let mut found: Vec<std::path::PathBuf> = Vec::new();
     for config in configs {
         match plain_dir(config) {
             PlainDir::Plain => {}
             PlainDir::Absent => continue,
-            PlainDir::Unusable => return false,
+            PlainDir::Unusable => return None,
         }
         let projects = config.join("projects");
         match plain_dir(&projects) {
             PlainDir::Plain => {}
             PlainDir::Absent => continue,
-            PlainDir::Unusable => return false,
+            PlainDir::Unusable => return None,
         }
         let Ok(listing) = std::fs::read_dir(&projects) else {
-            return false;
+            return None;
         };
         for entry in listing {
             let Ok(entry) = entry else {
-                return false;
+                return None;
             };
             if !budget.spend() {
-                return false;
+                return None;
             }
             let folder = entry.path();
             let Ok(meta) = std::fs::symlink_metadata(&folder) else {
-                return false;
+                return None;
             };
             if !not_a_link(&meta) {
-                return false;
+                return None;
             }
             if !meta.is_dir() {
                 continue;
             }
             let path = folder.join(&name);
             match std::fs::symlink_metadata(&path) {
-                Ok(meta) if !not_a_link(&meta) => return false,
+                Ok(meta) if !not_a_link(&meta) => return None,
                 Ok(meta) if meta.is_file() && meta.len() > 0 => found.push(path),
                 Ok(_) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return false,
+                Err(_) => return None,
             }
         }
     }
     found.sort();
     found.dedup();
-    found.len() == 1
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// When the stopped Claude chat `id` was last active (its one transcript's write time, ms), or
+/// `None` when no such chat is proven on this computer or a process still runs it.
+fn stopped_claude_chat(store: &Store, id: &str) -> Option<u64> {
+    let uuid = id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if !uuid {
+        return None;
+    }
+    let mut budget = ScanBudget::new();
+    let configs = offline_claude_configs(store, &mut budget)?;
+    let transcript = lone_claude_transcript(id, &configs, &mut budget)?;
+    if !registered_processes_gone(id, &configs, &mut budget, &roster::live_pids()) {
+        return None;
+    }
+    let written = std::fs::metadata(transcript).ok()?.modified().ok()?;
+    let since = written.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+/// Hand messages kept for stopped chats to those that run again (`sessions`), and drop the
+/// expired ones. The hub's delivery pass calls this.
+fn release_stopped(store: &Store, sessions: &[LocalSession]) {
+    if !store.chat_enabled() {
+        return;
+    }
+    stopped::release(
+        store,
+        envelope::now_ms(),
+        |id| {
+            sessions
+                .iter()
+                .find(|s| s.id == id && s.kind == "claude" && s.liveness != "stale")
+                .cloned()
+        },
+        |session, env| deliver_local_push(store, session, env, None),
+    );
 }
 
 /// The id of the Claude chat a reply may be kept for while that chat is not running, or `None`
@@ -3856,7 +4043,7 @@ fn offline_claude_reply_target(
     let mut budget = ScanBudget::new();
     let configs = offline_claude_configs(store, &mut budget)?;
     (no_live_claude_process(wanted, &sender, &configs, &mut budget)
-        && lone_claude_transcript(wanted, &configs, &mut budget))
+        && lone_claude_transcript(wanted, &configs, &mut budget).is_some())
     .then(|| wanted.to_string())
 }
 
@@ -3993,6 +4180,7 @@ pub fn send_reply_traced(
             None,
             Outgoing {
                 text,
+                notify: false,
                 attachment: None,
                 id,
             },
@@ -4006,6 +4194,16 @@ pub fn send_reply_traced(
         Err(error) => trace_error_code(error),
     });
     result
+}
+
+/// `<link>:<uuid>` for a chat the linked computer does not list: with `--even-if-stale` the send
+/// is posted by id, and that computer keeps it if the chat is only stopped.
+fn unlisted_linked_chat(store: &Store, to: &str) -> Option<Peer> {
+    let (device, session) = to.trim().split_once(':')?;
+    let session = session.strip_prefix("claude:").unwrap_or(session);
+    let link = links::find(store, device)?;
+    (session.len() == 36 && exact_local_id(session) == Some(session))
+        .then(|| reply_peer(&link, session))
 }
 
 /// The chat `session` on the linked computer `link`, addressed by its id alone (a reply).
@@ -4026,6 +4224,7 @@ fn reply_peer(link: &links::Link, session: &str) -> Peer {
         last_seen_ms: None,
         wake: String::new(),
         account: String::new(),
+        capability: None,
     }
 }
 
@@ -4207,6 +4406,7 @@ pub fn send_with_files_traced(
             None,
             Outgoing {
                 text,
+                notify: false,
                 attachment: Some(attachment),
                 id,
             },
@@ -4423,6 +4623,45 @@ pub fn broadcast_from_roster_traced(
     sessions: Option<&[LocalSession]>,
     id: &str,
 ) -> Result<Vec<SendOutcome>, ChatError> {
+    let message = Outgoing {
+        text,
+        notify: false,
+        attachment: None,
+        id,
+    };
+    broadcast_routed(store, me, from, picks, sessions, message)
+}
+
+/// `broadcast_from_roster_traced`, notify-only (`send --notify`).
+pub fn broadcast_notify_from_roster_traced(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    picks: &[Pick],
+    text: &str,
+    sessions: Option<&[LocalSession]>,
+    id: &str,
+) -> Result<Vec<SendOutcome>, ChatError> {
+    let message = Outgoing {
+        text,
+        notify: true,
+        attachment: None,
+        id,
+    };
+    broadcast_routed(store, me, from, picks, sessions, message)
+}
+
+fn broadcast_routed(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    picks: &[Pick],
+    sessions: Option<&[LocalSession]>,
+    message: Outgoing<'_>,
+) -> Result<Vec<SendOutcome>, ChatError> {
+    let Outgoing {
+        text, notify, id, ..
+    } = message;
     trace::begin(store, id);
     if let Some(off) = chat_off(store, "", "") {
         return Ok(picks
@@ -4531,12 +4770,14 @@ pub fn broadcast_from_roster_traced(
             known,
             Outgoing {
                 text,
+                notify,
                 attachment: None,
                 id: &child,
             },
             Within {
                 verdict,
                 from_chat: Some(from_chat),
+                even_if_stale: false,
             },
         );
         sending.finish(match &result {
@@ -4597,6 +4838,7 @@ where
 struct Within<'a> {
     verdict: Duration,
     from_chat: Option<&'a FromChat>,
+    even_if_stale: bool,
 }
 
 impl Within<'static> {
@@ -4604,6 +4846,7 @@ impl Within<'static> {
         Within {
             verdict: HUB_VERDICT_WAIT,
             from_chat: None,
+            even_if_stale: false,
         }
     }
 }
@@ -4678,6 +4921,8 @@ fn outgoing_envelope(
 /// What one send carries: its text, its attachment if any, and its message id.
 struct Outgoing<'a> {
     text: &'a str,
+    /// No reply expected (`Envelope::notify`).
+    notify: bool,
     attachment: Option<Attachment>,
     id: &'a str,
 }
@@ -4695,11 +4940,26 @@ fn send_to_peer(
 ) -> Result<SendOutcome, ChatError> {
     let Outgoing {
         text,
+        notify,
         attachment,
         id,
     } = outgoing;
-    let Within { verdict, from_chat } = within;
-    let env = outgoing_envelope(store, me, from, &peer, text, attachment, id, from_chat)?;
+    let Within {
+        verdict,
+        from_chat,
+        even_if_stale,
+    } = within;
+    let mut env = outgoing_envelope(store, me, from, &peer, text, attachment, id, from_chat)?;
+    env.even_if_stale = even_if_stale;
+    env.notify = notify;
+    if notify && let Some(detail) = notify_refusal(store, &peer) {
+        return Ok(SendOutcome {
+            msg_id: env.id,
+            to: peer,
+            status: ReceiptState::Unsupported.as_str().to_string(),
+            detail,
+        });
+    }
     if is_self_peer(&peer) {
         let delivery = trace::start(store, id, "delivery.local");
         let receipt = deliver_self(store, &env);
@@ -5078,7 +5338,7 @@ fn receive_inner(
     // burst of deliveries queued behind sweeps that took minutes. A post a CLI process took is
     // received in the hub when one runs (`receive_posted`), which found the chat before it took
     // the post (`found`); with none, it sweeps for itself.
-    let found = match found {
+    let found = match found.or_else(|| return_address::stand_in(store, &env.to.session)) {
         Some(session) => Ok(Some(session)),
         None => {
             let lookup = trace::start(store, &env.id, "receiver.lookup");
@@ -5100,7 +5360,13 @@ fn receive_inner(
         Ok(Some(session)) => session,
         Ok(None) => {
             *reason = "chat_gone";
-            return refuse("That chat isn't open on this computer any more.");
+            return match stopped_claude_chat(store, &env.to.session) {
+                Some(last_active) => {
+                    *reason = "chat_stopped";
+                    stopped::keep_post(store, env, last_active, envelope::now_ms())
+                }
+                None => refuse("That chat isn't open on this computer any more."),
+            };
         }
         // Whether the chat is open is not known: `unknown` (send again), never `refused`.
         Err(roster::LookupTimedOut) => {
@@ -5191,6 +5457,79 @@ fn receive_inner(
 }
 
 #[cfg(test)]
+mod notify_tests {
+    use super::*;
+
+    fn store(name: &str) -> (std::path::PathBuf, Store) {
+        let dir = std::env::temp_dir().join(format!("chat-notify-{name}-{}", random_hex(8)));
+        std::fs::create_dir_all(&dir).expect("a state folder");
+        let store = Store::new(&dir);
+        (dir, store)
+    }
+
+    fn message(id: &str, notify: bool) -> Envelope {
+        let mut env = store::read_fault_tests::message();
+        env.id = id.to_string();
+        env.notify = notify;
+        env
+    }
+
+    #[test]
+    fn a_notice_is_still_one_after_a_restart_and_takes_no_reply() {
+        let (dir, store) = store("reply");
+        let chat = hub::test_lane::chat("receiver");
+        for env in [message("m-notice", true), message("m-ask", false)] {
+            save_reply_route_for(&store, &chat, &env).expect("a route");
+            store.append_inbox(&chat.id, &env).expect("kept");
+        }
+        let store = Store::new(&dir);
+        let why = answerable_route(&store, "m-notice").expect_err("no reply");
+        assert!(why.contains("notify-only"), "{why}");
+        assert!(answerable_route(&store, "m-ask").is_ok());
+        let kept: Vec<bool> = store
+            .read_inbox(&chat.id)
+            .iter()
+            .map(|e| e.env.notify)
+            .collect();
+        assert_eq!(kept, [true, false]);
+
+        // A native answer names no message: it is dropped only when every message was a notice.
+        let from = message("m", false).from.session;
+        assert!(!only_notices(&store, &chat.id, &from, 0));
+        let mut other = message("m-other", true);
+        other.from.session = "only-notifies".to_string();
+        save_reply_route_for(&store, &chat, &other).expect("a route");
+        assert!(only_notices(&store, &chat.id, "only-notifies", 0));
+        assert!(!only_notices(&store, &chat.id, "never-wrote", 0));
+    }
+
+    #[test]
+    fn a_notice_goes_only_to_a_computer_whose_listing_says_it_takes_them() {
+        let (_dir, store) = store("older");
+        let link = links::Link {
+            device: "dell".to_string(),
+            ssh: "dell".to_string(),
+            ..links::Link::default()
+        };
+        let kept = link.clone();
+        store.edit_links(move |all| all.push(kept)).expect("a link");
+        let peer = reply_peer(&link, "s");
+        let listed = |listing: serde_json::Value| {
+            let listing = serde_json::from_value(listing).expect("a listing");
+            links::remember_listing(&store, &link, &listing);
+            notify_refusal(&store, &peer)
+        };
+        assert!(notify_refusal(&store, &peer).is_some(), "never listed");
+        let older = serde_json::json!({"device": "dell", "chats": []});
+        assert!(listed(older).is_some());
+        let me = Identity {
+            alias: "dell".to_string(),
+        };
+        assert_eq!(listed(mesh::listing_json_from(&store, &me, &[], &[])), None);
+    }
+}
+
+#[cfg(test)]
 mod restart_tests {
     use super::*;
 
@@ -5207,6 +5546,7 @@ mod restart_tests {
             to_pid: Some(4242),
             to_start: Some("Thu Dec  4 10:00:00 2026".to_string()),
             to_cwd: cwd.map(str::to_string),
+            notify: false,
         }
     }
 

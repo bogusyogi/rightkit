@@ -18,6 +18,7 @@
 //! [`crate::private::watch_stdin_eof`]).
 
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -40,6 +41,7 @@ pub enum StopCause {
 struct Inner {
     state: Mutex<Option<StopCause>>,
     changed: Condvar,
+    nudges: AtomicU64,
 }
 
 /// The trigger side. Clone it to give inputs their own handle; every clone triggers the same stop.
@@ -66,6 +68,7 @@ impl StopSource {
             inner: Arc::new(Inner {
                 state: Mutex::new(None),
                 changed: Condvar::new(),
+                nudges: AtomicU64::new(0),
             }),
         }
     }
@@ -87,6 +90,13 @@ impl StopSource {
         self.inner.changed.notify_all();
         true
     }
+
+    /// Ends every [`StopToken::wait_or_nudge`] without stopping anything.
+    pub fn nudge(&self) {
+        let _state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.inner.nudges.fetch_add(1, Ordering::SeqCst);
+        self.inner.changed.notify_all();
+    }
 }
 
 impl StopToken {
@@ -97,6 +107,30 @@ impl StopToken {
 
     pub fn is_stopped(&self) -> bool {
         self.cause().is_some()
+    }
+
+    /// [`wait`](Self::wait) that also returns `None` on a [`StopSource::nudge`] not counted in
+    /// `seen`. Start `seen` at 0; a nudge between two waits ends the second at once.
+    pub fn wait_or_nudge(&self, seen: &mut u64, timeout: Duration) -> Option<StopCause> {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(cause) = *state {
+                return Some(cause);
+            }
+            let nudges = self.inner.nudges.load(Ordering::SeqCst);
+            let now = Instant::now();
+            if nudges != *seen || now >= deadline {
+                *seen = nudges;
+                return None;
+            }
+            let (next, _) = self
+                .inner
+                .changed
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|e| e.into_inner());
+            state = next;
+        }
     }
 
     /// Wait up to `timeout` for the stop. Returns its cause as soon as it is triggered, or `None`
@@ -425,6 +459,27 @@ mod tests {
             );
             watcher.join().unwrap();
         }
+    }
+
+    #[test]
+    fn a_nudge_ends_a_wait_once_without_stopping() {
+        let source = StopSource::new();
+        let token = source.token();
+        let mut seen = 0;
+        source.nudge();
+        let began = Instant::now();
+        assert_eq!(
+            token.wait_or_nudge(&mut seen, Duration::from_secs(60)),
+            None
+        );
+        assert!(began.elapsed() < Duration::from_secs(30));
+        let began = Instant::now();
+        assert_eq!(
+            token.wait_or_nudge(&mut seen, Duration::from_millis(20)),
+            None
+        );
+        assert!(began.elapsed() >= Duration::from_millis(20));
+        assert!(!token.is_stopped());
     }
 
     #[test]

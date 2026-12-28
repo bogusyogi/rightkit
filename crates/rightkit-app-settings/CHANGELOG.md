@@ -1,4 +1,8 @@
 # Changelog
+## Unreleased
+
+- Test: a command file the host does not accept as signed by the owner is removed, answered `owner_channel_required` and never run.
+
 ## 0.4.8
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.

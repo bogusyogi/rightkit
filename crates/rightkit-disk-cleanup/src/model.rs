@@ -133,6 +133,50 @@ impl ReclaimEstimate {
     }
 }
 
+/// Where a byte figure came from.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ByteSource {
+    #[default]
+    Unknown,
+    /// File lengths.
+    FileLength,
+    /// Blocks the file system reports as allocated.
+    FilesystemAllocation,
+    /// Allocated blocks of only the files that reported them.
+    PartialFilesystemAllocation,
+    /// A bound worked out from metadata, not a measured change in free space.
+    Estimate,
+}
+
+/// The source of each of an [`Accounting`]'s three kinds of bytes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ByteProvenance {
+    pub logical: ByteSource,
+    pub allocated: ByteSource,
+    pub reclaim: ByteSource,
+}
+
+impl ByteProvenance {
+    /// The labels of a scan: `allocation_missing` when a file's blocks could not be counted,
+    /// `reclaim_bounded_above` when the reclaim estimate has an upper bound.
+    pub fn of_scan(allocation_missing: bool, reclaim_bounded_above: bool) -> Self {
+        Self {
+            logical: ByteSource::FileLength,
+            allocated: if allocation_missing {
+                ByteSource::PartialFilesystemAllocation
+            } else {
+                ByteSource::FilesystemAllocation
+            },
+            reclaim: if reclaim_bounded_above {
+                ByteSource::Estimate
+            } else {
+                ByteSource::Unknown
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Accounting {
     pub logical_bytes: u64,
@@ -142,6 +186,9 @@ pub struct Accounting {
     pub signed_discrepancy_bytes: Option<i128>,
     pub volume_discrepancies: Vec<VolumeDiscrepancy>,
     pub incomplete: bool,
+    /// Where the byte figures above came from; unknown in reports saved before the field.
+    #[serde(default)]
+    pub provenance: ByteProvenance,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

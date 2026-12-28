@@ -1019,6 +1019,8 @@ fn delivery_pass(store: &Store) {
     retry_outbound(store);
     lane.stage("receipts");
     super::receipts::background(store);
+    lane.stage("release_stopped");
+    super::release_stopped(store, local_chats(store).sessions());
     lane.stage("wake_parked");
     super::deliver_codex::wake_parked();
 }
@@ -1297,6 +1299,7 @@ pub fn on_local_reply(reply: ReplyMessage) {
         .filter(|id| !id.is_empty())
         .find_map(|id| store.reply_route(id))
         .filter(|r| r.to_session == from.id);
+    let notice = routed.as_ref().map(|r| r.notify);
     let (device, session) = match routed {
         Some(route) => (route.from_device, route.from_session),
         None => match reply.peer_key.rsplit_once(':') {
@@ -1333,6 +1336,13 @@ pub fn on_local_reply(reply: ReplyMessage) {
             }
         },
     };
+    // A native answer to a notify-only message is not relayed: it would wake its sender.
+    let since = super::envelope::now_ms().saturating_sub(ROUTE_WINDOW_MS);
+    if notice.unwrap_or_else(|| super::only_notices(store, &from.id, &session, since)) {
+        return note(super::brand::branded(
+            "A reply to a notify-only message was not relayed: its sender expects none.",
+        ));
+    }
     let alias = store
         .relay_status()
         .map(|s| s.alias)

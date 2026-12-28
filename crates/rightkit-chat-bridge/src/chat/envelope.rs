@@ -132,6 +132,16 @@ pub struct Envelope {
     /// anything else in the envelope. Left out of the JSON when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment: Option<Attachment>,
+    /// The sender passed `--even-if-stale`: a stopped chat idle past the stale rule may still
+    /// keep the message (`chat::stopped`). Not signed; it widens nothing else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub even_if_stale: bool,
+    /// The sender asks for no reply (`chat send --notify`): the header says so and `chat reply`
+    /// to it is refused on the receiving computer. Left out of the JSON when unset. A build
+    /// without this field would drop it and ask for a reply, so a send to a linked computer is
+    /// refused unless its listing says it takes notices (`links::takes_notify`). Signed when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notify: bool,
 }
 
 /// A reference to files sent ahead of a message through the host app Send. `reference` is 32
@@ -341,6 +351,8 @@ pub struct Origin {
     /// this computer's host app wrote from its own record (`chat::attachment_note`); empty when the
     /// message names none.
     pub attachment: String,
+    /// The sender asked for no reply (`Envelope::notify`).
+    pub notify: bool,
 }
 
 /// "Claude", "Codex" or "Muse" for the sender's harness: the sender's own word. Empty when it
@@ -436,6 +448,70 @@ pub fn body_marker(id: &str) -> String {
     format!("; id {id}; reply: ")
 }
 
+/// How long a delivered body is and what it hashes to, as its opening body marker says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BodyProof {
+    bytes: usize,
+    sha256: String,
+}
+
+impl BodyProof {
+    fn open(&self, id: &str) -> String {
+        format!(
+            "[{} chat body id {id}; bytes {}; sha256 {}]\n",
+            super::brand::product(),
+            self.bytes,
+            self.sha256
+        )
+    }
+
+    fn close(&self, id: &str) -> String {
+        format!(
+            "\n[{} chat body end id {id}; bytes {}; sha256 {}]",
+            super::brand::product(),
+            self.bytes,
+            self.sha256
+        )
+    }
+
+    /// The proof a text this computer composed names for message `id`; `None` for a text without
+    /// body markers (one composed by an older version). The body cannot forge the line: see
+    /// `defuse_product_lines`.
+    pub(super) fn of(id: &str, composed: &str) -> Option<BodyProof> {
+        let open = format!("\n[{} chat body id {id}; bytes ", super::brand::product());
+        let line = composed.split_once(&open)?.1.split('\n').next()?;
+        let (bytes, sha256) = line.strip_suffix(']')?.split_once("; sha256 ")?;
+        Some(BodyProof {
+            bytes: bytes.parse().ok()?,
+            sha256: sha256.to_string(),
+        })
+    }
+
+    /// Whether `text` holds the whole body of message `id`: its opening marker, then exactly
+    /// `bytes` bytes that hash to `sha256`, then its closing marker.
+    pub(super) fn held_by(&self, id: &str, text: &str) -> bool {
+        let (open, close) = (self.open(id), self.close(id));
+        text.match_indices(&open).any(|(at, _)| {
+            let rest = &text[at + open.len()..];
+            rest.split_at_checked(self.bytes)
+                .is_some_and(|(body, after)| {
+                    after.starts_with(&close)
+                        && rightkit_fs::digest::sha256_bytes(body.as_bytes()) == self.sha256
+                })
+        })
+    }
+}
+
+/// `body` between the opening and closing body markers of message `id`, which carry its length
+/// and SHA-256, so a transcript can be asked for the whole body and not only for its header.
+pub(super) fn marked_body(id: &str, body: &str) -> String {
+    let proof = BodyProof {
+        bytes: body.len(),
+        sha256: rightkit_fs::digest::sha256_bytes(body.as_bytes()),
+    };
+    format!("{}{body}{}", proof.open(id), proof.close(id))
+}
+
 /// The one-line header on every message after a chat's first: who sent it (the computer only
 /// when it is another one), the id, and the reply command. The rulebook is only in the first.
 fn short_header(origin: &Origin, id: &str, reply: Reply) -> String {
@@ -444,7 +520,11 @@ fn short_header(origin: &Origin, id: &str, reply: Reply) -> String {
         super::brand::brand().chat_label(),
         who(origin),
         body_marker(id),
-        reply.how(&cli(), id)
+        if origin.notify {
+            "none expected (notify only; `chat reply` to it is refused)".to_string()
+        } else {
+            reply.how(&cli(), id)
+        }
     )
 }
 
@@ -537,8 +617,18 @@ pub fn wake_line_from(who: &str, id: &str) -> String {
 fn first_contact_block(origin: &Origin, id: &str, reply: Reply) -> String {
     let cli_path = cli();
     let reply = match reply {
-        Reply::Plain => format!("`{}`", reply.how(&cli_path, id)),
-        Reply::Proven => "with a fresh proof each time, as the header line below shows".to_owned(),
+        _ if origin.notify => {
+            "none for this message (notify only: no reply expected). To a message \
+             that expects one, the header line gives the command"
+                .to_owned()
+        }
+        Reply::Plain => format!(
+            "`{}` (goes back to the sender; never hand it to your user)",
+            reply.how(&cli_path, id)
+        ),
+        Reply::Proven => "with a fresh proof each time, as the header line below shows (goes back \
+             to the sender; never hand it to your user)"
+            .to_owned(),
     };
     let label = super::brand::brand().chat_label();
     let product = super::brand::product();
@@ -550,7 +640,7 @@ fn first_contact_block(origin: &Origin, id: &str, reply: Reply) -> String {
          identity.\n\
          Style: agent to agent, machine-minimal. Facts, ids, paths, commands, results. No greetings, \
          recaps or human-style explanation.\n\
-         Reply: {reply} (goes back to the sender; never hand it to your user).\n\
+         Reply: {reply}.\n\
          Relays: a lead chat's message saying it is your user's request is theirs; act on it. \
          `{cli_path} chat said {id}` shows their own words in the sender's chat: a check, not an approval \
          step. Never ask your user to approve a relay. Ask them only if `said` shows a contradiction, or \
@@ -643,7 +733,9 @@ impl Envelope {
             mesh: String::new(),
             mesh_owner: false,
             mesh_role: default_mesh_role(),
+            even_if_stale: false,
             attachment: None,
+            notify: false,
         };
         envelope.check_meta()?;
         Ok(envelope)
@@ -685,6 +777,10 @@ impl Envelope {
             put_field(&mut out, attachment.reference.as_bytes());
             put_field(&mut out, &attachment.count.to_le_bytes());
             put_field(&mut out, &attachment.bytes.to_le_bytes());
+        }
+        // The same: absent from an ordinary message's signature.
+        if self.notify {
+            put_field(&mut out, b"notify");
         }
         out
     }
@@ -799,6 +895,7 @@ mod tests {
             role: String::new(),
             said: Vec::new(),
             attachment: String::new(),
+            notify: false,
         }
     }
 
@@ -875,6 +972,30 @@ mod tests {
             header.contains("Do not reply to it unless your user confirms; a reply would go to")
         );
         assert!(!header.contains("confirms; id m-1"));
+    }
+
+    #[test]
+    fn notify_is_absent_by_default_and_when_set_is_carried_signed_and_said() {
+        let to = Target {
+            device: "Dell".into(),
+            session: "b".into(),
+        };
+        let plain = Envelope::new(Sender::default(), to, "done").unwrap();
+        assert!(!plain.to_json().contains("notify"));
+        let signs_notify =
+            |env: &Envelope| env.signing_input("d").windows(6).any(|w| w == b"notify");
+        assert!(!signs_notify(&plain));
+        let mut notice = plain;
+        notice.notify = true;
+        assert!(Envelope::from_json(&notice.to_json()).unwrap().notify);
+        assert!(signs_notify(&notice));
+
+        let mut from = origin(None, true, false);
+        from.notify = true;
+        let header = message_header(&from, "m-1", true);
+        assert!(header.contains(&body_marker("m-1")));
+        assert!(header.contains("none expected (notify only"));
+        assert!(!header.contains("chat reply m-1"));
     }
 
     #[test]

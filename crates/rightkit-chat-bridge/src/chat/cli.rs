@@ -5,6 +5,7 @@
 //! ```text
 //! peers [--local] [--json]           every chat that can be messaged, here and on linked computers
 //! send `<chat>` [`<text>`…] [--file PATH]… [--from CHAT] [--stdin] [--json] [--]   everything after `--` is text
+//!   `--notify`: no reply is expected; `reply` to it is refused. Not with `--file` or `--self`.
 //! send --self [`<text>`…] [--from CHAT] [--stdin] [--json] [--]   to this computer's own QA inbox, no chat
 //! reply `<message-id>` [`<text>`…] [--file PATH]… [--stdin] [--json] [--]           answer a received message
 //!   `--file` (repeatable, #592): the files go first through @product@ Send over the device link to
@@ -225,7 +226,7 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
                 return Err(PROOF_HELP.into());
             }
             if command == "send" {
-                send(to, text, None, machine, false, Some(nonce))
+                send(to, text, None, machine, false, false, Some(nonce))
             } else {
                 reply(to, text, &[], machine, Some(nonce))
             }
@@ -472,8 +473,8 @@ List every chat that can be messaged, here and on linked computers.
 example: @cli@ chat peers"
         }
         "send" => {
-            "usage: @cli@ chat send <chat> [<text>...] [--file PATH]... [--from CHAT] [--even-if-stale] [--stdin] [--json] [--]
-       @cli@ chat send --to <chat> [--to <chat>...] [--device NAME] [--kind claude|codex|muse] [--all] [<text>...] [--from CHAT] [--stdin] [--json] [--]
+            "usage: @cli@ chat send <chat> [<text>...] [--file PATH]... [--from CHAT] [--even-if-stale] [--notify] [--stdin] [--json] [--]
+       @cli@ chat send --to <chat> [--to <chat>...] [--device NAME] [--kind claude|codex|muse] [--all] [<text>...] [--from CHAT] [--notify] [--stdin] [--json] [--]
        @cli@ chat send --self [<text>...] [--from CHAT] [--stdin] [--json] [--]
 
 Send text to a chat and print the receipt. Write agent to agent, machine-minimal: facts, ids, paths, commands, results; no greetings, recaps or human-style explanation.
@@ -484,6 +485,9 @@ A name that matches more than one chat is refused (exit 2, code ambiguous_recipi
 An idle Codex chat can receive messages within 6 hours of its last activity. An older or otherwise stale chat is refused (exit 2, code stale_recipient) unless --even-if-stale.
 The receipt names the chat it went to (name, machine, id, harness, liveness, last activity).
   --even-if-stale  send to a chat that is stale or last active more than 6 hours ago
+  --notify     no reply expected: the chat is told so and `@cli@ chat reply` to the message is
+               refused. A linked computer must run a @product@ that says it takes these, else
+               unsupported (nothing sent). Not with --file, --self or --proof
   --to CHAT      a chat to send to; repeat it for several
   --device NAME  every chat on that computer (a link's name, or this one's)
   --kind KIND    every chat of that kind (claude, codex, antigravity or muse)
@@ -732,7 +736,7 @@ example: @cli@ chat receipt 7f3a9c"
 }
 
 const SEND_USAGE: &str = "send needs <chat> and text: @cli@ chat send <chat> [<text>…] \
-     [--from CHAT] [--even-if-stale] [--stdin] [--json] [--]; or --to/--device/--kind/--all with text; \
+     [--from CHAT] [--even-if-stale] [--notify] [--stdin] [--json] [--]; or --to/--device/--kind/--all with text; \
      or --self with text";
 const CONFIRM_USAGE: &str =
     "confirm needs: @cli@ chat confirm <message-id> --summary \"<exact intended action>\" [--json]";
@@ -958,11 +962,20 @@ fn peers(local: bool, machine: bool) -> Result<(), String> {
     // One sweep of the local chat folders for the whole answer (#560: this listing swept them up to
     // three times, and a linked computer asks for it about once a minute).
     let sessions = roster::local_sessions(&store);
-    let list = if local {
+    let mut list = if local {
         chat::local_peers_from(&store, &me, &sessions)
     } else {
         chat::listed_peers(&store, &me, mesh::PEERS_WAIT)
     };
+    // App-owned threads, only those whose scope shows them to the chat this command runs in.
+    let viewer = chat::identify(&sessions, &|name| std::env::var(name).ok(), None)
+        .ok()
+        .filter(|caller| caller.detected);
+    list.extend(chat::return_address::listed(
+        &store,
+        &me,
+        viewer.as_ref().map(|caller| caller.id.as_str()),
+    ));
     let liveness = |id: &str| {
         sessions
             .iter()
@@ -973,7 +986,7 @@ fn peers(local: bool, machine: bool) -> Result<(), String> {
     // The liveness a row carries: this computer's sweep for a local chat, the linked computer's
     // own report for a remote one (#621 kept `unknown` for a row with no report).
     let live_of = |peer: &chat::Peer| -> String {
-        if peer.local {
+        if peer.local && peer.kind != chat::return_address::KIND {
             liveness(&peer.session)
         } else if peer.liveness.is_empty() {
             "unknown".to_string()
@@ -1214,6 +1227,7 @@ fn send(
     from: Option<&str>,
     machine: bool,
     even_if_stale: bool,
+    notify: bool,
     proof: Option<&str>,
 ) -> Result<(), String> {
     let (store, me) = open()?;
@@ -1230,16 +1244,32 @@ fn send(
     if let Some(nonce) = proof {
         chat::thread_proof::verify(&store, &from, &id, "send", nonce, to, text)?;
     }
-    match chat::send_text_checked_from_roster_traced(
-        &store,
-        &me,
-        &from,
-        to,
-        text,
-        even_if_stale,
-        &sessions,
-        &id,
-    ) {
+    let sent = if notify {
+        chat::send_notify_from_roster_traced(
+            &store,
+            &me,
+            &from,
+            to,
+            chat::Notice {
+                text,
+                id: &id,
+                even_if_stale,
+            },
+            &sessions,
+        )
+    } else {
+        chat::send_text_checked_from_roster_traced(
+            &store,
+            &me,
+            &from,
+            to,
+            text,
+            even_if_stale,
+            &sessions,
+            &id,
+        )
+    };
+    match sent {
         Ok(outcome) => finish(&outcome, machine),
         // A name that matches no chat is refused with the chats near it listed (exit 2).
         Err(e @ (chat::ChatError::NotFound(_) | chat::ChatError::Invalid(_))) => {
@@ -1304,6 +1334,12 @@ fn send_command(args: Vec<String>, machine: bool) -> Result<(), String> {
     let machine = machine || p.flag("--json");
     let from = p.value("--from");
     let even_if_stale = p.flag("--even-if-stale");
+    let notify = p.flag("--notify");
+    if notify && (p.flag("--self") || !p.files().is_empty()) {
+        return Err(
+            "--notify goes with a text send to a chat: not with --file or --self".to_string(),
+        );
+    }
     let files = p.files();
     if p.flag("--self") {
         if !picks.is_empty() {
@@ -1366,10 +1402,18 @@ fn send_command(args: Vec<String>, machine: bool) -> Result<(), String> {
         let to = p.positional.first().cloned().ok_or_else(|| t(SEND_USAGE))?;
         p.positional.remove(0);
         let text = p.text()?;
-        return send(&to, &text, from.as_deref(), machine, even_if_stale, None);
+        return send(
+            &to,
+            &text,
+            from.as_deref(),
+            machine,
+            even_if_stale,
+            notify,
+            None,
+        );
     }
     let text = p.text()?;
-    broadcast_to(picks, &text, from.as_deref(), machine)
+    broadcast_to(picks, &text, from.as_deref(), machine, notify)
 }
 
 /// `send`'s arguments. `--to`, `--device`, `--kind` and `--all` are selectors only among the
@@ -1429,7 +1473,10 @@ fn parse_send(args: Vec<String>) -> Result<(Vec<Pick>, Parsed), String> {
             p.values.push((arg, value));
             continue;
         }
-        if arg == "--json" || arg == "--stdin" || arg == "--even-if-stale" {
+        if matches!(
+            arg.as_str(),
+            "--json" | "--stdin" | "--even-if-stale" | "--notify"
+        ) {
             p.flags.push(arg);
             continue;
         }
@@ -1456,6 +1503,7 @@ fn broadcast_to(
     text: &str,
     from: Option<&str>,
     machine: bool,
+    notify: bool,
 ) -> Result<(), String> {
     let (store, me) = open()?;
     let id = chat::new_trace_id();
@@ -1469,7 +1517,12 @@ fn broadcast_to(
     })
     .map_err(|e| trace_cli_error(&e, &id, machine))?;
     chat::trace_sender_proof(&store, &id);
-    let outcomes = chat::broadcast_from_roster_traced(
+    let broadcast = if notify {
+        chat::broadcast_notify_from_roster_traced
+    } else {
+        chat::broadcast_from_roster_traced
+    };
+    let outcomes = broadcast(
         &store,
         &me,
         &from,
@@ -1587,9 +1640,7 @@ fn reply(
     let trace_id = chat::new_trace_id();
     chat::trace::begin(&store, &trace_id);
     let (from, to, answered) = chat::trace_result(&store, &trace_id, "reply.lookup", || {
-        let route = store
-            .reply_route(id.trim())
-            .ok_or("no route for that message id (routes are kept 30 days)")?;
+        let route = chat::answerable_route(&store, id.trim())?;
         let sessions = roster::local_sessions(&store);
         // A Codex chat is not always in the local roster; look it up by its thread id.
         let known = sessions
@@ -2666,8 +2717,12 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
         let rows: Vec<Value> = shown
             .iter()
             .map(|e| {
-                json!({"id": e.env.id, "seq": e.seq, "from": e.env.from.name,
-                       "body": e.env.body})
+                let mut row = json!({"id": e.env.id, "seq": e.seq, "from": e.env.from.name,
+                                     "body": e.env.body});
+                if e.env.notify {
+                    row["notify"] = json!(true);
+                }
+                row
             })
             .collect();
         let receipt_rows: Vec<Value> = updates.iter().map(receipt_row).collect();
@@ -2686,7 +2741,12 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
         println!("No unread messages.");
     }
     for entry in &shown {
-        println!("{}\n{}\n", entry.env.from.name, entry.env.body);
+        let mark = if entry.env.notify {
+            " (notify only: no reply expected)"
+        } else {
+            ""
+        };
+        println!("{}{mark}\n{}\n", entry.env.from.name, entry.env.body);
     }
     for body in &dropped {
         println!(

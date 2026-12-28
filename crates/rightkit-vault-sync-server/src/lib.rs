@@ -17,6 +17,7 @@ pub mod auth;
 pub mod blobs;
 pub mod crypto;
 pub mod error;
+pub mod ledger;
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub mod selfhost;
 pub mod service;
@@ -42,6 +43,7 @@ pub use crypto::{
     DalekVerifier, Ed25519StrictVector, Ed25519Verifier, WebAuthnAlg,
 };
 pub use error::{Result, ServerError};
+pub use ledger::{FileCaps, FileLedger, LedgerFile, MemoryFileLedger, LEDGER_SCHEMA_SQL};
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub use selfhost::{
     parse_public_origin, serve as serve_selfhost, serve_with_clock as serve_selfhost_with_clock,
@@ -52,12 +54,12 @@ pub use selfhost::{
     MAX_COMPACT_HOURS, MAX_CONCURRENT_FILE_UPLOADS, MAX_OPEN_CONNECTIONS, MIN_SYNC_JWT_SECRET_LEN,
 };
 pub use service::{
-    apply_cors_headers, eval_cors_plan, is_within_quota_rank, parse_allowed_origin,
-    parse_web_origins, AdmittedRecoverySession, AdmittedRoute, CheckpointListResponse,
-    CheckpointPutResponse, CorsPlan, DeviceChallengeResponse, DeviceSessionResponse,
-    EraseAccountResponse, FileDeleteResponse, FileListResponse, FileStoreResponse, HealthResponse,
-    HealthV1Response, HttpRequest, HttpResponse, LogOutcome, LogWrite, OwnerClaimResponse,
-    PairCaller, PairDeleteResponse, PairMessageWire, PairMessagesResponse, PairOpenResponse,
+    apply_cors_headers, eval_cors_plan, parse_allowed_origin, parse_web_origins,
+    AdmittedRecoverySession, AdmittedRoute, CheckpointListResponse, CheckpointPutResponse,
+    CorsPlan, DeviceChallengeResponse, DeviceSessionResponse, EraseAccountResponse,
+    FileDeleteResponse, FileListResponse, FileStoreResponse, HealthResponse, HealthV1Response,
+    HttpRequest, HttpResponse, LogOutcome, LogWrite, OwnerClaimResponse, PairCaller,
+    PairDeleteResponse, PairMessageWire, PairMessagesResponse, PairOpenResponse,
     PairPostMessageResponse, RecoveryBundleResponse, RecoveryChallengeResponse,
     RecoveryEnrollResponse, RecoveryRegisterResponse, RecoverySessionResponse,
     RecoveryWebAuthnChallengeResponse, RosterAppendResponse, RosterListResponse, RouteHeaders,

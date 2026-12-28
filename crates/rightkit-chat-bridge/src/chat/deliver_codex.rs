@@ -816,27 +816,34 @@ fn hooks_running() -> bool {
 /// and not the user, how to reply), with the full host app Chat introduction on the thread's
 /// first message, then the body. The sender's labels are its own claims; the machine is
 /// stamped by this computer, and the reply route is the opaque message id.
+/// The body is between its body markers, which the hook asks the chat's transcript for.
 pub(super) fn thread_text(env: &Envelope) -> String {
-    thread_text_as(env, |origin, id, first| {
+    thread_text_as(env, super::envelope::marked_body, |origin, id, first| {
         super::envelope::proven_header(origin, id, first, false)
     })
 }
 
 /// `thread_text` for a harness whose chats cannot send with a proof.
 pub(super) fn hook_text(env: &Envelope) -> String {
-    thread_text_as(env, super::envelope::message_header)
+    thread_text_as(env, unmarked, super::envelope::message_header)
 }
 
 /// `thread_text` for a message that shows as a visible turn: the user's stamped words are left
 /// out (they belong in hidden context only; `said` still reads them).
 fn visible_thread_text(env: &Envelope) -> String {
-    thread_text_as(env, |origin, id, first| {
+    thread_text_as(env, unmarked, |origin, id, first| {
         super::envelope::proven_header(origin, id, first, true)
     })
 }
 
+/// A body nothing confirms from a transcript goes without body markers.
+fn unmarked(_id: &str, body: &str) -> String {
+    body.to_string()
+}
+
 fn thread_text_as(
     env: &Envelope,
+    body: fn(&str, &str) -> String,
     header: impl Fn(&super::envelope::Origin, &str, bool) -> String,
 ) -> String {
     let id: String = shim::env_id(env)
@@ -848,7 +855,10 @@ fn thread_text_as(
         return format!(
             "{}\n{}",
             super::envelope::chatgpt_header(&id),
-            super::envelope::defuse_product_lines(shim::env_text(env))
+            body(
+                &id,
+                &super::envelope::defuse_product_lines(shim::env_text(env))
+            )
         );
     }
     let origin = super::origin_of(env);
@@ -856,7 +866,10 @@ fn thread_text_as(
     format!(
         "{}\n{}",
         header(&origin, &id, first),
-        super::envelope::defuse_product_lines(shim::env_text(env))
+        body(
+            &id,
+            &super::envelope::defuse_product_lines(shim::env_text(env))
+        )
     )
 }
 

@@ -16,6 +16,8 @@
 )]
 
 #[cfg(target_arch = "wasm32")]
+mod d1_ledger;
+#[cfg(target_arch = "wasm32")]
 mod d1_store;
 #[cfg(target_arch = "wasm32")]
 mod entry;

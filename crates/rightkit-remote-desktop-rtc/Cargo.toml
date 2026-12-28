@@ -1,0 +1,29 @@
+[package]
+publish = false
+name = "rightkit-remote-desktop-rtc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "WebRTC peer for remote desktop: one H.264 track, a reliable control channel and a lossy pointer channel, STUN and TURN candidates and ICE restart, in pure Rust on str0m."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["webrtc", "remote-desktop", "turn", "ice"]
+categories = ["network-programming"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_remote_desktop_rtc"
+path = "src/lib.rs"
+
+[dependencies]
+getrandom = "0.4"
+str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
+turn-client-proto = "0.8.0"
+
+[dev-dependencies]
+turn-server-proto = "0.8.0"
+
+[package.metadata.rightkit]
+continuous = true
+continuous_reason = "a Peer owns one engine thread and one reader thread per bound address for the length of a session; all are joined on drop"

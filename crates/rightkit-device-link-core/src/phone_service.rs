@@ -271,6 +271,61 @@ impl Phone {
         self.policy.admin_allowed(device_id, pairing_id)
     }
 
+    /// Switch this phone's terminal on or off. Only the stored choice: the host that switches it
+    /// off also closes the phone's connections, which ends an open terminal.
+    pub fn set_terminal_access(
+        &self,
+        device_id: &str,
+        pairing_id: &str,
+        allow: bool,
+    ) -> Result<(), PhoneError> {
+        self.policy.set_terminal(device_id, pairing_id, allow)
+    }
+
+    pub fn terminal_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
+        self.policy.terminal_allowed(device_id, pairing_id)
+    }
+
+    /// Switch the relay for this phone's remote desktop.
+    pub fn set_desktop_relay(
+        &self,
+        device_id: &str,
+        pairing_id: &str,
+        allow: bool,
+    ) -> Result<(), PhoneError> {
+        self.policy.set_desktop_relay(device_id, pairing_id, allow)
+    }
+
+    /// Whether the owner switched the relay on for this pairing.
+    pub fn desktop_relay_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
+        self.policy.desktop_relay_allowed(device_id, pairing_id)
+    }
+
+    /// Set or remove the owner's signaling Worker address.
+    pub fn set_relay_worker(&self, address: Option<&str>) -> Result<(), PhoneError> {
+        self.policy.set_relay_worker(address)
+    }
+
+    /// The owner's signaling Worker address, or none.
+    pub fn relay_worker(&self) -> Option<String> {
+        self.policy.relay_worker()
+    }
+
+    /// Switch this phone's remote desktop on or off.
+    pub fn set_desktop_access(
+        &self,
+        device_id: &str,
+        pairing_id: &str,
+        allow: bool,
+    ) -> Result<(), PhoneError> {
+        self.policy.set_desktop(device_id, pairing_id, allow)
+    }
+
+    /// Whether the owner switched remote desktop on for this pairing.
+    pub fn desktop_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
+        self.policy.desktop_allowed(device_id, pairing_id)
+    }
+
     pub fn handle(
         &self,
         caller: &Caller,
@@ -319,6 +374,9 @@ impl Phone {
                     "access": { "read": access.read.as_str(), "send": access.send.as_str() },
                     "methods": self.names.methods,
                     "browser": { "enabled": self.host.browser_enabled() },
+                    "terminal": {
+                        "allowed": self.terminal_allowed(&caller.device_id, &caller.pairing_id),
+                    },
                     "admin": {
                         "allowed": self.admin_allowed(&caller.device_id, &caller.pairing_id),
                         "elevation": lock(&self.elevator).mode(),

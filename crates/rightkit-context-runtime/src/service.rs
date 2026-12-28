@@ -2476,6 +2476,9 @@ impl EndpointHandler {
         if !lifecycle_control().admission_open() {
             return ResidentAnswerV1::failure("draining", "resident is shutting down", true);
         }
+        if request.op == ResidentOp::Embed {
+            return Self::embed(request.args);
+        }
         let Some(store) = resident_store() else {
             return ResidentAnswerV1::failure("starting", "the memory store is not open yet", true);
         };
@@ -2500,6 +2503,45 @@ impl EndpointHandler {
                     &args.to_string(),
                 ))
             }
+            ResidentOp::Embed => Self::embed(args),
+        }
+    }
+
+    fn embed(args: serde_json::Value) -> rightkit_context_protocol::ResidentAnswerV1 {
+        use rightkit_context_protocol::{
+            EmbedArgs, EmbedDataV1, EmbedRole, ResidentAnswerV1, EMBED_MAX_TEXTS,
+            EMBED_MAX_TEXT_BYTES,
+        };
+        let args: EmbedArgs = match serde_json::from_value(args) {
+            Ok(args) => args,
+            Err(error) => {
+                return ResidentAnswerV1::failure("bad_request", error.to_string(), false);
+            }
+        };
+        if args.texts.is_empty()
+            || args.texts.len() > EMBED_MAX_TEXTS
+            || args
+                .texts
+                .iter()
+                .any(|text| text.is_empty() || text.len() > EMBED_MAX_TEXT_BYTES)
+        {
+            return ResidentAnswerV1::failure(
+                "bad_request",
+                "embed takes 1 to 32 texts of 1 to 8192 bytes",
+                false,
+            );
+        }
+        let query = args.role == EmbedRole::Query;
+        match crate::resident_model::embed_for_client(&args.texts, query, args.load) {
+            Ok((pipeline, vectors)) => {
+                match serde_json::to_value(EmbedDataV1 { pipeline, vectors }) {
+                    Ok(data) => ResidentAnswerV1::success(data),
+                    Err(error) => {
+                        ResidentAnswerV1::failure("operation_failed", error.to_string(), false)
+                    }
+                }
+            }
+            Err((code, message, retryable)) => ResidentAnswerV1::failure(code, message, retryable),
         }
     }
 
@@ -2677,4 +2719,36 @@ pub fn start_endpoint(state_root: &Path) -> Result<Endpoint, String> {
         .map_err(|error| format!("start resident endpoint: {error}"))?;
     emit_lifecycle("ready", Some("endpoint"));
     Ok(Endpoint { hosted })
+}
+
+#[cfg(test)]
+mod embed_endpoint_tests {
+    use super::*;
+    use rightkit_context_protocol::{ResidentOp, ResidentRequestV1, EMBED_MAX_TEXTS};
+
+    fn code(args: serde_json::Value) -> String {
+        let request = ResidentRequestV1::new(ResidentOp::Embed, args);
+        let params = serde_json::to_value(request).unwrap();
+        let answer = EndpointHandler.answer("embed", &params);
+        assert!(!answer.ok);
+        answer.error.unwrap().code
+    }
+
+    #[test]
+    fn out_of_bounds_is_refused_and_no_model_answers_without_waiting() {
+        let many = vec!["a"; EMBED_MAX_TEXTS + 1];
+        let long = "a".repeat(9000);
+        for texts in [
+            serde_json::json!([]),
+            serde_json::json!(many),
+            serde_json::json!([long]),
+        ] {
+            assert_eq!(
+                code(serde_json::json!({"role": "query", "texts": texts})),
+                "bad_request"
+            );
+        }
+        let answered = code(serde_json::json!({"role": "query", "texts": ["tax"]}));
+        assert!(answered.starts_with("embed_"), "{answered}");
+    }
 }

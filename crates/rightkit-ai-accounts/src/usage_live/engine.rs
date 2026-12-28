@@ -245,6 +245,11 @@ pub fn backoff_seconds(consecutive: u32) -> u64 {
     (BACKOFF_FLOOR_SECONDS << doublings).min(BACKOFF_CEILING_SECONDS)
 }
 
+/// Whether the timer asks for a poll: never while timed polling is off.
+fn timed_poll_due(now: u64, started: u64, span: u64, timed: bool) -> bool {
+    timed && now >= started.saturating_add(span)
+}
+
 pub struct UsageEngine {
     host: &'static dyn UsageHost,
     config: UsageConfig,
@@ -265,6 +270,7 @@ pub struct UsageEngine {
     account_sig: Mutex<String>,
     refreshing: [AtomicBool; 2],
     refreshes: [AtomicU32; 2],
+    forgotten: [AtomicU64; 2],
 }
 
 impl UsageEngine {
@@ -293,6 +299,7 @@ impl UsageEngine {
             account_sig: Mutex::new(String::new()),
             refreshing: [AtomicBool::new(false), AtomicBool::new(false)],
             refreshes: [AtomicU32::new(0), AtomicU32::new(0)],
+            forgotten: [AtomicU64::new(0), AtomicU64::new(0)],
         }
     }
 
@@ -356,7 +363,9 @@ impl UsageEngine {
         self.refresh_now();
     }
 
+    /// Drops a provider's readings. An answer still on its way from before is not kept.
     pub fn forget(&self, provider: Provider) {
+        self.forgotten[provider.index()].fetch_add(1, Ordering::SeqCst);
         lock(&self.usage)[provider.index()] = Usage::waiting();
         match provider {
             Provider::Claude => {
@@ -710,9 +719,8 @@ impl UsageEngine {
         !*guard
     }
 
-    fn pause(&self) -> Pause {
+    fn pause(&self, mut seen: Option<String>) -> Pause {
         let started = now_secs();
-        let mut seen = self.desktop_account();
         loop {
             if !self.wait(WATCH_SECONDS) {
                 return Pause::Stopped;
@@ -730,7 +738,12 @@ impl UsageEngine {
             } else {
                 self.config.poll_seconds
             };
-            if now_secs() >= started + span && self.host.on(Toggle::TimedPolling) {
+            if timed_poll_due(
+                now_secs(),
+                started,
+                span,
+                self.host.on(Toggle::TimedPolling),
+            ) {
                 return Pause::Due(span);
             }
         }
@@ -760,6 +773,7 @@ impl UsageEngine {
         let mut due = 0;
         loop {
             let now = now_secs();
+            let polled_account = self.desktop_account();
             let mut changed = false;
             for provider in Provider::ALL {
                 if only_claude && provider != Provider::Claude {
@@ -770,6 +784,7 @@ impl UsageEngine {
                     continue;
                 }
                 self.server_retry.store(0, Ordering::Relaxed);
+                let asked = self.forgotten[provider.index()].load(Ordering::SeqCst);
                 self.set_refreshing(provider.index(), now >= tracker.backoff_until);
                 let outcome = match provider {
                     Provider::Claude => self.poll_claude(now, tracker),
@@ -799,10 +814,13 @@ impl UsageEngine {
                     saved_backoff[provider.index()] = tracker.backoff_until;
                     self.save_backoff(saved_backoff);
                 }
+                let mut all = lock(&self.usage);
+                if self.forgotten[provider.index()].load(Ordering::SeqCst) != asked {
+                    continue;
+                }
                 if provider == Provider::Codex && next.status == Status::Ok {
                     self.save_last_codex(&next);
                 }
-                let mut all = lock(&self.usage);
                 if all[provider.index()] != next {
                     self.host.log(
                         "usage_reading",
@@ -823,7 +841,7 @@ impl UsageEngine {
                 self.host.changed();
             }
             due = 0;
-            match self.pause() {
+            match self.pause(polled_account) {
                 Pause::Stopped => return,
                 Pause::Due(span) => {
                     only_claude = false;
@@ -1638,5 +1656,17 @@ mod session_tests {
         assert_eq!(session.state(), SessionState::Waiting);
         session.working = false;
         assert_eq!(session.state(), SessionState::Waiting);
+    }
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::timed_poll_due;
+
+    #[test]
+    fn a_timed_poll_waits_its_span_and_never_comes_when_switched_off() {
+        assert!(!timed_poll_due(159, 100, 60, true));
+        assert!(timed_poll_due(160, 100, 60, true));
+        assert!(!timed_poll_due(u64::MAX, 100, 60, false));
     }
 }

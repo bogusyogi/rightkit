@@ -116,13 +116,84 @@ pub fn spawn_heartbeat_named(
     options: HeartbeatOptions,
     stop: StopToken,
     state: impl Fn() -> Value + Send + 'static,
-    mut on_error: impl FnMut(&io::Error) + Send + 'static,
+    on_error: impl FnMut(&io::Error) + Send + 'static,
 ) -> io::Result<JoinHandle<()>> {
-    let poll = options
-        .poll
+    let poll = options.poll_within_interval();
+    heartbeat_thread(
+        thread_name,
+        path,
+        options.interval,
+        state,
+        on_error,
+        move |_, _| stop.wait(poll).is_some(),
+    )
+}
+
+/// [`spawn_heartbeat_named`] that does not poll: it sleeps until the next write is due or until
+/// `due_in` says the state will change by itself, and looks early on [`StopSource::nudge`], which
+/// the owner of the state calls on every other change. `options.poll` is only the retry after a
+/// failed write.
+///
+/// [`StopSource::nudge`]: crate::stop::StopSource::nudge
+pub fn spawn_heartbeat_on_deadlines(
+    thread_name: &str,
+    path: PathBuf,
+    options: HeartbeatOptions,
+    stop: StopToken,
+    state: impl Fn() -> Value + Send + 'static,
+    due_in: impl Fn() -> Option<Duration> + Send + 'static,
+    on_error: impl FnMut(&io::Error) + Send + 'static,
+) -> io::Result<JoinHandle<()>> {
+    let mut seen = 0;
+    heartbeat_thread(
+        thread_name,
+        path,
+        options.interval,
+        state,
+        on_error,
+        move |since_write, failed| {
+            let wait = next_look(since_write, failed, options, due_in());
+            stop.wait_or_nudge(&mut seen, wait).is_some()
+        },
+    )
+}
+
+impl HeartbeatOptions {
+    fn poll_within_interval(self) -> Duration {
+        self.poll
+            .max(Duration::from_millis(1))
+            .min(self.interval.max(Duration::from_millis(1)))
+    }
+}
+
+/// How long a deadline heartbeat may sleep: to the next liveness write or the state's own next
+/// change, whichever is first; after a failed write, one poll.
+fn next_look(
+    since_write: Option<Duration>,
+    failed: bool,
+    options: HeartbeatOptions,
+    due_in: Option<Duration>,
+) -> Duration {
+    let poll = options.poll_within_interval();
+    let beat = match since_write {
+        Some(since) if !failed => options.interval.saturating_sub(since),
+        _ => poll,
+    };
+    due_in
+        .map_or(beat, |due| beat.min(due))
         .max(Duration::from_millis(1))
-        .min(options.interval.max(Duration::from_millis(1)));
-    let interval = options.interval;
+}
+
+/// The write loop; `pause` gets the age of the last write and whether the latest one failed, and
+/// returns true to end.
+fn heartbeat_thread(
+    thread_name: &str,
+    path: PathBuf,
+    interval: Duration,
+    state: impl Fn() -> Value + Send + 'static,
+    mut on_error: impl FnMut(&io::Error) + Send + 'static,
+    mut pause: impl FnMut(Option<Duration>, bool) -> bool + Send + 'static,
+) -> io::Result<JoinHandle<()>> {
     std::thread::Builder::new()
         .name(thread_name.into())
         .spawn(move || {
@@ -131,16 +202,20 @@ pub fn spawn_heartbeat_named(
                 let now_state = state();
                 let changed = last.as_ref().is_none_or(|(v, _)| *v != now_state);
                 let due = last.as_ref().is_none_or(|(_, at)| at.elapsed() >= interval);
+                let mut failed = false;
                 if changed || due {
                     let written = serde_json::to_vec(&heartbeat_record(now_state.clone()))
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
                         .and_then(|body| write_atomic_with(&path, &body, changed));
                     match written {
                         Ok(()) => last = Some((now_state, std::time::Instant::now())),
-                        Err(e) => on_error(&e),
+                        Err(e) => {
+                            failed = true;
+                            on_error(&e);
+                        }
                     }
                 }
-                if stop.wait(poll).is_some() {
+                if pause(last.as_ref().map(|(_, at)| at.elapsed()), failed) {
                     break;
                 }
             }
@@ -258,6 +333,23 @@ mod tests {
             at_stop,
             "no tick after the stop"
         );
+    }
+
+    #[test]
+    fn a_deadline_heartbeat_sleeps_to_the_nearest_deadline() {
+        let secs = Duration::from_secs;
+        let options = HeartbeatOptions::default();
+        assert_eq!(next_look(Some(secs(2)), false, options, None), secs(3));
+        assert_eq!(
+            next_look(Some(secs(2)), false, options, Some(secs(1))),
+            secs(1)
+        );
+        assert_eq!(
+            next_look(Some(secs(2)), false, options, Some(secs(30))),
+            secs(3)
+        );
+        assert_eq!(next_look(Some(secs(9)), true, options, None), secs(1));
+        assert_eq!(next_look(None, true, options, None), secs(1));
     }
 
     #[test]

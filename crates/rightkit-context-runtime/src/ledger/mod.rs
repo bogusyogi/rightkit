@@ -14,6 +14,7 @@ pub mod index;
 pub mod limits;
 pub mod link_projection;
 pub mod outline;
+pub mod pilot;
 pub mod policy;
 pub mod provider;
 pub mod query;

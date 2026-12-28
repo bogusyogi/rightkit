@@ -538,6 +538,7 @@ pub fn query_verb(query: &[String], cwd: Option<&Path>) -> Option<Result<Value, 
         "read_exact",
         "list",
         "evidence",
+        "check-docs",
     ];
     if !known.contains(&verb) {
         return None;
@@ -558,6 +559,8 @@ pub fn query_verb(query: &[String], cwd: Option<&Path>) -> Option<Result<Value, 
         "confirm" => confirm(&root, words),
         "read_exact" => blueprint_reads::read_exact(&root, words),
         "list" => blueprint_reads::list(&root, words),
+        "check-docs" => crate::blueprint_documents::check_documents(&root)
+            .and_then(|report| serde_json::to_value(report).map_err(|error| error.to_string())),
         _ => blueprint_reads::evidence(&root, words),
     })
 }

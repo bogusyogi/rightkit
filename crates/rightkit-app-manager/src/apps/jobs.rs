@@ -249,3 +249,37 @@ impl UpdateJob {
         }
     }
 }
+
+#[cfg(test)]
+mod one_flight_tests {
+    use super::*;
+
+    #[test]
+    fn a_job_asked_for_while_it_runs_is_not_started_again() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (ran, runs) = std::sync::mpsc::channel();
+        let first = ran.clone();
+        run_exclusive(&BUSY, move || {
+            let _ = held.recv();
+            let _ = first.send(1);
+        });
+        let second = ran.clone();
+        run_exclusive(&BUSY, move || {
+            let _ = second.send(2);
+        });
+        release.send(()).expect("release");
+        let wait = std::time::Duration::from_secs(5);
+        assert_eq!(runs.recv_timeout(wait), Ok(1));
+        for _ in 0..1000 {
+            if !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        run_exclusive(&BUSY, move || {
+            let _ = ran.send(3);
+        });
+        assert_eq!(runs.recv_timeout(wait), Ok(3));
+    }
+}

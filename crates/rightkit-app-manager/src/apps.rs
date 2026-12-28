@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// One numbered inventory read shared by the views that only show apps.
+pub mod generation;
 /// One-at-a-time job flags and the icon queue behind an Apps page.
 pub mod jobs;
 /// A read-only registry view the host supplies (Windows leftovers and startup items).

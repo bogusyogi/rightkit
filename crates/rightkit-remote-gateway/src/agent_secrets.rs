@@ -1909,6 +1909,7 @@ fn done(field: &str, host: &str, landed: &Landed) -> Value {
 /// `observe`) names the field; only the password (and a card field) is typed, never a username.
 pub fn login_fill(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
     // Nothing types, launches or takes focus while the user holds the screen (spot takeover, #355).
+    let _running = crate::take_over::enter()?;
     super::screen::user_in_control()?;
     local_only(origin, "login.fill")?;
     settings.require_logins()?;
@@ -2087,6 +2088,7 @@ fn card_value(store: &rightkit_credentials::Store, id: &str, field: &str) -> Res
 /// purchase; when it may have typed something its message says the outcome is unknown.
 pub fn payment_fill(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
     // Nothing types, launches or takes focus while the user holds the screen (spot takeover, #355).
+    let _running = crate::take_over::enter()?;
     super::screen::user_in_control()?;
     local_only(origin, "payment.fill")?;
     settings.require_payments()?;

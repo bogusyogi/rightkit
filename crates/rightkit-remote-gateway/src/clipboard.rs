@@ -35,6 +35,7 @@ pub fn read(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> 
     settings.require_clipboard()?;
     // While the user has taken over a region of the screen the clipboard may hold what they just
     // copied there: nothing is read (the same rule as the screen tools).
+    let _running = crate::take_over::enter()?;
     screen::user_in_control()?;
     let approval = match &args["approval"] {
         Value::Null => None,

@@ -36,10 +36,42 @@ pub enum ResidentOp {
     AdaptObservation,
     /// The committed end cursor of one session's transcript stream (`membrane transcript append`).
     TranscriptTip,
+    /// Vectors of the caller's texts from the resident's one search model: args [`EmbedArgs`],
+    /// answer [`EmbedDataV1`]. Answers `embed_busy` at once while the model loads or is occupied.
+    Embed,
+}
+
+/// Most texts one [`ResidentOp::Embed`] request carries.
+pub const EMBED_MAX_TEXTS: usize = 32;
+/// Longest single text of a [`ResidentOp::Embed`] request, in bytes.
+pub const EMBED_MAX_TEXT_BYTES: usize = 8 * 1024;
+
+/// How the model should read a text: queries and documents are embedded differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbedRole {
+    Query,
+    Document,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmbedArgs {
+    pub role: EmbedRole,
+    pub texts: Vec<String>,
+    /// The caller's own switch is on, so an unloaded model may be loaded for later requests.
+    #[serde(default)]
+    pub load: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmbedDataV1 {
+    pub pipeline: String,
+    pub vectors: Vec<Vec<f32>>,
 }
 
 impl ResidentOp {
-    pub const ALL: [ResidentOp; 10] = [
+    pub const ALL: [ResidentOp; 11] = [
         ResidentOp::Pull,
         ResidentOp::Push,
         ResidentOp::Blueprint,
@@ -50,6 +82,7 @@ impl ResidentOp {
         ResidentOp::AdaptOperator,
         ResidentOp::AdaptObservation,
         ResidentOp::TranscriptTip,
+        ResidentOp::Embed,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -64,6 +97,7 @@ impl ResidentOp {
             ResidentOp::AdaptOperator => "adapt_operator",
             ResidentOp::AdaptObservation => "adapt_observation",
             ResidentOp::TranscriptTip => "transcript_tip",
+            ResidentOp::Embed => "embed",
         }
     }
 

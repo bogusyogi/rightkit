@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use rightkit_hotkeys::windows::GlobalHotkeys;
 use rightkit_hotkeys::{Chord, ChordSlots, Platform, portable};
 
+use crate::display_off;
 use crate::window_layout::{ALL, Action, apply};
 
 /// What the application supplies.
@@ -83,6 +84,9 @@ impl WindowShortcuts {
 
     /// Records the shortcut chosen for the action `id`. False for an unknown id or shortcut.
     pub fn choose(&self, chosen: &mut Vec<String>, id: &str, shortcut: &str) -> bool {
+        if id == display_off::ACTION_ID {
+            return portable::choose(chosen, id, shortcut, "");
+        }
         let Some(action) = Action::from_id(id) else {
             return false;
         };
@@ -98,9 +102,11 @@ impl WindowShortcuts {
         portable::is_for(entry, self.host.extra_id())
     }
 
-    /// Clears every window shortcut; the extra one stays.
+    /// Clears every window shortcut; the extra one and display sleep stay.
     pub fn clear_windows(&self, chosen: &mut Vec<String>) {
-        chosen.retain(|entry| self.is_extra(entry));
+        chosen.retain(|entry| {
+            self.is_extra(entry) || portable::is_for(entry, display_off::ACTION_ID)
+        });
     }
 
     /// `{"shortcut","display","error"}` of the extra shortcut.
@@ -127,7 +133,8 @@ impl WindowShortcuts {
         )
     }
 
-    /// `{"enabled","actions":[...]}` with one entry per action.
+    /// `{"enabled","actions":[...],"displayOff":{...}}` with one entry per action and the display
+    /// sleep shortcut.
     pub fn state_json(&self, chosen: &[String]) -> String {
         let refused = self
             .refused
@@ -161,7 +168,21 @@ impl WindowShortcuts {
                 quoted(error),
             ));
         }
-        out.push_str("]}");
+        let (shortcut, display) = portable::chosen(chosen, display_off::ACTION_ID)
+            .and_then(portable::parse)
+            .map(|chord| texts(&chord))
+            .unwrap_or_default();
+        let error = if display_off::windows::refused() {
+            self.host.refused_error()
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "],\"displayOff\":{{\"shortcut\":{},\"display\":{},\"error\":{}}}}}",
+            quoted(&shortcut),
+            quoted(&display),
+            quoted(error),
+        ));
         out
     }
 

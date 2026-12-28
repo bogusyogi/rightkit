@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-remote-desktop-win",
+  "capabilities": [
+    {
+      "capability": "windows-remote-desktop-host",
+      "summary": "Capture, H.264 encode and input injection for an interactive remote desktop on the Windows console session",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

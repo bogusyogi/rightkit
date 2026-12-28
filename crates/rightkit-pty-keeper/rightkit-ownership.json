@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-pty-keeper",
+  "capabilities": [
+    {
+      "capability": "pty-session-keeper",
+      "summary": "Named shell sessions kept in the user's own process over rightkit-pty: explicit new and resume, bounded scrollback and session count, off by default; declaration-only detection",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

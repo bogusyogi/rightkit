@@ -21,6 +21,11 @@ pub const LIMIT: Duration = Duration::from_secs(2);
 /// every page open used to leave one more thread behind for as long as the share stayed hung
 /// (Pulse #501); past this many, a query is answered "not responding" without a new thread.
 pub const MAX_WORKERS: usize = 8;
+/// Workers that [`answer_in_time_remote`] never takes, so dead shares cannot use up every one and
+/// leave local drives unasked.
+const RESERVED_WORKERS: usize = 2;
+/// Remote workers running now; each is also one of `WORKERS`.
+static REMOTE: AtomicUsize = AtomicUsize::new(0);
 /// Workers running now, including ones whose answer came too late.
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 /// Queries refused because `MAX_WORKERS` were still running, since the process started.
@@ -31,7 +36,8 @@ static FULL_REPORTED_MS: AtomicU64 = AtomicU64::new(0);
 static UNREPORTED: AtomicUsize = AtomicUsize::new(0);
 const FULL_REPORT_EVERY_MS: u64 = 10 * 60 * 1000;
 
-/// What the workers-full hook is told: the cap, the refusals since the last report and since start.
+/// What the workers-full hook is told: the workers running, the refusals since the last report and
+/// since start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkersFull {
     pub running: usize,
@@ -57,12 +63,23 @@ pub fn worker_counts() -> (usize, usize) {
     )
 }
 
-/// Ends a worker's count however the worker ends.
-struct Running;
+/// One place under a cap, given back however its worker ends.
+struct Running(&'static AtomicUsize);
+
+impl Running {
+    fn claim(count: &'static AtomicUsize, cap: usize) -> Option<Running> {
+        count
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < cap).then_some(n + 1)
+            })
+            .is_ok()
+            .then(|| Running(count))
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        WORKERS.fetch_sub(1, Ordering::AcqRel);
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -81,7 +98,7 @@ fn report_workers_full(total: usize) {
         let since = UNREPORTED.swap(0, Ordering::AcqRel) + 1;
         if let Some(hook) = FULL_HOOK.get() {
             hook(&WorkersFull {
-                running: MAX_WORKERS,
+                running: WORKERS.load(Ordering::Relaxed),
                 refused_since_last: since,
                 refused_total: total,
             });
@@ -115,7 +132,7 @@ pub fn pending_probes() -> usize {
 /// `None` means no answer in time; the worker finishes later and its result is dropped. With
 /// `MAX_WORKERS` still running (hung shares) it is `None` at once and no thread is started.
 pub fn answer_in_time<T: Send + 'static>(query: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    run_in_time(None, query)
+    run_in_time(None, false, query)
 }
 
 /// [`answer_in_time`] for one mount: at most one worker per `mount` runs at a time. While the
@@ -125,11 +142,22 @@ pub fn answer_in_time_for<T: Send + 'static>(
     mount: &str,
     query: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    run_in_time(Some(mount), query)
+    run_in_time(Some(mount), false, query)
+}
+
+/// [`answer_in_time_for`] for a query that reaches a server, which a dead one can hold for good.
+/// These take at most `MAX_WORKERS` less two of the workers; past that the answer is `None` at
+/// once, and the two left still serve every other query.
+pub fn answer_in_time_remote<T: Send + 'static>(
+    mount: &str,
+    query: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    run_in_time(Some(mount), true, query)
 }
 
 fn run_in_time<T: Send + 'static>(
     mount: Option<&str>,
+    remote: bool,
     query: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let marked = match mount {
@@ -143,24 +171,25 @@ fn run_in_time<T: Send + 'static>(
         }
         None => None,
     };
-    let claimed = WORKERS
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < MAX_WORKERS).then_some(n + 1)
-        })
-        .is_ok();
-    if !claimed {
+    let far = remote.then(|| Running::claim(&REMOTE, MAX_WORKERS - RESERVED_WORKERS));
+    let claimed = match far {
+        Some(None) => None,
+        far => Running::claim(&WORKERS, MAX_WORKERS).map(|running| (running, far.flatten())),
+    };
+    let Some((running, far)) = claimed else {
         let total = REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
         report_workers_full(total);
         return None;
-    }
-    let running = Running;
+    };
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("rightkit-volume-query".into())
         .spawn(move || {
-            let _running = running;
-            let _marked = marked;
-            let _ = tx.send(query());
+            let held = (running, far, marked);
+            let answer = query();
+            // Given back first, so the caller's next query of this mount is not refused.
+            drop(held);
+            let _ = tx.send(answer);
         });
     // A thread that could not start dropped its closure, and with it the count and the mark.
     if spawned.is_err() {

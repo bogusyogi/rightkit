@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Additive: `probes::{PanelLeases, Probe, Reading, ProbeState, Answer}`, readings on demand: nothing runs without a panel's lease, the last good value is kept with its age, and an unsupported or failed reading carries no number.
+
 ## 0.3.6
 - Additive, moved from a host: `drive_watch::{Part, Line::parts}`, what a drive line says and leaves out. Not compiled or run.
 - Additive, moved from an app, not compiled: `memory_guard::cap_when_on`.

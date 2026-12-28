@@ -165,4 +165,39 @@ mod tests {
         assert!(folder.join(&hub).is_file());
         assert!(any_alive(&folder));
     }
+
+    #[test]
+    fn a_lease_nobody_renews_expires_and_is_then_pruned() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("leases");
+        assert!(renew(&folder, "gone"));
+        let age = |age: Duration| {
+            OpenOptions::new()
+                .write(true)
+                .open(folder.join("gone"))
+                .unwrap()
+                .set_modified(SystemTime::now() - age)
+                .unwrap();
+        };
+        age(TTL + Duration::from_secs(1));
+        assert!(!any_alive(&folder));
+        assert!(folder.join("gone").is_file());
+        age(PRUNE_AFTER + Duration::from_secs(1));
+        assert!(renew(&folder, "here"));
+        assert!(!folder.join("gone").exists());
+        assert!(any_alive(&folder));
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_keep_a_lease_alive() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(renew(folder.path(), "early"));
+        OpenOptions::new()
+            .write(true)
+            .open(folder.path().join("early"))
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(3600))
+            .unwrap();
+        assert!(!any_alive(folder.path()));
+    }
 }

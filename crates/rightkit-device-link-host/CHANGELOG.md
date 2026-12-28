@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: switching a phone's `terminal` scope off closes its connections at once, so an open SSH tunnel ends.
+- Additive. `phone_access` lists `desktopRelay` and `relayWorker`; `phone_access_set` takes them. `DeviceLinkHost::sign_signal_post`.
+- Additive. `phone_access` lists and `phone_access_set` takes `desktop`, the per-phone remote desktop switch.
+- The SSH tunnel also carries a paired phone whose `terminal` scope the owner switched on; `phone_access` lists it and `phone_access_set` takes `terminal`.
+- The `device.phone.request` line of `send.files.end` carries the transfer's chunk timing.
+
 ## 0.1.2
 
 - Additive. The access list of a relay that keeps its own (`@rightkit/relay-worker`): a computer whose owner set the relay signs and sends each change to `/access`: paired devices, guest links, guests, and their removal. A relay that answers 404 is asked again an hour later, so the owner's own `iroh-relay` keeps working as before. A guest no longer needs a circle member marked server when the relay keeps the list. New file `relay-access.json`; new dependency `rightkit-http`.

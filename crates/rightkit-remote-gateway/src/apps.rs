@@ -60,6 +60,7 @@ fn by_file_path(app: &str) -> bool {
 /// door opens an app at once, and asks the same way for a program named by its file path.
 pub fn launch(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
     // Nothing types, launches or takes focus while the user holds the screen (spot takeover, #355).
+    let _running = crate::take_over::enter()?;
     super::screen::user_in_control()?;
     settings.require_launch()?;
     let app = args["app"]

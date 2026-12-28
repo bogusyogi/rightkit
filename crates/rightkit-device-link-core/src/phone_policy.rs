@@ -183,6 +183,28 @@ struct Override {
     /// an unreadable file is deny; there is no settings default for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     admin: Option<Mode>,
+    /// The phone's terminal: only `allow` lets this phone open an SSH tunnel to this computer.
+    /// Same rule as `admin`: never a default, never implied by pairing or chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    terminal: Option<Mode>,
+    /// Remote desktop: only `allow` lets this phone see and ask to control this computer's screen.
+    /// Same rule as `admin`: never a default, never implied by pairing or chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    desktop: Option<Mode>,
+    /// Remote desktop through the owner's relay: only `allow`; never a default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    desktop_relay: Option<Mode>,
+}
+
+impl Override {
+    fn says_something(&self) -> bool {
+        self.read.is_some()
+            || self.send.is_some()
+            || self.admin.is_some()
+            || self.terminal.is_some()
+            || self.desktop.is_some()
+            || self.desktop_relay.is_some()
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -191,6 +213,9 @@ struct PolicyFile {
     version: u32,
     #[serde(default)]
     devices: BTreeMap<String, Override>,
+    /// The owner's signaling Worker (`host` or `host:port`); no default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay_worker: Option<String>,
 }
 
 /// The per-device policy file (`phone-access.json` beside the registry in the Pulse host).
@@ -270,7 +295,7 @@ impl PolicyStore {
         };
         apply(&mut entry.read, read);
         apply(&mut entry.send, send);
-        if entry.read.is_some() || entry.send.is_some() || entry.admin.is_some() {
+        if entry.says_something() {
             file.devices.insert(device_id.to_string(), entry);
         }
         self.write(&file)
@@ -297,7 +322,7 @@ impl PolicyStore {
             },
         };
         entry.admin = allow.then_some(Mode::Allow);
-        if entry.read.is_some() || entry.send.is_some() || entry.admin.is_some() {
+        if entry.says_something() {
             file.devices.insert(device_id.to_string(), entry);
         }
         self.write(&file)
@@ -311,6 +336,138 @@ impl PolicyStore {
                 .get(device_id)
                 .filter(|o| o.pairing_id == pairing_id)
                 .is_some_and(|o| o.admin == Some(Mode::Allow))
+        })
+    }
+
+    /// Owner call: let one paired phone open this computer's remote desktop, or stop it.
+    pub fn set_desktop(
+        &self,
+        device_id: &str,
+        pairing_id: &str,
+        allow: bool,
+    ) -> Result<(), PhoneError> {
+        let _guard = lock(&self.lock);
+        let mut file = self.load()?;
+        file.version = 1;
+        let mut entry = match file.devices.remove(device_id) {
+            Some(o) if o.pairing_id == pairing_id => o,
+            _ => Override {
+                pairing_id: pairing_id.to_string(),
+                ..Override::default()
+            },
+        };
+        entry.desktop = allow.then_some(Mode::Allow);
+        if entry.says_something() {
+            file.devices.insert(device_id.to_string(), entry);
+        }
+        self.write(&file)
+    }
+
+    /// True only when the owner switched `desktop` on for this pairing. A policy file that cannot
+    /// be read is false.
+    pub fn desktop_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
+        self.load().is_ok_and(|file| {
+            file.devices
+                .get(device_id)
+                .filter(|o| o.pairing_id == pairing_id)
+                .is_some_and(|o| o.desktop == Some(Mode::Allow))
+        })
+    }
+
+    /// Owner call: let one paired phone's remote desktop use the owner's relay, or stop it.
+    pub fn set_desktop_relay(
+        &self,
+        device_id: &str,
+        pairing_id: &str,
+        allow: bool,
+    ) -> Result<(), PhoneError> {
+        let _guard = lock(&self.lock);
+        let mut file = self.load()?;
+        file.version = 1;
+        let mut entry = match file.devices.remove(device_id) {
+            Some(o) if o.pairing_id == pairing_id => o,
+            _ => Override {
+                pairing_id: pairing_id.to_string(),
+                ..Override::default()
+            },
+        };
+        entry.desktop_relay = allow.then_some(Mode::Allow);
+        if entry.says_something() {
+            file.devices.insert(device_id.to_string(), entry);
+        }
+        self.write(&file)
+    }
+
+    /// True only when the owner switched the relay on for this pairing.
+    pub fn desktop_relay_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
+        self.load().is_ok_and(|file| {
+            file.devices
+                .get(device_id)
+                .filter(|o| o.pairing_id == pairing_id)
+                .is_some_and(|o| o.desktop_relay == Some(Mode::Allow))
+        })
+    }
+
+    /// Owner call: the signaling Worker's address, or `None` to remove it. `https://` and a
+    /// trailing slash are dropped; anything else that is not `host` or `host:port` is refused.
+    pub fn set_relay_worker(&self, address: Option<&str>) -> Result<(), PhoneError> {
+        let address = address
+            .map(|a| {
+                a.trim()
+                    .trim_start_matches("https://")
+                    .trim_end_matches('/')
+            })
+            .filter(|a| !a.is_empty());
+        if address.is_some_and(|a| {
+            !a.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+        }) {
+            return Err(PhoneError::invalid("the address is a host name"));
+        }
+        let _guard = lock(&self.lock);
+        let mut file = self.load()?;
+        file.version = 1;
+        file.relay_worker = address.map(str::to_ascii_lowercase);
+        self.write(&file)
+    }
+
+    /// The Worker's address, or none.
+    pub fn relay_worker(&self) -> Option<String> {
+        self.load().ok().and_then(|file| file.relay_worker)
+    }
+
+    /// Owner call: let one paired phone open a terminal on this computer, or stop it.
+    pub fn set_terminal(
+        &self,
+        device_id: &str,
+        pairing_id: &str,
+        allow: bool,
+    ) -> Result<(), PhoneError> {
+        let _guard = lock(&self.lock);
+        let mut file = self.load()?;
+        file.version = 1;
+        let mut entry = match file.devices.remove(device_id) {
+            Some(o) if o.pairing_id == pairing_id => o,
+            _ => Override {
+                pairing_id: pairing_id.to_string(),
+                ..Override::default()
+            },
+        };
+        entry.terminal = allow.then_some(Mode::Allow);
+        if entry.says_something() {
+            file.devices.insert(device_id.to_string(), entry);
+        }
+        self.write(&file)
+    }
+
+    /// True only when the owner switched `terminal` on for this pairing. A policy file that cannot
+    /// be read is false.
+    pub fn terminal_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
+        self.load().is_ok_and(|file| {
+            file.devices
+                .get(device_id)
+                .filter(|o| o.pairing_id == pairing_id)
+                .is_some_and(|o| o.terminal == Some(Mode::Allow))
         })
     }
 
@@ -749,6 +906,47 @@ struct Upload {
     saved: Vec<String>,
     ended: bool,
     touched: Instant,
+    timing: ChunkTiming,
+}
+
+/// Where the time of one transfer's serial chunk calls went: in this computer's handler, or
+/// between an answer and the next call (the round trip and the phone's own work).
+#[derive(Default)]
+struct ChunkTiming {
+    calls: u64,
+    bytes: u64,
+    host: Duration,
+    between: Duration,
+    first: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl ChunkTiming {
+    fn note(&mut self, arrived: Instant, answered: Instant, bytes: u64) {
+        self.calls += 1;
+        self.bytes += bytes;
+        self.host += answered.saturating_duration_since(arrived);
+        if let Some(last) = self.last {
+            self.between += arrived.saturating_duration_since(last);
+        }
+        self.first.get_or_insert(arrived);
+        self.last = Some(answered);
+    }
+
+    fn summary(&self) -> Value {
+        let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let wall = match (self.first, self.last) {
+            (Some(first), Some(last)) => last.saturating_duration_since(first),
+            _ => Duration::ZERO,
+        };
+        json!({
+            "chunkCalls": self.calls,
+            "chunkBytes": self.bytes,
+            "wallMs": ms(wall),
+            "hostMs": ms(self.host),
+            "betweenMs": ms(self.between),
+        })
+    }
 }
 
 impl Upload {
@@ -878,6 +1076,7 @@ impl UploadTable {
             saved: Vec::new(),
             ended: false,
             touched: Instant::now(),
+            timing: ChunkTiming::default(),
         };
         uploads.insert(
             (caller.device_id.clone(), batch.clone()),
@@ -912,7 +1111,21 @@ impl UploadTable {
 
     /// `send.files.chunk`.
     pub fn chunk(&self, caller: &Caller, params: &Value) -> Result<Value, PhoneError> {
+        let arrived = Instant::now();
         let (id, upload) = self.find(caller, params)?;
+        let (bytes, answer) = self.store_chunk(caller, params, &id, &upload)?;
+        lock(&upload).timing.note(arrived, Instant::now(), bytes);
+        Ok(answer)
+    }
+
+    /// The bytes a chunk call carried and its answer.
+    fn store_chunk(
+        &self,
+        caller: &Caller,
+        params: &Value,
+        id: &str,
+        upload: &Arc<Mutex<Upload>>,
+    ) -> Result<(u64, Value), PhoneError> {
         let inbox = self.require_inbox()?;
         let index = params
             .get("index")
@@ -935,16 +1148,18 @@ impl UploadTable {
             return Err(PhoneError::new("too_large", "a chunk is too large"));
         }
 
-        let mut up = lock(&upload);
+        let received = bytes.len() as u64;
+        let mut up = lock(upload);
         up.touched = Instant::now();
         if up.ended {
             return Err(PhoneError::invalid("the transfer has ended"));
         }
         // A retry of the chunk that finished a file whose answer was lost.
         if index < up.next_index {
-            return Ok(
-                json!({ "written": offset.saturating_add(bytes.len() as u64), "fileDone": true, "duplicate": true }),
-            );
+            return Ok((
+                received,
+                json!({ "written": offset.saturating_add(received), "fileDone": true, "duplicate": true }),
+            ));
         }
         if up.current.is_none() {
             if index != up.next_index || index >= up.count {
@@ -969,7 +1184,7 @@ impl UploadTable {
                 .filter(|sum| *sum <= up.total)
             else {
                 drop(up);
-                self.drop_upload(caller, &id, &upload);
+                self.drop_upload(caller, id, upload);
                 return Err(PhoneError::invalid(
                     "the files are larger than the announced total",
                 ));
@@ -987,7 +1202,7 @@ impl UploadTable {
                 }
                 Err(e) => {
                     drop(up);
-                    self.drop_upload(caller, &id, &upload);
+                    self.drop_upload(caller, id, upload);
                     return Err(e);
                 }
             }
@@ -1001,9 +1216,10 @@ impl UploadTable {
             if offset < current.written {
                 // A retry of a chunk already stored (its answer was lost).
                 if offset + len <= current.written {
-                    return Ok(
+                    return Ok((
+                        received,
                         json!({ "written": current.written, "fileDone": false, "duplicate": true }),
-                    );
+                    ));
                 }
                 return Err(PhoneError::new(
                     "bad_offset",
@@ -1028,7 +1244,7 @@ impl UploadTable {
         match outcome {
             Err(e) => {
                 drop(up);
-                self.drop_upload(caller, &id, &upload);
+                self.drop_upload(caller, id, upload);
                 Err(e)
             }
             Ok(written) => {
@@ -1042,12 +1258,12 @@ impl UploadTable {
                         }
                         Err(e) => {
                             drop(up);
-                            self.drop_upload(caller, &id, &upload);
+                            self.drop_upload(caller, id, upload);
                             return Err(e);
                         }
                     }
                 }
-                Ok(json!({ "written": written, "fileDone": done }))
+                Ok((received, json!({ "written": written, "fileDone": done })))
             }
         }
     }
@@ -1072,7 +1288,12 @@ impl UploadTable {
         // most SAVED_SAMPLE paths (the phone shows one result line, not a list).
         let folder = common_parent(&up.saved);
         let sample: Vec<&String> = up.saved.iter().take(SAVED_SAMPLE).collect();
-        Ok(json!({ "saved": sample, "count": up.saved.len(), "folder": folder }))
+        Ok(json!({
+            "saved": sample,
+            "count": up.saved.len(),
+            "folder": folder,
+            "timing": up.timing.summary(),
+        }))
     }
 
     /// `send.files.cancel`.
@@ -1335,5 +1556,121 @@ mod upload_total_tests {
         };
         assert!(file(0).is_ok());
         assert!(file(1).is_err());
+    }
+
+    #[test]
+    fn chunk_time_splits_into_this_computer_and_the_wait_between_calls() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut timing = ChunkTiming::default();
+        timing.note(at(0), at(5), 100);
+        timing.note(at(105), at(110), 50);
+        assert_eq!(
+            timing.summary(),
+            json!({"chunkCalls": 2, "chunkBytes": 150, "wallMs": 110, "hostMs": 10, "betweenMs": 100})
+        );
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_send_is_not_sent_again_and_a_failed_one_may_be_retried() {
+        let dedup = SendDedup::default();
+        let key = ("device".to_string(), "message-01".to_string());
+        assert_eq!(dedup.begin(&key).expect("new"), None);
+        assert_eq!(
+            dedup.begin(&key).expect_err("in flight").code,
+            "in_progress"
+        );
+        dedup.forget(&key);
+        assert_eq!(dedup.begin(&key).expect("after a failure"), None);
+        dedup.finish(&key, json!({"state": "sent"}));
+        assert_eq!(
+            dedup.begin(&key).expect("repeat"),
+            Some(json!({"state": "sent", "deduplicated": true}))
+        );
+        let other = ("other".to_string(), key.1.clone());
+        assert_eq!(dedup.begin(&other).expect("another device"), None);
+    }
+
+    #[test]
+    fn no_more_sends_are_held_than_the_owner_can_be_shown() {
+        let asks = Asks::default();
+        let card = || AskCard {
+            device_id: "device".into(),
+            device_name: "Phone".into(),
+            chat: "chat".into(),
+            chat_name: "notes".into(),
+            preview: "hello".into(),
+            created_ms: 0,
+        };
+        std::thread::scope(|scope| {
+            let held: Vec<_> = (0..ASKS_MAX)
+                .map(|_| scope.spawn(|| asks.ask(card(), Duration::from_secs(10))))
+                .collect();
+            for _ in 0..1000 {
+                if asks.pending().len() == ASKS_MAX {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(asks.ask(card(), Duration::ZERO), Answer::Busy);
+            for pending in asks.pending() {
+                asks.answer(pending["askId"].as_str().expect("id"), false);
+            }
+            for waiting in held {
+                assert_eq!(waiting.join().expect("thread"), Answer::Declined);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod terminal_scope_tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_is_off_until_switched_on_for_this_pairing_and_chat_access_never_gives_it() {
+        let dir = std::env::temp_dir().join(format!("rk-terminal-scope-{}", std::process::id()));
+        let store = PolicyStore::new(dir.join("phone-access.json"));
+        store
+            .set_access(
+                "phone",
+                "p1",
+                Change::Set(Mode::Allow),
+                Change::Set(Mode::Allow),
+            )
+            .expect("chat access");
+        store.set_admin("phone", "p1", true).expect("admin");
+        assert!(!store.terminal_allowed("phone", "p1"));
+        store.set_terminal("phone", "p1", true).expect("on");
+        assert!(store.terminal_allowed("phone", "p1"));
+        assert!(!store.terminal_allowed("phone", "p2"), "another pairing");
+        store.set_terminal("phone", "p1", false).expect("off");
+        assert!(!store.terminal_allowed("phone", "p1"));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+}
+
+#[cfg(test)]
+mod desktop_scope_tests {
+    use super::*;
+
+    #[test]
+    fn remote_desktop_is_its_own_switch_and_off_until_set() {
+        let dir = std::env::temp_dir().join(format!("rk-desktop-scope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let store = PolicyStore::new(dir.join("phone-access.json"));
+        store.set_terminal("phone", "p1", true).expect("terminal");
+        assert!(!store.desktop_allowed("phone", "p1"));
+        store.set_desktop("phone", "p1", true).expect("on");
+        assert!(store.desktop_allowed("phone", "p1"));
+        assert!(!store.desktop_allowed("phone", "p2"), "another pairing");
+        store.set_desktop("phone", "p1", false).expect("off");
+        assert!(!store.desktop_allowed("phone", "p1"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

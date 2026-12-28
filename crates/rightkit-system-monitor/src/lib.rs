@@ -18,6 +18,7 @@ pub mod history_worker;
 pub mod machine_gauges;
 pub mod memory_guard;
 pub mod monitor;
+pub mod probes;
 #[cfg(windows)]
 pub mod process_details_windows;
 pub mod process_inspect;

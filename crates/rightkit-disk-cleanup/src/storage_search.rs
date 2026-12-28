@@ -175,7 +175,8 @@ impl Search {
     }
 
     /// Matches among the rows of the folder view only (used when no name rows exist). Needs a
-    /// query: with none, nothing. `changed` and the undated count work as in `in_names`.
+    /// query: with none, nothing. Extensions, `changed` and the undated count work as in
+    /// `in_names`.
     pub fn in_folders(&self, index: &Index) -> Found {
         if self.needle.is_empty() {
             return Found::default();
@@ -188,6 +189,11 @@ impl Search {
                 .iter()
                 .filter(|i| !i.summary && self.min_bytes.is_none_or(|min| i.bytes > min))
             {
+                if !self.exts.is_empty()
+                    && (item.is_dir || !self.exts.iter().any(|ext| extension_is(&item.name, ext)))
+                {
+                    continue;
+                }
                 if item.name.to_lowercase().contains(&self.needle) {
                     if let Some(bound) = self.changed {
                         if item.modified == 0 {
@@ -232,5 +238,46 @@ mod changed_argument_tests {
         assert!(bound.contains(5) && !bound.contains(4));
         let refused = Changed::from_value(Some(json!(1))).unwrap_err();
         assert!(refused.starts_with("bad argument `changed`: "), "{refused}");
+    }
+}
+
+#[cfg(test)]
+mod folder_view_tests {
+    use super::Search;
+    use crate::folder_index::{Index, Item, Node};
+
+    #[test]
+    fn the_folder_view_keeps_the_extensions_asked() {
+        let item = |name: &str| Item {
+            name: name.into(),
+            is_dir: false,
+            bytes: 1,
+            summary: false,
+            modified: 0,
+        };
+        let node = Node {
+            total: 2,
+            dirs: 0,
+            kept: 2,
+            children: 2,
+            items: vec![item("report.pdf"), item("report.txt")],
+            newest: 0,
+        };
+        let index = Index {
+            root: "/r".into(),
+            root_label: String::new(),
+            scanned_at: 0,
+            from_snapshot: false,
+            incomplete: false,
+            needs_access: false,
+            unread: 0,
+            limited: false,
+            has_dates: false,
+            nodes: [("/r".into(), node)].into(),
+        };
+        let found =
+            Search::new("report", None, Some(vec!["pdf".into()]), None, None).in_folders(&index);
+        let names: Vec<_> = found.hits.iter().map(|hit| hit.name.as_str()).collect();
+        assert_eq!(names, ["report.pdf"]);
     }
 }

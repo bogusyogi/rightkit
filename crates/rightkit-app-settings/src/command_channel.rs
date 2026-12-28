@@ -457,11 +457,11 @@ mod tests {
 
     /// Counts what it is asked to run; a command file is taken as written.
     #[derive(Default)]
-    struct Counting(std::cell::Cell<u32>);
+    struct Counting(std::cell::Cell<u32>, bool);
 
     impl CommandHost for Counting {
         fn owner_text(&self, bytes: &[u8]) -> Option<String> {
-            String::from_utf8(bytes.to_vec()).ok()
+            String::from_utf8(bytes.to_vec()).ok().filter(|_| !self.1)
         }
         fn text_command(&self, _: &HubCommand, _: &str) -> Option<Outcome> {
             None
@@ -490,10 +490,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_command_runs_once_when_its_result_cannot_be_written() {
-        let folder = tempfile::tempdir().expect("folder");
-        let channel = CommandChannel {
+    fn channel() -> CommandChannel {
+        CommandChannel {
             policy: POLICY,
             limits: CommandLimits {
                 max_bytes: 1024,
@@ -511,7 +509,13 @@ mod tests {
             wake: || {},
             fault: |_, _| {},
             queues: CommandQueues::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_command_runs_once_when_its_result_cannot_be_written() {
+        let folder = tempfile::tempdir().expect("folder");
+        let channel = channel();
         // A file where the results folder should be.
         std::fs::write(folder.path().join("results"), "").expect("block");
         std::fs::write(
@@ -523,5 +527,19 @@ mod tests {
         channel.drain_files(folder.path(), &host);
         channel.drain_files(folder.path(), &host);
         assert_eq!(host.0.get(), 1);
+    }
+
+    #[test]
+    fn a_file_the_owner_did_not_sign_is_removed_and_never_run() {
+        let folder = tempfile::tempdir().expect("folder");
+        let file = folder.path().join("1.json");
+        std::fs::write(&file, r#"{"command":"set","key":"colour","value":"red"}"#)
+            .expect("command");
+        let host = Counting(Default::default(), true);
+        channel().drain_files(folder.path(), &host);
+        assert_eq!(host.0.get(), 0);
+        assert!(!file.exists());
+        let result = std::fs::read_to_string(folder.path().join("results/1.json")).expect("result");
+        assert!(result.contains("owner_channel_required"), "{result}");
     }
 }

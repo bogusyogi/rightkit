@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Added: the resident answers `embed` from its one search model, and `embed_busy` at once while it loads or is occupied. It asks for a load only when the request says so.
+
+- Additive: `RunHistory::default_journals` and `RunHistory::this_device`.
+- Added: `ledger::pilot` scores a list of tasks against admitted Cortex facts without and with raw transcript bodies, citing session, event and lookup ref for each found fact. It reads only and trains or deletes nothing. Tested on made-up data on Linux; no real pilot has run.
+
+- Additive: `blueprint check-docs` (`blueprint_documents::check_documents`) reports each Markdown document of a Git repository as current, superseded (with its replacement), referring to a missing file, or uncertain for owner review. It only reads.
+
+- Added: `run_history`, a durable typed store of Legion and Gate run records, read from their journals without changing them, with per-device problems, quarantine, and a parity report against the old store. Tested on Linux only.
+
 ## 0.2.2
 
 - Fixed: `blueprint export mermaid` ignored the word and wrote the HTML map. A word after `export` is now its format, and an unknown one is refused.

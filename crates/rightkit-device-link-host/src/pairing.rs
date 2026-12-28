@@ -833,9 +833,9 @@ impl Shared {
     }
 }
 
-/// `end` gets the key of a device whose `admit` was just removed: not of one that was given it, and
+/// `end` gets the key of a device whose `admit` or terminal was just removed: not of one that was given it, and
 /// nothing after a refusal.
-fn ending_on_removal<E>(
+pub(crate) fn ending_on_removal<E>(
     allowed: bool,
     stored: Result<PairedDevice, E>,
     end: impl FnOnce(&str),

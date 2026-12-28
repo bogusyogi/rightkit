@@ -36,6 +36,8 @@
 //!   permission checked and never asked for, and for `screen.act` a local approval only where the
 //!   door asks: the gateway per action, the local agent and the owner for submit, buy, send, publish
 //!   and delete controls (a password, card or ID is never typed).
+//! * `take_over`: the chat card that opens one session's desktop, a hand-off only when the screen
+//!   tools confirmed they paused that chat; they refuse it until Resume and its own re-read.
 //! * `apps`: `apps.launch` (tier 2, `remoteLaunch`): opens any app except the blocked ones
 //!   (`remoteBlockedApps`); the local door asks nothing, the gateway one approval per app and then a
 //!   standing grant. `media`: `media.control`
@@ -127,6 +129,7 @@ pub mod screen;
 // What is never typed or handed over for the user: rightkit-automation's rules, the one copy.
 use rightkit_automation::sensitive;
 pub mod settings;
+pub mod take_over;
 pub mod term;
 pub mod unlock;
 pub mod web_read;

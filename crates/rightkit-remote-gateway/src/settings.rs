@@ -115,6 +115,8 @@ pub const KEY_SYNC: &str = "sync";
 /// The deadman wipe of sync (ME-4, provisional): a computer that has not reached the owner's sync for 30 days, or learns it was revoked,
 /// erases its synced copy and the sync key. Off by default, owner-only. Needs `sync`.
 pub const KEY_SYNC_DEADMAN: &str = "syncDeadman";
+/// Keeps sealed copies of new agent transcripts on the owner's sync server. Off by default.
+pub const KEY_TRANSCRIPT_ARCHIVE: &str = "transcriptArchive";
 /// The agent may create drafts and label, archive and send this account's mail (AG-6). A send still asks for the owner's approval
 /// of the exact message. Off by default, owner-only. It needs `assistantGoogle` as well.
 pub const KEY_ASSISTANT_GOOGLE_WRITE: &str = "assistantGoogleWrite";
@@ -298,6 +300,7 @@ pub const PROTECTED_KEYS: &[&str] = &[
     KEY_PROFILE_MONEY,
     KEY_SYNC,
     KEY_SYNC_DEADMAN,
+    KEY_TRANSCRIPT_ARCHIVE,
     KEY_ASSISTANT_GOOGLE_WRITE,
     KEY_ASSISTANT_PRESENCE,
     KEY_ASSISTANT_RECENT_INPUT,
@@ -469,6 +472,7 @@ pub struct Settings {
     pub sync: bool,
     /// `syncDeadman`: erase the synced copy and key after 30 days without reaching the account. Off by default.
     pub sync_deadman: bool,
+    pub transcript_archive: bool,
     /// `assistantGoogleWrite`: the agent may draft, label, archive and (with approval) send mail. Off by default.
     pub assistant_google_write: bool,
     /// `assistantPresence`: this computer reports its presence to the always-on computer. Off by default.
@@ -510,6 +514,7 @@ impl Default for Settings {
             profile_money: false,
             sync: false,
             sync_deadman: false,
+            transcript_archive: false,
             assistant_google_write: false,
             assistant_presence: false,
             assistant_recent_input_secs: DEFAULT_ASSISTANT_RECENT_INPUT,
@@ -650,6 +655,7 @@ impl Settings {
             profile_money: published[KEY_PROFILE_MONEY].as_bool() == Some(true),
             sync: published[KEY_SYNC].as_bool() == Some(true),
             sync_deadman: published[KEY_SYNC_DEADMAN].as_bool() == Some(true),
+            transcript_archive: published[KEY_TRANSCRIPT_ARCHIVE].as_bool() == Some(true),
             assistant_google_write: published[KEY_ASSISTANT_GOOGLE_WRITE].as_bool() == Some(true),
             assistant_presence: published[KEY_ASSISTANT_PRESENCE].as_bool() == Some(true),
             assistant_recent_input_secs: cap(

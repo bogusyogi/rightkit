@@ -559,6 +559,9 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
 
     #[async_trait(?Send)]
     impl SyncStore for HookedSqliteStore {
+        fn file_ledger(&self) -> &dyn rightkit_vault_sync_server::FileLedger {
+            self.inner.file_ledger()
+        }
         async fn load_roster(&self, scope: &Scope) -> ServerResult<Option<Roster>> {
             self.inner.load_roster(scope).await
         }

@@ -16,7 +16,9 @@ use crate::resident_events::{label, ResidentLog};
 use crate::server::{elapsed_ms, now_ms, EventFn};
 use crate::single_instance::Claim;
 use crate::stop::{stop_on_signals, stop_on_stdin_close, StopCause, StopSource};
-use crate::ticker::{remove_heartbeat_if_ours, spawn_heartbeat_named, HeartbeatOptions};
+use crate::ticker::{
+    remove_heartbeat_if_ours, spawn_heartbeat_named, spawn_heartbeat_on_deadlines, HeartbeatOptions,
+};
 use crate::{
     host_with_options, CallContext, HostError, HostOptions, Hosted, PrivateSecret, ServiceConfig,
     ServiceError, Suite, ENGINE_SHUTTING_DOWN, ENGINE_STARTING,
@@ -134,6 +136,19 @@ pub struct ResidentService {
 /// Reads the application's own fields of the heartbeat record's state.
 pub type StateFields = Box<dyn Fn() -> Vec<(&'static str, Value)> + Send>;
 
+/// Tells the heartbeat that a field of its record changed.
+pub type StateChanged = Arc<dyn Fn() + Send + Sync>;
+
+/// How long until a request in flight turns the record stalled; one poll while one already is.
+fn stall_due_in(oldest: Option<Duration>, after: Duration, poll: Duration) -> Option<Duration> {
+    oldest.map(|age| {
+        after
+            .checked_sub(age)
+            .filter(|left| !left.is_zero())
+            .unwrap_or(poll)
+    })
+}
+
 /// The application's side of [`run_resident`], in the order it is asked.
 pub trait ResidentApp {
     fn log(&self) -> &'static dyn ResidentLog;
@@ -148,6 +163,11 @@ pub trait ResidentApp {
     fn record_path(&mut self) -> Option<PathBuf>;
     /// Extra fields of the heartbeat record's state.
     fn state_fields(&self) -> StateFields;
+    /// An application that calls `changed` after every change of its state fields returns true,
+    /// and the heartbeat then sleeps to its next deadline instead of reading the state each second.
+    fn state_changes(&mut self, _changed: StateChanged) -> bool {
+        false
+    }
     fn start_services(&mut self);
     /// Started after the services and outside their timing.
     fn start_monitors(&mut self, hosted: &Arc<Hosted>);
@@ -311,40 +331,65 @@ pub fn run_resident<A: ResidentApp>(spec: &'static ResidentSpec, app: &mut A) ->
 
     let record_path = app.record_path();
     let heartbeat_stop = StopSource::new();
+    let on_deadlines = {
+        let beat = heartbeat_stop.clone();
+        app.state_changes(Arc::new(move || beat.nudge()))
+    };
     let heartbeat = record_path.as_ref().and_then(|path| {
         let (signals, endpoint) = (signals.clone(), endpoint.clone());
         let fields = app.state_fields();
         let watch = StallWatch::new(spec.stall_after);
-        spawn_heartbeat_named(
-            "resident-heartbeat",
-            path.clone(),
-            HeartbeatOptions::default(),
-            heartbeat_stop.token(),
-            move || {
-                record_state(
-                    spec,
-                    &watch,
-                    log,
-                    signals.ready(),
-                    &endpoint,
-                    started_ms,
-                    fields(),
-                )
-            },
-            move |error| {
-                log.warn(
-                    "resident.record_failed",
-                    json!({ "error": error.to_string() }),
-                )
-            },
-        )
-        .map_err(|error| {
+        let state = move || {
+            record_state(
+                spec,
+                &watch,
+                log,
+                signals.ready(),
+                &endpoint,
+                started_ms,
+                fields(),
+            )
+        };
+        let failed = move |error: &std::io::Error| {
             log.warn(
-                "resident.heartbeat_failed",
+                "resident.record_failed",
                 json!({ "error": error.to_string() }),
             )
-        })
-        .ok()
+        };
+        let options = HeartbeatOptions::default();
+        let spawned = if on_deadlines {
+            spawn_heartbeat_on_deadlines(
+                "resident-heartbeat",
+                path.clone(),
+                options,
+                heartbeat_stop.token(),
+                state,
+                move || {
+                    let oldest = QUICK_INFLIGHT
+                        .oldest()
+                        .map(|(age_ms, _)| Duration::from_millis(age_ms));
+                    stall_due_in(oldest, spec.stall_after, options.poll)
+                },
+                failed,
+            )
+        } else {
+            spawn_heartbeat_named(
+                "resident-heartbeat",
+                path.clone(),
+                options,
+                heartbeat_stop.token(),
+                state,
+                failed,
+            )
+        };
+        spawned
+            .map_err(|error| {
+                log.warn(
+                    "resident.heartbeat_failed",
+                    json!({ "error": error.to_string() }),
+                )
+            })
+            .ok()
     });
     let services_from = elapsed_ms(boot);
     app.start_services();
@@ -353,6 +398,7 @@ pub fn run_resident<A: ResidentApp>(spec: &'static ResidentSpec, app: &mut A) ->
     let hosted = Arc::new(hosted);
     app.start_monitors(&hosted);
     signals.ready.store(true, Ordering::SeqCst);
+    heartbeat_stop.nudge();
     app.became_ready();
     log.info(
         "resident.ready",
@@ -447,6 +493,25 @@ mod health_tests {
         assert_eq!(
             signals.health(Some("stalled".to_string())),
             (false, Some("stalled".to_string()))
+        );
+    }
+}
+
+#[cfg(test)]
+mod stall_due_tests {
+    use super::*;
+
+    #[test]
+    fn the_stall_deadline_is_what_is_left_and_then_a_poll() {
+        let secs = Duration::from_secs;
+        assert_eq!(stall_due_in(None, secs(30), secs(1)), None);
+        assert_eq!(
+            stall_due_in(Some(secs(4)), secs(30), secs(1)),
+            Some(secs(26))
+        );
+        assert_eq!(
+            stall_due_in(Some(secs(45)), secs(30), secs(1)),
+            Some(secs(1))
         );
     }
 }

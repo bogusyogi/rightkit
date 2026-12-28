@@ -63,6 +63,10 @@ impl Drop for InflightGuard {
 }
 
 impl KeyExchange {
+    pub(crate) fn held(&self, peer: &[u8; 32]) -> Vec<PairKeys> {
+        self.keys.keys(peer)
+    }
+
     pub fn new(local: [u8; 32], keys: Arc<dyn KeyStore>, trust: Arc<dyn PeerTrust>) -> Self {
         Self {
             local,
