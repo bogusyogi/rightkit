@@ -1,0 +1,33 @@
+{
+  "name": "@rightkit/cloudflare-workers",
+  "version": "0.1.0",
+  "description": "Prebuilt Cloudflare Workers (relay, signal, vault-sync) with pinned SHA-256 manifest for rightkit-cloudflare-setup.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./manifest.json": "./dist/manifest.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --test test/verify-package.test.mjs"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "rightkit": {
+    "packedBy": "gate"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bogusyogi/rightkit.git",
+    "directory": "packages/cloudflare-workers"
+  },
+  "packageManager": "pnpm@12.29.0"
+}
