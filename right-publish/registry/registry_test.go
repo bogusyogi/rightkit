@@ -320,11 +320,9 @@ func TestAnArchiveCannotWriteOutsideItsFolder(t *testing.T) {
 	}
 }
 
-func npmBench(t *testing.T, version string) *bench {
+// npmBench runs as the named system on every machine, so both ways of signing in are tested everywhere.
+func npmBench(t *testing.T, system, version string) *bench {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("the token path is the Mac's; Windows uses the account's own sign-in")
-	}
 	b := newBench(t, map[string]string{
 		"packages/ax/package.json": fmt.Sprintf(`{"name":"@rightkit/ax","version":%q}`, version),
 		".gate.toml":               "[workspace.ax]\ndir = \"packages/ax\"\n",
@@ -336,6 +334,11 @@ func npmBench(t *testing.T, version string) *bench {
 	if err := os.WriteFile(filepath.Join(b.Repo, "node_modules", ".modules.yaml"), []byte("storeDir: /store/v10\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".npmrc"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.System, b.Home = system, func() (string, error) { return home, nil }
 	b.upload = func(string) error {
 		live := npmVersion{Version: version}
 		live.Dist.Shasum = fmt.Sprintf("%x", sha1.Sum([]byte("packed")))
@@ -347,18 +350,35 @@ func npmBench(t *testing.T, version string) *bench {
 }
 
 func TestAnNPMPackageIsCheckedPackedAndPublished(t *testing.T) {
-	b := npmBench(t, "1.0.0")
-	if err := b.Package("@rightkit/ax", ""); err != nil {
-		t.Fatal(err)
+	for _, system := range []string{"darwin", "windows"} {
+		t.Run(system, func(t *testing.T) {
+			b := npmBench(t, system, "1.0.0")
+			if err := b.Package("@rightkit/ax", ""); err != nil {
+				t.Fatal(err)
+			}
+			if len(b.calls) != 5 || b.calls[0] != "gate preflight ax" || !strings.HasPrefix(b.calls[4], "npm --access public --provenance=false") || strings.Contains(b.calls[4], "test-token") {
+				t.Fatalf("got %q", b.calls)
+			}
+			home, _ := b.Home()
+			if own := strings.Contains(b.calls[4], filepath.Join(home, ".npmrc")); own != (system == "windows") {
+				t.Fatalf("signed in the other system's way: %q", b.calls[4])
+			}
+			refused(t, b.Package("@rightkit/ax", ""), "already on npm")
+		})
 	}
-	if len(b.calls) != 5 || b.calls[0] != "gate preflight ax" || !strings.HasPrefix(b.calls[4], "npm --access public --provenance=false") || strings.Contains(b.calls[4], "test-token") {
-		t.Fatalf("got %q", b.calls)
-	}
-	refused(t, b.Package("@rightkit/ax", ""), "already on npm")
+}
+
+func TestWindowsNeedsItsSignInAndLinuxIsRefused(t *testing.T) {
+	b := npmBench(t, "windows", "1.0.0")
+	empty := t.TempDir()
+	b.Home = func() (string, error) { return empty, nil }
+	b.Token = func(string) (string, error) { t.Error("Windows read a token"); return "", nil }
+	refused(t, b.Package("@rightkit/ax", ""), "no npm sign-in")
+	refused(t, npmBench(t, "linux", "1.0.0").Package("@rightkit/ax", ""), "from the Mac or the Windows machine")
 }
 
 func TestAPreReleaseNeedsItsOwnTag(t *testing.T) {
-	b := npmBench(t, "1.0.0-rc.1")
+	b := npmBench(t, "darwin", "1.0.0-rc.1")
 	refused(t, b.Package("@rightkit/ax", ""), "pre-release")
 	refused(t, b.Package("@rightkit/ax", "latest"), "pre-release")
 	refused(t, b.Package("@rightkit/ax", "v1"), "short lowercase word")
@@ -371,7 +391,7 @@ func TestAPreReleaseNeedsItsOwnTag(t *testing.T) {
 }
 
 func TestAnNPMFailureNamesNoToken(t *testing.T) {
-	b := npmBench(t, "1.0.0")
+	b := npmBench(t, "darwin", "1.0.0")
 	b.upload = func(string) error { return errors.New("401 for test-token") }
 	err := b.Package("@rightkit/ax", "")
 	refused(t, err, "401 for <redacted>")

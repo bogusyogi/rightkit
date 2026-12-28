@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
@@ -47,7 +46,7 @@ func (p *Publisher) Package(name, tag string) error {
 	if tag != "" && (!distTag.MatchString(tag) || likeVersion.MatchString(tag)) {
 		return fmt.Errorf("the tag must be a short lowercase word such as rc, not %q", tag)
 	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+	if p.System != "darwin" && p.System != "windows" {
 		return errors.New("npm packages are published from the Mac or the Windows machine")
 	}
 	if err := p.resolve(); err != nil {
@@ -156,7 +155,7 @@ func (p *Publisher) pack(name, folder, work string) (string, error) {
 		{"building the packages it needs", tree, []string{"-r", "--filter", name + "^...", "run", "--if-present", "build"}},
 		{"packing it", filepath.Join(tree, filepath.FromSlash(folder)), []string{"pack", "--pack-destination", work}},
 	} {
-		if _, err := p.Run(script("pnpm", step.args, step.dir, nil)); err != nil {
+		if _, err := p.Run(p.script("pnpm", step.args, step.dir, nil)); err != nil {
 			return "", fmt.Errorf("%s: %s: %w", name, step.what, err)
 		}
 	}
@@ -168,9 +167,9 @@ func (p *Publisher) pack(name, folder, work string) (string, error) {
 }
 
 // script starts pnpm or npm, which on Windows are command files that only cmd.exe can start.
-func script(name string, args []string, dir string, env []string) Command {
+func (p *Publisher) script(name string, args []string, dir string, env []string) Command {
 	c := Command{Name: name, Args: args, Dir: dir, Env: env, Limit: 20 * time.Minute}
-	if runtime.GOOS == "windows" {
+	if p.System == "windows" {
 		c.Name, c.Args = "cmd.exe", append([]string{"/d", "/s", "/c", name}, args...)
 	}
 	return c
@@ -201,8 +200,8 @@ func (p *Publisher) upload(archive, tag, work string) error {
 	if tag != "" {
 		args = append(args, "--tag", tag)
 	}
-	if runtime.GOOS == "windows" {
-		home, err := accountHome()
+	if p.System == "windows" {
+		home, err := p.Home()
 		if err != nil {
 			return err
 		}
@@ -210,7 +209,7 @@ func (p *Publisher) upload(archive, tag, work string) error {
 		if _, err := os.Stat(signIn); err != nil {
 			return fmt.Errorf("this account has no npm sign-in: %w", err)
 		}
-		_, err = p.Run(script("npm", append(args, "--userconfig", signIn), work, nil))
+		_, err = p.Run(p.script("npm", append(args, "--userconfig", signIn), work, nil))
 		return err
 	}
 	token, err := p.Token(npmToken)
@@ -222,7 +221,7 @@ func (p *Publisher) upload(archive, tag, work string) error {
 	if err := os.WriteFile(settings, []byte("//registry.npmjs.org/:_authToken=${RIGHTKIT_NPM_TOKEN}\n"), 0o600); err != nil {
 		return err
 	}
-	if _, err = p.Run(script("npm", append(args, "--userconfig", settings), work, append(os.Environ(), "RIGHTKIT_NPM_TOKEN="+token))); err != nil {
+	if _, err = p.Run(p.script("npm", append(args, "--userconfig", settings), work, append(os.Environ(), "RIGHTKIT_NPM_TOKEN="+token))); err != nil {
 		return errors.New(strings.ReplaceAll(err.Error(), token, "<redacted>"))
 	}
 	return nil

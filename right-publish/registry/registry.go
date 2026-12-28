@@ -42,6 +42,9 @@ type Publisher struct {
 	Log   func(string)
 	Gate  string
 	Cargo string
+	// System and Home decide how npm is started and signed in to.
+	System string
+	Home   func() (string, error)
 
 	tree string
 }
@@ -55,6 +58,7 @@ func New(repo, commit string) (*Publisher, error) {
 		Repo: repo, Commit: commit,
 		Index: "https://index.crates.io", NPM: "https://registry.npmjs.org",
 		Run: run, Token: keychainToken, Sleep: time.Sleep,
+		System: runtime.GOOS, Home: accountHome,
 		Log: func(line string) { fmt.Fprintln(os.Stderr, line) },
 	}, nil
 }
