@@ -80,15 +80,17 @@ impl ZoneKeys {
         &self.manager
     }
 
-    /// The scope string for the current key (changes on rotation or reset).
+    /// Whether a record sealed under `version` is still taken. Once the store is sealed again after a change of the key, an
+    /// older version only says that a computer without the new key wrote it, a removed one included.
+    fn takes(&self, version: u32) -> Result<bool> {
+        Ok(version >= self.manager.require_current()?.version()
+            || self.manager.resealing()?.is_some())
+    }
+
+    /// The scope string of this computer's sync state (changes on reset, not on rotation).
     pub fn account_scope(&self) -> Result<String> {
-        let key = self.manager.require_current()?;
-        account_scope(
-            &self.app,
-            &self.zone,
-            self.manager.account_id(),
-            key.key_id(),
-        )
+        let key_id = self.manager.scope_key_id()?;
+        account_scope(&self.app, &self.zone, self.manager.account_id(), &key_id)
     }
 }
 
@@ -100,11 +102,14 @@ impl KeyProvider for ZoneKeys {
     }
     fn key_by_id(&self, key_id: &KeyId) -> Result<Option<ZoneKey>> {
         match self.manager.find_by_id(key_id)? {
-            Some(k) => Ok(Some(k.zone_key(&self.app, &self.zone)?)),
-            None => Ok(None),
+            Some(k) if self.takes(k.version())? => Ok(Some(k.zone_key(&self.app, &self.zone)?)),
+            _ => Ok(None),
         }
     }
     fn key_by_version(&self, version: u32) -> Result<Option<ZoneKey>> {
+        if !self.takes(version)? {
+            return Ok(None);
+        }
         match self.manager.get_version(version)? {
             Some(k) => Ok(Some(k.zone_key(&self.app, &self.zone)?)),
             None => Ok(None),

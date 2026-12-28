@@ -14,7 +14,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rightkit_sync::adapter::Rows;
-use rightkit_sync::cipher::{sealed_version, CipherKey, EncryptingBackend, VersionedKeyProvider};
+use rightkit_sync::cipher::{
+    sealed_version, CipherKey, EncryptingBackend, RecordCipher, VersionedKeyProvider,
+};
 use rightkit_sync::drive::{DriveAuth, DriveBackend, DriveConfig, DriveTokenSource};
 use rightkit_sync::families::{sync_config, Family, FamilyItem, FamilyMapper};
 use rightkit_sync::http::{HttpAuth, HttpBackend, HttpBackendConfig, TokenSource};
@@ -22,11 +24,12 @@ use rightkit_sync::runtime::{
     family_word, outcome_word, spawn_pass_thread, ConsentError, KeyedAuth, SharedStatus,
 };
 use rightkit_sync::{
-    AuthProvider, Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, RawRecord,
-    SyncConfig, SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
+    field, AuthProvider, Backend, ChangePage, ConsentChoice, FileStorage, LocalStore, PassOutcome,
+    RawRecord, SavePolicy, SyncConfig, SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
 };
 use serde_json::{json, Value};
 
+use crate::manager::Reseal;
 use crate::{
     Deadman, Delivery, HostKeys, KeyId, KeyManager, KeyProvider, LocalCopy, NoticeOutcome,
     Revocation, RevokeWipe, SyncKeys, ZoneKey, ZoneKeys, REVOKED_ZONE,
@@ -36,6 +39,10 @@ use crate::{
 pub type Failure = (&'static str, String);
 
 const TOKEN_KEEP: Duration = Duration::from_secs(45 * 60);
+/// How long an approved computer may take to be put on the server's list. The owner can revoke it from another computer, which
+/// this one may not hear of.
+pub const APPROVED_FOR: Duration = Duration::from_secs(15 * 60);
+const RESEAL_TRIES: u32 = 3;
 const SIGN_IN_AGAIN: &str = "google_sign_in_again";
 const NO_ACCOUNT: &str = "the sync server did not say which account this computer is signed in to";
 const DIRECT_REQUIRED: &str = "direct_required";
@@ -116,7 +123,7 @@ pub trait SyncHost: Send + Sync {
     fn join(&self, _ask: &Ask<'_>) -> Result<(), Failure> {
         Ok(())
     }
-    /// The approving side of [`SyncHost::join`]. Called only for the computer whose key the owner last approved and which took it.
+    /// The approving side of [`SyncHost::join`]. Not called later than [`APPROVED_FOR`] after that approval. Called only for the computer whose key the owner last approved and which took it.
     /// `message` is that computer's own word: check that what it asks to list is `device`. The answer has no field `ready`. A
     /// revoke waits for this call, so it must end by itself and not call the runtime.
     fn enrol(&self, _device: &str, _message: &Value) -> Result<Value, Failure> {
@@ -124,6 +131,11 @@ pub trait SyncHost: Send + Sync {
             "sync_no_list",
             "this computer keeps no list of computers",
         ))
+    }
+    /// Zones the host seals itself with this application's [`ZoneKeys`], in the store of [`SyncHost::hosted`]. After a change of
+    /// the key they are sealed again with the others.
+    fn own_zones(&self) -> &'static [&'static str] {
+        &[]
     }
     fn device_id(&self) -> Option<String>;
     /// Where ledgers, cursors and the deadman record live.
@@ -447,23 +459,26 @@ struct Running {
 /// Zone keys that seal under one held version instead of the current one: a revoked computer can read only what is sealed with the
 /// key it was given.
 struct KeysAt {
-    keys: ZoneKeys,
+    manager: KeyManager,
+    app: &'static str,
+    zone: &'static str,
     version: u32,
 }
 
 impl KeyProvider for KeysAt {
     fn current_key(&self) -> crate::Result<ZoneKey> {
-        self.keys
-            .key_by_version(self.version)?
+        self.key_by_version(self.version)?
             .ok_or(crate::Error::UnknownKey)
     }
 
     fn key_by_id(&self, key_id: &KeyId) -> crate::Result<Option<ZoneKey>> {
-        self.keys.key_by_id(key_id)
+        let key = self.manager.find_by_id(key_id)?;
+        key.map(|key| key.zone_key(self.app, self.zone)).transpose()
     }
 
     fn key_by_version(&self, version: u32) -> crate::Result<Option<ZoneKey>> {
-        self.keys.key_by_version(version)
+        let key = self.manager.get_version(version)?;
+        key.map(|key| key.zone_key(self.app, self.zone)).transpose()
     }
 }
 
@@ -528,7 +543,7 @@ pub struct SyncRuntime {
     /// The computer whose key this one took, until the server's list has this one.
     joining: Mutex<Option<String>>,
     /// The computer that last took a key the owner approved here.
-    approved: Mutex<Option<String>>,
+    approved: Mutex<Option<(String, Instant)>>,
     /// Records sealed with a newer key than this computer holds were met.
     newer_key: OnceLock<Arc<AtomicBool>>,
 }
@@ -859,7 +874,8 @@ impl SyncRuntime {
         }
         // A family can fail in every round (it waits for the owner's consent or for a new key) while the account is reached. That is not
         // the silence the owner chose the wipe for, and entries that were never uploaded would go with it.
-        let reached = self.round(run, now_ms) || revocation == Revocation::NotRevoked;
+        let reached = (self.key_settled(run) && self.round(run, now_ms))
+            || revocation == Revocation::NotRevoked;
         if reached {
             self.deadman().record_heard(now_ms);
         } else if switches.deadman && self.deadman().count_failed_round(now_ms) {
@@ -874,6 +890,77 @@ impl SyncRuntime {
                 }
             }
         }
+    }
+
+    /// Whether a round may run: this computer holds the newest key it can know of, and what it has to seal again is sealed.
+    fn key_settled(&self, run: &Running) -> bool {
+        match self.key_replaced(run) {
+            // Of an error the round says more, as it asks the store itself.
+            Ok(false) | Err(_) => {}
+            Ok(true) => {
+                self.newer_key().store(true, Ordering::SeqCst);
+                *self.approved.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                self.status.set_error("sync_key_out_of_date");
+                return false;
+            }
+        }
+        match self.reseal(run) {
+            Ok(()) => true,
+            Err(error) => {
+                self.host.step_failed("sync.reseal", &error);
+                self.status.set_error("sync_reseal_unfinished");
+                false
+            }
+        }
+    }
+
+    /// A revoke publishes its notices under the keys it then replaces. So one under this computer's key, for whichever
+    /// computer, says that another has a newer one: what this one wrote now, the removed computer could read and no other would take.
+    fn key_replaced(&self, run: &Running) -> SyncResult<bool> {
+        if run.remote.account().is_none() {
+            return Ok(false);
+        }
+        let current = self.keys().manager().map_err(SyncError::Unavailable)?;
+        let current = current
+            .require_current()
+            .map_err(|e| SyncError::Unavailable(e.to_string()))?
+            .version();
+        any_record(std::iter::once(run.remote.zone(REVOKED_ZONE)), |record| {
+            sealed_version(record).is_some_and(|version| version >= current)
+        })
+    }
+
+    /// Seals again under the new key what a change of the key left for this computer to do. Nothing under an older key is taken
+    /// after that.
+    fn reseal(&self, run: &Running) -> Result<(), String> {
+        let manager = self.keys().manager()?;
+        let Some((current, what)) = manager.resealing().map_err(|e| e.to_string())? else {
+            return Ok(());
+        };
+        let mut zones: Vec<(&'static str, Option<&SyncEngine<FamilyMapper>>)> = run
+            .engines
+            .iter()
+            .map(|(family, engine)| (family.zone(), Some(engine)))
+            .collect();
+        match what {
+            Reseal::Own => {}
+            Reseal::All => {
+                let own = self.host.own_zones().iter().copied();
+                zones.iter_mut().for_each(|(_, only)| *only = None);
+                zones.extend(
+                    own.chain([self.host.words().journal_zone])
+                        .map(|zone| (zone, None)),
+                );
+            }
+        }
+        for (zone, only) in zones {
+            let keys = ZoneKeys::new(manager.clone(), self.keys().app(), zone)
+                .map_err(|e| e.to_string())?;
+            let cipher = RecordCipher::new_versioned(zone, Arc::new(SyncKeys::new(Arc::new(keys))));
+            reseal_zone(run.remote.zone(zone).as_ref(), &cipher, current, only)
+                .map_err(|e| format!("{zone}: {e}"))?;
+        }
+        manager.resealed(current).map_err(|e| e.to_string())
     }
 
     fn deadman(&self) -> Deadman {
@@ -1357,8 +1444,6 @@ impl SyncRuntime {
             .ok_or_else(|| fail("sync_no_device", "this computer has no device id yet"))?;
         let issued_at = rightkit_time::unix_millis_now() / 1000;
         let remote = Remote::of(self.host)?;
-        let zone_keys = ZoneKeys::new(manager.clone(), self.keys().app(), REVOKED_ZONE)
-            .map_err(|e| fail("sync_revoke_failed", e.to_string()))?;
         let mut notices = Vec::new();
         let report = crate::revoke_device(
             &manager,
@@ -1368,7 +1453,9 @@ impl SyncRuntime {
             |version, notice| {
                 notices.push(notice.to_vec());
                 let keys = Arc::new(KeysAt {
-                    keys: zone_keys.clone(),
+                    manager: manager.clone(),
+                    app: self.keys().app(),
+                    zone: REVOKED_ZONE,
                     version,
                 });
                 let zone = remote.sealed(REVOKED_ZONE, Arc::new(SyncKeys::new(keys)));
@@ -1429,7 +1516,10 @@ impl SyncRuntime {
             }
             "sync.key.transfer" if !params["join"].is_null() => {
                 let approved = self.approved.lock().unwrap_or_else(|e| e.into_inner());
-                if approved.as_deref() != Some(device) {
+                if !approved
+                    .as_ref()
+                    .is_some_and(|(who, at)| who == device && at.elapsed() < APPROVED_FOR)
+                {
                     return Err(refuse(
                         "sync_not_approved",
                         "the owner has not approved that computer here",
@@ -1443,7 +1533,7 @@ impl SyncRuntime {
             "sync.key.transfer" => Ok(match keys.approve_take_transfer(device) {
                 Some(transfer) => {
                     *self.approved.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(device.to_owned());
+                        Some((device.to_owned(), Instant::now()));
                     json!({ "ready": true, "transfer": b64(&transfer) })
                 }
                 None => json!({ "ready": false }),
@@ -1503,29 +1593,96 @@ fn highest_sealed_version(zones: impl Iterator<Item = Arc<dyn Backend>>) -> Sync
     Ok(highest)
 }
 
+/// Seals again under the current key the records of a zone that an older one seals: with `only`, just those that engine's ledger knows in
+/// this very version. A record this computer cannot open is left. One written meanwhile is looked at again.
+fn reseal_zone(
+    zone: &dyn Backend,
+    cipher: &RecordCipher,
+    current: u32,
+    only: Option<&SyncEngine<FamilyMapper>>,
+) -> SyncResult<()> {
+    for _ in 0..RESEAL_TRIES {
+        let mut missed = false;
+        any_page(zone, |page| {
+            let mut again = Vec::new();
+            for record in &page.records {
+                if sealed_version(record).is_none_or(|version| version >= current) {
+                    continue;
+                }
+                let Ok(plain) = cipher.open(record) else {
+                    continue;
+                };
+                if only.is_none_or(|engine| synced(engine, &plain)) {
+                    again.push(cipher.seal(&plain)?);
+                }
+            }
+            for batch in again.chunks(zone.max_batch().max(1)) {
+                for saved in zone.save_records(batch, SavePolicy::IfServerUnchanged)? {
+                    match saved.result {
+                        Err(SyncError::Conflict) => missed = true,
+                        result => result?,
+                    }
+                }
+            }
+            Ok(false)
+        })?;
+        if !missed {
+            return Ok(());
+        }
+    }
+    Err(SyncError::Transient("the zone keeps changing".into()))
+}
+
+/// Whether `record` is what this computer last sent or took for that row.
+fn synced(engine: &SyncEngine<FamilyMapper>, record: &RawRecord) -> bool {
+    let ledger = engine.ledger();
+    let Some(id) = record.text(field::ID) else {
+        return false;
+    };
+    match record.date_ms(field::DELETED_AT) {
+        Some(at) => ledger.tombstones.get(&id) == Some(&at),
+        None => ledger.remote_versions.get(&id).is_some_and(|known| {
+            known.record_name == record.record_name
+                && Some(known.updated_at_ms) == record.date_ms(field::UPDATED_AT)
+        }),
+    }
+}
+
 /// Reads the zones' records until `found` answers true.
 fn any_record(
     zones: impl Iterator<Item = Arc<dyn Backend>>,
     mut found: impl FnMut(&RawRecord) -> bool,
 ) -> SyncResult<bool> {
     for zone in zones {
-        let mut cursor = None;
-        loop {
-            let page = match zone.fetch_changes(cursor.as_deref()) {
-                Ok(page) => page,
-                Err(SyncError::ZoneMissing) => break,
-                Err(error) => return Err(error),
-            };
-            if page.records.iter().any(&mut found) {
-                return Ok(true);
-            }
-            if !page.more_coming || page.new_token.is_none() {
-                break;
-            }
-            cursor = page.new_token;
+        if any_page(zone.as_ref(), |page| {
+            Ok(page.records.iter().any(&mut found))
+        })? {
+            return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Reads the zone's pages from the start until `found` answers true. A zone that is not there has none.
+fn any_page(
+    zone: &dyn Backend,
+    mut found: impl FnMut(&ChangePage) -> SyncResult<bool>,
+) -> SyncResult<bool> {
+    let mut cursor = None;
+    loop {
+        let page = match zone.fetch_changes(cursor.as_deref()) {
+            Ok(page) => page,
+            Err(SyncError::ZoneMissing) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if found(&page)? {
+            return Ok(true);
+        }
+        if !page.more_coming || page.new_token.is_none() {
+            return Ok(false);
+        }
+        cursor = page.new_token;
+    }
 }
 
 fn grant_consent(run: &mut Running, family: &str, to: &str) -> Result<(), ConsentError> {

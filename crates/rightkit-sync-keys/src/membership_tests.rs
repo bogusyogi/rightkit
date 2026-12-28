@@ -147,6 +147,23 @@ fn computers_claim_a_server_list_each_other_and_are_taken_off() {
     assert!(signed_in(second));
     assert!(first.remove("m-second").unwrap());
 
+    // What a computer put on the list goes with it, and comes back by a new approval.
+    let fourth = computer("m-fourth");
+    give_key(first, fourth);
+    fourth
+        .join("m-fourth", &|message| third.enrol("m-fourth", &message))
+        .unwrap();
+    let zone = fourth.computers().unwrap();
+    zone.fetch_changes(None).unwrap();
+    assert!(first.remove("m-third").unwrap());
+    assert!(zone.fetch_changes(None).is_err());
+    assert!(first.computers().unwrap().fetch_changes(None).is_ok());
+    fourth
+        .join("m-fourth", &|message| first.enrol("m-fourth", &message))
+        .unwrap();
+    let zone = fourth.computers().unwrap();
+    zone.fetch_changes(None).unwrap();
+
     threads.block_on(server.shutdown()).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
