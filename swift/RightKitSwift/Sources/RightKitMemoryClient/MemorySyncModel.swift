@@ -26,6 +26,8 @@ public struct MemorySyncConsentRequest: Decodable, Sendable, Identifiable {
 public struct MemorySyncStatus: Decodable, Sendable {
     public let enabled: Bool
     public let keyEnrolled: Bool
+    /// The key held here is older than one another computer has sealed records with.
+    public let keyOutOfDate: Bool?
     public let families: [MemorySyncFamilyOutcome]
     public let lease: MemorySyncLease?
     public let consent: [MemorySyncConsentRequest]

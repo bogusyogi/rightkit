@@ -2,12 +2,13 @@
 import Combine
 
 extension UsageStore {
-    /// Fires when what a published state shows of the readings changes: a usage reading's status (at
-    /// once for the present readings), a failed sign-in or the Claude account book.
+    /// Fires when what a published state shows of the readings changes: anything in a usage reading,
+    /// its figures, read time, reset, error and account included (at once for the present readings),
+    /// a failed sign-in or the Claude account book. The same reading again is not reported.
     public var publishedChanges: AnyPublisher<Void, Never> {
         var changes = [
             $snapshots
-                .map { snapshots in snapshots.filter { $0.kind == .usage }.map { "\($0.id)|\($0.status)" } }
+                .map { snapshots in snapshots.filter { $0.kind == .usage } }
                 .removeDuplicates()
                 .map { _ in () }
                 .eraseToAnyPublisher(),

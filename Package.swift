@@ -10,7 +10,7 @@ import PackageDescription
 
 // Shared platform infrastructure for the Right Suite's native Apple apps. It owns licensing,
 // diagnostics, artifact install, and QA seams — never app UI, product policy, or brand behavior.
-// Foundation/CryptoKit only: no third-party dependency, so the registry archive stays portable.
+// Foundation/CryptoKit only, except SwiftTerm (MIT), which only RightKitRemoteTerminal links.
 let package = Package(
     name: "RightKitSwift",
     platforms: [.iOS(.v17), .macOS(.v14), .watchOS("10.2")],
@@ -53,6 +53,7 @@ let package = Package(
         .library(name: "RightKitCredentials", targets: ["RightKitCredentials"]),
         .library(name: "RightKitAccessibility", targets: ["RightKitAccessibility"]),
         .library(name: "RightKitWindowControl", targets: ["RightKitWindowControl"]),
+        .library(name: "RightKitRemoteDesktopHost", targets: ["RightKitRemoteDesktopHost"]),
         .library(name: "RightKitTextExpansion", targets: ["RightKitTextExpansion"]),
         .library(name: "RightKitPrivilegedTrash", targets: ["RightKitPrivilegedTrash"]),
         .library(name: "RightKitFinderMenu", targets: ["RightKitFinderMenu"]),
@@ -103,9 +104,14 @@ let package = Package(
         .library(name: "RightKitMeshClient", targets: ["RightKitMeshClient"]),
         .library(name: "RightKitAssistantClient", targets: ["RightKitAssistantClient"]),
         .library(name: "RightKitAgentLoop", targets: ["RightKitAgentLoop"]),
+        .library(name: "RightKitRemoteDesktopViewer", targets: ["RightKitRemoteDesktopViewer"]),
+        .library(name: "RightKitRemoteTerminal", targets: ["RightKitRemoteTerminal"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.10.0"),
     ],
     targets: [
         // Keychain-backed secret store (namespace = service, key = account); RightKitLicense persists through it.
@@ -169,7 +175,7 @@ let package = Package(
         .target(name: "CRightKitMeshFFI", path: "swift/RightKitSwift/Sources/CRightKitMeshFFI"),
         // Only for this package's tests: the app supplies the real symbols.
         .target(name: "CRightKitMeshFFITestStub", dependencies: ["CRightKitMeshFFI"], path: "swift/RightKitSwift/Sources/CRightKitMeshFFITestStub"),
-        .target(name: "RightKitMeshLink", dependencies: ["CRightKitMeshFFI", "RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitMeshLink", linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]),
+        .target(name: "RightKitMeshLink", dependencies: ["CRightKitMeshFFI", "RightKitCredentials", "RightKitRemoteDesktopViewer"], path: "swift/RightKitSwift/Sources/RightKitMeshLink", linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]),
         // RightKitAgentClient's link transport over the mesh. Links the mesh static library too, so its own product.
         .target(name: "RightKitAgentMeshLink", dependencies: ["RightKitAgentClient", "RightKitMeshLink"], path: "swift/RightKitSwift/Sources/RightKitAgentMeshLink"),
         .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], path: "swift/RightKitSwift/Tests/RightKitVaultProviderTests", swiftSettings: [.swiftLanguageMode(.v5)]),
@@ -276,6 +282,8 @@ let package = Package(
         .testTarget(name: "RightKitPrivilegedTrashTests", dependencies: ["RightKitPrivilegedTrash"], path: "swift/RightKitSwift/Tests/RightKitPrivilegedTrashTests"),
         .testTarget(name: "RightKitIngestSyncTests", dependencies: ["RightKitIngestSync", "RightKitIngest", "RightKitCloudSync", "RightKitFS"], path: "swift/RightKitSwift/Tests/RightKitIngestSyncTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl", "RightKitHotkeys"], path: "swift/RightKitSwift/Tests/RightKitWindowControlTests", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "RightKitRemoteDesktopHost", dependencies: [.target(name: "RightKitSystem", condition: .when(platforms: [.macOS]))], path: "swift/RightKitSwift/Sources/RightKitRemoteDesktopHost"),
+        .testTarget(name: "RightKitRemoteDesktopHostTests", dependencies: ["RightKitRemoteDesktopHost"], path: "swift/RightKitSwift/Tests/RightKitRemoteDesktopHostTests"),
         .testTarget(name: "RightKitTextExpansionTests", dependencies: ["RightKitTextExpansion"], path: "swift/RightKitSwift/Tests/RightKitTextExpansionTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitDiskImageTests", dependencies: ["RightKitDiskImage"], path: "swift/RightKitSwift/Tests/RightKitDiskImageTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitNotificationsTests", dependencies: ["RightKitNotifications"], path: "swift/RightKitSwift/Tests/RightKitNotificationsTests"),
@@ -307,6 +315,10 @@ let package = Package(
         .target(name: "RightKitActivityClient", dependencies: ["RightKitEngineClient", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitActivityClient"),
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAppsClient"),
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitSettingsModel"),
+        // iOS terminal screen (SwiftTerm, MIT) over a transport, and the SSH-over-mesh adapter.
+        .target(name: "RightKitRemoteTerminal", dependencies: ["RightKitCredentials", "RightKitMeshLink", .product(name: "SwiftTerm", package: "SwiftTerm", condition: .when(platforms: [.iOS]))], path: "swift/RightKitSwift/Sources/RightKitRemoteTerminal"),
+        .target(name: "RightKitRemoteDesktopViewer", path: "swift/RightKitSwift/Sources/RightKitRemoteDesktopViewer"),
+        .testTarget(name: "RightKitRemoteDesktopViewerTests", dependencies: ["RightKitRemoteDesktopViewer"], path: "swift/RightKitSwift/Tests/RightKitRemoteDesktopViewerTests"),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),
         .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient", "RightKitApprovals", "CRightKitMeshFFITestStub"], path: "swift/RightKitSwift/Tests/RightKitMeshClientTests"),
         .testTarget(name: "RightKitAssistantClientTests", dependencies: ["RightKitAssistantClient", "RightKitPresentation", "CRightKitMeshFFITestStub"], path: "swift/RightKitSwift/Tests/RightKitAssistantClientTests"),

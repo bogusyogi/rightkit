@@ -24,7 +24,7 @@ public actor MeshChatClient {
         configuration.log(name, detail, failed)
     }
 
-    func link() async -> MeshLink {
+    public func link() async -> MeshLink {
         if let meshLink { return meshLink }
         let name = await configuration.deviceName()
         let state = configuration.stateDirectory

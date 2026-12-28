@@ -66,6 +66,20 @@ char *rkmesh_stream_next(uint64_t stream_id, uint32_t timeout_ms, uint8_t **out_
 /* Close a stream (also wakes a blocked rkmesh_stream_next with "end"). Result: {"ok":true} */
 char *rkmesh_stream_close(uint64_t stream_id);
 
+/* Terminal: SSH over the mesh's SSH tunnel to a paired computer. `request_json` has peer, alpn, user,
+ * hostKey (OpenSSH line pinned by the caller), host ("unix"|"windows"), mode ("new"|"resume"),
+ * session, cols, rows. `seed_32` is the phone's Ed25519 terminal seed; it is not stored. */
+char *rkmesh_term_public_key(const uint8_t *seed_32);
+char *rkmesh_term_host_key(const char *request_json);
+char *rkmesh_term_sessions(const char *request_json, const uint8_t *seed_32);
+char *rkmesh_term_open(const char *request_json, const uint8_t *seed_32);
+/* {"ok":true,"event":"output","length":N} with *out_body / *out_len (free with rkmesh_free_bytes),
+ * {"event":"state","state":"..."}, {"event":"timeout"} or {"event":"end"}. */
+char *rkmesh_term_next(uint64_t terminal_id, uint32_t timeout_ms, uint8_t **out_body, size_t *out_len);
+char *rkmesh_term_input(uint64_t terminal_id, const uint8_t *bytes, size_t len);
+char *rkmesh_term_resize(uint64_t terminal_id, uint16_t cols, uint16_t rows);
+char *rkmesh_term_close(uint64_t terminal_id);
+
 /* Last known state of a paired computer: "connecting", "direct", "relayed" or "offline" (no live
  * connection; the last attempt failed or none was made). Updated by requests and, every 3 seconds,
  * by each open stream, so a path change shows. Result: {"ok":true,"state":"..."} */
@@ -104,6 +118,12 @@ char *rkmesh_wipe_ack(const char *order_json, const char *erased_json);
 
 /* Stop the endpoint and wipe the seed from memory. Result: {"ok":true} */
 char *rkmesh_stop(void);
+
+/* Remote desktop viewer. start: {"ok":true,"desktopId":N}. next: {"event":"path"|"control"|"stopped"|"timeout"},
+ * or {"event":"frame","geometry":N} with *out_body / *out_len (free with rkmesh_free_bytes). */
+char *rkmesh_desk_start(const char *peer, const char *alpn);
+char *rkmesh_desk_next(uint64_t desktop_id, uint32_t timeout_ms, uint8_t **out_body, size_t *out_len);
+char *rkmesh_desk_command(uint64_t desktop_id, const char *command);
 
 void rkmesh_free_string(char *s);
 void rkmesh_free_bytes(uint8_t *p, size_t len);

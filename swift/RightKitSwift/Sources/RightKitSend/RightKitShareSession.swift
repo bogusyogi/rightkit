@@ -213,12 +213,13 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     private var cardEvenIfHovered = false
     private var cardHovered = false
     private var pending: (urls: [URL], text: String?, clipboard: Bool)?
-    private var held: (urls: [URL], text: String?, clipboard: Bool, at: Date)?
+    private var held: (urls: [URL], text: String?, clipboard: Bool, to: String?, at: Date)?
+    private var heldTimer: Timer?
     private var lastChoose: Host.Prompt?
     private var sendPeer: RightKitShareDevice?
     private var sentText: [(request: String, text: String, at: Date)] = []
     private var sendSummary = ""
-    private var sendBaseline = Set<String>()
+    private var sendRequest: String?
     private var sendTransferID: String?
     private var sendFinished = false
 
@@ -281,12 +282,41 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     public func apply(_ state: RightKitShareState) {
         settleReceipts(state)
         process(state)
-        if state.running, let waiting = held {
-            held = nil
-            if Date().timeIntervalSince(waiting.at) < timings.heldSend {
-                send(urls: waiting.urls, text: waiting.text, clipboard: waiting.clipboard)
-            }
+        if state.running { sendHeld() }
+    }
+
+    /// Sends what waited for sharing to come up, only to the device chosen for it. While that device
+    /// is not there yet the send keeps waiting.
+    private func sendHeld() {
+        guard let waiting = held else { return }
+        guard Date().timeIntervalSince(waiting.at) < timings.heldSend else {
+            dropHeld()
+            return
         }
+        guard let fingerprint = waiting.to else {
+            dropHeld()
+            send(urls: waiting.urls, text: waiting.text, clipboard: waiting.clipboard)
+            return
+        }
+        let mailbox = !(host?.shareMailboxID ?? "").isEmpty
+        guard let device = devices.first(where: { $0.fingerprint == fingerprint }),
+              !device.isOffline || (waiting.urls.isEmpty && device.isComputer && mailbox) else { return }
+        dropHeld()
+        deliver(waiting.urls, waiting.text, clipboard: waiting.clipboard, to: device)
+    }
+
+    private func dropHeld() {
+        heldTimer?.invalidate()
+        heldTimer = nil
+        held = nil
+    }
+
+    /// The chosen device did not turn up in time: the person chooses again.
+    private func giveUpHeld() {
+        guard let waiting = held, waiting.to != nil else { return }
+        dropHeld()
+        pending = (waiting.urls, waiting.text, waiting.clipboard)
+        showChoose(refreshing: true)
     }
 
     private func settleReceipts(_ state: RightKitShareState) {
@@ -367,7 +397,16 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
         guard !files.isEmpty || !(text ?? "").isEmpty else { return }
         guard let live = bridge.live, live.running else {
             if bridge.state?.error == nil {
-                held = (files, text, clipboard, Date())
+                dropHeld()
+                let standing = host?.shareDefaultDeviceID ?? ""
+                let chosen = explicit?.fingerprint ?? (clipboard && !standing.isEmpty ? standing : nil)
+                held = (files, text, clipboard, chosen, Date())
+                if chosen != nil {
+                    heldTimer = Timer.scheduledTimer(withTimeInterval: timings.heldSend,
+                                                     repeats: false) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.giveUpHeld() }
+                    }
+                }
                 host?.noteSharingStarting()
                 return
             }
@@ -402,14 +441,13 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     }
 
     private func deliver(_ urls: [URL], _ text: String?, clipboard: Bool, to device: RightKitShareDevice) {
+        let request = UUID().uuidString
         var body: [String: Any] = [
-            "command": "send", "to": device.fingerprint, "paths": urls.map(\.path),
+            "command": "send", "to": device.fingerprint, "paths": urls.map(\.path), "requestId": request,
         ]
         if let text, !text.isEmpty {
             body["text"] = text
             if host?.shareShelfOn == true {
-                let request = UUID().uuidString
-                body["requestId"] = request
                 if sentText.count >= history.tileCap { sentText.removeFirst() }
                 let pendingText = String(decoding: text.utf8.prefix(history.textCap + 4), as: UTF8.self)
                 sentText.append((request, pendingText, Date()))
@@ -417,7 +455,7 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
         }
         if clipboard { body["clipboard"] = true }
         bridge.command(body)
-        beginSending(to: device, urls: urls, text: text)
+        beginSending(to: device, urls: urls, text: text, request: request)
         host?.shareDelivered()
     }
 
@@ -426,15 +464,22 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     }
 
     public func retry(transfer id: String) {
-        bridge.command(["command": "retry", "id": id])
+        sendAgain(id)
     }
 
-    private func beginSending(to device: RightKitShareDevice, urls: [URL], text: String?) {
+    @discardableResult
+    private func sendAgain(_ id: String) -> String {
+        let request = UUID().uuidString
+        bridge.command(["command": "retry", "id": id, "requestId": request])
+        return request
+    }
+
+    private func beginSending(to device: RightKitShareDevice, urls: [URL], text: String?, request: String) {
         guard let host else { return }
         if case .incoming = card { return }
         sendPeer = device
         sendSummary = host.sendSummary(urls: urls, text: text)
-        sendBaseline = Set(bridge.state?.transfers.map(\.id) ?? [])
+        sendRequest = request
         sendTransferID = nil
         sendFinished = false
         stopExpiry()
@@ -444,8 +489,7 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
 
     private func retrySend(id: String, peer: RightKitShareDevice) {
         guard let host else { return }
-        retry(transfer: id)
-        sendBaseline = Set(bridge.state?.transfers.map(\.id) ?? [])
+        sendRequest = sendAgain(id)
         sendTransferID = nil
         sendFinished = false
         stopExpiry()
@@ -455,17 +499,17 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
 
     private func endSend() {
         sendPeer = nil
+        sendRequest = nil
         sendTransferID = nil
         sendFinished = false
     }
 
     private func updateSending(_ new: RightKitShareState) {
         guard let host, let peer = sendPeer else { return }
-        if sendTransferID == nil {
-            guard let started = new.transfers.last(where: {
-                $0.direction == "send" && !sendBaseline.contains($0.id)
-            }) else { return }
-            sendTransferID = started.id
+        // The service may move a request to another transfer, when it changes route.
+        if let request = sendRequest, let named = new.sendRequests?[request], named != sendTransferID {
+            sendTransferID = named
+            sendFinished = false
             stopExpiry()
         }
         guard let transfer = new.transfers.first(where: { $0.id == sendTransferID }) else { return }

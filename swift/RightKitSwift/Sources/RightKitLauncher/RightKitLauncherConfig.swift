@@ -168,11 +168,14 @@ public enum RightKitSnippetNesting {
             let name = afterMarker[..<close].trimmingCharacters(in: .whitespaces)
             let key = name.lowercased()
             let reference = String(rest[start.lowerBound...close])
-            if !key.isEmpty, !visiting.contains(key),
+            let open = { (word: String) in !word.isEmpty && visiting.contains(word.lowercased()) }
+            if !key.isEmpty,
                let target = snippets.first(where: {
                    $0.name.lowercased() == key || $0.keyword.lowercased() == key
-               }) {
-                output += expand(target.body, snippets: snippets, visiting: visiting + [key])
+               }),
+               !open(target.name), !open(target.keyword) {
+                let own = target.name.isEmpty ? target.keyword : target.name
+                output += expand(target.body, snippets: snippets, visiting: visiting + [own.lowercased()])
             } else {
                 output += reference
             }

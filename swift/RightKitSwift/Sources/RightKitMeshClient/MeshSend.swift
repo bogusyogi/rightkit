@@ -83,6 +83,8 @@ extension MeshChatClient {
         let chunkBytes = max(16 * 1024, min(begun.chunkBytes, limits.chunkBytes))
         progress(0)
 
+        let started = ContinuousClock.now
+        var timing = SendTiming()
         do {
             var done: UInt64 = 0
             var sinceCheck = 0
@@ -104,7 +106,11 @@ extension MeshChatClient {
                         "data": data.base64EncodedString(),
                     ]
                     if offset == 0 { params["relPath"] = entry.relPath; params["size"] = entry.size }
+                    let called = ContinuousClock.now
                     let _: Chunked = try await chunk(computer, params)
+                    timing.chunkCalls += 1
+                    timing.chunkBytes += UInt64(data.count)
+                    timing.inCalls += ContinuousClock.now - called
                     offset += UInt64(data.count)
                     done += UInt64(data.count)
                     progress(min(0.999, Double(done) / Double(max(total, 1))))
@@ -123,7 +129,8 @@ extension MeshChatClient {
             }
             let ended: Ended = try await call(computer, "send.files.end", params: ["transferId": transfer], timeout: 60)
             progress(1)
-            return SentFiles(count: ended.count ?? ended.saved.count, folder: ended.folder, sample: ended.saved)
+            timing.total = ContinuousClock.now - started
+            return SentFiles(count: ended.count ?? ended.saved.count, folder: ended.folder, sample: ended.saved, timing: timing)
         } catch {
             Task { [self] in
                 let params: [String: Any] = ["transferId": transfer]

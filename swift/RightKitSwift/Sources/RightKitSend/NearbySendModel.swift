@@ -67,7 +67,6 @@ public final class NearbySendModel {
     public private(set) var error: String?
     public private(set) var files: [String] = []
     private var requestId: String?
-    private var noticeBefore: UInt64 = 0
     public var target = ""
     public var text = ""
 
@@ -93,9 +92,15 @@ public final class NearbySendModel {
 
     public var sentLine: String? {
         guard let requestId else { return nil }
+        return Self.line(for: requestId, in: share, wording: wording)
+    }
+
+    /// The progress of one request. The engine's notice names no request, so it is never used here.
+    nonisolated static func line(
+        for requestId: String, in share: NearbySendState?, wording: NearbySendWording
+    ) -> String {
         let transferId = share?.sendRequests?[requestId]
         guard let sent = share?.transfers?.first(where: { $0.id == transferId }) else {
-            if let notice = share?.notice, notice.id > noticeBefore { return notice.text }
             return wording.started
         }
         switch sent.state {
@@ -128,7 +133,6 @@ public final class NearbySendModel {
         defer { busy = false }
         error = nil
         requestId = nil
-        noticeBefore = share?.notice?.id ?? 0
         let request = UUID().uuidString
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var params: [String: Any] = ["to": target, "paths": files, "requestId": request]

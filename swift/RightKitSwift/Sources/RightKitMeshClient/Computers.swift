@@ -62,6 +62,13 @@ public protocol ComputerClient: BrowserMeshClient {
     func adminQueue(peer: Peer) async throws -> AdminQueue
     func spotCurrent(peer: Peer) async throws -> SpotTakeover?
     func renewActivityLease(peer: Peer) async
+    func desktopOffered(peer: Peer) async -> Bool
+    func terminalOffered(peer: Peer) async -> Bool
+}
+
+extension ComputerClient {
+    public func desktopOffered(peer: Peer) async -> Bool { false }
+    public func terminalOffered(peer: Peer) async -> Bool { false }
 }
 
 extension MeshChatClient: ComputerClient {}
@@ -251,6 +258,10 @@ public final class ComputerFeed {
     public private(set) var updatedAt: Date?
     public private(set) var loading = false
     public private(set) var failure: String?
+    /// Whether the computer says it can serve a remote desktop session.
+    public private(set) var desktopAvailable = false
+    /// Whether the computer's owner switched the terminal on for this phone.
+    public private(set) var terminalAllowed = false
 
     private let store: ReceivedStore
     private let pickupFailed: String
@@ -327,6 +338,8 @@ public final class ComputerFeed {
             failure = nil
             accountNames = await client.claudeAccounts(peer: peer).values.sorted()
             claudeUsage = await client.claudeUsage(peer: peer)
+            desktopAvailable = await client.desktopOffered(peer: peer)
+            terminalAllowed = await client.terminalOffered(peer: peer)
             if !path.isFromMesh { path = .online }
             startLastLines(client: client)
         } catch let error as ChatError {
