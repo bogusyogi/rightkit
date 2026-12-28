@@ -324,7 +324,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-win-ui` | crates.io | 0.1.4 | 0.1.4 | ok | win32-ui-toolkit | Win32 UI toolkit: RAII window and GDI wrappers, software canvas, GDI surface and text painter, vector glyphs, shell file icons. Empty on other systems. |
 | `rightkit-workflow` | crates.io | 0.2.5 | 0.2.4 | not yet published | scenario-runtime | Shared scenario interpreter and durable state machine for the RightKit scenario runtime (RK8): perform separated from observe_until, idempotency keys, append-only fsync journal, leases with fencing tokens, cooperative cancellation, retake replay, and a remote worker transport trait boundary |
 
-## npm packages (53)
+## npm packages (54)
 
 | Package | Registry | Source | Published | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -340,6 +340,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/blender-worker` | npm | 0.1.2 | 0.1.1 | not yet published |  | blender-render-worker | Blender render worker (Python): job protocol, scene authoring, product review and look development, shipped as source for a host to install. |
 | `@rightkit/build-control-policy` | private | 0.1.5-phase1 | none recorded | private |  | build-control-policy | `ownership-write-hook-cli.mjs` checks Claude `Write`, `Edit`, `MultiEdit` & `Bash` plus Codex `apply_patch` & `exec_command`. Both adapters deny writes targeting ownership exceptions or platform trust records. Ambiguous edits pass through. Build admission remains authoritative. `ownership-session-hook-cli.mjs` provides an ownership lookup command & available update count at startup. |
 | `@rightkit/ci` | npm | 0.5.7 | 0.5.4 | not yet published | right-git | github-workflows | Public-repo-only GitHub Actions workflow layer: templates, visibility gate, sync/drift/adopt/uninstall for right-git. |
+| `@rightkit/cloudflare-workers` | npm | 0.1.0 | none recorded | never published |  | cloudflare-worker-bundles | Prebuilt Cloudflare Workers (relay, signal, vault-sync) with pinned SHA-256 manifest for rightkit-cloudflare-setup. |
 | `@rightkit/config` | npm | 0.1.2 | 0.1.1 | not yet published |  | shared-presets | Shared presets for desktop apps: TypeScript configs, a Vite base config, a flat ESLint preset and Rust toolchain, cargo-deny, cargo-audit, rustfmt and cargo-about templates. |
 | `@rightkit/doc-render` | npm | 0.2.4 | 0.2.2 | not yet published | rightkit-doc-render-check-katex | document-rendering | Brand-neutral, read-only document renderer (Markdown, sanitized HTML, safe email frame) for Right Suite readers. |
 | `@rightkit/document-core` | npm | 0.4.1 | 0.3.7 | not yet published |  | document-core | Shared base for the document editors and the document workspace: document types and format registry, host bridge, drafts, diagnostics, settings store, find, print and toolbar primitives, and the one host-identity store. |

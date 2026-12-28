@@ -2,6 +2,7 @@ package registry
 
 import (
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +36,7 @@ type npmVersion struct {
 	Dist    struct{ Shasum string }
 }
 
-// Package publishes one npm package, packed from the commit's own files.
+// Package publishes one npm package, packed from the commit's own files or, when its package.json says so, by Gate.
 func (p *Publisher) Package(name, tag string) error {
 	if !packageName.MatchString(name) {
 		return fmt.Errorf("%q is not a RightKit package", name)
@@ -54,12 +55,20 @@ func (p *Publisher) Package(name, tag string) error {
 	if err != nil {
 		return err
 	}
-	var manifest struct{ Name, Version string }
+	var manifest struct {
+		Name, Version string
+		Rightkit      struct {
+			PackedBy string `json:"packedBy"`
+		}
+	}
 	if err := json.Unmarshal([]byte(text), &manifest); err != nil {
 		return fmt.Errorf("%s/package.json: %w", folder, err)
 	}
 	if manifest.Name != name || manifest.Version == "" {
 		return fmt.Errorf("%s/package.json is %q %q, not %s", folder, manifest.Name, manifest.Version, name)
+	}
+	if by := manifest.Rightkit.PackedBy; by != "" && by != "gate" {
+		return fmt.Errorf("%s/package.json: packedBy is %q, and only gate is known", folder, by)
 	}
 	version := manifest.Version
 	if strings.Contains(version, "-") && (tag == "" || tag == "latest") {
@@ -75,7 +84,8 @@ func (p *Publisher) Package(name, tag string) error {
 	if err := p.notRed(name, folder); err != nil {
 		return err
 	}
-	if err := p.checks(folder); err != nil {
+	workspace, err := p.checks(folder)
+	if err != nil {
 		return err
 	}
 	work, err := scratch()
@@ -83,7 +93,12 @@ func (p *Publisher) Package(name, tag string) error {
 		return err
 	}
 	defer os.RemoveAll(work)
-	archive, err := p.pack(name, folder, work)
+	var archive string
+	if manifest.Rightkit.PackedBy == "gate" {
+		archive, err = p.packedByGate(workspace, work)
+	} else {
+		archive, err = p.pack(name, folder, work)
+	}
 	if err != nil {
 		return err
 	}
@@ -107,11 +122,11 @@ func (p *Publisher) Package(name, tag string) error {
 	return p.arrived(name, version, tag, want, tries, failed)
 }
 
-// checks runs Gate's own checks of the package, in the workspace that .gate.toml gives it.
-func (p *Publisher) checks(folder string) error {
+// checks runs Gate's own checks of the package, in the workspace that .gate.toml gives it, and names that workspace.
+func (p *Publisher) checks(folder string) (string, error) {
 	text, err := p.git("show", p.Commit+":.gate.toml")
 	if err != nil {
-		return err
+		return "", err
 	}
 	var settings struct {
 		Workspace map[string]struct {
@@ -119,7 +134,7 @@ func (p *Publisher) checks(folder string) error {
 		} `toml:"workspace"`
 	}
 	if err := toml.Unmarshal([]byte(text), &settings); err != nil {
-		return fmt.Errorf(".gate.toml: %w", err)
+		return "", fmt.Errorf(".gate.toml: %w", err)
 	}
 	workspace := ""
 	for id, w := range settings.Workspace {
@@ -128,17 +143,55 @@ func (p *Publisher) checks(folder string) error {
 		}
 	}
 	if workspace == "" {
-		return fmt.Errorf("%s has no workspace in .gate.toml, so Gate does not check it", folder)
+		return "", fmt.Errorf("%s has no workspace in .gate.toml, so Gate does not check it", folder)
 	}
 	gate, err := p.gate()
 	if err != nil {
-		return err
+		return "", err
 	}
 	p.Log(fmt.Sprintf("checking %s with Gate", workspace))
 	if _, err := p.Run(Command{Name: gate, Args: []string{"preflight", p.Repo, "--commit", p.Commit, "--workspace", workspace}, Dir: p.Repo, Limit: 15 * time.Minute}); err != nil {
-		return fmt.Errorf("Gate's checks of %s failed, nothing was published: %w", workspace, err)
+		return "", fmt.Errorf("Gate's checks of %s failed, nothing was published: %w", workspace, err)
 	}
-	return nil
+	return workspace, nil
+}
+
+// packedByGate copies the archive that Gate's package step made from this commit. A package whose files a compiler makes
+// has them neither in git nor in reach of pnpm, so packing the commit would publish it without them.
+func (p *Publisher) packedByGate(workspace, work string) (string, error) {
+	record, err := p.stored(workspace, "package")
+	if err != nil {
+		return "", err
+	}
+	var kept struct {
+		Stored []struct {
+			Step, Folder string
+			Sha256       map[string]string
+		}
+	}
+	if err := json.Unmarshal(record.Workspaces[workspace], &kept); err != nil {
+		return "", fmt.Errorf("Gate's record of %s: %w", workspace, err)
+	}
+	from, want, archives := "", "", 0
+	for _, step := range kept.Stored {
+		for file, sum := range step.Sha256 {
+			if strings.HasPrefix(step.Step, "package:") && strings.HasSuffix(file, ".tgz") {
+				from, want, archives = filepath.Join(step.Folder, filepath.FromSlash(file)), sum, archives+1
+			}
+		}
+	}
+	if archives != 1 {
+		return "", fmt.Errorf("Gate's package step of %s made %d archives, not one", workspace, archives)
+	}
+	bytes, err := os.ReadFile(from)
+	if err != nil {
+		return "", err
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(bytes)); got != want {
+		return "", fmt.Errorf("%s has sha256 %s, and Gate stored %s", from, got, want)
+	}
+	archive := filepath.Join(work, filepath.Base(from))
+	return archive, os.WriteFile(archive, bytes, 0o600)
 }
 
 func (p *Publisher) pack(name, folder, work string) (string, error) {

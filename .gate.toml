@@ -192,7 +192,7 @@ features = "selfhost,rightkit-db/bundled"
 # The Worker itself exists only for Cloudflare's target; the native build is a stub.
 [workspace.rightkit-vault-sync-worker]
 extra_build = [
-  { cmd = "cargo build --locked --release -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
+  { cmd = "cargo build --locked --release -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
 ]
 
 [workspace.rightkit-vault-workload]
@@ -657,6 +657,36 @@ tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-vault-web.tgz\"", outputs = ["rightkit-vault-web.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-web.tgz\"", outputs = ["rightkit-vault-web.tgz"] },
+]
+
+# Prebuilt Cloudflare Workers (relay, signal, vault-sync) with pinned SHA-256 manifest.
+# Gate builds all three wasm32 artifacts and packs dist/ into one npm tarball; dist/ is never committed.
+# Each build is the Worker's own workspace's, flag for flag. The flag keeps the builder's folders out of the public files.
+[workspace.cloudflare-workers]
+dir = "packages/cloudflare-workers"
+kind = "node"
+systems = ["macos", "linux"]
+extra_reads = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "crates/rightkit-relay-worker",
+  "crates/rightkit-signal-worker",
+  "crates/rightkit-vault-sync-worker",
+  "crates/rightkit-vault-sync-server",
+  "crates/rightkit-vault-sync",
+]
+build = [
+  { cmd = "cargo build --manifest-path ../../Cargo.toml --locked --release -p rightkit-relay-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_relay_worker.wasm"] },
+  { cmd = "cargo build --manifest-path ../../Cargo.toml --locked --release -p rightkit-signal-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_signal_worker.wasm"] },
+  { cmd = "cargo build --manifest-path ../../Cargo.toml --locked --release -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
+  { cmd = "node scripts/build-dist.mjs --target-dir \"$GATE_TARGET_DIR\"" },
+]
+tests = ["pnpm run test"]
+package = [
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-cloudflare-workers.tgz\"", outputs = ["rightkit-cloudflare-workers.tgz"] },
 ]
 
 [workspace.agent-ui-approvals]
@@ -1223,7 +1253,7 @@ tests = ["xcrun swift build --package-path crates/rightkit-record/helpers/macos 
 systems = ["macos", "linux"]
 extra_reads = ["crates/rightkit-vault-sync-worker/scripts"]
 extra_build = [
-  { cmd = "cargo build --locked --release -p rightkit-relay-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_relay_worker.wasm"] },
+  { cmd = "cargo build --locked --release -p rightkit-relay-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_relay_worker.wasm"] },
   { cmd = "node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm \"$GATE_TARGET_DIR/wasm32-unknown-unknown/release/rightkit_relay_worker.wasm\" --out crates/rightkit-relay-worker/build" },
 ]
 setup = [{ cmd = "pnpm --dir crates/rightkit-relay-worker install --frozen-lockfile --ignore-scripts --offline", reads = ["crates/rightkit-relay-worker/package.json", "crates/rightkit-relay-worker/pnpm-lock.yaml", "crates/rightkit-relay-worker/pnpm-workspace.yaml"] }]
@@ -1233,7 +1263,7 @@ setup = [{ cmd = "pnpm --dir crates/rightkit-relay-worker install --frozen-lockf
 systems = ["macos", "linux"]
 extra_reads = ["crates/rightkit-vault-sync-worker/scripts"]
 extra_build = [
-  { cmd = "cargo build --locked --release -p rightkit-signal-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_signal_worker.wasm"] },
+  { cmd = "cargo build --locked --release -p rightkit-signal-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_signal_worker.wasm"] },
   { cmd = "node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm \"$GATE_TARGET_DIR/wasm32-unknown-unknown/release/rightkit_signal_worker.wasm\" --out crates/rightkit-signal-worker/build" },
 ]
 setup = [{ cmd = "pnpm --dir crates/rightkit-signal-worker install --frozen-lockfile --ignore-scripts --offline", reads = ["crates/rightkit-signal-worker/package.json", "crates/rightkit-signal-worker/pnpm-lock.yaml", "crates/rightkit-signal-worker/pnpm-workspace.yaml"] }]
