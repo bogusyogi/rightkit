@@ -38,6 +38,8 @@ struct Computer {
     cursors: Mutex<Vec<PathBuf>>,
     /// The server's list of computers, as this one keeps it. `None`: its store has none.
     list: Mutex<Option<Vec<String>>>,
+    /// The facts, when they change in the test; else [`OneFact`].
+    rows: Mutex<Option<Arc<Rows>>>,
 }
 
 struct Data {
@@ -74,6 +76,44 @@ impl LocalStore<FamilyItem> for OneFact {
         Ok(())
     }
     fn apply_remote(&self, items: &[FamilyItem]) -> SyncResult<Vec<rightkit_sync::ApplyOutcome>> {
+        Ok(vec![rightkit_sync::ApplyOutcome::Applied; items.len()])
+    }
+}
+
+/// Facts that change.
+#[derive(Default)]
+struct Rows(Mutex<std::collections::BTreeMap<String, FamilyItem>>);
+
+impl Rows {
+    fn write(&self, id: &str, body: &str, at_ms: i64) {
+        let item = FamilyItem::new(id, at_ms, at_ms, None, 1, body.as_bytes().to_vec()).unwrap();
+        self.0.lock().unwrap().insert(id.to_owned(), item);
+    }
+    fn delete(&self, id: &str) {
+        assert!(self.0.lock().unwrap().remove(id).is_some());
+    }
+    fn read(&self) -> Vec<(String, String)> {
+        let rows = self.0.lock().unwrap();
+        let text = |item: &FamilyItem| String::from_utf8(item.body.clone()).unwrap();
+        rows.iter()
+            .map(|(id, item)| (id.clone(), text(item)))
+            .collect()
+    }
+}
+
+impl LocalStore<FamilyItem> for Rows {
+    fn all(&self) -> SyncResult<Vec<FamilyItem>> {
+        Ok(self.0.lock().unwrap().values().cloned().collect())
+    }
+    fn remove(&self, id: &str) -> SyncResult<()> {
+        self.0.lock().unwrap().remove(id);
+        Ok(())
+    }
+    fn apply_remote(&self, items: &[FamilyItem]) -> SyncResult<Vec<rightkit_sync::ApplyOutcome>> {
+        let mut rows = self.0.lock().unwrap();
+        for item in items {
+            rows.insert(item.id().to_owned(), item.clone());
+        }
         Ok(vec![rightkit_sync::ApplyOutcome::Applied; items.len()])
     }
 }
@@ -146,7 +186,10 @@ impl SyncHost for Computer {
         }
     }
     fn store(&self, _: Family, _: &str) -> Arc<dyn LocalStore<FamilyItem>> {
-        Arc::new(OneFact)
+        match self.rows.lock().unwrap().clone() {
+            Some(rows) => rows,
+            None => Arc::new(OneFact),
+        }
     }
     fn memory_synced(&self) {
         MEMORY_SYNCED.fetch_add(1, Ordering::SeqCst);
@@ -224,6 +267,7 @@ fn computer_in(
         facts: AtomicBool::new(false),
         cursors: Mutex::default(),
         list: Mutex::default(),
+        rows: Mutex::default(),
     }));
     (host, Box::leak(Box::new(SyncRuntime::new(host))))
 }
@@ -1083,4 +1127,142 @@ fn a_computer_that_was_off_finds_its_revocation_on_the_hosted_store() {
     assert!(!has_data(target) && !target.keys.enrolled());
     assert!(server.requests.load(Ordering::SeqCst) > 0);
     clean(&[owner, target]);
+}
+
+/// The app's session with the real server: a token of the account, as an account backend makes it.
+struct Account(String);
+
+impl TokenSource for Account {
+    fn bearer(&self) -> SyncResult<Option<String>> {
+        Ok(Some(self.0.clone()))
+    }
+    fn account_scope(&self) -> Option<String> {
+        Some("one-account".to_owned())
+    }
+}
+
+fn account_token(secret: &str) -> String {
+    let now = rightkit_time::unix_millis_now() / 1000;
+    let claims = json!({
+        "sub": "one-account", "app": "prana", "aud": "rightkit-sync", "scp": "sync", "iat": now, "exp": now + 3600,
+    });
+    let url = rightkit_crypto::base64url_encode;
+    let signed = format!(
+        "{}.{}",
+        url(br#"{"alg":"HS256","typ":"JWT"}"#),
+        url(claims.to_string().as_bytes())
+    );
+    let mac = rightkit_crypto::hmac_sha256(secret.as_bytes(), signed.as_bytes());
+    format!("{signed}.{}", url(&mac))
+}
+
+/// Every byte the server keeps on disk.
+fn kept(dir: &std::path::Path, into: &mut Vec<u8>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        if entry.file_type().unwrap().is_dir() {
+            kept(&entry.path(), into);
+        } else if entry.file_name() != ".selfhost.lock" {
+            into.extend(std::fs::read(entry.path()).unwrap());
+        }
+    }
+}
+
+#[test]
+fn two_computers_share_changes_and_deletions_through_the_real_sync_server() {
+    let ((first, one), (second, two)) = (computer("real-first"), computer("real-second"));
+    let data = first.dir.join("server");
+    let secret = "the-secret-of-this-test-0123456789abcdef";
+    let config = rightkit_vault_sync_server::SelfHostConfig::from_env_lookup(|name| {
+        Some(match name {
+            "SELFHOST_DATA_DIR" => data.to_string_lossy().into_owned(),
+            "SELFHOST_HOST" => "127.0.0.1".to_owned(),
+            "SELFHOST_PORT" => "0".to_owned(),
+            "SELFHOST_PUBLIC_ORIGIN" => "https://sync.example.com".to_owned(),
+            "SYNC_JWT_SECRET" => secret.to_owned(),
+            "ALLOWED_APPS" => "prana".to_owned(),
+            _ => return None,
+        })
+    });
+    let threads = tokio::runtime::Runtime::new().unwrap();
+    let server = threads
+        .block_on(rightkit_vault_sync_server::serve_selfhost(config.unwrap()))
+        .unwrap();
+    let store = HostedStore {
+        client: rightkit_http::Client::new(
+            rightkit_http::ClientConfig::default()
+                .https_only(false)
+                .address_policy(rightkit_http::AddressPolicy::default().allow_loopback()),
+        ),
+        base_url: format!("http://{}", server.addr()),
+        tokens: Arc::new(Account(account_token(secret))),
+    };
+    let (here, there) = (Arc::new(Rows::default()), Arc::new(Rows::default()));
+    for (host, rows) in [(first, &here), (second, &there)] {
+        *host.hosted.lock().unwrap() = Some(store.clone());
+        *host.rows.lock().unwrap() = Some(rows.clone());
+        host.facts.store(true, Ordering::SeqCst);
+    }
+    let row = |id: &str, body: &str| (id.to_owned(), body.to_owned());
+    let now = rightkit_time::unix_millis_now();
+
+    // The first computer makes the key and sends; the second makes none, is given it, and receives.
+    one.call("sync.key.create", &json!({})).unwrap();
+    here.write("tea", "private words", now);
+    one.run_once();
+    let elsewhere = two.call("sync.key.create", &json!({})).unwrap_err();
+    assert_eq!(elsewhere.0, "sync_key_elsewhere");
+    share_key(first, second);
+    two.run_once();
+    assert_eq!(there.read(), [row("tea", "private words")]);
+
+    // A change and a new row travel back.
+    there.write("tea", "changed words", now + 1000);
+    there.write("milk", "new words", now + 1000);
+    two.run_once();
+    one.run_once();
+    let both = [row("milk", "new words"), row("tea", "changed words")];
+    assert_eq!(here.read(), both);
+
+    // Both change one row while apart: the later change wins on both.
+    here.write("milk", "earlier words", now + 2000);
+    there.write("milk", "later words", now + 3000);
+    one.run_once();
+    two.run_once();
+    one.run_once();
+    let both = [row("milk", "later words"), row("tea", "changed words")];
+    assert_eq!(here.read(), both);
+    assert_eq!(there.read(), both);
+
+    // A deletion travels each way, and nothing comes back.
+    here.write("rice", "words that stay", now + 4000);
+    here.delete("tea");
+    one.run_once();
+    two.run_once();
+    let left = [row("milk", "later words"), row("rice", "words that stay")];
+    assert_eq!(there.read(), left);
+    there.delete("milk");
+    two.run_once();
+    one.run_once();
+    two.run_once();
+    let left = [row("rice", "words that stay")];
+    assert_eq!(here.read(), left);
+    assert_eq!(there.read(), left);
+
+    // A computer that lost its whole store deletes nothing on the other.
+    here.delete("rice");
+    one.run_once();
+    two.run_once();
+    assert_eq!(there.read(), left);
+
+    threads.block_on(server.shutdown()).unwrap();
+    let mut bytes = Vec::new();
+    kept(&data, &mut bytes);
+    assert!(!bytes.is_empty());
+    for words in ["private words", "later words", "words that stay"] {
+        let seen = bytes
+            .windows(words.len())
+            .any(|part| part == words.as_bytes());
+        assert!(!seen, "the server holds a row in the clear");
+    }
+    clean(&[first, second]);
 }

@@ -94,10 +94,10 @@ pub struct HostedStore {
     pub tokens: Arc<dyn TokenSource>,
 }
 
-/// What only the application can answer.
 /// Sends one message of a [`SyncHost::join`] to the approving computer.
 pub type Ask<'a> = dyn Fn(Value) -> Result<Value, Failure> + 'a;
 
+/// What only the application can answer.
 pub trait SyncHost: Send + Sync {
     fn switches(&self) -> Switches;
     fn words(&self) -> HostWords;

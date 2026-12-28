@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - Additive: `feature = "sync-store"` and `DeviceTokens`, this device's sign-in as the `TokenSource` of `rightkit-sync`'s `HttpBackend`, with `claim` for the first device of a single-owner server and `sign_out`. A refused device is signed out; a server that gives no usable answer is an error to try again.
 

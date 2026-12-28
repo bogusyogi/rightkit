@@ -197,7 +197,7 @@ extra_b = ["cargo test -p rightkit-password-vault --locked --release --features 
 extra_tests = ["cargo test -p rightkit-password-vault --locked --release --features engine,os-keystore,broker,client,protected-unlock,root-key --lib --tests"]
 
 [workspace.rightkit-vault-sync]
-features = "driver,record-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
+features = "driver,sync-store,record-store,native-authority,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-vault-sync-server]
 features = "selfhost,rightkit-db/bundled"

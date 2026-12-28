@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - Additive: `runtime::SyncHost::join` and `enrol`, for a server that admits computers by its own list. After the owner's approval gave a computer the key, that computer asks the approving one to put it on the list, over the same link. A list that could not be reached is asked again by the next `sync.key.accept`, without a code. The defaults do nothing.
+- Tests: two computers share new rows, changes, a conflict and deletions through the real `rightkit-vault-sync-server`, which holds no row in the clear.
 
 ## 0.1.2
 
