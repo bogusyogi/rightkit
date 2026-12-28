@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive: feature `membership`, module `membership`: `Membership` keeps a computer's place on the list of a single-owner `rightkit-vault-sync-server`. The first computer claims the server with a setup code (`claim`), a later one is listed during the approval of its key (`join`, `enrol`), and `remove` takes one off the list, after which the server refuses it at once. `hosted` answers the store, or an error while there is none, never `None`. The sign-in is one entry of the OS credential store; `forget` erases it as part of a wipe.
+
 ## 0.1.3
 
 - Additive: `runtime::SyncHost::join` and `enrol`, for a server that admits computers by its own list. After the owner's approval gave a computer the key, that computer asks the approving one to put it on the list, over the same link. A list that could not be reached is asked again by the next `sync.key.accept`, without a code. The defaults do nothing. A revoke waits for a listing in progress; an approving computer whose version does not know `join` is the error `sync_peer_too_old`.

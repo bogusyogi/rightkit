@@ -222,7 +222,7 @@ features = "commands"
 features = "server"
 
 [workspace.rightkit-sync-keys]
-features = "runtime,report"
+features = "runtime,report,membership"
 
 [workspace.rightkit-mcp]
 features = "agent_mcp,advanced-http,agent_mcp-host-env"
