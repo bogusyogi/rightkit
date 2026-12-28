@@ -680,8 +680,9 @@ pub fn host_owner<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        admitted, configured_window_label, created_window_labels, declared_window_label,
-        effect_kind, readable_storage_key, EffectKind, OWNER_METHODS,
+        admitted, admitted_read, configured_window_label, created_window_labels,
+        declared_window_label, effect_kind, readable_storage_key, DevRead, EffectKind,
+        OWNER_METHODS,
     };
     use serde_json::json;
 
@@ -782,19 +783,19 @@ mod tests {
         assert_eq!(declared_window_label(None, &declared), "hub");
         assert!(created_window_labels([("main", false)]).is_empty());
     }
-}
 
-#[test]
-fn read_order_needs_dev_admission_and_cannot_replace_an_order() {
-    let order = |name| {
-        Some(DevRead {
-            name,
-            read: |_| None,
-        })
-    };
-    assert!(admitted_read(None, true).is_none());
-    assert!(admitted_read(order("observe"), false).is_none());
-    assert!(admitted_read(order("health"), true).is_none());
-    assert!(admitted_read(order("batch"), true).is_none());
-    assert!(admitted_read(order("observe"), true).is_some());
+    #[test]
+    fn read_order_needs_dev_admission_and_cannot_replace_an_order() {
+        let order = |name| {
+            Some(DevRead {
+                name,
+                read: |_| None,
+            })
+        };
+        assert!(admitted_read(None, true).is_none());
+        assert!(admitted_read(order("observe"), false).is_none());
+        assert!(admitted_read(order("health"), true).is_none());
+        assert!(admitted_read(order("batch"), true).is_none());
+        assert!(admitted_read(order("observe"), true).is_some());
+    }
 }

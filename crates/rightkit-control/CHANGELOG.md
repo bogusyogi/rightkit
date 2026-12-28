@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.17
 
 - Added: one optional read order restricted to the authenticated tester of a private dev session.
 
