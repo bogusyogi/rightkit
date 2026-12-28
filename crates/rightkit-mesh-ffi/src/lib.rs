@@ -9,8 +9,10 @@
 //! Written, not compiled, not run (2026-10-18, #197).
 
 mod circle;
+mod desktop;
 mod pairing;
 mod store;
+mod terminal;
 mod wipe;
 
 use std::collections::{HashMap, HashSet};
@@ -67,6 +69,7 @@ struct Ctx {
     nearby: Mutex<HashSet<String>>,
     streams: Mutex<HashMap<u64, Arc<StreamEntry>>>,
     next_stream: AtomicU64,
+    terminals: Mutex<HashMap<u64, Arc<terminal::TermEntry>>>,
 }
 
 /// A long-lived stream: a task owns the connection and reads frames into `rx`.
@@ -242,6 +245,7 @@ impl Ctx {
             nearby: Mutex::new(HashSet::new()),
             streams: Mutex::new(HashMap::new()),
             next_stream: AtomicU64::new(1),
+            terminals: Mutex::new(HashMap::new()),
         }))
     }
 }
@@ -249,12 +253,7 @@ impl Ctx {
 /// Stop `old` and start the same identity again with `relay` (the relay named by a scanned code
 /// differs from the running one; the endpoint's relay is fixed when it binds).
 fn restart(old: Arc<Ctx>, relay: Option<String>) -> Result<Arc<Ctx>, PmError> {
-    for (_, entry) in lock(&old.streams).drain() {
-        if let Some(task) = lock(&entry.task).take() {
-            task.abort();
-        }
-    }
-    old.rt.block_on(old.mesh.shutdown());
+    retire(&old);
     let started = Ctx::start(
         old.state_dir.clone(),
         relay,
@@ -322,21 +321,42 @@ fn start(
 }
 
 fn stop() -> Result<Value, PmError> {
-    if let Some(map) = lock(&PAIRINGS).take() {
-        for (_, pairing) in map {
-            pairing.handle.abort();
-        }
-    }
     let ctx = lock(&CTX).take();
     if let Some(ctx) = ctx {
-        for (_, entry) in lock(&ctx.streams).drain() {
-            if let Some(task) = lock(&entry.task).take() {
-                task.abort();
-            }
-        }
-        ctx.rt.block_on(ctx.mesh.shutdown());
+        retire(&ctx);
     }
     Ok(json!({}))
+}
+
+/// End everything that holds a context: its pairings (each keeps the context, and so its runtime
+/// and endpoint, alive), its stream tasks, then the endpoint.
+fn retire(ctx: &Arc<Ctx>) {
+    let ended: Vec<Pairing> = lock(&PAIRINGS)
+        .as_mut()
+        .map(|map| {
+            let ids: Vec<String> = map
+                .iter()
+                .filter(|(_, pairing)| Arc::ptr_eq(&pairing.ctx, ctx))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| map.remove(id)).collect()
+        })
+        .unwrap_or_default();
+    for pairing in ended {
+        pairing.handle.abort();
+        // Waited for, so the task's hold on the context is gone before the caller drops it: a
+        // runtime must not be dropped from one of its own workers.
+        ctx.rt.block_on(pairing.handle).unwrap_or_default();
+    }
+    for (_, entry) in lock(&ctx.streams).drain() {
+        if let Some(task) = lock(&entry.task).take() {
+            task.abort();
+        }
+    }
+    for (_, entry) in lock(&ctx.terminals).drain() {
+        entry.abort();
+    }
+    ctx.rt.block_on(ctx.mesh.shutdown());
 }
 
 fn host_json(host: &Host) -> Value {
@@ -1429,4 +1449,259 @@ pub unsafe extern "C" fn rkmesh_wipe_ack(
             &erased.ok_or_else(|| missing("erased"))?,
         )
     })
+}
+
+/// The 32-byte terminal seed at `p`, copied into memory that is wiped on drop.
+///
+/// # Safety
+/// `p` must be null or point to 32 readable bytes.
+unsafe fn seed(p: *const u8) -> Result<Zeroizing<[u8; 32]>, PmError> {
+    if p.is_null() {
+        return Err(missing("seed_32"));
+    }
+    let mut out = Zeroizing::new([0u8; 32]);
+    // SAFETY: the caller promises 32 readable bytes and `out` is a separate 32-byte buffer.
+    unsafe { std::ptr::copy_nonoverlapping(p, out.as_mut_ptr(), out.len()) };
+    Ok(out)
+}
+
+/// The OpenSSH public key line of a terminal seed.
+///
+/// # Safety
+/// `seed_32` must be null or point to 32 readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_term_public_key(seed_32: *const u8) -> *mut c_char {
+    // SAFETY: the caller's contract above.
+    let seed = unsafe { seed(seed_32) };
+    guard(|| terminal::public_key(&seed?))
+}
+
+/// The host key a paired computer presents, for the owner to accept (`peer`, `alpn`).
+///
+/// # Safety
+/// `request_json` must be null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_term_host_key(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: the caller's contract above.
+    let request = unsafe { text(request_json) };
+    guard(|| {
+        terminal::host_key(&terminal::parse(
+            &request.ok_or_else(|| missing("request"))?,
+        )?)
+    })
+}
+
+/// The tmux sessions on a paired computer.
+///
+/// # Safety
+/// `request_json` must be null or a NUL-terminated string; `seed_32` null or 32 readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_term_sessions(
+    request_json: *const c_char,
+    seed_32: *const u8,
+) -> *mut c_char {
+    // SAFETY: the caller's contract above.
+    let (request, seed) = unsafe { (text(request_json), seed(seed_32)) };
+    guard(|| {
+        let request = terminal::parse(&request.ok_or_else(|| missing("request"))?)?;
+        terminal::sessions(&request, &seed?)
+    })
+}
+
+/// Open a terminal: a new or an existing tmux session, or a Windows shell.
+///
+/// # Safety
+/// `request_json` must be null or a NUL-terminated string; `seed_32` null or 32 readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_term_open(
+    request_json: *const c_char,
+    seed_32: *const u8,
+) -> *mut c_char {
+    // SAFETY: the caller's contract above.
+    let (request, seed) = unsafe { (text(request_json), seed(seed_32)) };
+    guard(|| {
+        let request = terminal::parse(&request.ok_or_else(|| missing("request"))?)?;
+        terminal::start(&request, &seed?)
+    })
+}
+
+/// Wait for the next terminal event: `output` (bytes in `out_body`), `state`, `timeout` or `end`.
+///
+/// # Safety
+/// `out_body` and `out_len` must be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_term_next(
+    terminal_id: u64,
+    timeout_ms: u32,
+    out_body: *mut *mut u8,
+    out_len: *mut usize,
+) -> *mut c_char {
+    if out_body.is_null() || out_len.is_null() {
+        return render(Err(missing("out_body")));
+    }
+    // SAFETY: checked non-null; the caller promises they are writable.
+    unsafe {
+        *out_body = std::ptr::null_mut();
+        *out_len = 0;
+    }
+    guard(|| {
+        Ok(
+            match terminal::next(terminal_id, Duration::from_millis(u64::from(timeout_ms)))? {
+                terminal::Next::Output(bytes) => {
+                    let length = bytes.len();
+                    let raw = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>();
+                    // SAFETY: checked non-null above.
+                    unsafe {
+                        *out_body = raw;
+                        *out_len = length;
+                    }
+                    json!({ "event": "output", "length": length })
+                }
+                terminal::Next::State(state) => json!({ "event": "state", "state": state }),
+                terminal::Next::Timeout => json!({ "event": "timeout" }),
+                terminal::Next::End => json!({ "event": "end" }),
+            },
+        )
+    })
+}
+
+/// Send keystrokes; refused while not connected, so nothing is replayed.
+///
+/// # Safety
+/// `bytes` must be null or point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_term_input(
+    terminal_id: u64,
+    bytes: *const u8,
+    len: usize,
+) -> *mut c_char {
+    let body = if bytes.is_null() {
+        &[][..]
+    } else {
+        // SAFETY: the caller promises `len` readable bytes.
+        unsafe { std::slice::from_raw_parts(bytes, len) }
+    };
+    guard(|| terminal::input(terminal_id, body))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rkmesh_term_resize(terminal_id: u64, cols: u16, rows: u16) -> *mut c_char {
+    guard(|| terminal::resize(terminal_id, cols, rows))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rkmesh_term_close(terminal_id: u64) -> *mut c_char {
+    guard(|| {
+        terminal::close(terminal_id);
+        Ok(json!({}))
+    })
+}
+
+/// Open a view-only desktop session with `peer` over its phone door `alpn`.
+///
+/// # Safety
+/// Both strings are NUL-terminated and valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_desk_start(
+    peer: *const c_char,
+    alpn: *const c_char,
+) -> *mut c_char {
+    // SAFETY: the function's contract.
+    let (peer, alpn) = unsafe { (text(peer), text(alpn)) };
+    guard(|| {
+        desktop::start(
+            &peer.ok_or_else(|| missing("peer"))?,
+            &alpn.ok_or_else(|| missing("alpn"))?,
+        )
+    })
+}
+
+/// Wait for the next event; a `frame` event puts its access unit in `out_body`.
+///
+/// # Safety
+/// `out_body` and `out_len` must be null or writable; free the body with `rkmesh_free_bytes`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_desk_next(
+    desktop_id: u64,
+    timeout_ms: u32,
+    out_body: *mut *mut u8,
+    out_len: *mut usize,
+) -> *mut c_char {
+    if out_body.is_null() || out_len.is_null() {
+        return render(Err(missing("out_body")));
+    }
+    // SAFETY: checked non-null; the caller promises they are writable.
+    unsafe {
+        *out_body = std::ptr::null_mut();
+        *out_len = 0;
+    }
+    guard(|| {
+        Ok(
+            match desktop::next(desktop_id, Duration::from_millis(u64::from(timeout_ms)))? {
+                Some(desktop::Next::Frame(geometry, data)) => {
+                    let length = data.len();
+                    let raw = Box::into_raw(data.into_boxed_slice()).cast::<u8>();
+                    // SAFETY: checked non-null above.
+                    unsafe {
+                        *out_body = raw;
+                        *out_len = length;
+                    }
+                    json!({ "event": "frame", "geometry": geometry })
+                }
+                Some(desktop::Next::Event(event)) => event,
+                None => json!({ "event": "timeout" }),
+            },
+        )
+    })
+}
+
+/// Send one viewer command as JSON, `{"kind":"stop"}` to end.
+///
+/// # Safety
+/// `command` is NUL-terminated and valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rkmesh_desk_command(
+    desktop_id: u64,
+    command: *const c_char,
+) -> *mut c_char {
+    // SAFETY: the function's contract.
+    let command = unsafe { text(command) };
+    guard(|| desktop::command(desktop_id, command))
+}
+
+#[cfg(test)]
+mod lifetime_tests {
+    use super::*;
+
+    fn pending_pairing(ctx: &Arc<Ctx>) -> Pairing {
+        let (code_tx, _) = oneshot::channel();
+        let (_, result_rx) = oneshot::channel();
+        Pairing {
+            status: Arc::new(Mutex::new(None)),
+            code_tx: Some(code_tx),
+            result_rx,
+            handle: ctx.rt.spawn(std::future::pending()),
+            ctx: ctx.clone(),
+        }
+    }
+
+    #[test]
+    fn a_restarted_or_stopped_mesh_leaves_nothing_of_the_old_one_alive() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let state = dir.path().to_str().expect("a UTF-8 path");
+        for _ in 0..3 {
+            start(state, None, "test", Zeroizing::new([3; 32]), "test/pair/1").expect("a start");
+            let first = current().expect("started");
+            lock(&PAIRINGS)
+                .get_or_insert_with(HashMap::new)
+                .insert("p".to_string(), pending_pairing(&first));
+            let old = Arc::downgrade(&first);
+            let second = restart(first, None).expect("a restart");
+            assert!(old.upgrade().is_none(), "the restart kept the old mesh");
+            let new = Arc::downgrade(&second);
+            drop(second);
+            stop().expect("a stop");
+            assert!(new.upgrade().is_none(), "the stop kept the mesh");
+        }
+    }
 }
