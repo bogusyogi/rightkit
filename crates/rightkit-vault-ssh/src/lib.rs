@@ -16,8 +16,9 @@
 //!   the unlocked vault for one call. [`sign_message`] calls it for an SSHSIG; [`generate_ed25519`] uses the RNG.
 //! - [`public_line`] writes an `authorized_keys` line for a public blob, refusing a comment with a newline.
 //!
-//! RSA is refused, not forgotten: the only RSA code in the RustCrypto tree (`rsa` 0.9) has an unfixed timing side
-//! channel (RUSTSEC-2023-0071). A client that offers only an RSA key gets `FAILURE`.
+//! RSA is refused, not forgotten: when this crate was written, the only RSA code in the RustCrypto tree (`rsa` 0.9)
+//! had a timing side channel (RUSTSEC-2023-0071). `rsa` 0.10 fixes it, but nobody has decided to accept RSA keys here.
+//! A client that offers only an RSA key gets `FAILURE`.
 //!
 //! Unit tests cover the parsers, the policy classes, the classification and a generated key, offline on synthetic
 //! data.
