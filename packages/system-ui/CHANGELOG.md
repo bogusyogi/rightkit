@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- Additive. The phone access row and `setMode` carry `terminal`, the per-phone SSH terminal switch.
+
+- Additive. Phone pairing page: `desktopRelay` per phone, `relayWorker` and `setRelayWorker`.
+
+- Additive. The phone access row and `setMode` carry `desktop`, the per-phone remote desktop switch.
+- Added: `./views/TakeOverCard` (`TakeOverCard`, `takeOverCardState`): the chat card that opens one session's desktop, "Take Over" only for a confirmed pause, with an explicit Resume.
+- Added: `./chatCalls` (`useChatCalls`, `planSend`, `callGroups`, `applyCallUpdate`) and `./chatCallPicker` (`ChatCallPicker`, `ChatCallChip`, `ChatCallCard`, `opensCallPicker`): the `@` calls of a chat composer. Only a chip chosen in the picker plus the user's Send makes a call; the host passes every word.
+- Added: `./views/UsageGlimpse` and `./usageGlimpse`: usage of the logins in use with a list of every saved login, over the snapshot the host already holds. No fetch or poll of its own; unknown is shown as unknown.
+- Changed: `useChatState` no longer reads the inbox every 3 s. Message bodies are read only while the inbox is open: when it opens, when the `summary` generation changes, and every 30 s. Each read is single-flight. New optional `ChatClient` methods `summary`, `inboxPage` and `receipts`, and `inboxMore`, `loadMoreInbox` and `receiptUpdate` from the hook. A host without `summary` has no unread count while the inbox is closed.
+- `useChatCalls().submit` answers `not_taken` for a call answered `refused` or `expired`: the chip stays and the host keeps the draft.
+
 ## 0.3.2
 
 - Fixed: `useChatState` kept a message as a draft when the screen was left before the message was taken, so the same words were offered again and could be sent twice. The answer now clears the kept draft, and a screen opened meanwhile shows the message as still sending.

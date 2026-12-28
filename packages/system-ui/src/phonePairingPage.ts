@@ -25,10 +25,14 @@ export interface PhoneAccess {
   read?: PhoneReadMode;
   send?: PhoneSendMode;
   admin?: boolean;
+  terminal?: boolean;
+  desktop?: boolean;
+  desktopRelay?: boolean;
   error?: string;
 }
 
 export interface PhoneAccessResult {
+  relayWorker?: string | null;
   enabled: boolean;
   defaults: { read: PhoneReadMode; send: PhoneSendMode };
   phones: PhoneAccess[];
@@ -56,7 +60,8 @@ export interface PhonePairingClient {
   phoneAsks(): Promise<{ asks?: PhoneAsk[] }>;
   pairStart(pin?: string, proof?: OwnerProof): Promise<PairingStarted>;
   pairReject(pairingId: string): Promise<unknown>;
-  phoneAccessSet(deviceId: string, change: { read?: PhoneReadMode; send?: PhoneSendMode }): Promise<unknown>;
+  phoneAccessSet(deviceId: string, change: { read?: PhoneReadMode; send?: PhoneSendMode; terminal?: boolean; desktop?: boolean; desktopRelay?: boolean }): Promise<unknown>;
+  relayWorkerSet?(address: string): Promise<unknown>;
   phoneAdminSet(deviceId: string, allow: boolean): Promise<unknown>;
   phoneAnswer(askId: string, allow: boolean): Promise<unknown>;
 }
@@ -185,7 +190,12 @@ export function usePhonePairing({ pairingOpen, client, owner, run, isListenOff, 
     setListenOff(false);
   });
 
-  const setMode = (p: PhoneAccess, change: { read?: PhoneReadMode; send?: PhoneSendMode }) =>
+  const setRelayWorker = (address: string) =>
+    run(async () => {
+      await client.relayWorkerSet?.(address);
+      setAccess(await client.phoneAccess());
+    });
+  const setMode = (p: PhoneAccess, change: { read?: PhoneReadMode; send?: PhoneSendMode; terminal?: boolean; desktop?: boolean; desktopRelay?: boolean }) =>
     run(async () => {
       await client.phoneAccessSet(p.deviceId, change);
       setAccess(await client.phoneAccess());
@@ -224,6 +234,6 @@ export function usePhonePairing({ pairingOpen, client, owner, run, isListenOff, 
 
   return {
     started, uri, listenOff, error, access, asks: askViews, now, revoking, setRevoking, adminNote, setAdminNote, gate, waiting, problem,
-    startPair, cancelGate, confirm, cancel, turnOn, setMode, setAdmin, chooseAdmin, keepAdmin, answer,
+    startPair, cancelGate, confirm, cancel, turnOn, setMode, setRelayWorker, setAdmin, chooseAdmin, keepAdmin, answer,
   };
 }

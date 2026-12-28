@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { blurThen, FuseCurves, Titlebar } from "../dist/react/layout.js";
-import { SegmentedControl, Toggle } from "../dist/react/ui.js";
+import { SegmentedControl, Select, Toggle } from "../dist/react/ui.js";
 
 const noop = () => undefined;
 const html = (node) => renderToStaticMarkup(node);
@@ -82,5 +82,13 @@ test("FuseCurves keeps its default vertical markup and positioning", () => {
   assert.equal(
     html(h(FuseCurves)),
     '<svg class="rk-fuse rk-fuse--top" data-rk-fuse="top" aria-hidden="true" focusable="false" width="12" height="12" viewBox="0 0 12 12" style="position:absolute;right:0;top:-12px;width:12px;height:12px;pointer-events:none"><path d="M12 0V12H0A12 12 0 0 0 12 0Z"></path></svg><svg class="rk-fuse rk-fuse--bottom" data-rk-fuse="bottom" aria-hidden="true" focusable="false" width="12" height="12" viewBox="0 0 12 12" style="position:absolute;right:0;bottom:-12px;width:12px;height:12px;pointer-events:none;transform:scaleY(-1)"><path d="M12 0V12H0A12 12 0 0 0 12 0Z"></path></svg>',
+  );
+});
+
+test("Select: a group is a real optgroup with its heading, not a disabled option", () => {
+  const options = [{ value: "c", label: "C:" }, { label: "Network drives", options: [{ value: "z", label: "Z:" }] }];
+  assert.equal(
+    html(h(Select, { value: "z", options, onChange: noop, label: "Volume" })),
+    '<select class="rk-select" aria-label="Volume"><option value="c">C:</option><optgroup label="Network drives"><option value="z" selected="">Z:</option></optgroup></select>',
   );
 });
