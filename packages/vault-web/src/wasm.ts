@@ -25,7 +25,7 @@ import {
 } from "./types.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 5;
+export const WASM_ABI_VERSION = 6;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -61,6 +61,7 @@ export interface VaultCoreHandle {
   collections(): string;
   importRevision(bytes: Uint8Array, nowSeconds: number): string;
   exportRevision(itemId: string, revisionId: string): Uint8Array;
+  prepareOwnerClaim?(existingDeviceId: string | undefined, existingDeviceKeysJson: string | undefined): string;
   heapBytes(): number;
   free(): void;
 }
@@ -87,6 +88,13 @@ export interface VaultSyncStatic {
     state: string | undefined,
     origin: string,
   ): VaultSyncHandle;
+  verifyOwnership?(
+    core: VaultCoreHandle,
+    metaJson: string,
+    deviceKeysJson: string,
+    origin: string,
+    fetch: SyncFetch,
+  ): boolean;
 }
 
 /** The surface of one `RecoveryNew` instance: a recovery of an account into a browser that holds no vault. */
@@ -174,6 +182,14 @@ export interface CreateResult {
   /** The new header, collections and revision rows. A new vault has no queue. */
   readonly persisted: Omit<PersistedVault, "queue">;
 }
+export interface OwnerClaimPrepared {
+  readonly account: string;
+  readonly deviceId: string;
+  readonly ownerRootSignKey: string;
+  readonly entryJson: string;
+  readonly deviceKeys: Envelope;
+  readonly pin: SyncPin;
+}
 
 /**
  * The typed adapter every consumer of the vault core uses. One instance is one unlocked vault. It lives in the worker,
@@ -194,6 +210,10 @@ export interface VaultCoreAdapter {
   exportRevision(itemId: string, revisionId: string): Uint8Array;
   /** This vault's sync for this browser: its device keys, roster pin and saved state. `origin` is `https://host`. */
   openSync(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, state: string | undefined, origin: string): SyncAdapter;
+  /** Prepare the vault's root signing key + signed root RosterEntry inside Rust core for single-owner claim. */
+  prepareOwnerClaim(existingDeviceId?: string, existingDeviceKeys?: Envelope): OwnerClaimPrepared;
+  /** Prove this vault's stored device is enrolled on `origin` via a real device sign-in challenge. */
+  verifyOwnership(meta: VaultMeta, deviceKeys: Envelope, origin: string, fetch: SyncFetch): boolean;
   heapBytes(): number;
   dispose(): void;
 }
@@ -357,6 +377,30 @@ function wrap(core: VaultCoreHandle, sync: VaultSyncStatic): VaultCoreAdapter {
     exportRevision: (item, revision) => guard(core, () => core.exportRevision(item, revision)),
     openSync: (meta, deviceKeys, pin, state, origin) => guard(core, () =>
       wrapSync(sync.open(core, JSON.stringify(meta), JSON.stringify(deviceKeys), JSON.stringify(pin), state, origin), core)),
+    prepareOwnerClaim: (existingDeviceId, existingDeviceKeys) => guard(core, () => {
+      if (typeof core.prepareOwnerClaim !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      const raw = parse<unknown>(
+        core.prepareOwnerClaim(existingDeviceId, existingDeviceKeys ? JSON.stringify(existingDeviceKeys) : undefined),
+      );
+      if (!isRecord(raw)) throw unreadable();
+      const { account, deviceId, ownerRootSignKey, entryJson, deviceKeys, pin } = raw;
+      if (
+        typeof account !== "string" || typeof deviceId !== "string" ||
+        typeof ownerRootSignKey !== "string" || !/^[0-9a-f]{64}$/.test(ownerRootSignKey) ||
+        typeof entryJson !== "string" || !isEnvelope(deviceKeys) || !isSyncPin(pin)
+      ) {
+        throw unreadable();
+      }
+      return { account, deviceId, ownerRootSignKey, entryJson, deviceKeys, pin };
+    }),
+    verifyOwnership: (meta, deviceKeys, origin, fetch) => guard(core, () => {
+      if (typeof sync.verifyOwnership !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return sync.verifyOwnership(core, JSON.stringify(meta), JSON.stringify(deviceKeys), origin, fetch);
+    }),
     heapBytes: () => core.heapBytes(),
     dispose: () => core.free(),
   };

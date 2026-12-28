@@ -145,6 +145,10 @@ pub struct ServiceConfig {
     pub rate_limit_per_minute: u64,
     pub recovery_app: Option<String>,
     pub enrolment_claim_secret: Option<String>,
+    /// Optional 32-byte Ed25519 root public signing key (`OWNER_ROOT_SIGN_KEY`, 64 lowercase hex chars).
+    /// Enables zero-secret single-owner claiming where `POST /v2/owner/claim` verifies that the signed
+    /// root roster entry's `sign_key` matches this public key instead of requiring a shared claim secret.
+    pub owner_root_sign_key: Option<[u8; 32]>,
 }
 
 impl ServiceConfig {
@@ -165,6 +169,7 @@ impl ServiceConfig {
             rate_limit_per_minute: DEFAULT_RATE_LIMIT_PER_MINUTE,
             recovery_app: None,
             enrolment_claim_secret: None,
+            owner_root_sign_key: None,
         }
     }
 
@@ -228,6 +233,26 @@ impl ServiceConfig {
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty());
         let enrolment_claim_secret = get("ENROLMENT_CLAIM_SECRET").filter(|s| !s.is_empty());
+        let owner_root_sign_key = match get("OWNER_ROOT_SIGN_KEY")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+        {
+            None => None,
+            Some(raw) => {
+                let decoded = decode_hash_hex(&raw).map_err(|_| {
+                    ServerError::Encoding(
+                        "OWNER_ROOT_SIGN_KEY must be 64 lower-case hex characters".to_owned(),
+                    )
+                })?;
+                if !check_strict_ed25519_pubkey(&decoded) {
+                    return Err(ServerError::Encoding(
+                        "OWNER_ROOT_SIGN_KEY is not a valid canonical Ed25519 public key"
+                            .to_owned(),
+                    ));
+                }
+                Some(decoded)
+            }
+        };
 
         Ok(Self {
             jwt_secret,
@@ -245,6 +270,7 @@ impl ServiceConfig {
             rate_limit_per_minute,
             recovery_app,
             enrolment_claim_secret,
+            owner_root_sign_key,
         })
     }
 
@@ -735,6 +761,9 @@ pub struct HealthResponse {
     pub max_op_ciphertext_bytes: usize,
     pub max_push_ciphertext_bytes: usize,
     pub signature_verify: bool,
+    /// Present in `single-owner` deployments: whether the one-time owner claim has landed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claimed: Option<bool>,
 }
 
 /// One per-op outcome inside `POST /v2/sync/log/push` (exact parity with `v2/log.ts` & `native_authority.rs`).
@@ -969,7 +998,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         }
     }
 
-    /// `GET /v2/sync/health` payload.
+    /// `GET /v2/sync/health` payload (sync/static fields only).
     pub fn health(&self) -> HealthResponse {
         HealthResponse {
             ok: true,
@@ -978,7 +1007,17 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             max_op_ciphertext_bytes: MAX_OP_CIPHERTEXT_BYTES,
             max_push_ciphertext_bytes: MAX_PUSH_CIPHERTEXT_BYTES,
             signature_verify: true,
+            claimed: None,
         }
+    }
+
+    /// `GET /v2/sync/health` payload including single-owner `claimed` state from storage.
+    pub async fn health_v2(&self) -> Result<HealthResponse> {
+        let mut resp = self.health();
+        if self.config.single_owner {
+            resp.claimed = Some(self.store.load_deployment_owner().await?.is_some());
+        }
+        Ok(resp)
     }
 
     fn authenticate_header_raw(&self, auth_header: Option<&str>, now_ms: i64) -> Result<Principal> {
@@ -1690,6 +1729,19 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 "bad_signature",
                 "root device signature does not verify",
             ));
+        }
+        if let Some(expected_sign_key) = self.config.owner_root_sign_key {
+            let mut diff = 0u8;
+            for (&a, &b) in entry.sign_key.iter().zip(expected_sign_key.iter()) {
+                diff |= a ^ b;
+            }
+            if diff != 0 {
+                return Err(ServerError::refused(
+                    403,
+                    "owner_key_mismatch",
+                    "root signing key does not match configured deployment owner",
+                ));
+            }
         }
         let Ok(sig_bytes): core::result::Result<[u8; 64], _> =
             entry.signature.as_slice().try_into()
@@ -4791,7 +4843,11 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 }
                 self.throttle_ip("owner_claim", client_ip, CLAIM_IP_PER_MIN, now_ms)
                     .await?;
-                verify_claim_secret(authorization, self.config.enrolment_claim_secret.as_deref())?;
+                if self.config.enrolment_claim_secret.is_some() {
+                    verify_claim_secret(authorization, self.config.enrolment_claim_secret.as_deref())?;
+                } else if self.config.owner_root_sign_key.is_none() {
+                    verify_claim_secret(authorization, None)?;
+                }
                 Ok(AdmittedRoute::OwnerClaim)
             }
             "/v2/device/challenge" | "/v2/device/session" => {
@@ -4906,7 +4962,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
 
         match admitted {
             AdmittedRoute::HealthV1 => Ok(HttpResponse::json(200, &self.health_v1(), &[])),
-            AdmittedRoute::Health => Ok(HttpResponse::json(200, &self.health(), &[])),
+            AdmittedRoute::Health => Ok(HttpResponse::json(200, &self.health_v2().await?, &[])),
             AdmittedRoute::OwnerClaim => {
                 let claimed = self.claim_owner_body(body, now_ms).await?;
                 Ok(HttpResponse::json(201, &claimed, &[]))
@@ -9726,6 +9782,9 @@ mod tests {
         async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
             self.0.load_deployment_owner().await
         }
+        async fn load_or_create_jwt_secret(&self, candidate: &str, now_ms: i64) -> Result<String> {
+            self.0.load_or_create_jwt_secret(candidate, now_ms).await
+        }
         async fn load_checkpoint_prefetch(
             &self,
             scope: &Scope,
@@ -12671,6 +12730,15 @@ mod tests {
             async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
                 self.inner.load_deployment_owner().await
             }
+            async fn load_or_create_jwt_secret(
+                &self,
+                candidate: &str,
+                now_ms: i64,
+            ) -> Result<String> {
+                self.inner
+                    .load_or_create_jwt_secret(candidate, now_ms)
+                    .await
+            }
             async fn load_checkpoint_prefetch(
                 &self,
                 scope: &Scope,
@@ -13879,6 +13947,120 @@ mod tests {
         }
 
         assert!(block_on(svc.store().load_deployment_owner())?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn owner_claim_with_owner_root_sign_key_and_health_claimed_conformance(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let owner = DeviceKeys::generate()?;
+        let stranger = DeviceKeys::generate()?;
+        let owner_key_hex = encode_hash_hex(&owner.sign_public());
+
+        // Malformed OWNER_ROOT_SIGN_KEY fails closed during config parsing.
+        assert!(ServiceConfig::from_env_lookup(|k| match k {
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            "ALLOWED_APPS" => Some("ward".to_owned()),
+            "OWNER_ROOT_SIGN_KEY" => Some("not-hex".to_owned()),
+            _ => None,
+        })
+        .is_err());
+
+        let cfg = ServiceConfig::from_env_lookup(|k| match k {
+            "SYNC_JWT_SECRET" => Some(SECRET.to_owned()),
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            "ALLOWED_APPS" => Some("ward".to_owned()),
+            "RECOVERY_APP" => Some("ward".to_owned()),
+            "OWNER_ROOT_SIGN_KEY" => Some(owner_key_hex.clone()),
+            _ => None,
+        })?;
+        let svc = SyncService::new(MemorySyncStore::new(), cfg);
+
+        // 1. Before claim, GET /v2/sync/health reports claimed: false.
+        let h_before = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/health".to_owned(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(h_before.status, 200);
+        let h_before_json: serde_json::Value = serde_json::from_slice(&h_before.body)?;
+        assert_eq!(h_before_json.get("claimed"), Some(&serde_json::json!(false)));
+
+        // 2. Stranger with valid Ed25519 self-signed root entry is refused with 403 owner_key_mismatch.
+        let stranger_root = RosterEntry::bootstrap("mallory", &stranger);
+        let bad_res = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            body: serde_json::to_vec(&serde_json::json!({
+                "app": "ward",
+                "entry": stranger_root,
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_res.status, 403);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bad_res.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("owner_key_mismatch"))
+        );
+        assert!(block_on(svc.store().load_deployment_owner())?.is_none());
+
+        // 3. Matching owner root key succeeds WITHOUT Authorization: Claim header.
+        let owner_root = RosterEntry::bootstrap("alice", &owner);
+        let claim_body = serde_json::to_vec(&serde_json::json!({
+            "app": "ward",
+            "entry": owner_root,
+        }))?;
+        let ok_res = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            body: claim_body.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ok_res.status, 201);
+        let ok_json: serde_json::Value = serde_json::from_slice(&ok_res.body)?;
+        assert_eq!(ok_json.get("outcome"), Some(&serde_json::json!("claimed")));
+        assert!(ok_json.get("token").and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty()));
+
+        // 4. After claim, GET /v2/sync/health reports claimed: true.
+        let h_after = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/health".to_owned(),
+            now_ms: NOW_MS + 1000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(h_after.status, 200);
+        let h_after_json: serde_json::Value = serde_json::from_slice(&h_after.body)?;
+        assert_eq!(h_after_json.get("claimed"), Some(&serde_json::json!(true)));
+
+        // 5. Repeat claim fails closed with 409 deployment_already_claimed.
+        let dup_res = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            body: claim_body,
+            now_ms: NOW_MS + 2000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(dup_res.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&dup_res.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("deployment_already_claimed"))
+        );
+
+        // 6. Multi-tenant health omits `claimed`.
+        let mt_cfg = ServiceConfig::new(SECRET, BTreeSet::from(["ward".to_owned()]));
+        let mt_svc = SyncService::new(MemorySyncStore::new(), mt_cfg);
+        let mt_health = block_on(mt_svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/health".to_owned(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(mt_health.status, 200);
+        let mt_json: serde_json::Value = serde_json::from_slice(&mt_health.body)?;
+        assert!(mt_json.get("claimed").is_none());
         Ok(())
     }
 }

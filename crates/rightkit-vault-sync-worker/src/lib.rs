@@ -15,6 +15,8 @@
     clippy::indexing_slicing
 )]
 
+pub mod migrations;
+
 #[cfg(target_arch = "wasm32")]
 mod d1_ledger;
 #[cfg(target_arch = "wasm32")]

@@ -22,18 +22,21 @@ use rightkit_password_vault::{
     generate_password as vault_generate_password, Error as VaultError, ImportOutcome, ItemDraft,
     ItemKind, ItemSummary, KdfParams, PasswordOptions, RevisionEnvelope, RootKey, SecretKey, Vault,
 };
+use rightkit_vault_sync::{DeviceKeys, RosterEntry};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
+use crate::crypt::{hex_encode, open_device_keys, seal_device_keys};
 use crate::error::{from_vault, Code, CoreError, Result};
-use crate::pairing::{seal_bundle, BundleSeal};
+use crate::pairing::{seal_bundle, seeds_of, BundleSeal};
 use crate::prf::{self, Bound, PrfInput, VaultSeal};
+use crate::roster::PinWire;
 use crate::totp;
 use crate::wire::{
-    Bytes, CollectionInfoWire, CollectionWire, DeltaWire, DraftWire, EnvelopeTime, EpochKeyWire,
-    FileCollection, FileEpochKey, FileFront, FileHeaderProbe, FileKdf, FileKdfProbe, FileSkeleton,
-    HeaderWire, ImportResultWire, KdfWire, MetaWire, OptionsWire, PendingOpWire, PersistedWire,
-    RemoveResultWire, RevisionWire, SaveResultWire, SummaryWire, TotpWire,
+    Bytes, CollectionInfoWire, CollectionWire, DeltaWire, DraftWire, EnvelopeTime, EnvelopeWire,
+    EpochKeyWire, FileCollection, FileEpochKey, FileFront, FileHeaderProbe, FileKdf, FileKdfProbe,
+    FileSkeleton, HeaderWire, ImportResultWire, KdfWire, MetaWire, OptionsWire, PendingOpWire,
+    PersistedWire, RemoveResultWire, RevisionWire, SaveResultWire, SummaryWire, TotpWire,
 };
 use crate::{
     kdf_capacity_kib, FIRST_COLLECTION, HEAP_CEILING_BYTES, MAX_COLLECTIONS, MAX_DRAFT_BYTES,
@@ -735,6 +738,91 @@ impl Core {
             root_key: header.root_key,
         };
         seal_bundle(params, root.expose(), &wire)
+    }
+
+    /// Prepare the root device's public signing key, signed root `RosterEntry` (`seq = 1`),
+    /// sealed device keys, and roster pin for single-owner sync deployment claim (`POST /v2/owner/claim`).
+    ///
+    /// When `existing_device_id` and `existing_device_keys_json` are supplied, opens the vault's
+    /// existing sealed device keys so retries and reloads reuse the exact same root signing key.
+    /// Otherwise generates fresh `DeviceKeys` inside Rust core (`rightkit-vault-sync`), seals them
+    /// under the vault's Account Root Key, and returns only public claim data + ciphertext.
+    pub fn prepare_owner_claim(
+        &self,
+        existing_device_id: Option<&str>,
+        existing_device_keys_json: Option<&str>,
+    ) -> Result<String> {
+        self.ready()?;
+        if !self.vault.is_unlocked() {
+            return Err(CoreError::locked());
+        }
+        let account = self.account().to_string();
+        let root = self.vault.export_root_key().map_err(from_vault)?;
+
+        let (keys, sealed) = match (existing_device_id, existing_device_keys_json) {
+            (None, None) => {
+                let mut seeds = Zeroizing::new([0u8; 64]);
+                getrandom::fill(seeds.as_mut_slice()).map_err(|_| CoreError::internal())?;
+                let (sign_seed, enc_seed) = seeds_of(&seeds)?;
+                let keys = DeviceKeys::from_seeds(sign_seed, enc_seed)
+                    .map_err(|_| CoreError::internal())?;
+                let dev_id = keys.id().as_str().to_string();
+                let sealed = seal_device_keys(root.expose(), &account, &dev_id, &seeds)?;
+                (keys, sealed)
+            }
+            (Some(dev_id), Some(keys_json)) if !dev_id.is_empty() && !keys_json.is_empty() => {
+                let envelope: EnvelopeWire = serde_json::from_str(keys_json)
+                    .map_err(|_| CoreError::format("The stored device keys are not readable."))?;
+                let plain = open_device_keys(root.expose(), &account, dev_id, &envelope)
+                    .ok_or_else(|| CoreError::format("The stored device keys do not open."))?;
+                let seeds = Zeroizing::new(<[u8; 64]>::try_from(plain.as_slice()).map_err(|_| {
+                    CoreError::format("The stored device keys are not well formed.")
+                })?);
+                let (sign_seed, enc_seed) = seeds_of(&seeds)?;
+                let keys = DeviceKeys::from_seeds(sign_seed, enc_seed)
+                    .map_err(|_| CoreError::internal())?;
+                if keys.id().as_str() != dev_id {
+                    return Err(CoreError::format("The stored device keys do not match."));
+                }
+                (keys, envelope)
+            }
+            _ => {
+                return Err(CoreError::invalid(
+                    "Both existing device id and sealed device keys must be provided together.",
+                ));
+            }
+        };
+
+        let device_id = keys.id().as_str().to_string();
+        let owner_root_sign_key = hex_encode(&keys.sign_public());
+        let entry = RosterEntry::bootstrap(&account, &keys);
+        let entry_json = serde_json::to_string(&entry).map_err(|_| CoreError::internal())?;
+        let pin = PinWire {
+            root_device: device_id.clone(),
+            roster_seq: 1,
+            roster_hash: hex_encode(&entry.hash()),
+            generation: 0,
+        };
+
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OwnerClaimWire<'a> {
+            account: &'a str,
+            device_id: &'a str,
+            owner_root_sign_key: &'a str,
+            entry_json: &'a str,
+            device_keys: EnvelopeWire,
+            pin: PinWire,
+        }
+
+        to_json(&OwnerClaimWire {
+            account: &account,
+            device_id: &device_id,
+            owner_root_sign_key: &owner_root_sign_key,
+            entry_json: &entry_json,
+            device_keys: sealed,
+            pin,
+        })
     }
 
     /// The wasm linear memory in bytes (a browser build), or the size of what was opened (a native build).

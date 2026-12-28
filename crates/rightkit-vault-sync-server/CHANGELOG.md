@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- Breaking (`SyncStore`): added required `load_or_create_jwt_secret` method and schema version 7 (`v2_deployment_secrets`) for single-owner self-generated JWT signing secrets.
+- Added `ServiceConfig.owner_root_sign_key` (`OWNER_ROOT_SIGN_KEY`) for zero-secret single-owner `POST /v2/owner/claim` verification, and optional `claimed: bool` on `GET /v2/sync/health` in single-owner deployments.
+- Added shared transactional `migrations` module (`MigrationBatchExecutor`, `run_migrations_once`, `split_sql_statements`) with simultaneous-first-request and Wrangler `d1_migrations` takeover tests.
+
+## 0.1.0
 
 - Fix: a second upload of an id that overlapped the first no longer turns the stored file's ledger row back into a reservation, so it stays listed and counted when the second upload fails.
 - File uploads reserve space in a durable ledger (schema 6) instead of listing every blob; `GET /v2/files` takes `limit`/`cursor` and has no 1,000-file cap (`FILE_STORAGE_CAP_COUNT`, default 100,000); `FILE_CLASS_TTL_DAYS` expires files uploaded with `?class=`; `log_safe_point` reports the position every active device confirmed (nothing is removed yet). `is_within_quota_rank` is removed.
