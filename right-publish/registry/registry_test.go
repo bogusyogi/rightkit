@@ -344,10 +344,10 @@ func TestAnArchiveCannotWriteOutsideItsFolder(t *testing.T) {
 }
 
 // npmBench runs as the named system on every machine, so both ways of signing in are tested everywhere.
-func npmBench(t *testing.T, system, version string) *bench {
+func npmBench(t *testing.T, system, version string, more ...string) *bench {
 	t.Helper()
 	b := newBench(t, map[string]string{
-		"packages/ax/package.json": fmt.Sprintf(`{"name":"@rightkit/ax","version":%q}`, version),
+		"packages/ax/package.json": fmt.Sprintf(`{"name":"@rightkit/ax","version":%q%s}`, version, strings.Join(append([]string{""}, more...), ",")),
 		".gate.toml":               "[workspace.ax]\ndir = \"packages/ax\"\n",
 		".gitignore":               "node_modules\n",
 		knownRed:                   `{"macos":{}}`,
@@ -389,6 +389,55 @@ func TestAnNPMPackageIsCheckedPackedAndPublished(t *testing.T) {
 				t.Fatalf("signed in the other system's way: %q", b.calls[4])
 			}
 			refused(t, b.Package("@rightkit/ax", ""), "already on npm")
+		})
+	}
+}
+
+func TestAPackageThatGatePacksIsPublishedAsGateStoredIt(t *testing.T) {
+	for name, test := range map[string]struct {
+		packedBy, step, sum, want string
+		extra                     bool
+	}{
+		"as stored":        {packedBy: "gate", step: "package:1"},
+		"changed since":    {packedBy: "gate", step: "package:1", sum: strings.Repeat("0", 64), want: "Gate stored"},
+		"not packed":       {packedBy: "gate", step: "build:1", want: "made 0 archives"},
+		"two archives":     {packedBy: "gate", step: "package:1", extra: true, want: "made 2 archives"},
+		"an unknown maker": {packedBy: "me", step: "package:1", want: "only gate is known"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := npmBench(t, "darwin", "1.0.0", `"rightkit":{"packedBy":"`+test.packedBy+`"}`)
+			folder, archive := t.TempDir(), packed(t, b.built)
+			if err := os.WriteFile(filepath.Join(folder, "ax.tgz"), archive, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sums := map[string]string{"ax.tgz": fmt.Sprintf("%x", sha256.Sum256(archive))}
+			if test.sum != "" {
+				sums["ax.tgz"] = test.sum
+			}
+			if test.extra {
+				sums["other.tgz"] = sums["ax.tgz"]
+			}
+			record, err := json.Marshal(map[string]any{"stored": []any{map[string]any{"step": test.step, "folder": folder, "sha256": sums}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			good := b.stored
+			b.stored = func(workspace string) storedPass {
+				s := good(workspace)
+				s.To, s.Workspaces = "package", map[string]json.RawMessage{"ax": record}
+				return s
+			}
+			err = b.Package("@rightkit/ax", "")
+			if test.want != "" {
+				refused(t, err, test.want)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(b.calls) != 3 || b.calls[1] != "gate stored ax" || !strings.HasPrefix(b.calls[2], "npm ") {
+				t.Fatalf("got %q", b.calls)
+			}
 		})
 	}
 }

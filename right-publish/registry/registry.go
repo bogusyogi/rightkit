@@ -213,12 +213,17 @@ var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // passed asks Gate for its own record of the build and the tests of one workspace on this exact commit.
 func (p *Publisher) passed(workspace string) error {
+	_, err := p.stored(workspace, "build")
+	return err
+}
+
+func (p *Publisher) stored(workspace, stage string) (storedPass, error) {
+	var stored storedPass
 	gate, err := p.gate()
 	if err != nil {
-		return err
+		return stored, err
 	}
-	out, err := p.Run(Command{Name: gate, Args: []string{"stored", p.Repo, "--commit", p.Commit, "--to", "build", "--workspace", workspace}, Dir: p.Repo, Limit: 2 * time.Minute})
-	var stored storedPass
+	out, err := p.Run(Command{Name: gate, Args: []string{"stored", p.Repo, "--commit", p.Commit, "--to", stage, "--workspace", workspace}, Dir: p.Repo, Limit: 2 * time.Minute})
 	if err == nil {
 		err = json.Unmarshal([]byte(out), &stored)
 	}
@@ -226,9 +231,9 @@ func (p *Publisher) passed(workspace string) error {
 		err = stored.problem(p.Commit, p.tree, workspace)
 	}
 	if err != nil {
-		return fmt.Errorf("Gate holds no passing build of %s at %s (run `gate build . --commit %s --workspace %s` first): %w", workspace, p.Commit[:12], p.Commit, workspace, err)
+		return stored, fmt.Errorf("Gate holds no passing %s of %s at %s (run `gate build . --to %s --commit %s --workspace %s` first): %w", stage, workspace, p.Commit[:12], stage, p.Commit, workspace, err)
 	}
-	return nil
+	return stored, nil
 }
 
 func (s storedPass) problem(commit, tree, workspace string) error {
