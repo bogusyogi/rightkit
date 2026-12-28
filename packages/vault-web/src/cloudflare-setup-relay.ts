@@ -54,9 +54,8 @@ const ROUTE_SPECS: readonly RouteSpec[] = [
   { method: "GET", re: /^\/user\/tokens\/verify$/ },
   // Account discovery
   { method: "GET", re: /^\/accounts$/ },
-  // workers.dev subdomain check / registration
+  // workers.dev subdomain lookup
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/workers\/subdomain$/ },
-  { method: "PUT", re: /^\/accounts\/([0-9a-f]{32})\/workers\/subdomain$/ },
   // D1 database creation and SQL migrations
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/d1\/database$/ },
   { method: "POST", re: /^\/accounts\/([0-9a-f]{32})\/d1\/database$/ },
@@ -67,7 +66,8 @@ const ROUTE_SPECS: readonly RouteSpec[] = [
   // R2 bucket creation
   { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/r2\/buckets$/ },
   { method: "POST", re: /^\/accounts\/([0-9a-f]{32})\/r2\/buckets$/ },
-  // Sync Worker upload, secrets, and workers.dev activation
+  // Sync Worker existence check, upload, secrets, and workers.dev activation
+  { method: "GET", re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})$/, workerGroup: 2 },
   { method: "PUT", re: /^\/accounts\/([0-9a-f]{32})\/workers\/scripts\/([a-z0-9][a-z0-9-]{1,62})$/, workerGroup: 2 },
   {
     method: "PUT",
