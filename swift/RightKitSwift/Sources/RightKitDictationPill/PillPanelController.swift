@@ -275,7 +275,9 @@ final class PillPanelController {
         if !launchHandoff.blocksNormalPillMutation, model.isVisible {
             panel.alphaValue = 1
             (panel.contentView as? PillHostingView)?.panelHidden = false
+            #if !RIGHTKIT_OFFSCREEN_QA
             panel.orderFrontRegardless()
+            #endif
         }
         model.syncPresentationIfNeeded()
         callbacks.log(
@@ -322,7 +324,9 @@ final class PillPanelController {
         guard contentReady else { return }
         (panel?.contentView as? PillHostingView)?.panelHidden = false
         panel?.alphaValue = 1
+        #if !RIGHTKIT_OFFSCREEN_QA
         panel?.orderFrontRegardless()
+        #endif
     }
 
     func hidePanel() {
@@ -339,7 +343,9 @@ final class PillPanelController {
         positionPanel()
         panel?.alphaValue = 0
         (panel?.contentView as? PillHostingView)?.panelHidden = false
+        #if !RIGHTKIT_OFFSCREEN_QA
         panel?.orderFrontRegardless()
+        #endif
     }
 
     /// Pre-size the hidden native destination so splash contraction and the expanded controls share
@@ -363,7 +369,9 @@ final class PillPanelController {
         splash.alphaValue = 0
         panel?.alphaValue = 1
         (panel?.contentView as? PillHostingView)?.panelHidden = false
+        #if !RIGHTKIT_OFFSCREEN_QA
         panel?.orderFrontRegardless()
+        #endif
         CATransaction.commit()
         applyDeferredPresentationAfterSplashHandoff()
         handoffHorizon?.cancel()
@@ -384,7 +392,9 @@ final class PillPanelController {
         CATransaction.setDisableActions(true)
         panel?.alphaValue = 1
         (panel?.contentView as? PillHostingView)?.panelHidden = false
+        #if !RIGHTKIT_OFFSCREEN_QA
         panel?.orderFrontRegardless()
+        #endif
         CATransaction.commit()
         // Deadline recovery may interrupt while the splash is at expanded landing; compact the
         // native geometry before releasing normal pill mutations.
