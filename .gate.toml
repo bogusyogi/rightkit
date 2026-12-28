@@ -569,6 +569,16 @@ build = [
 ]
 tests = ["go vet ./...", "go test ./..."]
 
+[workspace.right-stage-go]
+dir = "right-stage"
+kind = "go"
+toolchain = "go1.27.5"
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" .", outputs = ["bin/right-stage{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" .", outputs = ["bin/right-stage{exe}"] },
+]
+tests = ["go vet ./...", "go test ./..."]
+
 [workspace.r2-upload-go]
 dir = "r2-upload"
 kind = "go"
