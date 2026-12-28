@@ -15382,7 +15382,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64ct",
  "psl",
@@ -15482,7 +15482,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-password-vault",
@@ -15507,7 +15507,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek 3.0.0",
@@ -15570,7 +15570,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
@@ -15590,7 +15590,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-workload"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",

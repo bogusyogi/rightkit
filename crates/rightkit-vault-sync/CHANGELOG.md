@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.11
+## 0.2.0
 
-- Changed (`http` and `driver` features): unified `HttpSyncServer` and `driver` (`Connect`, `driver::https`, pairing relay, and recovery registration) onto a single `DeviceSession` path (`HttpSyncServer::first_party_device` / `HttpSyncServer::with_device_session`) with bounded 1x retry when a deviceless fallback account token receives `401 device_token_needed`; removed unused `HttpSyncServer::first_party`, `HttpSyncServer::with_client`, and `device_tokens`. `FileStore::put` only copies the sealed body when sending with a fallback token.
+- **Breaking** (`http` and `driver` features): unified `HttpSyncServer` and `driver` (`Connect`, `driver::https`, pairing relay, and recovery registration) onto a single `DeviceSession` path (`HttpSyncServer::first_party_device` / `HttpSyncServer::with_device_session`) with bounded 1x retry when a deviceless fallback account token receives `401 device_token_needed`; removed unused `HttpSyncServer::first_party`, `HttpSyncServer::with_client`, and `device_tokens`. `FileStore::put` only copies the sealed body when sending with a fallback token.
 
 ## 0.1.10
 

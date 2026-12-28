@@ -525,6 +525,7 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
     struct HookedSqliteStore {
         inner: SqliteSyncStore,
         gate: Mutex<Option<CommitGate>>,
+        lose_answer: std::sync::atomic::AtomicBool,
     }
 
     struct CommitGate {
@@ -538,6 +539,7 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
             Self {
                 inner,
                 gate: Mutex::new(None),
+                lose_answer: std::sync::atomic::AtomicBool::new(false),
             }
         }
 
@@ -970,9 +972,16 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
                 gate.hit_commit.notify_one();
                 gate.allow_commit.notified().await;
             }
-            self.inner
+            let done = self
+                .inner
                 .commit_zone_writes(scope, caller, zone, writes, now_ms)
-                .await
+                .await;
+            if self.lose_answer.swap(false, Ordering::SeqCst) {
+                return Err(rightkit_vault_sync_server::ServerError::Storage(
+                    "the answer to the commit was lost".to_owned(),
+                ));
+            }
+            done
         }
         async fn load_zone_records_by_names(
             &self,
@@ -1133,7 +1142,7 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
         .handle_request(HttpRequest {
             method: "GET".to_owned(),
             path: "/v1/sync/zones/main/records/rec%3Arace".to_owned(),
-            authorization: Some(auth),
+            authorization: Some(auth.clone()),
             now_ms: NOW_MS + 7,
             ..HttpRequest::default()
         })
@@ -1143,6 +1152,28 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
     assert_eq!(
         get2_json.pointer("/record/enc"),
         Some(&serde_json::json!(body_b_b64))
+    );
+
+    // The database commits body A but its answer is lost: the row names the new body, so it must stay.
+    svc.store().lose_answer.store(true, Ordering::SeqCst);
+    let lost = svc
+        .handle_request(make_save(&body_a_b64, NOW_MS + 8)?)
+        .await;
+    assert_eq!(lost.status, 500);
+    let changes_3 = svc
+        .handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v1/sync/zones/main/changes".to_owned(),
+            authorization: Some(auth),
+            now_ms: NOW_MS + 9,
+            ..HttpRequest::default()
+        })
+        .await;
+    assert_eq!(changes_3.status, 200);
+    let ch3_json: serde_json::Value = serde_json::from_slice(&changes_3.body)?;
+    assert_eq!(
+        ch3_json.pointer("/records/0/enc"),
+        Some(&serde_json::json!(body_a_b64))
     );
     Ok(())
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Requires `rightkit-vault-sync` 0.2.0.
+
 ## 0.1.1
 
 - With `broker`: `broker::enroll_interactive` runs the whole enrolment with a person at a terminal, and `broker::cli::run` is the whole broker program. The app passes its names and every word a person reads.

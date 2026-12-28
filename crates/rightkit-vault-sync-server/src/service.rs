@@ -4097,10 +4097,9 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 .await
             {
                 Ok(r) => r,
-                Err(err) => {
-                    self.rollback_v1_blobs(&staged).await;
-                    return Err(err);
-                }
+                // The database may have committed before it failed to answer, so a row may already
+                // name these bodies. They stay; an account erase finds any that no row names.
+                Err(err) => return Err(err),
             };
 
             let write_outcomes = match commit_res {
