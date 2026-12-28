@@ -37,21 +37,25 @@ impl D1SyncStore {
     pub fn new(db: D1Database) -> Self {
         Self { db }
     }
+
+    pub(crate) fn db(&self) -> &D1Database {
+        &self.db
+    }
 }
 
-fn d1_err(err: worker::Error) -> ServerError {
+pub(crate) fn d1_err(err: worker::Error) -> ServerError {
     ServerError::Storage(err.to_string())
 }
 
 /// Bind a non-negative integer within JS's exact 53-bit integer range (D1 does not support BigInt).
-fn d1_u64(v: u64) -> Result<JsValue> {
+pub(crate) fn d1_u64(v: u64) -> Result<JsValue> {
     if v > MAX_SEQUENCE {
         return Err(ServerError::Corrupt);
     }
     Ok(JsValue::from_f64(v as f64))
 }
 
-fn d1_i64(v: i64) -> Result<JsValue> {
+pub(crate) fn d1_i64(v: i64) -> Result<JsValue> {
     if v.unsigned_abs() > MAX_SEQUENCE {
         return Err(ServerError::Corrupt);
     }
@@ -469,6 +473,10 @@ fn recovery_from_d1(row: RecoveryD1Row) -> Result<RecoveryRow> {
 
 #[async_trait(?Send)]
 impl SyncStore for D1SyncStore {
+    fn file_ledger(&self) -> &dyn rightkit_vault_sync_server::FileLedger {
+        self
+    }
+
     async fn load_roster(&self, scope: &Scope) -> Result<Option<Roster>> {
         let limit = u64::try_from(MAX_ROSTER_ENTRIES.saturating_add(1))
             .map_err(|_| ServerError::Corrupt)?;
@@ -3009,6 +3017,8 @@ impl SyncStore for D1SyncStore {
 
         // Policy invariant: `v2_deployment_owner` is intentionally NOT deleted on API erase.
         let stmts = vec![
+            bind_scope("DELETE FROM v2_files WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope("DELETE FROM v2_file_usage WHERE app = ?1 AND account_id = ?2")?,
             bind_scope("DELETE FROM records WHERE app = ?1 AND account_id = ?2")?,
             bind_scope("DELETE FROM zones WHERE app = ?1 AND account_id = ?2")?,
             bind_scope("DELETE FROM rate_limits WHERE app = ?1 AND account_id = ?2")?,
@@ -3037,9 +3047,9 @@ impl SyncStore for D1SyncStore {
 
         let results = self.db.batch(stmts).await.map_err(d1_err)?;
         Ok(EraseDbCounts {
-            records: d1_changes(results.first()),
-            zones: d1_changes(results.get(1)),
-            log_ops: d1_changes(results.get(3)),
+            records: d1_changes(results.get(2)),
+            zones: d1_changes(results.get(3)),
+            log_ops: d1_changes(results.get(5)),
         })
     }
 
@@ -3836,7 +3846,7 @@ impl SyncStore for D1SyncStore {
     }
 }
 
-fn d1_changes(res: Option<&worker::D1Result>) -> u64 {
+pub(crate) fn d1_changes(res: Option<&worker::D1Result>) -> u64 {
     res.and_then(|r| r.meta().ok().flatten())
         .and_then(|m| m.changes)
         .and_then(|c| u64::try_from(c).ok())
