@@ -14,7 +14,7 @@ const PKG_DIR = resolve(TEST_DIR, '..');
 const REPO_ROOT = resolve(PKG_DIR, '..', '..');
 
 function walkFilesSorted(dir, prefix = '') {
-  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
   const out = [];
   for (const entry of entries) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -92,7 +92,7 @@ test('packed tarball unpacks current dist/ and matches manifest.json hashes and 
 
       const actualFiles = walkFilesSorted(join(distRoot, source.key)).map((f) => f.rel);
       assert.deepEqual(
-        actualFiles,
+        actualFiles.sort(),
         [...listed.keys()].sort(),
         `unpacked files for "${source.key}" must match manifest.json exactly`,
       );
