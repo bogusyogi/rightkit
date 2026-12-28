@@ -45,6 +45,16 @@ pub enum InstallOutcome {
     Replaced,
 }
 
+/// What a changed key leaves for this computer to do before it syncs again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reseal {
+    /// It made the new key: every record the store holds is sealed again.
+    All,
+    /// It was given the new key: what it last synced itself is sealed again, and nothing else, as another holder of the old key
+    /// may have written the rest.
+    Own,
+}
+
 /// Manages the data keys of one account in one credential-store namespace.
 #[derive(Clone)]
 pub struct KeyManager {
@@ -73,6 +83,55 @@ impl KeyManager {
 
     fn wipe_marker_name(&self) -> String {
         format!("sync-keys/{}/wipe-pending", self.account_id)
+    }
+
+    fn scope_name(&self) -> String {
+        format!("sync-keys/{}/scope", self.account_id)
+    }
+
+    fn reseal_name(&self) -> String {
+        format!("sync-keys/{}/reseal", self.account_id)
+    }
+
+    /// The key id this computer's sync state belongs to: the first key it held of the current line. A rotation keeps it, so
+    /// what is known of the store (deletions too) outlives the key; a replaced key starts anew.
+    pub fn scope_key_id(&self) -> Result<KeyId> {
+        let current = self.require_current()?;
+        match self.read_text(&self.scope_name())? {
+            Some(id) => KeyId::parse(&id),
+            None => Ok(current.key_id().clone()),
+        }
+    }
+
+    pub(crate) fn resealing(&self) -> Result<Option<Reseal>> {
+        Ok(self.read_text(&self.reseal_name())?.map(|text| {
+            if text == "all" {
+                Reseal::All
+            } else {
+                Reseal::Own
+            }
+        }))
+    }
+
+    pub(crate) fn resealed(&self) -> Result<()> {
+        self.store.delete(&self.reseal_name())?;
+        Ok(())
+    }
+
+    /// Before the pointer moves from `current` to a newer key of its line.
+    fn succeed(&self, current: &DataKey, reseal: Reseal) -> Result<()> {
+        let scope = Secret::from_string(current.key_id().as_str().to_owned());
+        self.store
+            .put(&self.scope_name(), &scope, WriteIntent::CreateOnly)?;
+        match reseal {
+            Reseal::All => self.store.set_str(&self.reseal_name(), "all")?,
+            Reseal::Own => {
+                let own = Secret::from_string("own".to_owned());
+                self.store
+                    .put(&self.reseal_name(), &own, WriteIntent::CreateOnly)?;
+            }
+        }
+        Ok(())
     }
 
     fn obeyed_name(&self) -> String {
@@ -263,8 +322,8 @@ impl KeyManager {
     }
 
     /// Rotation: generate version `current + 1`, store it, and make it current. Older versions
-    /// stay (so old records can still be opened) until [`KeyManager::retire`]. The new key id
-    /// changes the account scope, which makes the sync engine reset and republish. Other
+    /// stay until [`KeyManager::retire`], but [`crate::ZoneKeys`] opens records with them only until the
+    /// sync runtime has sealed the store again under the new key. The account scope stays. Other
     /// devices do not hold the new key; approve each of them again with the transfer protocol.
     ///
     /// If version `current + 1` already exists (an interrupted or concurrent rotation) that key
@@ -284,6 +343,7 @@ impl KeyManager {
         } else {
             self.read_version(next)?.ok_or(Error::Corrupt)?
         };
+        self.succeed(&current, Reseal::All)?;
         self.write_pointer(next)?;
         Ok(key)
     }
@@ -315,6 +375,14 @@ impl KeyManager {
                     return Err(Error::VersionConflict {
                         version: key.version(),
                     });
+                }
+            }
+            if let Some(cur) = &current {
+                if first_version(cur.version()) == first_version(key.version()) {
+                    self.succeed(cur, Reseal::Own)?;
+                } else {
+                    self.store.delete(&self.scope_name())?;
+                    self.resealed()?;
                 }
             }
             self.write_pointer(key.version())?;
@@ -351,6 +419,8 @@ impl KeyManager {
                 self.store.delete(&self.version_name(v))?;
             }
         }
+        self.store.delete(&self.scope_name())?;
+        self.resealed()?;
         self.store.delete(&self.pointer_name())?;
         Ok(())
     }

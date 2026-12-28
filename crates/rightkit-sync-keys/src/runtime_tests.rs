@@ -720,9 +720,10 @@ fn a_computer_that_was_off_reads_the_notice_under_the_key_it_still_holds() {
     manager.rotate().unwrap();
     let account = Arc::new(Zone::default());
     let sealed_under = |of: &Computer, version| {
-        let keys = ZoneKeys::new(of.keys.manager().unwrap(), "test.rightkit", REVOKED_ZONE);
         let keys = KeysAt {
-            keys: keys.unwrap(),
+            manager: of.keys.manager().unwrap(),
+            app: "test.rightkit",
+            zone: REVOKED_ZONE,
             version,
         };
         EncryptingBackend::new_versioned(
@@ -1223,10 +1224,15 @@ fn kept(dir: &std::path::Path, into: &mut Vec<u8>) {
     }
 }
 
-#[test]
-fn two_computers_share_changes_and_deletions_through_the_real_sync_server() {
-    let ((first, one), (second, two)) = (computer("real-first"), computer("real-second"));
-    let data = first.dir.join("server");
+/// The real server, kept in `dir`, and a store signed in to it.
+fn real_server(
+    dir: &std::path::Path,
+) -> (
+    tokio::runtime::Runtime,
+    rightkit_vault_sync_server::RunningSelfHost,
+    HostedStore,
+) {
+    let data = dir.join("server");
     let secret = "the-secret-of-this-test-0123456789abcdef";
     let config = rightkit_vault_sync_server::SelfHostConfig::from_env_lookup(|name| {
         Some(match name {
@@ -1252,12 +1258,24 @@ fn two_computers_share_changes_and_deletions_through_the_real_sync_server() {
         base_url: format!("http://{}", server.addr()),
         tokens: Arc::new(Account(account_token(secret))),
     };
-    let (here, there) = (Arc::new(Rows::default()), Arc::new(Rows::default()));
-    for (host, rows) in [(first, &here), (second, &there)] {
-        *host.hosted.lock().unwrap() = Some(store.clone());
-        *host.rows.lock().unwrap() = Some(rows.clone());
-        host.facts.store(true, Ordering::SeqCst);
-    }
+    (threads, server, store)
+}
+
+/// `host` syncs its facts, the returned rows, through `store`.
+fn syncs(host: &Computer, store: &HostedStore) -> Arc<Rows> {
+    let rows = Arc::new(Rows::default());
+    *host.hosted.lock().unwrap() = Some(store.clone());
+    *host.rows.lock().unwrap() = Some(rows.clone());
+    host.facts.store(true, Ordering::SeqCst);
+    rows
+}
+
+#[test]
+fn two_computers_share_changes_and_deletions_through_the_real_sync_server() {
+    let ((first, one), (second, two)) = (computer("real-first"), computer("real-second"));
+    let (threads, server, store) = real_server(&first.dir);
+    let (here, there) = (syncs(first, &store), syncs(second, &store));
+    let data = first.dir.join("server");
     let row = |id: &str, body: &str| (id.to_owned(), body.to_owned());
     let now = rightkit_time::unix_millis_now();
 
@@ -1321,4 +1339,155 @@ fn two_computers_share_changes_and_deletions_through_the_real_sync_server() {
         assert!(!seen, "the server holds a row in the clear");
     }
     clean(&[first, second]);
+}
+
+fn ids(rows: &Rows) -> Vec<String> {
+    rows.read().into_iter().map(|(id, _)| id).collect()
+}
+
+/// What a removed computer with the server's help can write: a new row, and the deletion of `victim`.
+fn forge_with_the_first_key(from: &Computer, store: &HostedStore, victim: &str) {
+    let zone = Family::Facts.zone();
+    let keys = KeysAt {
+        manager: from.keys.manager().unwrap(),
+        app: from.keys.app(),
+        zone,
+        version: 1,
+    };
+    let old = Remote::Hosted(store.clone()).sealed(zone, Arc::new(SyncKeys::new(Arc::new(keys))));
+    let at = rightkit_time::unix_millis_now() + 3_600_000;
+    let item = FamilyItem::new("planted", at, at, None, 1, b"forged".to_vec()).unwrap();
+    let mut planted = RawRecord::new(Family::Facts.record_type(), "planted");
+    planted.set(field::ID, FieldValue::Text("planted".into()));
+    planted.set(field::CREATED_AT, FieldValue::Date(at));
+    planted.set(field::UPDATED_AT, FieldValue::Date(at));
+    let mapper = FamilyMapper::new(Family::Facts);
+    rightkit_sync::RecordMapper::encode(&mapper, &item, &mut planted);
+    let mut gone = RawRecord::new(Family::Facts.record_type(), victim);
+    rightkit_sync::write_tombstone(&mut gone, victim, at, &[]);
+    for saved in old
+        .save_records(&[planted, gone], SavePolicy::Overwrite)
+        .unwrap()
+    {
+        saved.result.unwrap();
+    }
+}
+
+#[test]
+fn a_removed_computers_key_is_worth_nothing_and_the_others_lose_nothing() {
+    let ((a, ra), (b, rb)) = (computer("cut-a"), computer("cut-b"));
+    let (c, rc) = computer("cut-c");
+    let (threads, server, store) = real_server(&a.dir);
+    let (here, there, late) = (syncs(a, &store), syncs(b, &store), syncs(c, &store));
+    let now = rightkit_time::unix_millis_now();
+    ra.call("sync.key.create", &json!({})).unwrap();
+    for id in ["milk", "rice", "tea"] {
+        here.write(id, "words", now);
+    }
+    ra.run_once();
+    share_key(a, b);
+    rb.run_once();
+    assert_eq!(ids(&there), ["milk", "rice", "tea"]);
+
+    // A deletion made just after the revoke stays one, and no consent is asked for.
+    ra.call("sync.revoke", &json!({ "device": "cut-lost" }))
+        .unwrap();
+    ra.deleting(Family::Facts, || {
+        here.delete("tea");
+        Ok::<(), ()>(())
+    })
+    .unwrap();
+    ra.run_once();
+    ra.run_once();
+    assert_eq!(ra.status_json()["consent"], json!([]));
+    assert_eq!(ids(&here), ["milk", "rice"]);
+
+    // A computer not approved again sends nothing the removed one could read, and says why.
+    there.write("bread", "new words", now + 1000);
+    rb.run_once();
+    let status = rb.status_json();
+    assert_eq!(status["keyOutOfDate"], true);
+    assert_eq!(status["lastError"], "sync_key_out_of_date");
+    let raw = Remote::Hosted(store.clone()).zone(Family::Facts.zone());
+    let sealed = raw.fetch_changes(None).unwrap().records;
+    assert!(sealed
+        .iter()
+        .all(|record| sealed_version(record) == Some(2)));
+    assert_eq!(sealed.len(), 3, "two rows and a deletion");
+
+    // One that gets only the new key reads what was written before it.
+    share_key(a, c);
+    rc.run_once();
+    assert_eq!(ids(&late), ["milk", "rice"]);
+
+    forge_with_the_first_key(a, &store, "milk");
+    share_key(a, b);
+    for _ in 0..2 {
+        for each in [ra, rb, rc] {
+            each.run_once();
+        }
+    }
+    for rows in [&here, &there, &late] {
+        assert_eq!(ids(rows), ["bread", "milk", "rice"]);
+    }
+
+    threads.block_on(server.shutdown()).unwrap();
+    clean(&[a, b, c]);
+}
+
+#[test]
+fn what_a_computer_sent_under_the_replaced_key_is_sent_again_and_nothing_else() {
+    let ((a, ra), (b, rb)) = (computer("late-a"), computer("late-b"));
+    let (threads, server, store) = real_server(&a.dir);
+    let (here, there) = (syncs(a, &store), syncs(b, &store));
+    let now = rightkit_time::unix_millis_now();
+    ra.call("sync.key.create", &json!({})).unwrap();
+    for id in ["milk", "rice"] {
+        here.write(id, "words", now);
+    }
+    ra.run_once();
+    share_key(a, b);
+    rb.run_once();
+
+    // What the second one sends arrives when the first has already sealed the zone again.
+    there.write("bread", "new words", now + 1000);
+    there.delete("rice");
+    rb.run_once();
+    let raw = Remote::Hosted(store.clone()).zone(Family::Facts.zone());
+    let mut late = raw.fetch_changes(None).unwrap().records;
+    late.retain(|record| !record.record_name.contains("milk"));
+    assert_eq!(late.len(), 2);
+    a.keys.manager().unwrap().rotate().unwrap();
+    ra.run_once();
+    for saved in raw.save_records(&late, SavePolicy::Overwrite).unwrap() {
+        saved.result.unwrap();
+    }
+    ra.run_once();
+    forge_with_the_first_key(a, &store, "milk");
+    share_key(a, b);
+    for _ in 0..2 {
+        rb.run_once();
+        ra.run_once();
+    }
+    for rows in [&here, &there] {
+        assert_eq!(ids(rows), ["bread", "milk"]);
+    }
+
+    threads.block_on(server.shutdown()).unwrap();
+    clean(&[a, b]);
+}
+
+#[test]
+fn an_approval_runs_out() {
+    let (approving, by) = computer("once-a");
+    *approving.list.lock().unwrap() = Some(Vec::new());
+    let join = json!({ "join": { "name": "once-x" } });
+    let approved = |ago| {
+        let at = Instant::now().checked_sub(ago).unwrap();
+        *by.approved.lock().unwrap() = Some(("once-x".into(), at));
+        by.on_peer("once-x", "sync.key.transfer", &join)
+    };
+    approved(APPROVED_FOR - Duration::from_secs(60)).unwrap();
+    assert_eq!(approved(APPROVED_FOR).unwrap_err().0, "sync_not_approved");
+    clean(&[approving]);
 }
