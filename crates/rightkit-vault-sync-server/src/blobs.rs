@@ -482,20 +482,33 @@ impl FsBlobStore {
             .truncate(false)
             .open(self.root.join(COMMIT_ORDER_FILE))?;
         order.lock()?;
-        let mut last = String::new();
-        order.read_to_string(&mut last)?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .and_then(|d| u64::try_from(d.as_millis()).ok())
-            .unwrap_or(0);
-        let at = now.max(last.trim().parse::<u64>().unwrap_or(0).saturating_add(1));
+        let mut text = String::new();
+        order.read_to_string(&mut text)?;
+        let last = text.trim().parse::<u64>().unwrap_or(0);
+        let millis = |at: std::time::SystemTime| {
+            at.duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|d| u64::try_from(d.as_millis()).ok())
+                .unwrap_or(0)
+        };
+        let mut at = millis(std::time::SystemTime::now()).max(last.saturating_add(1));
+        // Some disks keep whole seconds, so what counts is the date the disk gives back.
+        let kept = loop {
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at))?;
+            let kept = millis(file.metadata()?.modified()?);
+            if kept > last {
+                break kept;
+            }
+            if at > last.saturating_add(10_000) {
+                return Err(std::io::Error::other("the disk does not keep file dates"));
+            }
+            at = at.saturating_add(1_000);
+        };
+        file.sync_all()?;
         order.rewind()?;
         // A fixed width, so a shorter number never leaves old digits behind.
-        write!(order, "{at:020}")?;
+        write!(order, "{kept:020}")?;
         order.sync_all()?;
-        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at))?;
-        file.sync_all()?;
         Ok(order)
     }
 
