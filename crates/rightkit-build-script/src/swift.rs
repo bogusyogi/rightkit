@@ -35,6 +35,15 @@ pub fn generate(program: &str, script: &Path, inputs: &[&Path]) -> Result<(), St
 /// Builds the package for the target architecture and prints the link instructions. The build
 /// script reruns when `SWIFT_EXEC` or a file of the package changes.
 pub fn build_static_library(package: &SwiftPackage<'_>) -> Result<(), String> {
+    build_library(package, false)
+}
+
+/// Dedicated offscreen QA targets only. Keep the normal release flags unchanged.
+pub fn build_offscreen_qa_library(package: &SwiftPackage<'_>) -> Result<(), String> {
+    build_library(package, true)
+}
+
+fn build_library(package: &SwiftPackage<'_>, offscreen: bool) -> Result<(), String> {
     let library = package.library;
     let scratch_dir = env::out_dir()?.join(package.scratch_name);
     let arch = swift_arch(env::target_arch().as_deref())?;
@@ -60,6 +69,9 @@ pub fn build_static_library(package: &SwiftPackage<'_>) -> Result<(), String> {
             .arg(&scratch_dir)
             .args(["-c", "release", "--arch", arch])
             .args(extra);
+        if offscreen {
+            command.args(["-Xswiftc", "-DRIGHTKIT_OFFSCREEN_QA"]);
+        }
         command
     };
 

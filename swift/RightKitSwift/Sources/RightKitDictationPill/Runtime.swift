@@ -185,6 +185,9 @@ public final class RightKitPillRuntime {
     }
 
     private func showSplashIfAccepted(generation: UInt64?) -> Bool {
+        #if RIGHTKIT_OFFSCREEN_QA
+        return false
+        #else
         let admission = UUID()
         splashAdmission = admission
         pendingSplashGeneration = generation
@@ -206,6 +209,7 @@ public final class RightKitPillRuntime {
         activeSplashGeneration = generation
         callbacks.log("splash_startup_timing", "phase=destination_prepared elapsed_ms=\(Int((CACurrentMediaTime() - started) * 1000))")
         return splashAdmission == admission
+        #endif
     }
 
     private func invalidateSplashAdmission() {
@@ -247,9 +251,17 @@ public final class RightKitPillRuntime {
 
     /// Grows the hub window out of the pill. The controller holds `hubWindow` strongly until the transition
     /// ends and restores its alpha on every exit (see `HubTransitionController`).
-    public func animateHubFromPill(_ hubWindow: NSWindow) { hub.animate(to: hubWindow) }
+    public func animateHubFromPill(_ hubWindow: NSWindow) {
+        #if !RIGHTKIT_OFFSCREEN_QA
+        hub.animate(to: hubWindow)
+        #endif
+    }
 
     /// Shrinks the hub window back into the pill.
-    public func animateHubToPill(_ hubWindow: NSWindow) { hub.animateBack(from: hubWindow) }
+    public func animateHubToPill(_ hubWindow: NSWindow) {
+        #if !RIGHTKIT_OFFSCREEN_QA
+        hub.animateBack(from: hubWindow)
+        #endif
+    }
 }
 #endif

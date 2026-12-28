@@ -1,4 +1,8 @@
 # Changelog
+
+## Unreleased
+
+- Additive: `swift::build_offscreen_qa_library`, `build_static_library` with `RIGHTKIT_OFFSCREEN_QA` defined, for an app's dedicated QA binary.
 ## 0.1.0
 - Additive, moved from an app's build script, not compiled: `windows_system32_imports_line` and `link_system32_imports`, the DLL-planting linker flag for a named binary.
 - `acl::app_acl`: an app declares the commands its shared packages publish from their build scripts and grants them by group, instead of keeping their names. Moved from an app. Not compiled.
