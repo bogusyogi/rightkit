@@ -627,6 +627,7 @@ mod tests {
             role: String::new(),
             said: Vec::new(),
             attachment: String::new(),
+            notify: false,
         };
         let text = super::super::envelope::proven_header(&origin, "m-1", false, false);
         let cmds = commands(&super::super::envelope::cli(), "reply", "ID", "m-1", "text");

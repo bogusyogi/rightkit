@@ -62,27 +62,29 @@ pub fn record_security(event: &str, fields: Value) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // Refusals can repeat once per request from one peer; keep at most one line a minute per
-    // event, device and reason, carrying how many were held back, so a flood cannot rotate the
-    // rare approval, PIN and revoke lines out of the file.
-    let held = if event.ends_with("refused") || event == "resident.peer_rejected" {
-        let key = format!(
-            "{event}|{}|{}",
-            fields["device"].as_str().unwrap_or(""),
-            fields["reason"].as_str().unwrap_or("")
-        );
-        match refusal_gate(&key, at) {
-            Some(held) => held,
-            None => return,
-        }
-    } else {
-        0
+    let Some(held) = held_back(event, &fields, at) else {
+        return;
     };
     let record = security_line(event, &fields, at, held);
     let _ = JsonlStore::new(path, SECURITY_MAX_BYTES)
         .with_owner_only(true)
         .with_cross_process_lock()
         .append_value(&record);
+}
+
+/// Refusals can repeat once per request from one peer; keep at most one line a minute per event,
+/// device and reason, so a flood cannot rotate the rare approval, PIN and revoke lines out of the
+/// file. `None` while the line is held back; otherwise how many were held back before it.
+fn held_back(event: &str, fields: &Value, at: u64) -> Option<u64> {
+    if !event.ends_with("refused") && event != "resident.peer_rejected" {
+        return Some(0);
+    }
+    let key = format!(
+        "{event}|{}|{}",
+        fields["device"].as_str().unwrap_or(""),
+        fields["reason"].as_str().unwrap_or("")
+    );
+    refusal_gate(&key, at)
 }
 
 /// The line written for one security event, with every name and string cleaned.
@@ -271,5 +273,19 @@ mod security_tests {
         assert_eq!(refusal_gate(key, 101), None);
         assert_eq!(refusal_gate(key, 159), None);
         assert_eq!(refusal_gate(key, 160), Some(2));
+    }
+
+    #[test]
+    fn refusals_are_held_per_device_and_reason_and_other_events_never_are() {
+        let fields = |device: &str, reason: &str| json!({"device": device, "reason": reason});
+        let first = fields("phone-1", "bad-pin");
+        assert_eq!(held_back("keyed.refused", &first, 100), Some(0));
+        assert_eq!(held_back("keyed.refused", &first, 101), None);
+        let device = fields("phone-2", "bad-pin");
+        assert_eq!(held_back("keyed.refused", &device, 101), Some(0));
+        let reason = fields("phone-1", "expired");
+        assert_eq!(held_back("keyed.refused", &reason, 101), Some(0));
+        assert_eq!(held_back("keyed.approved", &first, 101), Some(0));
+        assert_eq!(held_back("keyed.approved", &first, 101), Some(0));
     }
 }

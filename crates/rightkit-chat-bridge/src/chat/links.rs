@@ -107,6 +107,10 @@ pub struct RemoteListing {
     pub device: String,
     #[serde(default)]
     pub chats: Vec<RosterEntry>,
+    /// That computer shows a notify-only message as one and refuses a reply to it. Absent from a
+    /// build that does not know the mark.
+    #[serde(default, rename = "notifyOnly")]
+    pub notify_only: bool,
 }
 
 /// A linked computer's chats, or why they could not be listed.
@@ -894,7 +898,7 @@ fn list_with_shell_fallback(
 }
 
 /// Keep `listing` as this computer's last good one (and drop kept listings past their TTL).
-fn remember_listing(store: &Store, link: &Link, listing: &RemoteListing) {
+pub(super) fn remember_listing(store: &Store, link: &Link, listing: &RemoteListing) {
     let now = now_ms();
     let device = link.device.to_lowercase();
     let cache = CachedChats {
@@ -1025,6 +1029,17 @@ fn cached_listing(store: &Store, link: &Link) -> Option<CachedChats> {
         _ => true,
     };
     (fresh && same_computer).then(|| cached.clone())
+}
+
+/// Whether the computer behind `link` takes notify-only messages: what its newest kept listing
+/// says, over the link or its ssh twin. False when none is kept.
+pub(super) fn takes_notify(store: &Store, link: &Link) -> bool {
+    [Some(link.clone()), twin_of(store, link)]
+        .into_iter()
+        .flatten()
+        .filter_map(|link| cached_listing(store, &link))
+        .max_by_key(|cached| cached.last_seen_ms)
+        .is_some_and(|cached| cached.listing.notify_only)
 }
 
 /// Poll `link`; a device link that cannot be asked falls back to the ssh link of the same

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed (`RightKitSystem`): the private IOHID thermal calls are looked up at run time, so a macOS without one of them no longer stops the app from starting. There are then no thermal readings, and `report` hears `hid_thermal.unavailable` with the missing name. Not compiled.
+- Fixed (`RightKitWindowControl`): `RightKitZoomButtonMaximizer` bounds each Accessibility call by what is left of its 120 ms, and reports a click that ran over (`report:`, else the system log). What a click does is unchanged. Not compiled.
 - Fixed (`RightKitRemoteDesktopHost`): the picture comes back after the Mac is unlocked. The bridge watches the console lock for the whole session, not only while capture runs. A session that starts on a locked Mac waits for the unlock. Secure keyboard entry is not forwarded: the protocol has no message for it. Not compiled for macOS.
 - Fixed (`RightKitRemoteDesktopViewer`, `RightKitMeshLink`): after a decode failure, a layout change or a lost path the viewer asks the computer for a keyframe (`requestKeyframe`), again each second until one decodes, and does not call the old picture live meanwhile.
 - Fixed (`RightKitRemoteTerminal`): a terminal that arrives after its screen closed is closed.

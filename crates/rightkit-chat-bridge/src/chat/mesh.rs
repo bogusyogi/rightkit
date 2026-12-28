@@ -696,6 +696,7 @@ pub fn listing_json_from(
                "liveness": liveness(&p.session), "wake": p.wake,
                "account": p.account,
                "capability": p.capability})).collect::<Vec<_>>(),
+           "notifyOnly": true,
            "hubRunning": store.relay_alive()})
 }
 

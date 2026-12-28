@@ -669,4 +669,59 @@ mod tests {
                 .any(|a| a.contains("Grep") || a.contains("Bash"))
         );
     }
+
+    #[test]
+    fn a_replaced_profile_or_an_unreachable_chat_is_refused_and_not_sent() {
+        let chosen = Peer {
+            id: "there:s".into(),
+            session: "s".into(),
+            name: "Chat".into(),
+            display: "Chat on there".into(),
+            device: "there".into(),
+            device_alias: "there".into(),
+            local: false,
+            kind: "claude".into(),
+            cwd: String::new(),
+            status: "idle".into(),
+            updated_ms: None,
+            liveness: "live".into(),
+            last_seen_ms: None,
+            wake: String::new(),
+            account: "Claude A".into(),
+            capability: None,
+        };
+        let call = record(
+            CallTo::ExistingSession {
+                device: "there".into(),
+                session_id: "s".into(),
+                generation: generation_of(&chosen),
+            },
+            Authority::ReadOnly,
+        );
+        let mut replaced = chosen.clone();
+        replaced.account = "Claude B".into();
+        let mut offline = chosen;
+        offline.capability =
+            Some(super::super::capability::Capability::app_sdk("s", &[]).unreachable());
+        let store = Store::new(&std::env::temp_dir().join(format!("chat-adapter-{}", uuid())));
+        let me = Identity {
+            alias: "here".into(),
+        };
+        let setup = setup();
+        for (peer, why) in [(replaced, "has changed"), (offline, "cannot be reached")] {
+            let adapter = Adapter {
+                store: &store,
+                me: &me,
+                sessions: &[],
+                peers: &[peer],
+                setup: &setup,
+            };
+            let report = adapter.call(&call);
+            assert!(
+                matches!(&report.outcome, Outcome::Refused(said) if said.contains(why)),
+                "{report:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(store.root());
+    }
 }

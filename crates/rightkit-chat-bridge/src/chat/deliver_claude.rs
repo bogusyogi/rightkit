@@ -1742,6 +1742,10 @@ fn deliver_via_inner(
     env: &Envelope,
     reply_socket: Option<&str>,
 ) -> Result<Receipt, ChatError> {
+    // A notify-only message never gets the sending chat's own socket to answer on: a native
+    // answer comes to the reply hub, which does not relay it (`hub::on_local_reply`), and the
+    // chat's hold or refusal notice still arrives there.
+    let reply_socket = reply_socket.filter(|_| !env.notify);
     // A sender whose mode is not known is sent without one, never with a guess: Claude takes it only
     // where the user's own setting accepts messages from their other chats.
     let mode = match super::sender_mode(env) {
@@ -1794,7 +1798,10 @@ fn deliver_via_inner(
     let mut reply_note: Option<String> = None;
     let reply_from = Some(match route {
         ReplyRoute::Listening(address) => format!("uds:{address}"),
-        ReplyRoute::Unavailable(why) if env.from.device.eq_ignore_ascii_case(&env.to.device) => {
+        // A notify-only message needs no return address, so it is pushed with the placeholder.
+        ReplyRoute::Unavailable(why)
+            if !env.notify && env.from.device.eq_ignore_ascii_case(&env.to.device) =>
+        {
             // No usable return address. Keep a single copy for the target instead of posting
             // with a fictitious pipe, where Claude's replies and refusal notices are lost.
             if Store::open_default().is_ok_and(|store| store.claude_hook_delivery())
@@ -1817,7 +1824,7 @@ fn deliver_via_inner(
                 "{}: reply route unavailable ({why}); advertising a placeholder",
                 super::brand::brand().chat_marker()
             );
-            reply_note = Some(format!("Replies are unavailable ({why})."));
+            reply_note = (!env.notify).then(|| format!("Replies are unavailable ({why})."));
             if cfg!(windows) {
                 format!(
                     r"uds:\\.\pipe\{}-noreply",

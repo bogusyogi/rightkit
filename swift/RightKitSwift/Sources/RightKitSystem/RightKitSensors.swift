@@ -387,19 +387,49 @@ public enum RightKitSystemSensors {
     }
 }
 
-@_silgen_name("IOHIDEventSystemClientCreate")
-private func IOHIDEventSystemClientCreate(_ allocator: CFAllocator?) -> Unmanaged<AnyObject>?
-@_silgen_name("IOHIDEventSystemClientSetMatching")
-private func IOHIDEventSystemClientSetMatching(_ client: AnyObject, _ matching: CFDictionary) -> Int32
-@_silgen_name("IOHIDEventSystemClientCopyServices")
-private func IOHIDEventSystemClientCopyServices(_ client: AnyObject) -> Unmanaged<CFArray>?
-@_silgen_name("IOHIDServiceClientCopyProperty")
-private func IOHIDServiceClientCopyProperty(_ service: AnyObject, _ key: CFString) -> Unmanaged<CFTypeRef>?
-@_silgen_name("IOHIDServiceClientCopyEvent")
-private func IOHIDServiceClientCopyEvent(_ service: AnyObject, _ type: Int64, _ options: Int32,
-                                         _ timestamp: Int64) -> Unmanaged<AnyObject>?
-@_silgen_name("IOHIDEventGetFloatValue")
-private func IOHIDEventGetFloatValue(_ event: AnyObject, _ field: Int32) -> Double
+/// The private IOHID calls, looked up at run time: a macOS without one of them has no thermal readings,
+/// and the app still starts.
+private struct HIDSymbols {
+    typealias Create = @convention(c) (CFAllocator?) -> Unmanaged<AnyObject>?
+    typealias SetMatching = @convention(c) (AnyObject, CFDictionary) -> Int32
+    typealias CopyServices = @convention(c) (AnyObject) -> Unmanaged<CFArray>?
+    typealias CopyProperty = @convention(c) (AnyObject, CFString) -> Unmanaged<CFTypeRef>?
+    typealias CopyEvent = @convention(c) (AnyObject, Int64, Int32, Int64) -> Unmanaged<AnyObject>?
+    typealias GetFloatValue = @convention(c) (AnyObject, Int32) -> Double
+
+    let create: Create
+    let setMatching: SetMatching
+    let copyServices: CopyServices
+    let copyProperty: CopyProperty
+    let copyEvent: CopyEvent
+    let floatValue: GetFloatValue
+
+    /// nil when any is missing; `missing` hears the name of each one that is.
+    init?(missing: (String) -> Void) {
+        let handle = dlopen(nil, RTLD_NOW)
+        func find<Function>(_ name: String, as _: Function.Type) -> Function? {
+            guard let handle, let symbol = dlsym(handle, name) else {
+                missing(name)
+                return nil
+            }
+            return unsafeBitCast(symbol, to: Function.self)
+        }
+        let create = find("IOHIDEventSystemClientCreate", as: Create.self)
+        let setMatching = find("IOHIDEventSystemClientSetMatching", as: SetMatching.self)
+        let copyServices = find("IOHIDEventSystemClientCopyServices", as: CopyServices.self)
+        let copyProperty = find("IOHIDServiceClientCopyProperty", as: CopyProperty.self)
+        let copyEvent = find("IOHIDServiceClientCopyEvent", as: CopyEvent.self)
+        let floatValue = find("IOHIDEventGetFloatValue", as: GetFloatValue.self)
+        guard let create, let setMatching, let copyServices, let copyProperty, let copyEvent, let floatValue
+        else { return nil }
+        self.create = create
+        self.setMatching = setMatching
+        self.copyServices = copyServices
+        self.copyProperty = copyProperty
+        self.copyEvent = copyEvent
+        self.floatValue = floatValue
+    }
+}
 
 private final class HIDThermal: @unchecked Sendable {
     static let shared = HIDThermal()
@@ -407,18 +437,24 @@ private final class HIDThermal: @unchecked Sendable {
     private static let temperatureType: Int64 = 15
     private var sensors: [(name: String, service: AnyObject)]?
     private var client: AnyObject?
+    private var symbols: HIDSymbols?
 
     private func load(report: RightKitSensorReport) -> [(name: String, service: AnyObject)] {
         if let sensors { return sensors }
         var found: [(name: String, service: AnyObject)] = []
-        if let created = IOHIDEventSystemClientCreate(kCFAllocatorDefault) {
+        symbols = HIDSymbols { report("hid_thermal.unavailable", [$0: 1]) }
+        guard let symbols else {
+            sensors = found
+            return found
+        }
+        if let created = symbols.create(kCFAllocatorDefault) {
             let client = created.takeRetainedValue()
             self.client = client
             let matching: [String: Any] = ["PrimaryUsagePage": 0xff00, "PrimaryUsage": 5]
-            _ = IOHIDEventSystemClientSetMatching(client, matching as CFDictionary)
-            if let list = IOHIDEventSystemClientCopyServices(client)?.takeRetainedValue() as? [AnyObject] {
+            _ = symbols.setMatching(client, matching as CFDictionary)
+            if let list = symbols.copyServices(client)?.takeRetainedValue() as? [AnyObject] {
                 found = list.compactMap { service in
-                    guard let name = IOHIDServiceClientCopyProperty(service, "Product" as CFString)?
+                    guard let name = symbols.copyProperty(service, "Product" as CFString)?
                         .takeRetainedValue() as? String else { return nil }
                     return (name, service)
                 }
@@ -433,11 +469,13 @@ private final class HIDThermal: @unchecked Sendable {
 
     func temperatures(named include: (String) -> Bool,
                       report: RightKitSensorReport) -> [(name: String, celsius: Double)] {
-        load(report: report).compactMap { sensor in
+        let loaded = load(report: report)
+        guard let symbols else { return [] }
+        return loaded.compactMap { sensor in
             guard include(sensor.name),
-                  let event = IOHIDServiceClientCopyEvent(sensor.service, Self.temperatureType, 0, 0)?
+                  let event = symbols.copyEvent(sensor.service, Self.temperatureType, 0, 0)?
                     .takeRetainedValue() else { return nil }
-            let value = IOHIDEventGetFloatValue(event, Int32(Self.temperatureType << 16))
+            let value = symbols.floatValue(event, Int32(Self.temperatureType << 16))
             guard value > 0, value < 150 else { return nil }
             return (sensor.name, value)
         }
