@@ -80,7 +80,7 @@ func readKey(from io.Reader, signers []signer) (*ecdsa.PrivateKey, error) {
 func checkRelease(config *Config, folder string, checkMac func(program string) error) ([]byte, error) {
 	var manifest struct {
 		Product, Version, ChecksumsSha256 string
-		Assets                            []struct{ Target, Name string }
+		Assets                            []struct{ Target, Name, Sha256 string }
 	}
 	text, err := os.ReadFile(filepath.Join(folder, manifestName))
 	if err != nil {
@@ -108,6 +108,9 @@ func checkRelease(config *Config, folder string, checkMac func(program string) e
 			}
 			if sum(content) != checksums.Assets[name] {
 				return nil, fmt.Errorf("%s is not the file that %s names", name, checksumsName)
+			}
+			if name == a.Name && sum(content) != a.Sha256 { // the installers go by this one
+				return nil, fmt.Errorf("%s is not the file that %s names", name, manifestName)
 			}
 			expected = append(expected, name)
 		}

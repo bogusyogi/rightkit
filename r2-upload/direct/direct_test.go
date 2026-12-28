@@ -253,9 +253,25 @@ func TestSignRefusesAnotherReleaseOrKey(t *testing.T) {
 		because string
 		change  func(b *bench) error
 	}{
-		"a changed archive":  {"is not the file that", func(b *bench) error { return appendTo(b, "rustright-1.2.3-linux-arm64.tar.gz") }},
-		"changed evidence":   {"is not the file that", func(b *bench) error { return appendTo(b, "sbom-linux-arm64.cdx.json") }},
-		"changed checksums":  {"is not the one the manifest names", func(b *bench) error { return appendTo(b, checksumsName) }},
+		"a changed archive": {"is not the file that", func(b *bench) error { return appendTo(b, "rustright-1.2.3-linux-arm64.tar.gz") }},
+		"changed evidence":  {"is not the file that", func(b *bench) error { return appendTo(b, "sbom-linux-arm64.cdx.json") }},
+		"changed checksums": {"is not the one the manifest names", func(b *bench) error { return appendTo(b, checksumsName) }},
+		"another hash in the manifest": {"is not the file that release-manifest.json names", func(b *bench) error {
+			path := filepath.Join(b.job.Out, manifestName)
+			text, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			archive, err := os.ReadFile(filepath.Join(b.job.Out, "rustright-1.2.3-linux-arm64.tar.gz"))
+			if err != nil {
+				return err
+			}
+			changed := bytes.Replace(text, []byte(sum(archive)), []byte(strings.Repeat("0", 64)), 1)
+			if bytes.Equal(changed, text) {
+				return errors.New("the manifest does not have the archive's hash")
+			}
+			return os.WriteFile(path, changed, 0o644)
+		}},
 		"a file too many":    {"does not belong", func(b *bench) error { return os.WriteFile(filepath.Join(b.job.Out, "notes"), nil, 0o644) }},
 		"no catalog":         {"has no release-manifest.cat", func(b *bench) error { return os.Remove(filepath.Join(b.job.Out, catalogName)) }},
 		"another product":    {"the manifest has", func(b *bench) error { b.config.Product = "other"; return nil }},
