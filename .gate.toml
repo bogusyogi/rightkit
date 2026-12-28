@@ -618,9 +618,12 @@ build = [
 tests = ["go vet ./...", "go test ./..."]
 
 # The patched tauri-runtime-wry the apps pin: its own tests. The crash test runs only on Windows.
+# rustdoc reads the crate with debug assertions on, so its examples compile only with the devtools calls in; the consumer
+# below builds without them.
 [workspace.tauri-runtime-wry]
 dir = "vendor/tauri-runtime-wry"
 kind = "cargo"
+features = "devtools"
 
 # tauri on top of the patch, as an app builds it.
 [workspace.tauri-runtime-wry-consumer]
