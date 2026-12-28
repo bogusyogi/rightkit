@@ -1,12 +1,15 @@
 //! Cloudflare R2 [`BlobStore`] implementation targeting the optional `BLOBS` bucket binding.
+//!
+//! Uses zero-copy streaming (`worker::Data::ReadableStream` on upload and `worker::ResponseBody`
+//! on download) so 50 MiB attachments never buffer in WASM memory.
 
 #![forbid(unsafe_code)]
 
 use async_trait::async_trait;
 use rightkit_vault_sync_server::{
-    BlobEntry, BlobHead, BlobListPage, BlobStore, Result, ServerError,
+    BlobEntry, BlobHead, BlobListPage, BlobStore, PutBlobResult, Result, ServerError,
 };
-use worker::Bucket;
+use worker::{Bucket, Conditional, Data, ResponseBody};
 
 /// Cloudflare R2-backed [`BlobStore`]. When `bucket` is `None` (no `BLOBS` binding configured),
 /// file endpoints fail closed with `503 blob_store_unavailable` and erase deletes `0` blobs cleanly.
@@ -26,14 +29,39 @@ impl R2BlobStore {
             message: "this worker stores no files",
         })
     }
+
+    /// Stream an object directly out of R2 as a [`ResponseBody`] without buffering in WASM RAM.
+    pub async fn get_stream(&self, key: &str) -> Result<Option<(u64, ResponseBody)>> {
+        let bucket = self.require_bucket()?;
+        let found = bucket.get(key).execute().await.map_err(r2_err)?;
+        let Some(obj) = found else {
+            return Ok(None);
+        };
+        let size = obj.size();
+        let Some(body) = obj.body() else {
+            return Ok(None);
+        };
+        let resp_body = body.response_body().map_err(r2_err)?;
+        Ok(Some((size, resp_body)))
+    }
 }
 
 fn r2_err(err: worker::Error) -> ServerError {
     ServerError::Storage(err.to_string())
 }
 
+fn bad_file_err() -> ServerError {
+    ServerError::Refused {
+        status: 400,
+        code: "bad_file",
+        message: "the bytes do not match x-rightkit-sha256, or were cut short",
+    }
+}
+
 #[async_trait(?Send)]
 impl BlobStore for R2BlobStore {
+    type PutSource = Data;
+
     fn is_available(&self) -> bool {
         self.bucket.is_some()
     }
@@ -69,15 +97,37 @@ impl BlobStore for R2BlobStore {
         Ok(Some(bytes))
     }
 
-    async fn put(&self, key: &str, body: Vec<u8>, sha256: &[u8; 32], _now_ms: i64) -> Result<()> {
+    async fn put_if_absent(
+        &self,
+        key: &str,
+        source: Data,
+        declared_size: u64,
+        sha256: &[u8; 32],
+        _now_ms: i64,
+    ) -> Result<PutBlobResult> {
         let bucket = self.require_bucket()?;
-        bucket
-            .put(key, body)
+        let cond = Conditional {
+            etag_does_not_match: Some("*".to_owned()),
+            ..Conditional::default()
+        };
+        let put_res = bucket
+            .put(key, source)
             .sha256(sha256.to_vec())
+            .only_if(cond)
             .execute()
-            .await
-            .map_err(r2_err)?;
-        Ok(())
+            .await;
+        let obj_opt = match put_res {
+            Ok(opt) => opt,
+            Err(_) => return Err(bad_file_err()),
+        };
+        let Some(obj) = obj_opt else {
+            return Ok(PutBlobResult::AlreadyExists);
+        };
+        if obj.size() != declared_size {
+            let _ = bucket.delete(key).await;
+            return Err(bad_file_err());
+        }
+        Ok(PutBlobResult::Stored)
     }
 
     async fn delete_keys(&self, keys: &[String]) -> Result<usize> {

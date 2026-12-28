@@ -200,11 +200,26 @@ pub struct DeviceRecord {
     pub ck_seq: u64,
 }
 
+/// Primary-store erase state checked on admission and after blob writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EraseState {
+    pub erased_at: Option<i64>,
+    pub erase_pending: bool,
+}
+
+/// Authenticated caller identity enforced atomically inside SQL write guards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallerGuard<'a> {
+    pub iat_ms: i64,
+    pub device: Option<&'a DeviceId>,
+}
+
 /// Single-round-trip admission snapshot returned by [`SyncStore::load_admission_snapshot`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AdmissionSnapshot {
     pub owner: Option<(String, String)>,
     pub erased_at: Option<i64>,
+    pub erase_pending: bool,
     pub has_any_device: bool,
     pub caller_device_state: Option<CallerDeviceState>,
     /// Updated request count in `rate_limits` for the current minute window.
@@ -356,6 +371,10 @@ pub enum OpenPairSlotResult {
     Opened { expires_at: i64 },
     AlreadyOpenSame { expires_at: i64 },
     Taken,
+    TokenRevoked,
+    EraseInProgress,
+    DeviceRevoked,
+    DeviceTokenNeeded,
 }
 
 /// Outcome of posting a pairing message (`POST /v2/pair/{slot}/messages`).
@@ -429,6 +448,10 @@ pub enum RegisterRecoveryResult {
     Registered { generation: u64 },
     GenerationTooHigh,
     GenerationRegressed,
+    TokenRevoked,
+    EraseInProgress,
+    DeviceRevoked,
+    DeviceTokenNeeded,
 }
 
 /// Input for completing `POST /v2/recovery/enroll`.
@@ -573,6 +596,7 @@ pub trait SyncStore {
     async fn open_pair_slot(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         slot: &str,
         secret_hash: &Hash,
         now_ms: i64,
@@ -647,11 +671,14 @@ pub trait SyncStore {
     async fn register_recovery(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         input: RegisterRecoveryInput<'_>,
     ) -> Result<RegisterRecoveryResult>;
     // Account erase & scheduled housekeeping
+    async fn load_erase_state(&self, scope: &Scope) -> Result<EraseState>;
     async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()>;
     async fn delete_account_rows(&self, scope: &Scope) -> Result<EraseDbCounts>;
+    async fn clear_erase_pending(&self, scope: &Scope) -> Result<()>;
     async fn prune_housekeeping(
         &self,
         now_ms: i64,
@@ -673,6 +700,7 @@ struct MemoryState {
     floors: BTreeMap<Scope, BTreeMap<DeviceId, u64>>,
     logs: BTreeMap<Scope, Vec<MemoryLogRow>>,
     erased: BTreeMap<Scope, i64>,
+    erase_pending: BTreeMap<Scope, i64>,
     owner: Option<(String, String)>,
     rate_limits: BTreeMap<(Scope, i64), u64>,
     throttles: BTreeMap<(String, String, i64), u64>,
@@ -948,6 +976,7 @@ impl SyncStore for MemorySyncStore {
                 None
             },
             erased_at: guard.erased.get(scope).copied(),
+            erase_pending: guard.erase_pending.contains_key(scope),
             has_any_device,
             caller_device_state,
             rate_count,
@@ -1550,6 +1579,7 @@ impl SyncStore for MemorySyncStore {
     async fn open_pair_slot(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         slot: &str,
         secret_hash: &Hash,
         now_ms: i64,
@@ -1559,6 +1589,26 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if guard.erased.get(scope).is_some_and(|&t| caller.iat_ms <= t) {
+            return Ok(OpenPairSlotResult::TokenRevoked);
+        }
+        if guard.erase_pending.contains_key(scope) {
+            return Ok(OpenPairSlotResult::EraseInProgress);
+        }
+        let devs = guard.devices.get(scope);
+        match caller.device {
+            Some(dev) => {
+                let active = devs.and_then(|m| m.get(dev)).is_some_and(|r| !r.revoked);
+                if !active {
+                    return Ok(OpenPairSlotResult::DeviceRevoked);
+                }
+            }
+            None => {
+                if devs.is_some_and(|m| !m.is_empty()) {
+                    return Ok(OpenPairSlotResult::DeviceTokenNeeded);
+                }
+            }
+        }
         let expired_keys: Vec<String> = guard
             .pair_slots
             .iter()
@@ -1931,12 +1981,33 @@ impl SyncStore for MemorySyncStore {
     async fn register_recovery(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         input: RegisterRecoveryInput<'_>,
     ) -> Result<RegisterRecoveryResult> {
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if guard.erased.get(scope).is_some_and(|&t| caller.iat_ms <= t) {
+            return Ok(RegisterRecoveryResult::TokenRevoked);
+        }
+        if guard.erase_pending.contains_key(scope) {
+            return Ok(RegisterRecoveryResult::EraseInProgress);
+        }
+        let devs = guard.devices.get(scope);
+        match caller.device {
+            Some(dev) => {
+                let active = devs.and_then(|m| m.get(dev)).is_some_and(|r| !r.revoked);
+                if !active {
+                    return Ok(RegisterRecoveryResult::DeviceRevoked);
+                }
+            }
+            None => {
+                if devs.is_some_and(|m| !m.is_empty()) {
+                    return Ok(RegisterRecoveryResult::DeviceTokenNeeded);
+                }
+            }
+        }
         let held_gen = guard.recovery.get(scope).map_or(0, |r| r.row.generation);
         if input.generation > held_gen.saturating_add(input.max_step) {
             return Ok(RegisterRecoveryResult::GenerationTooHigh);
@@ -1974,6 +2045,17 @@ impl SyncStore for MemorySyncStore {
         })
     }
 
+    async fn load_erase_state(&self, scope: &Scope) -> Result<EraseState> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(EraseState {
+            erased_at: guard.erased.get(scope).copied(),
+            erase_pending: guard.erase_pending.contains_key(scope),
+        })
+    }
+
     async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()> {
         let mut guard = self
             .inner
@@ -1983,6 +2065,7 @@ impl SyncStore for MemorySyncStore {
         if now_ms > *entry {
             *entry = now_ms;
         }
+        guard.erase_pending.insert(scope.clone(), now_ms);
         Ok(())
     }
 
@@ -2021,13 +2104,22 @@ impl SyncStore for MemorySyncStore {
             .throttles
             .retain(|(_, key, _), _| key != &acct_key && !key.starts_with(&acct_prefix));
         guard.recovery_failures.remove(scope);
-        // Deliberately leaves `guard.owner` (`v2_deployment_owner`) untouched so single-owner
-        // deployments remain locked after an API erase until an explicit local operator reset.
+        // Deliberately leaves `guard.owner` (`v2_deployment_owner`) and `guard.erase_pending`
+        // untouched; `clear_erase_pending` clears the pending marker only after the final blob sweep.
         Ok(EraseDbCounts {
             records: 0,
             zones: 0,
             log_ops,
         })
+    }
+
+    async fn clear_erase_pending(&self, scope: &Scope) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        guard.erase_pending.remove(scope);
+        Ok(())
     }
 
     async fn prune_housekeeping(

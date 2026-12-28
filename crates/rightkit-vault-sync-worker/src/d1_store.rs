@@ -13,9 +13,9 @@ use rightkit_vault_sync::{
 };
 use rightkit_vault_sync_server::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
-    AppendRowResult, CallerDeviceState, CheckpointDeviceState, CheckpointPrefetch,
+    AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState, CheckpointPrefetch,
     ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
-    EraseDbCounts, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
+    EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
     PairSlotRow, PostPairMessageInput, PostPairMessageResult, PruneReport, PutCheckpointResult,
     RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow,
     RegisterRecoveryInput, RegisterRecoveryResult, Result, RosterAppendSnapshot, RosterHead,
@@ -494,10 +494,21 @@ impl SyncStore for D1SyncStore {
             ])
             .map_err(d1_err)?;
 
-        let mut stmts = Vec::with_capacity(if check_owner { 4 } else { 3 });
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let pending_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS n FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            )
+            .bind(&[JsValue::from_str(&acct_key)])
+            .map_err(d1_err)?;
+
+        let mut stmts = Vec::with_capacity(if check_owner { 5 } else { 4 });
         stmts.push(erased_stmt);
         stmts.push(rate_stmt);
         stmts.push(devices_stmt);
+        stmts.push(pending_stmt);
         if check_owner {
             stmts
                 .push(self.db.prepare(
@@ -538,9 +549,16 @@ impl SyncStore for D1SyncStore {
             .next()
             .map_or((0, 0), |r| (r.known.0, r.active.0));
 
+        let pending_rows: Vec<CountRow> = results
+            .get(3)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let erase_pending = pending_rows.into_iter().next().is_some_and(|r| r.n.0 > 0);
+
         let owner = if check_owner {
             let owner_rows: Vec<OwnerRow> = results
-                .get(3)
+                .get(4)
                 .ok_or(ServerError::Corrupt)?
                 .results()
                 .map_err(d1_err)?;
@@ -560,6 +578,7 @@ impl SyncStore for D1SyncStore {
         Ok(AdmissionSnapshot {
             owner,
             erased_at,
+            erase_pending,
             has_any_device: known > 0,
             caller_device_state,
             rate_count,
@@ -1737,12 +1756,17 @@ impl SyncStore for D1SyncStore {
     async fn open_pair_slot(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         slot: &str,
         secret_hash: &Hash,
         now_ms: i64,
         expires_at: i64,
     ) -> Result<OpenPairSlotResult> {
         let secret_hex = encode_hash_hex(secret_hash);
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let dev_js = caller
+            .device
+            .map_or(JsValue::NULL, |d| JsValue::from_str(d.as_str()));
         let del_msgs = self
             .db
             .prepare(
@@ -1756,11 +1780,17 @@ impl SyncStore for D1SyncStore {
             .prepare("DELETE FROM v2_pair_slots WHERE expires_at <= ?1")
             .bind(&[d1_i64(now_ms)?])
             .map_err(d1_err)?;
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
         let ins = self
             .db
             .prepare(
                 "INSERT INTO v2_pair_slots (slot, app, account_id, secret_hash, created_at, expires_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                 WHERE NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?2 AND account_id = ?3 AND erased_at >= ?7)
+                   AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?8 AND window_start = 0)
+                   AND ((?9 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?2 AND account_id = ?3 AND device = ?9 AND revoked_seq IS NULL))
+                     OR (?9 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?2 AND account_id = ?3)))
                  ON CONFLICT (slot) DO NOTHING RETURNING slot",
             )
             .bind(&[
@@ -1770,6 +1800,9 @@ impl SyncStore for D1SyncStore {
                 JsValue::from_str(&secret_hex),
                 d1_i64(now_ms)?,
                 d1_i64(expires_at)?,
+                d1_i64(caller.iat_ms)?,
+                JsValue::from_str(&acct_key),
+                dev_js,
             ])
             .map_err(d1_err)?;
 
@@ -1787,7 +1820,97 @@ impl SyncStore for D1SyncStore {
             return Ok(OpenPairSlotResult::Opened { expires_at });
         }
 
-        if let Some(existing) = self.get_pair_slot(slot).await? {
+        let dev_param = caller.device.map_or("", DeviceId::as_str);
+        let erased_stmt = self
+            .db
+            .prepare("SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let pending_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS n FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            )
+            .bind(&[JsValue::from_str(&acct_key)])
+            .map_err(d1_err)?;
+        let devs_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS known,
+                        COALESCE(SUM(CASE WHEN device = ?3 AND revoked_seq IS NULL THEN 1 ELSE 0 END), 0) AS active
+                 FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(dev_param),
+            ])
+            .map_err(d1_err)?;
+        let slot_stmt = self
+            .db
+            .prepare(
+                "SELECT slot, app, account_id, secret_hash, expires_at, next_n, has_request
+                 FROM v2_pair_slots WHERE slot = ?1",
+            )
+            .bind(&[JsValue::from_str(slot)])
+            .map_err(d1_err)?;
+
+        let diag = self
+            .db
+            .batch(vec![erased_stmt, pending_stmt, devs_stmt, slot_stmt])
+            .await
+            .map_err(d1_err)?;
+        let erased_rows: Vec<ErasedRow> = diag
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if erased_rows
+            .into_iter()
+            .next()
+            .and_then(|r| i64::try_from(r.erased_at.0).ok())
+            .is_some_and(|t| caller.iat_ms <= t)
+        {
+            return Ok(OpenPairSlotResult::TokenRevoked);
+        }
+        let pending_rows: Vec<CountRow> = diag
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if pending_rows.into_iter().next().is_some_and(|r| r.n.0 > 0) {
+            return Ok(OpenPairSlotResult::EraseInProgress);
+        }
+        let dev_rows: Vec<AdmitDeviceRow> = diag
+            .get(2)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let (known, active) = dev_rows
+            .into_iter()
+            .next()
+            .map_or((0, 0), |r| (r.known.0, r.active.0));
+        if caller.device.is_some() && active == 0 {
+            return Ok(OpenPairSlotResult::DeviceRevoked);
+        }
+        if caller.device.is_none() && known > 0 {
+            return Ok(OpenPairSlotResult::DeviceTokenNeeded);
+        }
+        let slot_rows: Vec<PairSlotFullRow> = diag
+            .get(3)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if let Some(existing) = slot_rows
+            .into_iter()
+            .next()
+            .map(pair_slot_from_d1)
+            .transpose()?
+        {
             if existing.app == scope.app()
                 && existing.account_id == scope.account()
                 && existing.secret_hash == *secret_hash
@@ -2322,29 +2445,27 @@ impl SyncStore for D1SyncStore {
     async fn register_recovery(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         input: RegisterRecoveryInput<'_>,
     ) -> Result<RegisterRecoveryResult> {
-        let held_stmt = self
-            .db
-            .prepare("SELECT generation FROM v2_recovery WHERE app = ?1 AND account_id = ?2")
-            .bind(&[
-                JsValue::from_str(scope.app()),
-                JsValue::from_str(scope.account()),
-            ])
-            .map_err(d1_err)?;
-        let held: Option<GenerationOnlyRow> = held_stmt.first(None).await.map_err(d1_err)?;
-        let held_gen = held.map_or(0, |r| r.generation.0);
-        if input.generation > held_gen.saturating_add(input.max_step) {
-            return Ok(RegisterRecoveryResult::GenerationTooHigh);
-        }
-
         let verifier_hex = encode_hash_hex(input.verifier);
         let replace_flag: u64 = if input.replace_webauthn { 1 } else { 0 };
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let dev_js = caller
+            .device
+            .map_or(JsValue::NULL, |d| JsValue::from_str(d.as_str()));
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
         let upsert = self
             .db
             .prepare(
                 "INSERT INTO v2_recovery (app, account_id, verifier, generation, state, meta, webauthn, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7)
+                 SELECT ?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7
+                 WHERE NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?1 AND account_id = ?2 AND erased_at >= ?9)
+                   AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?10 AND window_start = 0)
+                   AND ((?11 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2 AND device = ?11 AND revoked_seq IS NULL))
+                     OR (?11 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2)))
+                   AND ?4 <= COALESCE((SELECT generation FROM v2_recovery WHERE app = ?1 AND account_id = ?2), 0) + ?12
                  ON CONFLICT (app, account_id) DO UPDATE SET
                    verifier = excluded.verifier,
                    generation = excluded.generation,
@@ -2365,19 +2486,158 @@ impl SyncStore for D1SyncStore {
                 JsValue::from_str(input.webauthn_json),
                 d1_i64(input.now_ms)?,
                 d1_u64(replace_flag)?,
+                d1_i64(caller.iat_ms)?,
+                JsValue::from_str(&acct_key),
+                dev_js,
+                d1_u64(input.max_step)?,
             ])
             .map_err(d1_err)?;
         let landed: Option<GenerationOnlyRow> = upsert.first(None).await.map_err(d1_err)?;
-        match landed {
-            Some(r) => Ok(RegisterRecoveryResult::Registered {
+        if let Some(r) = landed {
+            return Ok(RegisterRecoveryResult::Registered {
                 generation: r.generation.0,
-            }),
-            None => Ok(RegisterRecoveryResult::GenerationRegressed),
+            });
         }
+
+        let dev_param = caller.device.map_or("", DeviceId::as_str);
+        let erased_stmt = self
+            .db
+            .prepare("SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let pending_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS n FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            )
+            .bind(&[JsValue::from_str(&acct_key)])
+            .map_err(d1_err)?;
+        let devs_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS known,
+                        COALESCE(SUM(CASE WHEN device = ?3 AND revoked_seq IS NULL THEN 1 ELSE 0 END), 0) AS active
+                 FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(dev_param),
+            ])
+            .map_err(d1_err)?;
+        let held_stmt = self
+            .db
+            .prepare("SELECT generation FROM v2_recovery WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let diag = self
+            .db
+            .batch(vec![erased_stmt, pending_stmt, devs_stmt, held_stmt])
+            .await
+            .map_err(d1_err)?;
+
+        let erased_rows: Vec<ErasedRow> = diag
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if erased_rows
+            .into_iter()
+            .next()
+            .and_then(|r| i64::try_from(r.erased_at.0).ok())
+            .is_some_and(|t| caller.iat_ms <= t)
+        {
+            return Ok(RegisterRecoveryResult::TokenRevoked);
+        }
+        let pending_rows: Vec<CountRow> = diag
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if pending_rows.into_iter().next().is_some_and(|r| r.n.0 > 0) {
+            return Ok(RegisterRecoveryResult::EraseInProgress);
+        }
+        let dev_rows: Vec<AdmitDeviceRow> = diag
+            .get(2)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let (known, active) = dev_rows
+            .into_iter()
+            .next()
+            .map_or((0, 0), |r| (r.known.0, r.active.0));
+        if caller.device.is_some() && active == 0 {
+            return Ok(RegisterRecoveryResult::DeviceRevoked);
+        }
+        if caller.device.is_none() && known > 0 {
+            return Ok(RegisterRecoveryResult::DeviceTokenNeeded);
+        }
+        let held_rows: Vec<GenerationOnlyRow> = diag
+            .get(3)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let held_gen = held_rows.into_iter().next().map_or(0, |r| r.generation.0);
+        if input.generation > held_gen.saturating_add(input.max_step) {
+            return Ok(RegisterRecoveryResult::GenerationTooHigh);
+        }
+        Ok(RegisterRecoveryResult::GenerationRegressed)
+    }
+
+    async fn load_erase_state(&self, scope: &Scope) -> Result<EraseState> {
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let erased_stmt = self
+            .db
+            .prepare("SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let pending_stmt = self
+            .db
+            .prepare(
+                "SELECT COUNT(*) AS n FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            )
+            .bind(&[JsValue::from_str(&acct_key)])
+            .map_err(d1_err)?;
+        let results = self
+            .db
+            .batch(vec![erased_stmt, pending_stmt])
+            .await
+            .map_err(d1_err)?;
+        let erased_rows: Vec<ErasedRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let erased_at = erased_rows
+            .into_iter()
+            .next()
+            .map(|r| i64::try_from(r.erased_at.0).map_err(|_| ServerError::Corrupt))
+            .transpose()?;
+        let pending_rows: Vec<CountRow> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        Ok(EraseState {
+            erased_at,
+            erase_pending: pending_rows.into_iter().next().is_some_and(|r| r.n.0 > 0),
+        })
     }
 
     async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()> {
-        let stmt = self
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let mark_stmt = self
             .db
             .prepare(
                 "INSERT INTO erased_accounts (app, account_id, erased_at) VALUES (?1, ?2, ?3)
@@ -2389,7 +2649,19 @@ impl SyncStore for D1SyncStore {
                 d1_i64(now_ms)?,
             ])
             .map_err(d1_err)?;
-        stmt.run().await.map_err(d1_err)?;
+        let pending_stmt = self
+            .db
+            .prepare(
+                "INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until)
+                 VALUES ('erase_pending', ?1, 0, ?2, 0, 0)
+                 ON CONFLICT (scope, key, window_start) DO UPDATE SET count = excluded.count",
+            )
+            .bind(&[JsValue::from_str(&acct_key), d1_i64(now_ms)?])
+            .map_err(d1_err)?;
+        self.db
+            .batch(vec![mark_stmt, pending_stmt])
+            .await
+            .map_err(d1_err)?;
         Ok(())
     }
 
@@ -2423,7 +2695,9 @@ impl SyncStore for D1SyncStore {
             bind_scope("DELETE FROM v2_recovery_tokens WHERE app = ?1 AND account_id = ?2")?,
             self.db
                 .prepare(
-                    "DELETE FROM v2_throttle WHERE key = ?1 OR substr(key, 1, length(?2)) = ?2",
+                    "DELETE FROM v2_throttle
+                     WHERE scope <> 'erase_pending'
+                       AND (key = ?1 OR substr(key, 1, length(?2)) = ?2)",
                 )
                 .bind(&[
                     JsValue::from_str(&acct_key),
@@ -2438,6 +2712,20 @@ impl SyncStore for D1SyncStore {
             zones: d1_changes(results.get(1)),
             log_ops: d1_changes(results.get(3)),
         })
+    }
+
+    async fn clear_erase_pending(&self, scope: &Scope) -> Result<()> {
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let stmt = self
+            .db
+            .prepare(
+                "DELETE FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            )
+            .bind(&[JsValue::from_str(&acct_key)])
+            .map_err(d1_err)?;
+        stmt.run().await.map_err(d1_err)?;
+        Ok(())
     }
 
     async fn prune_housekeeping(
@@ -2476,7 +2764,7 @@ impl SyncStore for D1SyncStore {
             self.db
                 .prepare(
                     "DELETE FROM v2_throttle
-                     WHERE (scope <> 'rec_lock' AND window_start < ?1)
+                     WHERE (scope NOT IN ('rec_lock', 'erase_pending') AND window_start < ?1)
                         OR (scope = 'rec_lock' AND count < ?2 AND until < ?1)",
                 )
                 .bind(&[d1_i64(hour_cutoff)?, d1_i64(day_cutoff)?])

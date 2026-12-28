@@ -87,6 +87,17 @@ impl ServerError {
             _ => None,
         }
     }
+
+    /// Content-free error class safe for operator logs (never includes secrets or request data).
+    pub const fn log_class(&self) -> &'static str {
+        match self {
+            Self::Refused { code, .. } => code,
+            Self::RateLimited { .. } => "rate_limited",
+            Self::Storage(_) => "storage",
+            Self::Encoding(_) => "encoding",
+            Self::Corrupt => "corrupt",
+        }
+    }
 }
 
 pub type Result<T> = core::result::Result<T, ServerError>;

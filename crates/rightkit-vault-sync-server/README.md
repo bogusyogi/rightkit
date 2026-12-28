@@ -23,10 +23,11 @@ Portable async server core for `rightkit-sync-v2/1`, shared by both the Cloudfla
 - Exact wire JSON and `0001`..`0005` table parity (`zones`, `records`, `rate_limits`, `erased_accounts`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle`, `v2_deployment_owner`) with `packages/sync-worker`.
 - `MemorySyncStore` (always available) and `SqliteSyncStore` (behind optional `sqlite` feature).
 
-## Post-Erase Single-Owner Lock Policy
+## Post-Erase Single-Owner Lock & Half-Done Erase Policy
 
-- `DELETE /v1/sync/account` erases all account rows and blobs and writes the `erased_accounts` revocation marker, while **deliberately leaving `v2_deployment_owner` intact**.
-- A single-owner deployment remains locked against `POST /v2/owner/claim` (`409 deployment_already_claimed`) after an API erase; reopening claim requires an explicit local operator database reset.
+- `DELETE /v1/sync/account` atomically writes both `erased_accounts` and an `erase_pending` marker before deleting blobs and database rows, and clears `erase_pending` **only** after both database deletion and the second blob sweep succeed.
+- If an erase is interrupted mid-way (for example, Worker timeout or transient blob error), `erase_pending` persists (and is never removed by scheduled housekeeping), refusing all non-erase traffic—even newly minted tokens (`iat > erased_at`)—with `409 erase_in_progress`. Retrying `DELETE /v1/sync/account` finishes any remaining cleanup and clears `erase_pending`.
+- `DELETE /v1/sync/account` **deliberately leaves `v2_deployment_owner` intact**. A single-owner deployment remains locked against `POST /v2/owner/claim` (`409 deployment_already_claimed`) after an API erase; reopening claim requires an explicit local operator database reset.
 
 ## Ed25519 Canonical Encoding Rules
 

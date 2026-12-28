@@ -19,9 +19,9 @@ use crate::error::{Result, ServerError};
 use crate::service::MAX_SEQUENCE;
 use crate::store::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
-    AppendRowResult, CallerDeviceState, CheckpointDeviceState, CheckpointPrefetch,
+    AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState, CheckpointPrefetch,
     ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup,
-    EraseDbCounts, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
+    EraseDbCounts, EraseState, LogHead, LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow,
     PairSlotRow, PostPairMessageInput, PostPairMessageResult, PruneReport, PutCheckpointResult,
     RecoveryBundleData, RecoveryChallengeConsumed, RecoveryRow, RecoverySessionRow,
     RegisterRecoveryInput, RegisterRecoveryResult, RosterAppendSnapshot, RosterHead, RosterPage,
@@ -569,6 +569,17 @@ impl SyncStore for SqliteSyncStore {
             .optional()
             .map_err(|e| ServerError::Storage(e.to_string()))?;
 
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let erase_pending_count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+                params![acct_key],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let erase_pending = erase_pending_count > 0;
+
         let rate_count_i64: i64 = tx
             .query_row(
                 "INSERT INTO rate_limits (app, account_id, window_start, count)
@@ -620,6 +631,7 @@ impl SyncStore for SqliteSyncStore {
         Ok(AdmissionSnapshot {
             owner,
             erased_at,
+            erase_pending,
             has_any_device: known > 0,
             caller_device_state,
             rate_count,
@@ -1647,6 +1659,7 @@ impl SyncStore for SqliteSyncStore {
     async fn open_pair_slot(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         slot: &str,
         secret_hash: &Hash,
         now_ms: i64,
@@ -1657,6 +1670,8 @@ impl SyncStore for SqliteSyncStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| ServerError::Storage(e.to_string()))?;
         let secret_hex = encode_hash_hex(secret_hash);
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let dev_opt = caller.device.map(DeviceId::as_str);
         tx.execute(
             "DELETE FROM v2_pair_messages
              WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE expires_at <= ?1)",
@@ -1668,12 +1683,28 @@ impl SyncStore for SqliteSyncStore {
             params![now_ms],
         )
         .map_err(|e| ServerError::Storage(e.to_string()))?;
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
         let inserted: Option<String> = tx
             .query_row(
                 "INSERT INTO v2_pair_slots (slot, app, account_id, secret_hash, created_at, expires_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                 WHERE NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?2 AND account_id = ?3 AND erased_at >= ?7)
+                   AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?8 AND window_start = 0)
+                   AND ((?9 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?2 AND account_id = ?3 AND device = ?9 AND revoked_seq IS NULL))
+                     OR (?9 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?2 AND account_id = ?3)))
                  ON CONFLICT (slot) DO NOTHING RETURNING slot",
-                params![slot, scope.app(), scope.account(), secret_hex, now_ms, expires_at],
+                params![
+                    slot,
+                    scope.app(),
+                    scope.account(),
+                    secret_hex,
+                    now_ms,
+                    expires_at,
+                    caller.iat_ms,
+                    acct_key,
+                    dev_opt,
+                ],
                 |r| r.get::<_, String>(0),
             )
             .optional()
@@ -1682,6 +1713,44 @@ impl SyncStore for SqliteSyncStore {
             tx.commit()
                 .map_err(|e| ServerError::Storage(e.to_string()))?;
             return Ok(OpenPairSlotResult::Opened { expires_at });
+        }
+        let erased_at: Option<i64> = tx
+            .query_row(
+                "SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        if erased_at.is_some_and(|t| caller.iat_ms <= t) {
+            return Ok(OpenPairSlotResult::TokenRevoked);
+        }
+        let pending: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+                params![acct_key],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        if pending > 0 {
+            return Ok(OpenPairSlotResult::EraseInProgress);
+        }
+        let dev_param = dev_opt.unwrap_or("");
+        let (known, active): (i64, i64) = tx
+            .query_row(
+                "SELECT COUNT(*),
+                        COALESCE(SUM(CASE WHEN device = ?3 AND revoked_seq IS NULL THEN 1 ELSE 0 END), 0)
+                 FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account(), dev_param],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        if caller.device.is_some() && active == 0 {
+            return Ok(OpenPairSlotResult::DeviceRevoked);
+        }
+        if caller.device.is_none() && known > 0 {
+            return Ok(OpenPairSlotResult::DeviceTokenNeeded);
         }
         let existing: Option<(String, String, String, i64)> = tx
             .query_row(
@@ -2140,33 +2209,28 @@ impl SyncStore for SqliteSyncStore {
     async fn register_recovery(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         input: RegisterRecoveryInput<'_>,
     ) -> Result<RegisterRecoveryResult> {
         let mut conn = self.lock_conn()?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| ServerError::Storage(e.to_string()))?;
-        let held: Option<i64> = tx
-            .query_row(
-                "SELECT generation FROM v2_recovery WHERE app = ?1 AND account_id = ?2",
-                params![scope.app(), scope.account()],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        let held_gen = match held {
-            Some(g) => from_sql_u64(g)?,
-            None => 0,
-        };
-        if input.generation > held_gen.saturating_add(input.max_step) {
-            return Ok(RegisterRecoveryResult::GenerationTooHigh);
-        }
         let verifier_hex = encode_hash_hex(input.verifier);
         let replace_flag: i64 = if input.replace_webauthn { 1 } else { 0 };
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let dev_opt = caller.device.map(DeviceId::as_str);
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
         let gen_i64: Option<i64> = tx
             .query_row(
                 "INSERT INTO v2_recovery (app, account_id, verifier, generation, state, meta, webauthn, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7)
+                 SELECT ?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7
+                 WHERE NOT EXISTS (SELECT 1 FROM erased_accounts WHERE app = ?1 AND account_id = ?2 AND erased_at >= ?9)
+                   AND NOT EXISTS (SELECT 1 FROM v2_throttle WHERE scope = 'erase_pending' AND key = ?10 AND window_start = 0)
+                   AND ((?11 IS NOT NULL AND EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2 AND device = ?11 AND revoked_seq IS NULL))
+                     OR (?11 IS NULL AND NOT EXISTS (SELECT 1 FROM v2_devices WHERE app = ?1 AND account_id = ?2)))
+                   AND ?4 <= COALESCE((SELECT generation FROM v2_recovery WHERE app = ?1 AND account_id = ?2), 0) + ?12
                  ON CONFLICT (app, account_id) DO UPDATE SET
                    verifier = excluded.verifier,
                    generation = excluded.generation,
@@ -2186,29 +2250,125 @@ impl SyncStore for SqliteSyncStore {
                     input.webauthn_json,
                     input.now_ms,
                     replace_flag,
+                    caller.iat_ms,
+                    acct_key,
+                    dev_opt,
+                    to_sql_i64(input.max_step)?,
                 ],
                 |r| r.get::<_, i64>(0),
             )
             .optional()
             .map_err(|e| ServerError::Storage(e.to_string()))?;
-        tx.commit()
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        match gen_i64 {
-            Some(g) => Ok(RegisterRecoveryResult::Registered {
+        if let Some(g) = gen_i64 {
+            tx.commit()
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            return Ok(RegisterRecoveryResult::Registered {
                 generation: from_sql_u64(g)?,
-            }),
-            None => Ok(RegisterRecoveryResult::GenerationRegressed),
+            });
         }
+
+        let erased_at: Option<i64> = tx
+            .query_row(
+                "SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        if erased_at.is_some_and(|t| caller.iat_ms <= t) {
+            return Ok(RegisterRecoveryResult::TokenRevoked);
+        }
+        let pending: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+                params![acct_key],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        if pending > 0 {
+            return Ok(RegisterRecoveryResult::EraseInProgress);
+        }
+        let dev_param = dev_opt.unwrap_or("");
+        let (known, active): (i64, i64) = tx
+            .query_row(
+                "SELECT COUNT(*),
+                        COALESCE(SUM(CASE WHEN device = ?3 AND revoked_seq IS NULL THEN 1 ELSE 0 END), 0)
+                 FROM v2_devices WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account(), dev_param],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        if caller.device.is_some() && active == 0 {
+            return Ok(RegisterRecoveryResult::DeviceRevoked);
+        }
+        if caller.device.is_none() && known > 0 {
+            return Ok(RegisterRecoveryResult::DeviceTokenNeeded);
+        }
+        let held: Option<i64> = tx
+            .query_row(
+                "SELECT generation FROM v2_recovery WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let held_gen = match held {
+            Some(g) => from_sql_u64(g)?,
+            None => 0,
+        };
+        if input.generation > held_gen.saturating_add(input.max_step) {
+            return Ok(RegisterRecoveryResult::GenerationTooHigh);
+        }
+        Ok(RegisterRecoveryResult::GenerationRegressed)
+    }
+
+    async fn load_erase_state(&self, scope: &Scope) -> Result<EraseState> {
+        let conn = self.lock_conn()?;
+        let erased_at: Option<i64> = conn
+            .query_row(
+                "SELECT erased_at FROM erased_accounts WHERE app = ?1 AND account_id = ?2",
+                params![scope.app(), scope.account()],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        let pending: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM v2_throttle
+                 WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+                params![acct_key],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(EraseState {
+            erased_at,
+            erase_pending: pending > 0,
+        })
     }
 
     async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()> {
-        let conn = self.lock_conn()?;
-        conn.execute(
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
             "INSERT INTO erased_accounts (app, account_id, erased_at) VALUES (?1, ?2, ?3)
              ON CONFLICT (app, account_id) DO UPDATE SET erased_at = MAX(erased_at, excluded.erased_at)",
             params![scope.app(), scope.account(), now_ms],
         )
         .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        tx.execute(
+            "INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until)
+             VALUES ('erase_pending', ?1, 0, ?2, 0, 0)
+             ON CONFLICT (scope, key, window_start) DO UPDATE SET count = excluded.count",
+            params![acct_key, now_ms],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -2275,12 +2435,15 @@ impl SyncStore for SqliteSyncStore {
         let acct_key = format!("{}|{}", scope.app(), scope.account());
         let acct_prefix = format!("{acct_key}|");
         tx.execute(
-            "DELETE FROM v2_throttle WHERE key = ?1 OR substr(key, 1, length(?2)) = ?2",
+            "DELETE FROM v2_throttle
+             WHERE scope <> 'erase_pending'
+               AND (key = ?1 OR substr(key, 1, length(?2)) = ?2)",
             params![acct_key, acct_prefix],
         )
         .map_err(|e| ServerError::Storage(e.to_string()))?;
 
-        // Policy invariant: `v2_deployment_owner` is intentionally NOT deleted on API erase.
+        // Policy invariant: `v2_deployment_owner` is intentionally NOT deleted on API erase,
+        // and `erase_pending` is cleared only after the post-DB blob sweep succeeds.
         tx.commit()
             .map_err(|e| ServerError::Storage(e.to_string()))?;
         Ok(EraseDbCounts {
@@ -2288,6 +2451,18 @@ impl SyncStore for SqliteSyncStore {
             zones: u64::try_from(zones).unwrap_or(0),
             log_ops: u64::try_from(log_ops).unwrap_or(0),
         })
+    }
+
+    async fn clear_erase_pending(&self, scope: &Scope) -> Result<()> {
+        let conn = self.lock_conn()?;
+        let acct_key = format!("{}|{}", scope.app(), scope.account());
+        conn.execute(
+            "DELETE FROM v2_throttle
+             WHERE scope = 'erase_pending' AND key = ?1 AND window_start = 0",
+            params![acct_key],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        Ok(())
     }
 
     async fn prune_housekeeping(
@@ -2337,7 +2512,7 @@ impl SyncStore for SqliteSyncStore {
         let throttle_rows = tx
             .execute(
                 "DELETE FROM v2_throttle
-                 WHERE (scope <> 'rec_lock' AND window_start < ?1)
+                 WHERE (scope NOT IN ('rec_lock', 'erase_pending') AND window_start < ?1)
                     OR (scope = 'rec_lock' AND count < ?2 AND until < ?1)",
                 params![hour_cutoff, day_cutoff],
             )
@@ -3271,8 +3446,17 @@ mod tests {
         let slot = "0123456789abcdef0123456789abcdef";
         let secret_hash = [0x55u8; 32];
         let now_ms = 1_700_000_000_000i64;
-        let opened =
-            block_on(store_a.open_pair_slot(&scope, slot, &secret_hash, now_ms, now_ms + 600_000))?;
+        let opened = block_on(store_a.open_pair_slot(
+            &scope,
+            CallerGuard {
+                iat_ms: now_ms,
+                device: None,
+            },
+            slot,
+            &secret_hash,
+            now_ms,
+            now_ms + 600_000,
+        ))?;
         assert_eq!(
             opened,
             OpenPairSlotResult::Opened {
@@ -4382,6 +4566,323 @@ mod tests {
         assert_eq!(live_ps, 1);
         assert_eq!(live_rt, 1);
         assert_eq!(live_th, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_slice3_atomic_guards_half_done_erase_and_concurrent_fs_blob_conflicts(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::auth::{mint_device_token, mint_test_jwt};
+        use crate::blobs::FsBlobStore;
+        use crate::crypto::DalekVerifier;
+        use crate::service::{HttpRequest, RouteHeaders};
+        use data_encoding::HEXLOWER;
+        use sha2::{Digest, Sha256};
+        use std::sync::{Arc, Barrier};
+
+        const SECRET: &str = "sqlite-s3-guards-jwt-secret-0123456789ab";
+        const NOW_MS: i64 = 1_700_000_000_000;
+
+        let temp = TempDbDir::new("slice3-guards-races")?;
+        let db_path = temp.db_path();
+        let blobs_dir = temp.0.join("blobs");
+        let store = SqliteSyncStore::open(&db_path)?;
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let rec_key = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let mut enr_d2 = RosterEntry {
+            account: "alice".to_owned(),
+            seq: 2,
+            prev_hash: root.hash(),
+            action: Action::Enroll,
+            device: d2.id().clone(),
+            sign_key: d2.sign_public(),
+            enc_key: d2.enc_public(),
+            signer: d1.id().clone(),
+            log_seq: 0,
+            log_link: ZERO_HASH,
+            pairing: Some(rightkit_vault_sync::PairingProof {
+                nonce_new: [3u8; 16],
+                nonce_approver: [4u8; 16],
+            }),
+            signature: Vec::new(),
+            subject_signature: Vec::new(),
+        };
+        enr_d2.sign(&d1);
+        enr_d2.countersign(&d2);
+        store.seed_roster_entry(&scope, &root, NOW_MS)?;
+        store.seed_roster_entry(&scope, &enr_d2, NOW_MS)?;
+
+        let make_svc = |s: SqliteSyncStore| -> Result<_> {
+            let mut apps = BTreeSet::new();
+            apps.insert("ward".to_owned());
+            let mut cfg = ServiceConfig::new(SECRET, apps);
+            cfg.recovery_app = "ward".to_owned();
+            Ok(SyncService::with_verifier_and_blobs(
+                s,
+                cfg,
+                DalekVerifier,
+                FsBlobStore::open(&blobs_dir)?,
+            ))
+        };
+        let svc = make_svc(store)?;
+        let d1_auth = format!(
+            "Bearer {}",
+            mint_device_token(SECRET, "ward", "alice", d1.id(), NOW_MS / 1000)?
+        );
+        let d2_auth = format!(
+            "Bearer {}",
+            mint_device_token(SECRET, "ward", "alice", d2.id(), NOW_MS / 1000)?
+        );
+
+        // 1. Concurrent same-file_id uploads with different bodies over real FsBlobStore + SQLite:
+        //    never overwrites; exactly one 200 and one 409 file_exists; GET matches winner bytes.
+        let svc_a = make_svc(SqliteSyncStore::open(&db_path)?)?;
+        let svc_b = make_svc(SqliteSyncStore::open(&db_path)?)?;
+        let body_a = b"sqlite-fs-concurrent-body-alpha".to_vec();
+        let body_b = b"sqlite-fs-concurrent-body-bravo!".to_vec();
+        let sha_a = HEXLOWER.encode(Sha256::digest(&body_a).as_slice());
+        let sha_b = HEXLOWER.encode(Sha256::digest(&body_b).as_slice());
+        let file_id = "0123456789abcdef0123456789abcdef";
+        let barrier = Arc::new(Barrier::new(2));
+        let (r_a, r_b) = std::thread::scope(|s| {
+            let b1 = Arc::clone(&barrier);
+            let auth1 = d1_auth.clone();
+            let p1 = body_a.clone();
+            let t1 = s.spawn(move || {
+                b1.wait();
+                block_on(svc_a.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: format!("/v2/files/{file_id}"),
+                    authorization: Some(auth1),
+                    content_length: Some(p1.len().to_string()),
+                    x_rightkit_sha256: Some(sha_a),
+                    body: p1,
+                    now_ms: NOW_MS + 100,
+                    ..HttpRequest::default()
+                }))
+            });
+            let b2 = Arc::clone(&barrier);
+            let auth2 = d1_auth.clone();
+            let p2 = body_b.clone();
+            let t2 = s.spawn(move || {
+                b2.wait();
+                block_on(svc_b.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: format!("/v2/files/{file_id}"),
+                    authorization: Some(auth2),
+                    content_length: Some(p2.len().to_string()),
+                    x_rightkit_sha256: Some(sha_b),
+                    body: p2,
+                    now_ms: NOW_MS + 100,
+                    ..HttpRequest::default()
+                }))
+            });
+            (t1.join(), t2.join())
+        });
+        let resp_a = r_a.map_err(|_| "file race thread A panicked")?;
+        let resp_b = r_b.map_err(|_| "file race thread B panicked")?;
+        let mut statuses = [resp_a.status, resp_b.status];
+        statuses.sort_unstable();
+        assert_eq!(statuses, [200, 409]);
+        let loser = if resp_a.status == 409 {
+            &resp_a
+        } else {
+            &resp_b
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&loser.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("file_exists"))
+        );
+        let winner_body = if resp_a.status == 200 {
+            &body_a
+        } else {
+            &body_b
+        };
+        let fetched = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{file_id}"),
+            authorization: Some(d1_auth.clone()),
+            now_ms: NOW_MS + 150,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(fetched.status, 200);
+        assert_eq!(&fetched.body, winner_body);
+
+        // 2. Atomic SQL guards on POST /v2/pair/{slot} and POST /v2/recovery/register:
+        //    (a) Device revoked between admit and execute -> 401 device_revoked, 0 rows written.
+        let adm_pair_rev = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/pair/11111111111111111111111111111111",
+            RouteHeaders {
+                authorization: Some(&d2_auth),
+                client_ip: Some("203.0.113.80"),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 200,
+        ))?;
+        let adm_rec_rev = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/recovery/register",
+            RouteHeaders {
+                authorization: Some(&d2_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 200,
+        ))?;
+        svc.store()
+            .revoke_device_row(&scope, d2.id(), 3, NOW_MS + 210)?;
+
+        let pair_body = serde_json::to_vec(&serde_json::json!({
+            "secretHash": HEXLOWER.encode([0x77u8; 32].as_slice()),
+        }))?;
+        let rec_body = serde_json::to_vec(&serde_json::json!({
+            "verifier": HEXLOWER.encode(rec_key.sign_public().as_slice()),
+            "meta": { "v": 1 },
+            "generation": 1,
+        }))?;
+        assert!(matches!(
+            block_on(svc.execute_route(
+                adm_pair_rev,
+                None,
+                "https://api.example.com",
+                &pair_body,
+                NOW_MS + 220,
+            )),
+            Err(ServerError::Refused {
+                status: 401,
+                code: "device_revoked",
+                ..
+            })
+        ));
+        assert!(matches!(
+            block_on(svc.execute_route(
+                adm_rec_rev,
+                None,
+                "https://api.example.com",
+                &rec_body,
+                NOW_MS + 220,
+            )),
+            Err(ServerError::Refused {
+                status: 401,
+                code: "device_revoked",
+                ..
+            })
+        ));
+
+        //    (b) Account erased between admit and execute -> 401 token_revoked, 0 rows written.
+        let adm_pair_er = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/pair/22222222222222222222222222222222",
+            RouteHeaders {
+                authorization: Some(&d1_auth),
+                client_ip: Some("203.0.113.81"),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 300,
+        ))?;
+        let adm_rec_er = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/recovery/register",
+            RouteHeaders {
+                authorization: Some(&d1_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 300,
+        ))?;
+        // Also simulates half-done erase (sets erased_accounts + erase_pending without finishing).
+        block_on(svc.store().mark_account_erased(&scope, NOW_MS + 310))?;
+
+        assert!(matches!(
+            block_on(svc.execute_route(
+                adm_pair_er,
+                None,
+                "https://api.example.com",
+                &pair_body,
+                NOW_MS + 320,
+            )),
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+        assert!(matches!(
+            block_on(svc.execute_route(
+                adm_rec_er,
+                None,
+                "https://api.example.com",
+                &rec_body,
+                NOW_MS + 320,
+            )),
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+
+        let conn = Connection::open(&db_path)?;
+        let pair_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM v2_pair_slots", [], |r| r.get(0))?;
+        let rec_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM v2_recovery", [], |r| r.get(0))?;
+        assert_eq!(pair_count, 0);
+        assert_eq!(rec_count, 0);
+
+        // 3. Half-done erase in SQLite blocks brand-new token (iat > erased_at) with 409 erase_in_progress,
+        //    survives prune_housekeeping, and clears ONLY when DELETE /v1/sync/account retry finishes.
+        let _ = block_on(svc.prune_housekeeping(NOW_MS + 10 * 86_400_000))?;
+        let pending_after_prune: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM v2_throttle WHERE scope = 'erase_pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(pending_after_prune, 1);
+
+        let fresh_iat = (NOW_MS + 5_000) / 1000;
+        let fresh_jwt = mint_test_jwt(
+            SECRET,
+            &serde_json::json!({
+                "sub": "alice",
+                "app": "ward",
+                "aud": "rightkit-sync",
+                "scp": "sync",
+                "dev": d1.id().as_str(),
+                "iat": fresh_iat,
+                "exp": fresh_iat + 3600,
+            }),
+        )?;
+        let blocked = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(format!("Bearer {fresh_jwt}")),
+            now_ms: NOW_MS + 5_500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(blocked.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&blocked.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("erase_in_progress"))
+        );
+
+        let retry = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(d1_auth),
+            x_rightkit_confirm: Some("erase-account".to_owned()),
+            now_ms: NOW_MS + 6_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(retry.status, 200);
+        let pending_after_finish: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM v2_throttle WHERE scope = 'erase_pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(pending_after_finish, 0);
         Ok(())
     }
 }

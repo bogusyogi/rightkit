@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 
 use crate::error::{Result, ServerError};
 
@@ -40,9 +41,21 @@ pub struct BlobListPage {
     pub cursor: Option<String>,
 }
 
+/// Outcome of an atomic conditional [`BlobStore::put_if_absent`] call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PutBlobResult {
+    /// Object did not exist and was stored with verified size and SHA-256.
+    Stored,
+    /// An object already exists under this key; existing bytes were NOT overwritten.
+    AlreadyExists,
+}
+
 /// Portable async blob storage backend (`?Send` for Cloudflare Workers `JsFuture`).
 #[async_trait(?Send)]
 pub trait BlobStore {
+    /// Upload payload source (`Vec<u8>` on native/tests, `worker::Data` stream on Cloudflare R2).
+    type PutSource;
+
     /// Returns `false` when no blob backend is configured (e.g., Worker without `BLOBS` binding).
     fn is_available(&self) -> bool {
         true
@@ -50,7 +63,21 @@ pub trait BlobStore {
 
     async fn head(&self, key: &str) -> Result<Option<BlobHead>>;
     async fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
-    async fn put(&self, key: &str, body: Vec<u8>, sha256: &[u8; 32], now_ms: i64) -> Result<()>;
+
+    /// Store an object atomically ONLY if `key` is currently absent (never overwrites existing bytes).
+    ///
+    /// Implementations MUST verify that actual byte length equals `declared_size` and SHA-256
+    /// equals `sha256`, failing with `400 bad_file` without leaving a stored object on mismatch
+    /// or truncation.
+    async fn put_if_absent(
+        &self,
+        key: &str,
+        source: Self::PutSource,
+        declared_size: u64,
+        sha256: &[u8; 32],
+        now_ms: i64,
+    ) -> Result<PutBlobResult>;
+
     async fn delete_keys(&self, keys: &[String]) -> Result<usize>;
     async fn list_prefix(
         &self,
@@ -64,6 +91,31 @@ fn unavailable() -> ServerError {
     ServerError::refused(503, "blob_store_unavailable", "this worker stores no files")
 }
 
+fn bad_file() -> ServerError {
+    ServerError::refused(
+        400,
+        "bad_file",
+        "the bytes do not match x-rightkit-sha256, or were cut short",
+    )
+}
+
+fn verify_bytes_and_sha256(
+    body: &[u8],
+    declared_size: u64,
+    expected_sha256: &[u8; 32],
+) -> Result<()> {
+    let actual_len = u64::try_from(body.len()).map_err(|_| ServerError::Corrupt)?;
+    let digest: [u8; 32] = Sha256::digest(body).into();
+    let diff = digest
+        .iter()
+        .zip(expected_sha256.iter())
+        .fold(0u8, |acc, (&a, &b)| acc | (a ^ b));
+    if actual_len != declared_size || diff != 0 {
+        return Err(bad_file());
+    }
+    Ok(())
+}
+
 /// Placeholder [`BlobStore`] used when no blob backend is bound.
 ///
 /// File endpoints fail closed with `503 blob_store_unavailable`; account erase deletes `0` blobs cleanly.
@@ -72,6 +124,8 @@ pub struct NoopBlobStore;
 
 #[async_trait(?Send)]
 impl BlobStore for NoopBlobStore {
+    type PutSource = Vec<u8>;
+
     fn is_available(&self) -> bool {
         false
     }
@@ -84,13 +138,14 @@ impl BlobStore for NoopBlobStore {
         Err(unavailable())
     }
 
-    async fn put(
+    async fn put_if_absent(
         &self,
         _key: &str,
-        _body: Vec<u8>,
+        _source: Vec<u8>,
+        _declared_size: u64,
         _sha256: &[u8; 32],
         _now_ms: i64,
-    ) -> Result<()> {
+    ) -> Result<PutBlobResult> {
         Err(unavailable())
     }
 
@@ -129,6 +184,8 @@ impl MemoryBlobStore {
 
 #[async_trait(?Send)]
 impl BlobStore for MemoryBlobStore {
+    type PutSource = Vec<u8>;
+
     async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
         let guard = self
             .inner
@@ -153,11 +210,22 @@ impl BlobStore for MemoryBlobStore {
         Ok(guard.get(key).map(|b| b.body.clone()))
     }
 
-    async fn put(&self, key: &str, body: Vec<u8>, sha256: &[u8; 32], now_ms: i64) -> Result<()> {
+    async fn put_if_absent(
+        &self,
+        key: &str,
+        body: Vec<u8>,
+        declared_size: u64,
+        sha256: &[u8; 32],
+        now_ms: i64,
+    ) -> Result<PutBlobResult> {
+        verify_bytes_and_sha256(&body, declared_size, sha256)?;
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory blob lock poisoned".to_owned()))?;
+        if guard.contains_key(key) {
+            return Ok(PutBlobResult::AlreadyExists);
+        }
         guard.insert(
             key.to_owned(),
             MemoryBlob {
@@ -166,7 +234,7 @@ impl BlobStore for MemoryBlobStore {
                 uploaded_ms: now_ms,
             },
         );
-        Ok(())
+        Ok(PutBlobResult::Stored)
     }
 
     async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
@@ -229,19 +297,53 @@ impl BlobStore for MemoryBlobStore {
     }
 }
 
+fn is_windows_reserved_name(seg: &str) -> bool {
+    let stem = seg.split('.').next().unwrap_or(seg);
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 fn is_safe_key_segment(seg: &str) -> bool {
     !seg.is_empty()
         && seg.len() <= 128
         && seg != "."
         && seg != ".."
         && !seg.starts_with('.')
+        && !seg.ends_with('.')
+        && !seg.ends_with(' ')
+        && !is_windows_reserved_name(seg)
         && seg
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'@' | b'-'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'@' | b'-'))
 }
 
 /// Validate a logical blob key (`seg1/seg2/...`) against path traversal, absolute paths,
-/// empty segments, dotfiles, backslashes, or non-ASCII characters.
+/// empty segments, dotfiles, trailing dots/spaces, backslashes, Windows-reserved characters
+/// (`< > : " | ? *`), Windows-reserved device names (`CON`, `NUL`, `COM1`..`LPT9`), and non-ASCII.
 pub fn validate_blob_key(key: &str) -> Result<Vec<&str>> {
     if key.is_empty()
         || key.len() > 512
@@ -268,10 +370,27 @@ pub fn validate_blob_prefix(prefix: &str) -> Result<Vec<&str>> {
     validate_blob_key(trimmed)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn sync_dir(dir: &std::path::Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let file = std::fs::File::open(dir).map_err(|e| ServerError::Storage(e.to_string()))?;
+        file.sync_all()
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
+    Ok(())
+}
+
 /// Filesystem-backed [`BlobStore`] for the native self-host carrier.
 ///
-/// Enforces strict segment validation against path traversal, writes atomically via a same-directory
-/// temporary file + `sync_all` + `rename`, and verifies SHA-256 on writes and heads.
+/// Enforces strict cross-platform segment validation (including Windows reserved names and
+/// characters), writes atomically without overwrite via same-directory temp file + `sync_all`
+/// + `hard_link` + temp unlink + parent directory fsync, verifies size and SHA-256 on writes,
+/// ignores `.tmp-*` files on listing, and cleans stale `.tmp-*` artifacts on open.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct FsBlobStore {
     root: std::path::PathBuf,
@@ -280,13 +399,76 @@ pub struct FsBlobStore {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl FsBlobStore {
+    /// Open or create a filesystem blob root and sweep stale `.tmp-*` files older than 1 hour.
     pub fn open(root: impl Into<std::path::PathBuf>) -> Result<Self> {
         let root = root.into();
         std::fs::create_dir_all(&root).map_err(|e| ServerError::Storage(e.to_string()))?;
-        Ok(Self {
+        let store = Self {
             root,
             tmp_counter: std::sync::atomic::AtomicU64::new(1),
-        })
+        };
+        let _ = store.cleanup_stale_temps(std::time::Duration::from_secs(3_600));
+        Ok(store)
+    }
+
+    /// Recursively remove abandoned `.tmp-*` files whose modification age is at least `max_age`.
+    pub fn cleanup_stale_temps(&self, max_age: std::time::Duration) -> Result<usize> {
+        let now = std::time::SystemTime::now();
+        let mut removed = 0usize;
+        Self::sweep_temps_in(&self.root, now, max_age, &mut removed)?;
+        Ok(removed)
+    }
+
+    fn sweep_temps_in(
+        dir: &std::path::Path,
+        now: std::time::SystemTime,
+        max_age: std::time::Duration,
+        removed: &mut usize,
+    ) -> Result<()> {
+        let read_dir = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(ServerError::Storage(err.to_string())),
+        };
+        let mut dir_changed = false;
+        for entry_res in read_dir {
+            let entry = entry_res.map_err(|e| ServerError::Storage(e.to_string()))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+            if file_type.is_dir() {
+                Self::sweep_temps_in(&entry.path(), now, max_age, removed)?;
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            let name_os = entry.file_name();
+            let Some(name) = name_os.to_str() else {
+                continue;
+            };
+            if !name.starts_with(".tmp-") {
+                continue;
+            }
+            let age_ok = if max_age.is_zero() {
+                true
+            } else {
+                entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|mtime| now.duration_since(mtime).ok())
+                    .is_some_and(|age| age >= max_age)
+            };
+            if age_ok && std::fs::remove_file(entry.path()).is_ok() {
+                *removed = removed.saturating_add(1);
+                dir_changed = true;
+            }
+        }
+        if dir_changed {
+            let _ = sync_dir(dir);
+        }
+        Ok(())
     }
 
     fn key_path(&self, key: &str) -> Result<std::path::PathBuf> {
@@ -325,7 +507,7 @@ impl FsBlobStore {
             let Some(name) = name_os.to_str() else {
                 continue;
             };
-            // Skip in-flight atomic temp files or dotfiles.
+            // Skip in-flight atomic `.tmp-*` files and dotfiles.
             if name.starts_with('.') {
                 continue;
             }
@@ -356,7 +538,6 @@ impl FsBlobStore {
     }
 
     fn hash_file(path: &std::path::Path) -> Result<[u8; 32]> {
-        use sha2::{Digest, Sha256};
         use std::io::Read as _;
 
         let mut file =
@@ -381,6 +562,8 @@ impl FsBlobStore {
 #[cfg(not(target_arch = "wasm32"))]
 #[async_trait(?Send)]
 impl BlobStore for FsBlobStore {
+    type PutSource = Vec<u8>;
+
     async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
         let path = self.key_path(key)?;
         let meta = match std::fs::metadata(&path) {
@@ -412,18 +595,17 @@ impl BlobStore for FsBlobStore {
         }
     }
 
-    async fn put(&self, key: &str, body: Vec<u8>, sha256: &[u8; 32], _now_ms: i64) -> Result<()> {
-        use sha2::{Digest, Sha256};
+    async fn put_if_absent(
+        &self,
+        key: &str,
+        body: Vec<u8>,
+        declared_size: u64,
+        sha256: &[u8; 32],
+        _now_ms: i64,
+    ) -> Result<PutBlobResult> {
         use std::io::Write as _;
 
-        let digest: [u8; 32] = Sha256::digest(&body).into();
-        if digest != *sha256 {
-            return Err(ServerError::refused(
-                400,
-                "bad_file",
-                "the bytes do not match x-rightkit-sha256",
-            ));
-        }
+        verify_bytes_and_sha256(&body, declared_size, sha256)?;
 
         let target = self.key_path(key)?;
         let Some(parent) = target.parent() else {
@@ -449,22 +631,43 @@ impl BlobStore for FsBlobStore {
             let _ = std::fs::remove_file(&tmp_path);
             return Err(ServerError::Storage(err.to_string()));
         }
-        if let Err(err) = std::fs::rename(&tmp_path, &target) {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(ServerError::Storage(err.to_string()));
+
+        // `hard_link` is atomic and fails with `AlreadyExists` without overwriting `target`.
+        match std::fs::hard_link(&tmp_path, &target) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                sync_dir(parent)?;
+                Ok(PutBlobResult::Stored)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = std::fs::remove_file(&tmp_path);
+                Ok(PutBlobResult::AlreadyExists)
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                Err(ServerError::Storage(err.to_string()))
+            }
         }
-        Ok(())
     }
 
     async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
         let mut removed = 0usize;
+        let mut touched_dirs = std::collections::BTreeSet::new();
         for key in keys {
             let path = self.key_path(key)?;
             match std::fs::remove_file(&path) {
-                Ok(()) => removed = removed.saturating_add(1),
+                Ok(()) => {
+                    removed = removed.saturating_add(1);
+                    if let Some(parent) = path.parent() {
+                        touched_dirs.insert(parent.to_path_buf());
+                    }
+                }
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                 Err(err) => return Err(ServerError::Storage(err.to_string())),
             }
+        }
+        for dir in touched_dirs {
+            sync_dir(&dir)?;
         }
         Ok(removed)
     }
@@ -516,7 +719,7 @@ impl BlobStore for FsBlobStore {
 mod tests {
     use super::*;
     use crate::service::block_on;
-    use sha2::{Digest, Sha256};
+    use std::sync::{Arc, Barrier};
 
     struct TempBlobDir(std::path::PathBuf);
 
@@ -539,12 +742,14 @@ mod tests {
     }
 
     #[test]
-    fn fs_blob_store_round_trip_pagination_delete_and_path_traversal_rejection(
+    fn fs_blob_store_round_trip_windows_hardening_and_stale_tmp_cleanup(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         let temp = TempBlobDir::new("fs-roundtrip")?;
         let store = FsBlobStore::open(&temp.0)?;
 
-        // Path traversal, absolute path, dotfile, backslash, and empty segment are all refused.
+        // Path traversal, absolute paths, dotfiles, backslashes, Windows reserved chars & device
+        // names, trailing dots/spaces, and empty segments are all refused.
+        let x_sha: [u8; 32] = Sha256::digest(b"x").into();
         for bad_key in [
             "../escape",
             "ward/alice/../bob/file",
@@ -553,11 +758,27 @@ mod tests {
             "ward/alice/.hidden",
             "ward//alice/file",
             "",
+            "C:/ward/file",
+            "ward/a:b/file",
+            "ward/alice/CON",
+            "ward/alice/nul.txt",
+            "ward/alice/com1.bin",
+            "ward/alice/LPT9",
+            "ward/alice/trailing.",
+            "ward/alice/trailing ",
+            "ward/alice/bad*name",
+            "ward/alice/bad?name",
+            "ward/alice/bad<name>",
         ] {
-            assert!(validate_blob_key(bad_key).is_err());
+            assert!(
+                validate_blob_key(bad_key).is_err(),
+                "expected bad key to be rejected: {bad_key}"
+            );
             assert!(block_on(store.head(bad_key)).is_err());
             assert!(block_on(store.get(bad_key)).is_err());
-            assert!(block_on(store.put(bad_key, b"x".to_vec(), &[0u8; 32], 1_000)).is_err());
+            assert!(
+                block_on(store.put_if_absent(bad_key, b"x".to_vec(), 1, &x_sha, 1_000,)).is_err()
+            );
         }
 
         let key1 = "ward/alice/v2-files/00000000000000000000000000000001";
@@ -567,20 +788,72 @@ mod tests {
         let sha1: [u8; 32] = Sha256::digest(&body1).into();
         let sha2: [u8; 32] = Sha256::digest(&body2).into();
 
-        // Wrong sha256 rejected without storing.
-        assert!(block_on(store.put(key1, body1.clone(), &[0xffu8; 32], 1_000)).is_err());
+        // Wrong sha256 or cut-short length rejected without storing.
+        assert!(block_on(store.put_if_absent(
+            key1,
+            body1.clone(),
+            u64::try_from(body1.len())?,
+            &[0xffu8; 32],
+            1_000,
+        ))
+        .is_err());
+        assert!(block_on(store.put_if_absent(
+            key1,
+            body1.clone(),
+            u64::try_from(body1.len())? + 1,
+            &sha1,
+            1_000,
+        ))
+        .is_err());
         assert_eq!(block_on(store.head(key1))?, None);
 
         // Store two files atomically.
-        block_on(store.put(key1, body1.clone(), &sha1, 1_000))?;
-        block_on(store.put(key2, body2.clone(), &sha2, 2_000))?;
+        assert_eq!(
+            block_on(store.put_if_absent(
+                key1,
+                body1.clone(),
+                u64::try_from(body1.len())?,
+                &sha1,
+                1_000,
+            ))?,
+            PutBlobResult::Stored
+        );
+        assert_eq!(
+            block_on(store.put_if_absent(
+                key2,
+                body2.clone(),
+                u64::try_from(body2.len())?,
+                &sha2,
+                2_000,
+            ))?,
+            PutBlobResult::Stored
+        );
+
+        // Second put on same key never overwrites existing bytes.
+        assert_eq!(
+            block_on(store.put_if_absent(
+                key1,
+                body2.clone(),
+                u64::try_from(body2.len())?,
+                &sha2,
+                3_000,
+            ))?,
+            PutBlobResult::AlreadyExists
+        );
+        assert_eq!(block_on(store.get(key1))?, Some(body1.clone()));
 
         let head1 = block_on(store.head(key1))?.ok_or("missing head1")?;
         assert_eq!(head1.size, u64::try_from(body1.len())?);
         assert_eq!(head1.sha256, Some(sha1));
-        assert_eq!(block_on(store.get(key1))?, Some(body1));
 
-        // Paginated listing (limit = 1).
+        // Seed a stray `.tmp-*` file: list_prefix ignores it and cleanup_stale_temps sweeps it.
+        let stray_tmp = temp
+            .0
+            .join("ward")
+            .join("alice")
+            .join("v2-files")
+            .join(".tmp-stale-999");
+        std::fs::write(&stray_tmp, b"partial-write")?;
         let page1 = block_on(store.list_prefix("ward/alice/v2-files/", 1, None))?;
         assert_eq!(page1.objects.len(), 1);
         assert!(page1.truncated);
@@ -590,6 +863,9 @@ mod tests {
         assert_eq!(page2.objects.len(), 1);
         assert!(!page2.truncated);
         assert_eq!(page2.objects.first().map(|o| o.key.as_str()), Some(key2));
+        let cleaned = store.cleanup_stale_temps(std::time::Duration::ZERO)?;
+        assert_eq!(cleaned, 1);
+        assert!(!stray_tmp.exists());
 
         // Delete removes files cleanly and ignores missing keys.
         let removed = block_on(store.delete_keys(&[
@@ -599,6 +875,86 @@ mod tests {
         assert_eq!(removed, 1);
         assert_eq!(block_on(store.head(key1))?, None);
         assert!(block_on(store.head(key2))?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn fs_and_memory_blob_store_concurrent_same_key_never_overwrites(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let key = "ward/alice/v2-files/00000000000000000000000000000099";
+        let body_a = b"concurrent-winner-alpha-bytes".to_vec();
+        let body_b = b"concurrent-winner-bravo-bytes!".to_vec();
+        let sha_a: [u8; 32] = Sha256::digest(&body_a).into();
+        let sha_b: [u8; 32] = Sha256::digest(&body_b).into();
+
+        // 1. FsBlobStore concurrent threads.
+        let temp = TempBlobDir::new("fs-concurrent-same-key")?;
+        let fs_store = Arc::new(FsBlobStore::open(&temp.0)?);
+        let barrier = Arc::new(Barrier::new(2));
+        let (fs_r1, fs_r2) = std::thread::scope(|s| {
+            let st1 = Arc::clone(&fs_store);
+            let b1 = Arc::clone(&barrier);
+            let body1 = body_a.clone();
+            let t1 = s.spawn(move || {
+                b1.wait();
+                block_on(st1.put_if_absent(key, body1, 29, &sha_a, 1_000))
+            });
+            let st2 = Arc::clone(&fs_store);
+            let b2 = Arc::clone(&barrier);
+            let body2 = body_b.clone();
+            let t2 = s.spawn(move || {
+                b2.wait();
+                block_on(st2.put_if_absent(key, body2, 30, &sha_b, 1_000))
+            });
+            (t1.join(), t2.join())
+        });
+        let r1 = fs_r1.map_err(|_| "fs thread A panicked")??;
+        let r2 = fs_r2.map_err(|_| "fs thread B panicked")??;
+        assert!(matches!(
+            (r1, r2),
+            (PutBlobResult::Stored, PutBlobResult::AlreadyExists)
+                | (PutBlobResult::AlreadyExists, PutBlobResult::Stored)
+        ));
+        let stored_fs = block_on(fs_store.get(key))?.ok_or("missing fs stored blob")?;
+        if r1 == PutBlobResult::Stored {
+            assert_eq!(stored_fs, body_a);
+        } else {
+            assert_eq!(stored_fs, body_b);
+        }
+
+        // 2. MemoryBlobStore concurrent threads.
+        let mem_store = Arc::new(MemoryBlobStore::new());
+        let barrier2 = Arc::new(Barrier::new(2));
+        let (m_r1, m_r2) = std::thread::scope(|s| {
+            let st1 = Arc::clone(&mem_store);
+            let b1 = Arc::clone(&barrier2);
+            let body1 = body_a.clone();
+            let t1 = s.spawn(move || {
+                b1.wait();
+                block_on(st1.put_if_absent(key, body1, 29, &sha_a, 1_000))
+            });
+            let st2 = Arc::clone(&mem_store);
+            let b2 = Arc::clone(&barrier2);
+            let body2 = body_b.clone();
+            let t2 = s.spawn(move || {
+                b2.wait();
+                block_on(st2.put_if_absent(key, body2, 30, &sha_b, 1_000))
+            });
+            (t1.join(), t2.join())
+        });
+        let mr1 = m_r1.map_err(|_| "mem thread A panicked")??;
+        let mr2 = m_r2.map_err(|_| "mem thread B panicked")??;
+        assert!(matches!(
+            (mr1, mr2),
+            (PutBlobResult::Stored, PutBlobResult::AlreadyExists)
+                | (PutBlobResult::AlreadyExists, PutBlobResult::Stored)
+        ));
+        let stored_mem = block_on(mem_store.get(key))?.ok_or("missing mem stored blob")?;
+        if mr1 == PutBlobResult::Stored {
+            assert_eq!(stored_mem, body_a);
+        } else {
+            assert_eq!(stored_mem, body_b);
+        }
         Ok(())
     }
 }
