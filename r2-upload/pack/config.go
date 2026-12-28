@@ -28,7 +28,7 @@ type Config struct {
 // Windows says where the Tauri project is that makes the installer, and what the download is called.
 type Windows struct {
 	Installer string `json:"installer"` // also the updater: Windows updates by running the new installer
-	Project   string `json:"project"`   // the folder that has src-tauri in it
+	Project   string `json:"project"`   // the folder pnpm runs tauri in: tauri.conf.json is there or in its src-tauri
 }
 
 // Mac says how the Mac app is signed and what its downloads are called.
@@ -49,12 +49,11 @@ var downloadName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // ReadConfig refuses a setting it does not know, so a misspelt one is never silently left out.
 func ReadConfig(path string) (*Config, error) {
-	file, err := os.Open(path)
+	text, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	decoder := json.NewDecoder(file)
+	decoder := json.NewDecoder(strings.NewReader(string(text)))
 	decoder.DisallowUnknownFields()
 	var c Config
 	if err := decoder.Decode(&c); err != nil {
@@ -81,7 +80,8 @@ func ReadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: windows.installer %q is not a -setup.exe file name", path, c.Windows.Installer)
 		}
 		c.Windows.Project = filepath.Join(c.folder, c.Windows.Project)
-		if err := mustBeFile(filepath.Join(c.Windows.Project, "src-tauri", "tauri.conf.json")); err != nil {
+		err := mustBeFile(filepath.Join(c.Windows.Project, "src-tauri", "tauri.conf.json"))
+		if err != nil && mustBeFile(filepath.Join(c.Windows.Project, "tauri.conf.json")) != nil {
 			return nil, fmt.Errorf("%s: windows.project: %w", path, err)
 		}
 	}

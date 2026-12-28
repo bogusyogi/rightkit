@@ -76,7 +76,7 @@ signing and written again after it.
 The Windows installer template and its shared hooks are inside the tool (`pack/templates`). An app sets no `template`, and its own hooks file
 includes the shared ones as `!include "$%RIGHT_PACKAGE_TEMPLATES%\nsis-app-hooks.nsh"`.
 
-On Windows, Tauri makes the installer in `project`, the folder with `src-tauri` in it, which must be at the commit the program was built
+On Windows, Tauri makes the installer in `project`, the folder that holds `tauri.conf.json` or `src-tauri/tauri.conf.json`, which must be at the commit the program was built
 from. Tauri has the program, its sidecars, the uninstaller and the installer signed by `right-package sign FILE`. A sidecar that is not signed
 yet is signed where it is. The tool then checks that the uninstaller was signed, and that the program inside the installer is ours. The
 Azure signing account comes from the `AZURE_*` variables. The updater key is in the Credential Manager, which Windows does not open over SSH.
