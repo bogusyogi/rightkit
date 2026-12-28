@@ -140,7 +140,7 @@ func TestStagesDownloadsCopiesAndTheList(t *testing.T) {
 
 func TestRefusesAFileThatIsNotThePinnedOne(t *testing.T) {
 	good, wrong := tarball(t, "tool", "the tool"), sum([]byte("something else"))
-	for name, pins := range map[string][2]string{"download": {wrong, sum([]byte("the tool"))}, "member": {sum(good), wrong}} {
+	for name, pins := range map[string][2]string{"member": {sum(good), wrong}, "both": {wrong, wrong}} {
 		t.Run(name, func(t *testing.T) {
 			s, app, _ := setup(t, map[string][]byte{"/t": good}, func(base string) string {
 				return fmt.Sprintf(`{"files":[{"to":"tool","url":"%s/t","sha256":"%s","member":"tool","fileSha256":"%s"}]}`, base, pins[0], pins[1])
@@ -153,6 +153,35 @@ func TestRefusesAFileThatIsNotThePinnedOne(t *testing.T) {
 				t.Error("the wrong file was left in the app")
 			}
 		})
+	}
+}
+
+// Fontshare packed the same font again on 28 December 2026, and every build that pinned the old zip stopped.
+func TestAnArchiveThatWasPackedAgainIsTakenForTheFileInIt(t *testing.T) {
+	old := sum([]byte("the zip as it was"))
+	s, app, asked := setup(t, map[string][]byte{"/f": zipped(t, "font.woff2", "the font")}, func(base string) string {
+		return fmt.Sprintf(`{"files":[{"to":"f","url":"%s/f","sha256":"%s","member":"font.woff2","fileSha256":"%s"}]}`, base, old, sum([]byte("the font")))
+	})
+	if err := s.run(filepath.Join(app, "right-stage.json")); err != nil || read(t, filepath.Join(app, "f")) != "the font" {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.cache, old)); err == nil || *asked != 2 {
+		t.Errorf("the new zip was kept as the old one, or asked for %d times", *asked)
+	}
+}
+
+func TestOnlyAPinnedDownloadIsOpenedAsAnInstallerOrPlacedWhole(t *testing.T) {
+	wrong := sum([]byte("something else"))
+	for because, file := range map[string]string{
+		"so it is not opened": `"member":"x","fileSha256":"` + wrong + `"`,
+		"not the pinned":      `"folder":"x"`,
+	} {
+		s, app, _ := setup(t, map[string][]byte{"/f": []byte("MZ an installer")}, func(base string) string {
+			return fmt.Sprintf(`{"files":[{"to":"f","url":"%s/f","sha256":"%s",%s}]}`, base, wrong, file)
+		})
+		if err := s.run(filepath.Join(app, "right-stage.json")); err == nil || !strings.Contains(err.Error(), because) {
+			t.Errorf("got %v, want %q", err, because)
+		}
 	}
 }
 
