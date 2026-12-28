@@ -39,7 +39,8 @@ pub use spec::{
     sha256_hex, D1BindingSpec, DurableObjectBinding, DurableObjectMigration, PinnedWorkerFile,
     R2BindingSpec, RenamedClass, SecretPolicy, SecretSource, SecretSpec, SetupPlan, SqlMigration,
     TurnKeySpec, WorkerBundle, WorkerModulePart, WorkerSpec, MANAGED_TURN_KEY_UID_BINDING,
-    OWNERSHIP_BINDING_NAME, PENDING_TURN_KEY_UID_BINDING, PREVIOUS_TURN_KEY_UID_BINDING,
+    OWNERSHIP_BINDING_NAME, PENDING_D1_BINDING, PENDING_R2_BINDING, PENDING_TURN_KEY_UID_BINDING,
+    PREVIOUS_TURN_KEY_UID_BINDING,
 };
 
 #[cfg(test)]

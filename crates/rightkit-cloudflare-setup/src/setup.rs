@@ -7,15 +7,16 @@ use rightkit_http::Secret;
 use serde_json::{json, Value};
 
 use crate::api::{
-    encode_pending_do_migrations, CloudflareAccount, CloudflareApiClient, D1DatabaseInfo,
-    UploadWorkerRequest, WorkerSettings,
+    encode_pending_do_migrations, CloudflareAccount, CloudflareApiClient, UploadWorkerRequest,
+    WorkerSettings,
 };
 use crate::error::SetupError;
 use crate::spec::{
     is_reserved_binding_name, sha256_hex, validate_account_id, validate_binding_name,
     validate_tag, validate_worker_name, D1BindingSpec, R2BindingSpec, SecretPolicy, SecretSource,
     SetupPlan, TurnKeySpec, WorkerSpec, MANAGED_TURN_KEY_UID_BINDING, OWNERSHIP_BINDING_NAME,
-    PENDING_TURN_KEY_UID_BINDING, PREVIOUS_TURN_KEY_UID_BINDING,
+    PENDING_D1_BINDING, PENDING_R2_BINDING, PENDING_TURN_KEY_UID_BINDING,
+    PREVIOUS_TURN_KEY_UID_BINDING,
 };
 
 /// Result for one provisioned Worker.
@@ -101,7 +102,8 @@ impl<'a> CloudflareSetupClient<'a> {
         }
 
         // Snapshot existing scripts and tagged Workers upfront so D1/R2 ownership checks can verify
-        // whether an already-existing database or bucket is bound to a Worker we own.
+        // whether an already-existing database or bucket is bound to (or recorded as pending on) a
+        // Worker we own.
         let existing_scripts = self.api.list_workers(token, &account_id)?;
         let mut script_migration_tags: BTreeMap<String, Option<String>> = BTreeMap::new();
         for s in &existing_scripts {
@@ -328,8 +330,8 @@ impl<'a> CloudflareSetupClient<'a> {
         let pending_do_migration =
             encode_pending_do_migrations(current_migration_tag, &worker.durable_object_migrations)?;
 
-        // 2. Inspect existing D1 databases and R2 buckets up front (fails closed on foreign
-        //    resources or disabled R2 BEFORE creating any new database or bucket).
+        // 2. Inspect existing R2 buckets and D1 databases up front. Any pre-existing name MUST be
+        //    either bound to a tagged Worker OR listed in a tagged Worker's pending-intent binding.
         let existing_r2 = if worker.r2.is_empty() {
             Vec::new()
         } else {
@@ -345,7 +347,9 @@ impl<'a> CloudflareSetupClient<'a> {
         let mut d1_map = BTreeMap::new();
         for d1 in &worker.d1 {
             if let Some(found) = existing_d1.iter().find(|d| d.name == d1.database_name) {
-                let owned = tagged_workers.values().any(|w| w.binds_d1(&found.uuid));
+                let owned = tagged_workers
+                    .values()
+                    .any(|w| w.binds_d1(&found.uuid) || w.has_pending_d1(&d1.database_name));
                 if !owned {
                     return Err(SetupError::ForeignResource {
                         kind: "D1 database",
@@ -362,7 +366,9 @@ impl<'a> CloudflareSetupClient<'a> {
         let mut r2_map = BTreeMap::new();
         for r2 in &worker.r2 {
             if existing_r2.iter().any(|name| name == &r2.bucket_name) {
-                let owned = tagged_workers.values().any(|w| w.binds_r2(&r2.bucket_name));
+                let owned = tagged_workers
+                    .values()
+                    .any(|w| w.binds_r2(&r2.bucket_name) || w.has_pending_r2(&r2.bucket_name));
                 if !owned {
                     return Err(SetupError::ForeignResource {
                         kind: "R2 bucket",
@@ -375,37 +381,10 @@ impl<'a> CloudflareSetupClient<'a> {
             r2_map.insert(r2.binding.clone(), r2.bucket_name.clone());
         }
 
-        // 3. Create missing R2 buckets and D1 databases, tracking every newly created resource so
-        //    if any creation or the Worker upload fails, we roll back the empty unbound resources
-        //    and a retry never hits ForeignResource.
-        let mut newly_created_r2: Vec<String> = Vec::new();
-        let mut newly_created_d1: Vec<D1DatabaseInfo> = Vec::new();
-
-        for r2 in r2_to_create {
-            if let Err(err) = self.api.create_r2_bucket(token, account_id, &r2.bucket_name) {
-                self.rollback_unbound_resources(token, account_id, &newly_created_d1, &newly_created_r2);
-                return Err(err);
-            }
-            newly_created_r2.push(r2.bucket_name.clone());
-        }
-        for d1 in d1_to_create {
-            match self.api.create_d1_database(token, account_id, &d1.database_name) {
-                Ok(info) => {
-                    d1_map.insert(d1.binding.clone(), info.uuid.clone());
-                    newly_created_d1.push(info);
-                }
-                Err(err) => {
-                    self.rollback_unbound_resources(
-                        token,
-                        account_id,
-                        &newly_created_d1,
-                        &newly_created_r2,
-                    );
-                    return Err(err);
-                }
-            }
-        }
-
+        let tags = merge_owner_tag(
+            existing_settings.map(|s| s.tags.as_slice()),
+            owner_tag,
+        );
         let turn_tracking = TurnTrackingUids {
             managed: existing_settings
                 .and_then(|s| s.plain_text_var(MANAGED_TURN_KEY_UID_BINDING))
@@ -418,6 +397,76 @@ impl<'a> CloudflareSetupClient<'a> {
                 .map(str::to_owned),
         };
 
+        // 3. Record intent FIRST on the tagged Worker before creating any absent D1/R2 resource.
+        //    Because every name in d1_to_create / r2_to_create was just confirmed absent, recording
+        //    them on our tagged Worker proves ownership if the network drops or process is killed
+        //    after Cloudflare creates a database/bucket and before the final upload completes.
+        //    The Worker's workers.dev route is only enabled at step 10, so an unbound Worker is
+        //    never reachable. Nothing ever needs to be deleted on failure.
+        let mut worker_exists_now = !created;
+        if !d1_to_create.is_empty() || !r2_to_create.is_empty() {
+            let pending_d1 = merge_pending_names(
+                existing_settings.and_then(|s| s.plain_text_var(PENDING_D1_BINDING)),
+                d1_to_create.iter().map(|d| d.database_name.as_str()),
+            );
+            let pending_r2 = merge_pending_names(
+                existing_settings.and_then(|s| s.plain_text_var(PENDING_R2_BINDING)),
+                r2_to_create.iter().map(|r| r.bucket_name.as_str()),
+            );
+            if let Some(existing) = existing_settings {
+                let mut intent_bindings: Vec<Value> = existing
+                    .bindings
+                    .iter()
+                    .filter(|b| b.get("type").and_then(Value::as_str) != Some("secret_text"))
+                    .cloned()
+                    .collect();
+                set_reserved_var(&mut intent_bindings, PENDING_D1_BINDING, pending_d1.as_deref());
+                set_reserved_var(&mut intent_bindings, PENDING_R2_BINDING, pending_r2.as_deref());
+                self.api.patch_worker_settings(
+                    token,
+                    account_id,
+                    &worker.name,
+                    &intent_bindings,
+                    &tags,
+                )?;
+            } else {
+                let mut intent_bindings = vec![json!({
+                    "type": "plain_text",
+                    "name": OWNERSHIP_BINDING_NAME,
+                    "text": owner_tag,
+                })];
+                set_reserved_var(&mut intent_bindings, PENDING_D1_BINDING, pending_d1.as_deref());
+                set_reserved_var(&mut intent_bindings, PENDING_R2_BINDING, pending_r2.as_deref());
+                self.api.upload_worker(
+                    token,
+                    &UploadWorkerRequest {
+                        account_id,
+                        worker_name: &worker.name,
+                        bundle: &worker.bundle,
+                        bindings: &intent_bindings,
+                        tags: &tags,
+                        migration: None,
+                        preserve_secrets: false,
+                    },
+                )?;
+                worker_exists_now = true;
+            }
+        }
+
+        // 4. Create the absent R2 buckets and D1 databases (already recorded as ours on the Worker).
+        for r2 in r2_to_create {
+            self.api
+                .create_r2_bucket(token, account_id, &r2.bucket_name)?;
+        }
+        for d1 in d1_to_create {
+            let info = self
+                .api
+                .create_d1_database(token, account_id, &d1.database_name)?;
+            d1_map.insert(d1.binding.clone(), info.uuid);
+        }
+
+        // 5. Upload the full Worker bundle with all bindings (D1 + R2 + DO + vars + extra vars from
+        //    set_worker_vars) and clear PENDING_D1_BINDING / PENDING_R2_BINDING now that they are bound.
         let mut bindings = build_worker_bindings(
             worker,
             owner_tag,
@@ -426,14 +475,7 @@ impl<'a> CloudflareSetupClient<'a> {
             &r2_map,
             &turn_tracking,
         );
-        let tags = merge_owner_tag(
-            existing_settings.map(|s| s.tags.as_slice()),
-            owner_tag,
-        );
-
-        // 5. Upload prebuilt Worker bundle (binds any newly created D1/R2 to this tagged Worker;
-        //    on upload failure, roll back newly created empty D1/R2 so retry starts clean).
-        if let Err(err) = self.api.upload_worker(
+        self.api.upload_worker(
             token,
             &UploadWorkerRequest {
                 account_id,
@@ -442,17 +484,9 @@ impl<'a> CloudflareSetupClient<'a> {
                 bindings: &bindings,
                 tags: &tags,
                 migration: pending_do_migration.as_ref(),
-                preserve_secrets: !created,
+                preserve_secrets: worker_exists_now,
             },
-        ) {
-            self.rollback_unbound_resources(
-                token,
-                account_id,
-                &newly_created_d1,
-                &newly_created_r2,
-            );
-            return Err(err);
-        }
+        )?;
 
         // 6. Apply optional ordered D1 SQL migrations (atomic batch per migration + sha256 check).
         let mut migrations_applied = Vec::new();
@@ -550,21 +584,6 @@ impl<'a> CloudflareSetupClient<'a> {
         })
     }
 
-    fn rollback_unbound_resources(
-        &self,
-        token: &Secret,
-        account_id: &str,
-        created_d1: &[D1DatabaseInfo],
-        created_r2: &[String],
-    ) {
-        for db in created_d1 {
-            let _ = self.api.delete_d1_database(token, account_id, &db.uuid);
-        }
-        for bucket in created_r2 {
-            let _ = self.api.delete_r2_bucket(token, account_id, bucket);
-        }
-    }
-
     fn apply_d1_migrations(
         &self,
         token: &Secret,
@@ -641,63 +660,49 @@ impl<'a> CloudflareSetupClient<'a> {
         let spec = ctx.spec;
         let existing_secret_names = ctx.existing_secret_names;
         let previous_managed_turn_uid = ctx.tracking.managed.as_deref();
-        let pending_turn_uid = ctx.tracking.pending.as_deref();
-        let retired_turn_uid = ctx.tracking.retired.as_deref();
+        let pending_turn_uid = ctx.tracking.pending.as_deref().filter(|s| !s.is_empty());
+        let retired_turn_uid = ctx.tracking.retired.as_deref().filter(|s| !s.is_empty());
         let tags = ctx.tags;
+
+        // 1. Finish deleting any retired PREVIOUS TURN key first so we never overwrite an
+        //    undeleted PREVIOUS record. Propagate delete errors; only clear PREVIOUS once gone.
+        let mut old_deleted = false;
+        if let Some(old_uid) = retired_turn_uid {
+            old_deleted = self.delete_turn_key_if_present(
+                token,
+                spec.fallback_api_token.as_ref(),
+                account_id,
+                old_uid,
+            )?;
+            set_reserved_var(bindings, PREVIOUS_TURN_KEY_UID_BINDING, None);
+            self.api
+                .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
+        }
+
+        // 2. Never promote a PENDING record based on secret names alone: secrets cannot be read
+        //    back, so a crash between writing TURN_KEY_ID and TURN_KEY_API_TOKEN (or a lost reply)
+        //    could leave a mismatched pair. If PENDING exists, always delete it (propagating errors
+        //    so we never lose track of the key) and issue a fresh verified pair.
+        let had_pending = pending_turn_uid.is_some();
+        if let Some(stale_pending) = pending_turn_uid {
+            let _ = self.delete_turn_key_if_present(
+                token,
+                spec.fallback_api_token.as_ref(),
+                account_id,
+                stale_pending,
+            )?;
+            set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
+            self.api
+                .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
+        }
+
         let has_id = existing_secret_names.contains(&spec.id_secret_name);
         let has_token = existing_secret_names.contains(&spec.token_secret_name);
-
-        if has_id && has_token {
-            let mut old_deleted = false;
-            // If a prior run crashed after writing verified secrets but before promoting
-            // PENDING -> MANAGED, promote now and retire any older crate-managed key.
-            let mut to_retire: Option<String> = retired_turn_uid.map(str::to_owned);
-            if let Some(pending) = pending_turn_uid {
-                if !pending.is_empty() {
-                    if let Some(old) = previous_managed_turn_uid {
-                        if !old.is_empty() && old != pending {
-                            to_retire = Some(old.to_owned());
-                        }
-                    }
-                    set_reserved_var(bindings, MANAGED_TURN_KEY_UID_BINDING, Some(pending));
-                    set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
-                    set_reserved_var(bindings, PREVIOUS_TURN_KEY_UID_BINDING, to_retire.as_deref());
-                    self.api
-                        .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
-                }
-            }
-            if let Some(old_uid) = to_retire {
-                if !old_uid.is_empty() {
-                    old_deleted = self.delete_turn_key_if_present(
-                        token,
-                        spec.fallback_api_token.as_ref(),
-                        account_id,
-                        &old_uid,
-                    )?;
-                    set_reserved_var(bindings, PREVIOUS_TURN_KEY_UID_BINDING, None);
-                    self.api
-                        .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
-                }
-            }
+        if !had_pending && has_id && has_token {
             return Ok((false, true, old_deleted));
         }
 
-        // Clean up any stale pending TURN key left by a prior crash during secret upload.
-        if let Some(stale_pending) = pending_turn_uid {
-            if !stale_pending.is_empty() {
-                let _ = self.delete_turn_key_if_present(
-                    token,
-                    spec.fallback_api_token.as_ref(),
-                    account_id,
-                    stale_pending,
-                );
-                set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
-                self.api
-                    .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
-            }
-        }
-
-        // 1. Create a new TURN key (fallback token is used ONLY on MissingPermission / HTTP 403,
+        // 3. Create a new TURN key (fallback token is used ONLY on MissingPermission / HTTP 403,
         //    never on Unauthorized / HTTP 401).
         let (created, turn_api_token) =
             match self
@@ -718,18 +723,27 @@ impl<'a> CloudflareSetupClient<'a> {
                 Err(err) => return Err(err),
             };
 
-        // 2. Verify live ICE credential minting BEFORE writing Worker secrets.
-        //    If verification fails, delete the broken new key so nothing unverified ever enters
-        //    Worker secrets or gets orphaned on the account, and leave any old key untouched.
+        // 4. Verify live ICE credential minting BEFORE writing Worker secrets.
+        //    If verification fails, delete the broken new key (if delete fails, record PENDING so
+        //    the next run deletes it) and leave Worker secrets and any old key untouched.
         if let Err(err) = self.api.verify_turn_key(&created.uid, &created.api_token) {
-            let _ = self
+            if self
                 .api
-                .delete_turn_key(turn_api_token, account_id, &created.uid);
+                .delete_turn_key(turn_api_token, account_id, &created.uid)
+                .is_err()
+            {
+                set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, Some(&created.uid));
+                let _ = self
+                    .api
+                    .patch_worker_settings(token, account_id, worker_name, bindings, tags);
+            }
             return Err(err);
         }
 
-        // 3. Record PENDING_TURN_KEY_UID_BINDING on the tagged Worker BEFORE uploading secrets so
-        //    a crash during secret upload is cleanly recovered on the next run.
+        // 5. Record PENDING_TURN_KEY_UID_BINDING on the tagged Worker BEFORE uploading secrets.
+        //    If either secret write fails or its reply is lost, LEAVE PENDING in place (do NOT
+        //    delete the key or clear PENDING here) so the next run deterministically deletes the
+        //    pending key and installs a fresh, consistent pair.
         set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, Some(&created.uid));
         if let Err(err) =
             self.api
@@ -741,43 +755,24 @@ impl<'a> CloudflareSetupClient<'a> {
             return Err(err);
         }
 
-        // 4. Write the verified key ID and one-time API token straight into Worker secrets.
         let key_id_secret = Secret::new(created.uid.clone());
-        if let Err(err) = self.api.put_worker_secret(
+        self.api.put_worker_secret(
             token,
             account_id,
             worker_name,
             &spec.id_secret_name,
             &key_id_secret,
-        ) {
-            let _ = self
-                .api
-                .delete_turn_key(turn_api_token, account_id, &created.uid);
-            set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
-            let _ = self
-                .api
-                .patch_worker_settings(token, account_id, worker_name, bindings, tags);
-            return Err(err);
-        }
-        if let Err(err) = self.api.put_worker_secret(
+        )?;
+        self.api.put_worker_secret(
             token,
             account_id,
             worker_name,
             &spec.token_secret_name,
             &created.api_token,
-        ) {
-            let _ = self
-                .api
-                .delete_turn_key(turn_api_token, account_id, &created.uid);
-            set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
-            let _ = self
-                .api
-                .patch_worker_settings(token, account_id, worker_name, bindings, tags);
-            return Err(err);
-        }
+        )?;
 
-        // 5. Promote PENDING -> MANAGED and record any prior crate-managed UID as PREVIOUS before
-        //    deleting the old key (so even a crash right before delete finishes cleanup on retry).
+        // 6. Both secrets landed cleanly. Promote PENDING -> MANAGED and record any prior
+        //    crate-managed UID as PREVIOUS before deleting the old key.
         let old_to_delete = previous_managed_turn_uid
             .filter(|uid| !uid.is_empty() && *uid != created.uid)
             .map(str::to_owned);
@@ -791,15 +786,15 @@ impl<'a> CloudflareSetupClient<'a> {
         self.api
             .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
 
-        // 6. Delete the old TURN key ONLY if this crate created it, then clear PREVIOUS.
-        let mut old_deleted = false;
+        // 7. Delete the old TURN key ONLY if this crate created it, then clear PREVIOUS.
         if let Some(old_uid) = old_to_delete {
-            old_deleted = self.delete_turn_key_if_present(
+            let deleted_now = self.delete_turn_key_if_present(
                 turn_api_token,
                 spec.fallback_api_token.as_ref(),
                 account_id,
                 &old_uid,
             )?;
+            old_deleted = old_deleted || deleted_now;
             set_reserved_var(bindings, PREVIOUS_TURN_KEY_UID_BINDING, None);
             self.api
                 .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
@@ -957,6 +952,28 @@ fn build_worker_bindings(
         }));
     }
     bindings
+}
+
+fn merge_pending_names<'a>(
+    existing: Option<&str>,
+    adding: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let mut set = BTreeSet::new();
+    if let Some(raw) = existing {
+        for name in raw.split(',').filter(|s| !s.is_empty()) {
+            set.insert(name.to_owned());
+        }
+    }
+    for name in adding {
+        if !name.is_empty() {
+            set.insert(name.to_owned());
+        }
+    }
+    if set.is_empty() {
+        None
+    } else {
+        Some(set.into_iter().collect::<Vec<_>>().join(","))
+    }
 }
 
 fn set_reserved_var(bindings: &mut Vec<Value>, name: &str, value: Option<&str>) {

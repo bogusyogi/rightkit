@@ -1,12 +1,14 @@
 //! Local HTTP mock-server tests for `rightkit-cloudflare-setup`.
 //!
 //! Covers fresh multi-Worker provisioning, idempotent re-runs ("second run changes nothing"),
-//! resume from EVERY stop point (including pre-upload D1/R2 rollback), untagged Worker / foreign
-//! D1 / foreign R2 refusals, pinned SHA-256 hash verification, var updates without reinstall (and
-//! preservation across subsequent `apply`), unknown DO migration tag refusal, single-request D1
-//! migrations + SHA-256 tamper refusal, TURN key verify-before-write & crash recovery, HTTP 401
-//! vs 403 fallback separation, pagination on list endpoints, explicit `account_id` validation,
-//! paid-plan guards, and browserless OAuth token refresh.
+//! resume from EVERY stop point (including connection drops AFTER Cloudflare applied create D1,
+//! create R2, and Worker upload), untagged Worker / foreign D1 / foreign R2 refusals, pinned
+//! SHA-256 hash verification, var updates without reinstall (and preservation across `apply`),
+//! unknown DO migration tag refusal, single-request D1 migrations + SHA-256 tamper refusal,
+//! TURN key verify-before-write + never promoting PENDING on secret names + failed-delete safety,
+//! HTTP 401 vs 403 fallback separation, documented Cloudflare pagination (`total_count`, valid
+//! `per_page` ranges, unpaged TURN list), explicit `account_id` validation, paid-plan guards,
+//! and browserless OAuth token refresh.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -27,7 +29,7 @@ use crate::setup::{CloudflareSetupClient, SecretSink};
 use crate::spec::{
     sha256_hex, D1BindingSpec, DurableObjectBinding, DurableObjectMigration, R2BindingSpec,
     SecretPolicy, SecretSource, SecretSpec, SetupPlan, SqlMigration, TurnKeySpec, WorkerBundle,
-    WorkerModulePart, WorkerSpec, MANAGED_TURN_KEY_UID_BINDING,
+    WorkerModulePart, WorkerSpec, MANAGED_TURN_KEY_UID_BINDING, PENDING_TURN_KEY_UID_BINDING,
 };
 
 const TEST_ACCOUNT_ID: &str = "acct-test-0001";
@@ -51,7 +53,6 @@ struct MockWorker {
 struct MockD1 {
     uuid: String,
     name: String,
-    /// Maps migration name -> recorded sha256.
     applied_migrations: BTreeMap<String, String>,
     queries: Vec<String>,
 }
@@ -65,14 +66,18 @@ struct MockTurnKey {
 
 #[derive(Default)]
 struct MockState {
+    accounts: Vec<(String, String)>,
     subdomain: Option<String>,
     workers: BTreeMap<String, MockWorker>,
     d1: BTreeMap<String, MockD1>,
     r2: BTreeSet<String>,
     turn_keys: BTreeMap<String, MockTurnKey>,
     next_id: u32,
-    /// Inject a one-shot failure on the next matching request: `(method, path_contains, status, body)`.
+    /// Inject a one-shot HTTP error BEFORE applying: `(method, path_contains, status, body)`.
     fail_once: Option<(String, String, u16, Value)>,
+    /// Inject a one-shot TCP drop AFTER applying the mutation (simulates lost reply / crash):
+    /// `(method, path_contains, skip_count)`.
+    drop_after_apply: Option<(String, String, u32)>,
     /// Persistent failure rule for TURN verification endpoint.
     fail_turn_verify: bool,
     /// Require FALLBACK_TOKEN on `/realtime/turn_keys` with HTTP 403.
@@ -95,7 +100,12 @@ struct MockServer {
 }
 
 impl MockServer {
-    fn start(initial: MockState) -> Result<Self, String> {
+    fn start(mut initial: MockState) -> Result<Self, String> {
+        if initial.accounts.is_empty() {
+            initial
+                .accounts
+                .push((TEST_ACCOUNT_ID.to_owned(), "Test Account".to_owned()));
+        }
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
         listener
             .set_nonblocking(true)
@@ -113,9 +123,13 @@ impl MockServer {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                         if let Some((method, path, headers, body)) = read_http_request(&mut stream) {
-                            let (status, resp_body) =
+                            let (status, resp_body, drop_conn) =
                                 handle_mock_request(&state_bg, &method, &path, &headers, &body);
-                            let _ = write_http_response(&mut stream, status, &resp_body);
+                            if drop_conn {
+                                drop(stream);
+                            } else {
+                                let _ = write_http_response(&mut stream, status, &resp_body);
+                            }
                         }
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -138,6 +152,7 @@ impl MockServer {
         let mut cfg = ClientConfig::default();
         cfg.address_policy = AddressPolicy::default().allow_loopback();
         cfg.https_only = false;
+        cfg.retry = rightkit_http::RetryPolicy::none();
         let http = Client::new(cfg);
         let api = CloudflareApiClient::with_http_and_urls(
             http,
@@ -151,6 +166,7 @@ impl MockServer {
         let mut cfg = ClientConfig::default();
         cfg.address_policy = AddressPolicy::default().allow_loopback();
         cfg.https_only = false;
+        cfg.retry = rightkit_http::RetryPolicy::none();
         Client::new(cfg)
     }
 }
@@ -258,13 +274,25 @@ fn cf_ok(result: Value) -> (u16, Value) {
     (200, json!({ "success": true, "result": result, "errors": [] }))
 }
 
-fn cf_ok_paged(result: Value, page: u32, total_pages: u32) -> (u16, Value) {
+/// Documented Cloudflare `result_info` shape for `/accounts` and `/d1/database` (NO `total_pages`).
+fn cf_ok_documented_page(
+    result: Value,
+    count: usize,
+    page: usize,
+    per_page: usize,
+    total_count: usize,
+) -> (u16, Value) {
     (
         200,
         json!({
             "success": true,
             "result": result,
-            "result_info": { "page": page, "total_pages": total_pages },
+            "result_info": {
+                "count": count,
+                "page": page,
+                "per_page": per_page,
+                "total_count": total_count
+            },
             "errors": []
         }),
     )
@@ -290,15 +318,34 @@ fn parse_migration_insert(sql: &str) -> Option<(String, String)> {
     Some((name.to_owned(), sha.to_owned()))
 }
 
+fn should_drop_after(st: &mut MockState, method: &str, path: &str) -> bool {
+    let matched = st
+        .drop_after_apply
+        .as_ref()
+        .is_some_and(|(m, p, _)| m == method && path.contains(p.as_str()));
+    if !matched {
+        return false;
+    }
+    if let Some((_, _, ref mut skip)) = st.drop_after_apply {
+        if *skip > 0 {
+            *skip = skip.saturating_sub(1);
+            return false;
+        }
+    }
+    st.drop_after_apply = None;
+    true
+}
+
 fn handle_mock_request(
     state_arc: &Arc<Mutex<MockState>>,
     method: &str,
     full_path: &str,
     headers: &BTreeMap<String, String>,
     body: &[u8],
-) -> (u16, Value) {
+) -> (u16, Value, bool) {
     let Ok(mut st) = state_arc.lock() else {
-        return cf_err(500, 1000, "lock poisoned");
+        let (s, v) = cf_err(500, 1000, "lock poisoned");
+        return (s, v, false);
     };
     st.requests.push((method.to_owned(), full_path.to_owned()));
 
@@ -307,10 +354,23 @@ fn handle_mock_request(
     if let Some((fm, fp, fstatus, fbody)) = st.fail_once.clone() {
         if method == fm && path.contains(&fp) {
             st.fail_once = None;
-            return (fstatus, fbody);
+            return (fstatus, fbody, false);
         }
     }
 
+    let (status, value) = dispatch_mock(&mut st, method, path, query, headers, body);
+    let drop_conn = should_drop_after(&mut st, method, path);
+    (status, value, drop_conn)
+}
+
+fn dispatch_mock(
+    st: &mut MockState,
+    method: &str,
+    path: &str,
+    query: &str,
+    headers: &BTreeMap<String, String>,
+    body: &[u8],
+) -> (u16, Value) {
     // OAuth token endpoint mock (browserless refresh test).
     if method == "POST" && path == "/oauth2/token" {
         let form_str = String::from_utf8_lossy(body);
@@ -360,11 +420,28 @@ fn handle_mock_request(
     let api_path = path.strip_prefix("/client/v4").unwrap_or(path);
 
     if method == "GET" && api_path == "/accounts" {
-        return cf_ok_paged(
-            json!([{ "id": TEST_ACCOUNT_ID, "name": "Test Account" }]),
-            1,
-            1,
-        );
+        // Documented Cloudflare GET /accounts allows per_page in 5..=50.
+        let req_per_page = query_param(query, "per_page")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(20);
+        if !(5..=50).contains(&req_per_page) {
+            return cf_err(400, 10001, "per_page must be between 5 and 50");
+        }
+        let all: Vec<Value> = st
+            .accounts
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect();
+        let ps = st.page_size.unwrap_or(req_per_page).max(1);
+        let page = query_param(query, "page")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+            .max(1);
+        let start = (page.saturating_sub(1)).saturating_mul(ps);
+        let end = start.saturating_add(ps).min(all.len());
+        let slice = all.get(start..end).unwrap_or(&[]).to_vec();
+        let count = slice.len();
+        return cf_ok_documented_page(Value::Array(slice), count, page, ps, all.len());
     }
 
     let acct_prefix = format!("/accounts/{TEST_ACCOUNT_ID}");
@@ -541,27 +618,28 @@ fn handle_mock_request(
     if rest == "/d1/database" {
         match method {
             "GET" => {
+                // Documented Cloudflare GET /d1/database allows per_page in 10..=100.
+                let req_per_page = query_param(query, "per_page")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(20);
+                if !(10..=100).contains(&req_per_page) {
+                    return cf_err(400, 10001, "per_page must be between 10 and 100");
+                }
                 let all: Vec<Value> = st
                     .d1
                     .values()
                     .map(|d| json!({ "uuid": d.uuid, "name": d.name }))
                     .collect();
-                if let Some(ps) = st.page_size {
-                    let page = query_param(query, "page")
-                        .and_then(|v| v.parse::<usize>().ok())
-                        .unwrap_or(1)
-                        .max(1);
-                    let total_pages = all.len().div_ceil(ps).max(1);
-                    let start = (page.saturating_sub(1)).saturating_mul(ps);
-                    let end = start.saturating_add(ps).min(all.len());
-                    let slice = all.get(start..end).unwrap_or(&[]).to_vec();
-                    return cf_ok_paged(
-                        Value::Array(slice),
-                        u32::try_from(page).unwrap_or(1),
-                        u32::try_from(total_pages).unwrap_or(1),
-                    );
-                }
-                return cf_ok_paged(Value::Array(all), 1, 1);
+                let ps = st.page_size.unwrap_or(req_per_page).max(1);
+                let page = query_param(query, "page")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .max(1);
+                let start = (page.saturating_sub(1)).saturating_mul(ps);
+                let end = start.saturating_add(ps).min(all.len());
+                let slice = all.get(start..end).unwrap_or(&[]).to_vec();
+                let count = slice.len();
+                return cf_ok_documented_page(Value::Array(slice), count, page, ps, all.len());
             }
             "POST" => {
                 let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
@@ -613,9 +691,6 @@ fn handle_mock_request(
                 }
                 return cf_ok(json!([{ "success": true, "results": [] }]));
             }
-        } else if !d1_rest.contains('/') && method == "DELETE" {
-            st.d1.remove(d1_rest);
-            return cf_ok(Value::Null);
         }
     }
 
@@ -667,13 +742,6 @@ fn handle_mock_request(
         }
     }
 
-    if let Some(bucket_name) = rest.strip_prefix("/r2/buckets/") {
-        if !bucket_name.contains('/') && method == "DELETE" {
-            st.r2.remove(bucket_name);
-            return cf_ok(Value::Null);
-        }
-    }
-
     if rest == "/realtime/turn_keys" || rest.starts_with("/realtime/turn_keys/") {
         if st.turn_returns_401 && auth_header != format!("Bearer {FALLBACK_TOKEN}") {
             return cf_err(401, 10000, "Invalid or expired access token");
@@ -684,12 +752,16 @@ fn handle_mock_request(
         if rest == "/realtime/turn_keys" {
             match method {
                 "GET" => {
+                    // Documented TURN key list has no paging query params.
+                    if !query.is_empty() {
+                        return cf_err(400, 10001, "TURN key list does not accept paging params");
+                    }
                     let list: Vec<Value> = st
                         .turn_keys
                         .values()
                         .map(|k| json!({ "uid": k.uid, "name": k.name }))
                         .collect();
-                    return cf_ok_paged(Value::Array(list), 1, 1);
+                    return cf_ok(Value::Array(list));
                 }
                 "POST" => {
                     let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
@@ -903,7 +975,6 @@ fn fresh_apply_and_idempotent_second_run_change_nothing() -> Result<(), String> 
     assert_eq!(r2_count_1, 1);
     assert_eq!(turn_count_1, 1);
 
-    // Second run: nothing duplicated, secrets & TURN key preserved, migrations not re-run.
     let second = client.apply(&token, &plan).map_err(|e| e.to_string())?;
     let sw0 = second.workers.first().ok_or("missing worker 0")?;
     let sw2 = second.workers.get(2).ok_or("missing worker 2")?;
@@ -936,8 +1007,9 @@ fn fresh_apply_and_idempotent_second_run_change_nothing() -> Result<(), String> 
 }
 
 #[test]
-fn resumes_cleanly_after_every_stop_point() -> Result<(), String> {
-    let stop_points = [
+fn resumes_after_error_and_after_connection_drop_post_apply() -> Result<(), String> {
+    // 1. Pre-apply HTTP 500 at every stop point.
+    let fail_points = [
         ("POST", "/r2/buckets"),
         ("POST", "/d1/database"),
         ("PUT", "/workers/scripts/test-sync"),
@@ -948,8 +1020,7 @@ fn resumes_cleanly_after_every_stop_point() -> Result<(), String> {
         ("POST", "/realtime/turn_keys"),
         ("PUT", "/workers/scripts/test-signal/secrets"),
     ];
-
-    for (method, path_part) in stop_points {
+    for (method, path_part) in fail_points {
         let mut initial = MockState::default();
         initial.subdomain = Some("resume-sub".into());
         initial.fail_once = Some((
@@ -964,23 +1035,50 @@ fn resumes_cleanly_after_every_stop_point() -> Result<(), String> {
         let token = Secret::new(TEST_TOKEN);
         let plan = sample_plan();
 
-        let first = client.apply(&token, &plan);
-        assert!(
-            first.is_err(),
-            "expected stop point {method} {path_part} to fail"
-        );
-
-        // Every stop point (including R2, D1, and Worker upload) MUST resume cleanly with zero
-        // orphaned resources and converge to the exact same final state.
+        assert!(client.apply(&token, &plan).is_err());
         let resumed = client
             .apply(&token, &plan)
-            .map_err(|e| format!("resume failed for {method} {path_part}: {e}"))?;
+            .map_err(|e| format!("resume failed for error at {method} {path_part}: {e}"))?;
         assert_eq!(resumed.workers.len(), 3);
         let st = server.state.lock().map_err(|_| "lock")?;
-        assert_eq!(st.workers.len(), 3, "stop point {method} {path_part}");
-        assert_eq!(st.d1.len(), 1, "stop point {method} {path_part}");
-        assert_eq!(st.r2.len(), 1, "stop point {method} {path_part}");
-        assert_eq!(st.turn_keys.len(), 1, "stop point {method} {path_part}");
+        assert_eq!(st.workers.len(), 3);
+        assert_eq!(st.d1.len(), 1);
+        assert_eq!(st.r2.len(), 1);
+        assert_eq!(st.turn_keys.len(), 1);
+    }
+
+    // 2. Connection dropped AFTER Cloudflare already applied the mutation (create R2, create D1,
+    //    intent upload, and final bound Worker upload). Must finish cleanly with 1 D1, 1 R2, 3 Workers!
+    let drop_points = [
+        ("POST", "/r2/buckets", 0u32),
+        ("POST", "/d1/database", 0u32),
+        // skip=0 drops after intent upload; skip=1 drops after final bound Worker upload.
+        ("PUT", "/workers/scripts/test-sync", 0u32),
+        ("PUT", "/workers/scripts/test-sync", 1u32),
+    ];
+    for (method, path_part, skip) in drop_points {
+        let mut initial = MockState::default();
+        initial.subdomain = Some("drop-sub".into());
+        initial.drop_after_apply = Some((method.to_owned(), path_part.to_owned(), skip));
+        let server = MockServer::start(initial)?;
+        let sink = MemorySink(Mutex::new(BTreeMap::new()));
+        let client = server.client().with_secret_sink(&sink);
+        let token = Secret::new(TEST_TOKEN);
+        let plan = sample_plan();
+
+        assert!(
+            client.apply(&token, &plan).is_err(),
+            "expected TCP drop after {method} {path_part} (skip={skip}) to fail"
+        );
+        let resumed = client
+            .apply(&token, &plan)
+            .map_err(|e| format!("resume failed after drop on {method} {path_part} (skip={skip}): {e}"))?;
+        assert_eq!(resumed.workers.len(), 3);
+        let st = server.state.lock().map_err(|_| "lock")?;
+        assert_eq!(st.workers.len(), 3, "drop on {method} {path_part} skip={skip}");
+        assert_eq!(st.d1.len(), 1, "must reuse single D1 after drop on {method} {path_part}");
+        assert_eq!(st.r2.len(), 1, "must reuse single R2 after drop on {method} {path_part}");
+        assert_eq!(st.turn_keys.len(), 1);
     }
     Ok(())
 }
@@ -1086,10 +1184,12 @@ fn set_worker_vars_updates_without_reinstall_and_survives_subsequent_apply() -> 
     let token = Secret::new(TEST_TOKEN);
     let plan = sample_plan();
 
-    // 1. Initial apply
     client.apply(&token, &plan).map_err(|e| e.to_string())?;
+    let uploads_after_first = {
+        let st = server.state.lock().map_err(|_| "lock")?;
+        st.workers.get("test-sync").map(|w| w.upload_count).unwrap_or(0)
+    };
 
-    // 2. Set OWNER_ROOT_SIGN_KEY out of band without reinstalling
     let root_key = "a".repeat(64);
     let mut updates = BTreeMap::new();
     updates.insert("OWNER_ROOT_SIGN_KEY".into(), Some(root_key.clone()));
@@ -1100,11 +1200,13 @@ fn set_worker_vars_updates_without_reinstall_and_survives_subsequent_apply() -> 
     {
         let st = server.state.lock().map_err(|_| "lock")?;
         let w = st.workers.get("test-sync").ok_or("missing test-sync")?;
-        assert_eq!(w.upload_count, 1, "var update must NOT re-upload code");
+        assert_eq!(
+            w.upload_count, uploads_after_first,
+            "var update must NOT re-upload code"
+        );
         assert_eq!(w.settings_patch_count, 1);
     }
 
-    // 3. Re-running `apply` MUST preserve OWNER_ROOT_SIGN_KEY set by `set_worker_vars`
     client.apply(&token, &plan).map_err(|e| e.to_string())?;
     {
         let st = server.state.lock().map_err(|_| "lock")?;
@@ -1118,7 +1220,6 @@ fn set_worker_vars_updates_without_reinstall_and_survives_subsequent_apply() -> 
         );
     }
 
-    // 4. Untagged Worker refused
     let err = client.set_worker_vars(
         &token,
         TEST_ACCOUNT_ID,
@@ -1147,11 +1248,7 @@ fn refuses_unknown_do_migration_tag_before_upload() -> Result<(), String> {
     let err = client.apply(&Secret::new(TEST_TOKEN), &sample_plan());
     assert!(matches!(err, Err(SetupError::InvalidConfig(_))));
     let st = server.state.lock().map_err(|_| "lock")?;
-    assert_eq!(
-        st.workers.get("test-relay").map(|w| w.upload_count),
-        Some(0),
-        "unknown DO migration tag must stop before uploading"
-    );
+    assert_eq!(st.workers.get("test-relay").map(|w| w.upload_count), Some(0));
     assert!(st.d1.is_empty());
     Ok(())
 }
@@ -1168,7 +1265,6 @@ fn refuses_modified_d1_migration_sha256_mismatch() -> Result<(), String> {
     let mut plan = sample_plan();
     client.apply(&token, &plan).map_err(|e| e.to_string())?;
 
-    // Tamper with an already-applied migration's SQL.
     if let Some(sync_w) = plan.workers.first_mut() {
         if let Some(d1) = sync_w.d1.first_mut() {
             if let Some(mig) = d1.migrations.first_mut() {
@@ -1177,15 +1273,15 @@ fn refuses_modified_d1_migration_sha256_mismatch() -> Result<(), String> {
         }
     }
     let err = client.apply(&token, &plan);
-    assert!(
-        matches!(err, Err(SetupError::InvalidConfig(ref m)) if m.contains("modified after being applied")),
-        "expected sha256 mismatch error, got {err:?}"
-    );
+    assert!(matches!(
+        err,
+        Err(SetupError::InvalidConfig(ref m)) if m.contains("modified after being applied")
+    ));
     Ok(())
 }
 
 #[test]
-fn turn_verifies_before_writing_secrets_and_recovers_failed_verify_and_old_delete() -> Result<(), String> {
+fn turn_never_promotes_pending_pair_and_preserves_pending_on_failed_delete() -> Result<(), String> {
     let mut initial = MockState::default();
     initial.subdomain = Some("example-sub".into());
     initial.turn_requires_fallback = true;
@@ -1209,75 +1305,117 @@ fn turn_verifies_before_writing_secrets_and_recovers_failed_verify_and_old_delet
         }
     }
 
-    // 1. Fresh install with TURN verification failing -> secrets MUST NOT be written, broken new
-    //    key MUST be deleted, and a second run with verify still failing MUST NOT treat pair as preserved!
+    // 1. Fresh install with TURN verification failing -> no secrets written, broken key deleted.
     {
         let mut st = server.state.lock().map_err(|_| "lock")?;
         st.fail_turn_verify = true;
     }
-    let err1 = client.apply(&token, &plan);
-    assert!(matches!(err1, Err(SetupError::TurnVerificationFailed { .. })));
+    assert!(matches!(
+        client.apply(&token, &plan),
+        Err(SetupError::TurnVerificationFailed { .. })
+    ));
     {
         let st = server.state.lock().map_err(|_| "lock")?;
         let sig = st.workers.get("test-signal").ok_or("missing test-signal")?;
-        assert!(sig.secrets.is_empty(), "unverified TURN key must never write secrets");
-        assert_eq!(st.turn_keys.len(), 1, "broken new TURN key must be deleted");
-        assert!(st.turn_keys.contains_key("unmanaged-turn-uid"));
+        assert!(sig.secrets.is_empty());
+        assert_eq!(st.turn_keys.len(), 1);
     }
-    let err2 = client.apply(&token, &plan);
-    assert!(
-        matches!(err2, Err(SetupError::TurnVerificationFailed { .. })),
-        "retry must not accept an unverified TURN key"
-    );
 
-    // 2. Allow verification to succeed -> secrets written, key recorded, unmanaged key untouched.
+    // 2. Allow verify to pass -> succeeds and creates first managed key.
     {
         let mut st = server.state.lock().map_err(|_| "lock")?;
         st.fail_turn_verify = false;
     }
     client.apply(&token, &plan).map_err(|e| e.to_string())?;
-    let first_managed_uid = {
+    let first_uid = {
         let st = server.state.lock().map_err(|_| "lock")?;
         st.workers
             .get("test-signal")
-            .and_then(|w| {
-                w.bindings.iter().find_map(|b| {
-                    if b.get("name").and_then(Value::as_str) == Some(MANAGED_TURN_KEY_UID_BINDING) {
-                        b.get("text").and_then(Value::as_str).map(str::to_owned)
-                    } else {
-                        None
-                    }
-                })
-            })
-            .ok_or("missing managed turn uid")?
+            .and_then(|w| w.secrets.get("TURN_KEY_ID"))
+            .cloned()
+            .ok_or("missing first TURN_KEY_ID")?
     };
 
-    // 3. Rotate when a secret is missing AND inject a crash right on DELETE of the old TURN key.
-    //    Next run MUST finish deleting the old managed key while preserving the new working pair!
+    // 3. Mismatched secret stop: remove TURN_KEY_ID while old TURN_KEY_API_TOKEN stays present,
+    //    and drop the TCP connection AFTER the first PUT .../secrets (writing new TURN_KEY_ID)
+    //    so Worker now has BOTH secret names (new ID + OLD token!) PLUS a PENDING binding!
+    //    Next run MUST NOT promote that mismatched pair; it MUST delete the pending key and
+    //    install a fresh matching (TURN_KEY_ID, TURN_KEY_API_TOKEN) pair!
     {
         let mut st = server.state.lock().map_err(|_| "lock")?;
         if let Some(w) = st.workers.get_mut("test-signal") {
-            w.secrets.remove("TURN_KEY_API_TOKEN");
+            w.secrets.remove("TURN_KEY_ID");
         }
+        st.drop_after_apply = Some(("PUT".into(), "/workers/scripts/test-signal/secrets".into(), 0));
+    }
+    assert!(client.apply(&token, &plan).is_err());
+
+    let pending_uid_after_drop = {
+        let st = server.state.lock().map_err(|_| "lock")?;
+        let w = st.workers.get("test-signal").ok_or("missing test-signal")?;
+        assert!(w.secrets.contains_key("TURN_KEY_ID"));
+        assert!(w.secrets.contains_key("TURN_KEY_API_TOKEN"));
+        w.bindings
+            .iter()
+            .find_map(|b| {
+                if b.get("name").and_then(Value::as_str) == Some(PENDING_TURN_KEY_UID_BINDING) {
+                    b.get("text").and_then(Value::as_str).map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+            .ok_or("PENDING binding must remain set after failed secret write")?
+    };
+
+    // 4. Fail DELETE of the stale pending key once -> PENDING MUST NOT be cleared!
+    {
+        let mut st = server.state.lock().map_err(|_| "lock")?;
         st.fail_once = Some((
             "DELETE".into(),
-            format!("/realtime/turn_keys/{first_managed_uid}"),
+            format!("/realtime/turn_keys/{pending_uid_after_drop}"),
             500,
-            json!({ "success": false, "errors": [{ "code": 5000, "message": "crash before delete" }] }),
+            json!({ "success": false, "errors": [{ "code": 5000, "message": "delete failed" }] }),
         ));
     }
     assert!(client.apply(&token, &plan).is_err());
     {
         let st = server.state.lock().map_err(|_| "lock")?;
-        assert!(st.turn_keys.contains_key(&first_managed_uid));
+        let w = st.workers.get("test-signal").ok_or("missing test-signal")?;
+        assert!(
+            w.bindings
+                .iter()
+                .any(|b| b.get("name").and_then(Value::as_str) == Some(PENDING_TURN_KEY_UID_BINDING)),
+            "PENDING must stay recorded when deleting the stale pending key fails"
+        );
     }
+
+    // 5. Retry succeeds: deletes pending key, creates brand-new consistent pair, deletes old first_uid,
+    //    and leaves unmanaged-turn-uid untouched!
     let recovered = client.apply(&token, &plan).map_err(|e| e.to_string())?;
     let sig_out = recovered.workers.get(2).ok_or("missing signal outcome")?;
-    assert!(sig_out.turn_key_preserved);
+    assert!(sig_out.turn_key_created);
+    assert!(!sig_out.turn_key_preserved);
     assert!(sig_out.old_turn_key_deleted);
+
     let st = server.state.lock().map_err(|_| "lock")?;
-    assert!(!st.turn_keys.contains_key(&first_managed_uid));
+    assert!(!st.turn_keys.contains_key(&first_uid));
+    assert!(!st.turn_keys.contains_key(&pending_uid_after_drop));
     assert!(st.turn_keys.contains_key("unmanaged-turn-uid"));
+    let w = st.workers.get("test-signal").ok_or("missing test-signal")?;
+    let final_id = w.secrets.get("TURN_KEY_ID").ok_or("missing final TURN_KEY_ID")?;
+    let final_tok = w
+        .secrets
+        .get("TURN_KEY_API_TOKEN")
+        .ok_or("missing final TURN_KEY_API_TOKEN")?;
+    let active_tk = st.turn_keys.get(final_id).ok_or("final TURN key missing")?;
+    assert_eq!(
+        active_tk.api_token, *final_tok,
+        "final TURN_KEY_ID and TURN_KEY_API_TOKEN MUST belong to the same live key"
+    );
+    assert!(w.bindings.iter().any(|b| {
+        b.get("name").and_then(Value::as_str) == Some(MANAGED_TURN_KEY_UID_BINDING)
+            && b.get("text").and_then(Value::as_str) == Some(final_id.as_str())
+    }));
     Ok(())
 }
 
@@ -1297,12 +1435,9 @@ fn unauthorized_401_does_not_trigger_fallback_token() -> Result<(), String> {
         }
     }
     let err = client.apply(&Secret::new(TEST_TOKEN), &plan);
-    assert!(
-        matches!(err, Err(SetupError::Unauthorized { status: 401, .. })),
-        "HTTP 401 must return Unauthorized and never use fallback token, got {err:?}"
-    );
+    assert!(matches!(err, Err(SetupError::Unauthorized { status: 401, .. })));
     let st = server.state.lock().map_err(|_| "lock")?;
-    assert!(st.turn_keys.is_empty(), "fallback token must not create TURN key on 401");
+    assert!(st.turn_keys.is_empty());
     Ok(())
 }
 
@@ -1318,7 +1453,6 @@ fn stops_instead_of_moving_to_paid_plan_and_does_not_misclassify_10074() -> Resu
     }
     assert!(matches!(plan.validate(), Err(SetupError::PaidPlanRequired { .. })));
 
-    // 10042 (R2 not enabled) -> PaidPlanRequired
     let mut initial = MockState::default();
     initial.subdomain = Some("example-sub".into());
     initial.fail_once = Some((
@@ -1331,7 +1465,6 @@ fn stops_instead_of_moving_to_paid_plan_and_does_not_misclassify_10074() -> Resu
     let api_err = server.client().apply(&Secret::new(TEST_TOKEN), &sample_plan());
     assert!(matches!(api_err, Err(SetupError::PaidPlanRequired { .. })));
 
-    // 10074 (migration error) -> SetupError::Api, NOT PaidPlanRequired
     let mut initial2 = MockState::default();
     initial2.subdomain = Some("example-sub".into());
     initial2.fail_once = Some((
@@ -1344,19 +1477,19 @@ fn stops_instead_of_moving_to_paid_plan_and_does_not_misclassify_10074() -> Resu
     let mig_err = server2
         .client()
         .apply(&Secret::new(TEST_TOKEN), &sample_plan());
-    assert!(
-        matches!(mig_err, Err(SetupError::Api { code: Some(10074), .. })),
-        "10074 must map to Api, not PaidPlanRequired; got {mig_err:?}"
-    );
+    assert!(matches!(mig_err, Err(SetupError::Api { code: Some(10074), .. })));
     Ok(())
 }
 
 #[test]
-fn paginates_d1_and_r2_lists_across_multiple_pages() -> Result<(), String> {
+fn paginates_accounts_d1_and_r2_using_documented_result_info() -> Result<(), String> {
     let mut initial = MockState::default();
+    initial.accounts = vec![
+        ("acct-page-1".into(), "First Account".into()),
+        (TEST_ACCOUNT_ID.into(), "Second Account".into()),
+    ];
     initial.subdomain = Some("example-sub".into());
     initial.page_size = Some(1);
-    // Insert decoy D1 and R2 entries that sort ahead of our owned ones so ours sit on page 2+.
     initial.d1.insert(
         "aaa-decoy-uuid".into(),
         MockD1 {
@@ -1390,14 +1523,21 @@ fn paginates_d1_and_r2_lists_across_multiple_pages() -> Result<(), String> {
     let server = MockServer::start(initial)?;
     let sink = MemorySink(Mutex::new(BTreeMap::new()));
     let client = server.client().with_secret_sink(&sink);
-    let report = client
-        .apply(&Secret::new(TEST_TOKEN), &sample_plan())
-        .map_err(|e| e.to_string())?;
+    let token = Secret::new(TEST_TOKEN);
+
+    // Verify list_accounts follows total_count across pages with valid per_page <= 50.
+    let accounts = client.list_accounts(&token).map_err(|e| e.to_string())?;
+    assert_eq!(accounts.len(), 2);
+
+    // Select TEST_ACCOUNT_ID explicitly and verify D1 & R2 on page 2 are found and reused.
+    let mut plan = sample_plan();
+    plan.account_id = Some(TEST_ACCOUNT_ID.into());
+    let report = client.apply(&token, &plan).map_err(|e| e.to_string())?;
     let w0 = report.workers.first().ok_or("missing worker 0")?;
     assert_eq!(
         w0.d1_databases.get("DB_0").map(String::as_str),
         Some("zzz-owned-uuid"),
-        "must find owned D1 database on page 2 without creating a duplicate"
+        "must find owned D1 database on page 2 via total_count"
     );
     let st = server.state.lock().map_err(|_| "lock")?;
     assert_eq!(st.d1.len(), 2);

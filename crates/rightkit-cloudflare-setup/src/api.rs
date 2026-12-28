@@ -11,13 +11,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::SetupError;
-use crate::spec::{DurableObjectMigration, WorkerBundle};
+use crate::spec::{
+    DurableObjectMigration, WorkerBundle, PENDING_D1_BINDING, PENDING_R2_BINDING,
+};
 
 pub const DEFAULT_API_BASE_URL: &str = "https://api.cloudflare.com/client/v4";
 pub const DEFAULT_TURN_BASE_URL: &str = "https://rtc.live.cloudflare.com/v1/turn/keys";
 
 const MAX_LIST_PAGES: u32 = 100;
-const LIST_PER_PAGE: u32 = 100;
+/// Cloudflare GET /accounts allows per_page in 5..=50.
+const ACCOUNTS_PER_PAGE: u32 = 50;
+/// Cloudflare GET /d1/database allows per_page in 10..=100.
+const D1_PER_PAGE: u32 = 100;
+const R2_PER_PAGE: u32 = 100;
 
 /// Cloudflare account returned by `GET /accounts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +82,18 @@ impl WorkerSettings {
                 && b.get("bucket_name").and_then(Value::as_str) == Some(bucket_name)
         })
     }
+
+    /// Returns true if this tagged Worker recorded pending creation intent for `database_name`.
+    pub fn has_pending_d1(&self, database_name: &str) -> bool {
+        self.plain_text_var(PENDING_D1_BINDING)
+            .is_some_and(|raw| raw.split(',').any(|n| n == database_name))
+    }
+
+    /// Returns true if this tagged Worker recorded pending creation intent for `bucket_name`.
+    pub fn has_pending_r2(&self, bucket_name: &str) -> bool {
+        self.plain_text_var(PENDING_R2_BINDING)
+            .is_some_and(|raw| raw.split(',').any(|n| n == bucket_name))
+    }
 }
 
 /// D1 database summary returned by Cloudflare.
@@ -112,9 +130,9 @@ struct CfEnvelope<T> {
 #[derive(Deserialize, Default)]
 struct CfResultInfo {
     #[serde(default)]
-    page: Option<u32>,
+    count: Option<usize>,
     #[serde(default)]
-    total_pages: Option<u32>,
+    total_count: Option<usize>,
     #[serde(default)]
     cursor: Option<String>,
 }
@@ -214,9 +232,9 @@ impl CloudflareApiClient {
         Ok(result)
     }
 
-    /// List every Cloudflare account accessible to `token`, following all pages.
+    /// List every Cloudflare account accessible to `token`, following all pages (`per_page=50`).
     pub fn list_accounts(&self, token: &Secret) -> Result<Vec<CloudflareAccount>, SetupError> {
-        self.collect_paged(token, "/accounts", "list accounts")
+        self.collect_paged(token, "/accounts", ACCOUNTS_PER_PAGE, "list accounts")
     }
 
     pub fn get_workers_subdomain(
@@ -521,7 +539,7 @@ impl CloudflareApiClient {
         Ok(())
     }
 
-    /// List every D1 database in the account, following all pages.
+    /// List every D1 database in the account, following all pages (`per_page=100`).
     pub fn list_d1_databases(
         &self,
         token: &Secret,
@@ -535,6 +553,7 @@ impl CloudflareApiClient {
         let items: Vec<RawDb> = self.collect_paged(
             token,
             &format!("/accounts/{account_id}/d1/database"),
+            D1_PER_PAGE,
             "list D1 databases",
         )?;
         Ok(items
@@ -572,23 +591,6 @@ impl CloudflareApiClient {
         })
     }
 
-    pub fn delete_d1_database(
-        &self,
-        token: &Secret,
-        account_id: &str,
-        database_uuid: &str,
-    ) -> Result<(), SetupError> {
-        let _: Value = self.send_json_req(
-            token,
-            Method::Delete,
-            &format!("/accounts/{account_id}/d1/database/{database_uuid}"),
-            None,
-            "delete D1 database",
-            &[],
-        )?;
-        Ok(())
-    }
-
     pub fn query_d1(
         &self,
         token: &Secret,
@@ -623,9 +625,9 @@ impl CloudflareApiClient {
         let mut cursor: Option<String> = None;
         for _ in 0..MAX_LIST_PAGES {
             let path = match &cursor {
-                None => format!("/accounts/{account_id}/r2/buckets?per_page={LIST_PER_PAGE}"),
+                None => format!("/accounts/{account_id}/r2/buckets?per_page={R2_PER_PAGE}"),
                 Some(c) => format!(
-                    "/accounts/{account_id}/r2/buckets?per_page={LIST_PER_PAGE}&cursor={}",
+                    "/accounts/{account_id}/r2/buckets?per_page={R2_PER_PAGE}&cursor={}",
                     percent_encode_component(c)
                 ),
             };
@@ -672,24 +674,7 @@ impl CloudflareApiClient {
         Ok(())
     }
 
-    pub fn delete_r2_bucket(
-        &self,
-        token: &Secret,
-        account_id: &str,
-        name: &str,
-    ) -> Result<(), SetupError> {
-        let _: Value = self.send_json_req(
-            token,
-            Method::Delete,
-            &format!("/accounts/{account_id}/r2/buckets/{name}"),
-            None,
-            &format!("delete R2 bucket \"{name}\""),
-            &[],
-        )?;
-        Ok(())
-    }
-
-    /// List every Realtime TURN key in the account, following all pages.
+    /// List Realtime TURN keys in the account (single request; Cloudflare TURN list is unpaged).
     pub fn list_turn_keys(
         &self,
         token: &Secret,
@@ -700,12 +685,16 @@ impl CloudflareApiClient {
             uid: String,
             name: String,
         }
-        let items: Vec<RawTurnKey> = self.collect_paged(
+        let items: Option<Vec<RawTurnKey>> = self.send_json_req(
             token,
+            Method::Get,
             &format!("/accounts/{account_id}/realtime/turn_keys"),
+            None,
             "list Realtime TURN keys",
+            &[],
         )?;
         Ok(items
+            .unwrap_or_default()
             .into_iter()
             .map(|k| TurnKeyInfo {
                 uid: k.uid,
@@ -814,20 +803,27 @@ impl CloudflareApiClient {
         &self,
         token: &Secret,
         base_path: &str,
+        per_page: u32,
         operation: &str,
     ) -> Result<Vec<T>, SetupError> {
         let mut all = Vec::new();
         for page in 1..=MAX_LIST_PAGES {
             let sep = if base_path.contains('?') { '&' } else { '?' };
-            let path = format!("{base_path}{sep}page={page}&per_page={LIST_PER_PAGE}");
+            let path = format!("{base_path}{sep}page={page}&per_page={per_page}");
             let (batch, info): (Option<Vec<T>>, Option<CfResultInfo>) =
                 self.send_json_with_info(token, Method::Get, &path, None, operation, &[])?;
             let items = batch.unwrap_or_default();
-            let got_any = !items.is_empty();
+            let batch_len = items.len();
             all.extend(items);
-            let total_pages = info.as_ref().and_then(|i| i.total_pages).unwrap_or(1);
-            let current_page = info.as_ref().and_then(|i| i.page).unwrap_or(page);
-            if !got_any || current_page >= total_pages {
+            let reported_count = info.as_ref().and_then(|i| i.count).unwrap_or(batch_len);
+            if batch_len == 0 || reported_count == 0 {
+                break;
+            }
+            if let Some(total_count) = info.as_ref().and_then(|i| i.total_count) {
+                if all.len() >= total_count {
+                    break;
+                }
+            } else if batch_len < usize::try_from(per_page).unwrap_or(usize::MAX) {
                 break;
             }
         }

@@ -20,6 +20,10 @@ pub const MANAGED_TURN_KEY_UID_BINDING: &str = "RIGHTKIT_MANAGED_TURN_KEY_ID";
 pub const PENDING_TURN_KEY_UID_BINDING: &str = "RIGHTKIT_PENDING_TURN_KEY_ID";
 /// Plain-text binding recording a retired crate-created TURN key UID awaiting deletion.
 pub const PREVIOUS_TURN_KEY_UID_BINDING: &str = "RIGHTKIT_PREVIOUS_TURN_KEY_ID";
+/// Plain-text binding recording D1 database names this crate is about to create and bind.
+pub const PENDING_D1_BINDING: &str = "RIGHTKIT_PENDING_D1_NAMES";
+/// Plain-text binding recording R2 bucket names this crate is about to create and bind.
+pub const PENDING_R2_BINDING: &str = "RIGHTKIT_PENDING_R2_NAMES";
 
 pub(crate) fn is_reserved_binding_name(name: &str) -> bool {
     matches!(
@@ -28,6 +32,8 @@ pub(crate) fn is_reserved_binding_name(name: &str) -> bool {
             | MANAGED_TURN_KEY_UID_BINDING
             | PENDING_TURN_KEY_UID_BINDING
             | PREVIOUS_TURN_KEY_UID_BINDING
+            | PENDING_D1_BINDING
+            | PENDING_R2_BINDING
     )
 }
 
