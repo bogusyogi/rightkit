@@ -678,7 +678,9 @@ extra_reads = [
   "crates/rightkit-vault-sync",
 ]
 build = [
-  { cmd = "cargo build --manifest-path ../../Cargo.toml --target-dir \"$GATE_TARGET_DIR\" --locked --release -p rightkit-relay-worker -p rightkit-signal-worker -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_relay_worker.wasm", "wasm32-unknown-unknown/release/rightkit_signal_worker.wasm", "wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
+  { cmd = "cargo build --manifest-path ../../Cargo.toml --target-dir \"$GATE_TARGET_DIR\" --locked --release -p rightkit-relay-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_relay_worker.wasm"] },
+  { cmd = "cargo build --manifest-path ../../Cargo.toml --target-dir \"$GATE_TARGET_DIR\" --locked --release -p rightkit-signal-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_signal_worker.wasm"] },
+  { cmd = "cargo build --manifest-path ../../Cargo.toml --target-dir \"$GATE_TARGET_DIR\" --locked --release -p rightkit-vault-sync-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_vault_sync_worker.wasm"] },
   { cmd = "node scripts/build-dist.mjs --target-dir \"$GATE_TARGET_DIR\"" },
 ]
 tests = ["pnpm run test"]

@@ -21,6 +21,9 @@
     "registry": "https://registry.npmjs.org",
     "access": "public"
   },
+  "rightkit": {
+    "packedBy": "gate"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bogusyogi/rightkit.git",
