@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 - Additive: feature `membership`, module `membership`: `Membership` keeps a computer's place on the list of a single-owner `rightkit-vault-sync-server`. The first computer claims the server with a setup code (`claim`), a later one is listed during the approval of its key (`join`, `enrol`), and `remove` takes one off the list, after which the server refuses it at once. `hosted` answers the store, or an error while there is none, never `None`. The sign-in is one entry of the OS credential store; `forget` erases it as part of a wipe.
 - Changed: a computer that did not answer its revoke gets the wipe notice again over the link in every round, with sync off too, until it answers. Before, only its next read of the store told it, which it cannot do once the host took it off the server.

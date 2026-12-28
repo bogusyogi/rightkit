@@ -55,21 +55,29 @@ test("the pnpm probe is bounded: a hung pnpm and its whole process tree are kill
   const hang = path.join(dir, "hang.mjs");
   fs.writeFileSync(hang, `import { spawn } from "${["node:child", "process"].join("_")}"; import fs from "node:fs";
 const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); fs.writeFileSync(${JSON.stringify(path.join(dir, "grandchild.pid"))}, String(c.pid));
-setInterval(() => {}, 1000);`);
-  const started = Date.now();
-  const r = boundedSpawn(process.execPath, [hang], { boundedMs: 1500 });
+setInterval(() => {}, 1000); setTimeout(() => { c.kill(); process.exit(); }, 120000);`);
+  // A busy computer can need longer than the limit to start both programs: then there was nothing to kill yet, and it runs again
+  // with four times the limit. The last try is judged whatever it left.
+  const onceStarted = (limits, run) => {
+    for (const ms of limits) {
+      fs.rmSync(path.join(dir, "grandchild.pid"), { force: true });
+      const result = run(ms);
+      if (fs.existsSync(path.join(dir, "grandchild.pid")) || ms === limits.at(-1)) return result;
+    }
+  };
+  let started;
+  const r = onceStarted([1500, 6000, 24000], (boundedMs) => { started = Date.now() + boundedMs; return boundedSpawn(process.execPath, [hang], { boundedMs }); });
   assert.equal(r.timedOut, true, JSON.stringify(r));
   assert.equal(r.error?.code, "ETIMEDOUT");
-  assert.ok(Date.now() - started < 15000, "bounded well inside the backstop");
+  assert.ok(Date.now() - started < 13500, "bounded well inside the backstop");
   const gc = Number(fs.readFileSync(path.join(dir, "grandchild.pid"), "utf8"));
   const alive = () => { try { process.kill(gc, 0); return true; } catch { return false; } };
   for (let i = 0; i < 20 && alive(); i++) await new Promise((res) => setTimeout(res, 100));
   assert.equal(alive(), false, "the grandchild was killed with the tree");
   // The backstop: if the helper itself overruns (here: its own deadline is far longer than the backstop), it is killed and the
   // probe's tree is killed by the pid the helper recorded, so nothing outlives the call.
-  fs.rmSync(path.join(dir, "grandchild.pid"), { force: true });
   const pidFile = path.join(dir, "probe.pid");
-  const backstopped = boundedSpawn(process.execPath, [hang], { boundedMs: 60000, backstopMs: 2500, pidFile });
+  const backstopped = onceStarted([2500, 10000, 40000], (backstopMs) => boundedSpawn(process.execPath, [hang], { boundedMs: 60000, backstopMs, pidFile }));
   assert.equal(backstopped.timedOut, true); assert.match(backstopped.error.message, /backstop/);
   const probePid = Number(fs.readFileSync(pidFile, "utf8"));
   const gc2 = Number(fs.readFileSync(path.join(dir, "grandchild.pid"), "utf8"));

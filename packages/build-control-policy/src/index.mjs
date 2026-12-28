@@ -310,7 +310,7 @@ function directoryFrom(value) {
   catch { return selected; }
 }
 
-function repositoryCompilePolicy(cwd) {
+function repositoryCompilePolicy(cwd, gitTimeoutMs = GIT_TIMEOUT_MS) {
   let cursor = directoryFrom(cwd);
   const filesystemRoot = parse(cursor).root;
   for (;;) {
@@ -327,11 +327,12 @@ function repositoryCompilePolicy(cwd) {
         }
         if (existsSync(join(gitDir, 'commondir'))) gitDir = resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim());
         const origin = execFileSync('git', ['config', '--file', join(gitDir, 'config'), '--includes', '--get', 'remote.origin.url'], {
-          cwd: cursor, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2_000,
+          cwd: cursor, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: gitTimeoutMs,
         }).trim();
         orthicPublic = /^(?:https?:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])Orthic-Labs\//i.test(origin);
       }
-      catch { orthicPublic = false; }
+      // A git that did not answer in time says nothing about the repository: it is held to the public rule.
+      catch (error) { orthicPublic = error?.code === 'ETIMEDOUT'; }
       if (!orthicPublic) return Object.freeze({ root: null, compile: null, invalid: false, orthicPublic: false });
     }
     if (orthicPublic && existsSync(manifestPath)) {
@@ -348,6 +349,9 @@ function repositoryCompilePolicy(cwd) {
   }
 }
 
+/** A busy computer can need seconds to start git. */
+const GIT_TIMEOUT_MS = 10_000;
+
 export const LOCAL_BUILD_FILE = '.rightkit-local-build.json';
 
 function localBuildAllowed(root) {
@@ -363,11 +367,11 @@ function localBuildAllowed(root) {
   } catch { return false; }
 }
 
-export function githubActionsOnlyViolation(command, { cwd = process.cwd(), environment = process.env, platform = process.platform } = {}) {
+export function githubActionsOnlyViolation(command, { cwd = process.cwd(), environment = process.env, platform = process.platform, gitTimeoutMs } = {}) {
   if (typeof command !== 'string') throw new TypeError('command must be a string');
   const operation = dynamicCommandOperation(command);
   if (!operation || environment?.GITHUB_ACTIONS === 'true') return null;
-  const policy = repositoryCompilePolicy(cwd);
+  const policy = repositoryCompilePolicy(cwd, gitTimeoutMs);
   if (!policy.root) return null;
   if (policy.invalid) return `github-actions-only:invalid-policy:${operation}`;
   if (localBuildAllowed(policy.root)) return null;

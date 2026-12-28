@@ -2,6 +2,7 @@
 
 ## 0.1.5-phase1 (unreleased)
 
+- Fixed: a `git` that took longer than 2 seconds made a public repository count as private, so the local-build rule let the command through. A `git` that does not answer in time now holds the repository to the public rule, and it gets 10 seconds.
 - Fixed: the copied `rightkit-drift.mjs` skipped `-rc` pins, so the session report never listed them; it now reads them, as the release copy does. Not compiled.
 - Fixed: the copied `rightkit-drift.mjs` reads a renamed Cargo dependency by its `package` and finds a dependency written as its own table, as the release copy does.
 - Fixed (rightkit#2319): the heavy-write guard accepts `git [-C <repo>] apply <absolute patch>` in a repository on the agent volume. It still refuses `--unsafe-paths`, `--build-fake-ancestor`, an absolute or `..` `--directory`, a relative patch path and any expanded or glob argument. A literal `D=/path;` or `D=/path &&` before a redirect to `"$D/file"` on one line is accepted; the prefix form `D=/path cmd > "$D/file"` stays refused, because the shell expands the redirect with the previous value. A redirect to a variable assigned on another line is now refused: assign it on the redirect's own line, or write the literal path. The host runs this after it reinstalls the policy.
