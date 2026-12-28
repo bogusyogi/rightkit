@@ -407,19 +407,23 @@ final class PillPanelController {
     }
 
     func beginSingleClipEditing() {
+        #if !RIGHTKIT_OFFSCREEN_QA
         guard let panel else { return }
         editingReturnApp = NSWorkspace.shared.frontmostApplication
         panel.allowsKey = true
         panel.makeKeyAndOrderFront(nil)
+        #endif
     }
 
     func endSingleClipEditing() {
         guard let panel else { return }
         model.singleClipEditing = false
         panel.allowsKey = false
+        #if !RIGHTKIT_OFFSCREEN_QA
         panel.resignKey()
         editingReturnApp?.activate(options: [.activateIgnoringOtherApps])
         editingReturnApp = nil
+        #endif
     }
 
     func syncLevelDriver() {
