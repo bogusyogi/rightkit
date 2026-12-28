@@ -26,7 +26,7 @@ const BODY_BYTES: usize = 8 * 1024;
 const SYNC_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What a text is, and so which switch covers it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Note,
@@ -43,6 +43,12 @@ pub struct Sources {
 }
 
 impl Sources {
+    pub const ALL: Sources = Sources {
+        notes: true,
+        snippets: true,
+        clipboard: true,
+    };
+
     pub fn any(self) -> bool {
         self.notes || self.snippets || self.clipboard
     }
@@ -113,6 +119,10 @@ struct Row {
 pub struct Index {
     pipeline: String,
     rows: BTreeMap<String, Row>,
+    /// Halvings of the batch after requests without an answer.
+    smaller: u32,
+    /// Digests of texts that had no answer even alone; the others go first.
+    unanswered: BTreeSet<String>,
 }
 
 impl Index {
@@ -141,7 +151,7 @@ impl Index {
             .collect();
         let keys: BTreeSet<&str> = wanted.iter().map(|text| text.key).collect();
         self.rows.retain(|key, _| keys.contains(key.as_str()));
-        let stale: Vec<(&Text<'_>, String)> = wanted
+        let mut stale: Vec<(&Text<'_>, String)> = wanted
             .into_iter()
             .map(|text| (text, sha256_bytes(text.body.as_bytes())))
             .filter(|(text, digest)| {
@@ -153,15 +163,26 @@ impl Index {
         for (text, _) in &stale {
             self.rows.remove(text.key);
         }
-        let now = &stale[..stale.len().min(batch)];
+        self.unanswered
+            .retain(|digest| stale.iter().any(|(_, d)| d == digest));
+        stale.sort_by_key(|(_, digest)| self.unanswered.contains(digest));
+        let size = (batch >> self.smaller.min(usize::BITS - 1)).max(batch.min(1));
+        let now = &stale[..stale.len().min(size)];
         if now.is_empty() {
             return Some(stale.len());
         }
         let bodies: Vec<&str> = now.iter().map(|(text, _)| text.body).collect();
-        let answer = embed(&bodies, Role::Document)?;
-        if answer.vectors.len() != now.len() {
+        let answer =
+            embed(&bodies, Role::Document).filter(|answer| answer.vectors.len() == now.len());
+        let Some(answer) = answer else {
+            if let [(_, digest)] = now {
+                self.unanswered.insert(digest.clone());
+            } else {
+                self.smaller += 1;
+            }
             return None;
-        }
+        };
+        self.smaller = self.smaller.saturating_sub(1);
         let changed = answer.pipeline != self.pipeline && !self.pipeline.is_empty();
         if changed {
             self.rows.clear();
@@ -225,29 +246,23 @@ fn cosine(a: &[f32], b: &[f32]) -> Option<f32> {
     (norms > 0.0).then(|| dot / norms.sqrt())
 }
 
-/// The related keys to list under the name results: those not already shown by name. The name
-/// results are not reordered, so a name hit always stays above a meaning hit.
-pub fn below<'a>(names: impl IntoIterator<Item = &'a str>, related: Vec<String>) -> Vec<String> {
-    let shown: BTreeSet<&str> = names.into_iter().collect();
-    related
-        .into_iter()
-        .filter(|key| !shown.contains(key.as_str()))
-        .collect()
-}
-
-/// Which keystroke a pending second-lane run belongs to. The host takes a ticket after each
-/// keystroke and drops any answer whose ticket is no longer current.
-#[derive(Debug, Default)]
-pub struct Keystrokes(std::sync::atomic::AtomicU64);
-
-impl Keystrokes {
-    pub fn next(&self) -> u64 {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+/// What the host sends its engine's one route, or `None` when the second lane should not run.
+/// `texts` is called only when it should, and a private text is left out of the request.
+pub fn request<'a, T: AsRef<[Text<'a>]>>(
+    query: &str,
+    names: &[String],
+    texts: impl FnOnce() -> T,
+) -> Option<serde_json::Value> {
+    if !eligible(Sources::ALL, query, names.iter().map(String::as_str)) {
+        return None;
     }
-
-    pub fn current(&self, ticket: u64) -> bool {
-        self.0.load(std::sync::atomic::Ordering::SeqCst) == ticket
-    }
+    let texts: Vec<_> = texts()
+        .as_ref()
+        .iter()
+        .filter(|text| !text.private)
+        .map(|text| serde_json::json!({ "key": text.key, "kind": text.kind, "body": text.body }))
+        .collect();
+    Some(serde_json::json!({ "query": query, "names": names, "texts": texts }))
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -292,11 +307,7 @@ pub fn answer(
         *held = None;
         return serde_json::json!({ "keys": [] });
     }
-    let sources = Sources {
-        notes: true,
-        snippets: true,
-        clipboard: true,
-    };
+    let sources = Sources::ALL;
     if !eligible(sources, &sent.query, sent.names.iter().map(String::as_str)) {
         return serde_json::json!({ "keys": [] });
     }
@@ -332,11 +343,7 @@ pub fn answer(
 mod tests {
     use super::*;
 
-    const ALL: Sources = Sources {
-        notes: true,
-        snippets: true,
-        clipboard: true,
-    };
+    const ALL: Sources = Sources::ALL;
 
     fn note<'a>(key: &'a str, body: &'a str) -> Text<'a> {
         Text {
@@ -414,14 +421,36 @@ mod tests {
     }
 
     #[test]
-    fn related_never_repeats_or_displaces_a_name_hit_and_a_keystroke_cancels() {
-        let related = vec!["note:a".to_string(), "note:b".to_string()];
-        assert_eq!(below(["app:x", "note:a"], related), ["note:b"]);
-        let keys = Keystrokes::default();
-        let ticket = keys.next();
-        assert!(keys.current(ticket));
-        keys.next();
-        assert!(!keys.current(ticket));
+    fn a_request_reads_nothing_after_a_name_hit_and_never_holds_a_private_text() {
+        let named = ["Google Chrome".to_string()];
+        let read = || -> Vec<Text<'static>> { panic!("the texts were read") };
+        assert!(request("chrome", &named, read).is_none());
+        let mut secret = note("clip:b", "hidden");
+        secret.private = true;
+        let sent = request("tax letter", &named, || [note("note:a", "one"), secret]);
+        assert_eq!(
+            sent,
+            Some(serde_json::json!({
+                "query": "tax letter", "names": ["Google Chrome"],
+                "texts": [{"key": "note:a", "kind": "note", "body": "one"}],
+            }))
+        );
+    }
+
+    #[test]
+    fn a_computer_too_slow_for_a_full_batch_still_gets_through_its_texts() {
+        let keys: Vec<String> = (0..12).map(|n| format!("note:{n}")).collect();
+        let bodies: Vec<String> = (0..12).map(|n| format!("text {n}")).collect();
+        let texts: Vec<Text<'_>> = keys.iter().zip(&bodies).map(|(k, b)| note(k, b)).collect();
+        let mut index = Index::default();
+        for _ in 0..40 {
+            index.sync(ALL, &texts, 8, &mut |t, _| {
+                (t.len() <= 2 && !t.contains(&"text 0"))
+                    .then(|| answer("p", t))
+                    .flatten()
+            });
+        }
+        assert_eq!(index.len(), 11);
     }
 
     #[test]

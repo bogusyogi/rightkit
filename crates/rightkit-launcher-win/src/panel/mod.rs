@@ -199,6 +199,9 @@ pub enum Kept {
     Chat(String),
 }
 
+/// Builds rows on a worker thread.
+pub type RowsJob<A> = Box<dyn FnOnce() -> Vec<Row<A>> + Send>;
+
 /// One result.
 #[derive(Clone)]
 pub struct Row<A> {
@@ -365,7 +368,7 @@ pub trait ListHost: Send + 'static {
         _config: &Config,
         _query: &str,
         _listed: &[Row<Self::Action>],
-    ) -> Option<Box<dyn FnOnce() -> Vec<Row<Self::Action>> + Send>> {
+    ) -> Option<RowsJob<Self::Action>> {
         None
     }
 
