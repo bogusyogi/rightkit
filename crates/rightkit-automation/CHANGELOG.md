@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.18
+- Fixed, macOS: a long paste into an empty rich editor could stay unconfirmed because the editor kept answering with its old value. The whole text range of the same editor now also counts, when the editor was blank before and holds exactly the pasted text.
+
 ## 0.7.17
 - Separate ordinary paste field readability from retained focus identity on macOS. Known password fields still refuse paste.
 
