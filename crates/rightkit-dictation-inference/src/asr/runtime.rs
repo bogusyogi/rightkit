@@ -161,6 +161,37 @@ fn onnx_alignment_accepted(mean: f32) -> bool {
     mean.is_finite() && mean >= -6.8
 }
 
+// A full 14 s window makes the recurrent decoder replay unrelated speech before
+// searching for Send. Keep 35 frames (2.8 s) only if the complete search region
+// and eight preceding frames fit. Leave short clips and earlier onsets alone.
+#[cfg(any(test, target_os = "windows"))]
+fn send_alignment_offset(command: &str, samples: usize, earliest_sec: f32) -> usize {
+    const FRAME: usize = 1_280;
+    const FULL: usize = 14 * 16_000;
+    const OFFSET: usize = FULL - 35 * FRAME;
+    if command == "zephyr send"
+        && samples == FULL
+        && earliest_sec.is_finite()
+        && earliest_sec >= (OFFSET + 8 * FRAME) as f32 / 16_000.0
+        && earliest_sec < 14.0
+    {
+        OFFSET
+    } else {
+        0
+    }
+}
+
+#[test]
+fn send_window_preserves_frame_grid_and_search_context() {
+    assert_eq!(
+        send_alignment_offset("zephyr send", 224_000, 11.880_062),
+        179_200
+    );
+    assert_eq!(send_alignment_offset("zephyr stop", 224_000, 11.88), 0);
+    assert_eq!(send_alignment_offset("zephyr send", 223_999, 11.88), 0);
+    assert_eq!(send_alignment_offset("zephyr send", 224_000, 11.83), 0);
+    assert_eq!(send_alignment_offset("zephyr send", 224_000, f32::NAN), 0);
+}
 #[cfg(target_os = "windows")]
 fn align_onnx_control_suffix(
     model: &mut OnnxAsr,
@@ -194,6 +225,10 @@ fn align_onnx_control_suffix(
     if command.trim().is_empty() {
         return Err("command must be non-empty".to_string());
     }
+    let offset = send_alignment_offset(command, conditioned_audio.len(), earliest_sec);
+    let offset_sec = offset as f32 / 16_000.0;
+    let conditioned_audio = &conditioned_audio[offset..];
+    let earliest_sec = earliest_sec - offset_sec;
     let ids =
         rightkit_asr::parakeet_core::bias::encode_phrase_greedy(model.vocab_pieces(), command)
             .ok_or_else(|| "command has no token encoding".to_string())?;
@@ -357,7 +392,7 @@ fn align_onnx_control_suffix(
                         let (boundary_frame, boundary_score) =
                             skipped_candidate.unwrap_or((frame, lp[first_token]));
                         return Ok(crate::control_cleanup::Alignment {
-                            boundary_sec: boundary_frame as f32 * FRAME_SEC,
+                            boundary_sec: offset_sec + boundary_frame as f32 * FRAME_SEC,
                             accepted: true,
                             method: "onnx_fast",
                             score: boundary_score,
@@ -463,7 +498,7 @@ fn align_onnx_control_suffix(
     };
     let accepted = onnx_alignment_accepted(score);
     Ok(crate::control_cleanup::Alignment {
-        boundary_sec: boundary as f32 * FRAME_SEC,
+        boundary_sec: offset_sec + boundary as f32 * FRAME_SEC,
         accepted,
         method: "onnx_forced_suffix",
         score,
