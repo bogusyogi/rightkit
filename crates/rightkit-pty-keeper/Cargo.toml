@@ -1,0 +1,26 @@
+[package]
+publish = false
+name = "rightkit-pty-keeper"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Keeps named shell sessions on rightkit-pty in the user's own process so a lost connection can resume them; ConPTY on Windows."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["pty", "conpty", "terminal", "session"]
+categories = ["command-line-utilities"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[package.metadata.rightkit]
+continuous = true
+continuous_reason = "thread-spawn/listener: only while the host holds a Server, one accept thread on a current-user-only local socket or pipe, at most 16 connections of two threads each; runtime-builder: one private tokio runtime with one worker; at most 8 sessions, each one rightkit-pty child, a 512 KiB scrollback and three tasks that end with the child; Drop of the Server ends every session"
+
+[lib]
+name = "rightkit_pty_keeper"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-pty = { version = "0.1.4", path = "../rightkit-pty" }
+rightkit-daemon = { version = "0.9.13", path = "../rightkit-daemon", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "sync", "macros"] }
