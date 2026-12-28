@@ -5278,6 +5278,8 @@ mod rightkit_windows_context_tests {
         // Create the production runtime/handle graph, without a visible window.
         let mut builder = EventLoopBuilder::<Message<()>>::with_user_event();
         builder.with_any_thread(true);
+        // Becoming DPI aware changes the whole process, under the window tests that run beside this one.
+        builder.with_dpi_aware(false);
         let runtime = Wry::init(builder.build()).expect("native Windows event loop");
         assert!(runtime.context.run_threaded(|main| main.is_some()));
         assert_eq!(Arc::strong_count(&runtime._window_target), 1);
