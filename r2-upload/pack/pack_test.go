@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 	"golang.org/x/crypto/blake2b"
 	"golang.org/x/crypto/scrypt"
 )
@@ -145,12 +146,12 @@ func TestSavedNotarySignInComesBeforeTheTerminals(t *testing.T) {
 	t.Setenv("APPLE_API_KEY_PATH", "/gone.p8")
 	t.Setenv("APPLE_API_KEY", "id")
 	t.Setenv("APPLE_API_ISSUER", "issuer")
-	accounts := notaryAccounts()
+	accounts := sign.NotaryAccounts()
 	if len(accounts) != 2 || accounts[0][0] != "--keychain-profile" || accounts[1][0] != "--key" {
 		t.Errorf("signs in with %v", accounts)
 	}
 	t.Setenv("APPLE_API_ISSUER", "")
-	if accounts := notaryAccounts(); len(accounts) != 1 {
+	if accounts := sign.NotaryAccounts(); len(accounts) != 1 {
 		t.Errorf("half of a CI sign-in was used: %v", accounts)
 	}
 }

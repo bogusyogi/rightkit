@@ -69,6 +69,8 @@
 /swift/RightKitSwift/Sources/RightKitCloudSync/CloudKitSyncTransport.swift -text
 # Shell scripts run under bash on every runner, including Windows: always LF.
 *.sh text eol=lf
+# A published file with both kinds of line ending: it stays as it is.
+r2-upload/direct/templates/install.ps1 -text
 # CI contracts & workflow bytes must match native checkouts & hosted runners.
 /scripts/ci/*.mjs text eol=lf
 /.github/workflows/*.yml text eol=lf

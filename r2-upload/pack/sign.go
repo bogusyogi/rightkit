@@ -1,78 +1,18 @@
 package pack
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
-	"debug/macho"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
-	"time"
+
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
-
-const (
-	developerID = "Developer ID Application: Adrian D'souza (6KLGD3LLKF)"
-	team        = "6KLGD3LLKF"
-	quick       = 5 * time.Minute
-)
-
-// run gives what a command printed. A command that waits for something nobody will answer is stopped, not waited for.
-func run(limit time.Duration, name string, args ...string) (string, error) {
-	return runIn("", limit, name, args...)
-}
-
-func runIn(folder string, limit time.Duration, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	command := exec.CommandContext(ctx, name, args...)
-	command.Dir = folder
-	command.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
-	command.WaitDelay = 5 * time.Second
-	var out, problem bytes.Buffer
-	command.Stdout, command.Stderr = &out, &problem
-	err := command.Run()
-	if ctx.Err() != nil {
-		err = fmt.Errorf("gave no answer in %s", limit)
-	}
-	if err != nil {
-		return out.String(), fmt.Errorf("%s %s: %w: %s", filepath.Base(name), args[0], err, strings.TrimSpace(problem.String()+out.String()))
-	}
-	return out.String(), nil
-}
-
-// signer signs with one identity. Tests use "-", which signs without a certificate and so without Apple's timestamp.
-type signer struct{ identity string }
-
-func (s signer) real() bool { return s.identity != "-" }
-
-func (s signer) sign(path string, args ...string) error {
-	if s.real() {
-		args = append(args, "--timestamp")
-	}
-	_, err := run(quick, "/usr/bin/codesign", append(append([]string{"--force", "--sign", s.identity}, args...), path)...)
-	return err
-}
-
-// try signs a throwaway program, so a missing certificate or a locked keychain is known before any work is done.
-func (s signer) try(scratch string) error {
-	trial := filepath.Join(scratch, "trial")
-	if _, err := run(quick, "/bin/cp", "/usr/bin/true", trial); err != nil {
-		return err
-	}
-	defer os.Remove(trial)
-	if err := s.sign(trial); err != nil {
-		return fmt.Errorf("this Mac cannot sign (over SSH the keychain is locked; a CI job must first add the certificate): %w", err)
-	}
-	return nil
-}
 
 // programsIn lists what has to be signed, by path inside the app with "/", innermost first: a signature covers everything
 // inside it. "." is the app itself.
@@ -95,7 +35,7 @@ func programsIn(app string) ([]string, error) {
 			case extension == ".framework":
 				found = append(found, inside)
 			case slices.Contains([]string{".app", ".appex", ".xpc", ".bundle", ".plugin"}, extension) && missing == nil:
-				about, err := readPlist(plist)
+				about, err := sign.ReadPlist(plist)
 				if err != nil {
 					return err
 				}
@@ -107,7 +47,7 @@ func programsIn(app string) ([]string, error) {
 			}
 			return nil
 		}
-		if entry.Type().IsRegular() && isMachO(path) {
+		if entry.Type().IsRegular() && sign.IsMachO(path) {
 			found = append(found, inside)
 		}
 		return nil
@@ -131,20 +71,8 @@ func programsIn(app string) ([]string, error) {
 	return found, nil
 }
 
-func isMachO(path string) bool {
-	if fat, err := macho.OpenFat(path); err == nil {
-		fat.Close()
-		return true
-	}
-	thin, err := macho.Open(path)
-	if err == nil {
-		thin.Close()
-	}
-	return err == nil
-}
-
 // signApp signs everything in the app and then reads back what customers will get.
-func (s signer) signApp(app string, mac *Mac) error {
+func signApp(s sign.Signer, app string, mac *Mac) error {
 	programs, err := programsIn(app)
 	if err != nil {
 		return err
@@ -163,15 +91,15 @@ func (s signer) signApp(app string, mac *Mac) error {
 		if name := mac.Identifiers[p]; name != "" {
 			args = append(args, "--identifier", name)
 		}
-		if err = errors.Join(err, s.sign(filepath.Join(app, p), args...)); err != nil {
+		if err = errors.Join(err, s.Sign(filepath.Join(app, p), args...)); err != nil {
 			return err
 		}
 	}
-	if _, err := run(quick, "/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", app); err != nil {
+	if _, err := sign.Run(sign.Quick, "/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", app); err != nil {
 		return err
 	}
 	for _, p := range programs {
-		if err := s.check(filepath.Join(app, p), mac.Entitlements[p], mac.Identifiers[p], true); err != nil {
+		if err := s.Check(filepath.Join(app, p), mac.Entitlements[p], mac.Identifiers[p], true); err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
 	}
@@ -191,7 +119,7 @@ func checkSigningSettings(app string, mac *Mac, programs []string) error {
 		if mac.Entitlements[p] != "" {
 			continue
 		}
-		has, err := entitlementsOf(filepath.Join(app, p))
+		has, err := sign.EntitlementsOf(filepath.Join(app, p))
 		if err != nil {
 			return err
 		}
@@ -230,87 +158,10 @@ func hashLists(app string, lists []string, write bool) error {
 	return nil
 }
 
-// check reads a signature back from the file itself.
-func (s signer) check(path, plist, identifier string, runtime bool) error {
-	_, about, err := describe(path)
-	if err != nil {
-		return err
-	}
-	if s.real() {
-		for _, want := range []string{"\nAuthority=" + developerID + "\n", "\nTeamIdentifier=" + team + "\n", "\nTimestamp="} {
-			if !strings.Contains(about, want) {
-				return fmt.Errorf("its signature has no %s", strings.TrimSpace(want))
-			}
-		}
-	}
-	if runtime && !strings.Contains(about, "runtime)") {
-		return errors.New("is signed without the hardened runtime, which Apple requires")
-	}
-	if identifier != "" && !strings.Contains(about, "\nIdentifier="+identifier+"\n") {
-		return fmt.Errorf("is not signed as %s", identifier)
-	}
-	if plist == "" {
-		return nil
-	}
-	want, err := readPlist(plist)
-	if err != nil {
-		return err
-	}
-	has, err := entitlementsOf(path)
-	if err == nil && !reflect.DeepEqual(has, want) {
-		err = fmt.Errorf("does not have the entitlements in %s", plist)
-	}
-	return err
-}
-
-// describe gives codesign's text about a file. Something never signed is not an error.
-func describe(path string) (signed bool, about string, err error) {
-	command := exec.Command("/usr/bin/codesign", "-dvv", path)
-	out, err := command.CombinedOutput()
-	if err != nil && strings.Contains(string(out), "not signed at all") {
-		return false, "", nil
-	}
-	if err != nil {
-		return false, "", fmt.Errorf("codesign -dvv: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return true, "\n" + string(out), nil
-}
-
-func entitlementsOf(path string) (map[string]any, error) {
-	signed, _, err := describe(path)
-	if err != nil || !signed {
-		return nil, err
-	}
-	text, err := run(quick, "/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", path)
-	if err != nil || strings.TrimSpace(strings.Trim(text, "\x00")) == "" {
-		return nil, err
-	}
-	file, err := os.CreateTemp("", "right-package-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(file.Name())
-	_, err = file.WriteString(strings.Trim(text, "\x00"))
-	if err = errors.Join(err, file.Close()); err != nil {
-		return nil, err
-	}
-	return readPlist(file.Name())
-}
-
-func readPlist(path string) (map[string]any, error) {
-	text, err := run(quick, "/usr/bin/plutil", "-convert", "json", "-o", "-", path)
-	if err != nil {
-		return nil, err
-	}
-	var out map[string]any
-	err = json.Unmarshal([]byte(text), &out)
-	return out, err
-}
-
 type info struct{ Name, Version, Program string }
 
 func readInfo(app string) (info, error) {
-	plist, err := readPlist(filepath.Join(app, "Contents", "Info.plist"))
+	plist, err := sign.ReadPlist(filepath.Join(app, "Contents", "Info.plist"))
 	if err != nil {
 		return info{}, err
 	}
