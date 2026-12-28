@@ -139,8 +139,9 @@ pub fn exception_bridge_smoke() -> Result<String, String> {
 
 /// One loaded CoreML model stage on the ANE+CPU.
 pub struct Stage {
-    model: Retained<MLModel>,
-    compute_profile: &'static str,
+    model: RefCell<Retained<MLModel>>,
+    load_path: PathBuf,
+    compute_profile: std::cell::Cell<&'static str>,
     compile_cache: &'static str,
     // Owned by stage so reload/drop releases every retained array, even when
     // stage moves between loader & consumer threads. Stage is not Sync.
@@ -157,6 +158,31 @@ pub struct Stage {
 unsafe impl Send for Stage {}
 
 impl Stage {
+    // Retry only prediction errors, before handing any result to the decoder.
+    // The same provider holds the exact inputs, including recurrent state.
+    fn recover_prediction<T>(
+        &self,
+        mut run: impl FnMut(&Retained<MLModel>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let first = run(&self.model.borrow());
+        let Err(error) = first else { return first };
+        if self.compute_profile() == "cpu_only"
+            || !["prediction: ", "batch prediction: ", "feature batch: "]
+                .iter()
+                .any(|prefix| error.starts_with(prefix))
+        {
+            return Err(error);
+        }
+        let cpu = Self::load_cpu_only(&self.load_path)
+            .map_err(|reason| format!("{error}; CPU reload: {reason}"))?;
+        let model = cpu.model.into_inner();
+        let output = run(&model).map_err(|reason| format!("{error}; CPU retry: {reason}"))?;
+        tracing::warn!(profile = self.compute_profile(), %error, "CoreML stage recovered on CPU");
+        self.model.replace(model);
+        self.compute_profile.set("cpu_only");
+        Ok(output)
+    }
+
     /// Independent fixed-shape providers; API batching never shares recurrent state.
     pub fn predict_feature_batch(
         &self,
@@ -195,24 +221,28 @@ impl Stage {
                 .map(|n| std::ffi::CString::new(*n).map_err(|e| e.to_string()))
                 .collect::<Result<_, _>>()?;
             let name_ptrs: Vec<_> = names.iter().map(|n| n.as_ptr()).collect();
-            let mut error = std::ptr::null_mut();
-            let mut exception = std::ptr::null_mut();
-            let result = rightkit_dictation_coreml_feature_batch(
-                Retained::as_ptr(&self.model).cast_mut().cast(),
-                Retained::as_ptr(&providers).cast_mut().cast(),
-                name_ptrs.as_ptr(),
-                names.len(),
-                &mut error,
-                &mut exception,
-            );
-            if !exception.is_null() {
-                let description = Retained::<NSString>::from_raw(exception.cast()).unwrap();
-                return Err(format!("feature batch exception: {description}"));
-            }
-            if !error.is_null() {
-                let error = Retained::<objc2_foundation::NSError>::from_raw(error.cast()).unwrap();
-                return Err(format!("feature batch: {}", nserr(&error)));
-            }
+            let result = self.recover_prediction(|model| {
+                let mut error = std::ptr::null_mut();
+                let mut exception = std::ptr::null_mut();
+                let result = rightkit_dictation_coreml_feature_batch(
+                    Retained::as_ptr(model).cast_mut().cast(),
+                    Retained::as_ptr(&providers).cast_mut().cast(),
+                    name_ptrs.as_ptr(),
+                    names.len(),
+                    &mut error,
+                    &mut exception,
+                );
+                if !exception.is_null() {
+                    let description = Retained::<NSString>::from_raw(exception.cast()).unwrap();
+                    return Err(format!("feature batch exception: {description}"));
+                }
+                if !error.is_null() {
+                    let error =
+                        Retained::<objc2_foundation::NSError>::from_raw(error.cast()).unwrap();
+                    return Err(format!("feature batch: {}", nserr(&error)));
+                }
+                Ok(result)
+            })?;
             let arrays =
                 Retained::<objc2_foundation::NSArray<MLMultiArray>>::from_raw(result.cast())
                     .ok_or("feature batch returned no result")?;
@@ -283,8 +313,9 @@ impl Stage {
             let model = MLModel::modelWithContentsOfURL_configuration_error(&url, &config)
                 .map_err(|e| format!("load {}: {}", load_path.display(), nserr(&e)))?;
             Ok(Self {
-                model,
-                compute_profile,
+                model: RefCell::new(model),
+                load_path,
+                compute_profile: std::cell::Cell::new(compute_profile),
                 compile_cache,
                 output_backings: RefCell::new(HashMap::new()),
                 output_backings_enabled: false,
@@ -316,7 +347,7 @@ impl Stage {
     }
 
     pub fn compute_profile(&self) -> &'static str {
-        self.compute_profile
+        self.compute_profile.get()
     }
 
     pub fn compile_cache(&self) -> &'static str {
@@ -326,7 +357,7 @@ impl Stage {
     /// Output feature names, in dictionary order.
     pub fn output_names(&self) -> Vec<String> {
         unsafe {
-            let desc = self.model.modelDescription();
+            let desc = self.model.borrow().modelDescription();
             let by_name = desc.outputDescriptionsByName();
             by_name.allKeys().iter().map(|k| k.to_string()).collect()
         }
@@ -335,7 +366,7 @@ impl Stage {
     /// Input feature names, in dictionary order.
     pub fn input_names(&self) -> Vec<String> {
         unsafe {
-            let desc = self.model.modelDescription();
+            let desc = self.model.borrow().modelDescription();
             let by_name = desc.inputDescriptionsByName();
             by_name.allKeys().iter().map(|k| k.to_string()).collect()
         }
@@ -353,7 +384,7 @@ impl Stage {
     /// names sort into spec/declaration order).
     pub fn outputs_by_shape(&self, want: &[usize]) -> Vec<String> {
         unsafe {
-            let desc = self.model.modelDescription();
+            let desc = self.model.borrow().modelDescription();
             let by_name = desc.outputDescriptionsByName();
             let mut hits: Vec<String> = Vec::new();
             for key in by_name.allKeys().iter() {
@@ -490,7 +521,7 @@ impl Stage {
                     }
 
                     let result = prediction_with_output_backings(
-                        &self.model,
+                        &self.model.borrow(),
                         provider_ptr,
                         out_names,
                         &backings,
@@ -509,12 +540,14 @@ impl Stage {
                             error,
                             "CoreML output backing probe unavailable; using normal prediction"
                         );
-                        let result = prediction_default(&self.model, provider_ptr)?;
+                        let result = self
+                            .recover_prediction(|model| prediction_default(model, provider_ptr))?;
                         (result, Vec::new())
                     }
                 }
             } else {
-                let result = prediction_default(&self.model, provider_ptr)?;
+                let result =
+                    self.recover_prediction(|model| prediction_default(model, provider_ptr))?;
                 (result, Vec::new())
             };
             // SAFETY: the Objective-C bridge's result is declared
@@ -548,7 +581,7 @@ impl Stage {
 
     fn output_backing_spec(&self, name: &str) -> Result<(Vec<usize>, OutputBackingKind), String> {
         unsafe {
-            let desc = self.model.modelDescription();
+            let desc = self.model.borrow().modelDescription();
             let outputs = desc.outputDescriptionsByName();
             let key = NSString::from_str(name);
             let feature = outputs
@@ -590,27 +623,30 @@ impl Stage {
             .map(|array| Retained::as_ptr(array).cast_mut().cast())
             .collect();
         unsafe {
-            let mut error = std::ptr::null_mut();
-            let mut exception = std::ptr::null_mut();
-            let result = rightkit_dictation_coreml_joint_batch(
-                Retained::as_ptr(&self.model).cast_mut().cast(),
-                encoder_ptrs.as_mut_ptr(),
-                Retained::as_ptr(decoder).cast_mut().cast(),
-                encoder_ptrs.len(),
-                output.as_ptr(),
-                &mut error,
-                &mut exception,
-            );
-            if !exception.is_null() {
-                let description = Retained::<NSString>::from_raw(exception.cast())
-                    .expect("batch bridge returned a non-null exception description");
-                return Err(format!("batch prediction exception: {description}"));
-            }
-            if !error.is_null() {
-                let error = Retained::<objc2_foundation::NSError>::from_raw(error.cast())
-                    .expect("batch bridge returned a non-null NSError");
-                return Err(format!("batch prediction: {}", nserr(&error)));
-            }
+            let result = self.recover_prediction(|model| {
+                let mut error = std::ptr::null_mut();
+                let mut exception = std::ptr::null_mut();
+                let result = rightkit_dictation_coreml_joint_batch(
+                    Retained::as_ptr(model).cast_mut().cast(),
+                    encoder_ptrs.as_mut_ptr(),
+                    Retained::as_ptr(decoder).cast_mut().cast(),
+                    encoder_ptrs.len(),
+                    output.as_ptr(),
+                    &mut error,
+                    &mut exception,
+                );
+                if !exception.is_null() {
+                    let description = Retained::<NSString>::from_raw(exception.cast())
+                        .expect("batch bridge returned a non-null exception description");
+                    return Err(format!("batch prediction exception: {description}"));
+                }
+                if !error.is_null() {
+                    let error = Retained::<objc2_foundation::NSError>::from_raw(error.cast())
+                        .expect("batch bridge returned a non-null NSError");
+                    return Err(format!("batch prediction: {}", nserr(&error)));
+                }
+                Ok(result)
+            })?;
             let arrays =
                 Retained::<objc2_foundation::NSArray<MLMultiArray>>::from_raw(result.cast())
                     .ok_or_else(|| "batch prediction returned no result".to_string())?;
@@ -804,5 +840,32 @@ fn compiled_model_cache_path(path: &Path) -> PathBuf {
         cache_dir.join(format!("{stem}-{hash}.mlmodelc"))
     } else {
         path.with_extension("mlmodelc")
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_reuses_real_input_and_stays_on_cpu() {
+    use crate::coreml::{ml_f16, ml_i32, read_f16};
+    let Some(dir) = std::env::var_os("RIGHTKIT_TEST_ULTRA_MODELS").map(PathBuf::from) else {
+        return;
+    };
+    let audio: Vec<f32> = (0..240000).map(|i| (i as f32 * 0.04).sin() * 0.2).collect();
+    let x = ml_f16(&[1, 240000], &audio[..240000]).unwrap();
+    let n = ml_i32(&[1], &[240000]).unwrap();
+    let input = [("audio", &x), ("audio_len", &n)];
+    let mel = dir.join("MelSpectrogram.mlmodelc");
+    let reference = Stage::load_cpu_only(&mel).unwrap();
+    let out = reference.output_names().remove(0);
+    let expected = read_f16(&reference.predict(&input, &out).unwrap());
+    let mut stage =
+        Stage::load_with_compute_profile(&dir.join("Joint.mlmodelc"), "cpu_gpu").unwrap();
+    // A real incompatible primary returns a Core ML NSError on valid mel inputs.
+    assert!(stage.predict(&input, &out).is_err());
+    stage.load_path = mel;
+    for _ in 0..2 {
+        let actual = read_f16(&stage.predict(&input, &out).unwrap());
+        assert!(actual == expected);
+        assert_eq!(stage.compute_profile(), "cpu_only");
     }
 }

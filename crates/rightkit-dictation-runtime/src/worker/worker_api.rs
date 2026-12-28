@@ -962,6 +962,8 @@ pub(crate) fn spawn_worker_with_clock(
     std::thread::Builder::new()
         .name("hr-engine-worker".to_string())
         .spawn(move || {
+            #[cfg(target_os = "macos")]
+            rightkit_automation::desktop::macos::promote_thread_qos();
             worker_main(
                 models_dir,
                 ep,

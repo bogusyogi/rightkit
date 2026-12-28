@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Retry failed accelerator predictions once on CPU & confirm pending voice commands in shorter context.
+
 ## 0.3.2
 
 - Use canonical English filler removal on raw file text & timed words together. Regenerate captions from the retained timestamps.
