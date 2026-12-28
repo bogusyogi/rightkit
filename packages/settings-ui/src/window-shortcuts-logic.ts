@@ -21,6 +21,8 @@ export interface WindowShortcutState {
 export interface WindowManagementState {
   enabled: boolean;
   actions: WindowShortcutState[];
+  /** The display sleep shortcut, `display.sleep`; absent from a host without it. */
+  displayOff?: { shortcut: string; display: string; error: string };
 }
 
 export interface AppReference {

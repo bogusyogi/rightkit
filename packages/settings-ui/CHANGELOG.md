@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive: `WindowManagementState.displayOff`, the display sleep shortcut.
+
 ## 0.9.2
 
 - Fixed: `useLauncherDraft` dropped text typed after Save when the saved copy came back. A draft with unsaved edits is now kept, also after a failed Save and when the saved lists change elsewhere; then `outsideChanged` is true, the next `save` returns false without writing, and `reload` takes the saved copy. A host should show `outsideChanged`. Not compiled.
