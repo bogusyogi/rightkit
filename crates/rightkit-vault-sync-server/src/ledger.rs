@@ -15,7 +15,8 @@ pub const LEDGER_SCHEMA_SQL: &str =
     include_str!("../../rightkit-vault-sync-worker/migrations/0006_file_ledger.sql");
 
 /// `?1 app, ?2 account, ?3 id, ?4 size, ?5 sha256, ?6 now, ?7 byte cap, ?8 file cap`.
-/// One statement, so parallel uploads cannot pass the caps together.
+/// One statement, so parallel uploads cannot pass the caps together. A committed row is left as
+/// it is: another upload of that id may have finished since this one looked.
 pub const RESERVE_SQL: &str = "
 INSERT INTO v2_files (app, account_id, id, size, sha256, state, at, expires_at)
 SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, NULL
@@ -24,7 +25,10 @@ WHERE COALESCE((SELECT bytes FROM v2_file_usage WHERE app = ?1 AND account_id = 
   AND (EXISTS (SELECT 1 FROM v2_files WHERE app = ?1 AND account_id = ?2 AND id = ?3)
        OR COALESCE((SELECT files FROM v2_file_usage WHERE app = ?1 AND account_id = ?2), 0) < ?8)
 ON CONFLICT (app, account_id, id) DO UPDATE SET
-  size = MAX(size, excluded.size), sha256 = excluded.sha256, state = 0, at = excluded.at, expires_at = NULL";
+  size = CASE state WHEN 0 THEN MAX(size, excluded.size) ELSE size END,
+  sha256 = CASE state WHEN 0 THEN excluded.sha256 ELSE sha256 END,
+  at = CASE state WHEN 0 THEN excluded.at ELSE at END,
+  expires_at = CASE state WHEN 0 THEN NULL ELSE expires_at END";
 /// `?1 app, ?2 account, ?3 id, ?4 size, ?5 sha256, ?6 uploaded, ?7 expiry`.
 pub const COMMIT_SQL: &str = "
 UPDATE v2_files SET size = ?4, sha256 = ?5, state = 1, at = ?6, expires_at = ?7
@@ -85,7 +89,8 @@ pub trait FileLedger {
     async fn is_backfilled(&self, scope: &Scope) -> Result<bool>;
     /// Add already stored files (existing rows win) and, when `done`, never ask again.
     async fn backfill(&self, scope: &Scope, files: &[LedgerFile], done: bool) -> Result<()>;
-    /// Hold room for `file`; `false` when the caps do not allow it.
+    /// Hold room for `file`; `false` when the caps do not allow it. A committed row is left as
+    /// it is.
     async fn reserve(&self, file: &LedgerFile, caps: FileCaps) -> Result<bool>;
     /// Commit a reservation once; a committed row is left as it is. `false` when there is no row.
     async fn commit(&self, file: &LedgerFile) -> Result<bool>;
@@ -179,6 +184,9 @@ impl FileLedger for MemoryFileLedger {
         {
             return Ok(false);
         }
+        if held.files.get(&key(file)).is_some_and(|row| row.committed) {
+            return Ok(true);
+        }
         let row = LedgerFile {
             size,
             committed: false,
@@ -265,5 +273,53 @@ impl FileLedger for MemoryFileLedger {
             .take(limit)
             .cloned()
             .collect())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::service::block_on;
+
+    pub(crate) fn assert_reserving_keeps_a_committed_file(ledger: &dyn FileLedger) -> Result<()> {
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let caps = FileCaps {
+            bytes: 100,
+            files: 2,
+        };
+        let file = |id: &str, size: u64, sha256: &str| LedgerFile {
+            app: "ward".to_owned(),
+            account: "alice".to_owned(),
+            id: id.to_owned(),
+            size,
+            sha256: Some(sha256.to_owned()),
+            committed: true,
+            at: 1_000,
+            expires_at: None,
+        };
+        let stored = file("a", 60, "one");
+        assert!(block_on(ledger.reserve(&stored, caps))?);
+        assert!(block_on(ledger.commit(&stored))?);
+        // A second upload of the same id whose `head` ran before the first one stored.
+        for late in [file("a", 60, "one"), file("a", 80, "two")] {
+            assert!(block_on(ledger.reserve(&late, caps))?);
+            assert_eq!(block_on(ledger.find(&scope, "a"))?, Some(stored.clone()));
+            block_on(ledger.release(&late))?;
+            assert_eq!(
+                block_on(ledger.page(&scope, "", 2_000, 10))?,
+                vec![stored.clone()]
+            );
+        }
+        assert!(block_on(ledger.reserve(&stored, caps))?);
+        assert!(block_on(ledger.commit(&stored))?);
+        // The 60 bytes are counted once: 40 still fit and 41 do not.
+        assert!(!block_on(ledger.reserve(&file("b", 41, "b"), caps))?);
+        assert!(block_on(ledger.reserve(&file("b", 40, "b"), caps))?);
+        Ok(())
+    }
+
+    #[test]
+    fn reserving_again_keeps_a_committed_file_in_memory() -> Result<()> {
+        assert_reserving_keeps_a_committed_file(&MemoryFileLedger::default())
     }
 }

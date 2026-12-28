@@ -6344,6 +6344,14 @@ mod tests {
     }
 
     #[test]
+    fn reserving_again_keeps_a_committed_file_in_sqlite(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = SqliteSyncStore::open_in_memory()?;
+        crate::ledger::tests::assert_reserving_keeps_a_committed_file(store.file_ledger())?;
+        Ok(())
+    }
+
+    #[test]
     fn file_reservations_cap_commit_once_and_free_what_nobody_finished(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         let store = SqliteSyncStore::open_in_memory()?;
