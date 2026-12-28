@@ -17,7 +17,7 @@ pub const SCOPE: &str = "sync";
 pub const MAX_TOKEN_LIFETIME_S: i64 = 24 * 3600;
 pub const DEVICE_SESSION_TTL_S: i64 = 10 * 60;
 pub const MIN_CLAIM_SECRET_LEN: usize = 32;
-const CLOCK_SKEW_S: i64 = 60;
+pub const CLOCK_SKEW_S: i64 = 60;
 
 /// Names accepted for `app` and `account_id`: `[A-Za-z0-9._:@-]{1,128}`.
 pub fn valid_name(s: &str) -> bool {
@@ -72,6 +72,21 @@ pub struct Principal {
 impl Principal {
     pub fn scope(&self) -> Result<Scope> {
         Scope::for_authenticated_principal(&self.app, &self.account)
+    }
+
+    /// Effective timestamp (unix ms) compared against `erased_accounts.erased_at`.
+    ///
+    /// Device tokens minted by this server (`self.device.is_some()`) use `iat * 1000` directly.
+    /// Externally minted tokens (`self.device.is_none()`, accepted with up to `+CLOCK_SKEW_S`
+    /// clock skew) subtract `CLOCK_SKEW_S * 1000` so a token minted just before an erase on a
+    /// fast external clock cannot survive the erase.
+    pub const fn erase_cutoff_ms(&self) -> i64 {
+        let iat_ms = self.iat.saturating_mul(1000);
+        if self.device.is_some() {
+            iat_ms
+        } else {
+            iat_ms.saturating_sub(CLOCK_SKEW_S.saturating_mul(1000))
+        }
     }
 }
 

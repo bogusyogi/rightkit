@@ -1,16 +1,24 @@
-//! Cloudflare Workers `#[event(fetch)]` glue over [`rightkit_vault_sync_server::SyncService`].
+//! Cloudflare Workers `#[event(fetch)]` and `#[event(scheduled)]` glue over
+//! [`rightkit_vault_sync_server::SyncService`].
 
 use futures_util::StreamExt;
+use rightkit_vault_sync_server::{
+    apply_cors_headers, eval_cors_plan, parse_web_origins, AdmittedRoute, CorsPlan, HttpResponse,
+    RouteHeaders, ServerError, ServiceConfig, SyncService,
+};
 #[cfg(feature = "crypto-selftest")]
 use rightkit_vault_sync_server::{
     check_strict_ed25519_inputs, ed25519_strict_vectors, Ed25519Verifier,
 };
-use rightkit_vault_sync_server::{HttpResponse, ServerError, ServiceConfig, SyncService};
 #[cfg(feature = "crypto-selftest")]
 use serde::Serialize;
-use worker::{event, Context, Date, Env, Headers, Method, Request, Response, Result};
+use worker::{
+    console_error, event, Context, Data, Date, Env, Headers, Method, Request, Response, Result,
+    ScheduleContext, ScheduledEvent,
+};
 
 use crate::d1_store::D1SyncStore;
+use crate::r2_store::R2BlobStore;
 use crate::webcrypto::WebCryptoEd25519Verifier;
 
 fn method_name(method: Method) -> &'static str {
@@ -35,14 +43,36 @@ fn build_config(env: &Env) -> rightkit_vault_sync_server::Result<ServiceConfig> 
     })
 }
 
+/// Evaluate CORS headers directly from `env` before `build_config` so config errors on `/v2/`
+/// still carry strict `Access-Control-Allow-Origin` and `Vary: Origin` headers.
+fn cors_plan_from_env(
+    env: &Env,
+    path: &str,
+    api_origin: &str,
+    request_origin: Option<&str>,
+) -> CorsPlan {
+    let mode = env.var("DEPLOYMENT_MODE").ok().map(|v| v.to_string());
+    // Treat any non-multi-tenant / unrecognized mode as strict single-owner fail-closed.
+    let single_owner = !matches!(
+        mode.as_deref().map(str::trim),
+        None | Some("") | Some("multi-tenant")
+    );
+    let raw_origins = env.var("WEB_ORIGINS").ok().map(|v| v.to_string());
+    let allowed = parse_web_origins(raw_origins.as_deref(), single_owner);
+    eval_cors_plan(&allowed, path, api_origin, request_origin)
+}
+
 fn into_worker_response(resp: HttpResponse) -> Result<Response> {
     let headers = Headers::new();
     for (name, value) in &resp.headers {
         headers.set(name, value)?;
     }
-    Ok(Response::from_bytes(resp.body)?
-        .with_status(resp.status)
-        .with_headers(headers))
+    let base = if resp.status == 204 && resp.body.is_empty() {
+        Response::empty()?
+    } else {
+        Response::from_bytes(resp.body)?
+    };
+    Ok(base.with_status(resp.status).with_headers(headers))
 }
 
 #[cfg(feature = "crypto-selftest")]
@@ -168,6 +198,7 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     let path = url.path().to_owned();
     let query = url.query().map(str::to_owned);
     let origin = url.origin().ascii_serialization();
+    let origin_header = req.headers().get("origin").ok().flatten();
 
     #[cfg(feature = "crypto-selftest")]
     if method == "GET"
@@ -182,48 +213,178 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
 
     let config = match build_config(&env) {
         Ok(cfg) => cfg,
-        Err(err) => return into_worker_response(HttpResponse::from_error(&err)),
+        Err(err) => {
+            let fallback_cors = cors_plan_from_env(&env, &path, &origin, origin_header.as_deref());
+            let mut resp = HttpResponse::from_error(&err);
+            apply_cors_headers(&mut resp, &fallback_cors);
+            return into_worker_response(resp);
+        }
     };
     let db = env.d1("DB_0")?;
     let store = D1SyncStore::new(db);
-    let service = SyncService::with_verifier(store, config, WebCryptoEd25519Verifier::new());
+    let blobs = R2BlobStore::new(env.bucket("BLOBS").ok());
+    let service =
+        SyncService::with_verifier_and_blobs(store, config, WebCryptoEd25519Verifier::new(), blobs);
+
+    let cors = service.cors_plan(&path, &origin, origin_header.as_deref());
+    if let Some(early) = service.preflight_response(method, &cors) {
+        return into_worker_response(early);
+    }
 
     let authorization = req.headers().get("authorization").ok().flatten();
     let client_ip = req.headers().get("cf-connecting-ip").ok().flatten();
+    let x_rightkit_confirm = req.headers().get("x-rightkit-confirm").ok().flatten();
+    let x_rightkit_sha256 = req.headers().get("x-rightkit-sha256").ok().flatten();
+    let content_length = req.headers().get("content-length").ok().flatten();
     let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
 
-    // Authenticate, throttle, and admit BEFORE reading any request body.
+    // Authenticate, validate headers, throttle, and admit BEFORE reading any request body.
     let admitted = match service
-        .admit_route(
+        .admit_route_with_headers(
             method,
             &path,
-            authorization.as_deref(),
-            client_ip.as_deref(),
+            RouteHeaders {
+                authorization: authorization.as_deref(),
+                client_ip: client_ip.as_deref(),
+                x_rightkit_confirm: x_rightkit_confirm.as_deref(),
+                x_rightkit_sha256: x_rightkit_sha256.as_deref(),
+                content_length: content_length.as_deref(),
+            },
             now_ms,
         )
         .await
     {
-        Ok(route) => route,
-        Err(err) => return into_worker_response(HttpResponse::from_error(&err)),
-    };
-
-    let cap = admitted.max_body_bytes();
-    let body = if cap == 0 {
-        Vec::new()
-    } else {
-        match read_bounded_body(&mut req, cap).await {
-            Ok(bytes) => bytes,
-            Err(err) => return into_worker_response(HttpResponse::from_error(&err)),
+        Ok(admitted) => admitted,
+        Err(err) => {
+            let mut resp = HttpResponse::from_error(&err);
+            service.apply_cors(&mut resp, &cors);
+            return into_worker_response(resp);
         }
     };
 
-    let resp = match service
-        .execute_route(admitted, query.as_deref(), &origin, &body, now_ms)
-        .await
-    {
-        Ok(resp) => resp,
+    // Zero-copy streaming download from R2 (`GET /v2/files/{id}`).
+    if let AdmittedRoute::GetFile { ref scope, ref id } = admitted {
+        let key =
+            SyncService::<D1SyncStore, WebCryptoEd25519Verifier, R2BlobStore>::file_key(scope, id);
+        match service.blobs().get_stream(&key).await {
+            Ok(Some((size, stream_body))) => {
+                let headers = Headers::new();
+                headers.set("content-type", "application/octet-stream")?;
+                headers.set("content-length", &size.to_string())?;
+                headers.set("cache-control", "no-store")?;
+                headers.set("x-content-type-options", "nosniff")?;
+                if let Some(allowed) = cors.allow_origin.as_deref() {
+                    headers.set("access-control-allow-origin", allowed)?;
+                    headers.set("vary", "Origin")?;
+                } else if cors.vary_origin {
+                    headers.set("vary", "Origin")?;
+                }
+                return Ok(Response::from_body(stream_body)?
+                    .with_status(200)
+                    .with_headers(headers));
+            }
+            Ok(None) => {
+                let mut resp = HttpResponse::from_error(&ServerError::Refused {
+                    status: 404,
+                    code: "file_missing",
+                    message: "no such file",
+                });
+                service.apply_cors(&mut resp, &cors);
+                return into_worker_response(resp);
+            }
+            Err(err) => {
+                let mut resp = HttpResponse::from_error(&err);
+                service.apply_cors(&mut resp, &cors);
+                return into_worker_response(resp);
+            }
+        }
+    }
+
+    // Zero-copy streaming upload to R2 (`POST /v2/files/{id}`) — never buffers 50 MiB in WASM RAM.
+    if matches!(admitted, AdmittedRoute::PutFile { .. }) {
+        let mut resp = match req.inner().body() {
+            Some(stream) => match service
+                .execute_route_with_blob_source(
+                    admitted,
+                    query.as_deref(),
+                    &origin,
+                    &[],
+                    Some(Data::ReadableStream(stream)),
+                    now_ms,
+                )
+                .await
+            {
+                Ok(resp) => resp,
+                Err(err) => HttpResponse::from_error(&err),
+            },
+            None => HttpResponse::from_error(&ServerError::Refused {
+                status: 400,
+                code: "bad_request",
+                message: "file upload requires a request body",
+            }),
+        };
+        service.apply_cors(&mut resp, &cors);
+        return into_worker_response(resp);
+    }
+
+    let cap = admitted.max_body_bytes();
+    let body_res = if cap == 0 {
+        Ok(Vec::new())
+    } else {
+        read_bounded_body(&mut req, cap).await
+    };
+    let mut resp = match body_res {
+        Ok(body) => match service
+            .execute_route_with_blob_source(
+                admitted,
+                query.as_deref(),
+                &origin,
+                &body,
+                None,
+                now_ms,
+            )
+            .await
+        {
+            Ok(resp) => resp,
+            Err(err) => HttpResponse::from_error(&err),
+        },
         Err(err) => HttpResponse::from_error(&err),
     };
 
+    service.apply_cors(&mut resp, &cors);
     into_worker_response(resp)
+}
+
+#[event(scheduled)]
+pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    let config = match build_config(&env) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            console_error!(
+                "rightkit-sync-worker scheduled housekeeping skipped: config_error ({})",
+                err.log_class()
+            );
+            return;
+        }
+    };
+    let db = match env.d1("DB_0") {
+        Ok(db) => db,
+        Err(_) => {
+            console_error!(
+                "rightkit-sync-worker scheduled housekeeping skipped: missing_d1_binding"
+            );
+            return;
+        }
+    };
+    let store = D1SyncStore::new(db);
+    let blobs = R2BlobStore::new(env.bucket("BLOBS").ok());
+    let service =
+        SyncService::with_verifier_and_blobs(store, config, WebCryptoEd25519Verifier::new(), blobs);
+    let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
+    if let Err(err) = service.prune_housekeeping(now_ms).await {
+        console_error!(
+            "rightkit-sync-worker scheduled housekeeping failed: {}",
+            err.log_class()
+        );
+    }
 }

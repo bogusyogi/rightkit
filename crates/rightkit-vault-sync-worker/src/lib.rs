@@ -20,6 +20,8 @@ mod d1_store;
 #[cfg(target_arch = "wasm32")]
 mod entry;
 #[cfg(target_arch = "wasm32")]
+mod r2_store;
+#[cfg(target_arch = "wasm32")]
 mod webcrypto;
 
 pub use rightkit_vault_sync_server::PROTOCOL_V2;

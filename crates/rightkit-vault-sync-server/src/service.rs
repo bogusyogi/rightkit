@@ -18,14 +18,18 @@ use crate::auth::{
     address_key, authenticate, mint_device_token, valid_name, verify_claim_secret, Principal,
     Scope, DEVICE_SESSION_TTL_S,
 };
+use crate::blobs::{
+    BlobEntry, BlobStore, NoopBlobStore, PutBlobResult, DEFAULT_FILE_STORAGE_CAP_BYTES, MAX_FILES,
+    MAX_FILE_BYTES,
+};
 use crate::crypto::{check_strict_ed25519_pubkey, DalekVerifier, Ed25519Verifier};
 use crate::error::{Result, ServerError, WireErrorBody, WireErrorInner};
 use crate::store::{
-    encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState,
-    ClaimOwnerResult, CompleteRecoveryEnrollInput, LogHead, LogSnapshot, NewLogRow,
-    OpenPairSlotResult, PairSlotRow, PostPairMessageInput, PostPairMessageResult,
-    PutCheckpointResult, RegisterRecoveryInput, RegisterRecoveryResult, SyncStore,
-    MAX_ROSTER_ENTRIES,
+    encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState, CallerGuard,
+    ClaimOwnerResult, CompleteRecoveryEnrollInput, EraseReport, LogHead, LogSnapshot, NewLogRow,
+    OpenPairSlotResult, PairSlotRow, PostPairMessageInput, PostPairMessageResult, PruneReport,
+    PutCheckpointResult, RegisterRecoveryInput, RegisterRecoveryResult, RosterWriteGuard,
+    SyncStore, ERASE_MARKER_TTL_MS, MAX_ROSTER_ENTRIES,
 };
 use crate::webauthn::{
     parse_assertion, validate_webauthn_credentials, verify_webauthn_assertion, StoredCredential,
@@ -81,6 +85,7 @@ pub const RECOVERY_STATEMENT_BYTES: usize = 4 * 1024;
 pub const RECOVERY_ENROLL_BYTES: usize = 32 * 1024;
 pub const RECOVERY_MAX_STATEMENTS: usize = 256;
 pub const RECOVERY_BUNDLE_MAX_CHARS: usize = 1_900_000;
+pub const FILES_DELETE_MAX_BODY_BYTES: usize = 64 * 1024;
 const RECOVERY_PROOF_DOMAIN: &str = "rightpass-recovery/1 proof\0";
 
 mod hex_32 {
@@ -98,8 +103,10 @@ pub struct ServiceConfig {
     pub jwt_secret: String,
     pub jwt_secret_previous: Option<String>,
     pub allowed_apps: BTreeSet<String>,
+    pub web_origins: BTreeSet<String>,
     pub max_push_ops: usize,
     pub storage_cap_bytes: u64,
+    pub file_cap_bytes: u64,
     pub single_owner: bool,
     pub owner_account_id: Option<String>,
     pub rate_limit_per_minute: u64,
@@ -113,8 +120,10 @@ impl ServiceConfig {
             jwt_secret: jwt_secret.into(),
             jwt_secret_previous: None,
             allowed_apps,
+            web_origins: BTreeSet::new(),
             max_push_ops: DEFAULT_MAX_PUSH_OPS,
             storage_cap_bytes: DEFAULT_STORAGE_CAP_BYTES,
+            file_cap_bytes: DEFAULT_FILE_STORAGE_CAP_BYTES,
             single_owner: false,
             owner_account_id: None,
             rate_limit_per_minute: DEFAULT_RATE_LIMIT_PER_MINUTE,
@@ -140,6 +149,10 @@ impl ServiceConfig {
         let storage_cap_bytes = get("ACCOUNT_STORAGE_CAP_BYTES")
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_STORAGE_CAP_BYTES);
+        let file_cap_bytes = get("FILE_STORAGE_CAP_BYTES")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(DEFAULT_FILE_STORAGE_CAP_BYTES);
         let single_owner = match get("DEPLOYMENT_MODE").as_deref().map(str::trim) {
             None | Some("") | Some("multi-tenant") => false,
             Some("single-owner") => true,
@@ -149,6 +162,7 @@ impl ServiceConfig {
                 ))
             }
         };
+        let web_origins = parse_web_origins(get("WEB_ORIGINS").as_deref(), single_owner);
         let owner_account_id = get("OWNER_ACCOUNT_ID")
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty());
@@ -166,8 +180,10 @@ impl ServiceConfig {
             jwt_secret,
             jwt_secret_previous,
             allowed_apps,
+            web_origins,
             max_push_ops,
             storage_cap_bytes,
+            file_cap_bytes,
             single_owner,
             owner_account_id,
             rate_limit_per_minute,
@@ -184,7 +200,7 @@ impl ServiceConfig {
 /// Authenticated caller for pairing mailbox routes (`POST/GET /v2/pair/{slot}/messages`, `DELETE /v2/pair/{slot}`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PairCaller {
-    Approver { scope: Scope },
+    Approver { scope: Scope, erase_cutoff_ms: i64 },
     NewDevice { secret_hash: Hash },
 }
 
@@ -208,15 +224,20 @@ pub enum AdmittedRoute {
     },
     AppendRoster {
         scope: Scope,
+        erase_cutoff_ms: i64,
+        device: Option<DeviceId>,
     },
     ListCheckpoints {
         scope: Scope,
     },
     PutCheckpoint {
         scope: Scope,
+        erase_cutoff_ms: i64,
     },
     PairOpen {
         scope: Scope,
+        erase_cutoff_ms: i64,
+        device: Option<DeviceId>,
         slot: String,
     },
     PairDelete {
@@ -234,6 +255,8 @@ pub enum AdmittedRoute {
     },
     RecoveryRegister {
         scope: Scope,
+        erase_cutoff_ms: i64,
+        device: Option<DeviceId>,
     },
     RecoveryChallenge,
     RecoveryWebAuthnChallenge,
@@ -245,12 +268,50 @@ pub enum AdmittedRoute {
     RecoveryEnroll {
         session: AdmittedRecoverySession,
     },
+    ListFiles {
+        scope: Scope,
+    },
+    GetFile {
+        scope: Scope,
+        id: String,
+    },
+    PutFile {
+        scope: Scope,
+        erase_cutoff_ms: i64,
+        id: String,
+        declared_size: u64,
+        sha256: [u8; 32],
+    },
+    DeleteFiles {
+        scope: Scope,
+    },
+    EraseAccount {
+        scope: Scope,
+    },
     PushLog {
         scope: Scope,
+        erase_cutoff_ms: i64,
     },
     PullLog {
         scope: Scope,
     },
+}
+
+/// Request headers inspected during admission before reading the request body.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RouteHeaders<'a> {
+    pub authorization: Option<&'a str>,
+    pub client_ip: Option<&'a str>,
+    pub x_rightkit_confirm: Option<&'a str>,
+    pub x_rightkit_sha256: Option<&'a str>,
+    pub content_length: Option<&'a str>,
+}
+
+/// Evaluated CORS headers for one request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CorsPlan {
+    pub allow_origin: Option<String>,
+    pub vary_origin: bool,
 }
 
 /// Compressed Ed25519 basepoint `B` (`y = 4/5 mod p`, prime order `L`): canonical, on-curve,
@@ -279,6 +340,9 @@ impl AdmittedRoute {
             | Self::PairDelete { .. }
             | Self::PairGetMessages { .. }
             | Self::RecoveryBundle { .. }
+            | Self::ListFiles { .. }
+            | Self::GetFile { .. }
+            | Self::EraseAccount { .. }
             | Self::PullLog { .. } => 0,
             Self::OwnerClaim => MAX_ROSTER_ENTRY_BYTES + 1024,
             Self::AppendRoster { .. } => ROSTER_POST_MAX_BODY_BYTES,
@@ -293,6 +357,8 @@ impl AdmittedRoute {
             | Self::RecoveryWebAuthnSession => RECOVERY_SMALL_BODY_BYTES,
             Self::RecoveryRegister { .. } => RECOVERY_REGISTER_BYTES,
             Self::RecoveryEnroll { .. } => RECOVERY_ENROLL_BYTES,
+            Self::DeleteFiles { .. } => FILES_DELETE_MAX_BODY_BYTES,
+            Self::PutFile { .. } => MAX_FILE_BYTES,
             Self::PushLog { .. } => MAX_BODY_BYTES,
         }
     }
@@ -400,6 +466,45 @@ pub struct RecoveryEnrollResponse {
     pub generation: u64,
 }
 
+/// One sealed attachment entry inside `GET /v2/files`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StoredFileSummary {
+    pub id: String,
+    pub size: u64,
+    pub uploaded: i64,
+}
+
+/// Wire body of `GET /v2/files`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FileListResponse {
+    pub files: Vec<StoredFileSummary>,
+}
+
+/// The bytes of one `POST /v2/files/{id}` and what the client says they are.
+struct FileUpload<S> {
+    declared_size: u64,
+    sha256: [u8; 32],
+    source: S,
+}
+
+/// Wire body of `POST /v2/files/{id}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FileStoreResponse {
+    pub stored: bool,
+}
+
+/// Wire body of `POST /v2/files/delete`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FileDeleteResponse {
+    pub deleted: usize,
+}
+
+/// Wire body of `DELETE /v1/sync/account`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EraseAccountResponse {
+    pub erased: EraseReport,
+}
+
 /// Wire body of `POST /v2/owner/claim` (HTTP `201`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OwnerClaimResponse {
@@ -497,6 +602,13 @@ enum ParsedPushItem {
     Invalid(&'static str, &'static str),
 }
 
+#[derive(Clone, Copy)]
+struct PushCtx<'a> {
+    scope: &'a Scope,
+    erase_cutoff_ms: i64,
+    now_ms: i64,
+}
+
 /// Host-agnostic HTTP request passed into [`SyncService::handle_request`].
 #[derive(Clone, Debug, Default)]
 pub struct HttpRequest {
@@ -505,7 +617,11 @@ pub struct HttpRequest {
     pub query: Option<String>,
     pub authorization: Option<String>,
     pub origin: String,
+    pub origin_header: Option<String>,
     pub client_ip: Option<String>,
+    pub x_rightkit_confirm: Option<String>,
+    pub x_rightkit_sha256: Option<String>,
+    pub content_length: Option<String>,
     pub body: Vec<u8>,
     pub now_ms: i64,
 }
@@ -559,34 +675,110 @@ impl HttpResponse {
     }
 }
 
-/// Portable `rightkit-sync-v2/1` server over any [`SyncStore`] and [`Ed25519Verifier`].
-pub struct SyncService<S: SyncStore, V: Ed25519Verifier = DalekVerifier> {
+/// Portable `rightkit-sync-v2/1` server over any [`SyncStore`], [`Ed25519Verifier`], and [`BlobStore`].
+pub struct SyncService<
+    S: SyncStore,
+    V: Ed25519Verifier = DalekVerifier,
+    B: BlobStore = NoopBlobStore,
+> {
     store: S,
     config: ServiceConfig,
     verifier: V,
+    blobs: B,
 }
 
-impl<S: SyncStore> SyncService<S, DalekVerifier> {
+impl<S: SyncStore> SyncService<S, DalekVerifier, NoopBlobStore> {
     pub fn new(store: S, config: ServiceConfig) -> Self {
         Self {
             store,
             config,
             verifier: DalekVerifier,
+            blobs: NoopBlobStore,
         }
     }
 }
 
-impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
+impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V, NoopBlobStore> {
     pub fn with_verifier(store: S, config: ServiceConfig, verifier: V) -> Self {
         Self {
             store,
             config,
             verifier,
+            blobs: NoopBlobStore,
+        }
+    }
+}
+
+impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
+    pub fn with_verifier_and_blobs(store: S, config: ServiceConfig, verifier: V, blobs: B) -> Self {
+        Self {
+            store,
+            config,
+            verifier,
+            blobs,
         }
     }
 
     pub fn store(&self) -> &S {
         &self.store
+    }
+
+    pub fn blobs(&self) -> &B {
+        &self.blobs
+    }
+
+    /// Logical blob key for one sealed attachment (`{app}/{account}/v2-files/{id}`).
+    pub fn file_key(scope: &Scope, id: &str) -> String {
+        format!("{}/{}/v2-files/{id}", scope.app(), scope.account())
+    }
+
+    /// Evaluate strict exact-origin CORS headers for one request (matches `v2/cors.ts`).
+    pub fn cors_plan(
+        &self,
+        path: &str,
+        api_origin: &str,
+        request_origin: Option<&str>,
+    ) -> CorsPlan {
+        eval_cors_plan(&self.config.web_origins, path, api_origin, request_origin)
+    }
+
+    /// Answer an `OPTIONS` preflight for an allowlisted `/v2/` origin; `None` routes normally.
+    pub fn preflight_response(&self, method: &str, cors: &CorsPlan) -> Option<HttpResponse> {
+        if method != "OPTIONS" {
+            return None;
+        }
+        let allowed = cors.allow_origin.as_deref()?;
+        Some(HttpResponse {
+            status: 204,
+            headers: vec![
+                ("access-control-allow-origin".to_owned(), allowed.to_owned()),
+                ("vary".to_owned(), "Origin".to_owned()),
+                (
+                    "access-control-allow-methods".to_owned(),
+                    "GET, POST, DELETE".to_owned(),
+                ),
+                (
+                    "access-control-allow-headers".to_owned(),
+                    "authorization, content-type, x-rightkit-sha256".to_owned(),
+                ),
+                ("access-control-max-age".to_owned(), "600".to_owned()),
+                ("cache-control".to_owned(), "no-store".to_owned()),
+            ],
+            body: Vec::new(),
+        })
+    }
+
+    /// Apply evaluated CORS headers (`Access-Control-Allow-Origin` and/or `Vary: Origin`) to a response.
+    pub fn apply_cors(&self, resp: &mut HttpResponse, cors: &CorsPlan) {
+        apply_cors_headers(resp, cors);
+    }
+
+    /// Run scheduled housekeeping purge (expired rate windows, erase markers, pairing slots,
+    /// recovery tokens, and stale throttle rows).
+    pub async fn prune_housekeeping(&self, now_ms: i64) -> Result<PruneReport> {
+        self.store
+            .prune_housekeeping(now_ms, ERASE_MARKER_TTL_MS)
+            .await
     }
 
     /// `GET /v2/sync/health` payload.
@@ -601,8 +793,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         }
     }
 
-    /// Verify a bearer JWT against this service's configured secrets and allowed apps.
-    pub fn authenticate_header(&self, auth_header: Option<&str>, now_ms: i64) -> Result<Principal> {
+    fn authenticate_header_raw(&self, auth_header: Option<&str>, now_ms: i64) -> Result<Principal> {
         let mut secrets: Vec<&str> = Vec::with_capacity(2);
         if !self.config.jwt_secret.is_empty() {
             secrets.push(self.config.jwt_secret.as_str());
@@ -613,7 +804,13 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             }
         }
         let now_secs = now_ms.div_euclid(1000);
-        let principal = authenticate(auth_header, &secrets, &self.config.allowed_apps, now_secs)?;
+        authenticate(auth_header, &secrets, &self.config.allowed_apps, now_secs)
+    }
+
+    /// Verify a bearer JWT against this service's configured secrets and allowed apps.
+    /// Refuses `act: "erase"` tokens with `403 erase_only`.
+    pub fn authenticate_header(&self, auth_header: Option<&str>, now_ms: i64) -> Result<Principal> {
+        let principal = self.authenticate_header_raw(auth_header, now_ms)?;
         if principal.erase {
             return Err(ServerError::refused(
                 403,
@@ -637,7 +834,15 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             .map(Box::new)
             .map(ParsedPushItem::Valid)
             .collect();
-        self.push_parsed_batch(scope, &parsed, now_ms).await
+        self.push_parsed_batch(
+            PushCtx {
+                scope,
+                erase_cutoff_ms: i64::MIN,
+                now_ms,
+            },
+            &parsed,
+        )
+        .await
     }
 
     /// `POST /v2/sync/log/push` from raw JSON operation entries, rejecting individual
@@ -646,6 +851,17 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         &self,
         scope: &Scope,
         raw_ops: &[serde_json::Value],
+        now_ms: i64,
+    ) -> Result<LogWrite> {
+        self.push_raw_ops_with_cutoff(scope, raw_ops, i64::MIN, now_ms)
+            .await
+    }
+
+    async fn push_raw_ops_with_cutoff(
+        &self,
+        scope: &Scope,
+        raw_ops: &[serde_json::Value],
+        erase_cutoff_ms: i64,
         now_ms: i64,
     ) -> Result<LogWrite> {
         let max_ops = self.config.effective_max_push_ops();
@@ -666,14 +882,21 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 )),
             }
         }
-        self.push_parsed_batch(scope, &parsed, now_ms).await
+        self.push_parsed_batch(
+            PushCtx {
+                scope,
+                erase_cutoff_ms,
+                now_ms,
+            },
+            &parsed,
+        )
+        .await
     }
 
     async fn push_parsed_batch(
         &self,
-        scope: &Scope,
+        ctx: PushCtx<'_>,
         parsed: &[ParsedPushItem],
-        now_ms: i64,
     ) -> Result<LogWrite> {
         let max_ops = self.config.effective_max_push_ops();
         if parsed.is_empty() || parsed.len() > max_ops {
@@ -708,7 +931,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         // `v2_roster` entry in the same atomic transaction.
         let mut snapshot = self
             .store
-            .load_log_snapshot(scope, &candidate_op_ids)
+            .load_log_snapshot(ctx.scope, &candidate_op_ids)
             .await?;
         let account_floor = snapshot
             .devices
@@ -730,7 +953,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         for entry in parsed {
             let outcome = match entry {
                 ParsedPushItem::Valid(item) => {
-                    self.push_one(scope, &mut snapshot, &mut seen_ids, item, now_ms)
+                    self.push_one(ctx, &mut snapshot, &mut seen_ids, item)
                         .await?
                 }
                 ParsedPushItem::Invalid(code, message) => rejected(true, code, message),
@@ -747,12 +970,13 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
 
     async fn push_one(
         &self,
-        scope: &Scope,
+        ctx: PushCtx<'_>,
         snapshot: &mut LogSnapshot,
         seen_ids: &mut BTreeSet<String>,
         item: &PushItem,
-        now_ms: i64,
     ) -> Result<LogOutcome> {
+        let scope = ctx.scope;
+        let now_ms = ctx.now_ms;
         let op = &item.op;
         if op.kind == OpKind::Put
             && (op.ciphertext.is_empty() || op.ciphertext.len() > MAX_OP_CIPHERTEXT_BYTES)
@@ -855,6 +1079,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             op_meta_json: encode_stored_op_meta(op)?,
             ciphertext: op.ciphertext.clone(),
             created_at: now_ms,
+            erase_cutoff_ms: ctx.erase_cutoff_ms,
         };
 
         match self.store.append_log_row(scope, &new_row).await? {
@@ -882,6 +1107,16 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             AppendRowResult::DeviceRevoked => {
                 Ok(rejected(true, "device_revoked", "device was revoked"))
             }
+            AppendRowResult::TokenRevoked => Err(ServerError::refused(
+                401,
+                "token_revoked",
+                "account was erased; sign in again",
+            )),
+            AppendRowResult::EraseInProgress => Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            )),
             AppendRowResult::ChainMismatch { head: fresh } => {
                 snapshot.head = fresh;
                 Ok(rejected(
@@ -1061,6 +1296,18 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         rate_cost: u64,
         now_ms: i64,
     ) -> Result<()> {
+        self.admit_principal_with_mode(principal, scope, rate_cost, now_ms, false)
+            .await
+    }
+
+    async fn admit_principal_with_mode(
+        &self,
+        principal: &Principal,
+        scope: &Scope,
+        rate_cost: u64,
+        now_ms: i64,
+        allow_erase: bool,
+    ) -> Result<()> {
         if self.config.single_owner {
             if let Some(expected_owner) = self.config.owner_account_id.as_deref() {
                 if scope.account() != expected_owner {
@@ -1104,33 +1351,70 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             }
         }
 
-        if let Some(erased_at) = snap.erased_at {
-            if erased_at >= principal.iat.saturating_mul(1000) {
-                return Err(ServerError::refused(
-                    401,
-                    "token_revoked",
-                    "account was erased; sign in again",
-                ));
-            }
+        if principal.erase && !allow_erase {
+            return Err(ServerError::refused(
+                403,
+                "erase_only",
+                "this token only deletes the account",
+            ));
         }
 
-        match snap.caller_device_state {
-            Some(CallerDeviceState::Active) => {}
-            Some(CallerDeviceState::RevokedOrUnknown) => {
-                return Err(ServerError::refused(
-                    401,
-                    "device_revoked",
-                    "this device is not on the account",
-                ));
-            }
-            None => {
-                if snap.has_any_device {
+        if !allow_erase {
+            let erase_cutoff_ms = principal.erase_cutoff_ms();
+            if let Some(erased_at) = snap.erased_at {
+                if erased_at >= erase_cutoff_ms {
                     return Err(ServerError::refused(
                         401,
-                        "device_token_needed",
-                        "sign in with the device key",
+                        "token_revoked",
+                        "account was erased; sign in again",
                     ));
                 }
+            }
+            if snap.erase_pending {
+                return Err(ServerError::refused(
+                    409,
+                    "erase_in_progress",
+                    "account erase did not finish; retry DELETE /v1/sync/account",
+                ));
+            }
+            match snap.caller_device_state {
+                Some(CallerDeviceState::Active) => {}
+                Some(CallerDeviceState::RevokedOrUnknown) => {
+                    return Err(ServerError::refused(
+                        401,
+                        "device_revoked",
+                        "this device is not on the account",
+                    ));
+                }
+                None => {
+                    if snap.has_any_device {
+                        return Err(ServerError::refused(
+                            401,
+                            "device_token_needed",
+                            "sign in with the device key",
+                        ));
+                    }
+                }
+            }
+        } else {
+            // Erase admission (matching `guard.ts`): a retried erase may have removed the device
+            // list already; while devices exist, require an active device token or `act: "erase"`.
+            let allowed = if !snap.has_any_device {
+                principal.device.is_none() || snap.erased_at.is_some()
+            } else {
+                principal.erase || snap.caller_device_state == Some(CallerDeviceState::Active)
+            };
+            if !allowed {
+                let code = if principal.device.is_none() {
+                    "erase_token_needed"
+                } else {
+                    "device_revoked"
+                };
+                return Err(ServerError::refused(
+                    401,
+                    code,
+                    "this token may not delete the account",
+                ));
             }
         }
 
@@ -1314,6 +1598,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
     async fn append_roster_body(
         &self,
         scope: &Scope,
+        guard: RosterWriteGuard<'_>,
         body: &[u8],
         now_ms: i64,
     ) -> Result<RosterAppendResponse> {
@@ -1330,12 +1615,14 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 "body must be {\"entry\": {...}}",
             ));
         };
-        self.append_roster_value(scope, entry_val, now_ms).await
+        self.append_roster_value(scope, guard, entry_val, now_ms)
+            .await
     }
 
     async fn append_roster_value(
         &self,
         scope: &Scope,
+        guard: RosterWriteGuard<'_>,
         entry_val: &serde_json::Value,
         now_ms: i64,
     ) -> Result<RosterAppendResponse> {
@@ -1579,7 +1866,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
 
         match self
             .store
-            .append_roster_entry(scope, &entry, &hash, &entry_json, now_ms)
+            .append_roster_entry(scope, guard, &entry, &hash, &entry_json, now_ms)
             .await?
         {
             AppendRosterResult::Appended => Ok(RosterAppendResponse {
@@ -1599,6 +1886,31 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 409,
                 "seq_taken",
                 "a different roster entry holds that sequence",
+            )),
+            AppendRosterResult::TokenRevoked => Err(ServerError::refused(
+                401,
+                "token_revoked",
+                "account was erased; sign in again",
+            )),
+            AppendRosterResult::EraseInProgress => Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            )),
+            AppendRosterResult::DeviceRevoked => Err(ServerError::refused(
+                401,
+                "device_revoked",
+                "this device is not on the account",
+            )),
+            AppendRosterResult::DeviceTokenNeeded => Err(ServerError::refused(
+                401,
+                "device_token_needed",
+                "sign in with the device key",
+            )),
+            AppendRosterResult::RecoveryNotClaimed => Err(ServerError::refused(
+                403,
+                "recovery_consumed",
+                "this recovery code was already used",
             )),
         }
     }
@@ -1730,6 +2042,13 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 "device sign-in failed",
             ));
         }
+        if self.store.load_erase_state(&scope).await?.erase_pending {
+            return Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            ));
+        }
 
         let now_s = now_ms.div_euclid(1000);
         let token = mint_device_token(&self.config.jwt_secret, app, &account, &device, now_s)?;
@@ -1811,6 +2130,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
     async fn put_checkpoint_body(
         &self,
         scope: &Scope,
+        erase_cutoff_ms: i64,
         body: &[u8],
         now_ms: i64,
     ) -> Result<CheckpointPutResponse> {
@@ -1929,7 +2249,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
 
         match self
             .store
-            .put_checkpoint(scope, &cp, &canonical_json, now_ms)
+            .put_checkpoint(scope, &cp, &canonical_json, erase_cutoff_ms, now_ms)
             .await?
         {
             PutCheckpointResult::Updated => Ok(CheckpointPutResponse {
@@ -1947,6 +2267,16 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 "checkpoint_stale",
                 "a concurrent checkpoint or revocation took precedence",
             )),
+            PutCheckpointResult::TokenRevoked => Err(ServerError::refused(
+                401,
+                "token_revoked",
+                "account was erased; sign in again",
+            )),
+            PutCheckpointResult::EraseInProgress => Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            )),
         }
     }
 
@@ -1954,6 +2284,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
     async fn open_pair_slot_body(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         slot: &str,
         body: &[u8],
         now_ms: i64,
@@ -1975,7 +2306,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         let expires_at = now_ms.saturating_add(PAIR_TTL_MS);
         match self
             .store
-            .open_pair_slot(scope, slot, &secret_hash, now_ms, expires_at)
+            .open_pair_slot(scope, caller, slot, &secret_hash, now_ms, expires_at)
             .await?
         {
             OpenPairSlotResult::Opened { expires_at } => Ok((201, PairOpenResponse { expires_at })),
@@ -1986,6 +2317,26 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 409,
                 "slot_taken",
                 "that slot id is in use",
+            )),
+            OpenPairSlotResult::TokenRevoked => Err(ServerError::refused(
+                401,
+                "token_revoked",
+                "account was erased; sign in again",
+            )),
+            OpenPairSlotResult::EraseInProgress => Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            )),
+            OpenPairSlotResult::DeviceRevoked => Err(ServerError::refused(
+                401,
+                "device_revoked",
+                "this device is not on the account",
+            )),
+            OpenPairSlotResult::DeviceTokenNeeded => Err(ServerError::refused(
+                401,
+                "device_token_needed",
+                "sign in with the device key",
             )),
         }
     }
@@ -2081,6 +2432,12 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             .await?;
         }
 
+        let approver_erase_cutoff_ms = match caller {
+            PairCaller::Approver {
+                erase_cutoff_ms, ..
+            } => Some(*erase_cutoff_ms),
+            PairCaller::NewDevice { .. } => None,
+        };
         match self
             .store
             .post_pair_message(PostPairMessageInput {
@@ -2090,6 +2447,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 body: msg_body,
                 now_ms,
                 max_messages: PAIR_MAX_MESSAGES,
+                approver_erase_cutoff_ms,
             })
             .await?
         {
@@ -2113,6 +2471,16 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 409,
                 "mailbox_full",
                 "mailbox message limit reached",
+            )),
+            PostPairMessageResult::TokenRevoked => Err(ServerError::refused(
+                401,
+                "token_revoked",
+                "account was erased; sign in again",
+            )),
+            PostPairMessageResult::EraseInProgress => Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
             )),
         }
     }
@@ -2193,9 +2561,24 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         let token = BASE64URL_NOPAD.encode(&raw_bytes);
         let token_hash_hex = sha256_hex_str(&format!("rightpass-recovery-session|{token}"));
         let expires_at = now_ms.saturating_add(RECOVERY_SESSION_TTL_MS);
-        self.store
+        let stored = self
+            .store
             .store_recovery_session(scope, &token_hash_hex, generation, now_ms, expires_at)
             .await?;
+        if !stored {
+            if self.store.load_erase_state(scope).await?.erase_pending {
+                return Err(ServerError::refused(
+                    409,
+                    "erase_in_progress",
+                    "account erase did not finish; retry DELETE /v1/sync/account",
+                ));
+            }
+            return Err(ServerError::refused(
+                401,
+                "recovery_failed",
+                "recovery failed",
+            ));
+        }
         Ok(RecoverySessionResponse {
             token,
             expires_at,
@@ -2257,6 +2640,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
     async fn recovery_register_body(
         &self,
         scope: &Scope,
+        caller: CallerGuard<'_>,
         body: &[u8],
         now_ms: i64,
     ) -> Result<RecoveryRegisterResponse> {
@@ -2324,6 +2708,7 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             .store
             .register_recovery(
                 scope,
+                caller,
                 RegisterRecoveryInput {
                     verifier: &verifier,
                     generation,
@@ -2348,6 +2733,26 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 409,
                 "generation_regressed",
                 "generation is below the stored one",
+            )),
+            RegisterRecoveryResult::TokenRevoked => Err(ServerError::refused(
+                401,
+                "token_revoked",
+                "account was erased; sign in again",
+            )),
+            RegisterRecoveryResult::EraseInProgress => Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            )),
+            RegisterRecoveryResult::DeviceRevoked => Err(ServerError::refused(
+                401,
+                "device_revoked",
+                "this device is not on the account",
+            )),
+            RegisterRecoveryResult::DeviceTokenNeeded => Err(ServerError::refused(
+                401,
+                "device_token_needed",
+                "sign in with the device key",
             )),
         }
     }
@@ -2488,6 +2893,13 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         if !ok {
             return Err(self.fail_recovery(&scope, now_ms).await?);
         }
+        if self.store.load_erase_state(&scope).await?.erase_pending {
+            return Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            ));
+        }
         self.mint_recovery_session(&scope, t.row.generation, now_ms)
             .await
     }
@@ -2546,6 +2958,13 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         else {
             return Err(self.fail_recovery(&scope, now_ms).await?);
         };
+        if self.store.load_erase_state(&scope).await?.erase_pending {
+            return Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            ));
+        }
         if let Some(cred_mut) = creds.get_mut(pos) {
             cred_mut.sign_count = new_counter;
         }
@@ -2707,6 +3126,18 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             .claim_recovery_enroll(&session.scope, session.generation, now_ms)
             .await?
         {
+            if self
+                .store
+                .load_erase_state(&session.scope)
+                .await?
+                .erase_pending
+            {
+                return Err(ServerError::refused(
+                    409,
+                    "erase_in_progress",
+                    "account erase did not finish; retry DELETE /v1/sync/account",
+                ));
+            }
             return Err(ServerError::refused(
                 403,
                 "recovery_consumed",
@@ -2715,7 +3146,14 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         }
 
         let outcome = match self
-            .append_roster_value(&session.scope, entry_val, now_ms)
+            .append_roster_value(
+                &session.scope,
+                RosterWriteGuard::Recovery {
+                    generation: session.generation,
+                },
+                entry_val,
+                now_ms,
+            )
             .await
         {
             Ok(res) => res.outcome,
@@ -2772,13 +3210,319 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             let principal = self.authenticate_header(authorization, now_ms)?;
             let scope = principal.scope()?;
             self.admit_principal(&principal, &scope, 1, now_ms).await?;
-            return Ok(PairCaller::Approver { scope });
+            return Ok(PairCaller::Approver {
+                scope,
+                erase_cutoff_ms: principal.erase_cutoff_ms(),
+            });
         }
         Err(ServerError::refused(
             401,
             "missing_token",
             "a pairing secret or a bearer token is required",
         ))
+    }
+
+    fn require_blobs(&self) -> Result<&B> {
+        if !self.blobs.is_available() {
+            return Err(ServerError::refused(
+                503,
+                "blob_store_unavailable",
+                "this worker stores no files",
+            ));
+        }
+        Ok(&self.blobs)
+    }
+
+    async fn list_files_vec(&self, scope: &Scope) -> Result<Vec<StoredFileSummary>> {
+        let blobs = self.require_blobs()?;
+        let prefix = format!("{}/{}/v2-files/", scope.app(), scope.account());
+        let page = blobs.list_prefix(&prefix, MAX_FILES, None).await?;
+        let mut out = Vec::with_capacity(page.objects.len());
+        for obj in page.objects {
+            let id = obj.key.strip_prefix(&prefix).unwrap_or(&obj.key).to_owned();
+            out.push(StoredFileSummary {
+                id,
+                size: obj.size,
+                uploaded: obj.uploaded_ms,
+            });
+        }
+        Ok(out)
+    }
+
+    /// `GET /v2/files`.
+    async fn list_files(&self, scope: &Scope) -> Result<FileListResponse> {
+        Ok(FileListResponse {
+            files: self.list_files_vec(scope).await?,
+        })
+    }
+
+    /// `GET /v2/files/{id}`.
+    async fn get_file(&self, scope: &Scope, id: &str) -> Result<HttpResponse> {
+        let blobs = self.require_blobs()?;
+        let key = format!("{}/{}/v2-files/{id}", scope.app(), scope.account());
+        let Some(bytes) = blobs.get(&key).await? else {
+            return Err(ServerError::refused(404, "file_missing", "no such file"));
+        };
+        let len_str = bytes.len().to_string();
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![
+                (
+                    "content-type".to_owned(),
+                    "application/octet-stream".to_owned(),
+                ),
+                ("content-length".to_owned(), len_str),
+                ("cache-control".to_owned(), "no-store".to_owned()),
+                ("x-content-type-options".to_owned(), "nosniff".to_owned()),
+            ],
+            body: bytes,
+        })
+    }
+
+    async fn list_all_account_files(&self, prefix: &str) -> Result<Vec<BlobEntry>> {
+        let blobs = self.require_blobs()?;
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = blobs
+                .list_prefix(prefix, MAX_FILES, cursor.as_deref())
+                .await?;
+            all.extend(page.objects);
+            if !page.truncated {
+                return Ok(all);
+            }
+            let Some(next) = page.cursor else {
+                return Err(ServerError::Storage(
+                    "blob listing truncated without continuation cursor".to_owned(),
+                ));
+            };
+            cursor = Some(next);
+        }
+    }
+
+    /// Post-put and retry verification for a committed blob:
+    /// 1. Primary re-read of erase state (`erased_at >= erase_cutoff_ms` or `erase_pending`) ->
+    ///    delete the blob and refuse.
+    /// 2. Deterministic oldest-first quota rank across all account files -> if outside
+    ///    `MAX_FILES` or `file_cap_bytes`, delete ONLY this blob and refuse `413 quota_exceeded`.
+    ///    Errors from `load_erase_state` or `list_prefix` propagate (`500`) without deleting the
+    ///    file, so a client retry of the same `file_id` re-runs this check and answers accurately.
+    async fn verify_committed_file(
+        &self,
+        scope: &Scope,
+        erase_cutoff_ms: i64,
+        prefix: &str,
+        key: &str,
+    ) -> Result<FileStoreResponse> {
+        let erase_state = self.store.load_erase_state(scope).await?;
+        if erase_state.erased_at.is_some_and(|t| t >= erase_cutoff_ms) {
+            let _ = self.blobs.delete_keys(&[key.to_owned()]).await;
+            return Err(ServerError::refused(
+                401,
+                "token_revoked",
+                "account was erased; sign in again",
+            ));
+        }
+        if erase_state.erase_pending {
+            let _ = self.blobs.delete_keys(&[key.to_owned()]).await;
+            return Err(ServerError::refused(
+                409,
+                "erase_in_progress",
+                "account erase did not finish; retry DELETE /v1/sync/account",
+            ));
+        }
+
+        let all_files = self.list_all_account_files(prefix).await?;
+        if !is_within_quota_rank(&all_files, key, MAX_FILES, self.config.file_cap_bytes) {
+            let _ = self.blobs.delete_keys(&[key.to_owned()]).await;
+            return Err(ServerError::refused(
+                413,
+                "quota_exceeded",
+                "the account has no room for this file",
+            ));
+        }
+        Ok(FileStoreResponse { stored: true })
+    }
+
+    /// `POST /v2/files/{id}` over any streaming or buffered [`BlobStore::PutSource`].
+    async fn put_file_stream(
+        &self,
+        scope: &Scope,
+        erase_cutoff_ms: i64,
+        id: &str,
+        upload: FileUpload<B::PutSource>,
+        now_ms: i64,
+    ) -> Result<FileStoreResponse> {
+        let FileUpload {
+            declared_size,
+            sha256,
+            source,
+        } = upload;
+        let blobs = self.require_blobs()?;
+        let prefix = format!("{}/{}/v2-files/", scope.app(), scope.account());
+        let key = Self::file_key(scope, id);
+        if let Some(existing) = blobs.head(&key).await? {
+            let same = existing
+                .sha256
+                .as_ref()
+                .is_some_and(|stored| constant_time_eq_32(stored, &sha256));
+            if !same {
+                return Err(ServerError::refused(
+                    409,
+                    "file_exists",
+                    "other bytes are stored under that id",
+                ));
+            }
+            return self
+                .verify_committed_file(scope, erase_cutoff_ms, &prefix, &key)
+                .await;
+        }
+
+        // Fast-fail quota check before streaming up to 50 MiB.
+        let before = blobs.list_prefix(&prefix, MAX_FILES, None).await?;
+        let used_before = before
+            .objects
+            .iter()
+            .fold(0u64, |acc, f| acc.saturating_add(f.size));
+        if before.truncated
+            || before.objects.len() >= MAX_FILES
+            || used_before.saturating_add(declared_size) > self.config.file_cap_bytes
+        {
+            return Err(ServerError::refused(
+                413,
+                "quota_exceeded",
+                "the account has no room for this file",
+            ));
+        }
+
+        // Conditional put-if-absent: never overwrites an existing object on concurrent upload.
+        match blobs
+            .put_if_absent(&key, source, declared_size, &sha256, now_ms)
+            .await?
+        {
+            PutBlobResult::AlreadyExists => {
+                let same = blobs
+                    .head(&key)
+                    .await?
+                    .and_then(|h| h.sha256)
+                    .is_some_and(|stored| constant_time_eq_32(&stored, &sha256));
+                if !same {
+                    return Err(ServerError::refused(
+                        409,
+                        "file_exists",
+                        "other bytes are stored under that id",
+                    ));
+                }
+                self.verify_committed_file(scope, erase_cutoff_ms, &prefix, &key)
+                    .await
+            }
+            PutBlobResult::Stored => {
+                self.verify_committed_file(scope, erase_cutoff_ms, &prefix, &key)
+                    .await
+            }
+        }
+    }
+
+    /// `POST /v2/files/delete` `{ ids: [...] }`.
+    async fn delete_files_body(&self, scope: &Scope, body: &[u8]) -> Result<FileDeleteResponse> {
+        let raw_body: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|_| ServerError::refused(400, "bad_json", "request body is not valid JSON"))?;
+        let ids_arr = raw_body
+            .as_object()
+            .and_then(|obj| obj.get("ids"))
+            .and_then(serde_json::Value::as_array);
+        let Some(ids_val) = ids_arr else {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "ids must name 1 to 1000 files",
+            ));
+        };
+        if ids_val.is_empty() || ids_val.len() > MAX_FILES {
+            return Err(ServerError::refused(
+                400,
+                "bad_request",
+                "ids must name 1 to 1000 files",
+            ));
+        }
+        let prefix = format!("{}/{}/v2-files/", scope.app(), scope.account());
+        let mut keys = Vec::with_capacity(ids_val.len());
+        for item in ids_val {
+            let Some(id) = item
+                .as_str()
+                .filter(|s| decode_fixed_hex::<16>(s).is_some())
+            else {
+                return Err(ServerError::refused(
+                    400,
+                    "bad_request",
+                    "ids must name 1 to 1000 files",
+                ));
+            };
+            keys.push(format!("{prefix}{id}"));
+        }
+        let blobs = self.require_blobs()?;
+        let _ = blobs.delete_keys(&keys).await?;
+        Ok(FileDeleteResponse {
+            deleted: keys.len(),
+        })
+    }
+
+    async fn delete_blobs_by_prefix(&self, prefix: &str) -> Result<u64> {
+        if !self.blobs.is_available() {
+            return Ok(0);
+        }
+        let mut deleted = 0u64;
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = self
+                .blobs
+                .list_prefix(prefix, MAX_FILES, cursor.as_deref())
+                .await?;
+            if !page.objects.is_empty() {
+                let keys: Vec<String> = page.objects.into_iter().map(|o| o.key).collect();
+                let count = u64::try_from(keys.len()).unwrap_or(0);
+                let _ = self.blobs.delete_keys(&keys).await?;
+                deleted = deleted.saturating_add(count);
+            }
+            if !page.truncated {
+                return Ok(deleted);
+            }
+            let Some(next) = page.cursor else {
+                return Err(ServerError::Storage(
+                    "blob listing truncated without continuation cursor".to_owned(),
+                ));
+            };
+            cursor = Some(next);
+        }
+    }
+
+    /// `DELETE /v1/sync/account` (idempotent account erase; `v2_deployment_owner` stays locked).
+    async fn erase_account(&self, scope: &Scope, now_ms: i64) -> Result<EraseAccountResponse> {
+        // 1. Write erase marker + `erase_pending` generation token atomically first so old tokens
+        //    are revoked immediately and concurrent erases cannot clear each other's pending guard.
+        let erase_gen = self.store.mark_account_erased(scope, now_ms).await?;
+
+        // 2. Delete all blobs under `{app}/{account}/` (paginated).
+        let prefix = format!("{}/{}/", scope.app(), scope.account());
+        let mut blobs = self.delete_blobs_by_prefix(&prefix).await?;
+
+        // 3. Delete all account DB rows atomically (NEVER touching `v2_deployment_owner` or `erase_pending`).
+        let counts = self.store.delete_account_rows(scope).await?;
+
+        // 4. Sweep blobs a second time for any write that raced step 2.
+        blobs = blobs.saturating_add(self.delete_blobs_by_prefix(&prefix).await?);
+
+        // 5. Clear `erase_pending` ONLY if this erase generation is still the latest.
+        self.store.clear_erase_pending(scope, erase_gen).await?;
+
+        Ok(EraseAccountResponse {
+            erased: EraseReport {
+                records: counts.records,
+                zones: counts.zones,
+                blobs,
+                log_ops: counts.log_ops,
+            },
+        })
     }
 
     /// Match route + method and run authentication, throttling, and admission BEFORE reading any request body.
@@ -2790,7 +3534,120 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         client_ip: Option<&str>,
         now_ms: i64,
     ) -> Result<AdmittedRoute> {
+        self.admit_route_with_headers(
+            method,
+            path,
+            RouteHeaders {
+                authorization,
+                client_ip,
+                ..RouteHeaders::default()
+            },
+            now_ms,
+        )
+        .await
+    }
+
+    /// Match route + method and run authentication, header validation, throttling, and admission
+    /// BEFORE reading any request body.
+    pub async fn admit_route_with_headers(
+        &self,
+        method: &str,
+        path: &str,
+        headers: RouteHeaders<'_>,
+        now_ms: i64,
+    ) -> Result<AdmittedRoute> {
+        let authorization = headers.authorization;
+        let client_ip = headers.client_ip;
         let trimmed = path.trim_end_matches('/');
+
+        if trimmed == "/v1/sync/account" {
+            if method != "DELETE" {
+                return Err(ServerError::refused(
+                    405,
+                    "method_not_allowed",
+                    "use DELETE",
+                ));
+            }
+            let principal = self.authenticate_header_raw(authorization, now_ms)?;
+            if headers.x_rightkit_confirm != Some("erase-account") {
+                return Err(ServerError::refused(
+                    400,
+                    "confirmation_required",
+                    "send header x-rightkit-confirm: erase-account",
+                ));
+            }
+            let scope = principal.scope()?;
+            self.admit_principal_with_mode(&principal, &scope, 1, now_ms, true)
+                .await?;
+            return Ok(AdmittedRoute::EraseAccount { scope });
+        }
+
+        if trimmed == "/v2/files" || trimmed.starts_with("/v2/files/") {
+            let principal = self.authenticate_header(authorization, now_ms)?;
+            let scope = principal.scope()?;
+            self.admit_principal(&principal, &scope, 1, now_ms).await?;
+
+            if trimmed == "/v2/files" {
+                if method != "GET" {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
+                }
+                return Ok(AdmittedRoute::ListFiles { scope });
+            }
+            let name = trimmed.strip_prefix("/v2/files/").unwrap_or("");
+            if name == "delete" {
+                if method != "POST" {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
+                }
+                return Ok(AdmittedRoute::DeleteFiles { scope });
+            }
+            if decode_fixed_hex::<16>(name).is_none() {
+                return Err(ServerError::refused(404, "not_found", "unknown route"));
+            }
+            if method == "GET" {
+                return Ok(AdmittedRoute::GetFile {
+                    scope,
+                    id: name.to_owned(),
+                });
+            }
+            if method == "POST" {
+                let declared_u64 = headers
+                    .content_length
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .filter(|&n| (1..=MAX_SEQUENCE).contains(&n));
+                let sha256 = headers
+                    .x_rightkit_sha256
+                    .and_then(|v| decode_fixed_hex::<32>(v.trim()));
+                let (Some(declared_u64), Some(sha256)) = (declared_u64, sha256) else {
+                    return Err(ServerError::refused(
+                        400,
+                        "bad_request",
+                        "a file needs content-length and x-rightkit-sha256",
+                    ));
+                };
+                let max_file_u64 =
+                    u64::try_from(MAX_FILE_BYTES).map_err(|_| ServerError::Corrupt)?;
+                if declared_u64 > max_file_u64 {
+                    return Err(ServerError::refused(
+                        413,
+                        "body_too_large",
+                        "the file is too large",
+                    ));
+                }
+                let _ = self.require_blobs()?;
+                return Ok(AdmittedRoute::PutFile {
+                    scope,
+                    erase_cutoff_ms: principal.erase_cutoff_ms(),
+                    id: name.to_owned(),
+                    declared_size: declared_u64,
+                    sha256,
+                });
+            }
+            return Err(ServerError::refused(
+                405,
+                "method_not_allowed",
+                "use GET or POST",
+            ));
+        }
         if let Some(rest) = trimmed.strip_prefix("/v2/pair/") {
             let (slot_raw, is_messages) = match rest.strip_suffix("/messages") {
                 Some(s) if !s.contains('/') => (s, true),
@@ -2821,7 +3678,12 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                         .await?;
                     self.throttle_account(&scope, "pair_open", PAIR_OPEN_PER_ACCOUNT, now_ms, "")
                         .await?;
-                    return Ok(AdmittedRoute::PairOpen { scope, slot });
+                    return Ok(AdmittedRoute::PairOpen {
+                        scope,
+                        erase_cutoff_ms: principal.erase_cutoff_ms(),
+                        device: principal.device,
+                        slot,
+                    });
                 }
                 if method == "DELETE" {
                     let caller = self
@@ -2881,7 +3743,11 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                             "recovery is not enabled for this app",
                         ));
                     }
-                    Ok(AdmittedRoute::RecoveryRegister { scope })
+                    Ok(AdmittedRoute::RecoveryRegister {
+                        scope,
+                        erase_cutoff_ms: principal.erase_cutoff_ms(),
+                        device: principal.device,
+                    })
                 }
                 "/v2/recovery/challenge" => {
                     if method != "POST" {
@@ -2993,7 +3859,11 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 if method == "GET" {
                     Ok(AdmittedRoute::ListRoster { scope })
                 } else {
-                    Ok(AdmittedRoute::AppendRoster { scope })
+                    Ok(AdmittedRoute::AppendRoster {
+                        scope,
+                        erase_cutoff_ms: principal.erase_cutoff_ms(),
+                        device: principal.device,
+                    })
                 }
             }
             "/v2/sync/checkpoints" => {
@@ -3010,7 +3880,10 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 if method == "GET" {
                     Ok(AdmittedRoute::ListCheckpoints { scope })
                 } else {
-                    Ok(AdmittedRoute::PutCheckpoint { scope })
+                    Ok(AdmittedRoute::PutCheckpoint {
+                        scope,
+                        erase_cutoff_ms: principal.erase_cutoff_ms(),
+                    })
                 }
             }
             "/v2/sync/log/push" => {
@@ -3020,7 +3893,10 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 let principal = self.authenticate_header(authorization, now_ms)?;
                 let scope = principal.scope()?;
                 self.admit_principal(&principal, &scope, 1, now_ms).await?;
-                Ok(AdmittedRoute::PushLog { scope })
+                Ok(AdmittedRoute::PushLog {
+                    scope,
+                    erase_cutoff_ms: principal.erase_cutoff_ms(),
+                })
             }
             "/v2/sync/log" => {
                 if method != "GET" {
@@ -3035,13 +3911,15 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         }
     }
 
-    /// Execute an already-admitted route against the bounded request body, origin, and query string.
-    pub async fn execute_route(
+    /// Execute an already-admitted route against the bounded request body (or an explicit streaming
+    /// [`BlobStore::PutSource`] for `POST /v2/files/{id}`), origin, and query string.
+    pub async fn execute_route_with_blob_source(
         &self,
         admitted: AdmittedRoute,
         query: Option<&str>,
         origin: &str,
         body: &[u8],
+        put_source: Option<B::PutSource>,
         now_ms: i64,
     ) -> Result<HttpResponse> {
         let cap = admitted.max_body_bytes();
@@ -3074,21 +3952,43 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 let page = self.list_roster(&scope, after, limit).await?;
                 Ok(HttpResponse::json(200, &page, &[]))
             }
-            AdmittedRoute::AppendRoster { scope } => {
-                let res = self.append_roster_body(&scope, body, now_ms).await?;
+            AdmittedRoute::AppendRoster {
+                scope,
+                erase_cutoff_ms,
+                device,
+            } => {
+                let guard = RosterWriteGuard::Caller(CallerGuard {
+                    erase_cutoff_ms,
+                    device: device.as_ref(),
+                });
+                let res = self.append_roster_body(&scope, guard, body, now_ms).await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
             AdmittedRoute::ListCheckpoints { scope } => {
                 let res = self.list_checkpoints(&scope).await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
-            AdmittedRoute::PutCheckpoint { scope } => {
-                let res = self.put_checkpoint_body(&scope, body, now_ms).await?;
+            AdmittedRoute::PutCheckpoint {
+                scope,
+                erase_cutoff_ms,
+            } => {
+                let res = self
+                    .put_checkpoint_body(&scope, erase_cutoff_ms, body, now_ms)
+                    .await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
-            AdmittedRoute::PairOpen { scope, slot } => {
+            AdmittedRoute::PairOpen {
+                scope,
+                erase_cutoff_ms,
+                device,
+                slot,
+            } => {
+                let caller = CallerGuard {
+                    erase_cutoff_ms,
+                    device: device.as_ref(),
+                };
                 let (status, res) = self
-                    .open_pair_slot_body(&scope, &slot, body, now_ms)
+                    .open_pair_slot_body(&scope, caller, &slot, body, now_ms)
                     .await?;
                 Ok(HttpResponse::json(status, &res, &[]))
             }
@@ -3112,8 +4012,18 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                     .await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
-            AdmittedRoute::RecoveryRegister { scope } => {
-                let res = self.recovery_register_body(&scope, body, now_ms).await?;
+            AdmittedRoute::RecoveryRegister {
+                scope,
+                erase_cutoff_ms,
+                device,
+            } => {
+                let caller = CallerGuard {
+                    erase_cutoff_ms,
+                    device: device.as_ref(),
+                };
+                let res = self
+                    .recovery_register_body(&scope, caller, body, now_ms)
+                    .await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
             AdmittedRoute::RecoveryChallenge => {
@@ -3142,7 +4052,52 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                 let res = self.recovery_enroll_body(&session, body, now_ms).await?;
                 Ok(HttpResponse::json(201, &res, &[]))
             }
-            AdmittedRoute::PushLog { scope } => {
+            AdmittedRoute::ListFiles { scope } => {
+                let res = self.list_files(&scope).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::GetFile { scope, id } => self.get_file(&scope, &id).await,
+            AdmittedRoute::PutFile {
+                scope,
+                erase_cutoff_ms,
+                id,
+                declared_size,
+                sha256,
+            } => {
+                let Some(source) = put_source else {
+                    return Err(ServerError::refused(
+                        400,
+                        "bad_request",
+                        "file upload requires a request body",
+                    ));
+                };
+                let res = self
+                    .put_file_stream(
+                        &scope,
+                        erase_cutoff_ms,
+                        &id,
+                        FileUpload {
+                            declared_size,
+                            sha256,
+                            source,
+                        },
+                        now_ms,
+                    )
+                    .await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::DeleteFiles { scope } => {
+                let res = self.delete_files_body(&scope, body).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::EraseAccount { scope } => {
+                let res = self.erase_account(&scope, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::PushLog {
+                scope,
+                erase_cutoff_ms,
+            } => {
                 let raw_body: serde_json::Value = serde_json::from_slice(body).map_err(|_| {
                     ServerError::refused(400, "bad_json", "request body is not valid JSON")
                 })?;
@@ -3157,7 +4112,9 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
                         "body must be {\"ops\": [...]}",
                     ));
                 };
-                let write = self.push_raw_ops(&scope, ops, now_ms).await?;
+                let write = self
+                    .push_raw_ops_with_cutoff(&scope, ops, erase_cutoff_ms, now_ms)
+                    .await?;
                 Ok(HttpResponse::json(200, &write, &[]))
             }
             AdmittedRoute::PullLog { scope } => {
@@ -3170,22 +4127,53 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
             }
         }
     }
+}
 
-    /// Pure HTTP router for `rightkit-sync-v2/1` routes.
+impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore<PutSource = Vec<u8>>> SyncService<S, V, B> {
+    /// Execute an already-admitted route against a buffered byte slice (native hosts and tests).
+    pub async fn execute_route(
+        &self,
+        admitted: AdmittedRoute,
+        query: Option<&str>,
+        origin: &str,
+        body: &[u8],
+        now_ms: i64,
+    ) -> Result<HttpResponse> {
+        let put_source = if matches!(admitted, AdmittedRoute::PutFile { .. }) {
+            Some(body.to_vec())
+        } else {
+            None
+        };
+        self.execute_route_with_blob_source(admitted, query, origin, body, put_source, now_ms)
+            .await
+    }
+
+    /// Pure HTTP router for `rightkit-sync-v2/1` routes (including strict `/v2/` CORS).
     pub async fn handle_request(&self, req: HttpRequest) -> HttpResponse {
-        match self.route(req).await {
+        let cors = self.cors_plan(&req.path, &req.origin, req.origin_header.as_deref());
+        if let Some(early) = self.preflight_response(&req.method, &cors) {
+            return early;
+        }
+        let mut resp = match self.route(req).await {
             Ok(resp) => resp,
             Err(err) => HttpResponse::from_error(&err),
-        }
+        };
+        self.apply_cors(&mut resp, &cors);
+        resp
     }
 
     async fn route(&self, req: HttpRequest) -> Result<HttpResponse> {
         let admitted = self
-            .admit_route(
+            .admit_route_with_headers(
                 &req.method,
                 &req.path,
-                req.authorization.as_deref(),
-                req.client_ip.as_deref(),
+                RouteHeaders {
+                    authorization: req.authorization.as_deref(),
+                    client_ip: req.client_ip.as_deref(),
+                    x_rightkit_confirm: req.x_rightkit_confirm.as_deref(),
+                    x_rightkit_sha256: req.x_rightkit_sha256.as_deref(),
+                    content_length: req.content_length.as_deref(),
+                },
                 req.now_ms,
             )
             .await?;
@@ -3198,6 +4186,199 @@ impl<S: SyncStore, V: Ed25519Verifier> SyncService<S, V> {
         )
         .await
     }
+}
+
+/// Deterministic oldest-first quota rank check for a stored file key.
+/// Orders all files in the account by `(uploaded_ms, key)` ascending and returns `true` iff `key`
+/// is present and the cumulative count and byte total up to and including `key` stay within
+/// `max_files` and `file_cap_bytes`.
+pub fn is_within_quota_rank(
+    files: &[BlobEntry],
+    key: &str,
+    max_files: usize,
+    file_cap_bytes: u64,
+) -> bool {
+    let mut ordered: Vec<&BlobEntry> = files.iter().collect();
+    ordered.sort_by(|a, b| {
+        a.uploaded_ms
+            .cmp(&b.uploaded_ms)
+            .then_with(|| a.key.cmp(&b.key))
+    });
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    for entry in ordered {
+        count = count.saturating_add(1);
+        bytes = bytes.saturating_add(entry.size);
+        if entry.key == key {
+            return count <= max_files && bytes <= file_cap_bytes;
+        }
+    }
+    false
+}
+
+/// Evaluate strict exact-origin CORS headers from a pre-parsed `WEB_ORIGINS` allowlist.
+/// Usable even before `ServiceConfig` finishes parsing (for CORS headers on config error responses).
+pub fn eval_cors_plan(
+    web_origins: &BTreeSet<String>,
+    path: &str,
+    api_origin: &str,
+    request_origin: Option<&str>,
+) -> CorsPlan {
+    if !path.starts_with("/v2/") || web_origins.is_empty() {
+        return CorsPlan::default();
+    }
+    let allow_origin = request_origin
+        .filter(|&origin| !origin.is_empty() && origin != api_origin)
+        .and_then(|origin| web_origins.get(origin).cloned());
+    CorsPlan {
+        allow_origin,
+        vary_origin: true,
+    }
+}
+
+/// Apply evaluated CORS headers (`Access-Control-Allow-Origin` and/or `Vary: Origin`) to an [`HttpResponse`].
+pub fn apply_cors_headers(resp: &mut HttpResponse, cors: &CorsPlan) {
+    if let Some(allowed) = cors.allow_origin.as_deref() {
+        set_header(&mut resp.headers, "access-control-allow-origin", allowed);
+        set_header(&mut resp.headers, "vary", "Origin");
+    } else if cors.vary_origin {
+        set_header(&mut resp.headers, "vary", "Origin");
+    }
+}
+
+fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
+    for (k, v) in headers.iter_mut() {
+        if k.eq_ignore_ascii_case(name) {
+            *v = value.to_owned();
+            return;
+        }
+    }
+    headers.push((name.to_owned(), value.to_owned()));
+}
+
+fn is_valid_hostname_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn is_valid_ipv6_bracketed(host: &str) -> bool {
+    let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return false;
+    };
+    !inner.is_empty()
+        && inner.len() <= 45
+        && inner.contains(':')
+        && inner
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f' | b':' | b'.'))
+}
+
+/// Validate one bare web origin (`https://...`, or `http://` for loopback hosts only) with no
+/// path, trailing slash, query, fragment, userinfo, uppercase hostname, default port, or wildcard.
+pub fn parse_allowed_origin(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > 512 || raw == "*" || raw == "null" {
+        return None;
+    }
+    if raw.bytes().any(|b| b <= 0x20 || b >= 0x7f) {
+        return None;
+    }
+    let (is_https, authority) = if let Some(rest) = raw.strip_prefix("https://") {
+        (true, rest)
+    } else {
+        (false, raw.strip_prefix("http://")?)
+    };
+    if authority.is_empty()
+        || authority
+            .bytes()
+            .any(|b| matches!(b, b'/' | b'?' | b'#' | b'@' | b'\\'))
+    {
+        return None;
+    }
+
+    let (host, port_str) = if authority.starts_with('[') {
+        let close = authority.find(']')?;
+        let host_part = authority.get(..=close)?;
+        let rest = authority.get(close.checked_add(1)?..)?;
+        if rest.is_empty() {
+            (host_part, None)
+        } else {
+            let p = rest.strip_prefix(':')?;
+            (host_part, Some(p))
+        }
+    } else if let Some((h, p)) = authority.split_once(':') {
+        if p.contains(':') {
+            return None;
+        }
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+
+    let valid_host = if host.starts_with('[') {
+        is_valid_ipv6_bracketed(host)
+    } else {
+        !host.is_empty()
+            && host.len() <= 253
+            && !host.starts_with('.')
+            && !host.ends_with('.')
+            && host.split('.').all(is_valid_hostname_label)
+    };
+    if !valid_host {
+        return None;
+    }
+
+    if let Some(p) = port_str {
+        if p.is_empty()
+            || p.len() > 5
+            || p.starts_with('0')
+            || !p.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let port = p.parse::<u16>().ok()?;
+        if port == 0 || (is_https && port == 443) || (!is_https && port == 80) {
+            return None;
+        }
+    }
+
+    let loopback = host == "localhost" || host == "127.0.0.1" || host == "[::1]";
+    if !is_https && !loopback {
+        return None;
+    }
+    Some(raw.to_owned())
+}
+
+/// Parse comma-separated `WEB_ORIGINS` allowlist. In `single-owner` mode, at most ONE exact origin
+/// is permitted; any multi-origin list or invalid entry fails closed to an empty set.
+pub fn parse_web_origins(raw: Option<&str>, single_owner: bool) -> BTreeSet<String> {
+    let parts: Vec<&str> = raw
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return BTreeSet::new();
+    }
+    if single_owner && parts.len() != 1 {
+        return BTreeSet::new();
+    }
+    let mut valid = BTreeSet::new();
+    for part in parts {
+        match parse_allowed_origin(part) {
+            Some(origin) => {
+                valid.insert(origin);
+            }
+            None if single_owner => return BTreeSet::new(),
+            None => {}
+        }
+    }
+    valid
 }
 
 fn rate_window_start(now_ms: i64) -> i64 {
@@ -3312,7 +4493,7 @@ fn pair_role(caller: &PairCaller, row: &PairSlotRow) -> Result<&'static str> {
             }
             Ok("new")
         }
-        PairCaller::Approver { scope } => {
+        PairCaller::Approver { scope, .. } => {
             if scope.app() != row.app || scope.account() != row.account_id {
                 return Err(ServerError::refused(
                     403,
@@ -4050,8 +5231,8 @@ mod tests {
             Some(&serde_json::json!("token_revoked"))
         );
 
-        // Token issued strictly after erased_at -> 200.
-        let fresh_tok = format!(
+        // Deviceless (externally minted) token within the 60s clock-skew margin after erased_at -> 401 token_revoked.
+        let skew_tok = format!(
             "Bearer {}",
             mint_test_jwt(
                 SECRET,
@@ -4065,13 +5246,39 @@ mod tests {
                 }),
             )?
         );
+        let skew_refused = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            query: None,
+            authorization: Some(skew_tok),
+            body: Vec::new(),
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(skew_refused.status, 401);
+
+        // Deviceless token issued strictly after erased_at + CLOCK_SKEW_S -> 200.
+        let fresh_tok = format!(
+            "Bearer {}",
+            mint_test_jwt(
+                SECRET,
+                &serde_json::json!({
+                    "sub": "alice",
+                    "app": "ward",
+                    "aud": "rightkit-sync",
+                    "scp": "sync",
+                    "iat": NOW_S + crate::auth::CLOCK_SKEW_S + 1,
+                    "exp": NOW_S + 3600,
+                }),
+            )?
+        );
         let ok = block_on(svc.handle_request(HttpRequest {
             method: "GET".to_owned(),
             path: "/v2/sync/log".to_owned(),
             query: None,
             authorization: Some(fresh_tok),
             body: Vec::new(),
-            now_ms: NOW_MS + 1_000,
+            now_ms: NOW_MS + (crate::auth::CLOCK_SKEW_S + 1) * 1000,
             ..HttpRequest::default()
         }));
         assert_eq!(ok.status, 200);
@@ -7257,13 +8464,14 @@ mod tests {
         async fn append_roster_entry(
             &self,
             scope: &Scope,
+            guard: RosterWriteGuard<'_>,
             entry: &RosterEntry,
             hash: &Hash,
             entry_json: &str,
             now_ms: i64,
         ) -> Result<AppendRosterResult> {
             self.0
-                .append_roster_entry(scope, entry, hash, entry_json, now_ms)
+                .append_roster_entry(scope, guard, entry, hash, entry_json, now_ms)
                 .await
         }
         async fn store_device_challenge(
@@ -7341,6 +8549,7 @@ mod tests {
             _scope: &Scope,
             _cp: &SignedCheckpoint,
             _body_json: &str,
+            _erase_cutoff_ms: i64,
             _now_ms: i64,
         ) -> Result<PutCheckpointResult> {
             Ok(PutCheckpointResult::Stale)
@@ -7354,13 +8563,14 @@ mod tests {
         async fn open_pair_slot(
             &self,
             scope: &Scope,
+            caller: CallerGuard<'_>,
             slot: &str,
             secret_hash: &Hash,
             now_ms: i64,
             expires_at: i64,
         ) -> Result<OpenPairSlotResult> {
             self.0
-                .open_pair_slot(scope, slot, secret_hash, now_ms, expires_at)
+                .open_pair_slot(scope, caller, slot, secret_hash, now_ms, expires_at)
                 .await
         }
         async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>> {
@@ -7431,7 +8641,7 @@ mod tests {
             generation: u64,
             now_ms: i64,
             expires_at: i64,
-        ) -> Result<()> {
+        ) -> Result<bool> {
             self.0
                 .store_recovery_session(scope, token_hash_hex, generation, now_ms, expires_at)
                 .await
@@ -7488,9 +8698,29 @@ mod tests {
         async fn register_recovery(
             &self,
             scope: &Scope,
+            caller: CallerGuard<'_>,
             input: RegisterRecoveryInput<'_>,
         ) -> Result<RegisterRecoveryResult> {
-            self.0.register_recovery(scope, input).await
+            self.0.register_recovery(scope, caller, input).await
+        }
+        async fn load_erase_state(&self, scope: &Scope) -> Result<crate::store::EraseState> {
+            self.0.load_erase_state(scope).await
+        }
+        async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+            self.0.mark_account_erased(scope, now_ms).await
+        }
+        async fn delete_account_rows(&self, scope: &Scope) -> Result<crate::store::EraseDbCounts> {
+            self.0.delete_account_rows(scope).await
+        }
+        async fn clear_erase_pending(&self, scope: &Scope, erase_gen: u64) -> Result<()> {
+            self.0.clear_erase_pending(scope, erase_gen).await
+        }
+        async fn prune_housekeeping(
+            &self,
+            now_ms: i64,
+            erase_marker_ttl_ms: i64,
+        ) -> Result<PruneReport> {
+            self.0.prune_housekeeping(now_ms, erase_marker_ttl_ms).await
         }
     }
 
@@ -7928,6 +9158,2963 @@ mod tests {
             .headers
             .iter()
             .any(|(k, _)| k.eq_ignore_ascii_case("retry-after")));
+        Ok(())
+    }
+
+    #[test]
+    fn sealed_files_upload_download_list_idempotent_quota_conflict_bad_file_delete_and_unavailable(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::MemoryBlobStore;
+
+        let d1 = DeviceKeys::generate()?;
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+        let id1 = "00000000000000000000000000000001";
+        let id2 = "00000000000000000000000000000002";
+        let body1 = b"sealed-ciphertext-alpha".to_vec();
+        let sha1_hex = HEXLOWER.encode(Sha256::digest(&body1).as_slice());
+
+        // 1. Without a blob store (`NoopBlobStore`), every /v2/files route returns 503 blob_store_unavailable.
+        let noop_store = MemorySyncStore::new();
+        noop_store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let noop_svc = test_service(noop_store, DEFAULT_STORAGE_CAP_BYTES);
+        for (method, path, body, cl, sha) in [
+            ("GET", "/v2/files", Vec::new(), None, None),
+            (
+                "GET",
+                "/v2/files/00000000000000000000000000000001",
+                Vec::new(),
+                None,
+                None,
+            ),
+            (
+                "POST",
+                "/v2/files/00000000000000000000000000000001",
+                body1.clone(),
+                Some(body1.len().to_string()),
+                Some(sha1_hex.clone()),
+            ),
+            (
+                "POST",
+                "/v2/files/delete",
+                serde_json::to_vec(&serde_json::json!({ "ids": [id1] }))?,
+                None,
+                None,
+            ),
+        ] {
+            let r = block_on(noop_svc.handle_request(HttpRequest {
+                method: method.to_owned(),
+                path: path.to_owned(),
+                authorization: Some(auth.clone()),
+                content_length: cl,
+                x_rightkit_sha256: sha,
+                body,
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(r.status, 503);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&r.body)?.pointer("/error/code"),
+                Some(&serde_json::json!("blob_store_unavailable"))
+            );
+        }
+
+        // 2. With MemoryBlobStore and file_cap_bytes = body1.len() (exact tight quota):
+        let store = MemorySyncStore::new();
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.file_cap_bytes = u64::try_from(body1.len())?;
+        let svc =
+            SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, MemoryBlobStore::new());
+
+        // Missing headers -> 400 bad_request.
+        let bad_hdr = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            body: body1.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_hdr.status, 400);
+
+        // Declared size > MAX_FILE_BYTES -> 413 body_too_large before reading body.
+        let too_big = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            content_length: Some((MAX_FILE_BYTES + 1).to_string()),
+            x_rightkit_sha256: Some(sha1_hex.clone()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(too_big.status, 413);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&too_big.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("body_too_large"))
+        );
+
+        // SHA-256 mismatch -> 400 bad_file (not stored).
+        let bad_sha = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(body1.len().to_string()),
+            x_rightkit_sha256: Some(HEXLOWER.encode(&[0xaa; 32])),
+            body: body1.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_sha.status, 400);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bad_sha.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("bad_file"))
+        );
+
+        // Truncated body (len != content-length) -> 400 bad_file (not stored).
+        let trunc = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(body1.len().to_string()),
+            x_rightkit_sha256: Some(sha1_hex.clone()),
+            body: b"short".to_vec(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(trunc.status, 400);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&trunc.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("bad_file"))
+        );
+
+        // Valid upload -> 200 { stored: true }.
+        let put1 = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(body1.len().to_string()),
+            x_rightkit_sha256: Some(sha1_hex.clone()),
+            body: body1.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(put1.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&put1.body)?,
+            serde_json::json!({ "stored": true })
+        );
+
+        // Idempotent retry of same id + sha256 EVEN AT QUOTA -> 200 { stored: true }.
+        let put1_retry = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(body1.len().to_string()),
+            x_rightkit_sha256: Some(sha1_hex),
+            body: body1.clone(),
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(put1_retry.status, 200);
+
+        // Same id with different sha256 -> 409 file_exists.
+        let conflict = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(3.to_string()),
+            x_rightkit_sha256: Some(HEXLOWER.encode(Sha256::digest(b"xyz").as_slice())),
+            body: b"xyz".to_vec(),
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(conflict.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&conflict.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("file_exists"))
+        );
+
+        // New id past byte quota -> 413 quota_exceeded.
+        let over_quota = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id2}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(1.to_string()),
+            x_rightkit_sha256: Some(HEXLOWER.encode(Sha256::digest(b"a").as_slice())),
+            body: b"a".to_vec(),
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(over_quota.status, 413);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&over_quota.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("quota_exceeded"))
+        );
+
+        // Download -> 200 raw bytes + exact security headers.
+        let got = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 200,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(got.status, 200);
+        assert_eq!(got.body, body1);
+        assert!(got
+            .headers
+            .iter()
+            .any(|(k, v)| k == "content-type" && v == "application/octet-stream"));
+        assert!(got
+            .headers
+            .iter()
+            .any(|(k, v)| k == "x-content-type-options" && v == "nosniff"));
+        assert!(got
+            .headers
+            .iter()
+            .any(|(k, v)| k == "cache-control" && v == "no-store"));
+
+        // List -> 200 { files: [{ id, size, uploaded }] }.
+        let listed = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/files".to_owned(),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 200,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(listed.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&listed.body)?,
+            serde_json::json!({
+                "files": [{
+                    "id": id1,
+                    "size": body1.len(),
+                    "uploaded": NOW_MS,
+                }]
+            })
+        );
+
+        // Delete -> 200 { deleted: 1 } and subsequent GET -> 404 file_missing.
+        let del = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/files/delete".to_owned(),
+            authorization: Some(auth.clone()),
+            body: serde_json::to_vec(&serde_json::json!({ "ids": [id1] }))?,
+            now_ms: NOW_MS + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(del.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&del.body)?,
+            serde_json::json!({ "deleted": 1 })
+        );
+        let gone = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 400,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(gone.status, 404);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&gone.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("file_missing"))
+        );
+
+        // 3. MAX_FILES (1000) cap enforcement.
+        let store_many = MemorySyncStore::new();
+        store_many.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let blobs_many = MemoryBlobStore::new();
+        let tiny_sha: [u8; 32] = Sha256::digest(b"x").into();
+        for i in 0..MAX_FILES {
+            let key = format!("ward/alice/v2-files/{i:032x}");
+            let _ = block_on(blobs_many.put_if_absent(&key, b"x".to_vec(), 1, &tiny_sha, NOW_MS))?;
+        }
+        let mut apps2 = BTreeSet::new();
+        apps2.insert("ward".to_owned());
+        let svc_many = SyncService::with_verifier_and_blobs(
+            store_many,
+            ServiceConfig::new(SECRET, apps2),
+            DalekVerifier,
+            blobs_many,
+        );
+        let over_count = block_on(svc_many.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/files/ffffffffffffffffffffffffffffffff".to_owned(),
+            authorization: Some(auth),
+            content_length: Some(1.to_string()),
+            x_rightkit_sha256: Some(HEXLOWER.encode(&tiny_sha)),
+            body: b"x".to_vec(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(over_count.status, 413);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&over_count.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("quota_exceeded"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn strict_single_origin_cors_allowlisting_preflight_and_fail_closed_parsing(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        // 1. Bare origin parser rules.
+        assert_eq!(
+            parse_allowed_origin("https://vault.example.com").as_deref(),
+            Some("https://vault.example.com")
+        );
+        assert_eq!(
+            parse_allowed_origin("https://vault.example.com:8443").as_deref(),
+            Some("https://vault.example.com:8443")
+        );
+        assert_eq!(
+            parse_allowed_origin("http://localhost:5173").as_deref(),
+            Some("http://localhost:5173")
+        );
+        assert_eq!(
+            parse_allowed_origin("http://127.0.0.1:3000").as_deref(),
+            Some("http://127.0.0.1:3000")
+        );
+        assert_eq!(
+            parse_allowed_origin("http://[::1]:8080").as_deref(),
+            Some("http://[::1]:8080")
+        );
+        for bad in [
+            "",
+            "*",
+            "null",
+            "http://vault.example.com",
+            "https://vault.example.com/",
+            "https://vault.example.com/path",
+            "https://vault.example.com?q=1",
+            "https://vault.example.com#frag",
+            "https://user:pass@vault.example.com",
+            "https://vault.example.com:443",
+            "http://localhost:80",
+            "https://VAULT.example.com",
+        ] {
+            assert_eq!(parse_allowed_origin(bad), None, "must reject {bad}");
+        }
+
+        // Single-owner fails closed on >1 origin or any invalid entry.
+        assert!(parse_web_origins(
+            Some("https://vault1.example.com,https://vault2.example.com"),
+            true
+        )
+        .is_empty());
+        assert!(parse_web_origins(Some("*"), true).is_empty());
+        assert!(parse_web_origins(Some("http://vault.example.com"), true).is_empty());
+        assert_eq!(
+            parse_web_origins(Some("https://vault.example.com"), true).len(),
+            1
+        );
+
+        // 2. End-to-end CORS headers across 2xx, 4xx, OPTIONS preflight, mismatch, same-origin, and /v1/.
+        let cfg = ServiceConfig::from_env_lookup(|k| match k {
+            "SYNC_JWT_SECRET" => Some(SECRET.to_owned()),
+            "ALLOWED_APPS" => Some("ward".to_owned()),
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            "WEB_ORIGINS" => Some("https://vault.example.com".to_owned()),
+            _ => None,
+        })?;
+        let svc = SyncService::new(MemorySyncStore::new(), cfg);
+        let header = |resp: &HttpResponse, name: &str| -> Option<String> {
+            resp.headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.clone())
+        };
+
+        // Matching origin on GET /v2/sync/health -> ACAO + Vary, no ACAC.
+        let ok = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/health".to_owned(),
+            origin: "https://api.example.com".to_owned(),
+            origin_header: Some("https://vault.example.com".to_owned()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ok.status, 200);
+        assert_eq!(
+            header(&ok, "access-control-allow-origin").as_deref(),
+            Some("https://vault.example.com")
+        );
+        assert_eq!(header(&ok, "vary").as_deref(), Some("Origin"));
+        assert_eq!(header(&ok, "access-control-allow-credentials"), None);
+
+        // Matching origin on 401 error response STILL gets ACAO + Vary.
+        let err = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            origin: "https://api.example.com".to_owned(),
+            origin_header: Some("https://vault.example.com".to_owned()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(err.status, 401);
+        assert_eq!(
+            header(&err, "access-control-allow-origin").as_deref(),
+            Some("https://vault.example.com")
+        );
+        assert_eq!(header(&err, "vary").as_deref(), Some("Origin"));
+
+        // OPTIONS preflight from allowlisted origin -> 204 BEFORE auth.
+        let pre = block_on(svc.handle_request(HttpRequest {
+            method: "OPTIONS".to_owned(),
+            path: "/v2/sync/log/push".to_owned(),
+            origin: "https://api.example.com".to_owned(),
+            origin_header: Some("https://vault.example.com".to_owned()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(pre.status, 204);
+        assert!(pre.body.is_empty());
+        assert_eq!(
+            header(&pre, "access-control-allow-origin").as_deref(),
+            Some("https://vault.example.com")
+        );
+        assert_eq!(
+            header(&pre, "access-control-allow-methods").as_deref(),
+            Some("GET, POST, DELETE")
+        );
+        assert_eq!(
+            header(&pre, "access-control-allow-headers").as_deref(),
+            Some("authorization, content-type, x-rightkit-sha256")
+        );
+        assert_eq!(
+            header(&pre, "access-control-max-age").as_deref(),
+            Some("600")
+        );
+
+        // Non-matching origin -> NO ACAO, STILL Vary: Origin; OPTIONS does NOT return 204.
+        let evil = block_on(svc.handle_request(HttpRequest {
+            method: "OPTIONS".to_owned(),
+            path: "/v2/sync/health".to_owned(),
+            origin: "https://api.example.com".to_owned(),
+            origin_header: Some("https://evil.example.com".to_owned()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(evil.status, 405);
+        assert_eq!(header(&evil, "access-control-allow-origin"), None);
+        assert_eq!(header(&evil, "vary").as_deref(), Some("Origin"));
+
+        // Same origin as API -> NO ACAO, STILL Vary: Origin.
+        let same = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/health".to_owned(),
+            origin: "https://vault.example.com".to_owned(),
+            origin_header: Some("https://vault.example.com".to_owned()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(same.status, 200);
+        assert_eq!(header(&same, "access-control-allow-origin"), None);
+        assert_eq!(header(&same, "vary").as_deref(), Some("Origin"));
+
+        // Non-/v2/ path gets NO CORS headers and NO Vary.
+        let v1 = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            origin: "https://api.example.com".to_owned(),
+            origin_header: Some("https://vault.example.com".to_owned()),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(v1.status, 401);
+        assert_eq!(header(&v1, "access-control-allow-origin"), None);
+        assert_eq!(header(&v1, "vary"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn account_erase_removes_all_state_and_blobs_revokes_tokens_and_keeps_owner_claim_locked(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::auth::mint_test_jwt;
+        use crate::blobs::MemoryBlobStore;
+
+        const CLAIM_SECRET: &str = "slice3-erase-claim-secret-0123456789abcdef";
+        let store = MemorySyncStore::new();
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.single_owner = true;
+        cfg.recovery_app = "ward".to_owned();
+        cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
+        let svc =
+            SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, MemoryBlobStore::new());
+
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let d3 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+
+        // 1. Claim single-owner deployment.
+        let claim = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            authorization: Some(format!("Claim {CLAIM_SECRET}")),
+            client_ip: Some("198.51.100.90".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(claim.status, 201);
+        let d1_tok = serde_json::from_slice::<serde_json::Value>(&claim.body)?
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing token")?
+            .to_owned();
+        let d1_auth = format!("Bearer {d1_tok}");
+
+        // Enrol & revoke d2, push 1 op, open 1 pair slot, upload 1 sealed file.
+        let enr_d2 = make_enroll_entry("alice", 2, root.hash(), &d1, &d2);
+        let rev_d2 = make_revoke_entry("alice", 3, enr_d2.hash(), &d1, &d2);
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        svc.store().seed_roster_entry(&scope, enr_d2)?;
+        svc.store().seed_roster_entry(&scope, rev_d2)?;
+        let op1 = make_op(&d1, "alice", 1, "i1", b"ct-erase")?;
+        let push = block_on(svc.push_log(
+            &scope,
+            &[PushItem {
+                seq: 1,
+                prev_link: ZERO_HASH,
+                op: op1,
+            }],
+            NOW_MS + 100,
+        ))?;
+        assert_eq!(push.head_seq, 1);
+
+        let file_body = b"sealed-blob-before-erase".to_vec();
+        let file_sha = HEXLOWER.encode(Sha256::digest(&file_body).as_slice());
+        let up = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/files/00000000000000000000000000000001".to_owned(),
+            authorization: Some(d1_auth.clone()),
+            content_length: Some(file_body.len().to_string()),
+            x_rightkit_sha256: Some(file_sha),
+            body: file_body,
+            now_ms: NOW_MS + 200,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(up.status, 200);
+
+        let pair_open = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/pair/0123456789abcdef0123456789abcdef".to_owned(),
+            authorization: Some(d1_auth.clone()),
+            client_ip: Some("198.51.100.90".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "secretHash": HEXLOWER.encode(&[0x11u8; 32]),
+            }))?,
+            now_ms: NOW_MS + 200,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(pair_open.status, 201);
+
+        // 2. Missing confirm header -> 400 confirmation_required.
+        let no_confirm = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(d1_auth.clone()),
+            now_ms: NOW_MS + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(no_confirm.status, 400);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&no_confirm.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("confirmation_required"))
+        );
+
+        // 3. Revoked device token cannot erase -> 401 device_revoked.
+        let d2_auth = bearer("alice", "ward", Some(d2.id()))?;
+        let rev_erase = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(d2_auth),
+            x_rightkit_confirm: Some("erase-account".to_owned()),
+            now_ms: NOW_MS + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(rev_erase.status, 401);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&rev_erase.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("device_revoked"))
+        );
+
+        // 4. `act: "erase"` token is refused on non-erase routes with 403 erase_only.
+        let erase_jwt = mint_test_jwt(
+            SECRET,
+            &serde_json::json!({
+                "sub": "alice",
+                "app": "ward",
+                "aud": "rightkit-sync",
+                "scp": "sync",
+                "act": "erase",
+                "iat": NOW_MS / 1000,
+                "exp": NOW_MS / 1000 + 600,
+            }),
+        )?;
+        let erase_auth = format!("Bearer {erase_jwt}");
+        let non_erase = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(erase_auth.clone()),
+            now_ms: NOW_MS + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(non_erase.status, 403);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&non_erase.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("erase_only"))
+        );
+
+        // 5. Erase succeeds with active device token -> 200 { erased: { records: 0, zones: 0, blobs: 1, log_ops: 1 } }.
+        let erased = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(d1_auth.clone()),
+            x_rightkit_confirm: Some("erase-account".to_owned()),
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(erased.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&erased.body)?,
+            serde_json::json!({
+                "erased": {
+                    "records": 0,
+                    "zones": 0,
+                    "blobs": 1,
+                    "log_ops": 1,
+                }
+            })
+        );
+        assert_eq!(svc.store().pending_pair_slot_count()?, 0);
+
+        // 6. Old sync token is revoked (`401 token_revoked`).
+        let after_log = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(d1_auth.clone()),
+            now_ms: NOW_MS + 2_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(after_log.status, 401);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&after_log.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("token_revoked"))
+        );
+
+        // 7. Idempotent retry works with BOTH the original device token and an `act: "erase"` token.
+        let retry1 = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(d1_auth),
+            x_rightkit_confirm: Some("erase-account".to_owned()),
+            now_ms: NOW_MS + 2_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(retry1.status, 200);
+
+        let retry2 = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(erase_auth),
+            x_rightkit_confirm: Some("erase-account".to_owned()),
+            now_ms: NOW_MS + 2_100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(retry2.status, 200);
+
+        // 8. CRITICAL POLICY: `POST /v2/owner/claim` stays LOCKED after erase -> 409 deployment_already_claimed!
+        let new_root = RosterEntry::bootstrap("mallory", &d3);
+        let hijack = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/owner/claim".to_owned(),
+            authorization: Some(format!("Claim {CLAIM_SECRET}")),
+            client_ip: Some("198.51.100.91".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": new_root }))?,
+            now_ms: NOW_MS + 3_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(hijack.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&hijack.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("deployment_already_claimed"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scheduled_housekeeping_prunes_expired_rows_and_preserves_live_rows(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+
+        let now = NOW_MS + 10 * 24 * 3_600_000;
+        let old_hour = now - 2 * 3_600_000;
+        let fresh_hour = now - 60_000;
+        let old_erase = now - ERASE_MARKER_TTL_MS - 1_000;
+
+        // Seed expired & live rows across all housekeeping tables.
+        let _ = block_on(
+            svc.store()
+                .load_admission_snapshot(&scope, None, false, old_hour, 1),
+        )?;
+        let _ = block_on(
+            svc.store()
+                .load_admission_snapshot(&scope, None, false, fresh_hour, 1),
+        )?;
+        let caller = CallerGuard {
+            erase_cutoff_ms: old_hour,
+            device: Some(d1.id()),
+        };
+        let _ = block_on(svc.store().open_pair_slot(
+            &scope,
+            caller,
+            "00000000000000000000000000000001",
+            &[1u8; 32],
+            old_hour,
+            now - 1_000,
+        ))?;
+        let _ = block_on(svc.store().open_pair_slot(
+            &scope,
+            caller,
+            "00000000000000000000000000000002",
+            &[2u8; 32],
+            fresh_hour,
+            now + 60_000,
+        ))?;
+        let erase_gen = block_on(svc.store().mark_account_erased(&scope, old_erase))?;
+        block_on(svc.store().clear_erase_pending(&scope, erase_gen))?;
+        block_on(svc.store().store_device_challenge(
+            &scope,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            d1.id(),
+            old_hour,
+            now - 1_000,
+        ))?;
+        block_on(svc.store().store_device_challenge(
+            &scope,
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            d1.id(),
+            fresh_hour,
+            now + 60_000,
+        ))?;
+        let _ = block_on(svc.store().bump_throttle("ip_device", "k1", old_hour))?;
+        let _ = block_on(svc.store().bump_throttle("ip_device", "k2", fresh_hour))?;
+        let _ = block_on(
+            svc.store()
+                .record_recovery_failure(&scope, now - 2 * 86_400_000),
+        )?;
+
+        let report = block_on(svc.prune_housekeeping(now))?;
+        assert_eq!(report.rate_windows, 1);
+        assert_eq!(report.erase_markers, 1);
+        assert_eq!(report.pair_slots, 1);
+        assert_eq!(report.recovery_tokens, 1);
+        assert_eq!(report.throttle_rows, 2);
+
+        // Live rows survive.
+        assert_eq!(svc.store().pending_pair_slot_count()?, 1);
+        assert_eq!(svc.store().pending_device_challenge_count()?, 1);
+        assert_eq!(block_on(svc.store().load_erased_at(&scope))?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn files_cross_account_isolation_and_bad_file_cut_short_and_wrong_hash(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::MemoryBlobStore;
+
+        let store = MemorySyncStore::new();
+        let alice_scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let bob_scope = Scope::for_authenticated_principal("ward", "bob")?;
+        let da = DeviceKeys::generate()?;
+        let db = DeviceKeys::generate()?;
+        store.seed_roster_entry(&alice_scope, RosterEntry::bootstrap("alice", &da))?;
+        store.seed_roster_entry(&bob_scope, RosterEntry::bootstrap("bob", &db))?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let svc = SyncService::with_verifier_and_blobs(
+            store,
+            ServiceConfig::new(SECRET, apps),
+            DalekVerifier,
+            MemoryBlobStore::new(),
+        );
+        let auth_a = bearer("alice", "ward", Some(da.id()))?;
+        let auth_b = bearer("bob", "ward", Some(db.id()))?;
+        let shared_id = "0123456789abcdef0123456789abcdef";
+
+        // Alice uploads her sealed file.
+        let body_a = b"alice-private-sealed-attachment".to_vec();
+        let sha_a = HEXLOWER.encode(Sha256::digest(&body_a).as_slice());
+        let up_a = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{shared_id}"),
+            authorization: Some(auth_a.clone()),
+            content_length: Some(body_a.len().to_string()),
+            x_rightkit_sha256: Some(sha_a),
+            body: body_a.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(up_a.status, 200);
+
+        // Bob cannot read Alice's file under the identical file_id.
+        let bob_get = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{shared_id}"),
+            authorization: Some(auth_b.clone()),
+            now_ms: NOW_MS + 10,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bob_get.status, 404);
+
+        // Bob uploads his own bytes under the identical file_id (isolated namespace, never overwrites Alice).
+        let body_b = b"bob-independent-blob".to_vec();
+        let sha_b = HEXLOWER.encode(Sha256::digest(&body_b).as_slice());
+        let up_b = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{shared_id}"),
+            authorization: Some(auth_b.clone()),
+            content_length: Some(body_b.len().to_string()),
+            x_rightkit_sha256: Some(sha_b),
+            body: body_b,
+            now_ms: NOW_MS + 20,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(up_b.status, 200);
+
+        // Bob deletes the shared_id -> Alice's file is completely unaffected.
+        let del_b = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/files/delete".to_owned(),
+            authorization: Some(auth_b),
+            body: serde_json::to_vec(&serde_json::json!({ "ids": [shared_id] }))?,
+            now_ms: NOW_MS + 30,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(del_b.status, 200);
+        let alice_get = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{shared_id}"),
+            authorization: Some(auth_a.clone()),
+            now_ms: NOW_MS + 40,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(alice_get.status, 200);
+        assert_eq!(alice_get.body, body_a);
+
+        // Cut-short body (declared length 20, only 10 bytes delivered) -> 400 bad_file, nothing stored.
+        let cut_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let short_body = b"ten-bytes!".to_vec();
+        let short_sha = HEXLOWER.encode(Sha256::digest(&short_body).as_slice());
+        let cut_resp = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{cut_id}"),
+            authorization: Some(auth_a.clone()),
+            content_length: Some("20".to_owned()),
+            x_rightkit_sha256: Some(short_sha),
+            body: short_body.clone(),
+            now_ms: NOW_MS + 50,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(cut_resp.status, 400);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&cut_resp.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("bad_file"))
+        );
+        assert_eq!(
+            block_on(svc.blobs().head(&format!("ward/alice/v2-files/{cut_id}")))?,
+            None
+        );
+
+        // Wrong-hash body -> 400 bad_file, nothing stored.
+        let bad_hash_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let bad_hash_resp = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{bad_hash_id}"),
+            authorization: Some(auth_a),
+            content_length: Some(short_body.len().to_string()),
+            x_rightkit_sha256: Some(HEXLOWER.encode([0x33u8; 32].as_slice())),
+            body: short_body,
+            now_ms: NOW_MS + 60,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(bad_hash_resp.status, 400);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bad_hash_resp.body)?
+                .pointer("/error/code"),
+            Some(&serde_json::json!("bad_file"))
+        );
+        assert_eq!(
+            block_on(
+                svc.blobs()
+                    .head(&format!("ward/alice/v2-files/{bad_hash_id}"))
+            )?,
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn upload_racing_erase_deletes_blob_and_returns_token_revoked(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::{BlobHead, BlobListPage, MemoryBlobStore};
+        use std::sync::Arc;
+
+        struct SharedMemoryStore(Arc<MemorySyncStore>);
+
+        #[async_trait(?Send)]
+        impl SyncStore for SharedMemoryStore {
+            async fn load_roster(
+                &self,
+                scope: &Scope,
+            ) -> Result<Option<rightkit_vault_sync::Roster>> {
+                self.0.load_roster(scope).await
+            }
+            async fn load_admission_snapshot(
+                &self,
+                scope: &Scope,
+                caller_device: Option<&DeviceId>,
+                check_owner: bool,
+                rate_window_start: i64,
+                rate_cost: u64,
+            ) -> Result<crate::store::AdmissionSnapshot> {
+                self.0
+                    .load_admission_snapshot(
+                        scope,
+                        caller_device,
+                        check_owner,
+                        rate_window_start,
+                        rate_cost,
+                    )
+                    .await
+            }
+            async fn bump_throttle(
+                &self,
+                scope_name: &str,
+                key: &str,
+                window_start: i64,
+            ) -> Result<u64> {
+                self.0.bump_throttle(scope_name, key, window_start).await
+            }
+            async fn claim_owner(
+                &self,
+                scope: &Scope,
+                entry: &RosterEntry,
+                hash: &Hash,
+                entry_json: &str,
+                now_ms: i64,
+            ) -> Result<ClaimOwnerResult> {
+                self.0
+                    .claim_owner(scope, entry, hash, entry_json, now_ms)
+                    .await
+            }
+            async fn list_roster_page(
+                &self,
+                scope: &Scope,
+                after: u64,
+                limit: usize,
+            ) -> Result<crate::store::RosterPage> {
+                self.0.list_roster_page(scope, after, limit).await
+            }
+            async fn load_roster_append_snapshot(
+                &self,
+                scope: &Scope,
+                entry: &RosterEntry,
+            ) -> Result<crate::store::RosterAppendSnapshot> {
+                self.0.load_roster_append_snapshot(scope, entry).await
+            }
+            async fn append_roster_entry(
+                &self,
+                scope: &Scope,
+                guard: RosterWriteGuard<'_>,
+                entry: &RosterEntry,
+                hash: &Hash,
+                entry_json: &str,
+                now_ms: i64,
+            ) -> Result<AppendRosterResult> {
+                self.0
+                    .append_roster_entry(scope, guard, entry, hash, entry_json, now_ms)
+                    .await
+            }
+            async fn store_device_challenge(
+                &self,
+                scope: &Scope,
+                challenge_hex: &str,
+                device: &DeviceId,
+                created_at: i64,
+                expires_at: i64,
+            ) -> Result<()> {
+                self.0
+                    .store_device_challenge(scope, challenge_hex, device, created_at, expires_at)
+                    .await
+            }
+            async fn consume_device_challenge(
+                &self,
+                scope: &Scope,
+                challenge_hex: &str,
+                device: &DeviceId,
+                now_ms: i64,
+                check_owner: bool,
+            ) -> Result<crate::store::DeviceSessionLookup> {
+                self.0
+                    .consume_device_challenge(scope, challenge_hex, device, now_ms, check_owner)
+                    .await
+            }
+            async fn load_log_snapshot(
+                &self,
+                scope: &Scope,
+                candidate_op_ids: &[String],
+            ) -> Result<LogSnapshot> {
+                self.0.load_log_snapshot(scope, candidate_op_ids).await
+            }
+            async fn load_log_head(&self, scope: &Scope) -> Result<LogHead> {
+                self.0.load_log_head(scope).await
+            }
+            async fn load_floors(&self, scope: &Scope) -> Result<BTreeMap<DeviceId, u64>> {
+                self.0.load_floors(scope).await
+            }
+            async fn load_link_at(&self, scope: &Scope, seq: u64) -> Result<Option<Hash>> {
+                self.0.load_link_at(scope, seq).await
+            }
+            async fn find_op_by_id(
+                &self,
+                scope: &Scope,
+                op_id: &str,
+            ) -> Result<Option<(u64, Hash)>> {
+                self.0.find_op_by_id(scope, op_id).await
+            }
+            async fn append_log_row(
+                &self,
+                scope: &Scope,
+                row: &NewLogRow,
+            ) -> Result<AppendRowResult> {
+                self.0.append_log_row(scope, row).await
+            }
+            async fn read_log_page(
+                &self,
+                scope: &Scope,
+                after: u64,
+                limit: usize,
+            ) -> Result<Vec<crate::store::StoredLogRow>> {
+                self.0.read_log_page(scope, after, limit).await
+            }
+            async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>> {
+                self.0.load_erased_at(scope).await
+            }
+            async fn has_any_device(&self, scope: &Scope) -> Result<bool> {
+                self.0.has_any_device(scope).await
+            }
+            async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
+                self.0.load_deployment_owner().await
+            }
+            async fn load_checkpoint_prefetch(
+                &self,
+                scope: &Scope,
+                cp: &SignedCheckpoint,
+            ) -> Result<crate::store::CheckpointPrefetch> {
+                self.0.load_checkpoint_prefetch(scope, cp).await
+            }
+            async fn put_checkpoint(
+                &self,
+                scope: &Scope,
+                cp: &SignedCheckpoint,
+                body_json: &str,
+                erase_cutoff_ms: i64,
+                now_ms: i64,
+            ) -> Result<PutCheckpointResult> {
+                self.0
+                    .put_checkpoint(scope, cp, body_json, erase_cutoff_ms, now_ms)
+                    .await
+            }
+            async fn list_checkpoints(
+                &self,
+                scope: &Scope,
+            ) -> Result<Vec<crate::store::StoredCheckpointRow>> {
+                self.0.list_checkpoints(scope).await
+            }
+            async fn open_pair_slot(
+                &self,
+                scope: &Scope,
+                caller: CallerGuard<'_>,
+                slot: &str,
+                secret_hash: &Hash,
+                now_ms: i64,
+                expires_at: i64,
+            ) -> Result<OpenPairSlotResult> {
+                self.0
+                    .open_pair_slot(scope, caller, slot, secret_hash, now_ms, expires_at)
+                    .await
+            }
+            async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>> {
+                self.0.get_pair_slot(slot).await
+            }
+            async fn post_pair_message(
+                &self,
+                input: PostPairMessageInput<'_>,
+            ) -> Result<PostPairMessageResult> {
+                self.0.post_pair_message(input).await
+            }
+            async fn get_pair_slot_and_messages(
+                &self,
+                slot: &str,
+                after: u64,
+                limit: u64,
+            ) -> Result<(Option<PairSlotRow>, Vec<crate::store::PairMessageRow>)> {
+                self.0.get_pair_slot_and_messages(slot, after, limit).await
+            }
+            async fn shorten_pair_slot_expiry(
+                &self,
+                slot: &str,
+                new_expires_at: i64,
+            ) -> Result<()> {
+                self.0.shorten_pair_slot_expiry(slot, new_expires_at).await
+            }
+            async fn delete_pair_slot(&self, slot: &str) -> Result<()> {
+                self.0.delete_pair_slot(slot).await
+            }
+            async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+                self.0.record_recovery_failure(scope, now_ms).await
+            }
+            async fn store_recovery_challenge(
+                &self,
+                scope: &Scope,
+                kind: &str,
+                challenge_hex: &str,
+                lookup: &str,
+                created_at: i64,
+                expires_at: i64,
+            ) -> Result<Option<String>> {
+                self.0
+                    .store_recovery_challenge(
+                        scope,
+                        kind,
+                        challenge_hex,
+                        lookup,
+                        created_at,
+                        expires_at,
+                    )
+                    .await
+            }
+            async fn consume_recovery_challenge(
+                &self,
+                scope: &Scope,
+                kind: &str,
+                challenge_hex: &str,
+                lookup: &str,
+                now_ms: i64,
+            ) -> Result<Option<crate::store::RecoveryChallengeConsumed>> {
+                self.0
+                    .consume_recovery_challenge(scope, kind, challenge_hex, lookup, now_ms)
+                    .await
+            }
+            async fn update_recovery_webauthn(
+                &self,
+                scope: &Scope,
+                webauthn_json: &str,
+            ) -> Result<()> {
+                self.0.update_recovery_webauthn(scope, webauthn_json).await
+            }
+            async fn store_recovery_session(
+                &self,
+                scope: &Scope,
+                token_hash_hex: &str,
+                generation: u64,
+                now_ms: i64,
+                expires_at: i64,
+            ) -> Result<bool> {
+                self.0
+                    .store_recovery_session(scope, token_hash_hex, generation, now_ms, expires_at)
+                    .await
+            }
+            async fn lookup_recovery_session(
+                &self,
+                app: &str,
+                token_hash_hex: &str,
+                now_ms: i64,
+            ) -> Result<Option<crate::store::RecoverySessionRow>> {
+                self.0
+                    .lookup_recovery_session(app, token_hash_hex, now_ms)
+                    .await
+            }
+            async fn load_recovery_bundle(
+                &self,
+                scope: &Scope,
+            ) -> Result<crate::store::RecoveryBundleData> {
+                self.0.load_recovery_bundle(scope).await
+            }
+            async fn load_recovery_row(
+                &self,
+                scope: &Scope,
+            ) -> Result<Option<crate::store::RecoveryRow>> {
+                self.0.load_recovery_row(scope).await
+            }
+            async fn claim_recovery_enroll(
+                &self,
+                scope: &Scope,
+                generation: u64,
+                now_ms: i64,
+            ) -> Result<bool> {
+                self.0
+                    .claim_recovery_enroll(scope, generation, now_ms)
+                    .await
+            }
+            async fn release_recovery_enroll(
+                &self,
+                scope: &Scope,
+                generation: u64,
+                claimed_at: i64,
+            ) -> Result<()> {
+                self.0
+                    .release_recovery_enroll(scope, generation, claimed_at)
+                    .await
+            }
+            async fn complete_recovery_enroll(
+                &self,
+                scope: &Scope,
+                input: CompleteRecoveryEnrollInput<'_>,
+            ) -> Result<u64> {
+                self.0.complete_recovery_enroll(scope, input).await
+            }
+            async fn register_recovery(
+                &self,
+                scope: &Scope,
+                caller: CallerGuard<'_>,
+                input: RegisterRecoveryInput<'_>,
+            ) -> Result<RegisterRecoveryResult> {
+                self.0.register_recovery(scope, caller, input).await
+            }
+            async fn load_erase_state(&self, scope: &Scope) -> Result<crate::store::EraseState> {
+                self.0.load_erase_state(scope).await
+            }
+            async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+                self.0.mark_account_erased(scope, now_ms).await
+            }
+            async fn delete_account_rows(
+                &self,
+                scope: &Scope,
+            ) -> Result<crate::store::EraseDbCounts> {
+                self.0.delete_account_rows(scope).await
+            }
+            async fn clear_erase_pending(&self, scope: &Scope, erase_gen: u64) -> Result<()> {
+                self.0.clear_erase_pending(scope, erase_gen).await
+            }
+            async fn prune_housekeeping(
+                &self,
+                now_ms: i64,
+                erase_marker_ttl_ms: i64,
+            ) -> Result<PruneReport> {
+                self.0.prune_housekeeping(now_ms, erase_marker_ttl_ms).await
+            }
+        }
+
+        /// Simulates an erase completing right during `put_if_absent` (after admission passed).
+        struct EraseDuringPutBlobs {
+            inner: MemoryBlobStore,
+            store: Arc<MemorySyncStore>,
+            scope: Scope,
+            erase_at_ms: i64,
+        }
+
+        #[async_trait(?Send)]
+        impl BlobStore for EraseDuringPutBlobs {
+            type PutSource = Vec<u8>;
+            async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
+                self.inner.head(key).await
+            }
+            async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+                self.inner.get(key).await
+            }
+            async fn put_if_absent(
+                &self,
+                key: &str,
+                source: Vec<u8>,
+                declared_size: u64,
+                sha256: &[u8; 32],
+                now_ms: i64,
+            ) -> Result<PutBlobResult> {
+                let res = self
+                    .inner
+                    .put_if_absent(key, source, declared_size, sha256, now_ms)
+                    .await?;
+                // Erase races in immediately after the blob lands.
+                let _ = self
+                    .store
+                    .mark_account_erased(&self.scope, self.erase_at_ms)
+                    .await?;
+                Ok(res)
+            }
+            async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
+                self.inner.delete_keys(keys).await
+            }
+            async fn list_prefix(
+                &self,
+                prefix: &str,
+                limit: usize,
+                cursor: Option<&str>,
+            ) -> Result<BlobListPage> {
+                self.inner.list_prefix(prefix, limit, cursor).await
+            }
+        }
+
+        let shared_store = Arc::new(MemorySyncStore::new());
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        shared_store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+
+        let blobs = EraseDuringPutBlobs {
+            inner: MemoryBlobStore::new(),
+            store: Arc::clone(&shared_store),
+            scope: scope.clone(),
+            erase_at_ms: NOW_MS + 50,
+        };
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let svc = SyncService::with_verifier_and_blobs(
+            SharedMemoryStore(shared_store),
+            ServiceConfig::new(SECRET, apps),
+            DalekVerifier,
+            blobs,
+        );
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+        let payload = b"racing-upload-payload".to_vec();
+        let sha_hex = HEXLOWER.encode(Sha256::digest(&payload).as_slice());
+
+        let resp = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/files/0123456789abcdef0123456789abcdef".to_owned(),
+            authorization: Some(auth),
+            content_length: Some(payload.len().to_string()),
+            x_rightkit_sha256: Some(sha_hex),
+            body: payload,
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(resp.status, 401);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&resp.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("token_revoked"))
+        );
+        // The just-written blob MUST have been deleted so 0 orphan blobs remain.
+        let left = block_on(svc.blobs().list_prefix("ward/alice/", 100, None))?;
+        assert!(left.objects.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_uploads_racing_quota_and_max_files_never_exceed_cap(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::{BlobHead, BlobListPage, MemoryBlobStore};
+        use std::sync::{Arc, Barrier};
+
+        /// Synchronizes two concurrent uploaders right AFTER both pre-put checks pass and both
+        /// blobs have been written, forcing the post-put re-list race guard to trigger.
+        struct BarrierBlobStore {
+            inner: Arc<MemoryBlobStore>,
+            before_put: Arc<Barrier>,
+            after_put: Arc<Barrier>,
+        }
+
+        #[async_trait(?Send)]
+        impl BlobStore for BarrierBlobStore {
+            type PutSource = Vec<u8>;
+            async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
+                self.inner.head(key).await
+            }
+            async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+                self.inner.get(key).await
+            }
+            async fn put_if_absent(
+                &self,
+                key: &str,
+                source: Vec<u8>,
+                declared_size: u64,
+                sha256: &[u8; 32],
+                now_ms: i64,
+            ) -> Result<PutBlobResult> {
+                self.before_put.wait();
+                let res = self
+                    .inner
+                    .put_if_absent(key, source, declared_size, sha256, now_ms)
+                    .await?;
+                self.after_put.wait();
+                Ok(res)
+            }
+            async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
+                self.inner.delete_keys(keys).await
+            }
+            async fn list_prefix(
+                &self,
+                prefix: &str,
+                limit: usize,
+                cursor: Option<&str>,
+            ) -> Result<BlobListPage> {
+                self.inner.list_prefix(prefix, limit, cursor).await
+            }
+        }
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // 1. Byte-quota race: cap = 100 bytes; two 60-byte files individually fit, together = 120 > 100.
+        let shared_blobs = Arc::new(MemoryBlobStore::new());
+        let before_b = Arc::new(Barrier::new(2));
+        let after_b = Arc::new(Barrier::new(2));
+        let make_svc = |cap: u64,
+                        blobs: Arc<MemoryBlobStore>,
+                        b1: Arc<Barrier>,
+                        b2: Arc<Barrier>|
+         -> Result<_> {
+            let store = MemorySyncStore::new();
+            store.seed_roster_entry(&scope, root.clone())?;
+            let mut apps = BTreeSet::new();
+            apps.insert("ward".to_owned());
+            let mut cfg = ServiceConfig::new(SECRET, apps);
+            cfg.file_cap_bytes = cap;
+            Ok(SyncService::with_verifier_and_blobs(
+                store,
+                cfg,
+                DalekVerifier,
+                BarrierBlobStore {
+                    inner: blobs,
+                    before_put: b1,
+                    after_put: b2,
+                },
+            ))
+        };
+        let svc1 = make_svc(
+            100,
+            Arc::clone(&shared_blobs),
+            Arc::clone(&before_b),
+            Arc::clone(&after_b),
+        )?;
+        let svc2 = make_svc(
+            100,
+            Arc::clone(&shared_blobs),
+            Arc::clone(&before_b),
+            Arc::clone(&after_b),
+        )?;
+        let body1 = vec![0x11u8; 60];
+        let body2 = vec![0x22u8; 60];
+        let sha1 = HEXLOWER.encode(Sha256::digest(&body1).as_slice());
+        let sha2 = HEXLOWER.encode(Sha256::digest(&body2).as_slice());
+        let (r1, r2) = std::thread::scope(|s| {
+            let a1 = auth.clone();
+            let t1 = s.spawn(move || {
+                block_on(svc1.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/files/00000000000000000000000000000001".to_owned(),
+                    authorization: Some(a1),
+                    content_length: Some("60".to_owned()),
+                    x_rightkit_sha256: Some(sha1),
+                    body: body1,
+                    now_ms: NOW_MS,
+                    ..HttpRequest::default()
+                }))
+            });
+            let a2 = auth.clone();
+            let t2 = s.spawn(move || {
+                block_on(svc2.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/files/00000000000000000000000000000002".to_owned(),
+                    authorization: Some(a2),
+                    content_length: Some("60".to_owned()),
+                    x_rightkit_sha256: Some(sha2),
+                    body: body2,
+                    now_ms: NOW_MS,
+                    ..HttpRequest::default()
+                }))
+            });
+            (t1.join(), t2.join())
+        });
+        let resp1 = r1.map_err(|_| "quota thread 1 panicked")?;
+        let resp2 = r2.map_err(|_| "quota thread 2 panicked")?;
+        let mut statuses = [resp1.status, resp2.status];
+        statuses.sort_unstable();
+        assert_eq!(statuses, [200, 413]);
+        assert_eq!(resp1.status, 200);
+        assert_eq!(resp2.status, 413);
+        let stored_page =
+            block_on(shared_blobs.list_prefix("ward/alice/v2-files/", MAX_FILES, None))?;
+        let stored_bytes = stored_page
+            .objects
+            .iter()
+            .fold(0u64, |acc, o| acc.saturating_add(o.size));
+        assert_eq!(stored_bytes, 60);
+
+        // 2. MAX_FILES race: 999 files already stored; two 1-byte concurrent uploads push count to 1001 > 1000.
+        let many_blobs = Arc::new(MemoryBlobStore::new());
+        let tiny_sha: [u8; 32] = Sha256::digest(b"x").into();
+        for i in 0..(MAX_FILES - 1) {
+            let key = format!("ward/alice/v2-files/{i:032x}");
+            let _ = block_on(many_blobs.put_if_absent(&key, b"x".to_vec(), 1, &tiny_sha, NOW_MS))?;
+        }
+        let before_m = Arc::new(Barrier::new(2));
+        let after_m = Arc::new(Barrier::new(2));
+        let m1 = make_svc(
+            DEFAULT_FILE_STORAGE_CAP_BYTES,
+            Arc::clone(&many_blobs),
+            Arc::clone(&before_m),
+            Arc::clone(&after_m),
+        )?;
+        let m2 = make_svc(
+            DEFAULT_FILE_STORAGE_CAP_BYTES,
+            Arc::clone(&many_blobs),
+            Arc::clone(&before_m),
+            Arc::clone(&after_m),
+        )?;
+        let tiny_hex = HEXLOWER.encode(tiny_sha.as_slice());
+        let (mr1, mr2) = std::thread::scope(|s| {
+            let a1 = auth.clone();
+            let h1 = tiny_hex.clone();
+            let t1 = s.spawn(move || {
+                block_on(m1.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/files/fffffffffffffffffffffffffffffffe".to_owned(),
+                    authorization: Some(a1),
+                    content_length: Some("1".to_owned()),
+                    x_rightkit_sha256: Some(h1),
+                    body: b"x".to_vec(),
+                    now_ms: NOW_MS,
+                    ..HttpRequest::default()
+                }))
+            });
+            let a2 = auth.clone();
+            let h2 = tiny_hex;
+            let t2 = s.spawn(move || {
+                block_on(m2.handle_request(HttpRequest {
+                    method: "POST".to_owned(),
+                    path: "/v2/files/ffffffffffffffffffffffffffffffff".to_owned(),
+                    authorization: Some(a2),
+                    content_length: Some("1".to_owned()),
+                    x_rightkit_sha256: Some(h2),
+                    body: b"x".to_vec(),
+                    now_ms: NOW_MS,
+                    ..HttpRequest::default()
+                }))
+            });
+            (t1.join(), t2.join())
+        });
+        let mresp1 = mr1.map_err(|_| "max_files thread 1 panicked")?;
+        let mresp2 = mr2.map_err(|_| "max_files thread 2 panicked")?;
+        let mut mstatuses = [mresp1.status, mresp2.status];
+        mstatuses.sort_unstable();
+        assert_eq!(mstatuses, [200, 413]);
+        assert_eq!(mresp1.status, 200);
+        assert_eq!(mresp2.status, 413);
+        let final_many =
+            block_on(many_blobs.list_prefix("ward/alice/v2-files/", MAX_FILES + 5, None))?;
+        assert_eq!(final_many.objects.len(), MAX_FILES);
+        Ok(())
+    }
+
+    #[test]
+    fn half_done_erase_blocks_new_tokens_until_retry_completes(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::MemoryBlobStore;
+
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.recovery_app = "ward".to_owned();
+        let svc =
+            SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, MemoryBlobStore::new());
+        let d1_auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // Upload one blob before erase starts.
+        let payload = b"leftover-blob".to_vec();
+        let sha_hex = HEXLOWER.encode(Sha256::digest(&payload).as_slice());
+        let up = block_on(svc.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: "/v2/files/0123456789abcdef0123456789abcdef".to_owned(),
+            authorization: Some(d1_auth.clone()),
+            content_length: Some(payload.len().to_string()),
+            x_rightkit_sha256: Some(sha_hex),
+            body: payload,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(up.status, 200);
+
+        // Simulate a half-done erase: step 1 marked erased + erase_pending, then worker crashed.
+        let _ = block_on(svc.store().mark_account_erased(&scope, NOW_MS + 1_000))?;
+
+        // Brand-new token issued AFTER erased_at is STILL blocked with 409 erase_in_progress!
+        let fresh_iat = (NOW_MS + 5_000) / 1000;
+        let fresh_jwt = mint_test_jwt(
+            SECRET,
+            &serde_json::json!({
+                "sub": "alice",
+                "app": "ward",
+                "aud": "rightkit-sync",
+                "scp": "sync",
+                "dev": d1.id().as_str(),
+                "iat": fresh_iat,
+                "exp": fresh_iat + 3600,
+            }),
+        )?;
+        let fresh_auth = format!("Bearer {fresh_jwt}");
+        let blocked = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(fresh_auth),
+            now_ms: NOW_MS + 5_500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(blocked.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&blocked.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("erase_in_progress"))
+        );
+
+        // Retrying DELETE /v1/sync/account completes the remaining cleanup and clears erase_pending.
+        let retry = block_on(svc.handle_request(HttpRequest {
+            method: "DELETE".to_owned(),
+            path: "/v1/sync/account".to_owned(),
+            authorization: Some(d1_auth),
+            x_rightkit_confirm: Some("erase-account".to_owned()),
+            now_ms: NOW_MS + 6_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(retry.status, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&retry.body)?.pointer("/erased/blobs"),
+            Some(&serde_json::json!(1))
+        );
+        assert!(!block_on(svc.store().load_erase_state(&scope))?.erase_pending);
+        assert!(block_on(svc.blobs().list_prefix("ward/alice/", 100, None))?
+            .objects
+            .is_empty());
+
+        // After completion, a fresh non-device token issued past the 60s skew window after retry_now succeeds.
+        let post_iat = (NOW_MS + 6_000) / 1000 + crate::auth::CLOCK_SKEW_S + 2;
+        let post_jwt = mint_test_jwt(
+            SECRET,
+            &serde_json::json!({
+                "sub": "alice",
+                "app": "ward",
+                "aud": "rightkit-sync",
+                "scp": "sync",
+                "iat": post_iat,
+                "exp": post_iat + 3600,
+            }),
+        )?;
+        let after = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(format!("Bearer {post_jwt}")),
+            now_ms: post_iat * 1000 + 500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(after.status, 200);
+        Ok(())
+    }
+
+    #[test]
+    fn pair_open_and_recovery_register_atomic_guards_refuse_erased_and_revoked_caller(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let d2 = DeviceKeys::generate()?;
+        let rec_key = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let enr_d2 = make_enroll_entry("alice", 2, root.hash(), &d1, &d2);
+        store.seed_roster_entry(&scope, root)?;
+        store.seed_roster_entry(&scope, enr_d2.clone())?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.recovery_app = "ward".to_owned();
+        let svc = SyncService::new(store, cfg);
+        let d1_auth = bearer("alice", "ward", Some(d1.id()))?;
+        let d2_auth = bearer("alice", "ward", Some(d2.id()))?;
+
+        // 1. Admit BOTH routes for d2 while d2 is active, then revoke d2 before execute_route.
+        let admitted_pair_rev = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/pair/0123456789abcdef0123456789abcdef",
+            RouteHeaders {
+                authorization: Some(&d2_auth),
+                client_ip: Some("198.51.100.70"),
+                ..RouteHeaders::default()
+            },
+            NOW_MS,
+        ))?;
+        let admitted_rec_rev = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/recovery/register",
+            RouteHeaders {
+                authorization: Some(&d2_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS,
+        ))?;
+        let rev_d2 = make_revoke_entry("alice", 3, enr_d2.hash(), &d1, &d2);
+        svc.store().seed_roster_entry(&scope, rev_d2)?;
+
+        let pair_body = serde_json::to_vec(&serde_json::json!({
+            "secretHash": HEXLOWER.encode([0x44u8; 32].as_slice()),
+        }))?;
+        let rec_body = serde_json::to_vec(&serde_json::json!({
+            "verifier": HEXLOWER.encode(rec_key.sign_public().as_slice()),
+            "meta": { "v": 1 },
+            "generation": 1,
+        }))?;
+        let pair_rev_res = block_on(svc.execute_route(
+            admitted_pair_rev,
+            None,
+            "https://api.example.com",
+            &pair_body,
+            NOW_MS + 10,
+        ));
+        assert!(matches!(
+            pair_rev_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "device_revoked",
+                ..
+            })
+        ));
+        let rec_rev_res = block_on(svc.execute_route(
+            admitted_rec_rev,
+            None,
+            "https://api.example.com",
+            &rec_body,
+            NOW_MS + 10,
+        ));
+        assert!(matches!(
+            rec_rev_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "device_revoked",
+                ..
+            })
+        ));
+        assert_eq!(svc.store().pending_pair_slot_count()?, 0);
+        assert_eq!(block_on(svc.store().load_recovery_row(&scope))?, None);
+
+        // 2. Admit BOTH routes for active d1, then erase account before execute_route -> 401 token_revoked, 0 rows written.
+        let admitted_pair_er = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/pair/abcdef0123456789abcdef0123456789",
+            RouteHeaders {
+                authorization: Some(&d1_auth),
+                client_ip: Some("198.51.100.71"),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 20,
+        ))?;
+        let admitted_rec_er = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/recovery/register",
+            RouteHeaders {
+                authorization: Some(&d1_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 20,
+        ))?;
+        let _ = block_on(svc.store().mark_account_erased(&scope, NOW_MS + 30))?;
+
+        let pair_er_res = block_on(svc.execute_route(
+            admitted_pair_er,
+            None,
+            "https://api.example.com",
+            &pair_body,
+            NOW_MS + 40,
+        ));
+        assert!(matches!(
+            pair_er_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+        let rec_er_res = block_on(svc.execute_route(
+            admitted_rec_er,
+            None,
+            "https://api.example.com",
+            &rec_body,
+            NOW_MS + 40,
+        ));
+        assert!(matches!(
+            rec_er_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+        assert_eq!(svc.store().pending_pair_slot_count()?, 0);
+        assert_eq!(block_on(svc.store().load_recovery_row(&scope))?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn roster_bootstrap_and_account_writes_admitted_before_erase_refuse_atomically(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+
+        // 1. Bootstrap (`seq == 1`) with deviceless token admitted BEFORE erase, then erased -> 401 token_revoked, 0 roster/device rows!
+        let deviceless_auth = bearer("alice", "ward", None)?;
+        let admitted_boot = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/sync/roster",
+            RouteHeaders {
+                authorization: Some(&deviceless_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS,
+        ))?;
+        let erase_gen = block_on(svc.store().mark_account_erased(&scope, NOW_MS + 10))?;
+        block_on(svc.store().clear_erase_pending(&scope, erase_gen))?;
+
+        let boot_body = serde_json::to_vec(&serde_json::json!({ "entry": root }))?;
+        let boot_res = block_on(svc.execute_route(
+            admitted_boot,
+            None,
+            "https://api.example.com",
+            &boot_body,
+            NOW_MS + 20,
+        ));
+        assert!(matches!(
+            boot_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+        assert!(block_on(svc.store().load_roster(&scope))?.is_none());
+        assert!(!block_on(svc.store().has_any_device(&scope))?);
+
+        // 2. Push log, put checkpoint, and approver post pair message admitted before erase -> 401 token_revoked!
+        let store2 = MemorySyncStore::new();
+        let scope2 = Scope::for_authenticated_principal("ward", "bob")?;
+        let db = DeviceKeys::generate()?;
+        let root_b = RosterEntry::bootstrap("bob", &db);
+        store2.seed_roster_entry(&scope2, root_b.clone())?;
+        let svc2 = test_service(store2, DEFAULT_STORAGE_CAP_BYTES);
+        let bob_auth = bearer("bob", "ward", Some(db.id()))?;
+
+        // Open a pair slot while bob is active so we can admit an approver message before erase.
+        let slot = "0123456789abcdef0123456789abcdef";
+        let open_resp = block_on(svc2.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/pair/{slot}"),
+            authorization: Some(bob_auth.clone()),
+            client_ip: Some("198.51.100.80".to_owned()),
+            body: serde_json::to_vec(&serde_json::json!({
+                "secretHash": HEXLOWER.encode([0x55u8; 32].as_slice()),
+            }))?,
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(open_resp.status, 201);
+
+        let admitted_push = block_on(svc2.admit_route_with_headers(
+            "POST",
+            "/v2/sync/log/push",
+            RouteHeaders {
+                authorization: Some(&bob_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 10,
+        ))?;
+        let admitted_cp = block_on(svc2.admit_route_with_headers(
+            "POST",
+            "/v2/sync/checkpoints",
+            RouteHeaders {
+                authorization: Some(&bob_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 10,
+        ))?;
+        let admitted_msg = block_on(svc2.admit_route_with_headers(
+            "POST",
+            &format!("/v2/pair/{slot}/messages"),
+            RouteHeaders {
+                authorization: Some(&bob_auth),
+                client_ip: Some("198.51.100.80"),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 10,
+        ))?;
+
+        let _ = block_on(svc2.store().mark_account_erased(&scope2, NOW_MS + 20))?;
+
+        let op = make_op(&db, "bob", 1, "i1", b"hello")?;
+        let push_body = serde_json::to_vec(&serde_json::json!({
+            "ops": [PushItem { seq: 1, prev_link: ZERO_HASH, op }],
+        }))?;
+        let push_res = block_on(svc2.execute_route(
+            admitted_push,
+            None,
+            "https://api.example.com",
+            &push_body,
+            NOW_MS + 30,
+        ));
+        assert!(matches!(
+            push_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+        assert_eq!(block_on(svc2.store().load_log_head(&scope2))?.seq, 0);
+
+        let cp =
+            make_signed_checkpoint(&db, "bob", 1, (0, ZERO_HASH), (1, root_b.hash()), ZERO_HASH);
+        let cp_body = serde_json::to_vec(&serde_json::json!({ "checkpoint": cp }))?;
+        let cp_res = block_on(svc2.execute_route(
+            admitted_cp,
+            None,
+            "https://api.example.com",
+            &cp_body,
+            NOW_MS + 30,
+        ));
+        assert!(matches!(
+            cp_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+
+        let msg_body = serde_json::to_vec(&serde_json::json!({
+            "from": "approver",
+            "kind": "offer",
+            "body": "encrypted",
+        }))?;
+        let msg_res = block_on(svc2.execute_route(
+            admitted_msg,
+            None,
+            "https://api.example.com",
+            &msg_body,
+            NOW_MS + 30,
+        ));
+        assert!(matches!(
+            msg_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn rank_based_quota_preserves_acknowledged_file_on_abc_retry_sequence(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::{BlobHead, BlobListPage, MemoryBlobStore};
+        use std::sync::{Arc, Mutex};
+
+        /// Controls exact interleaving:
+        /// 1. Request A writes K (uploaded_ms = NOW_MS + 100), then pauses before post-put list.
+        /// 2. Request C writes M (uploaded_ms = NOW_MS + 200), pushing total to 120 > 100.
+        /// 3. Retry B calls POST /v2/files/K -> gets 200 { stored: true } (K is rank 1!).
+        /// 4. Request A resumes -> K is rank 1 -> gets 200 { stored: true }, K is NOT deleted!
+        /// 5. Request C runs post-put check -> M is rank 2 (120 > 100) -> M is deleted & 413!
+        struct HookedQuotaBlobs {
+            inner: Arc<MemoryBlobStore>,
+            on_after_put: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        }
+
+        #[async_trait(?Send)]
+        impl BlobStore for HookedQuotaBlobs {
+            type PutSource = Vec<u8>;
+            async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
+                self.inner.head(key).await
+            }
+            async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+                self.inner.get(key).await
+            }
+            async fn put_if_absent(
+                &self,
+                key: &str,
+                source: Vec<u8>,
+                declared_size: u64,
+                sha256: &[u8; 32],
+                now_ms: i64,
+            ) -> Result<PutBlobResult> {
+                let res = self
+                    .inner
+                    .put_if_absent(key, source, declared_size, sha256, now_ms)
+                    .await?;
+                let hook = self
+                    .on_after_put
+                    .lock()
+                    .map_err(|_| ServerError::Storage("lock poisoned".to_owned()))?
+                    .take();
+                if let Some(f) = hook {
+                    f();
+                }
+                Ok(res)
+            }
+            async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
+                self.inner.delete_keys(keys).await
+            }
+            async fn list_prefix(
+                &self,
+                prefix: &str,
+                limit: usize,
+                cursor: Option<&str>,
+            ) -> Result<BlobListPage> {
+                self.inner.list_prefix(prefix, limit, cursor).await
+            }
+        }
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+        let shared_blobs = Arc::new(MemoryBlobStore::new());
+
+        let key_k = "000000000000000000000000000000aa";
+        let key_m = "000000000000000000000000000000bb";
+        let body_k = vec![0xAAu8; 60];
+        let body_m = vec![0xBBu8; 60];
+        let sha_k_arr: [u8; 32] = Sha256::digest(&body_k).into();
+        let sha_m_arr: [u8; 32] = Sha256::digest(&body_m).into();
+        let sha_k_hex = HEXLOWER.encode(sha_k_arr.as_slice());
+        let sha_m_hex = HEXLOWER.encode(sha_m_arr.as_slice());
+
+        // Helper to build a service over shared_blobs with cap = 100.
+        let make_plain_svc = |blobs: Arc<MemoryBlobStore>| -> Result<_> {
+            let store = MemorySyncStore::new();
+            store.seed_roster_entry(&scope, root.clone())?;
+            let mut apps = BTreeSet::new();
+            apps.insert("ward".to_owned());
+            let mut cfg = ServiceConfig::new(SECRET, apps);
+            cfg.file_cap_bytes = 100;
+            Ok(SyncService::with_verifier_and_blobs(
+                store,
+                cfg,
+                DalekVerifier,
+                HookedQuotaBlobs {
+                    inner: blobs,
+                    on_after_put: Mutex::new(None),
+                },
+            ))
+        };
+
+        let retry_b_status = Arc::new(Mutex::new(0u16));
+        let retry_m_status = Arc::new(Mutex::new(0u16));
+        let blobs_for_hook = Arc::clone(&shared_blobs);
+        let auth_for_hook = auth.clone();
+        let body_k_for_hook = body_k.clone();
+        let sha_k_for_hook = sha_k_hex.clone();
+        let body_m_for_hook = body_m.clone();
+        let sha_m_for_hook = sha_m_hex.clone();
+        let retry_b_out = Arc::clone(&retry_b_status);
+        let retry_m_out = Arc::clone(&retry_m_status);
+        let root_for_hook = root.clone();
+        let scope_for_hook = scope.clone();
+
+        let store_a = MemorySyncStore::new();
+        store_a.seed_roster_entry(&scope, root.clone())?;
+        let mut apps_a = BTreeSet::new();
+        apps_a.insert("ward".to_owned());
+        let mut cfg_a = ServiceConfig::new(SECRET, apps_a);
+        cfg_a.file_cap_bytes = 100;
+        let svc_a = SyncService::with_verifier_and_blobs(
+            store_a,
+            cfg_a,
+            DalekVerifier,
+            HookedQuotaBlobs {
+                inner: Arc::clone(&shared_blobs),
+                on_after_put: Mutex::new(Some(Box::new(move || {
+                    // Step C: concurrent uploader lands M at NOW_MS + 200 (after K at NOW_MS + 100),
+                    // pushing total to 120 > 100 BEFORE A runs its post-put check.
+                    let full_m = format!("ward/alice/v2-files/{key_m}");
+                    let _ = block_on(blobs_for_hook.put_if_absent(
+                        &full_m,
+                        body_m_for_hook.clone(),
+                        60,
+                        &sha_m_arr,
+                        NOW_MS + 200,
+                    ));
+
+                    // Step B: retry of K arrives while BOTH K and M exist -> K is rank 1 -> 200!
+                    let store_b = MemorySyncStore::new();
+                    let _ = store_b.seed_roster_entry(&scope_for_hook, root_for_hook);
+                    let mut apps_b = BTreeSet::new();
+                    apps_b.insert("ward".to_owned());
+                    let mut cfg_b = ServiceConfig::new(SECRET, apps_b);
+                    cfg_b.file_cap_bytes = 100;
+                    let svc_b = SyncService::with_verifier_and_blobs(
+                        store_b,
+                        cfg_b,
+                        DalekVerifier,
+                        HookedQuotaBlobs {
+                            inner: Arc::clone(&blobs_for_hook),
+                            on_after_put: Mutex::new(None),
+                        },
+                    );
+                    let b_resp = block_on(svc_b.handle_request(HttpRequest {
+                        method: "POST".to_owned(),
+                        path: format!("/v2/files/{key_k}"),
+                        authorization: Some(auth_for_hook.clone()),
+                        content_length: Some("60".to_owned()),
+                        x_rightkit_sha256: Some(sha_k_for_hook),
+                        body: body_k_for_hook,
+                        now_ms: NOW_MS + 250,
+                        ..HttpRequest::default()
+                    }));
+                    if let Ok(mut slot) = retry_b_out.lock() {
+                        *slot = b_resp.status;
+                    }
+
+                    // Meanwhile, retrying out-of-rank M MUST NOT acknowledge 200; it deletes M and returns 413!
+                    let m_resp = block_on(svc_b.handle_request(HttpRequest {
+                        method: "POST".to_owned(),
+                        path: format!("/v2/files/{key_m}"),
+                        authorization: Some(auth_for_hook),
+                        content_length: Some("60".to_owned()),
+                        x_rightkit_sha256: Some(sha_m_for_hook),
+                        body: body_m_for_hook,
+                        now_ms: NOW_MS + 260,
+                        ..HttpRequest::default()
+                    }));
+                    if let Ok(mut slot) = retry_m_out.lock() {
+                        *slot = m_resp.status;
+                    }
+                }))),
+            },
+        );
+
+        // Request A runs and resumes after B & C.
+        let resp_a = block_on(svc_a.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{key_k}"),
+            authorization: Some(auth.clone()),
+            content_length: Some("60".to_owned()),
+            x_rightkit_sha256: Some(sha_k_hex),
+            body: body_k.clone(),
+            now_ms: NOW_MS + 100,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(resp_a.status, 200);
+        let b_code = *retry_b_status
+            .lock()
+            .map_err(|_| "retry_b_status lock poisoned")?;
+        let m_code = *retry_m_status
+            .lock()
+            .map_err(|_| "retry_m_status lock poisoned")?;
+        assert_eq!(b_code, 200);
+        assert_eq!(m_code, 413);
+
+        // Verify K is still readable (200) and M was deleted (404)!
+        let svc_check = make_plain_svc(Arc::clone(&shared_blobs))?;
+        let get_k = block_on(svc_check.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{key_k}"),
+            authorization: Some(auth.clone()),
+            now_ms: NOW_MS + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(get_k.status, 200);
+        assert_eq!(get_k.body, body_k);
+        let get_m = block_on(svc_check.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{key_m}"),
+            authorization: Some(auth),
+            now_ms: NOW_MS + 300,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(get_m.status, 404);
+        Ok(())
+    }
+
+    #[test]
+    fn external_deviceless_token_enforces_clock_skew_margin_across_all_erase_guards(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::MemoryBlobStore;
+
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new(SECRET, apps);
+        cfg.recovery_app = "ward".to_owned();
+        let svc =
+            SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, MemoryBlobStore::new());
+
+        // Backend token minted with +45s clock skew (within CLOCK_SKEW_S = 60s), BEFORE erase at NOW_MS!
+        let skewed_iat = NOW_S + 45;
+        let skewed_jwt = mint_test_jwt(
+            SECRET,
+            &serde_json::json!({
+                "sub": "alice",
+                "app": "ward",
+                "aud": "rightkit-sync",
+                "scp": "sync",
+                "iat": skewed_iat,
+                "exp": skewed_iat + 3600,
+            }),
+        )?;
+        let skewed_auth = format!("Bearer {skewed_jwt}");
+
+        // Admit routes BEFORE erase happens at NOW_MS (succeeds because iat <= NOW_S + 60).
+        let payload = b"skewed-file-bytes".to_vec();
+        let payload_len = payload.len().to_string();
+        let sha_hex = HEXLOWER.encode(Sha256::digest(&payload).as_slice());
+        let admitted_file = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/files/0123456789abcdef0123456789abcdef",
+            RouteHeaders {
+                authorization: Some(&skewed_auth),
+                content_length: Some(payload_len.as_str()),
+                x_rightkit_sha256: Some(&sha_hex),
+                ..RouteHeaders::default()
+            },
+            NOW_MS,
+        ))?;
+        let admitted_pair = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/pair/0123456789abcdef0123456789abcdef",
+            RouteHeaders {
+                authorization: Some(&skewed_auth),
+                client_ip: Some("198.51.100.81"),
+                ..RouteHeaders::default()
+            },
+            NOW_MS,
+        ))?;
+        let admitted_rec = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/recovery/register",
+            RouteHeaders {
+                authorization: Some(&skewed_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS,
+        ))?;
+        let admitted_roster = block_on(svc.admit_route_with_headers(
+            "POST",
+            "/v2/sync/roster",
+            RouteHeaders {
+                authorization: Some(&skewed_auth),
+                ..RouteHeaders::default()
+            },
+            NOW_MS,
+        ))?;
+
+        // Account erase completes at NOW_MS (erased_at = NOW_MS < skewed_iat * 1000, but >= skewed_iat * 1000 - 60_000!).
+        let erase_gen = block_on(svc.store().mark_account_erased(&scope, NOW_MS))?;
+        block_on(svc.store().clear_erase_pending(&scope, erase_gen))?;
+
+        // 1. Admission guard refuses the skewed backend token -> 401 token_revoked.
+        let adm_refused = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(skewed_auth),
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(adm_refused.status, 401);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&adm_refused.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("token_revoked"))
+        );
+
+        // 2. Post-put file guard refuses AND deletes the uploaded blob -> 401 token_revoked.
+        let file_res = block_on(svc.execute_route(
+            admitted_file,
+            None,
+            "https://api.example.com",
+            &payload,
+            NOW_MS + 1_000,
+        ));
+        assert!(matches!(
+            file_res,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+        assert!(block_on(svc.blobs().list_prefix("ward/alice/", 100, None))?
+            .objects
+            .is_empty());
+
+        // 3. CallerGuard SQL writes (open_pair_slot, register_recovery, append_roster_entry) ALL refuse!
+        let pair_body = serde_json::to_vec(&serde_json::json!({
+            "secretHash": HEXLOWER.encode([0x11u8; 32].as_slice()),
+        }))?;
+        assert!(matches!(
+            block_on(svc.execute_route(
+                admitted_pair,
+                None,
+                "https://api.example.com",
+                &pair_body,
+                NOW_MS + 1_000,
+            )),
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+
+        let rec_key = DeviceKeys::generate()?;
+        let rec_body = serde_json::to_vec(&serde_json::json!({
+            "verifier": HEXLOWER.encode(rec_key.sign_public().as_slice()),
+            "meta": { "v": 1 },
+            "generation": 1,
+        }))?;
+        assert!(matches!(
+            block_on(svc.execute_route(
+                admitted_rec,
+                None,
+                "https://api.example.com",
+                &rec_body,
+                NOW_MS + 1_000,
+            )),
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+
+        let d1 = DeviceKeys::generate()?;
+        let root_body = serde_json::to_vec(&serde_json::json!({
+            "entry": RosterEntry::bootstrap("alice", &d1),
+        }))?;
+        assert!(matches!(
+            block_on(svc.execute_route(
+                admitted_roster,
+                None,
+                "https://api.example.com",
+                &root_body,
+                NOW_MS + 1_000,
+            )),
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+
+        // 4. Server-minted device token (device: Some) needs NO 60s skew margin: iat = NOW_S + 1 succeeds!
+        svc.store()
+            .seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let dev_jwt = mint_device_token(SECRET, "ward", "alice", d1.id(), NOW_S + 1)?;
+        let dev_ok = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(format!("Bearer {dev_jwt}")),
+            now_ms: NOW_MS + 1_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(dev_ok.status, 200);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_erases_generation_token_prevents_early_clear_of_pending_guard(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = MemorySyncStore::new();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
+
+        // Erase 1 starts -> gen 1. Erase 2 starts concurrently -> gen 2.
+        let gen1 = block_on(svc.store().mark_account_erased(&scope, NOW_MS + 100))?;
+        let gen2 = block_on(svc.store().mark_account_erased(&scope, NOW_MS + 200))?;
+        assert!(gen2 > gen1);
+
+        // Erase 1 finishes first and attempts to clear with gen 1 -> MUST NOT clear Erase 2's guard!
+        block_on(svc.store().clear_erase_pending(&scope, gen1))?;
+        assert!(block_on(svc.store().load_erase_state(&scope))?.erase_pending);
+
+        // A freshly minted device token issued after gen2 is STILL blocked with 409 erase_in_progress.
+        let fresh_jwt = mint_device_token(SECRET, "ward", "alice", d1.id(), NOW_S + 5)?;
+        let blocked = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(format!("Bearer {fresh_jwt}")),
+            now_ms: NOW_MS + 5_500,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(blocked.status, 409);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&blocked.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("erase_in_progress"))
+        );
+
+        // Erase 2 finishes and clears with gen 2 -> erase_pending is now cleared.
+        block_on(svc.store().clear_erase_pending(&scope, gen2))?;
+        assert!(!block_on(svc.store().load_erase_state(&scope))?.erase_pending);
+        let ok = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/sync/log".to_owned(),
+            authorization: Some(format!("Bearer {fresh_jwt}")),
+            now_ms: NOW_MS + 6_000,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(ok.status, 200);
+        Ok(())
+    }
+
+    #[test]
+    fn post_put_storage_error_keeps_blob_and_retry_answers_accurately(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::{BlobHead, BlobListPage, MemoryBlobStore};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        struct FailSecondListBlobs {
+            inner: Arc<MemoryBlobStore>,
+            fail_next_after_put: AtomicBool,
+            did_put: AtomicBool,
+        }
+
+        #[async_trait(?Send)]
+        impl BlobStore for FailSecondListBlobs {
+            type PutSource = Vec<u8>;
+            async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
+                self.inner.head(key).await
+            }
+            async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+                self.inner.get(key).await
+            }
+            async fn put_if_absent(
+                &self,
+                key: &str,
+                source: Vec<u8>,
+                declared_size: u64,
+                sha256: &[u8; 32],
+                now_ms: i64,
+            ) -> Result<PutBlobResult> {
+                let res = self
+                    .inner
+                    .put_if_absent(key, source, declared_size, sha256, now_ms)
+                    .await?;
+                self.did_put.store(true, Ordering::SeqCst);
+                Ok(res)
+            }
+            async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
+                self.inner.delete_keys(keys).await
+            }
+            async fn list_prefix(
+                &self,
+                prefix: &str,
+                limit: usize,
+                cursor: Option<&str>,
+            ) -> Result<BlobListPage> {
+                if self.did_put.load(Ordering::SeqCst)
+                    && self.fail_next_after_put.swap(false, Ordering::SeqCst)
+                {
+                    return Err(ServerError::Storage(
+                        "transient post-put list error".to_owned(),
+                    ));
+                }
+                self.inner.list_prefix(prefix, limit, cursor).await
+            }
+        }
+
+        struct FailOnceEraseStateStore {
+            inner: Arc<MemorySyncStore>,
+            fail_erase_read: AtomicBool,
+        }
+
+        #[async_trait(?Send)]
+        impl SyncStore for FailOnceEraseStateStore {
+            async fn load_roster(
+                &self,
+                scope: &Scope,
+            ) -> Result<Option<rightkit_vault_sync::Roster>> {
+                self.inner.load_roster(scope).await
+            }
+            async fn load_admission_snapshot(
+                &self,
+                scope: &Scope,
+                caller_device: Option<&DeviceId>,
+                check_owner: bool,
+                rate_window_start: i64,
+                rate_cost: u64,
+            ) -> Result<crate::store::AdmissionSnapshot> {
+                self.inner
+                    .load_admission_snapshot(
+                        scope,
+                        caller_device,
+                        check_owner,
+                        rate_window_start,
+                        rate_cost,
+                    )
+                    .await
+            }
+            async fn bump_throttle(&self, s: &str, k: &str, w: i64) -> Result<u64> {
+                self.inner.bump_throttle(s, k, w).await
+            }
+            async fn claim_owner(
+                &self,
+                scope: &Scope,
+                entry: &RosterEntry,
+                hash: &Hash,
+                entry_json: &str,
+                now_ms: i64,
+            ) -> Result<ClaimOwnerResult> {
+                self.inner
+                    .claim_owner(scope, entry, hash, entry_json, now_ms)
+                    .await
+            }
+            async fn list_roster_page(
+                &self,
+                scope: &Scope,
+                after: u64,
+                limit: usize,
+            ) -> Result<crate::store::RosterPage> {
+                self.inner.list_roster_page(scope, after, limit).await
+            }
+            async fn load_roster_append_snapshot(
+                &self,
+                scope: &Scope,
+                entry: &RosterEntry,
+            ) -> Result<crate::store::RosterAppendSnapshot> {
+                self.inner.load_roster_append_snapshot(scope, entry).await
+            }
+            async fn append_roster_entry(
+                &self,
+                scope: &Scope,
+                guard: RosterWriteGuard<'_>,
+                entry: &RosterEntry,
+                hash: &Hash,
+                entry_json: &str,
+                now_ms: i64,
+            ) -> Result<AppendRosterResult> {
+                self.inner
+                    .append_roster_entry(scope, guard, entry, hash, entry_json, now_ms)
+                    .await
+            }
+            async fn store_device_challenge(
+                &self,
+                scope: &Scope,
+                challenge_hex: &str,
+                device: &DeviceId,
+                created_at: i64,
+                expires_at: i64,
+            ) -> Result<()> {
+                self.inner
+                    .store_device_challenge(scope, challenge_hex, device, created_at, expires_at)
+                    .await
+            }
+            async fn consume_device_challenge(
+                &self,
+                scope: &Scope,
+                challenge_hex: &str,
+                device: &DeviceId,
+                now_ms: i64,
+                check_owner: bool,
+            ) -> Result<crate::store::DeviceSessionLookup> {
+                self.inner
+                    .consume_device_challenge(scope, challenge_hex, device, now_ms, check_owner)
+                    .await
+            }
+            async fn load_log_snapshot(
+                &self,
+                scope: &Scope,
+                candidate_op_ids: &[String],
+            ) -> Result<LogSnapshot> {
+                self.inner.load_log_snapshot(scope, candidate_op_ids).await
+            }
+            async fn load_log_head(&self, scope: &Scope) -> Result<LogHead> {
+                self.inner.load_log_head(scope).await
+            }
+            async fn load_floors(&self, scope: &Scope) -> Result<BTreeMap<DeviceId, u64>> {
+                self.inner.load_floors(scope).await
+            }
+            async fn load_link_at(&self, scope: &Scope, seq: u64) -> Result<Option<Hash>> {
+                self.inner.load_link_at(scope, seq).await
+            }
+            async fn find_op_by_id(
+                &self,
+                scope: &Scope,
+                op_id: &str,
+            ) -> Result<Option<(u64, Hash)>> {
+                self.inner.find_op_by_id(scope, op_id).await
+            }
+            async fn append_log_row(
+                &self,
+                scope: &Scope,
+                row: &NewLogRow,
+            ) -> Result<AppendRowResult> {
+                self.inner.append_log_row(scope, row).await
+            }
+            async fn read_log_page(
+                &self,
+                scope: &Scope,
+                after: u64,
+                limit: usize,
+            ) -> Result<Vec<crate::store::StoredLogRow>> {
+                self.inner.read_log_page(scope, after, limit).await
+            }
+            async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>> {
+                self.inner.load_erased_at(scope).await
+            }
+            async fn has_any_device(&self, scope: &Scope) -> Result<bool> {
+                self.inner.has_any_device(scope).await
+            }
+            async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
+                self.inner.load_deployment_owner().await
+            }
+            async fn load_checkpoint_prefetch(
+                &self,
+                scope: &Scope,
+                cp: &SignedCheckpoint,
+            ) -> Result<crate::store::CheckpointPrefetch> {
+                self.inner.load_checkpoint_prefetch(scope, cp).await
+            }
+            async fn put_checkpoint(
+                &self,
+                scope: &Scope,
+                cp: &SignedCheckpoint,
+                body_json: &str,
+                erase_cutoff_ms: i64,
+                now_ms: i64,
+            ) -> Result<PutCheckpointResult> {
+                self.inner
+                    .put_checkpoint(scope, cp, body_json, erase_cutoff_ms, now_ms)
+                    .await
+            }
+            async fn list_checkpoints(
+                &self,
+                scope: &Scope,
+            ) -> Result<Vec<crate::store::StoredCheckpointRow>> {
+                self.inner.list_checkpoints(scope).await
+            }
+            async fn open_pair_slot(
+                &self,
+                scope: &Scope,
+                caller: CallerGuard<'_>,
+                slot: &str,
+                secret_hash: &Hash,
+                now_ms: i64,
+                expires_at: i64,
+            ) -> Result<OpenPairSlotResult> {
+                self.inner
+                    .open_pair_slot(scope, caller, slot, secret_hash, now_ms, expires_at)
+                    .await
+            }
+            async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>> {
+                self.inner.get_pair_slot(slot).await
+            }
+            async fn post_pair_message(
+                &self,
+                input: PostPairMessageInput<'_>,
+            ) -> Result<PostPairMessageResult> {
+                self.inner.post_pair_message(input).await
+            }
+            async fn get_pair_slot_and_messages(
+                &self,
+                slot: &str,
+                after: u64,
+                limit: u64,
+            ) -> Result<(Option<PairSlotRow>, Vec<crate::store::PairMessageRow>)> {
+                self.inner
+                    .get_pair_slot_and_messages(slot, after, limit)
+                    .await
+            }
+            async fn shorten_pair_slot_expiry(
+                &self,
+                slot: &str,
+                new_expires_at: i64,
+            ) -> Result<()> {
+                self.inner
+                    .shorten_pair_slot_expiry(slot, new_expires_at)
+                    .await
+            }
+            async fn delete_pair_slot(&self, slot: &str) -> Result<()> {
+                self.inner.delete_pair_slot(slot).await
+            }
+            async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+                self.inner.record_recovery_failure(scope, now_ms).await
+            }
+            async fn store_recovery_challenge(
+                &self,
+                scope: &Scope,
+                kind: &str,
+                challenge_hex: &str,
+                lookup: &str,
+                created_at: i64,
+                expires_at: i64,
+            ) -> Result<Option<String>> {
+                self.inner
+                    .store_recovery_challenge(
+                        scope,
+                        kind,
+                        challenge_hex,
+                        lookup,
+                        created_at,
+                        expires_at,
+                    )
+                    .await
+            }
+            async fn consume_recovery_challenge(
+                &self,
+                scope: &Scope,
+                kind: &str,
+                challenge_hex: &str,
+                lookup: &str,
+                now_ms: i64,
+            ) -> Result<Option<crate::store::RecoveryChallengeConsumed>> {
+                self.inner
+                    .consume_recovery_challenge(scope, kind, challenge_hex, lookup, now_ms)
+                    .await
+            }
+            async fn update_recovery_webauthn(
+                &self,
+                scope: &Scope,
+                webauthn_json: &str,
+            ) -> Result<()> {
+                self.inner
+                    .update_recovery_webauthn(scope, webauthn_json)
+                    .await
+            }
+            async fn store_recovery_session(
+                &self,
+                scope: &Scope,
+                token_hash_hex: &str,
+                generation: u64,
+                now_ms: i64,
+                expires_at: i64,
+            ) -> Result<bool> {
+                self.inner
+                    .store_recovery_session(scope, token_hash_hex, generation, now_ms, expires_at)
+                    .await
+            }
+            async fn lookup_recovery_session(
+                &self,
+                app: &str,
+                token_hash_hex: &str,
+                now_ms: i64,
+            ) -> Result<Option<crate::store::RecoverySessionRow>> {
+                self.inner
+                    .lookup_recovery_session(app, token_hash_hex, now_ms)
+                    .await
+            }
+            async fn load_recovery_bundle(
+                &self,
+                scope: &Scope,
+            ) -> Result<crate::store::RecoveryBundleData> {
+                self.inner.load_recovery_bundle(scope).await
+            }
+            async fn load_recovery_row(
+                &self,
+                scope: &Scope,
+            ) -> Result<Option<crate::store::RecoveryRow>> {
+                self.inner.load_recovery_row(scope).await
+            }
+            async fn claim_recovery_enroll(
+                &self,
+                scope: &Scope,
+                generation: u64,
+                now_ms: i64,
+            ) -> Result<bool> {
+                self.inner
+                    .claim_recovery_enroll(scope, generation, now_ms)
+                    .await
+            }
+            async fn release_recovery_enroll(
+                &self,
+                scope: &Scope,
+                generation: u64,
+                claimed_at: i64,
+            ) -> Result<()> {
+                self.inner
+                    .release_recovery_enroll(scope, generation, claimed_at)
+                    .await
+            }
+            async fn complete_recovery_enroll(
+                &self,
+                scope: &Scope,
+                input: CompleteRecoveryEnrollInput<'_>,
+            ) -> Result<u64> {
+                self.inner.complete_recovery_enroll(scope, input).await
+            }
+            async fn register_recovery(
+                &self,
+                scope: &Scope,
+                caller: CallerGuard<'_>,
+                input: RegisterRecoveryInput<'_>,
+            ) -> Result<RegisterRecoveryResult> {
+                self.inner.register_recovery(scope, caller, input).await
+            }
+            async fn load_erase_state(&self, scope: &Scope) -> Result<crate::store::EraseState> {
+                if self.fail_erase_read.swap(false, Ordering::SeqCst) {
+                    return Err(ServerError::Storage(
+                        "transient post-put erase-state error".to_owned(),
+                    ));
+                }
+                self.inner.load_erase_state(scope).await
+            }
+            async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+                self.inner.mark_account_erased(scope, now_ms).await
+            }
+            async fn delete_account_rows(
+                &self,
+                scope: &Scope,
+            ) -> Result<crate::store::EraseDbCounts> {
+                self.inner.delete_account_rows(scope).await
+            }
+            async fn clear_erase_pending(&self, scope: &Scope, erase_gen: u64) -> Result<()> {
+                self.inner.clear_erase_pending(scope, erase_gen).await
+            }
+            async fn prune_housekeeping(
+                &self,
+                now_ms: i64,
+                erase_marker_ttl_ms: i64,
+            ) -> Result<PruneReport> {
+                self.inner
+                    .prune_housekeeping(now_ms, erase_marker_ttl_ms)
+                    .await
+            }
+        }
+
+        let shared_store = Arc::new(MemorySyncStore::new());
+        let shared_blobs = Arc::new(MemoryBlobStore::new());
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        shared_store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // 1. One-shot post-put `list_prefix` error -> 500 with blob kept -> retry returns 200 { stored: true }.
+        let mut apps1 = BTreeSet::new();
+        apps1.insert("ward".to_owned());
+        let svc_list_err = SyncService::with_verifier_and_blobs(
+            FailOnceEraseStateStore {
+                inner: Arc::clone(&shared_store),
+                fail_erase_read: AtomicBool::new(false),
+            },
+            ServiceConfig::new(SECRET, apps1),
+            DalekVerifier,
+            FailSecondListBlobs {
+                inner: Arc::clone(&shared_blobs),
+                fail_next_after_put: AtomicBool::new(true),
+                did_put: AtomicBool::new(false),
+            },
+        );
+        let id1 = "11111111111111111111111111111111";
+        let body1 = b"keep-on-list-500".to_vec();
+        let sha1 = HEXLOWER.encode(Sha256::digest(&body1).as_slice());
+        let first1 = block_on(svc_list_err.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(body1.len().to_string()),
+            x_rightkit_sha256: Some(sha1.clone()),
+            body: body1.clone(),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(first1.status, 500);
+        // Blob was NOT deleted on transient 500.
+        assert!(block_on(shared_blobs.head(&format!("ward/alice/v2-files/{id1}")))?.is_some());
+        // Retry succeeds with 200 { stored: true }.
+        let retry1 = block_on(svc_list_err.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id1}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(body1.len().to_string()),
+            x_rightkit_sha256: Some(sha1),
+            body: body1,
+            now_ms: NOW_MS + 10,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(retry1.status, 200);
+
+        // 2. One-shot post-put `load_erase_state` error -> 500 with blob kept -> erase happens -> retry returns 401 and deletes blob!
+        let mut apps2 = BTreeSet::new();
+        apps2.insert("ward".to_owned());
+        let svc_erase_err = SyncService::with_verifier_and_blobs(
+            FailOnceEraseStateStore {
+                inner: Arc::clone(&shared_store),
+                fail_erase_read: AtomicBool::new(true),
+            },
+            ServiceConfig::new(SECRET, apps2),
+            DalekVerifier,
+            FailSecondListBlobs {
+                inner: Arc::clone(&shared_blobs),
+                fail_next_after_put: AtomicBool::new(false),
+                did_put: AtomicBool::new(false),
+            },
+        );
+        let id2 = "22222222222222222222222222222222";
+        let body2 = b"keep-on-erase-500".to_vec();
+        let sha2 = HEXLOWER.encode(Sha256::digest(&body2).as_slice());
+        let first2 = block_on(svc_erase_err.handle_request(HttpRequest {
+            method: "POST".to_owned(),
+            path: format!("/v2/files/{id2}"),
+            authorization: Some(auth.clone()),
+            content_length: Some(body2.len().to_string()),
+            x_rightkit_sha256: Some(sha2.clone()),
+            body: body2.clone(),
+            now_ms: NOW_MS + 20,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(first2.status, 500);
+        assert!(block_on(shared_blobs.head(&format!("ward/alice/v2-files/{id2}")))?.is_some());
+
+        // Admit retry right before erase, then erase, then execute -> 401 token_revoked AND blob deleted!
+        let body2_len = body2.len().to_string();
+        let admitted_retry2 = block_on(svc_erase_err.admit_route_with_headers(
+            "POST",
+            &format!("/v2/files/{id2}"),
+            RouteHeaders {
+                authorization: Some(&auth),
+                content_length: Some(body2_len.as_str()),
+                x_rightkit_sha256: Some(&sha2),
+                ..RouteHeaders::default()
+            },
+            NOW_MS + 30,
+        ))?;
+        let _ = block_on(shared_store.mark_account_erased(&scope, NOW_MS + 40))?;
+        let retry2 = block_on(svc_erase_err.execute_route(
+            admitted_retry2,
+            None,
+            "https://api.example.com",
+            &body2,
+            NOW_MS + 50,
+        ));
+        assert!(matches!(
+            retry2,
+            Err(ServerError::Refused {
+                status: 401,
+                code: "token_revoked",
+                ..
+            })
+        ));
+        assert!(block_on(shared_blobs.head(&format!("ward/alice/v2-files/{id2}")))?.is_none());
         Ok(())
     }
 }

@@ -1,14 +1,24 @@
 # rightkit-vault-sync-worker
 
-Cloudflare Workers (`wasm32-unknown-unknown` + D1) host crate over `rightkit-vault-sync-server` implementing `rightkit-sync-v2/1`.
+Cloudflare Workers (`wasm32-unknown-unknown` + D1/R2) host crate over `rightkit-vault-sync-server` implementing `rightkit-sync-v2/1`.
 
-## Implemented Routes (Step 1 + Slice 1 + Slice 2)
+## Implemented Routes (Step 1 + Slice 1 + Slice 2 + Slice 3)
 
-- Implements `SyncStore` (`D1SyncStore`) over `worker 0.10.0` `D1Database` targeting `0001`..`0005` tables (`rate_limits`, `erased_accounts`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle`, `v2_deployment_owner`), using single-round-trip `db.batch(...)` queries for admission (including `rate_limits`), roster prefetch/commits, checkpoint prefetch, pairing mailbox updates, recovery challenge/session/bundle operations, and log state snapshots over materialized `v2_devices` rows.
+- Implements `SyncStore` (`D1SyncStore`) over `worker 0.10.0` `D1Database` (`DB_0`) targeting `0001`..`0005` tables (`zones`, `records`, `rate_limits`, `erased_accounts`, `v2_roster`, `v2_devices`, `v2_log`, `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle`, `v2_deployment_owner`), using single-round-trip `db.batch(...)` queries for admission (including `rate_limits`), roster prefetch/commits, checkpoint prefetch, pairing mailbox updates, recovery challenge/session/bundle operations, account erase, scheduled housekeeping, and log state snapshots over materialized `v2_devices` rows.
+- Implements `BlobStore` (`R2BlobStore`) over the optional `BLOBS` R2 bucket binding (`env.bucket("BLOBS")`) using zero-copy streaming (`worker::Data::ReadableStream` on conditional `etag_does_not_match: "*"` upload with native R2 SHA-256 verification, and `worker::ResponseBody` on download) so 50 MiB attachments never buffer in WASM memory. When `BLOBS` is absent, `/v2/files*` fails closed with `503 blob_store_unavailable` and account erase deletes `0` blobs cleanly.
 - Implements `WebCryptoEd25519Verifier` over Cloudflare's native WebCrypto `SubtleCrypto` for Ed25519 (after the shared pure-Rust strict canonical and small-order pre-check `check_strict_ed25519_inputs`) and WebAuthn SPKI verification (ECDSA P-256 SHA-256 and RSASSA-PKCS1-v1_5 SHA-256), failing closed (`503`) if WebCrypto is unavailable.
-- Exposes `#[event(fetch)]` authenticating, throttling, and admitting requests before reading a per-route bounded request body stream (`AdmittedRoute::max_body_bytes`), routing `GET /v2/sync/health`, `POST /v2/owner/claim`, `GET/POST /v2/sync/roster`, `POST /v2/device/challenge`, `POST /v2/device/session`, `POST /v2/sync/log/push`, `GET /v2/sync/log`, `GET/POST /v2/sync/checkpoints`, `/v2/pair/{slot}` + `/v2/pair/{slot}/messages`, and `/v2/recovery/*` through `SyncService<D1SyncStore, WebCryptoEd25519Verifier>`.
+- Exposes `#[event(fetch)]` handling strict `WEB_ORIGINS` CORS preflights (`OPTIONS /v2/*` -> `204`) before auth, authenticating, throttling, and admitting requests before reading a per-route bounded request body stream (`AdmittedRoute::max_body_bytes`), applying `Access-Control-Allow-Origin` and `Vary: Origin` across all `/v2/` responses (2xx/4xx/5xx), and routing `GET /v2/sync/health`, `POST /v2/owner/claim`, `GET/POST /v2/sync/roster`, `POST /v2/device/challenge`, `POST /v2/device/session`, `POST /v2/sync/log/push`, `GET /v2/sync/log`, `GET/POST /v2/sync/checkpoints`, `/v2/pair/{slot}` + `/v2/pair/{slot}/messages`, `/v2/recovery/*`, `/v2/files*`, and `DELETE /v1/sync/account` through `SyncService<D1SyncStore, WebCryptoEd25519Verifier, R2BlobStore>`.
+- Exposes `#[event(scheduled)]` for Cloudflare Cron Triggers (`[triggers] crons`) executing one batched `prune_housekeeping` pass across `rate_limits`, `erased_accounts`, `v2_pair_messages`, `v2_pair_slots`, `v2_recovery_tokens`, and `v2_throttle`.
 - Gates the internal `GET /__selftest/ed25519` parity harness strictly behind the opt-in Cargo feature `crypto-selftest` (plus `ENABLE_CRYPTO_SELFTEST=1`); default builds compile with zero self-test routes.
 - Compiles natively as an `rlib` stub for workspace checks while targeting `wasm32-unknown-unknown` (`cdylib`) for Cloudflare Workers deployment.
+
+## Bindings, CORS & Post-Erase Policy
+
+- **Single D1 database (`DB_0`):** Unlike the TypeScript Worker's `SHARD_COUNT=4` multi-shard layout, the Rust deployment binds a single D1 database (`DB_0`). Multi-shard routing (`DB_1..DB_N`) is deliberately omitted.
+- **Optional R2 bucket (`BLOBS`):** Bind an R2 bucket named `BLOBS` to enable `/v2/files`, `/v2/files/{id}`, and `/v2/files/delete` (controlled by `FILE_STORAGE_CAP_BYTES`, default 1 GiB, and 1000-file account cap).
+- **Strict single-origin CORS (`WEB_ORIGINS`):** Set `WEB_ORIGINS` to one bare `https://` web app origin (e.g., `https://vault.example.com`; `http://` is permitted only for loopback `localhost`, `127.0.0.1`, or `[::1]`). In `DEPLOYMENT_MODE=single-owner`, more than one origin or any malformed origin fails closed to an empty allowlist. Wildcards (`*`), arbitrary `Origin` reflection, and `Access-Control-Allow-Credentials` are never emitted.
+- **Cron Triggers (`[triggers] crons`):** Configure a periodic cron trigger (for example `"0 * * * *"`) in `wrangler.toml` so `#[event(scheduled)]` prunes expired pairing slots/messages, recovery tokens, old rate-limit windows, stale throttle entries, and erase markers older than 7 days.
+- **Post-erase owner-claim lock & half-done erase completion:** `DELETE /v1/sync/account` atomically sets both `erased_accounts` and `erase_pending`, deletes R2 blobs and D1 account rows, sweeps blobs a second time, and clears `erase_pending` only once all steps succeed. An interrupted erase refuses all non-erase traffic—even newly minted tokens—with `409 erase_in_progress` until `DELETE /v1/sync/account` is retried to completion. `v2_deployment_owner` is **kept locked**: subsequent `POST /v2/owner/claim` calls still receive `409 deployment_already_claimed`; reopening claim requires an explicit local operator database reset.
 
 ## Ed25519 Canonical Encoding Rules
 
@@ -29,5 +39,5 @@ Cloudflare Workers (`wasm32-unknown-unknown` + D1) host crate over `rightkit-vau
 
 ## Scope & Deliberate Omissions
 
-- **v2-only storage quota:** Legacy v1 `records` table quota accounting is intentionally omitted; storage limits account for `v2_log.bytes_cum`.
-- **Single-database binding (`DB_0`):** Multi-shard routing is intentionally omitted; single-owner deployments use one D1 database (`DB_0`).
+- **v2-only storage quota:** Legacy v1 `records` table quota accounting is intentionally omitted; storage limits account for `v2_log.bytes_cum` and `FILE_STORAGE_CAP_BYTES`.
+- **Single-database binding (`DB_0`):** Multi-shard routing (`SHARD_COUNT=4` / `DB_1..DB_N`) is intentionally omitted; deployments use one D1 database (`DB_0`).
