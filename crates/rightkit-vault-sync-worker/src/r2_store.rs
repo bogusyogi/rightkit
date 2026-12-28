@@ -7,7 +7,8 @@
 
 use async_trait::async_trait;
 use rightkit_vault_sync_server::{
-    BlobEntry, BlobHead, BlobListPage, BlobStore, PutBlobResult, Result, ServerError,
+    classify_r2_put_error, BlobEntry, BlobHead, BlobListPage, BlobStore, PutBlobResult, Result,
+    ServerError,
 };
 use worker::{Bucket, Conditional, Data, ResponseBody};
 
@@ -118,7 +119,7 @@ impl BlobStore for R2BlobStore {
             .await;
         let obj_opt = match put_res {
             Ok(opt) => opt,
-            Err(_) => return Err(bad_file_err()),
+            Err(err) => return Err(classify_r2_put_error(&err.to_string())),
         };
         let Some(obj) = obj_opt else {
             return Ok(PutBlobResult::AlreadyExists);

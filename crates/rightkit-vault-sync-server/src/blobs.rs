@@ -99,6 +99,36 @@ fn bad_file() -> ServerError {
     )
 }
 
+/// Classify a Cloudflare R2 `put` error message into `400 bad_file` (client checksum, length,
+/// or truncated/aborted stream) versus `503 blob_store_unavailable` (R2 outage / 5xx).
+pub fn classify_r2_put_error(msg: &str) -> ServerError {
+    let lower = msg.to_ascii_lowercase();
+    let is_client_body_error = [
+        "sha256",
+        "checksum",
+        "digest",
+        "10037",
+        "content-length",
+        "short",
+        "truncat",
+        "abort",
+        "disconnect",
+        "stream",
+        "invalid body",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    if is_client_body_error {
+        bad_file()
+    } else {
+        ServerError::refused(
+            503,
+            "blob_store_unavailable",
+            "blob store temporarily unavailable",
+        )
+    }
+}
+
 fn verify_bytes_and_sha256(
     body: &[u8],
     declared_size: u64,
@@ -397,11 +427,39 @@ pub struct FsBlobStore {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn format_hardlink_unsupported_error(err: std::io::Error) -> ServerError {
+    ServerError::Storage(format!(
+        "FsBlobStore requires a filesystem supporting hard links for atomic no-overwrite writes: {err}"
+    ))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn probe_hard_links(root: &std::path::Path) -> Result<()> {
+    let suffix = rightkit_vault_sync::random_id("")
+        .map_err(|_| ServerError::Storage("no random probe name".to_owned()))?;
+    let probe_a = root.join(format!(".hardlink-probe-a-{suffix}"));
+    let probe_b = root.join(format!(".hardlink-probe-b-{suffix}"));
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe_a)
+        .map_err(|err| ServerError::Storage(format!("blob root is not writable: {err}")))?;
+    // Windows cannot unlink an open file.
+    drop(file);
+    let link_res = std::fs::hard_link(&probe_a, &probe_b);
+    let _ = std::fs::remove_file(&probe_b);
+    let _ = std::fs::remove_file(&probe_a);
+    link_res.map_err(format_hardlink_unsupported_error)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl FsBlobStore {
-    /// Open or create a filesystem blob root and sweep stale `.tmp-*` files older than 1 hour.
+    /// Open or create a filesystem blob root, verify hard-link support for atomic no-overwrite
+    /// writes, and sweep stale `.tmp-*` files older than 1 hour.
     pub fn open(root: impl Into<std::path::PathBuf>) -> Result<Self> {
         let root = root.into();
         std::fs::create_dir_all(&root).map_err(|e| ServerError::Storage(e.to_string()))?;
+        probe_hard_links(&root)?;
         let store = Self { root };
         let _ = store.cleanup_stale_temps(std::time::Duration::from_secs(3_600));
         Ok(store)
@@ -954,6 +1012,62 @@ mod tests {
             assert_eq!(stored_mem, body_a);
         } else {
             assert_eq!(stored_mem, body_b);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fs_blob_store_open_leaves_zero_probe_files_and_r2_error_classification_is_split(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let temp = TempBlobDir::new("hardlink-probe")?;
+        let _store = FsBlobStore::open(&temp.0)?;
+        let leftover: Vec<_> = std::fs::read_dir(&temp.0)?.collect::<std::io::Result<Vec<_>>>()?;
+        assert!(
+            leftover.is_empty(),
+            "expected 0 probe files left in root after open"
+        );
+
+        let err = format_hardlink_unsupported_error(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "operation not supported",
+        ));
+        assert!(err.to_string().contains("hard links"));
+
+        // Client checksum / truncation errors map to 400 bad_file; outages map to 503.
+        for client_msg in [
+            "R2 put failed: Your provided SHA256 checksum did not match (10037)",
+            "Content-Length mismatch on upload",
+            "Request body stream was aborted before completion",
+            "Unexpected short body / truncated input",
+        ] {
+            assert!(
+                matches!(
+                    classify_r2_put_error(client_msg),
+                    ServerError::Refused {
+                        status: 400,
+                        code: "bad_file",
+                        ..
+                    }
+                ),
+                "expected 400 bad_file for {client_msg}"
+            );
+        }
+        for outage_msg in [
+            "Internal error (500): R2 backend unavailable",
+            "Service temporarily overloaded (503)",
+            "network timeout contacting object store",
+        ] {
+            assert!(
+                matches!(
+                    classify_r2_put_error(outage_msg),
+                    ServerError::Refused {
+                        status: 503,
+                        code: "blob_store_unavailable",
+                        ..
+                    }
+                ),
+                "expected 503 blob_store_unavailable for {outage_msg}"
+            );
         }
         Ok(())
     }

@@ -46,6 +46,8 @@ pub struct NewLogRow {
     /// Raw ciphertext bytes (empty for tombstones, stored as `NULL` in SQL).
     pub ciphertext: Vec<u8>,
     pub created_at: i64,
+    /// Caller's effective erase cutoff (unix ms) enforced atomically against `erased_accounts`.
+    pub erase_cutoff_ms: i64,
 }
 
 /// Outcome of an atomic conditional append to `v2_log`.
@@ -54,6 +56,8 @@ pub enum AppendRowResult {
     Accepted,
     Duplicate { server_seq: u64, link: Hash },
     DeviceRevoked,
+    TokenRevoked,
+    EraseInProgress,
     ChainMismatch { head: LogHead },
 }
 
@@ -210,8 +214,17 @@ pub struct EraseState {
 /// Authenticated caller identity enforced atomically inside SQL write guards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallerGuard<'a> {
-    pub iat_ms: i64,
+    pub erase_cutoff_ms: i64,
     pub device: Option<&'a DeviceId>,
+}
+
+/// Atomic write guard enforced inside [`SyncStore::append_roster_entry`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RosterWriteGuard<'a> {
+    /// Normal `POST /v2/sync/roster`: require not erased, no `erase_pending`, and active caller device.
+    Caller(CallerGuard<'a>),
+    /// `POST /v2/recovery/enroll`: require no `erase_pending` and claimed `v2_recovery` row at `generation`.
+    Recovery { generation: u64 },
 }
 
 /// Single-round-trip admission snapshot returned by [`SyncStore::load_admission_snapshot`].
@@ -285,6 +298,11 @@ pub enum AppendRosterResult {
     Appended,
     AlreadyPresent { head_seq: u64, head_hash: Hash },
     SeqTaken,
+    TokenRevoked,
+    EraseInProgress,
+    DeviceRevoked,
+    DeviceTokenNeeded,
+    RecoveryNotClaimed,
 }
 
 /// Outcome of an atomic single-owner first-device claim (`v2_deployment_owner` + `v2_roster` + `v2_devices`).
@@ -342,6 +360,8 @@ pub enum PutCheckpointResult {
     Updated,
     Idempotent { floor: u64 },
     Stale,
+    TokenRevoked,
+    EraseInProgress,
 }
 
 /// One row of `v2_pair_slots`.
@@ -385,6 +405,8 @@ pub enum PostPairMessageResult {
     Expired,
     RequestExists,
     MailboxFull,
+    TokenRevoked,
+    EraseInProgress,
 }
 
 /// Parameters for posting a pairing message.
@@ -396,6 +418,8 @@ pub struct PostPairMessageInput<'a> {
     pub body: &'a str,
     pub now_ms: i64,
     pub max_messages: u64,
+    /// When posted by an authenticated approver, enforce `erased_accounts.erased_at < cutoff`.
+    pub approver_erase_cutoff_ms: Option<i64>,
 }
 
 /// One row of `v2_recovery`.
@@ -535,6 +559,7 @@ pub trait SyncStore {
     async fn append_roster_entry(
         &self,
         scope: &Scope,
+        guard: RosterWriteGuard<'_>,
         entry: &RosterEntry,
         hash: &Hash,
         entry_json: &str,
@@ -589,6 +614,7 @@ pub trait SyncStore {
         scope: &Scope,
         cp: &SignedCheckpoint,
         body_json: &str,
+        erase_cutoff_ms: i64,
         now_ms: i64,
     ) -> Result<PutCheckpointResult>;
     async fn list_checkpoints(&self, scope: &Scope) -> Result<Vec<StoredCheckpointRow>>;
@@ -642,7 +668,7 @@ pub trait SyncStore {
         generation: u64,
         now_ms: i64,
         expires_at: i64,
-    ) -> Result<()>;
+    ) -> Result<bool>;
     async fn lookup_recovery_session(
         &self,
         app: &str,
@@ -676,9 +702,9 @@ pub trait SyncStore {
     ) -> Result<RegisterRecoveryResult>;
     // Account erase & scheduled housekeeping
     async fn load_erase_state(&self, scope: &Scope) -> Result<EraseState>;
-    async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()>;
+    async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<u64>;
     async fn delete_account_rows(&self, scope: &Scope) -> Result<EraseDbCounts>;
-    async fn clear_erase_pending(&self, scope: &Scope) -> Result<()>;
+    async fn clear_erase_pending(&self, scope: &Scope, erase_gen: u64) -> Result<()>;
     async fn prune_housekeeping(
         &self,
         now_ms: i64,
@@ -700,7 +726,7 @@ struct MemoryState {
     floors: BTreeMap<Scope, BTreeMap<DeviceId, u64>>,
     logs: BTreeMap<Scope, Vec<MemoryLogRow>>,
     erased: BTreeMap<Scope, i64>,
-    erase_pending: BTreeMap<Scope, i64>,
+    erase_pending: BTreeMap<Scope, u64>,
     owner: Option<(String, String)>,
     rate_limits: BTreeMap<(Scope, i64), u64>,
     throttles: BTreeMap<(String, String, i64), u64>,
@@ -1010,7 +1036,11 @@ impl SyncStore for MemorySyncStore {
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
         let any_roster = guard.rosters.values().any(|v| !v.is_empty());
         let any_device = guard.devices.values().any(|m| !m.is_empty());
-        if guard.owner.is_some() || any_roster || any_device {
+        if guard.owner.is_some()
+            || any_roster
+            || any_device
+            || guard.erase_pending.contains_key(scope)
+        {
             return Ok(ClaimOwnerResult::AlreadyClaimed);
         }
         guard.owner = Some((scope.app().to_owned(), scope.account().to_owned()));
@@ -1135,6 +1165,7 @@ impl SyncStore for MemorySyncStore {
     async fn append_roster_entry(
         &self,
         scope: &Scope,
+        write_guard: RosterWriteGuard<'_>,
         entry: &RosterEntry,
         hash: &Hash,
         _entry_json: &str,
@@ -1144,6 +1175,46 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        match write_guard {
+            RosterWriteGuard::Caller(caller) => {
+                if guard
+                    .erased
+                    .get(scope)
+                    .is_some_and(|&t| t >= caller.erase_cutoff_ms)
+                {
+                    return Ok(AppendRosterResult::TokenRevoked);
+                }
+                if guard.erase_pending.contains_key(scope) {
+                    return Ok(AppendRosterResult::EraseInProgress);
+                }
+                let devs = guard.devices.get(scope);
+                match caller.device {
+                    Some(dev) => {
+                        let active = devs.and_then(|m| m.get(dev)).is_some_and(|r| !r.revoked);
+                        if !active {
+                            return Ok(AppendRosterResult::DeviceRevoked);
+                        }
+                    }
+                    None => {
+                        if devs.is_some_and(|m| !m.is_empty()) {
+                            return Ok(AppendRosterResult::DeviceTokenNeeded);
+                        }
+                    }
+                }
+            }
+            RosterWriteGuard::Recovery { generation } => {
+                if guard.erase_pending.contains_key(scope) {
+                    return Ok(AppendRosterResult::EraseInProgress);
+                }
+                let claimed = guard
+                    .recovery
+                    .get(scope)
+                    .is_some_and(|r| r.row.state == "claimed" && r.row.generation == generation);
+                if !claimed {
+                    return Ok(AppendRosterResult::RecoveryNotClaimed);
+                }
+            }
+        }
         let rows = guard.rosters.entry(scope.clone()).or_default();
         if let Some(existing) = rows.iter().find(|r| r.seq == entry.seq) {
             if existing.hash() == *hash {
@@ -1194,6 +1265,9 @@ impl SyncStore for MemorySyncStore {
         guard
             .device_challenges
             .retain(|_, ch| ch.expires_at > created_at);
+        if guard.erase_pending.contains_key(scope) {
+            return Ok(());
+        }
         guard.device_challenges.insert(
             challenge_hex.to_owned(),
             MemoryDeviceChallenge {
@@ -1343,6 +1417,17 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+
+        if guard
+            .erased
+            .get(scope)
+            .is_some_and(|&t| t >= row.erase_cutoff_ms)
+        {
+            return Ok(AppendRowResult::TokenRevoked);
+        }
+        if guard.erase_pending.contains_key(scope) {
+            return Ok(AppendRowResult::EraseInProgress);
+        }
 
         // `v2_devices` is trusted only because every row is written alongside a verified
         // `v2_roster` entry in the same atomic transaction.
@@ -1495,12 +1580,23 @@ impl SyncStore for MemorySyncStore {
         scope: &Scope,
         cp: &SignedCheckpoint,
         body_json: &str,
+        erase_cutoff_ms: i64,
         _now_ms: i64,
     ) -> Result<PutCheckpointResult> {
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if guard
+            .erased
+            .get(scope)
+            .is_some_and(|&t| t >= erase_cutoff_ms)
+        {
+            return Ok(PutCheckpointResult::TokenRevoked);
+        }
+        if guard.erase_pending.contains_key(scope) {
+            return Ok(PutCheckpointResult::EraseInProgress);
+        }
         let active = guard
             .devices
             .get(scope)
@@ -1589,7 +1685,11 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
-        if guard.erased.get(scope).is_some_and(|&t| caller.iat_ms <= t) {
+        if guard
+            .erased
+            .get(scope)
+            .is_some_and(|&t| t >= caller.erase_cutoff_ms)
+        {
             return Ok(OpenPairSlotResult::TokenRevoked);
         }
         if guard.erase_pending.contains_key(scope) {
@@ -1661,6 +1761,23 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let Some((slot_app, slot_acct)) = guard
+            .pair_slots
+            .get(input.slot)
+            .map(|r| (r.app.clone(), r.account_id.clone()))
+        else {
+            return Ok(PostPairMessageResult::UnknownSlot);
+        };
+        if let Ok(slot_scope) = Scope::for_authenticated_principal(&slot_app, &slot_acct) {
+            if let Some(cutoff) = input.approver_erase_cutoff_ms {
+                if guard.erased.get(&slot_scope).is_some_and(|&t| t >= cutoff) {
+                    return Ok(PostPairMessageResult::TokenRevoked);
+                }
+            }
+            if guard.erase_pending.contains_key(&slot_scope) {
+                return Ok(PostPairMessageResult::EraseInProgress);
+            }
+        }
         let Some(slot_row) = guard.pair_slots.get_mut(input.slot) else {
             return Ok(PostPairMessageResult::UnknownSlot);
         };
@@ -1770,16 +1887,18 @@ impl SyncStore for MemorySyncStore {
         guard
             .recovery_tokens
             .retain(|_, t| t.kind != kind || t.expires_at > created_at);
-        guard.recovery_tokens.insert(
-            challenge_hex.to_owned(),
-            MemoryRecoveryToken {
-                kind: kind.to_owned(),
-                scope: scope.clone(),
-                lookup: lookup.to_owned(),
-                generation: 0,
-                expires_at,
-            },
-        );
+        if !guard.erase_pending.contains_key(scope) {
+            guard.recovery_tokens.insert(
+                challenge_hex.to_owned(),
+                MemoryRecoveryToken {
+                    kind: kind.to_owned(),
+                    scope: scope.clone(),
+                    lookup: lookup.to_owned(),
+                    generation: 0,
+                    expires_at,
+                },
+            );
+        }
         Ok(guard.recovery.get(scope).map(|r| r.row.webauthn.clone()))
     }
 
@@ -1841,7 +1960,7 @@ impl SyncStore for MemorySyncStore {
         generation: u64,
         now_ms: i64,
         expires_at: i64,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut guard = self
             .inner
             .lock()
@@ -1849,6 +1968,13 @@ impl SyncStore for MemorySyncStore {
         guard
             .recovery_tokens
             .retain(|_, t| t.kind != "session" || t.expires_at > now_ms);
+        let active_recovery = guard
+            .recovery
+            .get(scope)
+            .is_some_and(|r| r.row.state == "active" && r.row.generation == generation);
+        if guard.erase_pending.contains_key(scope) || !active_recovery {
+            return Ok(false);
+        }
         guard.recovery_tokens.insert(
             token_hash_hex.to_owned(),
             MemoryRecoveryToken {
@@ -1860,7 +1986,7 @@ impl SyncStore for MemorySyncStore {
             },
         );
         guard.recovery_failures.remove(scope);
-        Ok(())
+        Ok(true)
     }
 
     async fn lookup_recovery_session(
@@ -1922,6 +2048,9 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if guard.erase_pending.contains_key(scope) {
+            return Ok(false);
+        }
         let Some(rec) = guard.recovery.get_mut(scope) else {
             return Ok(false);
         };
@@ -1965,13 +2094,15 @@ impl SyncStore for MemorySyncStore {
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
         let next_gen = input.generation.saturating_add(1);
-        if let Some(rec) = guard.recovery.get_mut(scope) {
-            if rec.row.state == "claimed" && rec.row.generation == input.generation {
-                rec.row.verifier = *input.new_verifier;
-                rec.row.generation = next_gen;
-                rec.row.state = "active".to_owned();
-                rec.row.statements = input.statements_json.to_owned();
-                rec.claimed_at = None;
+        if !guard.erase_pending.contains_key(scope) {
+            if let Some(rec) = guard.recovery.get_mut(scope) {
+                if rec.row.state == "claimed" && rec.row.generation == input.generation {
+                    rec.row.verifier = *input.new_verifier;
+                    rec.row.generation = next_gen;
+                    rec.row.state = "active".to_owned();
+                    rec.row.statements = input.statements_json.to_owned();
+                    rec.claimed_at = None;
+                }
             }
         }
         guard.recovery_tokens.remove(input.session_token_hash);
@@ -1988,7 +2119,11 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
-        if guard.erased.get(scope).is_some_and(|&t| caller.iat_ms <= t) {
+        if guard
+            .erased
+            .get(scope)
+            .is_some_and(|&t| t >= caller.erase_cutoff_ms)
+        {
             return Ok(RegisterRecoveryResult::TokenRevoked);
         }
         if guard.erase_pending.contains_key(scope) {
@@ -2056,7 +2191,7 @@ impl SyncStore for MemorySyncStore {
         })
     }
 
-    async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<()> {
+    async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
         let mut guard = self
             .inner
             .lock()
@@ -2065,8 +2200,9 @@ impl SyncStore for MemorySyncStore {
         if now_ms > *entry {
             *entry = now_ms;
         }
-        guard.erase_pending.insert(scope.clone(), now_ms);
-        Ok(())
+        let gen = guard.erase_pending.entry(scope.clone()).or_insert(0);
+        *gen = gen.saturating_add(1);
+        Ok(*gen)
     }
 
     async fn delete_account_rows(&self, scope: &Scope) -> Result<EraseDbCounts> {
@@ -2113,12 +2249,14 @@ impl SyncStore for MemorySyncStore {
         })
     }
 
-    async fn clear_erase_pending(&self, scope: &Scope) -> Result<()> {
+    async fn clear_erase_pending(&self, scope: &Scope, erase_gen: u64) -> Result<()> {
         let mut guard = self
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
-        guard.erase_pending.remove(scope);
+        if guard.erase_pending.get(scope) == Some(&erase_gen) {
+            guard.erase_pending.remove(scope);
+        }
         Ok(())
     }
 
