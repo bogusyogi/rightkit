@@ -25,7 +25,7 @@ use super::{Identity, Store, random_hex};
 /// The app word of the return addresses made for calls.
 const APP: &str = "chatcall";
 /// How long a call's return address takes a reply.
-const REPLY_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+pub(super) const REPLY_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How long a model or agent chat may take to answer.
 const RUN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Why a sent call is still unknown: the chat has the message.

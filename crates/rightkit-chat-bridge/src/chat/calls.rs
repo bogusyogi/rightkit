@@ -15,6 +15,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
+use super::call_adapters::REPLY_TTL;
 use super::store::Store;
 
 /// The version of [`CallTarget`] this build writes and reads.
@@ -158,6 +159,22 @@ pub struct CallRecord {
     pub landed: bool,
 }
 
+impl CallRecord {
+    /// Whether nothing more can happen to the call. An `unknown` new chat or agent has no
+    /// process left to answer; an `unknown` existing session may reply until the call's return
+    /// address has expired.
+    pub fn is_final(&self, now_ms: u64) -> bool {
+        match (self.state, &self.intent.target.target) {
+            (CallState::Unknown, Target::ExistingSession { .. }) => {
+                let replies = u64::try_from(REPLY_TTL.as_millis()).unwrap_or(u64::MAX);
+                now_ms >= self.intent.expires_ms.saturating_add(replies)
+            }
+            (CallState::Unknown, _) => true,
+            (state, _) => state.is_final(),
+        }
+    }
+}
+
 /// What became of a call, from the adapter or from a later readback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -247,7 +264,10 @@ impl Book {
                 && other.intent.target.busy_key() == key
                 && match other.state {
                     CallState::Running => true,
-                    CallState::Unknown => now_ms < other.intent.expires_ms,
+                    CallState::Unknown => {
+                        matches!(other.intent.target.target, Target::ExistingSession { .. })
+                            && now_ms < other.intent.expires_ms
+                    }
                     CallState::Queued => (other.created_ms, &other.intent.call_id) < order,
                     _ => false,
                 }
@@ -275,8 +295,8 @@ impl Book {
         })
     }
 
-    fn admit(&self, intent: &CallIntent) -> Result<(), CallError> {
-        let open = self.calls.values().filter(|c| !c.state.is_final());
+    fn admit(&self, intent: &CallIntent, now_ms: u64) -> Result<(), CallError> {
+        let open = self.calls.values().filter(|c| !c.is_final(now_ms));
         for other in open {
             let same_origin = other.intent.origin.device == intent.origin.device
                 && other.intent.origin.session_id == intent.origin.session_id;
@@ -411,7 +431,7 @@ impl Calls {
                 };
             }
             check(&intent, now_ms)?;
-            book.admit(&intent)?;
+            book.admit(&intent, now_ms)?;
             let state = match intent.origin.requester {
                 Requester::Owner => CallState::Queued,
                 Requester::Agent => CallState::Proposed,
@@ -520,6 +540,7 @@ impl Calls {
             if !matches!(call.state, CallState::Running | CallState::Unknown) {
                 return Ok(call.clone());
             }
+            let before = (call.state, call.answer.clone(), call.reason.clone());
             if report.execution.is_some() {
                 call.execution = report.execution;
             }
@@ -542,6 +563,10 @@ impl Calls {
                     call.state = CallState::Unknown;
                     call.reason = Some(reason);
                 }
+            }
+            // A result that changes what was already delivered is delivered again.
+            if before != (call.state, call.answer.clone(), call.reason.clone()) {
+                call.landed = false;
             }
             Ok(call.clone())
         })
@@ -572,7 +597,7 @@ impl Calls {
         let waiting: Vec<String> = self
             .list(now_ms)?
             .into_iter()
-            .filter(|c| c.state.is_final() && !c.landed)
+            .filter(|c| c.is_final(now_ms) && !c.landed)
             .map(|c| c.intent.call_id)
             .collect();
         let mut landed = 0;
@@ -705,6 +730,38 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(cards, [("m1".to_string(), Some("late".to_string()))]);
+    }
+
+    #[test]
+    fn an_unanswered_new_chat_frees_its_target_at_once_and_after_a_restart() {
+        let dir = Dir::new();
+        let calls = dir.calls();
+        let model = |id: &str, message: &str| {
+            let mut call = intent(id, message, Requester::Owner);
+            call.target = CallTarget::new(Target::NewModelChat {
+                provider: "p".into(),
+                profile: "q".into(),
+                model: "m".into(),
+            });
+            call
+        };
+        let lost = fake(Outcome::Unknown("no answer in time".into()));
+        calls.create(model("a", "m1"), None, 10).unwrap();
+        calls.dispatch("a", &lost, 10).unwrap();
+        calls.create(model("b", "m1"), None, 11).unwrap();
+        calls.dispatch("b", &lost, 11).unwrap();
+        assert_eq!(lost.sent.get(), 2);
+
+        calls
+            .change(12, |book| {
+                book.get_mut("b")?.state = CallState::Running;
+                Ok(())
+            })
+            .unwrap();
+        calls.recover(13).unwrap();
+        calls.create(model("c", "m2"), None, 14).unwrap();
+        calls.dispatch("c", &lost, 14).unwrap();
+        assert_eq!(lost.sent.get(), 3);
     }
 
     #[test]

@@ -88,15 +88,16 @@ pub(super) fn keep_post(
 
 /// One pass over the held records: drop the expired, and `push` each whose chat `running` finds.
 /// A record is claimed before the push, so no pass pushes it twice; a claim left by a pass that
-/// died goes to the chat inbox instead of being pushed again.
+/// died, or by a push that kept the message nowhere, goes to the chat inbox instead of being
+/// pushed again.
 pub(super) fn release(
     store: &Store,
     now_ms: u64,
     running: impl Fn(&str) -> Option<LocalSession>,
-    push: impl Fn(&LocalSession, &Envelope) -> Receipt,
+    push: impl Fn(&LocalSession, &Envelope) -> (Receipt, bool),
 ) {
     for (path, held) in store.list_records::<Held>(RELEASING_DIR) {
-        if store.append_inbox(&held.session, &held.env).is_ok() {
+        if recover_claim(store, &held) {
             store.remove_record(&path);
         }
     }
@@ -120,7 +121,10 @@ pub(super) fn release(
         if store.save_record(&claim, &held).is_err() || std::fs::remove_file(&path).is_err() {
             continue;
         }
-        let pushed = push(&chat, env);
+        let (pushed, kept) = push(&chat, env);
+        if !kept && pushed.state != ReceiptState::Refused {
+            continue;
+        }
         let state = pushed.state.as_str();
         let _ = store.finish_delivery(session, &env.id, state, &pushed.detail);
         match pushed.state {
@@ -137,6 +141,31 @@ pub(super) fn release(
         }
         store.remove_record(&claim);
     }
+}
+
+/// Put a claimed message in the chat inbox unless it already reached the chat or still waits to
+/// be pushed. `false`: the claim has to stay.
+fn recover_claim(store: &Store, held: &Held) -> bool {
+    let Held { session, env } = held;
+    if store.record_path(HELD_DIR, &env.id).exists() {
+        return true;
+    }
+    match store.peek_delivery(session, env) {
+        store::Delivery::Conflict => return true,
+        store::Delivery::Done { state, .. } if state != ReceiptState::Held.as_str() => return true,
+        _ => {}
+    }
+    if codex_hook::holds(store.root(), session, &env.id) {
+        return true;
+    }
+    // The record made when the message was held would make the inbox skip it.
+    store.forget_delivery(session, &env.id);
+    let kept = store.append_inbox(session, env).is_ok();
+    if store.begin_delivery(session, env).is_ok() {
+        let state = ReceiptState::Held.as_str();
+        let _ = store.finish_delivery(session, &env.id, state, "kept for the chat");
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -184,11 +213,12 @@ mod tests {
             |_| resumed.then(chat),
             |session, env| {
                 pushes.set(pushes.get() + 1);
-                Receipt {
+                let receipt = Receipt {
                     msg_id: env.id.clone(),
                     session: session.id.clone(),
                     ..Receipt::with(ReceiptState::Delivered, "delivered")
-                }
+                };
+                (receipt, true)
             },
         );
     }
@@ -210,6 +240,35 @@ mod tests {
         assert_eq!(pushes.get(), 1);
         let again = keep_post(&restarted, &env, now, now);
         assert_eq!(again.state, ReceiptState::Delivered);
+    }
+
+    fn pass_unknown(store: &Store, now: u64, kept: bool, pushes: &Cell<usize>) {
+        release(
+            store,
+            now,
+            |_| Some(chat()),
+            |_, _| {
+                pushes.set(pushes.get() + 1);
+                (Receipt::unknown("could not say"), kept)
+            },
+        );
+    }
+
+    #[test]
+    fn a_push_that_kept_nothing_is_delivered_by_the_next_pass_and_a_kept_one_is_not() {
+        for (name, kept, copies) in [("lost", false, 1), ("kept", true, 0)] {
+            let store = Store::new(&folder(name));
+            let env = post(name);
+            let now = env.ts;
+            let pushes = Cell::new(0);
+            assert_eq!(keep_post(&store, &env, now, now).state, ReceiptState::Held);
+            pass_unknown(&store, now, kept, &pushes);
+            pass_unknown(&store, now, kept, &pushes);
+            pass_unknown(&store, now, kept, &pushes);
+            assert_eq!(pushes.get(), 1, "{name}");
+            assert_eq!(store.read_inbox(CHAT).len(), copies, "{name}");
+            assert!(store.list_records::<Held>(RELEASING_DIR).is_empty());
+        }
     }
 
     #[test]
