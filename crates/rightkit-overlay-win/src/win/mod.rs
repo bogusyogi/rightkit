@@ -485,7 +485,7 @@ impl Owner {
                 self.resample();
             }
             Command::ReassertTopmost => {
-                if self.config.topmost && self.is_visible() {
+                if !cfg!(feature = "offscreen-qa") && self.config.topmost && self.is_visible() {
                     rk::reassert_if_needed(self.hwnd as isize);
                 }
             }
@@ -549,6 +549,10 @@ impl Owner {
     }
 
     fn show_window(&self) {
+        // The owner still renders to the layered HWND. Keep it off the desktop.
+        if cfg!(feature = "offscreen-qa") {
+            return;
+        }
         if self.config.topmost {
             rk::show_noactivate(self.hwnd as isize);
         } else {
@@ -777,6 +781,9 @@ impl Owner {
     /// Brings the window to the front and gives it keyboard focus. Best effort: Windows may refuse
     /// the foreground request, and `SetFocus` only applies to the foreground thread's windows.
     fn activate_for_edit(&self) {
+        if cfg!(feature = "offscreen-qa") {
+            return;
+        }
         // SAFETY: both calls take this thread's own window handle; a refused request just fails.
         unsafe {
             SetForegroundWindow(self.hwnd);
