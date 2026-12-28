@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-signal-worker",
+  "capabilities": [
+    {
+      "capability": "signaling-cloudflare-worker",
+      "summary": "Cloudflare Worker and Durable Objects that carry sealed WebRTC signaling between one owner's computers and granted phones, with a budgeted TURN credential route; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
