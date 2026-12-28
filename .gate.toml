@@ -458,8 +458,15 @@ extra_tests = ["cargo test -p rightkit-dictation-models --locked --release --fea
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
 # A build without a cipher must refuse a key.
-extra_b = ["cargo test -p rightkit-db --locked --release --features bundled --test contract --no-run"]
-extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled --test contract"]
+# Apps ship `sqlcipher-system` on macOS; on Windows it clashes with the LibTomCrypt build the tests link there.
+extra_b = [
+  "cargo test -p rightkit-db --locked --release --features bundled --test contract --no-run",
+  { systems = ["macos"], cmd = "cargo test -p rightkit-db --locked --release --features sqlcipher-system,encrypted-lifecycle --tests --no-run" },
+]
+extra_tests = [
+  "cargo test -p rightkit-db --locked --release --features bundled --test contract",
+  { systems = ["macos"], cmd = "cargo test -p rightkit-db --locked --release --features sqlcipher-system,encrypted-lifecycle --tests" },
+]
 
 [workspace.rightkit-device]
 features = "license-client"

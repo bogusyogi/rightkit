@@ -10,6 +10,7 @@
 *.cmd text eol=crlf
 # Known binary formats by extension; auto-detection above is only a heuristic.
 *.npz binary
+*.db binary
 *.png binary
 *.jpg binary
 *.jpeg binary
