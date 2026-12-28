@@ -22,6 +22,8 @@ public enum RemoteDesktopPointerMode: Sendable {
 @MainActor @Observable
 public final class RemoteDesktopSession {
     public static let staleAfter: TimeInterval = 2
+    /// The longest a lost or ignored keyframe request is waited on before asking again.
+    public static let keyframeRetry: TimeInterval = 1
 
     public private(set) var path: RemoteDesktopPath = .connecting
     public private(set) var picture: RemoteDesktopPicture = .waiting
@@ -37,6 +39,9 @@ public final class RemoteDesktopSession {
     @ObservationIgnored private var held = RemoteDesktopHeld()
     @ObservationIgnored private var lastSignal = Date.distantPast
     @ObservationIgnored private var geometry: UInt32?
+    /// The decoder was cleared or refused a picture, so what is on screen is older than the computer's.
+    @ObservationIgnored private var needsKeyframe = false
+    @ObservationIgnored private var keyframeAsked = Date.distantPast
 
     public init(transport: any RemoteDesktopTransport, now: @escaping () -> Date = { Date() }) {
         self.transport = transport
@@ -65,11 +70,16 @@ public final class RemoteDesktopSession {
                 sink?.clear()
                 picture = .waiting
                 self.geometry = nil
+                // A new layout's keyframe may already have been used under the old number.
+                needsKeyframe = true
             }
             guard sink?.show(frame.data) == true else {
-                transport.requestKeyframe()
+                needsKeyframe = true
+                askForKeyframe()
                 return
             }
+            needsKeyframe = false
+            keyframeAsked = .distantPast
             if geometry != frame.geometry {
                 geometry = frame.geometry
                 transport.confirmGeometry(frame.geometry)
@@ -77,7 +87,7 @@ public final class RemoteDesktopSession {
             lastSignal = now()
             picture = .live
         case .unchanged:
-            guard path.carriesPicture, picture != .waiting else { return }
+            guard path.carriesPicture, picture != .waiting, !needsKeyframe else { return }
             lastSignal = now()
             picture = .live
         case let .control(granted):
@@ -94,6 +104,7 @@ public final class RemoteDesktopSession {
 
     /// Call a few times a second to notice a picture that stopped being current.
     public func checkFreshness() {
+        if needsKeyframe, path.carriesPicture { askForKeyframe() }
         guard picture == .live, now().timeIntervalSince(lastSignal) > Self.staleAfter else { return }
         dropControl()
         picture = .stale
@@ -163,6 +174,12 @@ public final class RemoteDesktopSession {
         transport.stop()
     }
 
+    private func askForKeyframe() {
+        guard now().timeIntervalSince(keyframeAsked) >= Self.keyframeRetry else { return }
+        keyframeAsked = now()
+        transport.requestKeyframe()
+    }
+
     private func dropControl() {
         releaseAll()
         if controlling || controlRequested {
@@ -175,6 +192,11 @@ public final class RemoteDesktopSession {
     private func dropPicture() {
         dropControl()
         picture = .waiting
+        if geometry != nil {
+            // A still screen sends no new picture on its own once the path is back.
+            needsKeyframe = true
+            keyframeAsked = .distantPast
+        }
         geometry = nil
         sink?.clear()
     }

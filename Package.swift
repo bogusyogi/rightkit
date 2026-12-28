@@ -317,6 +317,7 @@ let package = Package(
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitSettingsModel"),
         // iOS terminal screen (SwiftTerm, MIT) over a transport, and the SSH-over-mesh adapter.
         .target(name: "RightKitRemoteTerminal", dependencies: ["RightKitCredentials", "RightKitMeshLink", .product(name: "SwiftTerm", package: "SwiftTerm", condition: .when(platforms: [.iOS]))], path: "swift/RightKitSwift/Sources/RightKitRemoteTerminal"),
+        .testTarget(name: "RightKitRemoteTerminalTests", dependencies: ["RightKitRemoteTerminal", "CRightKitMeshFFITestStub"], path: "swift/RightKitSwift/Tests/RightKitRemoteTerminalTests"),
         .target(name: "RightKitRemoteDesktopViewer", path: "swift/RightKitSwift/Sources/RightKitRemoteDesktopViewer"),
         .testTarget(name: "RightKitRemoteDesktopViewerTests", dependencies: ["RightKitRemoteDesktopViewer"], path: "swift/RightKitSwift/Tests/RightKitRemoteDesktopViewerTests"),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),

@@ -41,6 +41,10 @@ actor RecordingComputerClient: ComputerClient {
     }
     func spotCurrent(peer: Peer) async throws -> SpotTakeover? { takeover }
     func renewActivityLease(peer: Peer) async {}
+    func offered(peer: Peer) async -> ComputerOffer {
+        calls.append("offered")
+        return ComputerOffer(desktop: true, terminal: true)
+    }
     func browserPending(peer: Peer) async throws -> [BrowserRequest] { [] }
     func browserSessions(peer: Peer) async throws -> [BrowserSession] { [] }
     func browserChallenge(peer: Peer, id: String) async throws -> String { throw CancellationError() }

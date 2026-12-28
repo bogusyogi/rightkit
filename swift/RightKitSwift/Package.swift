@@ -337,6 +337,7 @@ let package = Package(
         // Remote desktop viewer: H.264 picture, touch and key input over a transport the session engine supplies (iOS; the rules also build on macOS).
         // iOS terminal screen (SwiftTerm, MIT) over a transport, and the SSH-over-mesh adapter.
         .target(name: "RightKitRemoteTerminal", dependencies: ["RightKitCredentials", "RightKitMeshLink", .product(name: "SwiftTerm", package: "SwiftTerm", condition: .when(platforms: [.iOS]))]),
+        .testTarget(name: "RightKitRemoteTerminalTests", dependencies: ["RightKitRemoteTerminal", "CRightKitMeshFFITestStub"]),
         .target(name: "RightKitRemoteDesktopViewer"),
         .testTarget(name: "RightKitRemoteDesktopViewerTests", dependencies: ["RightKitRemoteDesktopViewer"]),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"]),

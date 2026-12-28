@@ -61,6 +61,7 @@ enum Command {
         key: u16,
         down: bool,
     },
+    RequestKeyframe,
     Stop,
 }
 
@@ -187,6 +188,7 @@ fn apply(viewer: &mut ViewerSession<Signals>, command: Command) {
         }
         Command::Scroll { x, y, dx, dy } => viewer.scroll(wire(x), wire(y), dx as i16, dy as i16),
         Command::Key { key, down } => viewer.key(key, down),
+        Command::RequestKeyframe => viewer.request_keyframe(now_ms()),
         Command::Stop => viewer.stop(now_ms()),
     };
 }
@@ -246,8 +248,10 @@ fn run(
                 }
                 ViewerEvent::Ended(reason) => break 'session reason.and_then(reason_word),
             };
-            // A full queue drops the picture; the decoder asks again at the next keyframe.
-            let _ = out.try_send(next);
+            if let Err(mpsc::TrySendError::Full(Next::Frame(..))) = out.try_send(next) {
+                // The pictures after a dropped one build on it.
+                let _ = viewer.request_keyframe(now_ms());
+            }
         }
         let interval = if viewer.path() == Path::None {
             CONNECTING_POLL
@@ -311,4 +315,19 @@ pub(crate) fn command(id: u64, command: Option<String>) -> Result<Value, PmError
         let _ = handle.commands.send(command);
     }
     Ok(json!({}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Command;
+
+    #[test]
+    fn the_phone_app_can_ask_for_a_keyframe() {
+        let read = |text| serde_json::from_str::<Command>(text);
+        assert!(matches!(
+            read(r#"{"kind":"requestKeyframe"}"#),
+            Ok(Command::RequestKeyframe)
+        ));
+        assert!(read(r#"{"kind":"keyframe"}"#).is_err());
+    }
 }

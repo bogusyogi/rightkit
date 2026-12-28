@@ -30,6 +30,8 @@ public final class RemoteTerminalModel {
     private var sink: ((Data) -> Void)?
     private var typed: [Data] = []
     private var typing = false
+    /// Counts the closes, so that a channel which arrives after one is not kept.
+    private var closes = 0
 
     public init(transport: any RemoteTerminalTransport) {
         self.transport = transport
@@ -90,7 +92,9 @@ public final class RemoteTerminalModel {
 
     private func open(_ what: RemoteTerminalOpen) async {
         await working {
+            let closed = self.closes
             let channel = try await self.transport.open(what, cols: self.size.cols, rows: self.size.rows)
+            guard closed == self.closes else { return channel.close() }
             self.channel = channel
             self.state = .connected
             self.buffered = []
@@ -115,6 +119,7 @@ public final class RemoteTerminalModel {
     public func close() { closeChannel() }
 
     private func closeChannel() {
+        closes += 1
         reader?.cancel()
         reader = nil
         channel?.close()

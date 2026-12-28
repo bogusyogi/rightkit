@@ -233,7 +233,7 @@ final class RightKitRemoteDesktopCapture: NSObject, SCStreamOutput, SCStreamDele
         return result
     }
 
-    private static func consoleIsUsable() -> Bool {
+    static func consoleIsUsable() -> Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
         let onConsole = session["kCGSSessionOnConsoleKey"] as? Bool ?? false
         let screenLocked = session["CGSSessionScreenIsLocked"] as? Bool ?? false

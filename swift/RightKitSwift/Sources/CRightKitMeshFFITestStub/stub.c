@@ -29,3 +29,6 @@ char *rkmesh_term_next(uint64_t terminal_id, uint32_t timeout_ms, uint8_t **out_
 char *rkmesh_term_input(uint64_t terminal_id, const uint8_t *bytes, size_t len) { abort(); }
 char *rkmesh_term_resize(uint64_t terminal_id, uint16_t cols, uint16_t rows) { abort(); }
 char *rkmesh_term_close(uint64_t terminal_id) { abort(); }
+char *rkmesh_desk_start(const char *peer, const char *alpn) { abort(); }
+char *rkmesh_desk_next(uint64_t desktop_id, uint32_t timeout_ms, uint8_t **out_body, size_t *out_len) { abort(); }
+char *rkmesh_desk_command(uint64_t desktop_id, const char *command) { abort(); }

@@ -119,6 +119,31 @@ enum RightKitRemoteDesktopRules {
     }
 }
 
+/// Whether the engine has been told that the console is locked. It is told for as long as a session runs,
+/// also while capture is stopped: the engine stops capture on a lock, so capture cannot report the unlock.
+struct RightKitRemoteDesktopLockWatch {
+    private(set) var watching = false
+    private var told = false
+
+    /// A new session takes the screen to be unlocked; a second call during a session changes nothing.
+    mutating func sessionBegan() {
+        guard !watching else { return }
+        watching = true
+        told = false
+    }
+
+    mutating func sessionEnded() {
+        watching = false
+    }
+
+    /// What to send the engine, or nil when there is nothing new or no session.
+    mutating func observe(locked: Bool) -> Bool? {
+        guard watching, locked != told else { return nil }
+        told = locked
+        return locked
+    }
+}
+
 /// The keys and buttons the remote side holds down, so that each can be released exactly once.
 struct RightKitRemoteDesktopHeld {
     static let modifierKeys: Set<UInt16> = [54, 55, 56, 58, 59, 60, 61, 62, 63]

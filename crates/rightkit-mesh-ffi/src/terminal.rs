@@ -195,10 +195,7 @@ fn what(request: &Request) -> Result<Open, PmError> {
     match request.mode.as_str() {
         "new" => Ok(Open::New(name()?)),
         "resume" => Ok(Open::Resume(name()?)),
-        _ => Err(PmError::new(
-            "invalid_request",
-            "mode is new or resume",
-        )),
+        _ => Err(PmError::new("invalid_request", "mode is new or resume")),
     }
 }
 

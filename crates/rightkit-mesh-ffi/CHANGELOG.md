@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Additive. `rkmesh_desk_start`/`_next`/`_command`: the phone's remote desktop viewer session, signaled through `desktop.*` requests.
+- `rkmesh_desk_command` takes `{"kind":"requestKeyframe"}`, for a decoder that failed; a picture dropped by a full queue asks too.
 
 ## 0.1.0 (unpublished)
 

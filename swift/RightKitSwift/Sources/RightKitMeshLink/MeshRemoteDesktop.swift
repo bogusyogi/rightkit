@@ -39,8 +39,8 @@ public final class MeshRemoteDesktopTransport: RemoteDesktopTransport {
         }
     }
 
-    /// The engine asks for a keyframe itself when pictures are missing.
-    public func requestKeyframe() {}
+    /// The engine asks for a keyframe when pictures are missing; this is for a decoder that lost its own.
+    public func requestKeyframe() { session?.command(["kind": "requestKeyframe"]) }
 
     /// The engine acknowledges each layout as it arrives.
     public func confirmGeometry(_ geometry: UInt32) {}

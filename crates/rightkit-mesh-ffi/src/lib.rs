@@ -84,6 +84,17 @@ enum Item {
     Failed(PmError),
 }
 
+#[cfg(not(test))]
+async fn open_mesh(init: MeshInit) -> Result<Mesh, rightkit_mesh::MeshError> {
+    Mesh::start(init, |router| router).await
+}
+
+/// Loopback only, so the tests raise no firewall question on a Mac.
+#[cfg(test)]
+async fn open_mesh(init: MeshInit) -> Result<Mesh, rightkit_mesh::MeshError> {
+    Mesh::start_loopback_only(init, |router| router).await
+}
+
 impl Ctx {
     fn set_state(&self, device: &str, state: &'static str) {
         lock(&self.nearby).remove(device);
@@ -225,9 +236,7 @@ impl Ctx {
             open_alpns: vec![pair_alpn],
             guest_alpns: Vec::new(),
         };
-        let mesh = rt
-            .block_on(Mesh::start(init, |router| router))
-            .map_err(mesh_err)?;
+        let mesh = rt.block_on(open_mesh(init)).map_err(mesh_err)?;
         load_peer_addrs(&mesh, &state_dir);
         Ok(Arc::new(Ctx {
             rt,

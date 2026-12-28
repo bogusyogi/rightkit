@@ -111,6 +111,51 @@ private final class Pipe: @unchecked Sendable {
     }
 }
 
+/// Watches the console's lock from the start of a session to its end, apart from capture, and is the one
+/// sender of `locked`. All mutable state is confined to `queue`.
+private final class LockMonitor: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "rightkit.remote-desktop.lock")
+    private let pipe: Pipe
+    private var watch = RightKitRemoteDesktopLockWatch()
+    private var timer: (any DispatchSourceTimer)?
+
+    init(pipe: Pipe) {
+        self.pipe = pipe
+    }
+
+    func sessionBegan() {
+        queue.async {
+            self.watch.sessionBegan()
+            guard self.timer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now(), repeating: .milliseconds(250))
+            timer.setEventHandler { [weak self] in
+                self?.tell(!RightKitRemoteDesktopCapture.consoleIsUsable())
+            }
+            timer.resume()
+            self.timer = timer
+        }
+    }
+
+    func sessionEnded() {
+        queue.async {
+            self.watch.sessionEnded()
+            self.timer?.cancel()
+            self.timer = nil
+        }
+    }
+
+    /// A lock that capture, or a start that failed, noticed before the next tick.
+    func observe(locked: Bool) {
+        queue.async { self.tell(locked) }
+    }
+
+    private func tell(_ locked: Bool) {
+        guard let news = watch.observe(locked: locked) else { return }
+        pipe.send(Tag.locked, Data([news ? 1 : 0]))
+    }
+}
+
 /// Connects the capture host to the engine's socket, and shows the banner with Stop while a device
 /// is connected. It reconnects when the engine restarts.
 public final class RightKitRemoteDesktopBridge: @unchecked Sendable {
@@ -143,6 +188,7 @@ public final class RightKitRemoteDesktopBridge: @unchecked Sendable {
     }
 
     private func serve(_ pipe: Pipe) {
+        let lockMonitor = LockMonitor(pipe: pipe)
         let host = RightKitRemoteDesktopHost { event in
             switch event {
             case let .frame(frame):
@@ -153,9 +199,10 @@ public final class RightKitRemoteDesktopBridge: @unchecked Sendable {
             case let .geometry(geometry):
                 pipe.geometryEpoch = geometry.epoch
             case let .locked(locked):
-                pipe.send(Tag.locked, Data([locked ? 1 : 0]))
-            case let .secureInput(secure):
-                _ = secure
+                lockMonitor.observe(locked: locked)
+            case .secureInput:
+                // Not forwarded: neither the engine's socket nor its viewer protocol has a message for it.
+                break
             case let .stopped(reason):
                 if reason != .requested { pipe.send(Tag.stopPressed) }
             }
@@ -169,9 +216,17 @@ public final class RightKitRemoteDesktopBridge: @unchecked Sendable {
                 switch tag {
                 case Tag.start:
                     guard let display = message.display else { break }
+                    lockMonitor.sessionBegan()
                     let configuration = RightKitRemoteDesktopConfiguration(
                         displayID: display, bitsPerSecond: message.bitrate ?? 4_000_000)
-                    do { try await host.start(configuration) } catch { pipe.send(Tag.stopPressed) }
+                    do {
+                        try await host.start(configuration)
+                    } catch RightKitRemoteDesktopError.consoleUnavailable {
+                        // Locked before the engine knew: it waits for the unlock instead of ending.
+                        lockMonitor.observe(locked: true)
+                    } catch {
+                        pipe.send(Tag.stopPressed)
+                    }
                 case Tag.stop:
                     await host.stop()
                 case Tag.keyframe:
@@ -184,12 +239,20 @@ public final class RightKitRemoteDesktopBridge: @unchecked Sendable {
                         _ = await host.inject(input, geometryEpoch: pipe.geometryEpoch)
                     }
                 case Tag.banner:
+                    // The banner is hidden before a device connects and when the session ends. Capture's
+                    // stop does not end the session: the engine stops capture while the screen is locked.
+                    if message.state ?? "hidden" == "hidden" {
+                        lockMonitor.sessionEnded()
+                    } else {
+                        lockMonitor.sessionBegan()
+                    }
                     _ = await host.setControlEnabled(message.state == "controlling")
                     banner.show(state: message.state ?? "hidden", device: message.device ?? "", asking: message.asking ?? false)
                 default:
                     break
                 }
             }
+            lockMonitor.sessionEnded()
             await host.stop()
             banner.show(state: "hidden", device: "", asking: false)
         }

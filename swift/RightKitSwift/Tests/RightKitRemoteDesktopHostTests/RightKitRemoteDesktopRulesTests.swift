@@ -25,6 +25,19 @@ final class RightKitRemoteDesktopRulesTests: XCTestCase {
         XCTAssertNil(RightKitRemoteDesktopRules.annexB(avcc: [0, 3, 0x65], lengthSize: 2, parameterSets: []))
     }
 
+    func testTheUnlockIsToldUntilTheSessionEnds() {
+        var watch = RightKitRemoteDesktopLockWatch()
+        XCTAssertNil(watch.observe(locked: true))
+        watch.sessionBegan()
+        XCTAssertNil(watch.observe(locked: false))
+        XCTAssertEqual(watch.observe(locked: true), true)
+        watch.sessionBegan()
+        XCTAssertNil(watch.observe(locked: true))
+        XCTAssertEqual(watch.observe(locked: false), false)
+        watch.sessionEnded()
+        XCTAssertNil(watch.observe(locked: true))
+    }
+
     func testHeldInputIsReleasedOnceWithModifiersLast() {
         var held = RightKitRemoteDesktopHeld()
         XCTAssertTrue(held.key(55, down: true))

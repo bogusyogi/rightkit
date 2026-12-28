@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed (`RightKitRemoteDesktopHost`): the picture comes back after the Mac is unlocked. The bridge watches the console lock for the whole session, not only while capture runs. A session that starts on a locked Mac waits for the unlock. Secure keyboard entry is not forwarded: the protocol has no message for it. Not compiled for macOS.
+- Fixed (`RightKitRemoteDesktopViewer`, `RightKitMeshLink`): after a decode failure, a layout change or a lost path the viewer asks the computer for a keyframe (`requestKeyframe`), again each second until one decodes, and does not call the old picture live meanwhile.
+- Fixed (`RightKitRemoteTerminal`): a terminal that arrives after its screen closed is closed.
+- Fixed (`RightKitApprovals`): `RemoteGatewayPolicy.protectedKeys` lists `transcriptArchive`.
+- Breaking (`RightKitMeshClient`): `ComputerClient.offered(peer:)` and `ComputerOffer` replace `desktopOffered` and `terminalOffered`, so a refresh makes one `phone.hello` call, and the path shows online before it.
+- Fixed (`RightKitLauncher`): search by meaning reads and writes its texts once per launcher opening, off the main actor, and builds rows only for what was found. A query that a name answers sends nothing. Private clips are not sent.
+- Fixed (package tests): `CRightKitMeshFFITestStub` defines `rkmesh_desk_start`, `rkmesh_desk_next` and `rkmesh_desk_command`.
 - Added (`RightKitSystem`, `RightKitSettingsModel`): `RightKitDisplayOff` follows `screensDidSleep`/`screensDidWake` and reports `observedOff`, `notObserved` and `woke` after `requested`; `SettingsWindowManagement.displayOff`. Not compiled.
 - Added (`RightKitRemoteDesktopHost`, `RightKitMeshLink`): `RightKitRemoteDesktopBridge` joins the capture host to an engine's Unix socket and shows the sharing banner with Stop; `MeshRemoteDesktopTransport` is the viewer's `RemoteDesktopTransport` over `rkmesh_desk_*`. Not compiled.
 - Added (`RightKitRemoteTerminal`): iOS terminal screen (SwiftTerm 1.10.0, MIT) with host key enrolment by fingerprint, explicit New shell and Resume session, scrollback, selection, IME, resize, a Ctrl/Esc/Tab/arrows key bar and connection states, over a `RemoteTerminalTransport`; `MeshRemoteTerminalTransport` runs SSH through the mesh tunnel with a key made on the phone and kept in Keychain. Not compiled.
