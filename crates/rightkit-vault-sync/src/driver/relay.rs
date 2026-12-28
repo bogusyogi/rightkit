@@ -14,7 +14,7 @@
 //! SHA-256(secret bytes). The invitation text is `RPI1~<account>~<slot>~<secret>` (`parseInvitation` in
 //! `web/src/enroll/types.ts`). The HTTP client is the one `HttpSyncServer` builds: one worker host, HTTPS only, no
 //! redirects.
-use crate::TokenSource;
+use crate::http::DeviceSession;
 use rightkit_http::{Client, ClientConfig, Request};
 use serde_json::{json, Value};
 
@@ -65,8 +65,8 @@ impl Role {
 pub enum Credential {
     /// The invitation secret (32 hex characters).
     Pair(String),
-    /// The sync bearer token, read before every request.
-    Bearer(TokenSource),
+    /// The device session for bearer auth, with bounded 1x retry on `401 device_token_needed`.
+    Bearer(Box<DeviceSession>),
 }
 
 pub enum RelayError {
@@ -208,21 +208,21 @@ impl Relay {
     }
 
     /// One request. The body of a refusal is read for its error code only.
-    fn send(&self, request: Request) -> Result<Vec<u8>, RelayError> {
-        let request = match &self.credential {
+    fn send(&self, build: impl Fn() -> Request) -> Result<Vec<u8>, RelayError> {
+        let response = match &self.credential {
             Credential::Pair(secret) => {
-                request.secret_header("Authorization", format!("Pair {secret}"))
+                let request = build()
+                    .secret_header("Authorization", format!("Pair {secret}"))
+                    .max_response_bytes(MAX_ANSWER_BYTES);
+                self.client
+                    .send_any(&request)
+                    .map_err(|_| RelayError::Unavailable)?
             }
-            Credential::Bearer(token) => match token() {
-                Some(token) if !token.is_empty() => request.bearer(&token),
-                _ => return Err(RelayError::Auth),
-            },
-        }
-        .max_response_bytes(MAX_ANSWER_BYTES);
-        let response = self
-            .client
-            .send_any(&request)
-            .map_err(|_| RelayError::Unavailable)?;
+            Credential::Bearer(session) => session
+                .send(build, MAX_ANSWER_BYTES)
+                .ok_or(RelayError::Auth)?
+                .map_err(|_| RelayError::Unavailable)?,
+        };
         match response.status {
             200..=299 => Ok(response.body),
             401 | 403 => Err(RelayError::Auth),
@@ -235,26 +235,38 @@ impl Relay {
     /// The approver opens the slot with the hash of the invitation secret. Opening it again with the same hash is
     /// answered 200 by the worker, so a retry is safe.
     pub fn open(&self, secret_hash: &str) -> Result<(), RelayError> {
-        let request = Request::post(self.url(""))
-            .json(&json!({ "secretHash": secret_hash }))
+        let body = serde_json::to_vec(&json!({ "secretHash": secret_hash }))
             .map_err(|_| RelayError::Malformed("the open request could not be encoded"))?;
-        self.send(request).map(|_| ())
+        let url = self.url("");
+        self.send(|| {
+            Request::post(&url)
+                .header("content-type", "application/json")
+                .body(body.clone())
+        })
+        .map(|_| ())
     }
 
     pub fn post(&self, kind: &str, body: &str) -> Result<(), RelayError> {
         if body.len() > MAX_BODY_CHARS {
             return Err(RelayError::Malformed("the message is too long to send"));
         }
-        let request = Request::post(self.url("/messages"))
-            .json(&json!({ "from": self.role.name(), "kind": kind, "body": body }))
-            .map_err(|_| RelayError::Malformed("the message could not be encoded"))?;
-        self.send(request).map(|_| ())
+        let payload =
+            serde_json::to_vec(&json!({ "from": self.role.name(), "kind": kind, "body": body }))
+                .map_err(|_| RelayError::Malformed("the message could not be encoded"))?;
+        let url = self.url("/messages");
+        self.send(|| {
+            Request::post(&url)
+                .header("content-type", "application/json")
+                .body(payload.clone())
+        })
+        .map(|_| ())
     }
 
     /// The other side's messages numbered after `after`, in order. Anything that is not exactly the expected shape is
     /// refused, not skipped.
     pub fn fetch(&self, after: u64) -> Result<Vec<Message>, RelayError> {
-        let body = self.send(Request::get(self.url(&format!("/messages?after={after}"))))?;
+        let url = self.url(&format!("/messages?after={after}"));
+        let body = self.send(|| Request::get(&url))?;
         let bad = || {
             RelayError::Malformed(
                 "the pairing relay sent a message list this device does not accept",

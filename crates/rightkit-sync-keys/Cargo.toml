@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-sync-keys"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "End-to-end sync key management for Right Suite apps: account data key, versioned rotation, per-zone key derivation, OS credential storage, and device-approval key transfer (X25519 + short code + AEAD)."
@@ -15,10 +15,11 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 # `SyncKeys`: a `KeyProvider` as `rightkit-sync`'s `cipher::VersionedKeyProvider`. Off by default so a host
 # that only holds keys links no sync engine.
 sync = ["dep:rightkit-sync"]
-# `runtime` module: a desktop sync host over the Drive app folder: pass thread, key handover and revoke calls, wipes.
+# `runtime` module: a desktop sync host over the Drive app folder or a hosted sync server: pass thread, key handover and revoke calls, wipes.
 runtime = [
     "sync",
     "rightkit-sync/drive",
+    "rightkit-sync/http",
     "dep:rightkit-http",
     "dep:rightkit-crypto",
     "dep:rightkit-time",
@@ -31,7 +32,7 @@ report = ["dep:serde_json", "dep:rightkit-app-cli"]
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-identity = { version = "0.1.1", path = "../rightkit-identity" }
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
-rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
+rightkit-sync = { version = "0.4.8", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }

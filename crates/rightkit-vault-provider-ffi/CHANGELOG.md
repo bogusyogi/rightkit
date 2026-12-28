@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Requires `rightkit-vault-sync` 0.2.0. The native sync driver signs a device in again at once when the server asks for the device's own token, instead of up to a minute later.
+
 ## 0.3.0
 
 - **Breaking:** `ABI_VERSION` bumped from 5 to 6 for the sans-IO pairing, recovery, and sync C ABI over `rightkit-vault-sync` (`rkvp_pair_join_*`, `rkvp_recovery_*`, `rkvp_sync_*` opaque session entry points with Rust-verified SAS, sealed `EnrollTranscript` bundles, signed `RosterEntry` chains, `v2_log` ops, apply-before-checkpoint gating, and signed-roster revocation proof).

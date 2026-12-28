@@ -1,4 +1,5 @@
-//! A desktop sync host over the owner's Drive app folder (feature `runtime`): the pass thread, the sealed engines, the journal
+//! A desktop sync host over the owner's Drive app folder or a hosted sync server (feature `runtime`): the pass thread, the sealed
+//! engines, the journal
 //! carrier slot, the deadman and revocation wipes, and the owner's and a peer's `sync.*` calls.
 //!
 //! The host implements [`SyncHost`]: its switches, token, stores, local copies, peer link and wording. Pairing, revoke and wipe
@@ -16,12 +17,13 @@ use rightkit_sync::adapter::Rows;
 use rightkit_sync::cipher::{sealed_version, CipherKey, EncryptingBackend, VersionedKeyProvider};
 use rightkit_sync::drive::{DriveAuth, DriveBackend, DriveConfig, DriveTokenSource};
 use rightkit_sync::families::{sync_config, Family, FamilyItem, FamilyMapper};
+use rightkit_sync::http::{HttpAuth, HttpBackend, HttpBackendConfig, TokenSource};
 use rightkit_sync::runtime::{
     family_word, outcome_word, spawn_pass_thread, ConsentError, KeyedAuth, SharedStatus,
 };
 use rightkit_sync::{
-    Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, RawRecord, SyncConfig,
-    SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
+    AuthProvider, Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, RawRecord,
+    SyncConfig, SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
 };
 use serde_json::{json, Value};
 
@@ -35,6 +37,7 @@ pub type Failure = (&'static str, String);
 
 const TOKEN_KEEP: Duration = Duration::from_secs(45 * 60);
 const SIGN_IN_AGAIN: &str = "google_sign_in_again";
+const NO_ACCOUNT: &str = "the sync server did not say which account this computer is signed in to";
 const DIRECT_REQUIRED: &str = "direct_required";
 const DIRECT_REQUIRED_TEXT: &str = "the sync key is handed over only while both computers are on the same network; connect them to the same Wi-Fi or wired network and try again";
 
@@ -80,13 +83,30 @@ pub trait JournalCarrier: Send {
     fn round(&mut self) -> Result<JournalRound, SyncError>;
 }
 
+/// A `rightkit-sync-http/1` server. It is sent sealed records only.
+#[derive(Clone)]
+pub struct HostedStore {
+    /// A client that may reach the server and nothing else.
+    pub client: rightkit_http::Client,
+    /// The server's origin, without a path.
+    pub base_url: String,
+    /// The app's session with the server. Its `account_scope` names the account and must be there while signed in.
+    pub tokens: Arc<dyn TokenSource>,
+}
+
 /// What only the application can answer.
 pub trait SyncHost: Send + Sync {
     fn switches(&self) -> Switches;
     fn words(&self) -> HostWords;
     fn keys(&self) -> &'static HostKeys;
-    /// A fresh access token and the account it is for. The error code `google_sign_in_again` means signed out.
+    /// A fresh Google access token and the account it is for, when the store is Drive. The error code `google_sign_in_again` means
+    /// signed out.
     fn access_token(&self) -> Result<(String, String), Failure>;
+    /// The sync server that keeps the sealed records. `None`, the default, keeps them in the Drive app folder. A host that uses a
+    /// server answers an error while it cannot name one, never `None`: records would then go to Drive.
+    fn hosted(&self) -> Result<Option<HostedStore>, Failure> {
+        Ok(None)
+    }
     fn device_id(&self) -> Option<String>;
     /// Where ledgers, cursors and the deadman record live.
     fn state_dir(&self) -> PathBuf;
@@ -257,12 +277,153 @@ impl DriveTokenSource for CachedTokens {
     }
 }
 
+/// Where the sealed records are kept.
+#[derive(Clone)]
+enum Remote {
+    Drive(rightkit_http::Client, Arc<CachedTokens>),
+    Hosted(HostedStore),
+}
+
+impl Remote {
+    fn of(host: &'static dyn SyncHost) -> Result<Remote, Failure> {
+        Ok(match host.hosted()? {
+            Some(store) => Remote::Hosted(store),
+            None => Remote::Drive(drive_client(), Arc::new(CachedTokens::new(host))),
+        })
+    }
+
+    /// The zone's records as they are stored: sealed.
+    fn zone(&self, zone: &'static str) -> Arc<dyn Backend> {
+        match self {
+            Remote::Drive(client, tokens) => Arc::new(DriveBackend::new(
+                client.clone(),
+                tokens.clone(),
+                DriveConfig::new(zone),
+            )),
+            Remote::Hosted(store) => Arc::new(HttpBackend::new(
+                store.client.clone(),
+                store.tokens.clone(),
+                HttpBackendConfig::new(&store.base_url, zone),
+            )),
+        }
+    }
+
+    fn sealed(&self, zone: &'static str, keys: Arc<dyn VersionedKeyProvider>) -> Arc<dyn Backend> {
+        Arc::new(EncryptingBackend::new_versioned(
+            self.zone(zone),
+            zone,
+            keys,
+        ))
+    }
+
+    fn account(&self) -> Option<String> {
+        match self {
+            Remote::Drive(_, tokens) => tokens.account(),
+            // Named apart from a Google account: a computer that changes store asks for consent and sends everything again, and never
+            // reads the new store with the old one's cursor.
+            Remote::Hosted(store) => store
+                .tokens
+                .account_scope()
+                .map(|account| format!("hosted|{account}")),
+        }
+    }
+
+    /// The journal's cursor file. It says what was sent and read, so each hosted account has its own. `None` while the server has
+    /// not named the account.
+    fn journal_cursor(&self) -> Option<String> {
+        match self {
+            Remote::Drive(..) => Some("journal.carrier.json".into()),
+            Remote::Hosted(_) => self.account().map(|account| {
+                let name = rightkit_fs::digest::sha256_bytes(account.as_bytes());
+                format!("journal.carrier.{name}.json")
+            }),
+        }
+    }
+
+    fn auth(
+        &self,
+        key_scope: impl Fn() -> Option<String> + Send + Sync + 'static,
+        switch: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> KeyedAuth {
+        let remote = self.clone();
+        let account = move || remote.account();
+        match self {
+            Remote::Drive(_, tokens) => {
+                KeyedAuth::new(DriveAuth::new(tokens.clone()), key_scope, account, switch)
+            }
+            Remote::Hosted(store) => KeyedAuth::new(
+                NamedAccount(HttpAuth::new(store.tokens.clone())),
+                key_scope,
+                account,
+                switch,
+            ),
+        }
+    }
+
+    /// Says why when this computer is not signed in.
+    fn signed_in(&self, host: &'static dyn SyncHost) -> Result<(), Failure> {
+        match self {
+            Remote::Drive(..) => host.access_token().map(|_| ()),
+            Remote::Hosted(store) => match store.tokens.bearer() {
+                Ok(Some(token)) if !token.is_empty() => match store.tokens.account_scope() {
+                    Some(_) => Ok(()),
+                    None => Err(fail("sync_account_unknown", NO_ACCOUNT)),
+                },
+                Ok(_) => Err(fail(
+                    "sync_sign_in_again",
+                    "this computer is not signed in to the sync server",
+                )),
+                Err(error) => Err(self.unread(&error)),
+            },
+        }
+    }
+
+    fn unread(&self, error: &SyncError) -> Failure {
+        match self {
+            Remote::Drive(..) => fail("drive_unreachable", error.to_string()),
+            Remote::Hosted(_) => fail("sync_server_unreachable", error.to_string()),
+        }
+    }
+}
+
+/// The sign-in of a hosted store, which is no sign-in until it names its account: the engine binds a ledger to the account, and
+/// without a name it would use the last store's cursor on this one.
+struct NamedAccount(HttpAuth);
+
+impl AuthProvider for NamedAccount {
+    fn enabled(&self) -> bool {
+        self.0.enabled()
+    }
+
+    fn availability(&self) -> SyncResult<()> {
+        self.0.availability()?;
+        match self.0.account_scope() {
+            Some(_) => Ok(()),
+            None => Err(SyncError::Unavailable(NO_ACCOUNT.into())),
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        self.0.generation()
+    }
+
+    fn account_scope(&self) -> Option<String> {
+        self.0.account_scope()
+    }
+
+    fn bearer(&self) -> SyncResult<Option<String>> {
+        self.0.bearer()
+    }
+}
+
 struct Running {
+    remote: Remote,
     engines: Vec<(Family, SyncEngine<FamilyMapper>)>,
     device: String,
     revoked: Arc<dyn Backend>,
     journal_zone: Arc<dyn Backend>,
-    carrier: Option<Box<dyn JournalCarrier>>,
+    /// The carrier and the cursor file it was made with.
+    carrier: Option<(PathBuf, Box<dyn JournalCarrier>)>,
 }
 
 /// Zone keys that seal under one held version instead of the current one: a revoked computer can read only what is sealed with the
@@ -333,20 +494,6 @@ impl VersionedKeyProvider for NewerKeys {
     ) -> SyncResult<Option<CipherKey>> {
         self.note(version, self.keys.key_for_identified(version, key_id))
     }
-}
-
-fn sealed(
-    client: &rightkit_http::Client,
-    tokens: &Arc<CachedTokens>,
-    zone: &'static str,
-    keys: Arc<dyn VersionedKeyProvider>,
-) -> Arc<dyn Backend> {
-    let drive = DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
-    Arc::new(EncryptingBackend::new_versioned(
-        Arc::new(drive),
-        zone,
-        keys,
-    ))
 }
 
 /// The sync of one application, kept in a `static`.
@@ -451,10 +598,9 @@ impl SyncRuntime {
         self.newer_key.get_or_init(Arc::default)
     }
 
-    fn sealed_drive(
+    fn sealed_zone(
         &self,
-        client: &rightkit_http::Client,
-        tokens: &Arc<CachedTokens>,
+        remote: &Remote,
         manager: &KeyManager,
         zone: &'static str,
     ) -> Result<(Arc<dyn Backend>, ZoneKeys), String> {
@@ -464,7 +610,7 @@ impl SyncRuntime {
             keys: SyncKeys::new(Arc::new(zone_keys.clone())),
             seen: self.newer_key().clone(),
         };
-        let backend = sealed(client, tokens, zone, Arc::new(keys));
+        let backend = remote.sealed(zone, Arc::new(keys));
         Ok((backend, zone_keys))
     }
 
@@ -483,8 +629,7 @@ impl SyncRuntime {
                 "this computer does not hold the sync key yet (ask another of your computers to approve it)",
             ));
         }
-        let client = drive_client();
-        let tokens = Arc::new(CachedTokens::new(host));
+        let remote = Remote::of(host)?;
         let config = SyncConfig {
             infer_local_deletions: true,
             ..sync_config()
@@ -492,14 +637,11 @@ impl SyncRuntime {
         let mut engines = Vec::new();
         for &family in host.families() {
             let (backend, zone_keys) = self
-                .sealed_drive(&client, &tokens, &manager, family.zone())
+                .sealed_zone(&remote, &manager, family.zone())
                 .map_err(|e| fail("sync_setup_failed", e))?;
-            let account_tokens = tokens.clone();
             let wiping = self.wiping().clone();
-            let auth = Arc::new(KeyedAuth::new(
-                DriveAuth::new(tokens.clone()),
+            let auth = Arc::new(remote.auth(
                 move || zone_keys.account_scope().ok(),
-                move || account_tokens.account(),
                 move || host.switches().sync && !wiping.load(Ordering::SeqCst),
             ));
             let ledger = FileStorage::new(
@@ -519,12 +661,13 @@ impl SyncRuntime {
             engines.push((family, engine));
         }
         let (journal_zone, _) = self
-            .sealed_drive(&client, &tokens, &manager, host.words().journal_zone)
+            .sealed_zone(&remote, &manager, host.words().journal_zone)
             .map_err(|e| fail("sync_setup_failed", e))?;
         let (revoked, _) = self
-            .sealed_drive(&client, &tokens, &manager, REVOKED_ZONE)
+            .sealed_zone(&remote, &manager, REVOKED_ZONE)
             .map_err(|e| fail("sync_setup_failed", e))?;
         Ok(Running {
+            remote,
             engines,
             device,
             revoked,
@@ -585,14 +728,27 @@ impl SyncRuntime {
             }
             families.push((family_word(*family), outcome_word(&report.outcome)));
         }
-        if run.carrier.is_none() {
-            run.carrier = self.host.journal_carrier(
-                run.journal_zone.clone(),
-                &run.device,
-                self.host.state_dir().join("journal.carrier.json"),
-            );
+        // Under a new account the journal waits for the owner's consent, as the families do.
+        let held = !consent.is_empty() && matches!(run.remote, Remote::Hosted(_));
+        match run.remote.journal_cursor() {
+            _ if held => {}
+            None => {
+                run.carrier = None;
+                last_error = Some("journal_unavailable".into());
+            }
+            Some(name) => {
+                let cursor = self.host.state_dir().join(name);
+                if run.carrier.as_ref().is_none_or(|(made, _)| *made != cursor) {
+                    let zone = run.journal_zone.clone();
+                    run.carrier = self
+                        .host
+                        .journal_carrier(zone, &run.device, cursor.clone())
+                        .map(|carrier| (cursor, carrier));
+                }
+            }
         }
-        if let Some(carrier) = run.carrier.as_mut() {
+        let carrier = run.carrier.as_mut().filter(|_| !held);
+        if let Some((_, carrier)) = carrier {
             match carrier.round() {
                 Ok(report) => {
                     reached |= report.reached;
@@ -709,6 +865,9 @@ impl SyncRuntime {
     }
 
     fn learned_of_revocation(&self, run: &Running) -> Revocation {
+        if matches!(run.remote, Remote::Hosted(_)) && run.remote.account().is_none() {
+            return Revocation::Unreached;
+        }
         let Ok(manager) = self.keys().manager() else {
             return Revocation::Unreached;
         };
@@ -843,7 +1002,7 @@ impl SyncRuntime {
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
         match method {
             "sync.status" => Ok(self.status_json()),
-            "sync.drive.check" => self.drive_check(),
+            "sync.drive.check" => self.store_check(),
             _ => self.owner_call(method, params),
         }
     }
@@ -881,7 +1040,10 @@ impl SyncRuntime {
         };
         json!({
             "enabled": switches.sync,
-            "backend": "drive",
+            "backend": match self.host.hosted() {
+                Ok(None) => "drive",
+                Ok(Some(_)) | Err(_) => "hosted",
+            },
             "built": self.host.built(),
             "keyEnrolled": self.keys().enrolled(),
             "keyOutOfDate": self.keys().enrolled() && self.newer_key().load(Ordering::SeqCst),
@@ -893,6 +1055,26 @@ impl SyncRuntime {
             "lastError": status.last_error,
             "memoryHeldBack": self.host.held_back(),
         })
+    }
+
+    /// `sync.drive.check` asks the store in use, whichever it is.
+    fn store_check(&self) -> Result<Value, Failure> {
+        let remote = Remote::of(self.host)?;
+        let Remote::Hosted(store) = &remote else {
+            return self.drive_check();
+        };
+        remote.signed_in(self.host)?;
+        let zone = self.host.words().journal_zone;
+        let server = HttpBackend::new(
+            store.client.clone(),
+            store.tokens.clone(),
+            HttpBackendConfig::new(&store.base_url, zone),
+        );
+        server
+            .health()
+            .and_then(|()| server.prepare())
+            .map(|()| json!({ "ok": true }))
+            .map_err(|error| remote.unread(&error))
     }
 
     fn drive_check(&self) -> Result<Value, Failure> {
@@ -941,7 +1123,7 @@ impl SyncRuntime {
     }
 
     /// A second key for an account that has one cannot be opened by the first computer, and nothing of either arrives. So a key is
-    /// made only where Drive was reached and holds no record, or when the owner says the old key is lost (`replace`).
+    /// made only where the store was reached and holds no record, or when the owner says the old key is lost (`replace`).
     fn key_create(&self, params: &Value) -> Result<Value, Failure> {
         let replace = match params.get("replace") {
             None => false,
@@ -950,24 +1132,19 @@ impl SyncRuntime {
                 .ok_or_else(|| fail("invalid_request", "replace must be true or false"))?,
         };
         let keys = self.keys();
-        // A key this computer holds is kept whatever Drive says, so Drive is read only to make one.
+        // A key this computer holds is kept whatever the store says, so the store is read only to make one.
         let mut above = 0;
         if !keys.enrolled() {
-            // Says why when this computer is not signed in.
-            self.host.access_token()?;
-            let (client, tokens) = (drive_client(), Arc::new(CachedTokens::new(self.host)));
+            let remote = Remote::of(self.host)?;
+            remote.signed_in(self.host)?;
             let zones = self
                 .host
                 .families()
                 .iter()
                 .map(|family| family.zone())
                 .chain([self.host.words().journal_zone, REVOKED_ZONE])
-                .map(|zone| {
-                    let drive =
-                        DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
-                    Arc::new(drive) as Arc<dyn Backend>
-                });
-            let unread = |e: SyncError| fail("drive_unreachable", e.to_string());
+                .map(|zone| remote.zone(zone));
+            let unread = |e: SyncError| remote.unread(&e);
             if replace {
                 above = highest_sealed_version(zones).map_err(unread)?;
             } else if holds_records(zones).map_err(unread)? {
@@ -1067,7 +1244,7 @@ impl SyncRuntime {
             .device_id()
             .ok_or_else(|| fail("sync_no_device", "this computer has no device id yet"))?;
         let issued_at = rightkit_time::unix_millis_now() / 1000;
-        let (client, tokens) = (drive_client(), Arc::new(CachedTokens::new(self.host)));
+        let remote = Remote::of(self.host)?;
         let zone_keys = ZoneKeys::new(manager.clone(), self.keys().app(), REVOKED_ZONE)
             .map_err(|e| fail("sync_revoke_failed", e.to_string()))?;
         let report = crate::revoke_device(
@@ -1080,12 +1257,7 @@ impl SyncRuntime {
                     keys: zone_keys.clone(),
                     version,
                 });
-                let zone = sealed(
-                    &client,
-                    &tokens,
-                    REVOKED_ZONE,
-                    Arc::new(SyncKeys::new(keys)),
-                );
+                let zone = remote.sealed(REVOKED_ZONE, Arc::new(SyncKeys::new(keys)));
                 crate::publish_revocation(zone.as_ref(), device, version, notice).is_ok()
             },
             |notice| match self.host.peer_json(

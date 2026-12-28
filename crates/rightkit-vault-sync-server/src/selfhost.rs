@@ -24,6 +24,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -61,6 +62,7 @@ pub const MAX_COMPACT_INTERVAL_MS: u64 = MAX_COMPACT_HOURS * 3_600 * 1_000;
 pub const MIN_SYNC_JWT_SECRET_LEN: usize = 32;
 pub const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const DEFAULT_UNAUTH_CONN_TIMEOUT: Duration = Duration::from_secs(60);
 pub const DEFAULT_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OPEN_CONNECTIONS: usize = 256;
 pub const MAX_CONCURRENT_FILE_UPLOADS: usize = 4;
@@ -117,6 +119,7 @@ pub struct SelfHostOptions {
     pub clock: ClockFn,
     pub header_read_timeout: Duration,
     pub idle_timeout: Duration,
+    pub unauth_conn_timeout: Duration,
     pub max_open_connections: usize,
     pub max_concurrent_file_uploads: usize,
 }
@@ -127,6 +130,7 @@ impl Default for SelfHostOptions {
             clock: Arc::new(system_now_ms),
             header_read_timeout: DEFAULT_HEADER_READ_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            unauth_conn_timeout: DEFAULT_UNAUTH_CONN_TIMEOUT,
             max_open_connections: MAX_OPEN_CONNECTIONS,
             max_concurrent_file_uploads: MAX_CONCURRENT_FILE_UPLOADS,
         }
@@ -517,15 +521,20 @@ fn acquire_data_dir_lock(data_dir: &Path) -> Result<std::fs::File> {
     }
 }
 
-/// Wrapper for TCP peer address exposed through [`ConnectInfo`] on [`GuardedListener`].
-#[derive(Clone, Copy, Debug)]
-struct PeerAddr(SocketAddr);
+/// Wrapper for TCP peer address and connection authentication state exposed through
+/// [`ConnectInfo`] on [`GuardedListener`].
+#[derive(Clone, Debug)]
+struct PeerAddr {
+    addr: SocketAddr,
+    authed: Arc<AtomicBool>,
+}
 
 struct GuardedListener {
     listener: TcpListener,
     slots: Arc<Semaphore>,
     head_timeout: Duration,
     idle_timeout: Duration,
+    unauth_conn_timeout: Duration,
 }
 
 impl GuardedListener {
@@ -534,39 +543,50 @@ impl GuardedListener {
         max_connections: usize,
         head_timeout: Duration,
         idle_timeout: Duration,
+        unauth_conn_timeout: Duration,
     ) -> Self {
         Self {
             listener,
             slots: Arc::new(Semaphore::new(max_connections.max(1))),
             head_timeout,
             idle_timeout,
+            unauth_conn_timeout,
         }
     }
 }
 
 impl Listener for GuardedListener {
     type Io = GuardedIo;
-    type Addr = SocketAddr;
+    type Addr = PeerAddr;
 
-    async fn accept(&mut self) -> (GuardedIo, SocketAddr) {
+    async fn accept(&mut self) -> (GuardedIo, PeerAddr) {
         let Ok(permit) = Arc::clone(&self.slots).acquire_owned().await else {
             return std::future::pending().await;
         };
         let (stream, addr) = Listener::accept(&mut self.listener).await;
-        (
-            GuardedIo::new(stream, permit, self.head_timeout, self.idle_timeout),
-            addr,
-        )
+        let authed = Arc::new(AtomicBool::new(false));
+        let io = GuardedIo::new(
+            stream,
+            permit,
+            self.head_timeout,
+            self.idle_timeout,
+            self.unauth_conn_timeout,
+            Arc::clone(&authed),
+        );
+        (io, PeerAddr { addr, authed })
     }
 
-    fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.listener.local_addr()
+    fn local_addr(&self) -> io::Result<PeerAddr> {
+        Ok(PeerAddr {
+            addr: self.listener.local_addr()?,
+            authed: Arc::new(AtomicBool::new(false)),
+        })
     }
 }
 
 impl Connected<IncomingStream<'_, GuardedListener>> for PeerAddr {
     fn connect_info(stream: IncomingStream<'_, GuardedListener>) -> Self {
-        Self(*stream.remote_addr())
+        stream.remote_addr().clone()
     }
 }
 
@@ -576,6 +596,13 @@ struct HeadWatch {
 }
 
 impl HeadWatch {
+    fn new(timeout: Duration) -> Self {
+        Self {
+            deadline: Box::pin(tokio::time::sleep(timeout)),
+            tail: Vec::new(),
+        }
+    }
+
     fn finished_by(&mut self, fresh: &[u8]) -> bool {
         self.tail.extend_from_slice(fresh);
         if self.tail.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -591,8 +618,12 @@ struct GuardedIo {
     inner: TcpStream,
     _permit: OwnedSemaphorePermit,
     head: Option<HeadWatch>,
+    head_timeout: Duration,
+    arm_head_on_next_read: bool,
     idle: Pin<Box<Sleep>>,
     idle_timeout: Duration,
+    unauth_deadline: Pin<Box<Sleep>>,
+    authed: Arc<AtomicBool>,
 }
 
 impl GuardedIo {
@@ -601,16 +632,19 @@ impl GuardedIo {
         permit: OwnedSemaphorePermit,
         head_timeout: Duration,
         idle_timeout: Duration,
+        unauth_conn_timeout: Duration,
+        authed: Arc<AtomicBool>,
     ) -> Self {
         Self {
             inner,
             _permit: permit,
-            head: Some(HeadWatch {
-                deadline: Box::pin(tokio::time::sleep(head_timeout)),
-                tail: Vec::new(),
-            }),
+            head: Some(HeadWatch::new(head_timeout)),
+            head_timeout,
+            arm_head_on_next_read: false,
             idle: Box::pin(tokio::time::sleep(idle_timeout)),
             idle_timeout,
+            unauth_deadline: Box::pin(tokio::time::sleep(unauth_conn_timeout)),
+            authed,
         }
     }
 }
@@ -622,6 +656,13 @@ impl AsyncRead for GuardedIo {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = &mut *self;
+        if !this.authed.load(Ordering::Relaxed) && this.unauth_deadline.as_mut().poll(cx).is_ready()
+        {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "unauthenticated connection lifetime exceeded",
+            )));
+        }
         if let Some(watch) = this.head.as_mut() {
             if watch.deadline.as_mut().poll(cx).is_ready() {
                 return Poll::Ready(Err(io::Error::new(
@@ -643,10 +684,17 @@ impl AsyncRead for GuardedIo {
                 this.idle
                     .as_mut()
                     .reset(tokio::time::Instant::now() + this.idle_timeout);
-                if let (Some(watch), Some(fresh)) = (this.head.as_mut(), buf.filled().get(before..))
-                {
-                    if watch.finished_by(fresh) {
-                        this.head = None;
+                if let Some(fresh) = buf.filled().get(before..) {
+                    if let Some(watch) = this.head.as_mut() {
+                        if watch.finished_by(fresh) {
+                            this.head = None;
+                        }
+                    } else if this.arm_head_on_next_read {
+                        this.arm_head_on_next_read = false;
+                        let mut watch = HeadWatch::new(this.head_timeout);
+                        if !watch.finished_by(fresh) {
+                            this.head = Some(watch);
+                        }
                     }
                 }
             }
@@ -668,6 +716,7 @@ impl AsyncWrite for GuardedIo {
                 this.idle
                     .as_mut()
                     .reset(tokio::time::Instant::now() + this.idle_timeout);
+                this.arm_head_on_next_read = true;
             }
         }
         polled
@@ -693,6 +742,7 @@ impl AsyncWrite for GuardedIo {
                 this.idle
                     .as_mut()
                     .reset(tokio::time::Instant::now() + this.idle_timeout);
+                this.arm_head_on_next_read = true;
             }
         }
         polled
@@ -749,7 +799,7 @@ impl RunningSelfHost {
     pub async fn run_scheduled(&self) -> Result<PruneReport> {
         let now_ms = (self.clock)();
         let svc = Arc::clone(&self.service);
-        tokio::task::spawn_blocking(move || block_on(svc.prune_housekeeping(now_ms)))
+        tokio::task::spawn_blocking(move || block_on(svc.run_scheduled(now_ms)))
             .await
             .map_err(|e| ServerError::Storage(format!("housekeeping task failed: {e}")))?
     }
@@ -768,13 +818,19 @@ impl RunningSelfHost {
             service,
             shutdown_tx,
             mut server_task,
-            housekeeping_task,
+            mut housekeeping_task,
             _lock_file,
             ..
         } = self;
 
         let _ = shutdown_tx.send(true);
-        let _ = housekeeping_task.await;
+        if tokio::time::timeout(drain_timeout, &mut housekeeping_task)
+            .await
+            .is_err()
+        {
+            housekeeping_task.abort();
+            let _ = housekeeping_task.await;
+        }
 
         match tokio::time::timeout(drain_timeout, &mut server_task).await {
             Ok(Ok(Ok(()))) => {}
@@ -860,6 +916,7 @@ pub async fn serve_with_options(
         opts.max_open_connections,
         opts.header_read_timeout,
         opts.idle_timeout,
+        opts.unauth_conn_timeout,
     );
 
     let state = Arc::new(AppState {
@@ -888,7 +945,7 @@ pub async fn serve_with_options(
                     let now_ms = (sched_clock)();
                     let svc_for_job = Arc::clone(&sched_service);
                     match tokio::task::spawn_blocking(move || {
-                        block_on(svc_for_job.prune_housekeeping(now_ms))
+                        block_on(svc_for_job.run_scheduled(now_ms))
                     })
                     .await
                     {
@@ -1014,7 +1071,7 @@ fn into_axum_response(resp: HttpResponse) -> Response {
 
 async fn handle_axum_request(
     State(state): State<Arc<AppState>>,
-    ConnectInfo(PeerAddr(peer)): ConnectInfo<PeerAddr>,
+    ConnectInfo(peer): ConnectInfo<PeerAddr>,
     req: Request<Body>,
 ) -> Response {
     let (parts, body) = req.into_parts();
@@ -1045,7 +1102,7 @@ async fn handle_axum_request(
     }
 
     let authorization = header_str(&parts.headers, "authorization");
-    let client_ip = extract_client_ip(&parts.headers, state.client_ip_header.as_ref(), peer);
+    let client_ip = extract_client_ip(&parts.headers, state.client_ip_header.as_ref(), peer.addr);
     let x_rightkit_confirm = header_str(&parts.headers, "x-rightkit-confirm");
     let x_rightkit_sha256 = header_str(&parts.headers, "x-rightkit-sha256");
     let content_length = header_str(&parts.headers, "content-length");
@@ -1086,6 +1143,9 @@ async fn handle_axum_request(
             return into_axum_response(resp);
         }
     };
+    if admitted.is_authenticated() {
+        peer.authed.store(true, Ordering::Relaxed);
+    }
 
     // Bound concurrent buffered file uploads before reading up to MAX_FILE_BYTES (50 MiB).
     let _upload_permit = if matches!(admitted, AdmittedRoute::PutFile { .. }) {

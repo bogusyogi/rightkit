@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Additive: a desktop sync host can keep its sealed records on a `rightkit-sync-http/1` server instead of the Drive app folder: `runtime::SyncHost::hosted` and `runtime::HostedStore`. The default stays Drive. A host that changes store asks for consent and sends its records again.
+
 ## 0.1.1
 - Additive, moved from an app, not compiled: `runtime::LateCopy`, a wipe's copy of a store that is not open yet. Changed before its first release: `runtime::Switches` gains `profile` and replaces `SyncHost::may_sync`.
 - Additive, moved from a host, not compiled: `runtime::SyncHost::memory_synced`, which the now-defaulted `family_synced` calls for the memory family.

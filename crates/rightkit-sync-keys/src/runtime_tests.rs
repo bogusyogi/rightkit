@@ -31,6 +31,11 @@ struct Computer {
     in_round: Arc<AtomicBool>,
     erased_in_a_round: Arc<AtomicBool>,
     peer: Mutex<Option<&'static SyncRuntime>>,
+    hosted: Mutex<Option<HostedStore>>,
+    /// The facts family syncs, with one row.
+    facts: AtomicBool,
+    /// The cursor files the journal carriers were made with.
+    cursors: Mutex<Vec<PathBuf>>,
 }
 
 struct Data {
@@ -53,6 +58,21 @@ impl LocalCopy for Data {
             return Err(std::io::Error::other("in use"));
         }
         DirCopy::new("data", self.path.clone()).erase()
+    }
+}
+
+struct OneFact;
+
+impl LocalStore<FamilyItem> for OneFact {
+    fn all(&self) -> SyncResult<Vec<FamilyItem>> {
+        let fact = FamilyItem::new("fact-1", 1, 1, None, 1, b"{}".to_vec());
+        Ok(vec![fact.map_err(SyncError::Persistence)?])
+    }
+    fn remove(&self, _: &str) -> SyncResult<()> {
+        Ok(())
+    }
+    fn apply_remote(&self, items: &[FamilyItem]) -> SyncResult<Vec<rightkit_sync::ApplyOutcome>> {
+        Ok(vec![rightkit_sync::ApplyOutcome::Applied; items.len()])
     }
 }
 
@@ -96,6 +116,9 @@ impl SyncHost for Computer {
     fn access_token(&self) -> Result<(String, String), Failure> {
         Err(fail(SIGN_IN_AGAIN, "signed out"))
     }
+    fn hosted(&self) -> Result<Option<HostedStore>, Failure> {
+        Ok(self.hosted.lock().unwrap().clone())
+    }
     fn device_id(&self) -> Option<String> {
         Some(self.device.to_string())
     }
@@ -114,10 +137,14 @@ impl SyncHost for Computer {
         })]
     }
     fn families(&self) -> &'static [Family] {
-        &[]
+        if self.facts.load(Ordering::SeqCst) {
+            &[Family::Facts]
+        } else {
+            &[]
+        }
     }
     fn store(&self, _: Family, _: &str) -> Arc<dyn LocalStore<FamilyItem>> {
-        unreachable!("no family syncs in these tests")
+        Arc::new(OneFact)
     }
     fn memory_synced(&self) {
         MEMORY_SYNCED.fetch_add(1, Ordering::SeqCst);
@@ -126,8 +153,9 @@ impl SyncHost for Computer {
         &self,
         _: Arc<dyn Backend>,
         _: &str,
-        _: PathBuf,
+        cursor: PathBuf,
     ) -> Option<Box<dyn JournalCarrier>> {
+        self.cursors.lock().unwrap().push(cursor);
         Some(Box::new(Carrier {
             rounds: self.rounds.clone(),
             hold: self.hold.clone(),
@@ -179,6 +207,9 @@ fn computer_in(
         in_round: Arc::default(),
         erased_in_a_round: Arc::default(),
         peer: Mutex::new(None),
+        hosted: Mutex::new(None),
+        facts: AtomicBool::new(false),
+        cursors: Mutex::default(),
     }));
     (host, Box::leak(Box::new(SyncRuntime::new(host))))
 }
@@ -737,4 +768,290 @@ fn a_store_not_open_yet_fails_its_erase_until_it_opens() {
     );
     open.store(true, Ordering::SeqCst);
     assert!(copy.erase().is_ok());
+}
+
+/// A server on this computer that answers `rightkit-sync-http/1`: every zone is made on request and keeps what it is sent.
+struct Server {
+    url: String,
+    zones: Arc<Mutex<HashMap<String, Vec<Value>>>>,
+    requests: Arc<AtomicU32>,
+}
+
+impl Server {
+    fn start() -> Server {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let zones: Arc<Mutex<HashMap<String, Vec<Value>>>> = Arc::default();
+        let requests: Arc<AtomicU32> = Arc::default();
+        let (kept, seen) = (zones.clone(), requests.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                seen.fetch_add(1, Ordering::SeqCst);
+                let kept = kept.clone();
+                std::thread::spawn(move || answer(stream, &kept));
+            }
+        });
+        Server {
+            url,
+            zones,
+            requests,
+        }
+    }
+
+    fn store(&self, token: Option<&'static str>) -> HostedStore {
+        HostedStore {
+            client: rightkit_http::Client::new(
+                rightkit_http::ClientConfig::default()
+                    .https_only(false)
+                    .address_policy(rightkit_http::AddressPolicy::default().allow_loopback()),
+            ),
+            base_url: self.url.clone(),
+            tokens: Arc::new(Session(token)),
+        }
+    }
+}
+
+struct Session(Option<&'static str>);
+
+impl TokenSource for Session {
+    fn bearer(&self) -> SyncResult<Option<String>> {
+        Ok(self.0.map(str::to_owned))
+    }
+    fn account_scope(&self) -> Option<String> {
+        self.0.map(|_| "one-account".to_owned())
+    }
+}
+
+fn answer(stream: std::net::TcpStream, zones: &Mutex<HashMap<String, Vec<Value>>>) {
+    use std::io::{BufRead, Read, Write};
+    let mut reader = std::io::BufReader::new(stream);
+    let mut first = String::new();
+    reader.read_line(&mut first).unwrap();
+    let (mut length, mut signed_in) = (0, false);
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let line = line.trim().to_ascii_lowercase();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap();
+        }
+        signed_in |= line == "authorization: bearer session";
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let path = first.split(' ').nth(1).unwrap_or("").to_owned();
+    let mut zones = zones.lock().unwrap();
+    let rest = path.strip_prefix("/v1/sync/zones/").unwrap_or("");
+    let zone = rest.split('/').next().unwrap_or("").to_owned();
+    let (status, answer) = if path == "/v1/sync/health" {
+        (200, json!({ "protocol": "rightkit-sync-http/1" }))
+    } else if !signed_in {
+        (401, json!({ "error": "unauthorized" }))
+    } else if rest == zone {
+        zones.entry(zone).or_default();
+        (200, json!({}))
+    } else if let Some(records) = zones.get_mut(&zone) {
+        if rest.ends_with("/save") {
+            let sent: Value = serde_json::from_slice(&body).unwrap();
+            let sent = sent["records"].as_array().unwrap().clone();
+            let outcomes: Vec<Value> = sent
+                .iter()
+                .map(|record| json!({ "name": record["name"], "status": "ok" }))
+                .collect();
+            records.extend(sent);
+            (200, json!({ "outcomes": outcomes }))
+        } else if let Some((_, name)) = rest.split_once("/records/") {
+            let found = records.iter().rev().find(|record| record["name"] == name);
+            (200, json!({ "record": found }))
+        } else {
+            let mut listed = records.clone();
+            for record in &mut listed {
+                record["change_tag"] = json!("1");
+            }
+            (
+                200,
+                json!({ "records": listed, "new_token": "1", "more_coming": false }),
+            )
+        }
+    } else {
+        (404, json!({ "error": "zone_missing" }))
+    };
+    let answer = answer.to_string();
+    let _ = write!(
+        reader.into_inner(),
+        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+        answer.len()
+    );
+}
+
+/// The host has no Google sign-in, so any use of Drive fails these tests.
+#[test]
+fn a_hosted_store_needs_no_google_sign_in_and_gets_sealed_records_only() {
+    let server = Server::start();
+    let (host, runtime) = computer("hosted");
+    *host.hosted.lock().unwrap() = Some(server.store(Some("session")));
+    assert_eq!(runtime.status_json()["backend"], "hosted");
+    assert_eq!(
+        runtime.call("sync.drive.check", &json!({})).unwrap()["ok"],
+        true
+    );
+    let made = runtime.call("sync.key.create", &json!({})).unwrap();
+    assert_eq!(made["created"], true);
+
+    let run = runtime.build().unwrap();
+    let mut record = RawRecord::new("Note", "one");
+    record.set(rightkit_sync::field::UPDATED_AT, FieldValue::Date(1));
+    record.set("text", FieldValue::Text("private words".into()));
+    run.journal_zone.prepare().unwrap();
+    let saved = run
+        .journal_zone
+        .save_records(&[record], SavePolicy::IfServerUnchanged)
+        .unwrap();
+    assert!(saved.iter().all(|outcome| outcome.result.is_ok()));
+    let read = run.journal_zone.fetch_changes(None).unwrap();
+    assert_eq!(
+        read.records[0].get("text"),
+        Some(&FieldValue::Text("private words".into()))
+    );
+    let kept = serde_json::to_string(&server.zones.lock().unwrap()["journal"]).unwrap();
+    assert!(kept.contains("\"enc\"") && !kept.contains("private words"));
+
+    // A second computer sees that the account has a key, and makes none of its own.
+    let (other, second) = computer("hosted-second");
+    *other.hosted.lock().unwrap() = Some(server.store(Some("session")));
+    assert_eq!(
+        second.call("sync.key.create", &json!({})).unwrap_err().0,
+        "sync_key_elsewhere"
+    );
+    assert!(!other.keys.enrolled());
+    clean(&[host, other]);
+}
+
+#[test]
+fn a_hosted_store_makes_no_key_while_signed_out_or_unreachable() {
+    let server = Server::start();
+    let (host, runtime) = computer("hosted-out");
+    let create = || runtime.call("sync.key.create", &json!({})).unwrap_err().0;
+    *host.hosted.lock().unwrap() = Some(server.store(None));
+    assert_eq!(create(), "sync_sign_in_again");
+    let mut gone = server.store(Some("session"));
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    gone.base_url = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    *host.hosted.lock().unwrap() = Some(gone);
+    assert_eq!(create(), "sync_server_unreachable");
+    assert!(!host.keys.enrolled());
+    clean(&[host]);
+}
+
+#[test]
+fn a_store_change_changes_the_account_scope() {
+    let server = Server::start();
+    let hosted = Remote::Hosted(server.store(Some("session")));
+    let scope = |remote: &Remote| {
+        rightkit_sync::AuthProvider::account_scope(&remote.auth(|| Some("key".into()), || true))
+    };
+    let google = KeyedAuth::new(
+        HttpAuth::new(Arc::new(Session(Some("session")))),
+        || Some("key".into()),
+        || Some("one-account".into()),
+        || true,
+    );
+    assert!(scope(&hosted).is_some());
+    assert_ne!(
+        scope(&hosted),
+        rightkit_sync::AuthProvider::account_scope(&google)
+    );
+}
+
+/// A session whose server has not named the account.
+struct Nameless;
+
+impl TokenSource for Nameless {
+    fn bearer(&self) -> SyncResult<Option<String>> {
+        Ok(Some("session".to_owned()))
+    }
+    fn account_scope(&self) -> Option<String> {
+        None
+    }
+}
+
+/// A computer that synced its facts through Drive, and its ledger file.
+fn drive_user(device: &'static str) -> (&'static Computer, &'static SyncRuntime, PathBuf) {
+    let (host, runtime) = computer(device);
+    host.keys.create().unwrap();
+    host.facts.store(true, Ordering::SeqCst);
+    let ledger = host
+        .state_dir()
+        .join(format!("{}.ledger.json", Family::Facts.zone()));
+    std::fs::create_dir_all(host.state_dir()).unwrap();
+    let bound = json!({ "scope": "drive", "has_synced": true, "change_token": [55] });
+    std::fs::write(&ledger, bound.to_string()).unwrap();
+    (host, runtime, ledger)
+}
+
+#[test]
+fn a_hosted_store_that_names_no_account_is_not_asked_and_the_ledger_is_kept() {
+    let server = Server::start();
+    let (host, runtime, ledger) = drive_user("hosted-nameless");
+    let before = std::fs::read(&ledger).unwrap();
+    let mut store = server.store(Some("session"));
+    store.tokens = Arc::new(Nameless);
+    *host.hosted.lock().unwrap() = Some(store);
+    runtime.run_once();
+    let checked = runtime.call("sync.drive.check", &json!({}));
+    assert_eq!(checked.unwrap_err().0, "sync_account_unknown");
+    assert_eq!(server.requests.load(Ordering::SeqCst), 0);
+    assert_eq!(host.rounds.load(Ordering::SeqCst), 0);
+    let kept: Value = serde_json::from_slice(&std::fs::read(&ledger).unwrap()).unwrap();
+    let before: Value = serde_json::from_slice(&before).unwrap();
+    assert_eq!(kept["scope"], before["scope"]);
+    assert_eq!(kept["change_token"], before["change_token"]);
+    clean(&[host]);
+}
+
+#[test]
+fn a_move_from_drive_to_a_hosted_store_waits_for_consent_and_then_sends_everything() {
+    let server = Server::start();
+    let (host, runtime, _) = drive_user("hosted-move");
+    *host.hosted.lock().unwrap() = Some(server.store(Some("session")));
+    runtime.run_once();
+    let zone = Family::Facts.zone();
+    assert!(!server.zones.lock().unwrap().contains_key(zone));
+    assert_eq!(host.rounds.load(Ordering::SeqCst), 0, "the journal waits");
+    let status = runtime.status_json();
+    let asked = &status["consent"][0];
+    assert_eq!(asked["from"], "drive");
+
+    let yes = json!({ "family": asked["family"], "to": asked["to"] });
+    runtime.call("sync.consent", &yes).unwrap();
+    runtime.run_once();
+    assert_eq!(server.zones.lock().unwrap()[zone].len(), 1);
+    assert_eq!(host.rounds.load(Ordering::SeqCst), 1);
+    // The journal starts from its beginning: its cursor is not the one it had on Drive.
+    let cursors = host.cursors.lock().unwrap().clone();
+    assert_eq!(cursors.len(), 1);
+    assert!(!cursors[0].ends_with("journal.carrier.json"));
+    clean(&[host]);
+}
+
+#[test]
+fn a_computer_that_was_off_finds_its_revocation_on_the_hosted_store() {
+    let server = Server::start();
+    let ((owner, revoking), (target, runtime)) = (computer("hosted-owner"), computer("hosted-off"));
+    share_key(owner, target);
+    for host in [owner, target] {
+        *host.hosted.lock().unwrap() = Some(server.store(Some("session")));
+    }
+    revoking.build().unwrap().revoked.prepare().unwrap();
+    let gone = revoking.call("sync.revoke", &json!({ "device": "hosted-off" }));
+    assert_eq!(gone.unwrap()["notified"], false);
+    assert!(has_data(target));
+    runtime.run_once();
+    assert!(!has_data(target) && !target.keys.enrolled());
+    assert!(server.requests.load(Ordering::SeqCst) > 0);
+    clean(&[owner, target]);
 }

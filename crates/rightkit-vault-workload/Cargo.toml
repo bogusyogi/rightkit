@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-workload"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Vault access for unattended machines: a signed, expiring workload credential, secrets sealed to one machine's key, signed revocation lists, OIDC sign-in for jobs, the owner's enrolment commands and the broker that serves agents on that machine."
@@ -26,7 +26,7 @@ broker = [
 ]
 
 [dependencies]
-rightkit-vault-sync = { version = "0.1.2", path = "../rightkit-vault-sync", default-features = false }
+rightkit-vault-sync = { version = "0.2.0", path = "../rightkit-vault-sync", default-features = false }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials", optional = true }
 rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon", optional = true }
 rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }

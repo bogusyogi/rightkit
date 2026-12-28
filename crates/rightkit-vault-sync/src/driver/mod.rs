@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::http::base64_decode;
+use crate::http::{base64_decode, DeviceSession};
 use crate::mirror::{
     code_for, encode_state, export_head, load_error as boot_error, Door, Export, Fail, LoadError,
     Mirror,
@@ -442,9 +442,12 @@ struct Running {
     thread: JoinHandle<()>,
 }
 
-/// Opens the sync server at a host name, with the token read before every request.
-pub type Connect =
-    Arc<dyn Fn(&str, TokenSource) -> Result<Box<dyn SyncServer>, String> + Send + Sync>;
+/// Opens the sync server at a host name for `account`, signing in with `keys` and falling back to the stored token.
+pub type Connect = Arc<
+    dyn Fn(&str, &str, DeviceKeys, TokenSource) -> Result<Box<dyn SyncServer>, String>
+        + Send
+        + Sync,
+>;
 
 /// What an app decides about its sync host.
 pub struct DriverConfig {
@@ -464,10 +467,10 @@ pub struct DriverConfig {
     pub connect: Connect,
 }
 
-/// The sync worker over HTTPS ([`HttpSyncServer`]).
+/// The sync worker over HTTPS ([`HttpSyncServer::first_party_device`]).
 pub fn https() -> Connect {
-    Arc::new(|host, token| {
-        HttpSyncServer::first_party(host, token)
+    Arc::new(|host, account, keys, stored| {
+        HttpSyncServer::first_party_device(host, account, keys, stored)
             .map(|server| Box::new(server) as Box<dyn SyncServer>)
             .map_err(|e| e.to_string())
     })
@@ -1394,12 +1397,20 @@ fn device_keys(store: &Store) -> Result<DeviceKeys, String> {
     keys
 }
 
-/// The bearer token: a short session this device signs in for with its own key. Until the server knows the device the
-/// token in the OS credential store is used, read before every request.
-fn token_source(store: &Store, server: &str, account: &str) -> Result<TokenSource, String> {
+/// Fallback account token read from the OS credential store before every unauthenticated call.
+fn stored_token(store: &Store) -> TokenSource {
     let kept = store.clone();
-    let stored: TokenSource = Box::new(move || kept.get_text(TOKEN_ACCOUNT).ok().flatten());
-    crate::device_tokens(server, account, device_keys(store)?, stored).map_err(|e| e.to_string())
+    Box::new(move || kept.get_text(TOKEN_ACCOUNT).ok().flatten())
+}
+
+/// First-party device session for auxiliary worker calls (pairing relay and recovery registration).
+pub(super) fn device_session(
+    store: &Store,
+    server: &str,
+    account: &str,
+) -> Result<DeviceSession, String> {
+    DeviceSession::first_party(server, account, device_keys(store)?, stored_token(store))
+        .map_err(|e| e.to_string())
 }
 
 type BootError = LoadError;
@@ -1444,9 +1455,14 @@ impl Actor {
         let account = with_vault(&handle, |v| Ok(v.account().to_string()))
             .map_err(|f| boot_error("locked", f.text()))?;
         let keys = device_keys(&host.store).map_err(|m| boot_error("key_store", m))?;
-        let server = token_source(&host.store, &server_host, &account)
-            .and_then(|token| (host.connect)(&server_host, token))
-            .map_err(|e| boot_error("settings", e))?;
+        let connect_keys = device_keys(&host.store).map_err(|m| boot_error("key_store", m))?;
+        let server = (host.connect)(
+            &server_host,
+            &account,
+            connect_keys,
+            stored_token(&host.store),
+        )
+        .map_err(|e| boot_error("settings", e))?;
         let reserved = Some(AGENT_COLLECTION);
         let mirror = match std::fs::read(&host.snapshot_path) {
             Ok(bytes) => Mirror::load(&bytes, &host.state_format(), &account, keys, reserved)?,
@@ -1622,9 +1638,14 @@ impl Actor {
     /// Moves a running sync to the host `vault.sync.configure` just saved.
     fn move_to_host(&mut self, params: &Value) -> JobResult<Value> {
         let name = text(params, "host")?;
-        self.server = token_source(&self.host.store, name, &self.account)
-            .and_then(|token| (self.host.connect)(name, token))
-            .map_err(|e| refuse("invalid", e))?;
+        let connect_keys = device_keys(&self.host.store).map_err(|m| refuse("key_store", m))?;
+        self.server = (self.host.connect)(
+            name,
+            &self.account,
+            connect_keys,
+            stored_token(&self.host.store),
+        )
+        .map_err(|e| refuse("invalid", e))?;
         self.pass(true);
         Ok(self.status())
     }
@@ -1692,10 +1713,10 @@ impl Actor {
                     &name,
                     &slot,
                     Role::Approver,
-                    Credential::Bearer(
-                        token_source(&self.host.store, &name, &self.account)
+                    Credential::Bearer(Box::new(
+                        device_session(&self.host.store, &name, &self.account)
                             .map_err(|m| refuse("key_store", m))?,
-                    ),
+                    )),
                 )
                 .map_err(|m| refuse("invalid", m))?;
                 relay

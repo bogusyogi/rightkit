@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- **Breaking** (`http` and `driver` features): unified `HttpSyncServer` and `driver` (`Connect`, `driver::https`, pairing relay, and recovery registration) onto a single `DeviceSession` path (`HttpSyncServer::first_party_device` / `HttpSyncServer::with_device_session`) with bounded 1x retry when a deviceless fallback account token receives `401 device_token_needed`; removed unused `HttpSyncServer::first_party`, `HttpSyncServer::with_client`, and `device_tokens`. `FileStore::put` only copies the sealed body when sending with a fallback token.
+
 ## 0.1.10
 
 - Fixed: join and recovery restore flows prepare immutable storage artifacts before touching keychain or sync state, record a crash-reconcilable install intent marker, and roll back partial sync/keychain/vault state on interrupted install before retrying.

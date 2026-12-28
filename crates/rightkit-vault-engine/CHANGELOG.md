@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Requires `rightkit-vault-sync` 0.2.0. The native sync driver signs a device in again at once when the server asks for the device's own token, instead of up to a minute later.
+
 ## 0.5.0
 
 - **Breaking:** `assembly` now enables the native SQLite record store (`record-store`) by default for all fresh vaults and restores, and `assembly::run_dev_record_store` is removed; existing portable vaults continue to open without on-device migration.
