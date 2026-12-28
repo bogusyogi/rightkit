@@ -113,7 +113,9 @@ fn invalid(why: impl Into<String>) -> Refusal {
 pub fn observe(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
     settings.require_screen_observe()?;
     user_in_control()?;
-    imp::observe(settings, origin, args)
+    let seen = imp::observe(settings, origin, args)?;
+    crate::take_over::observed();
+    Ok(seen)
 }
 
 /// `screen.act`. `args`: `snapshot` (from `screen.observe`), `element` (an id in it), `action`
@@ -128,6 +130,7 @@ pub fn act(
 ) -> Result<Value> {
     settings.require_screen_act()?;
     user_in_control()?;
+    crate::take_over::check_act()?;
     // `wait` (Zenon's `computer` wait, tools-desktop.ts:384) touches nothing: it only pauses, up to
     // 10 seconds, between two actions, so it needs no snapshot and no approval.
     if args["action"]["type"].as_str() == Some("wait") {
@@ -336,6 +339,7 @@ fn spot_write(path: &std::path::Path, spot: &Spot) -> std::io::Result<()> {
 /// "no screenshots during takeover"). The check reads the shared state file, so it holds in every
 /// process that runs a screen tool, and for `clipboard.read`.
 pub fn user_in_control() -> Result<()> {
+    crate::take_over::check_observe()?;
     if matches!(read_slot(), Slot::Taken(_)) {
         return Err(Refusal::new(
             "user_in_control",

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Additive: owner setting `transcriptArchive` (`Settings::transcript_archive`), off by default.
+- Added (portable): `take_over` (`TakeOver`, `Offer`, `PauseAck`, `publish`, `current`), the chat card that opens one session's desktop. It is a take-over only when the runner confirms input and observation are paused; screen tools then refuse until Resume, and `screen.act` until a new `screen.observe`.
+- Fixed: a phone send naming a bare id that two kinds of chat hold went to whichever was listed first; it is now refused.
+
 ## 0.2.1
 
 - Changed: the approval for `files.patch` and `files.manage` names each file by its full path, and a change that names more than one approval can show is refused.
