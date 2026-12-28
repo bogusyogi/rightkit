@@ -2506,7 +2506,8 @@ mod body_tests {
     }
 
     fn record(shown: &str) -> String {
-        json!({"type":"response_item","payload":{"content":[{"text":shown}]}}).to_string()
+        serde_json::json!({"type":"response_item","payload":{"content":[{"text":shown}]}})
+            .to_string()
     }
 
     #[test]

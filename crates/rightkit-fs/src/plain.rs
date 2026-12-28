@@ -19,7 +19,7 @@ pub fn canonicalize_plain(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
 /// `path` as a NUL-terminated string for a direct Win32 call. Those calls refuse a path of 260
 /// characters or more unless it has the `\\?\` prefix, which `std::fs` adds by itself; so does this,
 /// for a long path only.
-#[cfg(windows)]
+#[cfg(all(windows, feature = "fs"))]
 pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Component, Prefix};
