@@ -317,7 +317,7 @@ func TestTokenFromTheEnvironment(t *testing.T) {
 	}
 }
 
-// The value is what signRequest in packages/release/r2-s3-multipart.mjs gives for the same request: that code has uploaded every
+// The value is what signRequest in the retired Node tool's r2-s3-multipart.mjs gives for the same request: that code has uploaded every
 // release so far, so the two must agree.
 func TestSignature(t *testing.T) {
 	r, err := http.NewRequest(http.MethodPut, "https://example.test/bucket/"+escapePath("demo/a+b.zip")+"?partNumber=2&uploadId="+escape("a/b+c"), nil)

@@ -18,15 +18,14 @@ import (
 	"unicode/utf16"
 
 	r2upload "github.com/bogusyogi/rightkit/r2-upload"
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
 
 // On Windows, Tauri makes the installer from the built program. It has each part signed by the command it is given: the program,
 // what is packed with it, the uninstaller and the installer. That command is this tool, as `right-package sign FILE`.
 
 const (
-	publisher   = "Damned Ventures LLC"
-	signedList  = "RIGHT_PACKAGE_SIGNED" // the file in which each signing is noted
-	timestamper = "http://timestamp.acs.microsoft.com"
+	signedList = "RIGHT_PACKAGE_SIGNED" // the file in which each signing is noted
 )
 
 var installerName = regexp.MustCompile(`^(.+)_(\d+\.\d+\.\d+[^_]*)_(?:x64|arm64)-setup\.exe$`)
@@ -181,7 +180,7 @@ func (j *Job) packWindows(scratch, sealed string) (*contents, error) {
 			return err
 		}
 		found++
-		return verifyWindowsFile(path)
+		return sign.CheckWindowsFile(path)
 	})
 	if err != nil {
 		return nil, err
@@ -189,7 +188,7 @@ func (j *Job) packWindows(scratch, sealed string) (*contents, error) {
 	if found == 0 {
 		return nil, fmt.Errorf("the installer does not hold %s", filepath.Base(j.App))
 	}
-	if err := verifyWindowsFile(built[0]); err != nil {
+	if err := sign.CheckWindowsFile(built[0]); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(built[0], filepath.Join(sealed, name)); err != nil {
@@ -257,7 +256,7 @@ func (j *Job) runTauri(scratch, target, triple, list string) error {
 			return err
 		}
 	}
-	_, err = runIn(j.Config.Windows.Project, 20*time.Minute, "pnpm", "exec", "tauri", "bundle", "--bundles", "nsis", "--target", triple, "--config", file)
+	_, err = sign.RunIn(j.Config.Windows.Project, 20*time.Minute, "pnpm", "exec", "tauri", "bundle", "--bundles", "nsis", "--target", triple, "--config", file)
 	return err
 }
 
@@ -273,58 +272,9 @@ func checkSignedList(list string) error {
 	return nil
 }
 
-// SignWindowsFile signs one program with Azure Artifact Signing and checks the result.
+// SignWindowsFile signs one part of an installer for Tauri, and notes that it did.
 func SignWindowsFile(path string) error {
-	signtool, err := signingTool("AZURE_SIGNTOOL_PATH", `Microsoft.Windows.SDK.BuildTools\bin\*\x64\signtool.exe`)
-	if err != nil {
-		return err
-	}
-	library, err := signingTool("AZURE_CODESIGN_DLIB_PATH", `Microsoft.ArtifactSigning.Client\bin\x64\Azure.CodeSigning.Dlib.dll`)
-	if err != nil {
-		return err
-	}
-	// Only the service account in AZURE_CLIENT_ID may answer: with its certificate, or in CI as the az login of that workflow run. The
-	// others wait for a person, or hide the real error.
-	excluded := []string{"ManagedIdentityCredential", "WorkloadIdentityCredential", "SharedTokenCacheCredential", "VisualStudioCredential",
-		"VisualStudioCodeCredential", "AzurePowerShellCredential", "AzureDeveloperCliCredential", "InteractiveBrowserCredential"}
-	if os.Getenv("AZURE_CLIENT_CERTIFICATE_PATH") != "" {
-		excluded = append(excluded, "AzureCliCredential")
-	}
-	account := map[string]any{
-		"Endpoint": os.Getenv("AZURE_ARTIFACT_SIGNING_ENDPOINT"), "CodeSigningAccountName": os.Getenv("AZURE_ARTIFACT_SIGNING_ACCOUNT"),
-		"CertificateProfileName": os.Getenv("AZURE_ARTIFACT_SIGNING_PROFILE"),
-		"ExcludeCredentials":     excluded,
-	}
-	for _, name := range []string{"AZURE_ARTIFACT_SIGNING_ENDPOINT", "AZURE_ARTIFACT_SIGNING_ACCOUNT", "AZURE_ARTIFACT_SIGNING_PROFILE", "AZURE_TENANT_ID", "AZURE_CLIENT_ID"} {
-		if os.Getenv(name) == "" {
-			return fmt.Errorf("%s is not set (a CI job sets it from a variable)", name)
-		}
-	}
-	text, err := json.Marshal(account)
-	if err != nil {
-		return err
-	}
-	folder, err := os.MkdirTemp("", "right-package-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(folder)
-	metadata := filepath.Join(folder, "metadata.json")
-	if err := os.WriteFile(metadata, text, 0o600); err != nil {
-		return err
-	}
-	// Azure and its timestamp service now and then fail one request.
-	for try := 1; ; try++ {
-		_, err = run(quick, signtool, "sign", "/fd", "SHA256", "/tr", timestamper, "/td", "SHA256", "/dlib", library, "/dmdf", metadata, path)
-		if err == nil || try == 3 {
-			break
-		}
-		time.Sleep(time.Duration(try) * 5 * time.Second)
-	}
-	if err != nil {
-		return err
-	}
-	if err := verifyWindowsFile(path); err != nil {
+	if err := sign.WindowsFile(path); err != nil {
 		return err
 	}
 	return noteSigned(path)
@@ -349,42 +299,4 @@ func noteSigned(path string) error {
 	}
 	_, err = file.WriteString(kind + path + "\n")
 	return errors.Join(err, file.Close())
-}
-
-// verifyWindowsFile asks Windows itself whether it trusts the file, and whose it says it is.
-func verifyWindowsFile(path string) error {
-	signtool, err := signingTool("AZURE_SIGNTOOL_PATH", `Microsoft.Windows.SDK.BuildTools\bin\*\x64\signtool.exe`)
-	if err != nil {
-		return err
-	}
-	text, err := run(quick, signtool, "verify", "/pa", "/v", path)
-	if err != nil {
-		return err
-	}
-	return checkVerification(text, filepath.Base(path))
-}
-
-var issuedTo = regexp.MustCompile(`(?m)Issued to: *(.+?)\s*$`)
-
-func checkVerification(text, name string) error {
-	chain, _, stamped := strings.Cut(text, "The signature is timestamped")
-	if !stamped {
-		return fmt.Errorf("the signature of %s has no timestamp, so it would stop being valid", name)
-	}
-	names := issuedTo.FindAllStringSubmatch(chain, -1)
-	if len(names) == 0 || names[len(names)-1][1] != publisher {
-		return fmt.Errorf("%s is not signed by %s", name, publisher)
-	}
-	return nil
-}
-
-func signingTool(setting, usual string) (string, error) {
-	if path := os.Getenv(setting); path != "" {
-		return path, mustBeFile(path)
-	}
-	found, _ := filepath.Glob(filepath.Join(os.Getenv("LOCALAPPDATA"), "AzureArtifactSigningTools", usual))
-	if len(found) == 0 {
-		return "", fmt.Errorf("%s is not installed, and %s does not say where it is", filepath.Base(usual), setting)
-	}
-	return found[len(found)-1], nil
 }

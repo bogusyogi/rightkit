@@ -1,5 +1,5 @@
 {
-  "_comment": "The pinned zig that gives every gate host a C/C++ toolchain for the two foreign OS targets (scripts/ci/provision-zig.mjs, packages/release/local-publish.mjs CROSS_TARGETS). Digests are the shasum fields of https://ziglang.org/download/index.json for the pinned version.",
+  "_comment": "The pinned zig that gives every gate host a C/C++ toolchain for the two foreign OS targets (scripts/ci/provision-zig.mjs, scripts/ci/cross-targets.mjs CROSS_TARGETS). Digests are the shasum fields of https://ziglang.org/download/index.json for the pinned version.",
   "version": "0.14.1",
   "platforms": {
     "linux-x64": { "archive": "zig-x86_64-linux-0.14.1.tar.xz", "sha256": "24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c" },

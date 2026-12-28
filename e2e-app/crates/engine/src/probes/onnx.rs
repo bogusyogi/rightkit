@@ -44,7 +44,7 @@ fn bind() -> Result<Runtime, String> {
         .ok_or_else(|| format!("no installed-runtime layout for {}", exe.display()))?;
     if !candidate.path.is_file() {
         return Err(format!(
-            "needs the ONNX Runtime library at {} (the catalog row for this host staged by right-release stage-sidecar \
+            "needs the ONNX Runtime library at {} (the catalog row for this host staged by right-stage \
              as a native-library/onnxruntime entry into <resources>/runtime)",
             candidate.path.display()
         ));

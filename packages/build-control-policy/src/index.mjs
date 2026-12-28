@@ -423,7 +423,7 @@ function repoHasDoor(cwd) {
     if (parent === cursor) return false;
     cursor = parent;
   }
-  if (existsSync(join(cursor, 'packages/release/bin/rightkit-gate.mjs'))) return true;
+  if (existsSync(join(cursor, '.gate.toml'))) return true;
   const hasConfig = (dir) => ['right-release.config.mjs', 'right-release.config.json'].some((name) => existsSync(join(dir, name)));
   const candidates = [cursor];
   for (const name of ['apps', 'packages', 'tauri-app-next', 'hub', 'app']) {

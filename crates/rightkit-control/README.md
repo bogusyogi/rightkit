@@ -110,13 +110,13 @@ Linux has no security chip to hold a key, so the Linux key is a P-256 key whose 
 While the Linux build is in development the keys compiled in are **development keys** (ruling K12, bogusyogi/orthic#48), not the owner's: `pass::LINUX_DEVELOPMENT_KEYS`, one per cloud lane that runs Linux journeys. `pass::verify` accepts a pass signed by an `OWNER_KEYS` key or, on Linux, by one of these. Three things keep them off released apps:
 
 - They are compiled in on Linux only, so no Windows or macOS build carries them or trusts them.
-- `@rightkit/release` refuses to pack or publish a Linux artifact whose bytes contain any of them, and refuses one that does not contain the owner's real Linux key (`linux-owner-key.json`, which lists the same development keys and whose `owner` is empty until that key exists). Every Linux release is refused until then.
-- Before the first Linux release the owner makes the real key, its public half goes in `OWNER_KEYS` and `linux-owner-key.json`, the development keys are removed, and a new `rightkit-control` is published. Cloud runs then need a pass from the owner's key, as K9 says.
+- `right-upload` refuses a release that contains one of them (`r2-upload/qa.go`; its test reads this list, so a key added here must be added there).
+- Before the first Linux release the owner makes the real key, its public half goes in `OWNER_KEYS`, the development keys are removed, and a new `rightkit-control` is published. Cloud runs then need a pass from the owner's key, as K9 says.
 
 A lane adds its development key like this; the private half never leaves its session, and a lane that loses its session adds a new key and removes its old entry:
 
 1. `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | openssl pkcs8 -topk8 -nocrypt -outform DER | base64 -w0 > k.b64` (the `pkcs8` step matters: OpenSSL 3.0's `genpkey -outform DER` writes a SEC1 key, which `rightkit-qa` refuses as "not a P-256 PKCS#8 key") in the lane's own session; set `RIGHTKIT_OWNER_KEY="$(cat k.b64)"` for its QA runs.
-2. Print the public half with `base64 -d k.b64 | openssl pkey -inform DER -pubout -outform DER | tail -c 65 | od -An -v -tx1 | tr -d ' \n'`, and add it in one pull request: a commented entry in `LINUX_DEVELOPMENT_KEYS` (`src/pass/verify.rs`) and the same hex, with the lane's name, in `packages/release/linux-owner-key.json`. The release test fails if the two lists differ.
+2. Print the public half with `base64 -d k.b64 | openssl pkey -inform DER -pubout -outform DER | tail -c 65 | od -An -v -tx1 | tr -d ' \n'`, and add it in one pull request: a commented entry in `LINUX_DEVELOPMENT_KEYS` (`src/pass/verify.rs`).
 3. The keys collected so far ship together in one `rightkit-control` release; the lane re-pins to it.
 
 ### Hidden windows on Linux

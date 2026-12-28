@@ -3,9 +3,9 @@
 //   docs/PORT-MATRIX.md     readable tables: stamp, per-app summary, one matrix per domain, Apple targets, RK-ready and to-move
 //   docs/port-matrix.html   the same data as one self-contained page (inline CSS and JS, no network), with filters and progress bars
 //   docs/port-matrix.json   the data both are rendered from
-// Inputs (all read-only): the RightKit inventory (crates, npm packages, RightKitSwift), packages/release/rightkit-versions.json,
-// packages/release/ownership-mandatory-set.json (the foundation rows), packages/release/rightkit-ownership.json and
-// ownership-catalog-config.json (capability names), each app repo (manifests, rightkit-mandatory.json,
+// Inputs (all read-only): the RightKit inventory (crates, npm packages, RightKitSwift), ci/published-versions.json,
+// scripts/ownership/mandatory-set.json (the foundation rows), the ownership catalog of crates/rightkit-ownership and
+// scripts/ownership/catalog-config.json (capability names), each app repo (manifests, rightkit-mandatory.json,
 // .rightkit/ownership-exceptions.json, Apple project files, release flags), and an optional triage file (--triage).
 // Parsers and the pin-status computation come from generate-index.mjs; this file adds no second manifest scanner.
 //
@@ -16,18 +16,18 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { loadAppDeclaration, ratifyNotApplicable, validateApplicabilityRecord } from "../packages/release/ownership-mandatory-set.mjs";
+import { loadAppDeclaration, ratifyNotApplicable, validateApplicabilityRecord } from "./ownership/declarations.mjs";
 import {
   DEFAULT_WORKSPACE, cmp, loadInventory, manifestsUnder, parseToml, partsOf, pinStatus, publishedOf, readJson,
-  readManifestEntries, satisfies, stagedOf, unquote,
+  readManifestEntries, satisfies, unquote,
 } from "./generate-index.mjs";
 
 export const PORT_MATRIX_MD = "docs/PORT-MATRIX.md";
 export const PORT_MATRIX_HTML = "docs/port-matrix.html";
 export const PORT_MATRIX_JSON = "docs/port-matrix.json";
 export const PORT_MATRIX_OUTPUTS = [PORT_MATRIX_MD, PORT_MATRIX_HTML, PORT_MATRIX_JSON];
-export const MANDATORY_SET_FILE = "packages/release/ownership-mandatory-set.json";
-export const CATALOG_CONFIG_FILE = "packages/release/ownership-catalog-config.json";
+export const MANDATORY_SET_FILE = "scripts/ownership/mandatory-set.json";
+export const CATALOG_CONFIG_FILE = "scripts/ownership/catalog-config.json";
 export const SCHEMA = 1;
 
 const GROUP_MANDATORY = "mandatory-set app";
@@ -84,7 +84,7 @@ export const DOMAINS = [
     "rightkit-workflow", "rightkit-hooks", "@rightkit/hooks"] },
   { id: "qa", name: "QA", packages: ["rightkit-qa", "@rightkit/qa", "@rightkit/qa-chrome"] },
   { id: "release", name: "Release and build tooling", packages: [
-    "@rightkit/release", "@rightkit/ci", "@rightkit/issues-tracker", "@rightkit/outdated", "rightkit-ownership", "rightkit-platform-rules",
+    "@rightkit/ci", "@rightkit/issues-tracker", "@rightkit/outdated", "rightkit-ownership", "rightkit-platform-rules",
     "@rightkit/build-control-policy"] },
   { id: "apple", name: "Apple and mobile", packages: ["RightKitSwift", "rightkit-android"] },
 ];
@@ -591,7 +591,7 @@ function buildPackages(inventory, swift, domains, catalog) {
   for (const domain of domains) for (const name of domain.packages) domainOf.set(name, domain.id);
   const make = (ecosystem, item) => ({
     key: keyOf(ecosystem, item.name), ecosystem, kind: ecosystem, name: item.name, dir: item.dir, isPrivate: item.isPrivate,
-    source: item.version, published: publishedOf(versions, ecosystem, item.name), staged: stagedOf(versions, ecosystem, item.name),
+    source: item.version, published: publishedOf(versions, ecosystem, item.name), staged: item.version === publishedOf(versions, ecosystem, item.name) ? "" : item.version,
     capabilities: uniqSorted([...(capabilitiesOf.get(item.name) ?? [])]), domain: domainOf.get(item.name) ?? OTHER_DOMAIN.id,
   });
   const list = [...inventory.crates.map((c) => make("cargo", c)), ...inventory.packages.map((p) => make("npm", p))];

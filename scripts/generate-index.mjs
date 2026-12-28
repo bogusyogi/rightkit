@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Generates RightKit's reference docs from source files. Do not hand-edit the outputs.
-//   INDEX.md                crates and npm packages: source, published and staged versions, mismatch flags, owned capabilities
+//   INDEX.md                crates and npm packages: source and published versions, mismatch flags, owned capabilities
 //   docs/ADOPTION.md        app repos that depend on each package, their pins, and stale or duplicate copies
 //   docs/CAPABILITY-MAP.md  capability -> owner, tier, detection, published availability
 //   docs/PORT-MATRIX.md, docs/port-matrix.html, docs/port-matrix.json
 //                           RightKit packages x apps: class, per-app progress, RK-ready and to-move lists (scripts/generate-port-matrix.mjs)
-// Inputs: crates/*/Cargo.toml, packages/*/package.json, packages/release/rightkit-versions.json,
-// packages/release/rightkit-ownership.json, packages/release/ownership-mandatory-set.json, and the app repos under the workspace root.
+// Inputs: crates/*/Cargo.toml, packages/*/package.json, ci/published-versions.json, the ownership catalog of crates/rightkit-ownership,
+// scripts/ownership/mandatory-set.json, and the app repos under the workspace root.
 // Run:   node rightkit/scripts/generate-index.mjs           (writes the three files and the port matrix)
 //        node rightkit/scripts/generate-index.mjs --local-only  (writes INDEX.md and docs/CAPABILITY-MAP.md only; needs no app repo)
 // A write refuses docs/ADOPTION.md and the port matrix, all of them and before writing any, when an app they read is missing: one the
@@ -22,7 +22,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ownershipDetection } from "../packages/release/ownership-availability.mjs";
+import { ownershipDetection } from "../packages/build-control-policy/src/ownership-availability.mjs";
 // generate-port-matrix.mjs imports helpers back from this file. The cycle is safe: both modules use each other's exports only
 // inside functions, never while they are being evaluated.
 import { PORT_MATRIX_JSON, PORT_MATRIX_OUTPUTS, checkPortMatrixConsistency, generatePortMatrix, parseAppDirArg, portMatrixApps, printPortMatrixSummary, resolveWorkspace } from "./generate-port-matrix.mjs";
@@ -225,7 +225,6 @@ export function pinStatus(rec, published) {
 // ---------- inventory ----------
 
 export const versionOf = (value) => (typeof value === "string" ? value : value?.version ?? "");
-const STAGED_KEY = { npm: "stagedNpm", cargo: "stagedCargo", swift: "stagedSwift" };
 
 export function readJson(file) { return JSON.parse(readFileSync(file, "utf8")); }
 
@@ -275,30 +274,20 @@ export function loadInventory(root) {
       dir: `packages/${dirName}`,
     });
   }
-  const versions = readJson(path.join(root, "packages/release/rightkit-versions.json"));
-  const catalog = readJson(path.join(root, "packages/release/rightkit-ownership.json")).capabilities ?? [];
+  const versions = readJson(path.join(root, "ci/published-versions.json"));
+  const catalog = readJson(path.join(root, "crates/rightkit-ownership/catalog/ownership-catalog.json")).capabilities ?? [];
   return { crates, packages, versions, catalog, root };
 }
 
-// Published = registry-recorded, else the release manifest pin. Staged is never published.
 export function publishedOf(versions, ecosystem, name) {
-  return versionOf(versions.registry?.[ecosystem]?.[name] ?? versions[ecosystem]?.[name]) || "";
-}
-export function stagedOf(versions, ecosystem, name) {
-  return versionOf(versions[STAGED_KEY[ecosystem]]?.[name]) || "";
+  return versionOf(versions.registry?.[ecosystem]?.[name]) || "";
 }
 
-function versionFlag(pkg, published, staged) {
+function versionFlag(pkg, published) {
   if (!pkg.version) return "MISMATCH no source version";
-  if (staged && staged !== pkg.version) return `MISMATCH staged ${staged} != source ${pkg.version}`;
-  if (published && published !== pkg.version) {
-    return staged === pkg.version ? "staged, not yet published" : `MISMATCH published ${published} != source ${pkg.version}`;
-  }
-  if (!published) {
-    if (pkg.isPrivate) return staged ? `MISMATCH private package has a staged record ${staged}` : "private";
-    return staged === pkg.version ? "staged, never published" : "MISMATCH public package has no release record";
-  }
-  return "ok";
+  if (pkg.isPrivate) return published ? `MISMATCH private package was published as ${published}` : "private";
+  if (!published) return "never published";
+  return published === pkg.version ? "ok" : "not yet published";
 }
 
 // ---------- app repo scan ----------
@@ -368,9 +357,8 @@ function scanApps({ workspace, apps, inventory }) {
 function indexRows(pkgs, inventory, owned) {
   return pkgs.map((pkg) => {
     const published = publishedOf(inventory.versions, pkg.ecosystem, pkg.name);
-    const staged = stagedOf(inventory.versions, pkg.ecosystem, pkg.name);
     const registry = pkg.isPrivate ? "private" : pkg.ecosystem === "cargo" ? "crates.io" : "npm";
-    return { pkg, published, staged, registry, flag: versionFlag(pkg, published, staged), owns: owned.get(pkg.name) ?? [] };
+    return { pkg, published, registry, flag: versionFlag(pkg, published), owns: owned.get(pkg.name) ?? [] };
   });
 }
 
@@ -383,24 +371,21 @@ function renderIndex(inventory) {
   const names = new Set([...inventory.crates, ...inventory.packages].map((p) => p.name));
   const orphans = [];
   for (const ecosystem of ["cargo", "npm"]) {
-    const keys = new Set([
-      ...Object.keys(inventory.versions[ecosystem] ?? {}), ...Object.keys(inventory.versions[STAGED_KEY[ecosystem]] ?? {}),
-      ...Object.keys(inventory.versions.registry?.[ecosystem] ?? {}),
-    ]);
-    for (const key of [...keys].sort(cmp)) if (!names.has(key)) orphans.push(`${key} (${ecosystem})`);
+    const keys = Object.keys(inventory.versions.registry?.[ecosystem] ?? {});
+    for (const key of keys.sort(cmp)) if (!names.has(key)) orphans.push(`${key} (${ecosystem})`);
   }
-  const versionCells = (r) => [cell(r.pkg.version), cell(r.published || "none recorded"), cell(r.staged),
+  const versionCells = (r) => [cell(r.pkg.version), cell(r.published || "none recorded"),
     r.flag.startsWith("MISMATCH") ? `**${cell(r.flag)}**` : cell(r.flag)];
   return [
     "# RightKit index",
     "",
     "Generated by `node rightkit/scripts/generate-index.mjs`; do not hand-edit. Drift check: `node rightkit/scripts/generate-index.mjs --check`.",
     "",
-    "Contracts and boundaries: [README.md](README.md), [docs/RIGHTKIT-SHARED-PACKAGES.md](../../docs/RIGHTKIT-SHARED-PACKAGES.md). Ownership enforcement: `right-release ownership`. Adoption by app repos: [docs/ADOPTION.md](docs/ADOPTION.md). Capability owners: [docs/CAPABILITY-MAP.md](docs/CAPABILITY-MAP.md).",
+    "Contracts and boundaries: [README.md](README.md), [docs/RIGHTKIT-SHARED-PACKAGES.md](../../docs/RIGHTKIT-SHARED-PACKAGES.md). Ownership enforcement: [docs/OWNERSHIP-ENFORCEMENT.md](docs/OWNERSHIP-ENFORCEMENT.md). Adoption by app repos: [docs/ADOPTION.md](docs/ADOPTION.md). Capability owners: [docs/CAPABILITY-MAP.md](docs/CAPABILITY-MAP.md).",
     "",
-    "Version columns: **Source** is the manifest version. **Published** is the latest registry-recorded version, else the release manifest pin. **Staged** is the version prepared for release and not yet published.",
+    "Version columns: **Source** is the manifest version. **Published** is the version its registry serves, from `ci/published-versions.json` (`node scripts/refresh-registry-record.mjs` brings it up to date).",
     "",
-    "Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.",
+    "Flags: `ok` means source and published agree. `not yet published` and `never published` are work that has not gone out. `private` has no registry record by design. `MISMATCH` needs a release decision.",
     "",
     `Flagged mismatches: ${mismatches}.`,
     "",
@@ -408,14 +393,14 @@ function renderIndex(inventory) {
     "",
     `## Rust crates (${crateRows.length})`,
     "",
-    "| Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |",
-    "|---|---|---|---|---|---|---|---|",
+    "| Crate | Registry | Source | Published | Flag | Owns | What it is |",
+    "|---|---|---|---|---|---|---|",
     ...crateRows.map((r) => `| \`${r.pkg.name}\` | ${r.registry} | ${versionCells(r).join(" | ")} | ${cell(r.owns.join(", "))} | ${cell(r.pkg.description)} |`),
     "",
     `## npm packages (${packageRows.length})`,
     "",
-    "| Package | Registry | Source | Published | Staged | Flag | CLI | Owns | What it is |",
-    "|---|---|---|---|---|---|---|---|---|",
+    "| Package | Registry | Source | Published | Flag | CLI | Owns | What it is |",
+    "|---|---|---|---|---|---|---|---|",
     ...packageRows.map((r) => `| \`${r.pkg.name}\` | ${r.registry} | ${versionCells(r).join(" | ")} | ${cell(r.pkg.bins)} | ${cell(r.owns.join(", "))} | ${cell(r.pkg.description)} |`),
     "",
     "## Version records without a manifest",
@@ -505,7 +490,7 @@ function renderAdoption(inventory, scan) {
     "- `current`: exact pin equals the latest published version.",
     "- `range ok`: a range pin admits the latest published version.",
     "- `stale`: the pin admits no version at or after the latest published version.",
-    "- `ahead`: the pin names a version newer than the latest published version (unreleased or staged).",
+    "- `ahead`: the pin names a version newer than the latest published version (not yet published).",
     "- `unpublished`: no published version is recorded for the package.",
     "- `local`: path, workspace or file dependency. `git`: git dependency. `unparsed`: requirement not understood.",
     "",
@@ -556,10 +541,8 @@ function availabilityOf(owner, inventory) {
   if (!ecosystem) return `${owner}: none recorded`;
   const key = ecosystem === "swift" ? "rightkit-swift" : owner;
   const published = versionOf(inventory.versions.registry?.[ecosystem]?.[key] ?? inventory.versions[ecosystem]?.[key]);
-  const staged = versionOf(inventory.versions[STAGED_KEY[ecosystem]]?.[key]);
   const registry = { cargo: "crates.io", npm: "npm", swift: "SwiftPM" }[ecosystem];
   if (published) return `${owner}: published ${published} (${registry})`;
-  if (staged) return `${owner}: staged ${staged}, not published`;
   return `${owner}: none recorded`;
 }
 
@@ -586,11 +569,11 @@ function renderCapabilityMap(inventory) {
     "",
     "Generated by `node rightkit/scripts/generate-index.mjs`; do not hand-edit. Drift check: `node rightkit/scripts/generate-index.mjs --check`.",
     "",
-    "Owners come from `packages/release/rightkit-ownership.json`, which the ownership generator builds from each package's declaration. Published availability comes from `packages/release/rightkit-versions.json`. Capability lookup is `rustright owns <capability>`.",
+    "Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, which the ownership generator builds from each package's declaration. Published availability comes from `ci/published-versions.json`. Capability lookup is `rustright owns <capability>`.",
     "",
     "- Tier: `block` when any fingerprint blocks, `advise` when fingerprints only advise, `none` when there are no fingerprints.",
     "- Detection: `fingerprinted` when the owner declares dependency or source fingerprints; `declaration-only` when it declares ownership without a precise fingerprint. A declared dependency alone does not prove integration.",
-    "- Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.",
+    "- Published availability: `published` means a registry version is recorded.",
     "- Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).",
     "",
     `Capabilities: ${byCapability.size} (${fingerprinted} with fingerprints, ${byCapability.size - fingerprinted} declaration-only). Internal owners that are not application capabilities are excluded.`,

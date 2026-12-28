@@ -10,7 +10,7 @@ wins. Read it before moving any app code into RightKit and before changing any U
 2. **The mandatory packages (rows M1 to M23) are shared by every app.** A new app starts
    from them as its base: the shell, the engine, the sidecar, onboarding, EULA and legal,
    settings, licence, logging, crash reporting, updates, release, QA and shared
-   components. The list is `packages/release/ownership-mandatory-set.json`.
+   components. The list is `scripts/ownership/mandatory-set.json`.
 3. **App-specific capability is a RightKit component.** HeardRight's pill is a component.
    Pulse's notch is a component. A media player used by ScrapeRight, CutRight and GenRight
    is a shared component. A component may be used by one app, two, three, all, or none.

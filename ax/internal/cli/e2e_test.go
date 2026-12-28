@@ -1340,7 +1340,7 @@ func TestAdoptRewritesRelativeServeArgumentsIntoTheArtifact(t *testing.T) {
 // ---- ownership review ----
 
 const (
-	ownCatalogPath = "rightkit/packages/release/rightkit-ownership.json"
+	ownCatalogPath = "rightkit/crates/rightkit-ownership/catalog/ownership-catalog.json"
 	ownReadmePath  = "rightkit/packages/oauth/README.md"
 	ownChangedPath = "rightkit/packages/oauth/src/signin.mjs"
 	ownCatalog     = `{"schema":1,"capabilities":[{"package":"rightkit-oauth","capability":"oauth-sign-in","summary":"OAuth flow","fingerprints":[{"id":"oauth.source.flow","type":"source","pattern":"device_flow"}]}]}`
@@ -1428,6 +1428,7 @@ func TestOwnershipPrepareWritesAFreshPacketFileOnly(t *testing.T) {
 // The commits, the packet's hashes and the packet file's digest are the ones the
 // Node implementation produced for the same repository (same content, identity
 // and commit dates).
+// They were made again after the catalog moved: Node's ownership-review.mjs (3f88968995^) with only its catalog path changed.
 func TestOwnershipPacketIsByteIdenticalToTheNodeRun(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_DATE", "2020-01-02T03:04:05Z")
 	t.Setenv("GIT_COMMITTER_DATE", "2020-01-02T03:04:05Z")
@@ -1435,7 +1436,7 @@ func TestOwnershipPacketIsByteIdenticalToTheNodeRun(t *testing.T) {
 	readme := "# OAuth <API> & \u2029 token=abcdefgh12345\n"
 	after := "fn login() { <local> & \u2028 é 😀 \t\b\f " + "\xff\xfe\xe2\x82\x41\xed\xa0\x80" + " }\n"
 	dir, base, head := ownershipRepo(t, catalog, readme, "fn login() { shared_oauth(); }\n", after)
-	if base != "a1826dcffe95ccface1d6f4262251ab9941a506d" || head != "e7d9f7e82e463fcb60dc80a04b0725bc0495e507" {
+	if base != "f87f4fbb594fb60406289368af2854d0de061dc0" || head != "860d51b6b6035d2f65ca73c68aef31cab94544d7" {
 		t.Fatalf("fixture commits differ from the Node run: %s %s", base, head)
 	}
 	path := filepath.Join(t.TempDir(), "packet.json")
@@ -1448,11 +1449,11 @@ func TestOwnershipPacketIsByteIdenticalToTheNodeRun(t *testing.T) {
 	}
 	// The catalog limit has been raised since the Node run; nothing else in the file may differ.
 	nodeRun := strings.Replace(string(data), "491520", "98304", 1)
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(nodeRun))); got != "f1fa9fd6a7cd146883a59e9318529e4aba8d66b0511a721d5c8a6fdd3035a50e" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(nodeRun))); got != "f558192509bd244102d6d4cd39c68c6164c1853ed6d83c26dd56ace4a1ed2aff" {
 		t.Errorf("packet file digest %s", got)
 	}
-	expectAt(t, readJSON(t, path), "69e2b8e63baa36ea198d61e20dbecbcf876cd1690f4a77e91c4060fb2b3db14c", "inputHash")
-	expectAt(t, readJSON(t, path), "0f3863449ee1bb4190ee4a3f81c58b01c482effe57b7593a2b83e3b54a0e32e0", "requestId")
+	expectAt(t, readJSON(t, path), "a4fbe912580e76b3942e56c43f94bfd09436c7ed8826435eb927d38235712bf7", "inputHash")
+	expectAt(t, readJSON(t, path), "f0ae4f6144792d18d04511321e60f047769324b7272f08b746f878e790f66faa", "requestId")
 }
 
 func TestOwnershipPrepareRefusesBadRanges(t *testing.T) {

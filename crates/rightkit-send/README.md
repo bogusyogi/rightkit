@@ -79,7 +79,7 @@ exercises a real TLS exchange over loopback; the transport layer is proven by a 
 
 ## Runtime budget
 
-Generated from `runtime-budget.json`; edit that file, then run `node packages/release/runtime-budgets.mjs sync <crate-dir>`.
+Generated from `runtime-budget.json`; change both together.
 
 - Resident memory ceiling: 17.0 MiB.
 - CPU ceiling (idle, steady state): 1%.

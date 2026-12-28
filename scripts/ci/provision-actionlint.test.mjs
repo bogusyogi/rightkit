@@ -11,7 +11,7 @@ const served = (bytes, status = 200) => async (url) => ({ ok: status === 200, st
 
 test("the pins cover both verify hosts and Linux, and Linux is the scans job's own pin", () => {
   for (const key of ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"]) assert.match(pinFor(pins, key).url, /^https:\/\/github\.com\/rhysd\/actionlint\/releases\/download\/v1\.7\.12\/actionlint_1\.7\.12_/);
-  const workflow = fs.readFileSync(new URL("../../.github/workflows/publish.yml", import.meta.url), "utf8");
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   assert.ok(workflow.includes(`ACTIONLINT_VERSION: "${pins.version}"`) && workflow.includes(`ACTIONLINT_SHA256: "${pins.platforms["linux-x64"].sha256}"`), "scans and verify pin the same actionlint");
   assert.equal(platformKey("darwin", "arm64"), "darwin-arm64"); assert.equal(platformKey("win32", "x64"), "win32-x64");
   assert.throws(() => platformKey("win32", "arm64"), /no pinned actionlint for win32-arm64/);

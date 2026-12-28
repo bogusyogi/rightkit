@@ -33,6 +33,8 @@ type Publisher struct {
 	Commit string
 	// CheckOnly does everything up to the first upload, and then stops.
 	CheckOnly bool
+	// WithoutAssets names the crates that may go out although some of their tests skip without assets this machine may not have.
+	WithoutAssets []string
 
 	Index string
 	NPM   string

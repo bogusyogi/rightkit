@@ -43,16 +43,13 @@ function rustCacheSteps(files) {
   return found;
 }
 
-// Item 137 is closed for rk-setup only (the reviewer's condition on rightkit#2277, orthic#36 comment 7644662323). One
-// seeding step still saves a failed run's cache, by the seeding route's design; its owner decides that. This holds
-// the list to that one, so a second step that can save from a failed job is seen when it is written.
-test("item 137: the only rust-cache steps that can save a failed job's cache are the seeding step's", () => {
+// A failed run's cache must not be saved: it would seed the next run with a half-built tree.
+test("item 137: no rust-cache step can save a failed job's cache", () => {
   const github = fileURLToPath(new URL("../../.github/", import.meta.url));
   const files = readdirSync(github, { recursive: true }).map((f) => String(f).split("\\").join("/")).filter((f) => /\.ya?ml$/.test(f)).sort();
   assert.deepEqual(rustCacheSteps(files.map((f) => [f, readFileSync(`${github}/${f}`, "utf8")])), [
     ["actions/rk-setup/action.yml", "false"],
     ["workflows/ffmpeg-windows.yml", "false"],
-    ["workflows/publish.yml", "${{ inputs.seed_rust_cache }}"],
   ]);
 });
 

@@ -3961,7 +3961,7 @@
           "id": "oauth.webview.auth-url-load",
           "excludePaths": [
             "crates/rightkit-ownership/tests/ownership_fixtures.rs",
-            "packages/release/fixtures/ownership/source-fingerprint-samples.mjs"
+            "crates/rightkit-ownership/tests/fixtures/ownership/source-fingerprint-samples.mjs"
           ],
           "type": "source",
           "pattern": "\\b(?:WebviewWindowBuilder|WebviewUrl::External|WebviewBuilder|WebView2|WKWebView|loadRequest|loadUrl|load_url|\\.navigate|\\.eval)\\b[^\\n]{0,300}(?:accounts\\.google\\.com|appleid\\.apple\\.com|/oauth2?/authorize|/o/oauth2/(?:v2/)?auth)",
@@ -3996,7 +3996,7 @@
           "id": "oauth.webview.on-navigation-intercept",
           "excludePaths": [
             "crates/rightkit-ownership/tests/ownership_fixtures.rs",
-            "packages/release/fixtures/ownership/source-fingerprint-samples.mjs"
+            "crates/rightkit-ownership/tests/fixtures/ownership/source-fingerprint-samples.mjs"
           ],
           "type": "source",
           "pattern": "\\bon_navigation\\b[^\\n]{0,400}(?:[?&]code=|redirect_uri|\\boauth|access_token|id_token)",
@@ -4031,7 +4031,7 @@
           "id": "oauth.webview.bundled-chromium-login",
           "excludePaths": [
             "crates/rightkit-ownership/tests/ownership_fixtures.rs",
-            "packages/release/fixtures/ownership/source-fingerprint-samples.mjs"
+            "crates/rightkit-ownership/tests/fixtures/ownership/source-fingerprint-samples.mjs"
           ],
           "type": "source",
           "pattern": "\\b(?:chromiumoxide|headless_chrome|CefBrowser(?:Host)?|CefLifeSpanHandler)\\b[^\\n]{0,300}(?:accounts\\.google\\.com|appleid\\.apple\\.com|/oauth2?/authorize|/o/oauth2/(?:v2/)?auth)",
@@ -4318,7 +4318,7 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Declaration-only: the scanner is the enforcement point, so it has no competing-dependency fingerprints.",
-        "Shared contract fixtures live in packages/release/fixtures/ownership and are run in place by this crate's tests."
+        "Shared contract fixtures live in crates/rightkit-ownership/tests/fixtures/ownership and are run in place by this crate's tests."
       ]
     },
     {
@@ -4583,6 +4583,17 @@
       ]
     },
     {
+      "package": "rightkit-pty-keeper",
+      "capability": "pty-session-keeper",
+      "summary": "Named shell sessions kept in the user's own process over rightkit-pty: explicit new and resume, bounded scrollback and session count, off by default; declaration-only detection",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-qa",
       "capability": "desktop-qa",
       "summary": "Desktop app QA engine: launch, drive, assert and capture installed apps",
@@ -4723,6 +4734,57 @@
       ]
     },
     {
+      "package": "rightkit-remote-desktop",
+      "capability": "remote-desktop",
+      "summary": "Remote desktop session, lease and input rules: view-only default, exclusive control, stale-input rejection, key and button release, and the control and pointer wire messages.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-remote-desktop-rtc",
+      "capability": "remote-desktop-rtc",
+      "summary": "WebRTC peer for remote desktop: H.264 track, control and pointer data channels, host, STUN and TURN candidates, fingerprint check and ICE restart; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "New crate for the remote desktop transport; no precise implementation fingerprint, so declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-remote-desktop-service",
+      "capability": "remote-desktop-service",
+      "summary": "The computer side of remote desktop inside an app engine: one session, signaling over the app link and a local socket to the capture process.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "New crate joining existing remote desktop crates; no precise implementation fingerprint, so declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-remote-desktop-session",
+      "capability": "remote-desktop-session",
+      "summary": "Remote desktop host and viewer sessions over the WebRTC peer and sealed signaling: view-only start, control lease, direct path and relay decisions, immediate teardown on stop or revoke.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "New crate joining existing remote desktop crates; no precise implementation fingerprint, so declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-remote-desktop-win",
+      "capability": "windows-remote-desktop-host",
+      "summary": "Capture, H.264 encode and input injection for an interactive remote desktop on the Windows console session",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-remote-gateway",
       "capability": "remote-agent-gateway",
       "summary": "Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail.; declaration-only detection (no precise implementation fingerprint)",
@@ -4737,6 +4799,17 @@
       "package": "rightkit-remote-run",
       "capability": "remote-run",
       "summary": "Running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest, output paging and the approved-run engines over a host trait.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-remote-terminal",
+      "capability": "remote-terminal-client",
+      "summary": "SSH terminal client over any byte stream with a pinned host key and named tmux sessions.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -5099,6 +5172,17 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
         "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-signal-worker",
+      "capability": "signaling-cloudflare-worker",
+      "summary": "Cloudflare Worker and Durable Objects that carry sealed WebRTC signaling between one owner's computers and granted phones, with a budgeted TURN credential route; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -7119,188 +7203,6 @@
               "windows"
             ],
             "scope": "Executable code only; authenticated owner provenance required for exclusions"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        }
-      ],
-      "detection": "fingerprinted",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
-      ]
-    },
-    {
-      "package": "@rightkit/release",
-      "capability": "release-tooling",
-      "summary": "Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution.",
-      "fingerprints": [
-        {
-          "id": "release.sign.codesign-signtool",
-          "type": "source",
-          "pattern": "\\b(?:Command\\s*::\\s*new|spawn\\w*|execFile\\w*|exec\\w*)\\s*\\(\\s*(?:[\"`]\\s*(?:codesign\\b[^\"`';]{0,160}--sign|signtool(?:\\.exe)?\\s+sign\\b)|[\"'](?:codesign|signtool(?:\\.exe)?)[\"'][^;]{0,300}?[\"'](?:--sign|sign)[\"'])",
-          "codeOnly": true,
-          "extensions": [
-            ".ts",
-            ".tsx",
-            ".js",
-            ".mjs",
-            ".cjs",
-            ".jsx",
-            ".rs",
-            ".py"
-          ],
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "Executable code only; authenticated owner provenance required for exclusions"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.notarize.notarytool",
-          "type": "source",
-          "pattern": "\\b(?:Command\\s*::\\s*new|spawn\\w*|execFile\\w*|exec\\w*)\\s*\\([^;]{0,200}?[\"'`\\s]notarytool\\b",
-          "codeOnly": true,
-          "extensions": [
-            ".ts",
-            ".tsx",
-            ".js",
-            ".mjs",
-            ".cjs",
-            ".jsx",
-            ".rs",
-            ".py"
-          ],
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "Executable code only; authenticated owner provenance required for exclusions"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.npm.electron-builder",
-          "type": "dependency",
-          "ecosystem": "npm",
-          "name": "electron-builder",
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "npm direct competing dependency; transitive findings require authenticated reachability"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.npm.electron-notarize",
-          "type": "dependency",
-          "ecosystem": "npm",
-          "name": "electron-notarize",
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "npm direct competing dependency; transitive findings require authenticated reachability"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.npm.electron-notarize-scoped",
-          "type": "dependency",
-          "ecosystem": "npm",
-          "name": "@electron/notarize",
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "npm direct competing dependency; transitive findings require authenticated reachability"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.npm.electron-osx-sign",
-          "type": "dependency",
-          "ecosystem": "npm",
-          "name": "electron-osx-sign",
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "npm direct competing dependency; transitive findings require authenticated reachability"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.npm.electron-osx-sign-scoped",
-          "type": "dependency",
-          "ecosystem": "npm",
-          "name": "@electron/osx-sign",
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "npm direct competing dependency; transitive findings require authenticated reachability"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.npm.create-dmg",
-          "type": "dependency",
-          "ecosystem": "npm",
-          "name": "create-dmg",
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "npm direct competing dependency; transitive findings require authenticated reachability"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.npm.appdmg",
-          "type": "dependency",
-          "ecosystem": "npm",
-          "name": "appdmg",
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "npm direct competing dependency; transitive findings require authenticated reachability"
-          },
-          "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
-        },
-        {
-          "id": "release.cargo.apple-codesign",
-          "type": "dependency",
-          "ecosystem": "cargo",
-          "name": "apple-codesign",
-          "tier": "advise",
-          "usageContext": {
-            "hosts": [
-              "macos",
-              "windows"
-            ],
-            "scope": "cargo direct competing dependency; transitive findings require authenticated reachability"
           },
           "tierReason": "No recorded published-version qualification for this usage context on both macOS & Windows."
         }

@@ -278,9 +278,6 @@ importers:
       '@rightkit/qa-chrome':
         specifier: link:../packages/qa-chrome
         version: link:../packages/qa-chrome
-      '@rightkit/release':
-        specifier: link:../packages/release
-        version: link:../packages/release
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.3(vite@8.3.5(jiti@2.7.0))

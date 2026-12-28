@@ -1,5 +1,5 @@
 {
-  "_comment": "Units whose tests need assets, tools or sibling checkouts that the publish workflow does not provision. publish.yml refuses such a unit unless the request names it in allow_missing_assets; a named unit runs with RIGHTKIT_REQUIRE_ASSETS=0 and its SKIP markers and skipped tests are recorded in the receipts, never hidden. An unlisted unit runs strict (RIGHTKIT_REQUIRE_ASSETS=1) and fails on a missing asset. scripts/ci/publish.test.mjs fails when a crate or package reads RIGHTKIT_REQUIRE_ASSETS without an entry here.",
+  "_comment": "Units whose tests need assets, tools or sibling checkouts that a machine may not have, so a passing run can hide skipped tests. right-publish refuses such a crate unless --without-assets names it. RIGHTKIT_REQUIRE_ASSETS=1 makes a missing asset fail.",
   "crates": {
     "rightkit-asr": "Whisper library (RIGHTKIT_WHISPER_LIB), ASR models and audio fixtures",
     "rightkit-autoedit": "editing FFmpeg (RIGHTKIT_FFMPEG) and a font (RIGHTKIT_FONT) for the variants compare render in tests/variants_variants.rs; a missing build prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail",
@@ -21,7 +21,6 @@
     "rightkit-vad": "ONNX Runtime and the Silero model"
   },
   "npm": {
-    "@rightkit/release": "local-publish.mjs forwards RIGHTKIT_REQUIRE_ASSETS to the units it runs; release's own tests need no assets",
     "@rightkit/legal": "packages/legal/test/tooling.test.mjs 'npm generator invokes production pnpm scanner in app root & preserves output on failure' is skipped on win32 by design (POSIX shebang scanner fixture); every other legal test runs on both hosts",
     "@rightkit/qa": "Chrome for Testing for src/page.integration.test.ts (skipped on the Linux direct-origin lane, strict on macOS and Windows) and a Linux skip of the installed-apps refusal test, which has no Linux installed-apps root"
   }

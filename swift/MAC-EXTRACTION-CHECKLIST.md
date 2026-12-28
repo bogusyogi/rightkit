@@ -7,7 +7,7 @@
 > **Current contract (2026-10-10):** `RightKitSwift/Package.swift` declares **14 library products** and 14 test
 > targets (see `RightKitSwift/README.md`). Consumers pin the distribution git repository by **URL + exact version tag**
 > (`exact:` / XcodeGen `exactVersion`), never a path, branch, revision, `from:` range or registry; the pinnable
-> version is the `swift` section of `packages/release/rightkit-versions.json`, not `VERSION`
+> version is the `swift` section of `ci/published-versions.json`, not `VERSION`
 > (`docs/RIGHTKIT-SHARED-PACKAGES.md`, Swift section).
 >
 > **Current qualification path:** `swift test` and `swift build -c release` in `RightKitSwift/`, the iOS Simulator

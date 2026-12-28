@@ -16,7 +16,7 @@ function fixture() {
     return { host, steps, artifact: `qa-evidence-${host}-${steps}`, tokens: `${steps === "test" ? "rust" : "rust-check"}:rightkit-fixture`, commands: [{ unit, command }] };
   }));
   const outputs = { evidence: JSON.stringify(expected) };
-  const needs = { "private-repo-guard": { result: "success" }, plan: { result: "success", outputs }, hygiene: { result: "success" }, ownership: { result: "success" } };
+  const needs = { "private-repo-guard": { result: "success" }, plan: { result: "success", outputs }, hygiene: { result: "success" }, ownership: { result: "success" }, scans: { result: "success" } };
   for (const host of HOSTS) {
     outputs[`${host}_shard_count`] = "1";
     outputs[`${host}_closure_count`] = "1";
@@ -71,13 +71,13 @@ test("exact successful reports permit aggregate & both compile markers", () => {
   assertVerdict(fixture(), 0, true, true);
 });
 
-test("ownership remains mandatory for aggregate but does not invalidate compile reports", () => {
-  for (const result of ["failure", "cancelled", "skipped", undefined]) {
+test("ownership and scans remain mandatory for aggregate but do not invalidate compile reports", () => {
+  for (const job of ["ownership", "scans"]) for (const result of ["failure", "cancelled", "skipped", undefined]) {
     const f = fixture();
-    if (result === undefined) delete f.needs.ownership;
-    else f.needs.ownership.result = result;
+    if (result === undefined) delete f.needs[job];
+    else f.needs[job].result = result;
     const run = assertVerdict(f, 1, true, true);
-    assert.match(run.stderr, /ownership:/);
+    assert.match(run.stderr, new RegExp(`${job}:`));
   }
 });
 

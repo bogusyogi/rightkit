@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { managedInputs, planBase, selectedRange, sourceRepositoryName } from "./gate-preflight.mjs";
+import { managedInputs, planBase, selectedRange } from "./gate-preflight.mjs";
 import { checkForeignSymbols } from "./foreign-symbols.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { RULES, sourceRulesFor } from "../preflight.mjs";
@@ -101,13 +101,13 @@ test("uncommitted files on a merge that main already has are compared with that 
   assert.equal(git("diff", "--name-only", range.parent, range.commit), "note.txt");
 });
 
-test("a dirty source check keeps frozen contents, manifest and waiver guards, while committed lanes keep citations", (t) => {
+test("a dirty source check keeps frozen contents, manifest and waiver guards", (t) => {
   const { dir, git } = history(t);
   const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
   const manifest = '[package]\nname = "probe"\nversion = "0.1.0"\ninclude = ["src/**"]\n[dependencies]\nrightkit-fs = "0.4"\n';
   write("crates/probe/Cargo.toml", manifest);
   write("crates/probe/src/lib.rs", "pub fn value() -> u32 { 1 }\n");
-  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  write("ci/published-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
   git("add", ".");
   git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
@@ -118,9 +118,6 @@ test("a dirty source check keeps frozen contents, manifest and waiver guards, wh
   git("reset", "-q");
   const args = { root: dir, repo: dir, commit: tree, files: ["crates/probe/Cargo.toml", "crates/probe/src/lib.rs"] };
   const local = sourceRulesFor(base);
-  assert.equal(local.some((r) => r.id === "commit-citations"), false);
-  assert.equal(RULES.some((r) => r.id === "commit-citations"), true);
-  assert.equal(local.some((r) => r.id === "publish-route-contract"), true);
   for (const id of ["published-manifest-frozen", "published-contents-frozen", "lint-waiver-added"]) {
     assert.ok(local.find((r) => r.id === id).run(args).length, `dirty tree must still fail ${id}`);
   }
@@ -137,7 +134,7 @@ test("committing an unrelated edit cannot hide an earlier frozen-package violati
   const manifest = '[package]\nname = "probe"\nversion = "0.1.0"\ninclude = ["src/**"]\n[dependencies]\nrightkit-fs = "0.4"\n';
   write("crates/probe/Cargo.toml", manifest);
   write("crates/probe/src/lib.rs", "pub fn answer() -> u32 { 1 }\n");
-  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  write("ci/published-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
   const base = stage("published baseline");
   git("update-ref", "refs/remotes/origin/main", base);
   write("crates/probe/Cargo.toml", manifest.replace('0.4', '0.5'));
@@ -186,7 +183,7 @@ test("G34 freezes packaged non-Rust bytes without needing to read them as source
   write("crates/probe/src/lib.rs", "pub fn value() -> u32 { 1 }\n");
   write("crates/probe/src/logo.bin", Buffer.from([0, 0xff]));
   write("crates/probe/unshipped.bin", Buffer.from([0, 1]));
-  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  write("ci/published-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
   git("add", ".");
   git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
   const base = git("rev-parse", "HEAD");
@@ -208,14 +205,6 @@ test("the system function check reads the files it is given, one git does not kn
   assert.match(checkForeignSymbols({ root: dir, files: [file, "README.md"] }).problems.join(), /zz_not_a_system_function/);
 });
 
-test("Windows path checks resolve the source origin when the managed copy has no remote", (t) => {
-  const { dir, git } = history(t);
-  const release = path.join(dir, "packages", "release");
-  assert.throws(() => sourceRepositoryName(release), /GitHub source origin/);
-  git("remote", "add", "origin", "https://github.com/bogusyogi/rightkit.git");
-  assert.equal(sourceRepositoryName(release), "rightkit");
-});
-
 test("the managed executable resolves the source parser and rejects a tree-only cache before running checks", (t) => {
   const { dir: copy, commit, parent } = history(t);
   const link = ".git/objects/info/alternates";
@@ -234,19 +223,20 @@ test("the managed executable resolves the source parser and rejects a tree-only 
   assert.throws(() => managedInputs(copy, env), /first parent|complete merge base/);
   fs.writeFileSync(boundary, parent + "\n");
   execFileSync("git", ["merge-base", "--is-ancestor", parent, commit], { cwd: copy });
-  assert.deepEqual(managedInputs(copy, env), { commit, parent, release: path.resolve(objects, "../../packages/release") });
-  for (const dir of ["scripts", "packages/release"]) {
+  assert.deepEqual(managedInputs(copy, env), { commit, parent, source: path.resolve(objects, "../..") });
+  for (const dir of ["scripts", "packages/build-control-policy"]) {
     fs.cpSync(path.join(root, dir), path.join(copy, dir), {
       recursive: true,
       filter: (file) => !file.split(path.sep).includes("node_modules") && !file.endsWith(".test.mjs") &&
         (fs.statSync(file).isDirectory() || /\.(mjs|json|toml)$/.test(file)),
     });
   }
+  fs.copyFileSync(path.join(root, "package.json"), path.join(copy, "package.json"));
   delete env.NODE_TEST_CONTEXT; // A new test runner must execute its own tests, not defer to the parent.
   const unbound = read(".gate.toml").replace("reads_commit = true\n", "");
   fs.writeFileSync(path.join(copy, ".gate.toml"), unbound);
   const invoke = (lane) => spawnSync(process.execPath, ["scripts/ci/gate-preflight.mjs"], {
-    env: { ...env, GATE_LANE: lane, RK_RELEASE_PACKAGE_ROOT: copy }, cwd: copy, encoding: "utf8",
+    env: { ...env, GATE_LANE: lane, RK_TOML_PACKAGE_ROOT: copy }, cwd: copy, encoding: "utf8",
   });
   const wrong = invoke("build");
   assert.equal(wrong.status, 1, wrong.stderr);
@@ -255,7 +245,7 @@ test("the managed executable resolves the source parser and rejects a tree-only 
   assert.equal(managed.status, 1, managed.stderr);
   assert.match(managed.stderr, /bound to the selected commit/);
   assert.equal(fs.readFileSync(path.join(copy, ".git", "HEAD"), "utf8"), commit + "\n");
-  assert.equal(fs.existsSync(path.join(copy, "packages/release/node_modules")), false);
+  assert.equal(fs.existsSync(path.join(copy, "node_modules")), false);
   fs.writeFileSync(path.join(copy, link), objects + "\n" + objects + "\n");
   assert.throws(() => managedInputs(copy, env), /source Git object directory/);
 });

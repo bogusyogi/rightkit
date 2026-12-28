@@ -24,7 +24,7 @@ export const COMPATIBILITY_GROUPS = Object.freeze({
   ]),
   evidence: Object.freeze([
     "ci/gate.config.json", "ci/shards.json", "ci/known-red.json", "ci/chrome-for-testing.json",
-    "scripts/ci/ci-plan.mjs", "scripts/ci/ci-summary.mjs", "scripts/ci/gate.mjs", "scripts/ci/select.mjs", "packages/release/crate-workspaces.mjs",
+    "scripts/ci/ci-plan.mjs", "scripts/ci/ci-summary.mjs", "scripts/ci/gate.mjs", "scripts/ci/select.mjs", "scripts/ci/crate-workspaces.mjs",
     "scripts/ci/shards.mjs", "scripts/ci/test-results.mjs", "scripts/ci/secret-scan.mjs",
     "scripts/ci/provision-chrome.mjs", "scripts/ci/provision-ort.mjs",
     "crates/rightkit-ffmpeg/catalog/native-libraries.json",

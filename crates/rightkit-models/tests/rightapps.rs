@@ -63,7 +63,7 @@ fn javascript_signer_vector_verifies_and_rejects_tampering() {
 
 /// Lane/bucket contract (#903). private-r2 admits exactly {rightsites-updates, rightapps-updates}; public-r2 admits
 /// exactly {rightsites-downloads, rightapps-downloads}; the manifest names the real bucket. Mirrors the matrix in
-/// `packages/release/runtime-artifact-manifest.test.mjs` (same cases, same expected outcomes).
+/// `@rightkit/release`'s `runtime-artifact-manifest.test.mjs` (same cases, same expected outcomes).
 #[test]
 fn lane_bucket_contract_admits_current_and_legacy_buckets_only() {
     let client = RuntimeArtifactClient::new("https://api.example.invalid", public_key()).unwrap();

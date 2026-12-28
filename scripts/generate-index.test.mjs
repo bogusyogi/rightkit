@@ -29,15 +29,12 @@ function fixture() {
   write(path.join(root, "crates/alpha-crate/Cargo.toml"), '[package]\nname = "alpha-crate"\nversion = "0.2.0"\ndescription = "Alpha."\n');
   write(path.join(root, "crates/beta-private/Cargo.toml"), '[package]\nname = "beta-private"\nversion = "0.1.0"\npublish = false\n');
   write(path.join(root, "packages/gamma/package.json"), { name: "@fx/gamma", version: "1.3.0", description: "Gamma." });
-  write(path.join(root, "packages/release/rightkit-versions.json"), {
-    schema: 2,
-    npm: { "@fx/gamma": "1.0.0" },
-    stagedNpm: { "@fx/gamma": "1.3.0" },
-    cargo: { "alpha-crate": "0.1.0" },
-    registry: { cargo: { "alpha-crate": "0.2.0" } },
-    stagedCargo: {},
+  write(path.join(root, "ci/published-versions.json"), {
+    schema: 3,
+    registry: { npm: { "@fx/gamma": "1.0.0" }, cargo: { "alpha-crate": "0.2.0" } },
+    legacyCargo: {}, swift: {}, stagedSwift: {},
   });
-  write(path.join(root, "packages/release/rightkit-ownership.json"), {
+  write(path.join(root, "crates/rightkit-ownership/catalog/ownership-catalog.json"), {
     schema: 1,
     version: "3.0.0",
     capabilities: [
@@ -83,9 +80,9 @@ test("generate writes all three documents with flags, pins and capabilities", ()
   assert.deepEqual(Object.keys(out).sort(), [...OUTPUTS].sort());
 
   const index = out["INDEX.md"];
-  assert.ok(index.includes("| `alpha-crate` | crates.io | 0.2.0 | 0.2.0 |  | ok | alpha | Alpha. |"), "published equals source");
-  assert.ok(index.includes("| `beta-private` | private | 0.1.0 | none recorded |  | private |  |"), "private crate without a record");
-  assert.ok(index.includes("| `@fx/gamma` | npm | 1.3.0 | 1.0.0 | 1.3.0 | staged, not yet published |  | gamma-ui | Gamma. |"), "staged ahead of published");
+  assert.ok(index.includes("| `alpha-crate` | crates.io | 0.2.0 | 0.2.0 | ok | alpha | Alpha. |"), "published equals source");
+  assert.ok(index.includes("| `beta-private` | private | 0.1.0 | none recorded | private |  |"), "private crate without a record");
+  assert.ok(index.includes("| `@fx/gamma` | npm | 1.3.0 | 1.0.0 | not yet published |  | gamma-ui | Gamma. |"), "source ahead of published");
   assert.match(index, /Flagged mismatches: 0\./);
 
   const adoption = out["docs/ADOPTION.md"];

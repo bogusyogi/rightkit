@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-// The class A scan contract of .github/workflows/ci.yml (rightkit#888), asserted on the PARSED workflow and proven by mutation.
+// The scan contract of .github/workflows/ci.yml (rightkit#888), asserted on the PARSED workflow and proven by mutation.
 //   node scripts/ci/ci-scans-contract.mjs .github/workflows/ci.yml
 // Rules:
-//   1. the hygiene job installs the pinned cargo-deny, cargo-audit, checksum-verified actionlint and checksum- and
-//      version-verified ShellCheck (the version class A accepts: PINNED_SCAN_TOOLS) before it scans;
-//   2. no hosted job runs Class A (orthic G17): Class A runs in the gate's own local run before dispatch, so no job of the
-//      workflow runs the gate's check door. Only the shard and closure jobs build the pinned RustRight gate and keep its
-//      home, for their crates, and no job stores or restores the gate's pass records;
+//   1. the scans job installs the pinned cargo-deny, checksum-verified actionlint and checksum- and version-verified
+//      ShellCheck, runs each of them and pnpm audit on every run, and the summary needs it;
+//   2. only the shard and closure jobs build the pinned RustRight gate and keep its home, for their crates, and no job stores or restores the gate's pass records;
 //   3. every job that runs class B (shards, closures) needs hygiene and receives its result as RK_SCANS_JOB_RESULT, so a job
 //      that did not run the scans can only proceed on the hygiene job's success.
 import fs from "node:fs";
@@ -16,11 +14,10 @@ import { planningWorkflow } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 export const SCAN_TOOLS_ACTION = "taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283";
-export const SCAN_TOOLS = "cargo-deny@0.20.2,cargo-audit@0.22.2";
+export const SCAN_TOOLS = "cargo-deny@0.20.2";
+const SCAN_COMMANDS = [/cargo-deny [^\n]*--config deny\.toml --locked check/, /^pnpm audit$/, /^actionlint$/, /xargs -0 shellcheck /];
 export const ACTIONLINT_ENV = { ACTIONLINT_VERSION: "1.7.12", ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" };
-// The ShellCheck class A accepts (packages/release/deterministic-scans.mjs PINNED_SCAN_TOOLS; scan-receipt.test.mjs proves they agree).
 export const SHELLCHECK_ENV = { SHELLCHECK_VERSION: "0.11.0", SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198" };
-const isClassAStep = (s) => /rightkit-gate/.test(s.run ?? "") && /--to(?:\s+|=)(?:check|preflight|ci-only|ci)\b/.test(s.run ?? "");
 const gateHomeText = (s) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
 const isGateHomeStep = (s) => /rk-gate-class-a-|gate-home\b|\bGATE_HOME\b|\.rustright-gate|gate-bin\b/.test(gateHomeText(s));
 /** Where the gate keeps its pass records. A record from a cache could stand in for a step that never ran in this job. */
@@ -60,17 +57,24 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
   const jobs = doc?.jobs ?? {};
   const hygiene = jobs.hygiene;
   const steps = stepsOf(hygiene);
+  const scans = stepsOf(jobs.scans);
 
-  const tools = steps.filter((s) => (s.uses ?? "").startsWith("taiki-e/install-action@"));
-  check(tools.length === 1 && tools[0].uses.trim() === SCAN_TOOLS_ACTION, `hygiene must use the SHA-pinned ${SCAN_TOOLS_ACTION}`);
-  check(tools.length === 1 && tools[0].with?.tool === SCAN_TOOLS && same(Object.keys(tools[0].with ?? {}), ["tool"]) && tools[0].if === undefined, `hygiene must install exactly ${SCAN_TOOLS}, unconditionally`);
-  const lint = steps.filter((s) => /actionlint/.test(s.run ?? "") && /sha256sum --check --strict/.test(s.run ?? ""));
-  check(lint.length === 1 && same(lint[0].env, ACTIONLINT_ENV) && lint[0].if === undefined && /releases\/download\/v\$\{ACTIONLINT_VERSION\}\//.test(lint[0].run), "hygiene must install the checksum-verified pinned actionlint, unconditionally");
-  const sc = steps.filter((s) => /SHELLCHECK_VERSION/.test(s.run ?? ""));
-  check(sc.length === 1 && same(sc[0].env, SHELLCHECK_ENV) && sc[0].if === undefined && /releases\/download\/v\$\{SHELLCHECK_VERSION\}\/shellcheck-v\$\{SHELLCHECK_VERSION\}\.linux\.x86_64\.tar\.xz/.test(sc[0].run) && /sha256sum --check --strict/.test(sc[0].run) && /version: \$\{SHELLCHECK_VERSION\}/.test(sc[0].run) && /\$RUNNER_TEMP\/shellcheck-bin.*\$GITHUB_PATH/.test(sc[0].run), "hygiene must checksum-verify, version-check & expose the pinned ShellCheck, unconditionally");
+  const tools = scans.filter((s) => (s.uses ?? "").startsWith("taiki-e/install-action@"));
+  check(tools.length === 1 && tools[0].uses.trim() === SCAN_TOOLS_ACTION, `scans must use the SHA-pinned ${SCAN_TOOLS_ACTION}`);
+  check(tools.length === 1 && tools[0].with?.tool === SCAN_TOOLS && same(Object.keys(tools[0].with ?? {}), ["tool"]) && tools[0].if === undefined, `scans must install exactly ${SCAN_TOOLS}, unconditionally`);
+  const lint = scans.filter((s) => /actionlint/.test(s.run ?? "") && /sha256sum --check --strict/.test(s.run ?? ""));
+  check(lint.length === 1 && same(lint[0].env, ACTIONLINT_ENV) && lint[0].if === undefined && /releases\/download\/v\$\{ACTIONLINT_VERSION\}\//.test(lint[0].run), "scans must install the checksum-verified pinned actionlint, unconditionally");
+  const sc = scans.filter((s) => /SHELLCHECK_VERSION/.test(s.run ?? ""));
+  check(sc.length === 1 && same(sc[0].env, SHELLCHECK_ENV) && sc[0].if === undefined && /releases\/download\/v\$\{SHELLCHECK_VERSION\}\/shellcheck-v\$\{SHELLCHECK_VERSION\}\.linux\.x86_64\.tar\.xz/.test(sc[0].run) && /sha256sum --check --strict/.test(sc[0].run) && /version: \$\{SHELLCHECK_VERSION\}/.test(sc[0].run) && /\$RUNNER_TEMP\/shellcheck-bin.*\$GITHUB_PATH/.test(sc[0].run), "scans must checksum-verify, version-check & expose the pinned ShellCheck, unconditionally");
+
+  for (const command of SCAN_COMMANDS) {
+    const found = scans.filter((s) => command.test(String(s.run ?? "").trim()) && !/sha256sum/.test(s.run));
+    check(found.length === 1 && (found[0].if === undefined || found[0].if === "${{ !cancelled() }}") && found[0]["continue-on-error"] === undefined, `scans must run ${command} once, whatever the other scans found`);
+  }
+  check(same(needsOf(jobs.scans), ["plan"]) && jobs.scans?.if === undefined && jobs.scans?.["continue-on-error"] === undefined, "scans must need plan only and run unconditionally");
+  check(needsOf(jobs.summary).includes("scans"), "summary must need scans");
 
   for (const [jobName, job] of Object.entries(jobs)) {
-    check(!stepsOf(job).some(isClassAStep), `${jobName} must not run the gate's check door (--to check): Class A runs in the gate's local run before dispatch (G17)`);
     check(CLASS_B_JOBS.includes(jobName) || !stepsOf(job).some(isGateHomeStep), `${jobName} must not build the RustRight gate or keep a gate home: only the shard and closure jobs do`);
     check(!stepsOf(job).some(cachesPassRecords), `${jobName} must not store or restore the gate's pass records (gate-home/cache): list the entries of gate-home (gate-home/*) and leave cache out`);
   }
@@ -94,23 +98,24 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
 }
 
 const edit = (fn) => (doc) => { fn(doc.jobs, doc); };
-const hyg = (j) => j.hygiene.steps;
-const classAStep = { name: "Class A through the gate", run: 'node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"' };
+const scn = (j) => j.scans.steps;
 export const MUTATIONS = [
-  ["cargo-deny and cargo-audit are no longer installed", edit((j) => { j.hygiene.steps = hyg(j).filter((s) => !(s.uses ?? "").startsWith("taiki-e/")); })],
-  ["the scan tools are unpinned", edit((j) => { hyg(j).find((s) => (s.uses ?? "").startsWith("taiki-e/")).with.tool = "cargo-deny,cargo-audit"; })],
-  ["the scan tool action is not SHA pinned", edit((j) => { hyg(j).find((s) => (s.uses ?? "").startsWith("taiki-e/")).uses = "taiki-e/install-action@v2"; })],
-  ["actionlint is no longer installed", edit((j) => { j.hygiene.steps = hyg(j).filter((s) => !/actionlint/.test(s.run ?? "")); })],
-  ["actionlint loses its checksum", edit((j) => { const s = hyg(j).find((x) => /actionlint/.test(x.run ?? "")); s.run = s.run.replace("sha256sum --check --strict", "true"); })],
-  ["the actionlint checksum changes", edit((j) => { hyg(j).find((x) => /actionlint/.test(x.run ?? "")).env.ACTIONLINT_SHA256 = "0".repeat(64); })],
-  ["ShellCheck is no longer installed (the runner image's ShellCheck would judge the scripts)", edit((j) => { j.hygiene.steps = hyg(j).filter((s) => !/SHELLCHECK_VERSION/.test(s.run ?? "")); })],
-  ["ShellCheck loses its checksum", edit((j) => { const s = hyg(j).find((x) => /SHELLCHECK_VERSION/.test(x.run ?? "")); s.run = s.run.replace("sha256sum --check --strict", "true"); })],
-  ["ShellCheck is pinned to another version", edit((j) => { hyg(j).find((x) => /SHELLCHECK_VERSION/.test(x.run ?? "")).env.SHELLCHECK_VERSION = "0.10.0"; })],
-  ["hosted preflight repeats the local check", edit((j) => { j.hygiene.steps.push({run: "rightkit-gate --to preflight"}); })],
-  ["hosted preflight tries to dispatch recursively", edit((j) => { j.hygiene.steps.push({run: "rightkit-gate --to=ci-only"}); })],
-  ["hosted Class A comes back in hygiene", edit((j) => { j.hygiene.steps.push(structuredClone(classAStep)); })],
-  ["hosted Class A comes back in another job", edit((j) => { j.summary.steps = [...stepsOf(j.summary), structuredClone(classAStep)]; })],
-  ["hosted Class A comes back on a push only", edit((j) => { j.hygiene.steps.push({ ...structuredClone(classAStep), if: "${{ github.event_name == 'push' }}" }); })],
+  ["cargo-deny is no longer installed", edit((j) => { j.scans.steps = scn(j).filter((s) => !(s.uses ?? "").startsWith("taiki-e/")); })],
+  ["the scan tools are unpinned", edit((j) => { scn(j).find((s) => (s.uses ?? "").startsWith("taiki-e/")).with.tool = "cargo-deny"; })],
+  ["the scan tool action is not SHA pinned", edit((j) => { scn(j).find((s) => (s.uses ?? "").startsWith("taiki-e/")).uses = "taiki-e/install-action@v2"; })],
+  ["actionlint is no longer installed", edit((j) => { j.scans.steps = scn(j).filter((s) => !/actionlint/.test(s.run ?? "")); })],
+  ["actionlint loses its checksum", edit((j) => { const s = scn(j).find((x) => /actionlint/.test(x.run ?? "")); s.run = s.run.replace("sha256sum --check --strict", "true"); })],
+  ["the actionlint checksum changes", edit((j) => { scn(j).find((x) => /actionlint/.test(x.run ?? "")).env.ACTIONLINT_SHA256 = "0".repeat(64); })],
+  ["ShellCheck is no longer installed (the runner image's ShellCheck would judge the scripts)", edit((j) => { j.scans.steps = scn(j).filter((s) => !/SHELLCHECK_VERSION/.test(s.run ?? "")); })],
+  ["ShellCheck loses its checksum", edit((j) => { const s = scn(j).find((x) => /SHELLCHECK_VERSION/.test(x.run ?? "")); s.run = s.run.replace("sha256sum --check --strict", "true"); })],
+  ["ShellCheck is pinned to another version", edit((j) => { scn(j).find((x) => /SHELLCHECK_VERSION/.test(x.run ?? "")).env.SHELLCHECK_VERSION = "0.10.0"; })],
+  ["cargo-deny is installed and never run", edit((j) => { j.scans.steps = scn(j).filter((s) => !/--locked check/.test(s.run ?? "")); })],
+  ["the npm advisories are no longer read", edit((j) => { j.scans.steps = scn(j).filter((s) => s.run !== "pnpm audit"); })],
+  ["the workflows are no longer linted", edit((j) => { j.scans.steps = scn(j).filter((s) => s.run !== "actionlint"); })],
+  ["the shell scripts are no longer read", edit((j) => { j.scans.steps = scn(j).filter((s) => !/xargs -0 shellcheck/.test(s.run ?? "")); })],
+  ["a failed scan does not fail the job", edit((j) => { scn(j).find((s) => s.run === "pnpm audit")["continue-on-error"] = "true"; })],
+  ["scans becomes conditional", edit((j) => { j.scans.if = "${{ github.event_name == 'push' }}"; })],
+  ["summary no longer needs scans", edit((j) => { j.summary.needs = j.summary.needs.filter((n) => n !== "scans"); })],
   ["the gate's Class A cache is restored again", edit((j) => { j.hygiene.steps.push({ uses: "actions/cache/restore@x", with: { path: "${{ runner.temp }}/gate-home/cache", key: "rk-gate-class-a-Linux-x" } }); })],
   ["the RustRight gate is staged on the runner again", edit((j) => { j.hygiene.steps.push({ run: 'cp .rustright-gate/gate "$RUNNER_TEMP/gate-bin/gate"' }); })],
   ["the old scan runner comes back beside the gate", edit((j) => { j.hygiene.steps.push({ run: 'node scripts/ci/gate.mjs --select "$HYGIENE_TOKENS" --steps scans' }); })],
@@ -128,7 +133,6 @@ export const MUTATIONS = [
         [`${name} ${verb}s the pass records: a later line takes them in again`, path((p) => `${p}\n${PASS_RECORDS}`)],
       ];
     }),
-    [`${name} runs Class A through the gate`, edit((j) => { j[name].steps.push(structuredClone(classAStep)); })],
   ]),
   ["a new job runs class B without hygiene", edit((j) => { j.extra = { needs: ["plan"], "runs-on": "ubuntu-24.04", steps: [{ run: 'node scripts/ci/gate.mjs --select "x" --steps test' }] }; })],
 ];

@@ -19,7 +19,6 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WORKFLOW = path.join(ROOT, ".github", "workflows", "check-live-consumer.yml");
-const CRATE_WORKFLOW = path.join(ROOT, ".github", "workflows", "publish-crate-owner.yml");
 const CHECK = "Check the crates and packages the way a consumer takes them";
 const TOOLCHAIN = "Install the Rust toolchain rust-toolchain.toml pins";
 const LIBS = "Install the Linux system libraries RightKit crates build against";
@@ -69,8 +68,7 @@ export function assertLiveDoc(doc) {
   assert.match(toolchain.run, /rust-toolchain\.toml/, "the toolchain is the one the checkout pins");
   const libs = stepNamed(job, LIBS);
   assert.equal(libs.if, "${{ inputs.crates != '' && inputs.system == 'linux' }}", "the Linux libraries are for Linux crates");
-  const apt = (text) => /sudo apt-get install -y --no-install-recommends [^\n]*/.exec(text)[0];
-  assert.equal(apt(libs.run), apt(fs.readFileSync(CRATE_WORKFLOW, "utf8")), "the libraries are those publish-crate-owner.yml installs");
+  assert.match(libs.run, /sudo apt-get install -y --no-install-recommends .*\blibrsvg2-dev\b/, "the libraries a Tauri crate links");
   return true;
 }
 
@@ -89,7 +87,7 @@ export const mutations = [
   ["the check is not the script", (d) => { stepNamed(d.jobs.consume, CHECK).run = "true"; }],
   ["the check takes the packages from nowhere", (d) => { delete stepNamed(d.jobs.consume, CHECK).env.PACKAGES; }],
   ["the toolchain is not installed", (d) => { d.jobs.consume.steps = stepsOf(d.jobs.consume).filter((s) => s.name !== TOOLCHAIN); }],
-  ["the Linux libraries differ from publish-crate-owner.yml", (d) => { const step = stepNamed(d.jobs.consume, LIBS); step.run = step.run.replace(" librsvg", ""); }],
+  ["a Linux library is missing", (d) => { const step = stepNamed(d.jobs.consume, LIBS); step.run = step.run.replace(" librsvg", ""); }],
   ["the checkout keeps its credentials", (d) => { stepsOf(d.jobs.consume)[0].with["persist-credentials"] = "true"; }],
   ["the job is named an environment through a second job", (d) => { d.jobs.gate = { "runs-on": "ubuntu-24.04", environment: "release", steps: [{ run: "true" }] }; }],
 ];

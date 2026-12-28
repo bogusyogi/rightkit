@@ -30,12 +30,11 @@ test("(a) an approval must name this pull request at the exact head; a cited bas
 });
 
 test("(b) the local Class A must pass whole: no scan is exempt now that no hosted job runs Class A", () => {
-  assert.deepEqual(checkLocalClassA({ status: 0, output: "rightkit-gate: --to preflight: pass (RustRight gate, preflight)" }).failed, []);
+  assert.deepEqual(checkLocalClassA({ status: 0, output: "" }).failed, []);
   for (const id of ["actionlint", "ghsa-audit", "cargo-deny", "shellcheck", "rustfmt"]) {
-    refused(() => checkLocalClassA({ status: 1, output: `rightkit-gate: --to preflight: the code failed: ${id} (log /logs/${id}.log)` }), "b");
+    refused(() => checkLocalClassA({ status: 1, output: `FAIL preflight ${id}` }), "b");
   }
-  refused(() => checkLocalClassA({ status: 2, output: "rightkit-gate: the RustRight gate service is not running" }), "b");
-  refused(() => checkLocalClassA({ status: 0, output: "" }), "b");
+  refused(() => checkLocalClassA({ status: 2, output: "gate: refused" }), "b");
 });
 
 const ci = (over) => ({ id: 10, name: "rightkit-shared-ci batch", event: "workflow_dispatch", head_branch: "main", head_sha: MAIN, status: "completed", conclusion: "success", created_at: "2026-12-10T13:00:00Z", path: ".github/workflows/ci.yml", ...over });
@@ -60,9 +59,9 @@ test("(c) a legacy push cannot qualify main or mask a failed dispatch", () => {
 });
 
 test("(e) a qualifying or publishing run in progress refuses", () => {
-  refused(() => checkMain([ci(), { id: 20, name: "publish-crate-owner", event: "workflow_dispatch", head_branch: "main", status: "in_progress", path: ".github/workflows/publish-crate-owner.yml" }], MAIN), "e");
-  refused(() => checkMain([ci(), { id: 21, name: "publish-direct", event: "workflow_run", head_branch: "main", status: "queued", path: ".github/workflows/publish-direct.yml" }], MAIN), "e");
-  assert.equal(checkMain([ci(), { id: 22, name: "publish", event: "workflow_dispatch", head_branch: "main", status: "completed", conclusion: "success", path: ".github/workflows/publish.yml" }], MAIN).id, 10);
+  refused(() => checkMain([ci(), { id: 20, name: "publish-swift", event: "workflow_dispatch", head_branch: "main", status: "in_progress", path: ".github/workflows/publish-swift.yml" }], MAIN), "e");
+  refused(() => checkMain([ci(), { id: 21, name: "registry-admin", event: "workflow_dispatch", head_branch: "main", status: "queued", path: ".github/workflows/registry-admin.yml" }], MAIN), "e");
+  assert.equal(checkMain([ci(), { id: 22, name: "publish-swift", event: "workflow_dispatch", head_branch: "main", status: "completed", conclusion: "success", path: ".github/workflows/publish-swift.yml" }], MAIN).id, 10);
 });
 
 const gateRun = (over) => ({ id: 30, event: "workflow_dispatch", head_sha: MAIN, head_branch: "main", status: "completed", conclusion: "success", created_at: "2026-12-10T13:50:00Z", path: ".github/workflows/ci.yml", ...over });

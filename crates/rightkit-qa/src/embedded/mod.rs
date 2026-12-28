@@ -394,9 +394,9 @@ type CommandFn<R> = Box<dyn Fn(&AppHandle<R>, &str) -> Result<String, String> + 
 pub const SECRET_SELECTORS: &str = "input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],[data-rk-secret]";
 static MASKED_LAST: AtomicU64 = AtomicU64::new(0);
 
-/// Bytes that appear in every binary that compiles this module. `right-release` scans Mach-O and PE files
-/// for exactly this string and refuses to seal or upload a release or update tier build that has it.
-/// Keep it identical to `QA_CONTROL_MARKER` in `packages/release/qa-control-scan.mjs`.
+/// Bytes that appear in every binary that compiles this module. `right-package` and `right-upload` scan
+/// every program for exactly this string and refuse a build that has it.
+/// Keep it identical to `qaCode` in `r2-upload/qa.go`.
 pub const QA_CONTROL_MARKER: &str = "RIGHTKIT-QA-CONTROL-SERVER-PRESENT";
 
 /// The marker as a retained static. `#[used]` keeps the object in the compiler output and (via

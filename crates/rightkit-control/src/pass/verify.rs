@@ -28,8 +28,7 @@ const MAC_SECURE_ENCLAVE_KEY: [u8; 65] = [
 /// Linux journeys makes its own key in its own session and adds only the public half here, one entry
 /// per lane with a comment naming it; the private half never leaves that session. A lane that loses
 /// its session adds a new key and its old entry is removed. No Linux release may carry any of these:
-/// `@rightkit/release` (`linux-owner-key.json`, which lists the same keys) refuses to pack or publish
-/// a Linux artifact that contains one, and refuses one that lacks the owner's real Linux key.
+/// `right-upload` looks for each of them and refuses a release that contains one.
 #[cfg(target_os = "linux")]
 pub const LINUX_DEVELOPMENT_KEYS: &[[u8; 65]] = &[
     // CodeRight cloud

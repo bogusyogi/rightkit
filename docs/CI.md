@@ -333,7 +333,7 @@ gate report names it under "Now green" for removal in next commit.
 ## Publishing
 
 After a publish, refresh the record of what the registries serve and commit it: `node scripts/refresh-registry-record.mjs`
-(`--check` reports drift without writing). It sets `registry` in `packages/release/rightkit-versions.json` and its byte copy
+(`--check` reports drift without writing). It sets `registry` in `ci/published-versions.json` and its byte copy
 from npm and crates.io; the record had been edited by hand and had fallen behind (it said `@rightkit/release` 0.6.104 at 0.6.118).
 
 **Publishing route (Adrian, 2026-11-03, rightkit#1471; either host since 2026-11-10, rightkit#1559; confirmed 2026-12-18): local, from the Mac or the Dell with that host's warm cache, no CI.** `right-release publish-local npm --package
@@ -749,6 +749,6 @@ node scripts/ci/publish.mjs ledger D:/scratch/rk-receipt/publication-receipt.jso
 ```
 
 `ledger` rejects dry-run receipts & records only published, registry-verified rows through strict
-`recordPublished` into `packages/release/rightkit-versions.json` & consumer copies, then reads them
+`recordPublished` into `ci/published-versions.json` & consumer copies, then reads them
 back. Commit resulting ledger files through integration owner. Registry consumer receipts & contract
 closure evidence remain bound separately to exact published versions & hashes.

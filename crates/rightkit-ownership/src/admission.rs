@@ -1,5 +1,5 @@
 //! Ownership admission. Port of `OwnershipAdmission` in
-//! `packages/release/ownership-admission.mjs`.
+//! `ownership-admission.mjs` of `@rightkit/release`.
 //!
 //! Every admission re-authenticates inputs with an inventory worker, including cache
 //! hits. A verdict is reused only when the freshly computed six-binding cache key

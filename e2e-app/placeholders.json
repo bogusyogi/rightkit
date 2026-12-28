@@ -1,5 +1,5 @@
 {
-  "$comment": "What an app generated from this template must still replace or wire before it can ship. Shared capabilities are never placeholders: each one is an exact published pin. packages/release/template-contract.test.mjs fails when a listed marker is gone from its file, when the template carries a placeholder marker that is not listed, and when a declaredOnly owner is wired in source but still listed.",
+  "$comment": "What an app generated from this template must still replace or wire before it can ship. Shared capabilities are never placeholders: each one is an exact published pin. every entry is a real file in this folder.",
   "replace": [
     {
       "file": "src-tauri/tauri.conf.json",
@@ -9,7 +9,7 @@
     {
       "file": "src-tauri/tauri.conf.json",
       "marker": "PLACEHOLDER-REPLACE-WITH-SUITE-UPDATER-PUBKEY",
-      "with": "the suite updater public key, copied from a shipped app (never generate keys); right-release.config.json reads distribution.updaterPublicKey from this file"
+      "with": "the suite updater public key, copied from a shipped app (never generate keys); src-tauri/tauri.conf.json holds it"
     },
     {
       "file": "src-tauri/icons/README.md",

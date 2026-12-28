@@ -34,13 +34,15 @@ type Config struct {
 	Identity *Identity `json:"identity"` // made only on Windows
 }
 
+var errNotPinned = errors.New("not the pinned")
+
 // File is one file to place: downloaded from URL, or copied from From, which is already in the repository.
 type File struct {
 	Systems    []string `json:"systems"` // macos, windows, linux; empty is all of them
 	To         string   `json:"to"`
 	From       string   `json:"from"`
 	URL        string   `json:"url"`
-	SHA256     string   `json:"sha256"`     // of the download
+	SHA256     string   `json:"sha256"`     // of the download; with a member, one that was packed again may differ
 	Member     string   `json:"member"`     // its name inside the downloaded .tar.gz, .tgz, .zip or .nupkg
 	FileSHA256 string   `json:"fileSha256"` // of that member
 	Folder     string   `json:"folder"`     // instead of member: everything in this folder of the archive goes into to
@@ -205,7 +207,15 @@ func (s stager) place(f File, from, to string) error {
 	}
 	if f.URL != "" {
 		var err error
-		if from, err = s.download(f.URL, f.SHA256); err != nil {
+		from, err = s.download(f.URL, f.SHA256)
+		if errors.Is(err, errNotPinned) && f.Member != "" {
+			from, err = s.repacked(f)
+			if err == nil {
+				f.Member = "" // from is the member itself
+				f.SHA256 = f.FileSHA256
+			}
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -220,6 +230,10 @@ func (s stager) place(f File, from, to string) error {
 		defer file.Close()
 		return write(to, file, f.SHA256, mode)
 	}
+	return placeMember(f, from, to, mode)
+}
+
+func placeMember(f File, from, to string, mode fs.FileMode) error {
 	found := 0
 	err := members(from, func(name string, content io.Reader) error {
 		if name != f.Member {
@@ -260,15 +274,54 @@ func (s stager) download(address, sum string) (string, error) {
 	if have, err := hash(kept); err == nil && have == sum {
 		return kept, nil
 	}
+	return kept, s.fetch(address, kept, sum)
+}
+
+func (s stager) fetch(address, to, sum string) error {
 	response, err := s.client.Get(address)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s answered %s", address, response.Status)
+		return fmt.Errorf("%s answered %s", address, response.Status)
 	}
-	return kept, write(kept, response.Body, sum, 0o644)
+	return write(to, response.Body, sum, 0o644)
+}
+
+// repacked is for a site that packs its download again, so that the archive's hash changes and the file in it does not. The file's own hash
+// decides. The file is kept under that hash. An installer is not opened this way: 7-Zip gets only a download that is the pinned one.
+func (s stager) repacked(f File) (string, error) {
+	kept := filepath.Join(s.cache, f.FileSHA256)
+	if have, err := hash(kept); err == nil && have == f.FileSHA256 {
+		return kept, nil
+	}
+	folder, err := os.MkdirTemp("", "right-stage-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(folder)
+	archive := filepath.Join(folder, "archive")
+	if err := s.fetch(f.URL, archive, ""); err != nil {
+		return "", err
+	}
+	file, err := os.Open(archive)
+	if err != nil {
+		return "", err
+	}
+	start := make([]byte, 2)
+	_, err = io.ReadFull(file, start)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return "", err
+	}
+	if string(start) == "MZ" {
+		return "", errors.New("the download is an installer and not the pinned one, so it is not opened")
+	}
+	if err := placeMember(f, archive, kept, 0o644); err != nil {
+		return "", fmt.Errorf("the download is not the pinned one, and neither is what is in it: %w", err)
+	}
+	fmt.Printf("%s was packed again: its archive is not the pinned one, but %s in it is\n", f.URL, f.Member)
+	return kept, nil
 }
 
 // installerMembers opens a Windows installer with 7-Zip. The installer itself is never run.
@@ -379,7 +432,7 @@ func write(to string, content io.Reader, sum string, mode fs.FileMode) error {
 		return errors.New("is larger than 1 GiB")
 	}
 	if got := fmt.Sprintf("%x", seen.Sum(nil)); sum != "" && got != sum {
-		return fmt.Errorf("has the SHA-256 %s, not the pinned %s", got, sum)
+		return fmt.Errorf("has the SHA-256 %s, %w %s", got, errNotPinned, sum)
 	}
 	return errors.Join(os.Chmod(part.Name(), mode), os.Rename(part.Name(), to))
 }
