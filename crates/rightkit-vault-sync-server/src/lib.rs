@@ -17,6 +17,8 @@ pub mod auth;
 pub mod blobs;
 pub mod crypto;
 pub mod error;
+#[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
+pub mod selfhost;
 pub mod service;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
@@ -40,13 +42,20 @@ pub use crypto::{
     DalekVerifier, Ed25519StrictVector, Ed25519Verifier, WebAuthnAlg,
 };
 pub use error::{Result, ServerError};
+#[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
+pub use selfhost::{
+    parse_public_origin, serve as serve_selfhost, serve_with_clock as serve_selfhost_with_clock,
+    system_now_ms, ClockFn, ConfigError, NativeSyncService, RunningSelfHost, SelfHostConfig,
+    DEFAULT_COMPACT_HOURS, DEFAULT_SELFHOST_HOST, DEFAULT_SELFHOST_PORT, MAX_COMPACT_HOURS,
+    MIN_SYNC_JWT_SECRET_LEN,
+};
 pub use service::{
     apply_cors_headers, eval_cors_plan, is_within_quota_rank, parse_allowed_origin,
     parse_web_origins, AdmittedRecoverySession, AdmittedRoute, CheckpointListResponse,
     CheckpointPutResponse, CorsPlan, DeviceChallengeResponse, DeviceSessionResponse,
     EraseAccountResponse, FileDeleteResponse, FileListResponse, FileStoreResponse, HealthResponse,
-    HttpRequest, HttpResponse, LogOutcome, LogWrite, OwnerClaimResponse, PairCaller,
-    PairDeleteResponse, PairMessageWire, PairMessagesResponse, PairOpenResponse,
+    HealthV1Response, HttpRequest, HttpResponse, LogOutcome, LogWrite, OwnerClaimResponse,
+    PairCaller, PairDeleteResponse, PairMessageWire, PairMessagesResponse, PairOpenResponse,
     PairPostMessageResponse, RecoveryBundleResponse, RecoveryChallengeResponse,
     RecoveryEnrollResponse, RecoveryRegisterResponse, RecoverySessionResponse,
     RecoveryWebAuthnChallengeResponse, RosterAppendResponse, RosterListResponse, RouteHeaders,
@@ -58,8 +67,8 @@ pub use service::{
     MAX_PUSH_CIPHERTEXT_BYTES, MAX_ROSTER_ENTRY_BYTES, MAX_ROSTER_PAGE, MAX_SEQUENCE,
     PAGE_BYTE_BUDGET, PAIR_IP_PER_MIN, PAIR_LINGER_MS, PAIR_MAX_BODY_BYTES, PAIR_MAX_MESSAGES,
     PAIR_MAX_REQUEST_BYTES, PAIR_OPEN_MAX_BODY_BYTES, PAIR_OPEN_PER_ACCOUNT, PAIR_OPEN_PER_IP,
-    PAIR_REQUEST_PER_ACCOUNT, PAIR_REQUEST_PER_IP, PAIR_TTL_MS, PROTOCOL_V2, RATE_WINDOW_MS,
-    RECOVERY_BUNDLE_MAX_CHARS, RECOVERY_CHALLENGE_TTL_MS, RECOVERY_ENROLL_BYTES,
+    PAIR_REQUEST_PER_ACCOUNT, PAIR_REQUEST_PER_IP, PAIR_TTL_MS, PROTOCOL_V1, PROTOCOL_V2,
+    RATE_WINDOW_MS, RECOVERY_BUNDLE_MAX_CHARS, RECOVERY_CHALLENGE_TTL_MS, RECOVERY_ENROLL_BYTES,
     RECOVERY_IP_PER_MIN, RECOVERY_MAX_STATEMENTS, RECOVERY_MAX_STEP, RECOVERY_META_BYTES,
     RECOVERY_REGISTER_BYTES, RECOVERY_SESSION_TTL_MS, RECOVERY_SMALL_BODY_BYTES,
     RECOVERY_STATEMENT_BYTES, ROSTER_POST_MAX_BODY_BYTES,

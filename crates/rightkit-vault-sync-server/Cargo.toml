@@ -16,6 +16,13 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 default = []
 # Native SQLite storage backend sharing the exact v2_roster / v2_devices / v2_log schema with D1.
 sqlite = ["dep:rightkit-db"]
+# Native single-binary HTTP self-host carrier (axum + tokio + SQLite + FsBlobStore).
+selfhost = ["sqlite", "dep:tokio", "dep:axum", "dep:http"]
+
+[[bin]]
+name = "rightkit-vault-sync-server"
+path = "src/bin/rightkit-vault-sync-server.rs"
+required-features = ["selfhost"]
 
 [dependencies]
 rightkit-vault-sync = { version = "0.1.10", path = "../rightkit-vault-sync", default-features = false }
@@ -29,11 +36,15 @@ serde_json = "1"
 sha2 = "0.11"
 thiserror = "2"
 
-# Native WebAuthn SPKI verification (ES256 P-256 + RS256); wasm32 delegates to Cloudflare WebCrypto SubtleCrypto.
+# Native WebAuthn SPKI verification (ES256 P-256 + RS256) and optional self-host HTTP carrier;
+# wasm32 delegates WebAuthn/HTTP to Cloudflare Workers and pulls zero native runtime crates.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
 rsa = { version = "0.9", default-features = false, features = ["std", "pem", "sha2"] }
 sha2-rsa = { package = "sha2", version = "0.10", features = ["oid"] }
+tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "io-util"] }
+axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "tokio"] }
+http = { version = "1", optional = true }
 
 [lints.clippy]
 unwrap_used = "deny"
@@ -45,4 +56,4 @@ indexing_slicing = "deny"
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "pure async request handler and storage trait with no background threads, timers, listeners, or ambient clock reads; callers supply now_ms per request."
+continuous_reason = "library core is pure per-request async with no background work; optional selfhost feature owns caller-started HTTP listener (TcpListener + axum::serve), task-spawn (one server task, one scheduled housekeeping loop, and per-request spawn_blocking SQLite/crypto calls), timer (tokio::time::interval for periodic prune_housekeeping), and runtime-builder (#[tokio::main] in bin/rightkit-vault-sync-server.rs), all bounded by RunningSelfHost::shutdown() and OS signal handling."
