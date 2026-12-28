@@ -796,6 +796,7 @@ impl SyncRuntime {
     }
 
     fn run_once(&self) {
+        self.tell_revoked();
         let switches = self.host.switches();
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         let mut wiping = self.wiping().load(Ordering::SeqCst);
@@ -1288,6 +1289,61 @@ impl SyncRuntime {
         Ok(json!({ "installed": true }))
     }
 
+    fn deliver(&self, device: &str, notice: &[u8]) -> Delivery {
+        let told = json!({ "notice": b64(notice) });
+        match self.host.peer_json(device, "sync.wipe", &told) {
+            Ok(answer) if answer["outcome"] == "wiped" => Delivery::Wiped,
+            Ok(_) => Delivery::NotAccepted,
+            Err(_) => Delivery::Unreached,
+        }
+    }
+
+    fn untold(&self) -> PathBuf {
+        self.host.state_dir().join("untold")
+    }
+
+    /// Keeps the sealed notices for `device`, which [`SyncRuntime::tell_revoked`] carries to it.
+    fn keep_untold(&self, device: &str, notices: &[Vec<u8>]) -> Result<(), String> {
+        let notices: Vec<String> = notices.iter().map(|notice| b64(notice)).collect();
+        let name = rightkit_fs::digest::sha256_bytes(device.as_bytes());
+        let kept = json!({ "device": device, "notices": notices }).to_string();
+        rightkit_fs::ensure_private_dir(&self.untold()).map_err(|e| e.to_string())?;
+        rightkit_fs::atomic_write_private(&self.untold().join(name), kept.as_bytes())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Tries the wipe notices of the computers that did not answer their revoke, until each answers. The host may have taken such a
+    /// computer off its server, so the link is the only way left. No lock is held: two computers may be telling each other.
+    fn tell_revoked(&self) {
+        let Ok(kept) = std::fs::read_dir(self.untold()) else {
+            return;
+        };
+        for path in kept.flatten().map(|entry| entry.path()) {
+            let Some(kept) = std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            else {
+                continue;
+            };
+            let device = kept["device"].as_str().unwrap_or("");
+            // Refused under every key: it wiped before, or was approved again with a newer one.
+            let answered = kept["notices"].as_array().is_some_and(|notices| {
+                notices
+                    .iter()
+                    .filter_map(|notice| unb64(notice.as_str()?).ok())
+                    .map(|notice| self.deliver(device, &notice))
+                    .find(|answer| *answer != Delivery::NotAccepted)
+                    != Some(Delivery::Unreached)
+            });
+            if answered {
+                if let Err(error) = std::fs::remove_file(&path) {
+                    self.host
+                        .step_failed("sync.wipe_not_kept", &error.to_string());
+                }
+            }
+        }
+    }
+
     fn revoke(&self, params: &Value) -> Result<Value, Failure> {
         let device = need(params, "device")?;
         *self.approved.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1303,12 +1359,14 @@ impl SyncRuntime {
         let remote = Remote::of(self.host)?;
         let zone_keys = ZoneKeys::new(manager.clone(), self.keys().app(), REVOKED_ZONE)
             .map_err(|e| fail("sync_revoke_failed", e.to_string()))?;
+        let mut notices = Vec::new();
         let report = crate::revoke_device(
             &manager,
             &issuer,
             device,
             issued_at,
             |version, notice| {
+                notices.push(notice.to_vec());
                 let keys = Arc::new(KeysAt {
                     keys: zone_keys.clone(),
                     version,
@@ -1316,17 +1374,14 @@ impl SyncRuntime {
                 let zone = remote.sealed(REVOKED_ZONE, Arc::new(SyncKeys::new(keys)));
                 crate::publish_revocation(zone.as_ref(), device, version, notice).is_ok()
             },
-            |notice| match self.host.peer_json(
-                device,
-                "sync.wipe",
-                &json!({ "notice": b64(notice) }),
-            ) {
-                Ok(answer) if answer["outcome"] == "wiped" => Delivery::Wiped,
-                Ok(_) => Delivery::NotAccepted,
-                Err(_) => Delivery::Unreached,
-            },
+            |notice| self.deliver(device, notice),
         )
         .map_err(|e| fail("sync_revoke_failed", e.to_string()))?;
+        if !report.notified {
+            if let Err(error) = self.keep_untold(device, &notices) {
+                self.host.step_failed("sync.wipe_not_kept", &error);
+            }
+        }
         self.forget_running();
         Ok(
             json!({ "notified": report.notified, "published": report.published, "olderKeysMissing": report.older_keys_missing, "rotated": true, "next": "approve each other computer again for the new key" }),
