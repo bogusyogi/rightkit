@@ -52,6 +52,22 @@ it("refuses a chip whose chat changed instead of replacing it", async () => {
   expect(host.call).not.toHaveBeenCalled();
 });
 
+it.each(["refused", "expired"] as const)("keeps the chip and says so when the call is answered %s", async (state) => {
+  const host = client();
+  const { result } = renderHook(() => useChatCalls({ client: host }));
+  await act(async () => result.current.openPicker());
+  act(() => result.current.choose(callGroups(catalog, "")[0]!.options[0]!, false));
+  host.call.mockImplementation(async (r) => ({ callId: r.callId, state, body: "why" }));
+  let outcome: unknown;
+  await act(async () => void (outcome = await result.current.submit("my words")));
+  const [sent] = host.call.mock.calls[0]!;
+  expect(outcome).toEqual({ kind: "not_taken", callId: sent.callId, state });
+  expect(result.current.chip).toMatchObject({ title: "Audit" });
+  expect(result.current.cards).toMatchObject([{ state, body: "why" }]);
+  await act(async () => void (await result.current.submit("my words")));
+  expect(host.call.mock.calls[1]![0].callId).not.toBe(sent.callId);
+});
+
 it("keeps a reply on its own card", () => {
   const card: CallCard = { callId: "a", action: "run", target: { kind: "registered_agent", agent_id: "oracle", revision: 3 }, title: "Oracle", details: [], state: "expired", body: null };
   expect(applyCallUpdate(card, { callId: "b", state: "replied", body: "no" })).toBe(card);

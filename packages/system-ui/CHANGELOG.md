@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Additive. The phone access row and `setMode` carry `terminal`, the per-phone SSH terminal switch.
 
@@ -11,6 +11,7 @@
 - Added: `./chatCalls` (`useChatCalls`, `planSend`, `callGroups`, `applyCallUpdate`) and `./chatCallPicker` (`ChatCallPicker`, `ChatCallChip`, `ChatCallCard`, `opensCallPicker`): the `@` calls of a chat composer. Only a chip chosen in the picker plus the user's Send makes a call; the host passes every word.
 - Added: `./views/UsageGlimpse` and `./usageGlimpse`: usage of the logins in use with a list of every saved login, over the snapshot the host already holds. No fetch or poll of its own; unknown is shown as unknown.
 - Changed: `useChatState` no longer reads the inbox every 3 s. Message bodies are read only while the inbox is open: when it opens, when the `summary` generation changes, and every 30 s. Each read is single-flight. New optional `ChatClient` methods `summary`, `inboxPage` and `receipts`, and `inboxMore`, `loadMoreInbox` and `receiptUpdate` from the hook. A host without `summary` has no unread count while the inbox is closed.
+- `useChatCalls().submit` answers `not_taken` for a call answered `refused` or `expired`: the chip stays and the host keeps the draft.
 
 ## 0.3.2
 

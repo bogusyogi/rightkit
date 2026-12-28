@@ -170,7 +170,10 @@ export interface ChatCallClient {
 
 export type SubmitOutcome =
   | Extract<SendPlan, { kind: "message" | "refused" }>
+  /** The call is under way or answered; the chip is cleared and the host drops the draft. */
   | { kind: "called"; callId: string }
+  /** The call was answered `refused` or `expired`: the words were not taken. The chip stays and the card says why. */
+  | { kind: "not_taken"; callId: string; state: "refused" | "expired" }
   /** The call's fate is not known; sending the same again reuses its id. */
   | { kind: "unknown"; callId: string }
   | { kind: "busy" };
@@ -179,7 +182,8 @@ const NOTHING: ChatCallCatalog = { sessions: [], models: [], agents: [] };
 
 /**
  * The composer's call state. `submit` is for the user's explicit Send only; the host sends a `message` outcome
- * through its usual send, and keeps the draft unless the outcome is `message` or `called`.
+ * through its usual send, and keeps the draft unless the outcome is `message` or `called`. After `not_taken` the
+ * same Send is a new call, with a new id; after `unknown` it reuses the id.
  */
 export function useChatCalls({ client }: { client: ChatCallClient }) {
   const [open, setOpen] = useState(false);
@@ -231,6 +235,7 @@ export function useChatCalls({ client }: { client: ChatCallClient }) {
       update(first);
       if (first.state !== "unknown") {
         unsettled.current = null;
+        if (first.state === "refused" || first.state === "expired") return { kind: "not_taken", callId, state: first.state };
         setChip(null);
         return { kind: "called", callId };
       }
