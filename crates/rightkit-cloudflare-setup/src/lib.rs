@@ -29,7 +29,8 @@ pub mod spec;
 
 pub use api::{
     CloudflareAccount, CloudflareApiClient, CreatedTurnKey, D1DatabaseInfo, TurnKeyInfo,
-    WorkerScriptSummary, WorkerSettings, DEFAULT_API_BASE_URL, DEFAULT_TURN_BASE_URL,
+    UploadWorkerRequest, WorkerScriptSummary, WorkerSettings, DEFAULT_API_BASE_URL,
+    DEFAULT_TURN_BASE_URL,
 };
 pub use auth::{CloudflareAuthConfig, CloudflareSession, CLOUDFLARE_DEFAULT_SCOPES};
 pub use error::SetupError;
@@ -38,7 +39,7 @@ pub use spec::{
     sha256_hex, D1BindingSpec, DurableObjectBinding, DurableObjectMigration, PinnedWorkerFile,
     R2BindingSpec, RenamedClass, SecretPolicy, SecretSource, SecretSpec, SetupPlan, SqlMigration,
     TurnKeySpec, WorkerBundle, WorkerModulePart, WorkerSpec, MANAGED_TURN_KEY_UID_BINDING,
-    OWNERSHIP_BINDING_NAME,
+    OWNERSHIP_BINDING_NAME, PENDING_TURN_KEY_UID_BINDING, PREVIOUS_TURN_KEY_UID_BINDING,
 };
 
 #[cfg(test)]

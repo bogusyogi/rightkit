@@ -11,7 +11,7 @@ use rightkit_oauth::OAuthError;
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum SetupError {
-    /// Caller supplied an invalid configuration, resource name, or plan.
+    /// Caller supplied an invalid configuration, resource name, account ID, or plan.
     InvalidConfig(String),
     /// A Worker bundle failed SHA-256 integrity or structure validation before upload.
     BundleIntegrity(String),
@@ -26,7 +26,14 @@ pub enum SetupError {
         code: Option<i64>,
         message: String,
     },
-    /// The sign-in or token lacks a required permission for the requested operation.
+    /// The Cloudflare sign-in or bearer token was rejected as expired or invalid (HTTP 401).
+    Unauthorized {
+        operation: String,
+        status: u16,
+        code: Option<i64>,
+        message: String,
+    },
+    /// The sign-in is valid but lacks permission for the requested operation (HTTP 403).
     MissingPermission {
         operation: String,
         status: u16,
@@ -54,7 +61,7 @@ pub enum SetupError {
     MultipleAccounts {
         accounts: Vec<(String, String)>,
     },
-    /// A newly created TURN key failed live credential verification; the old key was not deleted.
+    /// A newly created TURN key failed live credential verification; Worker secrets and old key were not replaced.
     TurnVerificationFailed {
         message: String,
     },
@@ -84,6 +91,21 @@ impl fmt::Display for SetupError {
                 None => write!(
                     f,
                     "Cloudflare API error during {operation} (HTTP {status}): {message}"
+                ),
+            },
+            Self::Unauthorized {
+                operation,
+                status,
+                code,
+                message,
+            } => match code {
+                Some(c) => write!(
+                    f,
+                    "Cloudflare sign-in is expired or invalid during {operation} (HTTP {status}, code {c}): {message}"
+                ),
+                None => write!(
+                    f,
+                    "Cloudflare sign-in is expired or invalid during {operation} (HTTP {status}): {message}"
                 ),
             },
             Self::MissingPermission {

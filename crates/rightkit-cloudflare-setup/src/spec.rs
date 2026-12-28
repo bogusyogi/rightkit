@@ -14,8 +14,22 @@ use crate::error::SetupError;
 
 /// Plain-text binding written alongside the Worker script tag as defense-in-depth ownership proof.
 pub const OWNERSHIP_BINDING_NAME: &str = "RIGHTKIT_SETUP_OWNER";
-/// Plain-text binding recording the public UID of a TURN key created by this crate (never the secret token).
+/// Plain-text binding recording the public UID of a verified TURN key created by this crate (never the secret token).
 pub const MANAGED_TURN_KEY_UID_BINDING: &str = "RIGHTKIT_MANAGED_TURN_KEY_ID";
+/// Plain-text binding recording a newly created TURN key UID while its secrets are being installed.
+pub const PENDING_TURN_KEY_UID_BINDING: &str = "RIGHTKIT_PENDING_TURN_KEY_ID";
+/// Plain-text binding recording a retired crate-created TURN key UID awaiting deletion.
+pub const PREVIOUS_TURN_KEY_UID_BINDING: &str = "RIGHTKIT_PREVIOUS_TURN_KEY_ID";
+
+pub(crate) fn is_reserved_binding_name(name: &str) -> bool {
+    matches!(
+        name,
+        OWNERSHIP_BINDING_NAME
+            | MANAGED_TURN_KEY_UID_BINDING
+            | PENDING_TURN_KEY_UID_BINDING
+            | PREVIOUS_TURN_KEY_UID_BINDING
+    )
+}
 
 /// Complete Cloudflare setup plan for one or more Workers.
 #[derive(Clone, Debug)]
@@ -36,6 +50,9 @@ impl SetupPlan {
     /// Validate plan-level and per-Worker invariants before making any network calls.
     pub fn validate(&self) -> Result<(), SetupError> {
         validate_tag(&self.owner_tag)?;
+        if let Some(acct) = &self.account_id {
+            validate_account_id(acct)?;
+        }
         if self.workers.is_empty() {
             return Err(SetupError::InvalidConfig(
                 "setup plan must declare at least one Worker".into(),
@@ -100,10 +117,11 @@ impl WorkerSpec {
             }
             let mut mig_names = BTreeSet::new();
             for m in &d1.migrations {
-                if m.name.trim().is_empty() || m.sql.trim().is_empty() {
+                validate_migration_name(&m.name)?;
+                if m.sql.trim().is_empty() {
                     return Err(SetupError::InvalidConfig(format!(
-                        "empty D1 migration on Worker \"{}\"",
-                        self.name
+                        "empty D1 migration SQL for \"{}\" on Worker \"{}\"",
+                        m.name, self.name
                     )));
                 }
                 if !mig_names.insert(m.name.as_str()) {
@@ -141,7 +159,7 @@ impl WorkerSpec {
         }
         for var_name in self.vars.keys() {
             validate_binding_name(var_name)?;
-            if var_name == OWNERSHIP_BINDING_NAME || var_name == MANAGED_TURN_KEY_UID_BINDING {
+            if is_reserved_binding_name(var_name) {
                 return Err(SetupError::InvalidConfig(format!(
                     "var name \"{var_name}\" is reserved for rightkit-cloudflare-setup ownership tracking"
                 )));
@@ -474,6 +492,40 @@ pub(crate) fn is_hex_64_lower(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(crate) fn validate_account_id(account_id: &str) -> Result<(), SetupError> {
+    if account_id.is_empty() || account_id.len() > 64 {
+        return Err(SetupError::InvalidConfig(
+            "account_id must be 1..=64 ASCII characters".into(),
+        ));
+    }
+    if !account_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(SetupError::InvalidConfig(format!(
+            "account_id \"{account_id}\" contains invalid path characters"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_migration_name(name: &str) -> Result<(), SetupError> {
+    if name.is_empty() || name.len() > 128 {
+        return Err(SetupError::InvalidConfig(format!(
+            "D1 migration name \"{name}\" must be 1..=128 characters"
+        )));
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(SetupError::InvalidConfig(format!(
+            "D1 migration name \"{name}\" must contain only [A-Za-z0-9._-]"
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_tag(tag: &str) -> Result<(), SetupError> {

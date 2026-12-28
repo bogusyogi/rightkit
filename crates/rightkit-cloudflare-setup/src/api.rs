@@ -4,7 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use rightkit_http::{Client, ClientConfig, Method, Multipart, Request, Response, Secret};
+use rightkit_http::{
+    percent_encode_component, Client, ClientConfig, Method, Multipart, Request, Response, Secret,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -13,6 +15,9 @@ use crate::spec::{DurableObjectMigration, WorkerBundle};
 
 pub const DEFAULT_API_BASE_URL: &str = "https://api.cloudflare.com/client/v4";
 pub const DEFAULT_TURN_BASE_URL: &str = "https://rtc.live.cloudflare.com/v1/turn/keys";
+
+const MAX_LIST_PAGES: u32 = 100;
+const LIST_PER_PAGE: u32 = 100;
 
 /// Cloudflare account returned by `GET /accounts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +104,19 @@ struct CfEnvelope<T> {
     success: Option<bool>,
     result: Option<T>,
     #[serde(default)]
+    result_info: Option<CfResultInfo>,
+    #[serde(default)]
     errors: Option<Vec<CfErrorItem>>,
+}
+
+#[derive(Deserialize, Default)]
+struct CfResultInfo {
+    #[serde(default)]
+    page: Option<u32>,
+    #[serde(default)]
+    total_pages: Option<u32>,
+    #[serde(default)]
+    cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +125,17 @@ struct CfErrorItem {
     code: Option<i64>,
     #[serde(default)]
     message: Option<String>,
+}
+
+/// Parameters for [`CloudflareApiClient::upload_worker`].
+pub struct UploadWorkerRequest<'a> {
+    pub account_id: &'a str,
+    pub worker_name: &'a str,
+    pub bundle: &'a WorkerBundle,
+    pub bindings: &'a [Value],
+    pub tags: &'a [String],
+    pub migration: Option<&'a Value>,
+    pub preserve_secrets: bool,
 }
 
 /// Low-level direct Cloudflare API client.
@@ -148,7 +176,7 @@ impl CloudflareApiClient {
         format!("{}{path}", self.api_base_url)
     }
 
-    fn send_json_req<T: for<'de> Deserialize<'de>>(
+    fn send_json_with_info<T: for<'de> Deserialize<'de>>(
         &self,
         token: &Secret,
         method: Method,
@@ -156,7 +184,7 @@ impl CloudflareApiClient {
         body: Option<&Value>,
         operation: &str,
         extra_redactions: &[&str],
-    ) -> Result<T, SetupError> {
+    ) -> Result<(T, Option<CfResultInfo>), SetupError> {
         let mut req = Request::new(method, self.url(path))
             .bearer(token.expose())
             .header("Accept", "application/json");
@@ -169,13 +197,26 @@ impl CloudflareApiClient {
             req = req.json(payload)?;
         }
         let resp = self.http.send_any(&req)?;
-        parse_cf_envelope(resp, operation)
+        parse_cf_envelope_with_info(resp, operation)
     }
 
+    fn send_json_req<T: for<'de> Deserialize<'de>>(
+        &self,
+        token: &Secret,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        operation: &str,
+        extra_redactions: &[&str],
+    ) -> Result<T, SetupError> {
+        let (result, _) =
+            self.send_json_with_info(token, method, path, body, operation, extra_redactions)?;
+        Ok(result)
+    }
+
+    /// List every Cloudflare account accessible to `token`, following all pages.
     pub fn list_accounts(&self, token: &Secret) -> Result<Vec<CloudflareAccount>, SetupError> {
-        let items: Option<Vec<CloudflareAccount>> =
-            self.send_json_req(token, Method::Get, "/accounts", None, "list accounts", &[])?;
-        Ok(items.unwrap_or_default())
+        self.collect_paged(token, "/accounts", "list accounts")
     }
 
     pub fn get_workers_subdomain(
@@ -194,7 +235,8 @@ impl CloudflareApiClient {
         struct SubResult {
             subdomain: Option<String>,
         }
-        let sub: SubResult = parse_cf_envelope(resp, "get workers.dev subdomain")?;
+        let (sub, _) =
+            parse_cf_envelope_with_info::<SubResult>(resp, "get workers.dev subdomain")?;
         Ok(sub.subdomain.filter(|s| !s.trim().is_empty()))
     }
 
@@ -254,7 +296,7 @@ impl CloudflareApiClient {
             #[serde(default)]
             compatibility_flags: Option<Vec<String>>,
         }
-        let raw: RawSettings = parse_cf_envelope(
+        let (raw, _) = parse_cf_envelope_with_info::<RawSettings>(
             resp,
             &format!("get Worker settings for \"{worker_name}\""),
         )?;
@@ -267,38 +309,31 @@ impl CloudflareApiClient {
     }
 
     /// Upload a prebuilt ESM/Wasm Worker bundle with metadata, bindings, tags, and optional DO migrations.
-    #[allow(clippy::too_many_arguments)]
     pub fn upload_worker(
         &self,
         token: &Secret,
-        account_id: &str,
-        worker_name: &str,
-        bundle: &WorkerBundle,
-        bindings: &[Value],
-        tags: &[String],
-        migration: Option<&Value>,
-        preserve_secrets: bool,
+        params: &UploadWorkerRequest<'_>,
     ) -> Result<(), SetupError> {
         let mut metadata = json!({
-            "main_module": bundle.main_module,
-            "compatibility_date": bundle.compatibility_date,
-            "bindings": bindings,
-            "tags": tags,
+            "main_module": params.bundle.main_module,
+            "compatibility_date": params.bundle.compatibility_date,
+            "bindings": params.bindings,
+            "tags": params.tags,
         });
-        if !bundle.compatibility_flags.is_empty() {
+        if !params.bundle.compatibility_flags.is_empty() {
             if let Some(obj) = metadata.as_object_mut() {
                 obj.insert(
                     "compatibility_flags".to_owned(),
-                    json!(bundle.compatibility_flags),
+                    json!(params.bundle.compatibility_flags),
                 );
             }
         }
-        if preserve_secrets {
+        if params.preserve_secrets {
             if let Some(obj) = metadata.as_object_mut() {
                 obj.insert("keep_bindings".to_owned(), json!(["secret_text"]));
             }
         }
-        if let Some(mig) = migration {
+        if let Some(mig) = params.migration {
             if let Some(obj) = metadata.as_object_mut() {
                 obj.insert("migrations".to_owned(), mig.clone());
             }
@@ -313,7 +348,7 @@ impl CloudflareApiClient {
             "application/json",
             metadata_bytes,
         );
-        for part in &bundle.parts {
+        for part in &params.bundle.parts {
             form = form.file_bytes(
                 &part.name,
                 &part.name,
@@ -323,13 +358,17 @@ impl CloudflareApiClient {
         }
 
         let req = Request::put(self.url(&format!(
-            "/accounts/{account_id}/workers/scripts/{worker_name}"
+            "/accounts/{}/workers/scripts/{}",
+            params.account_id, params.worker_name
         )))
         .bearer(token.expose())
         .header("Accept", "application/json")
         .multipart(form)?;
         let resp = self.http.send_any(&req)?;
-        let _: Value = parse_cf_envelope(resp, &format!("upload Worker \"{worker_name}\""))?;
+        let (_, _) = parse_cf_envelope_with_info::<Value>(
+            resp,
+            &format!("upload Worker \"{}\"", params.worker_name),
+        )?;
         Ok(())
     }
 
@@ -366,8 +405,10 @@ impl CloudflareApiClient {
         .header("Accept", "application/json")
         .multipart(form)?;
         let resp = self.http.send_any(&req)?;
-        let _: Value =
-            parse_cf_envelope(resp, &format!("patch Worker settings for \"{worker_name}\""))?;
+        let (_, _) = parse_cf_envelope_with_info::<Value>(
+            resp,
+            &format!("patch Worker settings for \"{worker_name}\""),
+        )?;
         Ok(())
     }
 
@@ -480,6 +521,7 @@ impl CloudflareApiClient {
         Ok(())
     }
 
+    /// List every D1 database in the account, following all pages.
     pub fn list_d1_databases(
         &self,
         token: &Secret,
@@ -490,16 +532,12 @@ impl CloudflareApiClient {
             uuid: String,
             name: String,
         }
-        let items: Option<Vec<RawDb>> = self.send_json_req(
+        let items: Vec<RawDb> = self.collect_paged(
             token,
-            Method::Get,
             &format!("/accounts/{account_id}/d1/database"),
-            None,
             "list D1 databases",
-            &[],
         )?;
         Ok(items
-            .unwrap_or_default()
             .into_iter()
             .map(|d| D1DatabaseInfo {
                 uuid: d.uuid,
@@ -534,6 +572,23 @@ impl CloudflareApiClient {
         })
     }
 
+    pub fn delete_d1_database(
+        &self,
+        token: &Secret,
+        account_id: &str,
+        database_uuid: &str,
+    ) -> Result<(), SetupError> {
+        let _: Value = self.send_json_req(
+            token,
+            Method::Delete,
+            &format!("/accounts/{account_id}/d1/database/{database_uuid}"),
+            None,
+            "delete D1 database",
+            &[],
+        )?;
+        Ok(())
+    }
+
     pub fn query_d1(
         &self,
         token: &Secret,
@@ -558,30 +613,45 @@ impl CloudflareApiClient {
         )
     }
 
+    /// List every R2 bucket in the account, following cursor pagination.
     pub fn list_r2_buckets(
         &self,
         token: &Secret,
         account_id: &str,
     ) -> Result<Vec<String>, SetupError> {
-        let result: Value = self.send_json_req(
-            token,
-            Method::Get,
-            &format!("/accounts/{account_id}/r2/buckets"),
-            None,
-            "list R2 buckets",
-            &[],
-        )?;
-        let list = if let Some(arr) = result.as_array() {
-            arr
-        } else if let Some(arr) = result.get("buckets").and_then(Value::as_array) {
-            arr
-        } else {
-            return Ok(Vec::new());
-        };
-        Ok(list
-            .iter()
-            .filter_map(|item| item.get("name").and_then(Value::as_str).map(str::to_owned))
-            .collect())
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_LIST_PAGES {
+            let path = match &cursor {
+                None => format!("/accounts/{account_id}/r2/buckets?per_page={LIST_PER_PAGE}"),
+                Some(c) => format!(
+                    "/accounts/{account_id}/r2/buckets?per_page={LIST_PER_PAGE}&cursor={}",
+                    percent_encode_component(c)
+                ),
+            };
+            let (result, info): (Value, Option<CfResultInfo>) =
+                self.send_json_with_info(token, Method::Get, &path, None, "list R2 buckets", &[])?;
+            let list = if let Some(arr) = result.as_array() {
+                arr
+            } else if let Some(arr) = result.get("buckets").and_then(Value::as_array) {
+                arr
+            } else {
+                break;
+            };
+            for item in list {
+                if let Some(name) = item.get("name").and_then(Value::as_str) {
+                    all.push(name.to_owned());
+                }
+            }
+            let next_cursor = info
+                .and_then(|i| i.cursor)
+                .filter(|c| !c.trim().is_empty());
+            match next_cursor {
+                Some(next) if cursor.as_deref() != Some(next.as_str()) => cursor = Some(next),
+                _ => break,
+            }
+        }
+        Ok(all)
     }
 
     pub fn create_r2_bucket(
@@ -602,6 +672,24 @@ impl CloudflareApiClient {
         Ok(())
     }
 
+    pub fn delete_r2_bucket(
+        &self,
+        token: &Secret,
+        account_id: &str,
+        name: &str,
+    ) -> Result<(), SetupError> {
+        let _: Value = self.send_json_req(
+            token,
+            Method::Delete,
+            &format!("/accounts/{account_id}/r2/buckets/{name}"),
+            None,
+            &format!("delete R2 bucket \"{name}\""),
+            &[],
+        )?;
+        Ok(())
+    }
+
+    /// List every Realtime TURN key in the account, following all pages.
     pub fn list_turn_keys(
         &self,
         token: &Secret,
@@ -612,16 +700,12 @@ impl CloudflareApiClient {
             uid: String,
             name: String,
         }
-        let items: Option<Vec<RawTurnKey>> = self.send_json_req(
+        let items: Vec<RawTurnKey> = self.collect_paged(
             token,
-            Method::Get,
             &format!("/accounts/{account_id}/realtime/turn_keys"),
-            None,
             "list Realtime TURN keys",
-            &[],
         )?;
         Ok(items
-            .unwrap_or_default()
             .into_iter()
             .map(|k| TurnKeyInfo {
                 uid: k.uid,
@@ -725,6 +809,30 @@ impl CloudflareApiClient {
         }
         Ok(())
     }
+
+    fn collect_paged<T: for<'de> Deserialize<'de>>(
+        &self,
+        token: &Secret,
+        base_path: &str,
+        operation: &str,
+    ) -> Result<Vec<T>, SetupError> {
+        let mut all = Vec::new();
+        for page in 1..=MAX_LIST_PAGES {
+            let sep = if base_path.contains('?') { '&' } else { '?' };
+            let path = format!("{base_path}{sep}page={page}&per_page={LIST_PER_PAGE}");
+            let (batch, info): (Option<Vec<T>>, Option<CfResultInfo>) =
+                self.send_json_with_info(token, Method::Get, &path, None, operation, &[])?;
+            let items = batch.unwrap_or_default();
+            let got_any = !items.is_empty();
+            all.extend(items);
+            let total_pages = info.as_ref().and_then(|i| i.total_pages).unwrap_or(1);
+            let current_page = info.as_ref().and_then(|i| i.page).unwrap_or(page);
+            if !got_any || current_page >= total_pages {
+                break;
+            }
+        }
+        Ok(all)
+    }
 }
 
 impl Default for CloudflareApiClient {
@@ -734,23 +842,34 @@ impl Default for CloudflareApiClient {
 }
 
 /// Build the Cloudflare Workers `migrations` metadata JSON for pending Durable Object migrations.
+///
+/// Refuses with [`SetupError::InvalidConfig`] if the deployed Worker carries a `migration_tag`
+/// that does not appear in `migrations` (e.g. an older client meeting a newer Worker), rather
+/// than replaying migrations from step 0.
 pub(crate) fn encode_pending_do_migrations(
     current_tag: Option<&str>,
     migrations: &[DurableObjectMigration],
-) -> Option<Value> {
+) -> Result<Option<Value>, SetupError> {
     if migrations.is_empty() {
-        return None;
+        return Ok(None);
     }
     let start_idx = match current_tag {
         None => 0,
         Some(tag) => match migrations.iter().position(|m| m.tag == tag) {
             Some(pos) => pos.saturating_add(1),
-            None => 0,
+            None => {
+                return Err(SetupError::InvalidConfig(format!(
+                    "deployed Worker has unknown Durable Object migration tag \"{tag}\" not present in plan; refusing to replay migrations from step 0"
+                )));
+            }
         },
     };
-    let pending = migrations.get(start_idx..)?;
-    let first = pending.first()?;
-    let last = pending.last()?;
+    let Some(pending) = migrations.get(start_idx..) else {
+        return Ok(None);
+    };
+    let (Some(first), Some(last)) = (pending.first(), pending.last()) else {
+        return Ok(None);
+    };
     if pending.len() == 1 {
         let mut obj = serde_json::Map::new();
         if let Some(old) = current_tag {
@@ -758,7 +877,7 @@ pub(crate) fn encode_pending_do_migrations(
         }
         obj.insert("new_tag".to_owned(), json!(first.tag));
         insert_migration_step_fields(&mut obj, first);
-        Some(Value::Object(obj))
+        Ok(Some(Value::Object(obj)))
     } else {
         let mut obj = serde_json::Map::new();
         if let Some(old) = current_tag {
@@ -774,7 +893,7 @@ pub(crate) fn encode_pending_do_migrations(
             })
             .collect();
         obj.insert("steps".to_owned(), Value::Array(steps));
-        Some(Value::Object(obj))
+        Ok(Some(Value::Object(obj)))
     }
 }
 
@@ -799,10 +918,10 @@ fn insert_migration_step_fields(
     }
 }
 
-fn parse_cf_envelope<T: for<'de> Deserialize<'de>>(
+fn parse_cf_envelope_with_info<T: for<'de> Deserialize<'de>>(
     resp: Response,
     operation: &str,
-) -> Result<T, SetupError> {
+) -> Result<(T, Option<CfResultInfo>), SetupError> {
     let status = resp.status;
     let envelope: Option<CfEnvelope<T>> = serde_json::from_slice(&resp.body).ok();
     let ok_http = (200..300).contains(&status);
@@ -811,11 +930,10 @@ fn parse_cf_envelope<T: for<'de> Deserialize<'de>>(
         let cf_success = env.success.unwrap_or(ok_http);
         if ok_http && cf_success {
             if let Some(result) = env.result {
-                return Ok(result);
+                return Ok((result, env.result_info));
             }
-            // Some endpoints return `{"success": true, "result": null}` for DELETE/PUT.
             if let Ok(null_val) = serde_json::from_value(Value::Null) {
-                return Ok(null_val);
+                return Ok((null_val, env.result_info));
             }
         }
         let first_err = env.errors.as_deref().and_then(|list| list.first());
@@ -841,8 +959,13 @@ fn classify_cf_error(
     message: String,
 ) -> SetupError {
     let lower = message.to_ascii_lowercase();
+    // Paid-plan / activation signals:
+    // - HTTP 402 Payment Required (RFC 9110)
+    // - Cloudflare R2 API code 10042 ("Please enable R2 through the Cloudflare Dashboard";
+    //   requires onboarding/payment method on Cloudflare before bucket creation)
+    // - Explicit paid-plan / billing / free-plan-limit text returned by Workers/D1/R2 APIs
     let paid_signal = status == 402
-        || matches!(code, Some(10042 | 10074 | 10085 | 10097))
+        || code == Some(10042)
         || lower.contains("paid plan")
         || lower.contains("workers paid")
         || lower.contains("upgrade your plan")
@@ -858,7 +981,16 @@ fn classify_cf_error(
         };
     }
 
-    if status == 401 || status == 403 || matches!(code, Some(9109 | 10000)) {
+    // Separate expired/invalid sign-in (401) from valid sign-in lacking a scope/permission (403).
+    if status == 401 {
+        return SetupError::Unauthorized {
+            operation: operation.to_owned(),
+            status,
+            code,
+            message,
+        };
+    }
+    if status == 403 || code == Some(9109) {
         return SetupError::MissingPermission {
             operation: operation.to_owned(),
             status,

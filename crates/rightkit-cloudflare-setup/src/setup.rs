@@ -7,12 +7,15 @@ use rightkit_http::Secret;
 use serde_json::{json, Value};
 
 use crate::api::{
-    encode_pending_do_migrations, CloudflareAccount, CloudflareApiClient, WorkerSettings,
+    encode_pending_do_migrations, CloudflareAccount, CloudflareApiClient, D1DatabaseInfo,
+    UploadWorkerRequest, WorkerSettings,
 };
 use crate::error::SetupError;
 use crate::spec::{
-    D1BindingSpec, R2BindingSpec, SecretPolicy, SecretSource, SetupPlan, TurnKeySpec, WorkerSpec,
-    MANAGED_TURN_KEY_UID_BINDING, OWNERSHIP_BINDING_NAME,
+    is_reserved_binding_name, sha256_hex, validate_account_id, validate_binding_name,
+    validate_tag, validate_worker_name, D1BindingSpec, R2BindingSpec, SecretPolicy, SecretSource,
+    SetupPlan, TurnKeySpec, WorkerSpec, MANAGED_TURN_KEY_UID_BINDING, OWNERSHIP_BINDING_NAME,
+    PENDING_TURN_KEY_UID_BINDING, PREVIOUS_TURN_KEY_UID_BINDING,
 };
 
 /// Result for one provisioned Worker.
@@ -114,8 +117,8 @@ impl<'a> CloudflareSetupClient<'a> {
             }
         }
 
-        // Pre-verify every target Worker name BEFORE creating any D1/R2 resources so a foreign Worker
-        // stops the run cleanly with zero side effects.
+        // Pre-verify every target Worker name and Durable Object migration tag BEFORE creating any
+        // D1/R2 resources so a foreign Worker or unknown migration tag stops with zero side effects.
         let mut target_existing_settings: BTreeMap<String, Option<WorkerSettings>> = BTreeMap::new();
         for worker in &plan.workers {
             let settings = self
@@ -129,28 +132,34 @@ impl<'a> CloudflareSetupClient<'a> {
                     });
                 }
             }
+            let current_mig_tag = script_migration_tags
+                .get(&worker.name)
+                .and_then(|t| t.as_deref());
+            let _ = encode_pending_do_migrations(
+                current_mig_tag,
+                &worker.durable_object_migrations,
+            )?;
             target_existing_settings.insert(worker.name.clone(), settings);
         }
 
         let mut outcomes = Vec::with_capacity(plan.workers.len());
         for worker in &plan.workers {
-            let existing = target_existing_settings
-                .remove(&worker.name)
-                .flatten();
+            let existing = target_existing_settings.remove(&worker.name).flatten();
             let current_mig_tag = script_migration_tags
                 .get(&worker.name)
                 .and_then(|t| t.as_deref());
             let outcome = self.apply_one_worker(
                 token,
-                &account_id,
-                &plan.owner_tag,
-                workers_subdomain.as_deref(),
-                worker,
-                existing,
-                current_mig_tag,
-                &tagged_worker_settings,
+                &WorkerApplyCtx {
+                    account_id: &account_id,
+                    owner_tag: &plan.owner_tag,
+                    workers_subdomain: workers_subdomain.as_deref(),
+                    worker,
+                    existing_settings: existing,
+                    current_migration_tag: current_mig_tag,
+                    tagged_workers: &tagged_worker_settings,
+                },
             )?;
-            // Refresh tagged settings cache so subsequent Workers in the same plan see updated bindings.
             if let Some(updated) =
                 self.api
                     .get_worker_settings(token, &account_id, &worker.name)?
@@ -180,11 +189,12 @@ impl<'a> CloudflareSetupClient<'a> {
         worker_name: &str,
         updates: &BTreeMap<String, Option<String>>,
     ) -> Result<(), SetupError> {
-        crate::spec::validate_tag(owner_tag)?;
-        crate::spec::validate_worker_name(worker_name)?;
+        validate_account_id(account_id)?;
+        validate_tag(owner_tag)?;
+        validate_worker_name(worker_name)?;
         for key in updates.keys() {
-            crate::spec::validate_binding_name(key)?;
-            if key == OWNERSHIP_BINDING_NAME || key == MANAGED_TURN_KEY_UID_BINDING {
+            validate_binding_name(key)?;
+            if is_reserved_binding_name(key) {
                 return Err(SetupError::InvalidConfig(format!(
                     "cannot modify reserved ownership binding \"{key}\""
                 )));
@@ -212,7 +222,6 @@ impl<'a> CloudflareSetupClient<'a> {
             .bindings
             .into_iter()
             .filter(|b| {
-                // Keep non-secret bindings (secrets are preserved via keep_bindings: ["secret_text"]).
                 let btype = b.get("type").and_then(Value::as_str);
                 if btype == Some("secret_text") {
                     return false;
@@ -251,8 +260,9 @@ impl<'a> CloudflareSetupClient<'a> {
         owner_tag: &str,
         worker_name: &str,
     ) -> Result<bool, SetupError> {
-        crate::spec::validate_tag(owner_tag)?;
-        crate::spec::validate_worker_name(worker_name)?;
+        validate_account_id(account_id)?;
+        validate_tag(owner_tag)?;
+        validate_worker_name(worker_name)?;
         let Some(existing) = self
             .api
             .get_worker_settings(token, account_id, worker_name)?
@@ -276,11 +286,7 @@ impl<'a> CloudflareSetupClient<'a> {
     ) -> Result<String, SetupError> {
         if let Some(id) = explicit {
             let trimmed = id.trim();
-            if trimmed.is_empty() {
-                return Err(SetupError::InvalidConfig(
-                    "explicit account_id must not be empty".into(),
-                ));
-            }
+            validate_account_id(trimmed)?;
             return Ok(trimmed.to_owned());
         }
         let accounts = self.api.list_accounts(token)?;
@@ -291,7 +297,10 @@ impl<'a> CloudflareSetupClient<'a> {
                 code: None,
                 message: "no Cloudflare accounts are accessible to this sign-in".into(),
             }),
-            [only] => Ok(only.id.clone()),
+            [only] => {
+                validate_account_id(&only.id)?;
+                Ok(only.id.clone())
+            }
             many => Err(SetupError::MultipleAccounts {
                 accounts: many
                     .iter()
@@ -301,68 +310,151 @@ impl<'a> CloudflareSetupClient<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_one_worker(
         &self,
         token: &Secret,
-        account_id: &str,
-        owner_tag: &str,
-        workers_subdomain: Option<&str>,
-        worker: &WorkerSpec,
-        existing_settings: Option<WorkerSettings>,
-        current_migration_tag: Option<&str>,
-        tagged_workers: &BTreeMap<String, WorkerSettings>,
+        ctx: &WorkerApplyCtx<'_>,
     ) -> Result<WorkerSetupOutcome, SetupError> {
+        let account_id = ctx.account_id;
+        let owner_tag = ctx.owner_tag;
+        let workers_subdomain = ctx.workers_subdomain;
+        let worker = ctx.worker;
+        let existing_settings = ctx.existing_settings.as_ref();
+        let current_migration_tag = ctx.current_migration_tag;
+        let tagged_workers = ctx.tagged_workers;
         let created = existing_settings.is_none();
 
-        // 1. Ensure D1 databases (create new, or reuse ONLY if already bound to a tagged Worker).
+        // 1. Validate DO migrations before touching any D1/R2 resource.
+        let pending_do_migration =
+            encode_pending_do_migrations(current_migration_tag, &worker.durable_object_migrations)?;
+
+        // 2. Inspect existing D1 databases and R2 buckets up front (fails closed on foreign
+        //    resources or disabled R2 BEFORE creating any new database or bucket).
+        let existing_r2 = if worker.r2.is_empty() {
+            Vec::new()
+        } else {
+            self.api.list_r2_buckets(token, account_id)?
+        };
+        let existing_d1 = if worker.d1.is_empty() {
+            Vec::new()
+        } else {
+            self.api.list_d1_databases(token, account_id)?
+        };
+
+        let mut d1_to_create: Vec<&D1BindingSpec> = Vec::new();
         let mut d1_map = BTreeMap::new();
         for d1 in &worker.d1 {
-            let uuid = self.ensure_d1_database(token, account_id, d1, tagged_workers)?;
-            d1_map.insert(d1.binding.clone(), uuid);
+            if let Some(found) = existing_d1.iter().find(|d| d.name == d1.database_name) {
+                let owned = tagged_workers.values().any(|w| w.binds_d1(&found.uuid));
+                if !owned {
+                    return Err(SetupError::ForeignResource {
+                        kind: "D1 database",
+                        name: d1.database_name.clone(),
+                    });
+                }
+                d1_map.insert(d1.binding.clone(), found.uuid.clone());
+            } else {
+                d1_to_create.push(d1);
+            }
         }
 
-        // 2. Ensure R2 buckets (create new, or reuse ONLY if already bound to a tagged Worker).
+        let mut r2_to_create: Vec<&R2BindingSpec> = Vec::new();
         let mut r2_map = BTreeMap::new();
         for r2 in &worker.r2 {
-            self.ensure_r2_bucket(token, account_id, r2, tagged_workers)?;
+            if existing_r2.iter().any(|name| name == &r2.bucket_name) {
+                let owned = tagged_workers.values().any(|w| w.binds_r2(&r2.bucket_name));
+                if !owned {
+                    return Err(SetupError::ForeignResource {
+                        kind: "R2 bucket",
+                        name: r2.bucket_name.clone(),
+                    });
+                }
+            } else {
+                r2_to_create.push(r2);
+            }
             r2_map.insert(r2.binding.clone(), r2.bucket_name.clone());
         }
 
-        // 3. Preserve any existing crate-recorded TURN key UID binding on upgrades.
-        let previous_managed_turn_uid = existing_settings
-            .as_ref()
-            .and_then(|s| s.plain_text_var(MANAGED_TURN_KEY_UID_BINDING))
-            .map(str::to_owned);
+        // 3. Create missing R2 buckets and D1 databases, tracking every newly created resource so
+        //    if any creation or the Worker upload fails, we roll back the empty unbound resources
+        //    and a retry never hits ForeignResource.
+        let mut newly_created_r2: Vec<String> = Vec::new();
+        let mut newly_created_d1: Vec<D1DatabaseInfo> = Vec::new();
 
-        // 4. Build bindings, tags, and pending Durable Object migrations.
+        for r2 in r2_to_create {
+            if let Err(err) = self.api.create_r2_bucket(token, account_id, &r2.bucket_name) {
+                self.rollback_unbound_resources(token, account_id, &newly_created_d1, &newly_created_r2);
+                return Err(err);
+            }
+            newly_created_r2.push(r2.bucket_name.clone());
+        }
+        for d1 in d1_to_create {
+            match self.api.create_d1_database(token, account_id, &d1.database_name) {
+                Ok(info) => {
+                    d1_map.insert(d1.binding.clone(), info.uuid.clone());
+                    newly_created_d1.push(info);
+                }
+                Err(err) => {
+                    self.rollback_unbound_resources(
+                        token,
+                        account_id,
+                        &newly_created_d1,
+                        &newly_created_r2,
+                    );
+                    return Err(err);
+                }
+            }
+        }
+
+        let turn_tracking = TurnTrackingUids {
+            managed: existing_settings
+                .and_then(|s| s.plain_text_var(MANAGED_TURN_KEY_UID_BINDING))
+                .map(str::to_owned),
+            pending: existing_settings
+                .and_then(|s| s.plain_text_var(PENDING_TURN_KEY_UID_BINDING))
+                .map(str::to_owned),
+            retired: existing_settings
+                .and_then(|s| s.plain_text_var(PREVIOUS_TURN_KEY_UID_BINDING))
+                .map(str::to_owned),
+        };
+
         let mut bindings = build_worker_bindings(
             worker,
             owner_tag,
+            existing_settings,
             &d1_map,
             &r2_map,
-            previous_managed_turn_uid.as_deref(),
+            &turn_tracking,
         );
         let tags = merge_owner_tag(
-            existing_settings.as_ref().map(|s| s.tags.as_slice()),
+            existing_settings.map(|s| s.tags.as_slice()),
             owner_tag,
         );
-        let pending_do_migration =
-            encode_pending_do_migrations(current_migration_tag, &worker.durable_object_migrations);
 
-        // 5. Upload prebuilt Worker bundle (preserves existing secrets on upgrades).
-        self.api.upload_worker(
+        // 5. Upload prebuilt Worker bundle (binds any newly created D1/R2 to this tagged Worker;
+        //    on upload failure, roll back newly created empty D1/R2 so retry starts clean).
+        if let Err(err) = self.api.upload_worker(
             token,
-            account_id,
-            &worker.name,
-            &worker.bundle,
-            &bindings,
-            &tags,
-            pending_do_migration.as_ref(),
-            !created,
-        )?;
+            &UploadWorkerRequest {
+                account_id,
+                worker_name: &worker.name,
+                bundle: &worker.bundle,
+                bindings: &bindings,
+                tags: &tags,
+                migration: pending_do_migration.as_ref(),
+                preserve_secrets: !created,
+            },
+        ) {
+            self.rollback_unbound_resources(
+                token,
+                account_id,
+                &newly_created_d1,
+                &newly_created_r2,
+            );
+            return Err(err);
+        }
 
-        // 6. Apply optional ordered D1 SQL migrations idempotently.
+        // 6. Apply optional ordered D1 SQL migrations (atomic batch per migration + sha256 check).
         let mut migrations_applied = Vec::new();
         for d1 in &worker.d1 {
             if !d1.migrations.is_empty() {
@@ -414,13 +506,15 @@ impl<'a> CloudflareSetupClient<'a> {
             if let Some(turn_spec) = &worker.turn_key {
                 self.reconcile_turn_key(
                     token,
-                    account_id,
-                    &worker.name,
-                    turn_spec,
-                    &existing_secret_names,
-                    previous_managed_turn_uid.as_deref(),
+                    &TurnReconcileCtx {
+                        account_id,
+                        worker_name: &worker.name,
+                        spec: turn_spec,
+                        existing_secret_names: &existing_secret_names,
+                        tracking: &turn_tracking,
+                        tags: &tags,
+                    },
                     &mut bindings,
-                    &tags,
                 )?
             } else {
                 (false, false, false)
@@ -456,52 +550,19 @@ impl<'a> CloudflareSetupClient<'a> {
         })
     }
 
-    fn ensure_d1_database(
+    fn rollback_unbound_resources(
         &self,
         token: &Secret,
         account_id: &str,
-        spec: &D1BindingSpec,
-        tagged_workers: &BTreeMap<String, WorkerSettings>,
-    ) -> Result<String, SetupError> {
-        let existing = self.api.list_d1_databases(token, account_id)?;
-        if let Some(found) = existing.iter().find(|d| d.name == spec.database_name) {
-            let owned = tagged_workers.values().any(|w| w.binds_d1(&found.uuid));
-            if !owned {
-                return Err(SetupError::ForeignResource {
-                    kind: "D1 database",
-                    name: spec.database_name.clone(),
-                });
-            }
-            return Ok(found.uuid.clone());
+        created_d1: &[D1DatabaseInfo],
+        created_r2: &[String],
+    ) {
+        for db in created_d1 {
+            let _ = self.api.delete_d1_database(token, account_id, &db.uuid);
         }
-        let created = self
-            .api
-            .create_d1_database(token, account_id, &spec.database_name)?;
-        Ok(created.uuid)
-    }
-
-    fn ensure_r2_bucket(
-        &self,
-        token: &Secret,
-        account_id: &str,
-        spec: &R2BindingSpec,
-        tagged_workers: &BTreeMap<String, WorkerSettings>,
-    ) -> Result<(), SetupError> {
-        let existing = self.api.list_r2_buckets(token, account_id)?;
-        if existing.iter().any(|name| name == &spec.bucket_name) {
-            let owned = tagged_workers
-                .values()
-                .any(|w| w.binds_r2(&spec.bucket_name));
-            if !owned {
-                return Err(SetupError::ForeignResource {
-                    kind: "R2 bucket",
-                    name: spec.bucket_name.clone(),
-                });
-            }
-            return Ok(());
+        for bucket in created_r2 {
+            let _ = self.api.delete_r2_bucket(token, account_id, bucket);
         }
-        self.api
-            .create_r2_bucket(token, account_id, &spec.bucket_name)
     }
 
     fn apply_d1_migrations(
@@ -522,15 +583,18 @@ impl<'a> CloudflareSetupClient<'a> {
             token,
             account_id,
             database_uuid,
-            "SELECT name FROM _rightkit_migrations;",
+            "SELECT name, sha256 FROM _rightkit_migrations;",
             &[],
         )?;
-        let mut applied_names = BTreeSet::new();
+        let mut applied_hashes: BTreeMap<String, String> = BTreeMap::new();
         for block in &rows_resp {
             if let Some(results) = block.get("results").and_then(Value::as_array) {
                 for row in results {
-                    if let Some(name) = row.get("name").and_then(Value::as_str) {
-                        applied_names.insert(name.to_owned());
+                    if let (Some(name), Some(hash)) = (
+                        row.get("name").and_then(Value::as_str),
+                        row.get("sha256").and_then(Value::as_str),
+                    ) {
+                        applied_hashes.insert(name.to_owned(), hash.to_owned());
                     }
                 }
             }
@@ -541,109 +605,234 @@ impl<'a> CloudflareSetupClient<'a> {
             .map(|d| i64::try_from(d.as_millis()).unwrap_or(0))
             .unwrap_or(0);
         for mig in &spec.migrations {
-            if applied_names.contains(&mig.name) {
+            let digest = sha256_hex(mig.sql.as_bytes());
+            if let Some(recorded_sha) = applied_hashes.get(&mig.name) {
+                if recorded_sha != &digest {
+                    return Err(SetupError::InvalidConfig(format!(
+                        "D1 migration \"{}\" was modified after being applied (recorded sha256 {}, plan sha256 {})",
+                        mig.name, recorded_sha, digest
+                    )));
+                }
                 continue;
             }
+            // Send migration DDL/DML and its record in one single D1 batch query so Cloudflare
+            // rolls back the entire batch on error (never leaving an unrecorded half-applied migration).
+            let sql_body = mig.sql.trim();
+            let sep = if sql_body.ends_with(';') { "\n" } else { ";\n" };
+            let batch_sql = format!(
+                "{sql_body}{sep}INSERT INTO _rightkit_migrations (name, sha256, applied_at) VALUES ('{}', '{}', {now_ms});",
+                mig.name, digest
+            );
             self.api
-                .query_d1(token, account_id, database_uuid, &mig.sql, &[])?;
-            let digest = crate::spec::sha256_hex(mig.sql.as_bytes());
-            self.api.query_d1(
-                token,
-                account_id,
-                database_uuid,
-                "INSERT OR IGNORE INTO _rightkit_migrations (name, sha256, applied_at) VALUES (?, ?, ?);",
-                &[json!(mig.name), json!(digest), json!(now_ms)],
-            )?;
+                .query_d1(token, account_id, database_uuid, &batch_sql, &[])?;
             newly_applied.push(mig.name.clone());
         }
         Ok(newly_applied)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn reconcile_turn_key(
         &self,
         token: &Secret,
-        account_id: &str,
-        worker_name: &str,
-        spec: &TurnKeySpec,
-        existing_secret_names: &BTreeSet<String>,
-        previous_managed_turn_uid: Option<&str>,
+        ctx: &TurnReconcileCtx<'_>,
         bindings: &mut Vec<Value>,
-        tags: &[String],
     ) -> Result<(bool, bool, bool), SetupError> {
+        let account_id = ctx.account_id;
+        let worker_name = ctx.worker_name;
+        let spec = ctx.spec;
+        let existing_secret_names = ctx.existing_secret_names;
+        let previous_managed_turn_uid = ctx.tracking.managed.as_deref();
+        let pending_turn_uid = ctx.tracking.pending.as_deref();
+        let retired_turn_uid = ctx.tracking.retired.as_deref();
+        let tags = ctx.tags;
         let has_id = existing_secret_names.contains(&spec.id_secret_name);
         let has_token = existing_secret_names.contains(&spec.token_secret_name);
+
         if has_id && has_token {
-            return Ok((false, true, false));
+            let mut old_deleted = false;
+            // If a prior run crashed after writing verified secrets but before promoting
+            // PENDING -> MANAGED, promote now and retire any older crate-managed key.
+            let mut to_retire: Option<String> = retired_turn_uid.map(str::to_owned);
+            if let Some(pending) = pending_turn_uid {
+                if !pending.is_empty() {
+                    if let Some(old) = previous_managed_turn_uid {
+                        if !old.is_empty() && old != pending {
+                            to_retire = Some(old.to_owned());
+                        }
+                    }
+                    set_reserved_var(bindings, MANAGED_TURN_KEY_UID_BINDING, Some(pending));
+                    set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
+                    set_reserved_var(bindings, PREVIOUS_TURN_KEY_UID_BINDING, to_retire.as_deref());
+                    self.api
+                        .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
+                }
+            }
+            if let Some(old_uid) = to_retire {
+                if !old_uid.is_empty() {
+                    old_deleted = self.delete_turn_key_if_present(
+                        token,
+                        spec.fallback_api_token.as_ref(),
+                        account_id,
+                        &old_uid,
+                    )?;
+                    set_reserved_var(bindings, PREVIOUS_TURN_KEY_UID_BINDING, None);
+                    self.api
+                        .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
+                }
+            }
+            return Ok((false, true, old_deleted));
         }
 
-        // Create a new TURN key (falling back to caller's fallback token ONLY on MissingPermission).
-        let (created, turn_api_token) = match self
-            .api
-            .create_turn_key(token, account_id, &spec.key_name)
+        // Clean up any stale pending TURN key left by a prior crash during secret upload.
+        if let Some(stale_pending) = pending_turn_uid {
+            if !stale_pending.is_empty() {
+                let _ = self.delete_turn_key_if_present(
+                    token,
+                    spec.fallback_api_token.as_ref(),
+                    account_id,
+                    stale_pending,
+                );
+                set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
+                self.api
+                    .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
+            }
+        }
+
+        // 1. Create a new TURN key (fallback token is used ONLY on MissingPermission / HTTP 403,
+        //    never on Unauthorized / HTTP 401).
+        let (created, turn_api_token) =
+            match self
+                .api
+                .create_turn_key(token, account_id, &spec.key_name)
+            {
+                Ok(k) => (k, token),
+                Err(err @ SetupError::MissingPermission { .. }) => {
+                    if let Some(fb) = spec.fallback_api_token.as_ref() {
+                        (
+                            self.api.create_turn_key(fb, account_id, &spec.key_name)?,
+                            fb,
+                        )
+                    } else {
+                        return Err(err);
+                    }
+                }
+                Err(err) => return Err(err),
+            };
+
+        // 2. Verify live ICE credential minting BEFORE writing Worker secrets.
+        //    If verification fails, delete the broken new key so nothing unverified ever enters
+        //    Worker secrets or gets orphaned on the account, and leave any old key untouched.
+        if let Err(err) = self.api.verify_turn_key(&created.uid, &created.api_token) {
+            let _ = self
+                .api
+                .delete_turn_key(turn_api_token, account_id, &created.uid);
+            return Err(err);
+        }
+
+        // 3. Record PENDING_TURN_KEY_UID_BINDING on the tagged Worker BEFORE uploading secrets so
+        //    a crash during secret upload is cleanly recovered on the next run.
+        set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, Some(&created.uid));
+        if let Err(err) =
+            self.api
+                .patch_worker_settings(token, account_id, worker_name, bindings, tags)
         {
-            Ok(k) => (k, token),
+            let _ = self
+                .api
+                .delete_turn_key(turn_api_token, account_id, &created.uid);
+            return Err(err);
+        }
+
+        // 4. Write the verified key ID and one-time API token straight into Worker secrets.
+        let key_id_secret = Secret::new(created.uid.clone());
+        if let Err(err) = self.api.put_worker_secret(
+            token,
+            account_id,
+            worker_name,
+            &spec.id_secret_name,
+            &key_id_secret,
+        ) {
+            let _ = self
+                .api
+                .delete_turn_key(turn_api_token, account_id, &created.uid);
+            set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
+            let _ = self
+                .api
+                .patch_worker_settings(token, account_id, worker_name, bindings, tags);
+            return Err(err);
+        }
+        if let Err(err) = self.api.put_worker_secret(
+            token,
+            account_id,
+            worker_name,
+            &spec.token_secret_name,
+            &created.api_token,
+        ) {
+            let _ = self
+                .api
+                .delete_turn_key(turn_api_token, account_id, &created.uid);
+            set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
+            let _ = self
+                .api
+                .patch_worker_settings(token, account_id, worker_name, bindings, tags);
+            return Err(err);
+        }
+
+        // 5. Promote PENDING -> MANAGED and record any prior crate-managed UID as PREVIOUS before
+        //    deleting the old key (so even a crash right before delete finishes cleanup on retry).
+        let old_to_delete = previous_managed_turn_uid
+            .filter(|uid| !uid.is_empty() && *uid != created.uid)
+            .map(str::to_owned);
+        set_reserved_var(bindings, MANAGED_TURN_KEY_UID_BINDING, Some(&created.uid));
+        set_reserved_var(bindings, PENDING_TURN_KEY_UID_BINDING, None);
+        set_reserved_var(
+            bindings,
+            PREVIOUS_TURN_KEY_UID_BINDING,
+            old_to_delete.as_deref(),
+        );
+        self.api
+            .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
+
+        // 6. Delete the old TURN key ONLY if this crate created it, then clear PREVIOUS.
+        let mut old_deleted = false;
+        if let Some(old_uid) = old_to_delete {
+            old_deleted = self.delete_turn_key_if_present(
+                turn_api_token,
+                spec.fallback_api_token.as_ref(),
+                account_id,
+                &old_uid,
+            )?;
+            set_reserved_var(bindings, PREVIOUS_TURN_KEY_UID_BINDING, None);
+            self.api
+                .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
+        }
+
+        Ok((true, false, old_deleted))
+    }
+
+    fn delete_turn_key_if_present(
+        &self,
+        primary_token: &Secret,
+        fallback_token: Option<&Secret>,
+        account_id: &str,
+        key_uid: &str,
+    ) -> Result<bool, SetupError> {
+        let (keys, delete_token) = match self.api.list_turn_keys(primary_token, account_id) {
+            Ok(list) => (list, primary_token),
             Err(err @ SetupError::MissingPermission { .. }) => {
-                if let Some(fb) = spec.fallback_api_token.as_ref() {
-                    (
-                        self.api.create_turn_key(fb, account_id, &spec.key_name)?,
-                        fb,
-                    )
+                if let Some(fb) = fallback_token {
+                    (self.api.list_turn_keys(fb, account_id)?, fb)
                 } else {
                     return Err(err);
                 }
             }
             Err(err) => return Err(err),
         };
-
-        // Put the new key ID and one-time API token straight into Worker secrets.
-        let key_id_secret = Secret::new(created.uid.clone());
-        self.api.put_worker_secret(
-            token,
-            account_id,
-            worker_name,
-            &spec.id_secret_name,
-            &key_id_secret,
-        )?;
-        self.api.put_worker_secret(
-            token,
-            account_id,
-            worker_name,
-            &spec.token_secret_name,
-            &created.api_token,
-        )?;
-
-        // Check the new key actually mints ICE server credentials BEFORE touching any old key.
-        self.api.verify_turn_key(&created.uid, &created.api_token)?;
-
-        // Record the crate-created public TURN key UID on the tagged Worker (never the secret token).
-        bindings.retain(|b| {
-            !(b.get("type").and_then(Value::as_str) == Some("plain_text")
-                && b.get("name").and_then(Value::as_str) == Some(MANAGED_TURN_KEY_UID_BINDING))
-        });
-        bindings.push(json!({
-            "type": "plain_text",
-            "name": MANAGED_TURN_KEY_UID_BINDING,
-            "text": created.uid,
-        }));
-        self.api
-            .patch_worker_settings(token, account_id, worker_name, bindings, tags)?;
-
-        // Delete the previous TURN key ONLY if this crate created it (recorded on the tagged Worker)
-        // and its UID differs from the newly created key.
-        let mut old_deleted = false;
-        if let Some(old_uid) = previous_managed_turn_uid {
-            if !old_uid.is_empty() && old_uid != created.uid {
-                let existing_keys = self.api.list_turn_keys(turn_api_token, account_id)?;
-                if existing_keys.iter().any(|k| k.uid == old_uid) {
-                    self.api
-                        .delete_turn_key(turn_api_token, account_id, old_uid)?;
-                    old_deleted = true;
-                }
-            }
+        if keys.iter().any(|k| k.uid == key_uid) {
+            self.api
+                .delete_turn_key(delete_token, account_id, key_uid)?;
+            Ok(true)
+        } else {
+            Ok(false)
         }
-
-        Ok((true, false, old_deleted))
     }
 }
 
@@ -653,12 +842,38 @@ impl Default for CloudflareSetupClient<'_> {
     }
 }
 
+struct WorkerApplyCtx<'a> {
+    account_id: &'a str,
+    owner_tag: &'a str,
+    workers_subdomain: Option<&'a str>,
+    worker: &'a WorkerSpec,
+    existing_settings: Option<WorkerSettings>,
+    current_migration_tag: Option<&'a str>,
+    tagged_workers: &'a BTreeMap<String, WorkerSettings>,
+}
+
+struct TurnTrackingUids {
+    managed: Option<String>,
+    pending: Option<String>,
+    retired: Option<String>,
+}
+
+struct TurnReconcileCtx<'a> {
+    account_id: &'a str,
+    worker_name: &'a str,
+    spec: &'a TurnKeySpec,
+    existing_secret_names: &'a BTreeSet<String>,
+    tracking: &'a TurnTrackingUids,
+    tags: &'a [String],
+}
+
 fn build_worker_bindings(
     worker: &WorkerSpec,
     owner_tag: &str,
+    existing_settings: Option<&WorkerSettings>,
     d1_map: &BTreeMap<String, String>,
     r2_map: &BTreeMap<String, String>,
-    managed_turn_uid: Option<&str>,
+    turn_tracking: &TurnTrackingUids,
 ) -> Vec<Value> {
     let mut bindings = Vec::new();
     for d1 in &worker.d1 {
@@ -686,6 +901,28 @@ fn build_worker_bindings(
             "class_name": dob.class_name,
         }));
     }
+    // Carry forward extra plain_text vars set out-of-band via `set_worker_vars` (such as
+    // OWNER_ROOT_SIGN_KEY) so subsequent `apply` upgrades never drop them.
+    if let Some(existing) = existing_settings {
+        for b in &existing.bindings {
+            let is_plain = b.get("type").and_then(Value::as_str) == Some("plain_text");
+            if !is_plain {
+                continue;
+            }
+            if let (Some(name), Some(text)) = (
+                b.get("name").and_then(Value::as_str),
+                b.get("text").and_then(Value::as_str),
+            ) {
+                if !worker.vars.contains_key(name) && !is_reserved_binding_name(name) {
+                    bindings.push(json!({
+                        "type": "plain_text",
+                        "name": name,
+                        "text": text,
+                    }));
+                }
+            }
+        }
+    }
     for (name, text) in &worker.vars {
         bindings.push(json!({
             "type": "plain_text",
@@ -698,14 +935,42 @@ fn build_worker_bindings(
         "name": OWNERSHIP_BINDING_NAME,
         "text": owner_tag,
     }));
-    if let Some(uid) = managed_turn_uid {
+    if let Some(uid) = turn_tracking.managed.as_deref() {
         bindings.push(json!({
             "type": "plain_text",
             "name": MANAGED_TURN_KEY_UID_BINDING,
             "text": uid,
         }));
     }
+    if let Some(uid) = turn_tracking.pending.as_deref() {
+        bindings.push(json!({
+            "type": "plain_text",
+            "name": PENDING_TURN_KEY_UID_BINDING,
+            "text": uid,
+        }));
+    }
+    if let Some(uid) = turn_tracking.retired.as_deref() {
+        bindings.push(json!({
+            "type": "plain_text",
+            "name": PREVIOUS_TURN_KEY_UID_BINDING,
+            "text": uid,
+        }));
+    }
     bindings
+}
+
+fn set_reserved_var(bindings: &mut Vec<Value>, name: &str, value: Option<&str>) {
+    bindings.retain(|b| {
+        !(b.get("type").and_then(Value::as_str) == Some("plain_text")
+            && b.get("name").and_then(Value::as_str) == Some(name))
+    });
+    if let Some(text) = value {
+        bindings.push(json!({
+            "type": "plain_text",
+            "name": name,
+            "text": text,
+        }));
+    }
 }
 
 fn merge_owner_tag(existing: Option<&[String]>, owner_tag: &str) -> Vec<String> {

@@ -176,45 +176,24 @@ impl CloudflareSession {
     }
 
     /// Build a session with an explicit [`TokenStore`] and [`Client`].
+    /// Both interactive sign-in and background token refreshes use `http`.
     pub fn with_token_store_and_http(
         config: CloudflareAuthConfig,
         store: Arc<dyn TokenStore>,
         http: Client,
     ) -> Result<Self, SetupError> {
         let oauth_cfg = config.to_oauth_config()?;
-        let client = OAuthClient::new(oauth_cfg.clone(), http)?;
+        #[cfg(feature = "secrets")]
+        let resolver_client = OAuthClient::new(oauth_cfg.clone(), http.clone())?;
+        let client = OAuthClient::new(oauth_cfg, http)?;
         let account_key = config.account_key;
         #[cfg(feature = "secrets")]
-        let resolver = Resolver::new(
-            OAuthClient::new(oauth_cfg, Client::new(ClientConfig::default()))?,
-            Arc::clone(&store),
-            account_key.clone(),
-        );
-        Ok(Self {
-            client,
-            store,
-            account_key,
-            #[cfg(feature = "secrets")]
-            resolver,
-        })
-    }
-
-    /// Build a session where both the interactive client and the background refresher share `http`.
-    #[cfg(feature = "secrets")]
-    pub fn with_shared_http(
-        config: CloudflareAuthConfig,
-        store: Arc<dyn TokenStore>,
-        http: Client,
-    ) -> Result<Self, SetupError> {
-        let oauth_cfg = config.to_oauth_config()?;
-        let client = OAuthClient::new(oauth_cfg.clone(), http.clone())?;
-        let resolver_client = OAuthClient::new(oauth_cfg, http)?;
-        let account_key = config.account_key;
         let resolver = Resolver::new(resolver_client, Arc::clone(&store), account_key.clone());
         Ok(Self {
             client,
             store,
             account_key,
+            #[cfg(feature = "secrets")]
             resolver,
         })
     }

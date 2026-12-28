@@ -1,9 +1,12 @@
 //! Local HTTP mock-server tests for `rightkit-cloudflare-setup`.
 //!
 //! Covers fresh multi-Worker provisioning, idempotent re-runs ("second run changes nothing"),
-//! resume from every stop point, untagged Worker / foreign D1 / foreign R2 refusals, pinned
-//! SHA-256 hash verification, var updates without reinstall, TURN key verification & safe
-//! old-key cleanup, paid-plan guards, and browserless OAuth token refresh.
+//! resume from EVERY stop point (including pre-upload D1/R2 rollback), untagged Worker / foreign
+//! D1 / foreign R2 refusals, pinned SHA-256 hash verification, var updates without reinstall (and
+//! preservation across subsequent `apply`), unknown DO migration tag refusal, single-request D1
+//! migrations + SHA-256 tamper refusal, TURN key verify-before-write & crash recovery, HTTP 401
+//! vs 403 fallback separation, pagination on list endpoints, explicit `account_id` validation,
+//! paid-plan guards, and browserless OAuth token refresh.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -48,7 +51,8 @@ struct MockWorker {
 struct MockD1 {
     uuid: String,
     name: String,
-    applied_migrations: BTreeSet<String>,
+    /// Maps migration name -> recorded sha256.
+    applied_migrations: BTreeMap<String, String>,
     queries: Vec<String>,
 }
 
@@ -71,8 +75,12 @@ struct MockState {
     fail_once: Option<(String, String, u16, Value)>,
     /// Persistent failure rule for TURN verification endpoint.
     fail_turn_verify: bool,
-    /// Require FALLBACK_TOKEN on `/realtime/turn_keys`.
+    /// Require FALLBACK_TOKEN on `/realtime/turn_keys` with HTTP 403.
     turn_requires_fallback: bool,
+    /// Return HTTP 401 on `/realtime/turn_keys` for non-fallback token.
+    turn_returns_401: bool,
+    /// Optional page size for testing pagination across list endpoints.
+    page_size: Option<usize>,
     /// Recorded requests `(method, path)`.
     requests: Vec<(String, String)>,
     /// Refresh counter for OAuth token endpoint.
@@ -235,8 +243,31 @@ fn extract_multipart_json_part(body: &[u8], field_name: &str) -> Option<Value> {
     serde_json::from_str(json_slice).ok()
 }
 
+fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        if k == key {
+            Some(v)
+        } else {
+            None
+        }
+    })
+}
+
 fn cf_ok(result: Value) -> (u16, Value) {
     (200, json!({ "success": true, "result": result, "errors": [] }))
+}
+
+fn cf_ok_paged(result: Value, page: u32, total_pages: u32) -> (u16, Value) {
+    (
+        200,
+        json!({
+            "success": true,
+            "result": result,
+            "result_info": { "page": page, "total_pages": total_pages },
+            "errors": []
+        }),
+    )
 }
 
 fn cf_err(status: u16, code: i64, message: &str) -> (u16, Value) {
@@ -250,17 +281,28 @@ fn cf_err(status: u16, code: i64, message: &str) -> (u16, Value) {
     )
 }
 
+fn parse_migration_insert(sql: &str) -> Option<(String, String)> {
+    let marker = "INSERT INTO _rightkit_migrations (name, sha256, applied_at) VALUES ('";
+    let start = sql.find(marker)?.saturating_add(marker.len());
+    let rest = sql.get(start..)?;
+    let (name, after_name) = rest.split_once("', '")?;
+    let (sha, _) = after_name.split_once("', ")?;
+    Some((name.to_owned(), sha.to_owned()))
+}
+
 fn handle_mock_request(
     state_arc: &Arc<Mutex<MockState>>,
     method: &str,
-    path: &str,
+    full_path: &str,
     headers: &BTreeMap<String, String>,
     body: &[u8],
 ) -> (u16, Value) {
     let Ok(mut st) = state_arc.lock() else {
         return cf_err(500, 1000, "lock poisoned");
     };
-    st.requests.push((method.to_owned(), path.to_owned()));
+    st.requests.push((method.to_owned(), full_path.to_owned()));
+
+    let (path, query) = full_path.split_once('?').unwrap_or((full_path, ""));
 
     if let Some((fm, fp, fstatus, fbody)) = st.fail_once.clone() {
         if method == fm && path.contains(&fp) {
@@ -289,7 +331,10 @@ fn handle_mock_request(
     }
 
     // TURN credential verification endpoint mock.
-    if method == "POST" && path.starts_with("/turn/keys/") && path.ends_with("/credentials/generate-ice-servers") {
+    if method == "POST"
+        && path.starts_with("/turn/keys/")
+        && path.ends_with("/credentials/generate-ice-servers")
+    {
         if st.fail_turn_verify {
             return (502, json!({ "error": "provider rejected" }));
         }
@@ -315,7 +360,11 @@ fn handle_mock_request(
     let api_path = path.strip_prefix("/client/v4").unwrap_or(path);
 
     if method == "GET" && api_path == "/accounts" {
-        return cf_ok(json!([{ "id": TEST_ACCOUNT_ID, "name": "Test Account" }]));
+        return cf_ok_paged(
+            json!([{ "id": TEST_ACCOUNT_ID, "name": "Test Account" }]),
+            1,
+            1,
+        );
     }
 
     let acct_prefix = format!("/accounts/{TEST_ACCOUNT_ID}");
@@ -446,7 +495,6 @@ fn handle_mock_request(
                 return cf_err(404, 10007, "script not found");
             }
         }
-        // Bare /workers/scripts/{name}
         if !script_rest.contains('/') {
             match method {
                 "PUT" => {
@@ -493,12 +541,27 @@ fn handle_mock_request(
     if rest == "/d1/database" {
         match method {
             "GET" => {
-                let list: Vec<Value> = st
+                let all: Vec<Value> = st
                     .d1
                     .values()
                     .map(|d| json!({ "uuid": d.uuid, "name": d.name }))
                     .collect();
-                return cf_ok(Value::Array(list));
+                if let Some(ps) = st.page_size {
+                    let page = query_param(query, "page")
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(1)
+                        .max(1);
+                    let total_pages = all.len().div_ceil(ps).max(1);
+                    let start = (page.saturating_sub(1)).saturating_mul(ps);
+                    let end = start.saturating_add(ps).min(all.len());
+                    let slice = all.get(start..end).unwrap_or(&[]).to_vec();
+                    return cf_ok_paged(
+                        Value::Array(slice),
+                        u32::try_from(page).unwrap_or(1),
+                        u32::try_from(total_pages).unwrap_or(1),
+                    );
+                }
+                return cf_ok_paged(Value::Array(all), 1, 1);
             }
             "POST" => {
                 let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
@@ -514,7 +577,7 @@ fn handle_mock_request(
                     MockD1 {
                         uuid: uuid.clone(),
                         name: name.clone(),
-                        applied_migrations: BTreeSet::new(),
+                        applied_migrations: BTreeMap::new(),
                         queries: Vec::new(),
                     },
                 );
@@ -537,33 +600,57 @@ fn handle_mock_request(
                     return cf_err(404, 7404, "database not found");
                 };
                 db.queries.push(sql.clone());
-                if sql.starts_with("SELECT name FROM _rightkit_migrations") {
+                if sql.starts_with("SELECT name, sha256 FROM _rightkit_migrations") {
                     let rows: Vec<Value> = db
                         .applied_migrations
                         .iter()
-                        .map(|n| json!({ "name": n }))
+                        .map(|(n, h)| json!({ "name": n, "sha256": h }))
                         .collect();
                     return cf_ok(json!([{ "success": true, "results": rows }]));
                 }
-                if sql.starts_with("INSERT OR IGNORE INTO _rightkit_migrations") {
-                    if let Some(name) = parsed
-                        .get("params")
-                        .and_then(Value::as_array)
-                        .and_then(|a| a.first())
-                        .and_then(Value::as_str)
-                    {
-                        db.applied_migrations.insert(name.to_owned());
-                    }
+                if let Some((name, sha)) = parse_migration_insert(&sql) {
+                    db.applied_migrations.insert(name, sha);
                 }
                 return cf_ok(json!([{ "success": true, "results": [] }]));
             }
+        } else if !d1_rest.contains('/') && method == "DELETE" {
+            st.d1.remove(d1_rest);
+            return cf_ok(Value::Null);
         }
     }
 
     if rest == "/r2/buckets" {
         match method {
             "GET" => {
-                let buckets: Vec<Value> = st.r2.iter().map(|n| json!({ "name": n })).collect();
+                let all: Vec<String> = st.r2.iter().cloned().collect();
+                if let Some(ps) = st.page_size {
+                    let offset = query_param(query, "cursor")
+                        .and_then(|c| c.strip_prefix("off-"))
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    let end = offset.saturating_add(ps).min(all.len());
+                    let slice: Vec<Value> = all
+                        .get(offset..end)
+                        .unwrap_or(&[])
+                        .iter()
+                        .map(|n| json!({ "name": n }))
+                        .collect();
+                    let next_cursor = if end < all.len() {
+                        Some(format!("off-{end}"))
+                    } else {
+                        None
+                    };
+                    return (
+                        200,
+                        json!({
+                            "success": true,
+                            "result": { "buckets": slice },
+                            "result_info": { "cursor": next_cursor },
+                            "errors": []
+                        }),
+                    );
+                }
+                let buckets: Vec<Value> = all.iter().map(|n| json!({ "name": n })).collect();
                 return cf_ok(json!({ "buckets": buckets }));
             }
             "POST" => {
@@ -580,9 +667,19 @@ fn handle_mock_request(
         }
     }
 
+    if let Some(bucket_name) = rest.strip_prefix("/r2/buckets/") {
+        if !bucket_name.contains('/') && method == "DELETE" {
+            st.r2.remove(bucket_name);
+            return cf_ok(Value::Null);
+        }
+    }
+
     if rest == "/realtime/turn_keys" || rest.starts_with("/realtime/turn_keys/") {
+        if st.turn_returns_401 && auth_header != format!("Bearer {FALLBACK_TOKEN}") {
+            return cf_err(401, 10000, "Invalid or expired access token");
+        }
         if st.turn_requires_fallback && auth_header != format!("Bearer {FALLBACK_TOKEN}") {
-            return cf_err(403, 10000, "Authentication error: missing Realtime permission");
+            return cf_err(403, 9109, "Unauthorized to access Realtime TURN keys");
         }
         if rest == "/realtime/turn_keys" {
             match method {
@@ -592,7 +689,7 @@ fn handle_mock_request(
                         .values()
                         .map(|k| json!({ "uid": k.uid, "name": k.name }))
                         .collect();
-                    return cf_ok(Value::Array(list));
+                    return cf_ok_paged(Value::Array(list), 1, 1);
                 }
                 "POST" => {
                     let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
@@ -775,7 +872,6 @@ fn fresh_apply_and_idempotent_second_run_change_nothing() -> Result<(), String> 
     let token = Secret::new(TEST_TOKEN);
     let plan = sample_plan();
 
-    // First run creates all 3 Workers, D1, R2, secret, TURN key, migrations, cron.
     let first = client.apply(&token, &plan).map_err(|e| e.to_string())?;
     assert_eq!(first.account_id, TEST_ACCOUNT_ID);
     assert_eq!(first.workers.len(), 3);
@@ -787,7 +883,6 @@ fn fresh_apply_and_idempotent_second_run_change_nothing() -> Result<(), String> 
     assert!(w2.turn_key_created);
     assert!(!w2.turn_key_preserved);
 
-    // Snapshot secrets and resource counts after run 1.
     let (d1_count_1, r2_count_1, turn_count_1, secret_1, turn_tok_1) = {
         let st = server.state.lock().map_err(|_| "lock")?;
         let s1 = st
@@ -843,8 +938,8 @@ fn fresh_apply_and_idempotent_second_run_change_nothing() -> Result<(), String> 
 #[test]
 fn resumes_cleanly_after_every_stop_point() -> Result<(), String> {
     let stop_points = [
-        ("POST", "/d1/database"),
         ("POST", "/r2/buckets"),
+        ("POST", "/d1/database"),
         ("PUT", "/workers/scripts/test-sync"),
         ("POST", "/query"),
         ("PUT", "/workers/scripts/test-sync/secrets"),
@@ -869,32 +964,23 @@ fn resumes_cleanly_after_every_stop_point() -> Result<(), String> {
         let token = Secret::new(TEST_TOKEN);
         let plan = sample_plan();
 
-        // First attempt stops at the injected point.
         let first = client.apply(&token, &plan);
         assert!(
             first.is_err(),
             "expected stop point {method} {path_part} to fail"
         );
 
-        // If failure happened after D1/R2 creation but before Worker upload, pre-existing unbound
-        // D1/R2 must fail closed rather than silently taking over an unowned resource.
-        if path_part == "/r2/buckets" || path_part == "/workers/scripts/test-sync" {
-            let retry = client.apply(&token, &plan);
-            assert!(
-                matches!(retry, Err(SetupError::ForeignResource { .. })),
-                "unbound resource after pre-upload stop must refuse takeover, got {retry:?}"
-            );
-            continue;
-        }
-
-        // Every stop point after Worker upload resumes cleanly and converges.
+        // Every stop point (including R2, D1, and Worker upload) MUST resume cleanly with zero
+        // orphaned resources and converge to the exact same final state.
         let resumed = client
             .apply(&token, &plan)
             .map_err(|e| format!("resume failed for {method} {path_part}: {e}"))?;
         assert_eq!(resumed.workers.len(), 3);
         let st = server.state.lock().map_err(|_| "lock")?;
-        assert_eq!(st.workers.len(), 3);
-        assert_eq!(st.turn_keys.len(), 1);
+        assert_eq!(st.workers.len(), 3, "stop point {method} {path_part}");
+        assert_eq!(st.d1.len(), 1, "stop point {method} {path_part}");
+        assert_eq!(st.r2.len(), 1, "stop point {method} {path_part}");
+        assert_eq!(st.turn_keys.len(), 1, "stop point {method} {path_part}");
     }
     Ok(())
 }
@@ -922,13 +1008,9 @@ fn refuses_untagged_worker_even_when_workers_dev_is_off() -> Result<(), String> 
     ));
 
     let st = server.state.lock().map_err(|_| "lock")?;
-    assert_eq!(
-        st.workers.get("test-relay").map(|w| w.upload_count),
-        Some(0),
-        "foreign Worker must never be uploaded"
-    );
-    assert!(st.d1.is_empty(), "must not create D1 when any target Worker is foreign");
-    assert!(st.r2.is_empty(), "must not create R2 when any target Worker is foreign");
+    assert_eq!(st.workers.get("test-relay").map(|w| w.upload_count), Some(0));
+    assert!(st.d1.is_empty());
+    assert!(st.r2.is_empty());
     Ok(())
 }
 
@@ -983,12 +1065,12 @@ fn refuses_wrong_bundle_hash_before_any_api_call() -> Result<(), String> {
     let err = client.apply(&token, &plan);
     assert!(matches!(err, Err(SetupError::BundleIntegrity(_))));
     let st = server.state.lock().map_err(|_| "lock")?;
-    assert!(st.requests.is_empty(), "must not make HTTP calls on bad hash");
+    assert!(st.requests.is_empty());
     Ok(())
 }
 
 #[test]
-fn updates_worker_vars_without_reinstall_and_refuses_untagged() -> Result<(), String> {
+fn set_worker_vars_updates_without_reinstall_and_survives_subsequent_apply() -> Result<(), String> {
     let mut initial = MockState::default();
     initial.subdomain = Some("example-sub".into());
     initial.workers.insert(
@@ -1002,10 +1084,15 @@ fn updates_worker_vars_without_reinstall_and_refuses_untagged() -> Result<(), St
     let sink = MemorySink(Mutex::new(BTreeMap::new()));
     let client = server.client().with_secret_sink(&sink);
     let token = Secret::new(TEST_TOKEN);
-    client.apply(&token, &sample_plan()).map_err(|e| e.to_string())?;
+    let plan = sample_plan();
 
+    // 1. Initial apply
+    client.apply(&token, &plan).map_err(|e| e.to_string())?;
+
+    // 2. Set OWNER_ROOT_SIGN_KEY out of band without reinstalling
+    let root_key = "a".repeat(64);
     let mut updates = BTreeMap::new();
-    updates.insert("OWNER_ROOT_SIGN_KEY".into(), Some("a".repeat(64)));
+    updates.insert("OWNER_ROOT_SIGN_KEY".into(), Some(root_key.clone()));
     client
         .set_worker_vars(&token, TEST_ACCOUNT_ID, TEST_OWNER_TAG, "test-sync", &updates)
         .map_err(|e| e.to_string())?;
@@ -1015,12 +1102,23 @@ fn updates_worker_vars_without_reinstall_and_refuses_untagged() -> Result<(), St
         let w = st.workers.get("test-sync").ok_or("missing test-sync")?;
         assert_eq!(w.upload_count, 1, "var update must NOT re-upload code");
         assert_eq!(w.settings_patch_count, 1);
-        assert!(w.bindings.iter().any(|b| {
-            b.get("name").and_then(Value::as_str) == Some("OWNER_ROOT_SIGN_KEY")
-                && b.get("text").and_then(Value::as_str) == Some(&"a".repeat(64))
-        }));
     }
 
+    // 3. Re-running `apply` MUST preserve OWNER_ROOT_SIGN_KEY set by `set_worker_vars`
+    client.apply(&token, &plan).map_err(|e| e.to_string())?;
+    {
+        let st = server.state.lock().map_err(|_| "lock")?;
+        let w = st.workers.get("test-sync").ok_or("missing test-sync")?;
+        assert!(
+            w.bindings.iter().any(|b| {
+                b.get("name").and_then(Value::as_str) == Some("OWNER_ROOT_SIGN_KEY")
+                    && b.get("text").and_then(Value::as_str) == Some(root_key.as_str())
+            }),
+            "OWNER_ROOT_SIGN_KEY must survive a subsequent apply"
+        );
+    }
+
+    // 4. Untagged Worker refused
     let err = client.set_worker_vars(
         &token,
         TEST_ACCOUNT_ID,
@@ -1033,11 +1131,64 @@ fn updates_worker_vars_without_reinstall_and_refuses_untagged() -> Result<(), St
 }
 
 #[test]
-fn turn_key_replaces_only_managed_old_key_after_verification_and_supports_fallback() -> Result<(), String> {
+fn refuses_unknown_do_migration_tag_before_upload() -> Result<(), String> {
+    let mut initial = MockState::default();
+    initial.subdomain = Some("example-sub".into());
+    initial.workers.insert(
+        "test-relay".into(),
+        MockWorker {
+            tags: vec![TEST_OWNER_TAG.into()],
+            migration_tag: Some("v99-future".into()),
+            ..Default::default()
+        },
+    );
+    let server = MockServer::start(initial)?;
+    let client = server.client();
+    let err = client.apply(&Secret::new(TEST_TOKEN), &sample_plan());
+    assert!(matches!(err, Err(SetupError::InvalidConfig(_))));
+    let st = server.state.lock().map_err(|_| "lock")?;
+    assert_eq!(
+        st.workers.get("test-relay").map(|w| w.upload_count),
+        Some(0),
+        "unknown DO migration tag must stop before uploading"
+    );
+    assert!(st.d1.is_empty());
+    Ok(())
+}
+
+#[test]
+fn refuses_modified_d1_migration_sha256_mismatch() -> Result<(), String> {
+    let mut initial = MockState::default();
+    initial.subdomain = Some("example-sub".into());
+    let server = MockServer::start(initial)?;
+    let sink = MemorySink(Mutex::new(BTreeMap::new()));
+    let client = server.client().with_secret_sink(&sink);
+    let token = Secret::new(TEST_TOKEN);
+
+    let mut plan = sample_plan();
+    client.apply(&token, &plan).map_err(|e| e.to_string())?;
+
+    // Tamper with an already-applied migration's SQL.
+    if let Some(sync_w) = plan.workers.first_mut() {
+        if let Some(d1) = sync_w.d1.first_mut() {
+            if let Some(mig) = d1.migrations.first_mut() {
+                mig.sql = "CREATE TABLE items (id TEXT PRIMARY KEY, extra INT);".into();
+            }
+        }
+    }
+    let err = client.apply(&token, &plan);
+    assert!(
+        matches!(err, Err(SetupError::InvalidConfig(ref m)) if m.contains("modified after being applied")),
+        "expected sha256 mismatch error, got {err:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn turn_verifies_before_writing_secrets_and_recovers_failed_verify_and_old_delete() -> Result<(), String> {
     let mut initial = MockState::default();
     initial.subdomain = Some("example-sub".into());
     initial.turn_requires_fallback = true;
-    // Unmanaged key already on account: must NEVER be deleted.
     initial.turn_keys.insert(
         "unmanaged-turn-uid".into(),
         MockTurnKey {
@@ -1058,7 +1209,32 @@ fn turn_key_replaces_only_managed_old_key_after_verification_and_supports_fallba
         }
     }
 
-    // Run 1: OAuth lacks Realtime perm -> fallback token creates TURN key & verifies it.
+    // 1. Fresh install with TURN verification failing -> secrets MUST NOT be written, broken new
+    //    key MUST be deleted, and a second run with verify still failing MUST NOT treat pair as preserved!
+    {
+        let mut st = server.state.lock().map_err(|_| "lock")?;
+        st.fail_turn_verify = true;
+    }
+    let err1 = client.apply(&token, &plan);
+    assert!(matches!(err1, Err(SetupError::TurnVerificationFailed { .. })));
+    {
+        let st = server.state.lock().map_err(|_| "lock")?;
+        let sig = st.workers.get("test-signal").ok_or("missing test-signal")?;
+        assert!(sig.secrets.is_empty(), "unverified TURN key must never write secrets");
+        assert_eq!(st.turn_keys.len(), 1, "broken new TURN key must be deleted");
+        assert!(st.turn_keys.contains_key("unmanaged-turn-uid"));
+    }
+    let err2 = client.apply(&token, &plan);
+    assert!(
+        matches!(err2, Err(SetupError::TurnVerificationFailed { .. })),
+        "retry must not accept an unverified TURN key"
+    );
+
+    // 2. Allow verification to succeed -> secrets written, key recorded, unmanaged key untouched.
+    {
+        let mut st = server.state.lock().map_err(|_| "lock")?;
+        st.fail_turn_verify = false;
+    }
     client.apply(&token, &plan).map_err(|e| e.to_string())?;
     let first_managed_uid = {
         let st = server.state.lock().map_err(|_| "lock")?;
@@ -1076,37 +1252,29 @@ fn turn_key_replaces_only_managed_old_key_after_verification_and_supports_fallba
             .ok_or("missing managed turn uid")?
     };
 
-    // Simulate missing TURN_KEY_API_TOKEN secret while TURN verification fails -> old key MUST stay!
+    // 3. Rotate when a secret is missing AND inject a crash right on DELETE of the old TURN key.
+    //    Next run MUST finish deleting the old managed key while preserving the new working pair!
     {
         let mut st = server.state.lock().map_err(|_| "lock")?;
         if let Some(w) = st.workers.get_mut("test-signal") {
             w.secrets.remove("TURN_KEY_API_TOKEN");
         }
-        st.fail_turn_verify = true;
+        st.fail_once = Some((
+            "DELETE".into(),
+            format!("/realtime/turn_keys/{first_managed_uid}"),
+            500,
+            json!({ "success": false, "errors": [{ "code": 5000, "message": "crash before delete" }] }),
+        ));
     }
-    let failed = client.apply(&token, &plan);
-    assert!(matches!(failed, Err(SetupError::TurnVerificationFailed { .. })));
+    assert!(client.apply(&token, &plan).is_err());
     {
         let st = server.state.lock().map_err(|_| "lock")?;
-        assert!(
-            st.turn_keys.contains_key(&first_managed_uid),
-            "old key must NOT be deleted when new key verification fails"
-        );
-        assert!(st.turn_keys.contains_key("unmanaged-turn-uid"));
+        assert!(st.turn_keys.contains_key(&first_managed_uid));
     }
-
-    // Now allow verification to succeed -> old managed key IS deleted, unmanaged key STILL untouched!
-    {
-        let mut st = server.state.lock().map_err(|_| "lock")?;
-        if let Some(w) = st.workers.get_mut("test-signal") {
-            w.secrets.remove("TURN_KEY_API_TOKEN");
-        }
-        st.fail_turn_verify = false;
-    }
-    let rotated = client.apply(&token, &plan).map_err(|e| e.to_string())?;
-    let sig_outcome = rotated.workers.get(2).ok_or("missing signal outcome")?;
-    assert!(sig_outcome.turn_key_created);
-    assert!(sig_outcome.old_turn_key_deleted);
+    let recovered = client.apply(&token, &plan).map_err(|e| e.to_string())?;
+    let sig_out = recovered.workers.get(2).ok_or("missing signal outcome")?;
+    assert!(sig_out.turn_key_preserved);
+    assert!(sig_out.old_turn_key_deleted);
     let st = server.state.lock().map_err(|_| "lock")?;
     assert!(!st.turn_keys.contains_key(&first_managed_uid));
     assert!(st.turn_keys.contains_key("unmanaged-turn-uid"));
@@ -1114,7 +1282,32 @@ fn turn_key_replaces_only_managed_old_key_after_verification_and_supports_fallba
 }
 
 #[test]
-fn stops_instead_of_moving_to_paid_plan() -> Result<(), String> {
+fn unauthorized_401_does_not_trigger_fallback_token() -> Result<(), String> {
+    let mut initial = MockState::default();
+    initial.subdomain = Some("example-sub".into());
+    initial.turn_returns_401 = true;
+    let server = MockServer::start(initial)?;
+    let sink = MemorySink(Mutex::new(BTreeMap::new()));
+    let client = server.client().with_secret_sink(&sink);
+
+    let mut plan = sample_plan();
+    if let Some(sig) = plan.workers.get_mut(2) {
+        if let Some(tk) = sig.turn_key.as_mut() {
+            tk.fallback_api_token = Some(Secret::new(FALLBACK_TOKEN));
+        }
+    }
+    let err = client.apply(&Secret::new(TEST_TOKEN), &plan);
+    assert!(
+        matches!(err, Err(SetupError::Unauthorized { status: 401, .. })),
+        "HTTP 401 must return Unauthorized and never use fallback token, got {err:?}"
+    );
+    let st = server.state.lock().map_err(|_| "lock")?;
+    assert!(st.turn_keys.is_empty(), "fallback token must not create TURN key on 401");
+    Ok(())
+}
+
+#[test]
+fn stops_instead_of_moving_to_paid_plan_and_does_not_misclassify_10074() -> Result<(), String> {
     let mut plan = sample_plan();
     if let Some(relay) = plan.workers.get_mut(1) {
         relay.durable_object_migrations = vec![DurableObjectMigration {
@@ -1123,9 +1316,9 @@ fn stops_instead_of_moving_to_paid_plan() -> Result<(), String> {
             ..Default::default()
         }];
     }
-    let err = plan.validate();
-    assert!(matches!(err, Err(SetupError::PaidPlanRequired { .. })));
+    assert!(matches!(plan.validate(), Err(SetupError::PaidPlanRequired { .. })));
 
+    // 10042 (R2 not enabled) -> PaidPlanRequired
     let mut initial = MockState::default();
     initial.subdomain = Some("example-sub".into());
     initial.fail_once = Some((
@@ -1135,9 +1328,88 @@ fn stops_instead_of_moving_to_paid_plan() -> Result<(), String> {
         json!({ "success": false, "errors": [{ "code": 10042, "message": "Please enable R2 in the Cloudflare dashboard" }] }),
     ));
     let server = MockServer::start(initial)?;
-    let client = server.client();
-    let api_err = client.apply(&Secret::new(TEST_TOKEN), &sample_plan());
+    let api_err = server.client().apply(&Secret::new(TEST_TOKEN), &sample_plan());
     assert!(matches!(api_err, Err(SetupError::PaidPlanRequired { .. })));
+
+    // 10074 (migration error) -> SetupError::Api, NOT PaidPlanRequired
+    let mut initial2 = MockState::default();
+    initial2.subdomain = Some("example-sub".into());
+    initial2.fail_once = Some((
+        "PUT".into(),
+        "/workers/scripts/test-sync".into(),
+        400,
+        json!({ "success": false, "errors": [{ "code": 10074, "message": "migration tag already applied" }] }),
+    ));
+    let server2 = MockServer::start(initial2)?;
+    let mig_err = server2
+        .client()
+        .apply(&Secret::new(TEST_TOKEN), &sample_plan());
+    assert!(
+        matches!(mig_err, Err(SetupError::Api { code: Some(10074), .. })),
+        "10074 must map to Api, not PaidPlanRequired; got {mig_err:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn paginates_d1_and_r2_lists_across_multiple_pages() -> Result<(), String> {
+    let mut initial = MockState::default();
+    initial.subdomain = Some("example-sub".into());
+    initial.page_size = Some(1);
+    // Insert decoy D1 and R2 entries that sort ahead of our owned ones so ours sit on page 2+.
+    initial.d1.insert(
+        "aaa-decoy-uuid".into(),
+        MockD1 {
+            uuid: "aaa-decoy-uuid".into(),
+            name: "aaa-decoy-db".into(),
+            ..Default::default()
+        },
+    );
+    initial.d1.insert(
+        "zzz-owned-uuid".into(),
+        MockD1 {
+            uuid: "zzz-owned-uuid".into(),
+            name: "test-sync-db".into(),
+            ..Default::default()
+        },
+    );
+    initial.r2.insert("aaa-decoy-bucket".into());
+    initial.r2.insert("test-sync-blobs".into());
+    initial.workers.insert(
+        "test-sync".into(),
+        MockWorker {
+            tags: vec![TEST_OWNER_TAG.into()],
+            bindings: vec![
+                json!({ "type": "d1", "name": "DB_0", "id": "zzz-owned-uuid" }),
+                json!({ "type": "r2_bucket", "name": "BLOBS", "bucket_name": "test-sync-blobs" }),
+            ],
+            ..Default::default()
+        },
+    );
+
+    let server = MockServer::start(initial)?;
+    let sink = MemorySink(Mutex::new(BTreeMap::new()));
+    let client = server.client().with_secret_sink(&sink);
+    let report = client
+        .apply(&Secret::new(TEST_TOKEN), &sample_plan())
+        .map_err(|e| e.to_string())?;
+    let w0 = report.workers.first().ok_or("missing worker 0")?;
+    assert_eq!(
+        w0.d1_databases.get("DB_0").map(String::as_str),
+        Some("zzz-owned-uuid"),
+        "must find owned D1 database on page 2 without creating a duplicate"
+    );
+    let st = server.state.lock().map_err(|_| "lock")?;
+    assert_eq!(st.d1.len(), 2);
+    assert_eq!(st.r2.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn rejects_invalid_explicit_account_id() -> Result<(), String> {
+    let mut plan = sample_plan();
+    plan.account_id = Some("../evil/path".into());
+    assert!(matches!(plan.validate(), Err(SetupError::InvalidConfig(_))));
     Ok(())
 }
 
