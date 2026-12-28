@@ -25,10 +25,11 @@ import (
 
 // Config is an app's right-stage.json. Its paths are relative to that file and stay inside its folder.
 type Config struct {
-	Clear   []string `json:"clear"` // folders emptied first, so nothing from an earlier build is packed
-	Files   []File   `json:"files"`
-	Lists   []List   `json:"lists"`
-	Helpers []Helper `json:"helpers"` // built only on a Mac
+	Clear    []string  `json:"clear"` // folders emptied first, so nothing from an earlier build is packed
+	Files    []File    `json:"files"`
+	Lists    []List    `json:"lists"`
+	Helpers  []Helper  `json:"helpers"`  // built only on a Mac
+	Identity *Identity `json:"identity"` // made only on Windows
 }
 
 // File is one file to place: downloaded from URL, or copied from From, which is already in the repository.
@@ -132,6 +133,11 @@ func readConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: the helper %q %s", path, h.To, problem)
 		}
 	}
+	if c.Identity != nil {
+		if problem := c.Identity.problem(inside); problem != "" {
+			return nil, fmt.Errorf("%s: the identity %s", path, problem)
+		}
+	}
 	return &c, nil
 }
 
@@ -169,6 +175,12 @@ func (s stager) run(path string) error {
 			}
 			fmt.Println("listed", l.To)
 		}
+	}
+	if c.Identity != nil && s.system == "windows" {
+		if err := c.Identity.build(root); err != nil {
+			return fmt.Errorf("%s: %w", c.Identity.To, err)
+		}
+		fmt.Println("made", c.Identity.To)
 	}
 	for _, h := range c.Helpers {
 		if s.system == "macos" {

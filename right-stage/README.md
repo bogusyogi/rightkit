@@ -13,6 +13,7 @@ An app calls it from the package step in its `.gate.toml`, before `tauri build`.
 - `lists`: a JSON file naming every other file in its folder with its size and SHA-256, after the `fields` given.
 
 - `helpers`: small Mac apps built from a Swift package (`package`, `product`, `archs`) into `to`, with `info` for their Info.plist, the app's own version from the JSON file `version`, `resources`, a provisioning `profile`, and `appIntents` for a module whose actions Shortcuts should offer. Name each one's place in the app under `bundle.macOS.files` for Tauri, and its entitlements in `right-package.json`.
+- `identity`: a Windows package that gives an installed app its own name in Windows Settings: `to` (an .msix), `manifest`, `version`, `assets` (PNG names and files) and `copies`, the folder that gets the same PNGs for the installer. Sign it from the app's installer hook, before the installer packs it: `!system '"$%RIGHT_RELEASE_NODE%" sign "path"' = 0`.
 
 A download that is not the pinned file is refused. Downloads are kept in the user's cache folder and checked again at every use.
 

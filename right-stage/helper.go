@@ -60,16 +60,28 @@ func (h Helper) problem(inside func(string) bool) string {
 	return ""
 }
 
+// appVersion reads the version from a JSON file such as tauri.conf.json.
+func appVersion(path string) (string, error) {
+	var app struct{ Version string }
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(text, &app); err != nil || app.Version == "" {
+		return "", fmt.Errorf("%s has no version: %v", path, err)
+	}
+	return app.Version, nil
+}
+
 // plist is the helper's Info.plist as JSON, which plutil turns into a property list.
 func (h Helper) plist(root string) (executable string, info []byte, err error) {
-	var app struct{ Version string }
-	text, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(h.Version)))
-	if err = errors.Join(err, json.Unmarshal(text, &app)); err != nil || app.Version == "" {
-		return "", nil, fmt.Errorf("%s has no version: %v", h.Version, err)
+	version, err := appVersion(filepath.Join(root, filepath.FromSlash(h.Version)))
+	if err != nil {
+		return "", nil, err
 	}
 	all := map[string]any{
 		"CFBundleExecutable": h.Product, "CFBundleName": h.Product, "CFBundlePackageType": "APPL",
-		"CFBundleShortVersionString": app.Version, "CFBundleVersion": app.Version,
+		"CFBundleShortVersionString": version, "CFBundleVersion": version,
 	}
 	for key, value := range h.Info {
 		all[key] = value
