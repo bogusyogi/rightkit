@@ -682,7 +682,8 @@ pub fn listing_json_from(
                    "kind": p.kind, "status": p.status, "local": p.local, "id": p.id,
                    "session": p.session, "cwd": p.cwd, "updatedMs": p.updated_ms,
                    "liveness": if p.local { liveness(&p.session) } else { p.liveness.clone() },
-                   "lastSeenMs": p.last_seen_ms, "wake": p.wake, "account": p.account})
+                   "lastSeenMs": p.last_seen_ms, "wake": p.wake, "account": p.account,
+                   "capability": p.capability})
         })
         .collect();
     // `chats` is what a linked computer reads (links::RemoteListing).
@@ -693,7 +694,8 @@ pub fn listing_json_from(
                "session": p.session, "name": p.name, "kind": p.kind,
                "cwd": p.cwd, "status": p.status, "updated_ms": p.updated_ms,
                "liveness": liveness(&p.session), "wake": p.wake,
-               "account": p.account})).collect::<Vec<_>>(),
+               "account": p.account,
+               "capability": p.capability})).collect::<Vec<_>>(),
            "hubRunning": store.relay_alive()})
 }
 

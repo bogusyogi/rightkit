@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Test: `profile_home` maps a `HOME` inside the profiles folder (or `/`) to the account home and keeps any other `HOME`.
+
 ## 0.5.8
 
 - Fixed (Windows): copying, writing, renaming and private files work on paths of 260 characters and more. The direct Win32 calls now get the `\\?\` form of a long path. A copy of a web profile failed with `The system cannot find the path specified`.

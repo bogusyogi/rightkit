@@ -2,8 +2,8 @@
 //! volume identity and UUID rendering. Real files live in a unique temp folder.
 
 use rightkit_disk_cleanup::{
-    EntryKind, FileIdentity, FileMetadata, FilesystemProvider, FsError, ScanOptions, SnapshotState,
-    StdFilesystemProvider, VolumeIdentity, VolumeUsage, scan_with_provider,
+    ByteSource, EntryKind, FileIdentity, FileMetadata, FilesystemProvider, FsError, ScanOptions,
+    SnapshotState, StdFilesystemProvider, VolumeIdentity, VolumeUsage, scan_with_provider,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -132,4 +132,27 @@ fn macos_volume_identity_is_uuid_or_flagged_unstable() {
         assert!(!metadata.metadata_complete);
         assert!(has(&reasons, "not stable"));
     }
+}
+
+#[test]
+fn a_file_without_allocation_labels_the_allocated_total_partial() {
+    let mut s = Synthetic::default();
+    s.meta
+        .insert(p("/"), meta(EntryKind::Directory, "v", Some("1"), Some(0)));
+    s.meta
+        .insert(p("/f"), meta(EntryKind::File, "v", Some("2"), Some(8)));
+    let mut unknown = meta(EntryKind::File, "v", Some("3"), Some(8));
+    unknown.allocation_size = None;
+    s.meta.insert(p("/g"), unknown);
+    let labels = |path| {
+        scan_with_provider(&s, &[p(path)], &ScanOptions::default())
+            .accounting
+            .provenance
+    };
+    assert_eq!(labels("/f").logical, ByteSource::FileLength);
+    assert_eq!(labels("/f").allocated, ByteSource::FilesystemAllocation);
+    assert_eq!(
+        labels("/g").allocated,
+        ByteSource::PartialFilesystemAllocation
+    );
 }

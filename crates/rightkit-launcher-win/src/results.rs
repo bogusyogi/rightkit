@@ -12,11 +12,14 @@ use rightkit_launcher::files::Found;
 use rightkit_launcher::input::{self, Target};
 use rightkit_launcher::picks::{self, Age};
 use rightkit_launcher::rank::{keyword_argument, score};
-use rightkit_launcher::{dictionary, notes};
+use rightkit_launcher::{dictionary, meaning, notes};
 use rightkit_win_ui::glyphs::RowGlyph;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+const RELATED_LIMIT: Duration = Duration::from_secs(8);
 
 /// An answer to the held-shortcut question.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +57,8 @@ pub enum Action {
     ChatOpen(String),
     Define(String),
     NoteEdit(String),
+    /// One of the application's [`SystemAction`]s, by id.
+    System(&'static str),
 }
 
 type Item = Row<Action>;
@@ -100,6 +105,7 @@ pub fn row_glyph(
         ("chat", _) => RowGlyph::Bubble,
         ("actions", _) => RowGlyph::Magnifier,
         ("hotkey", _) => RowGlyph::Sliders,
+        (_, Action::System(_)) => RowGlyph::Power,
         (section, action) if section == own_section => pages
             .iter()
             .find(|(id, _)| matches!(action, Action::Page(page) if page == id))
@@ -180,6 +186,13 @@ pub struct UsageRow {
     pub title: String,
     pub words: &'static [&'static str],
     pub summary: String,
+}
+
+/// A system action of the application's, listed when the query scores on `title`.
+pub struct SystemAction {
+    pub id: &'static str,
+    pub title: String,
+    pub note: String,
 }
 
 /// A drive and its sizes as the application writes them.
@@ -279,6 +292,11 @@ pub trait ResultHost: Copy + Send + 'static {
     fn utc_offset(&self) -> i64;
     fn pages(&self) -> Vec<Page>;
     fn usage_rows(&self) -> Vec<UsageRow>;
+    fn system_actions(&self) -> Vec<SystemAction> {
+        Vec::new()
+    }
+    /// Runs the chosen [`SystemAction`].
+    fn run_system_action(&self, _id: &'static str) {}
     fn drives(&self) -> Vec<Drive>;
     fn size_text(&self, bytes: u64) -> String;
     fn open_page(&self, page: &'static str);
@@ -334,10 +352,27 @@ pub fn rows<H: ResultHost>(host: H, view: &View<'_, Action>, text: &str) -> Vec<
     items.extend(own_items(host, text, &options));
     items.extend(view.group("storage"));
     items.extend(view.group("clips"));
+    let related: Vec<Item> = view
+        .related
+        .iter()
+        .filter(|row| !items.iter().any(|listed| same_target(listed, row)))
+        .cloned()
+        .collect();
+    items.extend(related);
     items.extend(dictionary_items(host, text, &options));
     items.extend(chat_items(host, view, text, &options));
     items.extend(action_items(host, view, text, &options));
     items
+}
+
+/// Whether two rows lead to one item. A title alone does not say: two notes may share one.
+fn same_target(a: &Item, b: &Item) -> bool {
+    match (&a.action, &b.action) {
+        (Action::Open(a) | Action::NoteEdit(a), Action::Open(b) | Action::NoteEdit(b))
+        | (Action::Paste(a), Action::Paste(b))
+        | (Action::Clip(a, _), Action::Clip(b, _)) => a == b,
+        _ => false,
+    }
 }
 
 /// The rows that are slow to build, as a job for a worker thread.
@@ -358,6 +393,159 @@ pub fn background_rows<H: ResultHost>(
             ("storage", storage_rows(host, &text, &options)),
         ]
     })
+}
+
+/// The sections whose titles count as name matches.
+const NAMED: [&str; 9] = [
+    "open",
+    "apps",
+    "running",
+    "quicklinks",
+    "snippets",
+    "commands",
+    "files",
+    "notes",
+    "clipboard",
+];
+const NOTES_SEARCHED: usize = 500;
+const NOTE_CHARS: usize = 8 * 1024;
+
+static SENT: AtomicBool = AtomicBool::new(false);
+
+/// The rows found by meaning while the host's `launcherMeaningSearch` switch is on: notes,
+/// snippets and clipboard text go to the engine's `launcher.related`, which answers keys. With
+/// the switch off nothing is read or sent beyond one call that makes the engine drop vectors.
+pub fn related_rows<H: ResultHost>(
+    host: H,
+    config: &Config,
+    text: &str,
+    listed: &[Item],
+) -> Option<Box<dyn FnOnce() -> Vec<Item> + Send>> {
+    if !panel_host::switch_on("launcherMeaningSearch") {
+        return SENT.swap(false, Ordering::AcqRel).then(|| {
+            Box::new(|| {
+                if let Err(_unreachable) = panel_host::engine_call_within(
+                    "launcher.related",
+                    serde_json::json!({ "off": true }),
+                    RELATED_LIMIT,
+                ) {
+                    SENT.store(true, Ordering::Release);
+                }
+                Vec::new()
+            }) as Box<dyn FnOnce() -> Vec<Item> + Send>
+        });
+    }
+    if text.trim().is_empty() {
+        return None;
+    }
+    let names: Vec<String> = listed
+        .iter()
+        .filter(|row| NAMED.contains(&row.section))
+        .map(|row| row.title.clone())
+        .collect();
+    if !meaning::eligible(
+        meaning::Sources::ALL,
+        text,
+        names.iter().map(String::as_str),
+    ) {
+        return None;
+    }
+    let (config, text) = (config.clone(), text.to_string());
+    Some(Box::new(move || meant_rows(host, &config, &text, &names)))
+}
+
+fn meant_rows<H: ResultHost>(host: H, config: &Config, text: &str, names: &[String]) -> Vec<Item> {
+    let options = host.options();
+    let mut texts: Vec<(String, meaning::Kind, String)> = Vec::new();
+    let mut rows: BTreeMap<String, Item> = BTreeMap::new();
+    if let Some(base) = host.notes_dir().filter(|_| !config.notes_off) {
+        for note in notes::list(&base, false, "")
+            .into_iter()
+            .take(NOTES_SEARCHED)
+        {
+            let Ok(body) = std::fs::read_to_string(&note.path) else {
+                continue;
+            };
+            let body: String = body.chars().take(NOTE_CHARS).collect();
+            let path = note.path.to_string_lossy().into_owned();
+            let key = format!("note:{path}");
+            texts.push((key.clone(), meaning::Kind::Note, body.clone()));
+            let action = if options.note_editor {
+                Action::NoteEdit(path)
+            } else {
+                Action::Open(path)
+            };
+            rows.insert(
+                key,
+                Item::new("related", note.title, first_line(&body), action),
+            );
+        }
+    }
+    for snippet in &config.snippets {
+        let key = format!("snippet:{}", snippet.name);
+        let body = format!("{}\n{}", snippet.name, snippet.body);
+        texts.push((key.clone(), meaning::Kind::Snippet, body));
+        rows.insert(
+            key,
+            Item::new(
+                "related",
+                snippet.name.clone(),
+                first_line(&snippet.body),
+                Action::Paste(snippet_text(host, &snippet.body)),
+            ),
+        );
+    }
+    if options.clipboard {
+        for item in clip::snapshot().items.iter().filter(|item| !item.concealed) {
+            let Some(body) = item.spoken().map(|(_, preview)| preview) else {
+                continue;
+            };
+            let key = format!("clip:{}", item.id);
+            texts.push((key.clone(), meaning::Kind::Clipboard, body.to_string()));
+            rows.insert(
+                key,
+                Item::new(
+                    "related",
+                    first_line(body),
+                    String::new(),
+                    Action::Clip(item.id.clone(), item.kind),
+                ),
+            );
+        }
+    }
+    let request = meaning::request(text, names, || {
+        let texts = texts.iter().map(|(key, kind, body)| meaning::Text {
+            key,
+            kind: *kind,
+            body,
+            private: false,
+        });
+        texts.collect::<Vec<_>>()
+    });
+    let Some(params) = request else {
+        return Vec::new();
+    };
+    SENT.store(true, Ordering::Release);
+    let Ok(answer) = panel_host::engine_call_within("launcher.related", params, RELATED_LIMIT)
+    else {
+        return Vec::new();
+    };
+    answer["keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|key| rows.remove(key.as_str()?))
+        .collect()
+}
+
+fn first_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect()
 }
 
 /// The found files, with a note when the search stopped at its memory limit.
@@ -881,6 +1069,19 @@ fn own_items<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item>
             )
         })
         .collect();
+    out.extend(
+        host.system_actions()
+            .into_iter()
+            .filter(|action| score(text, &action.title).is_some())
+            .map(|action| {
+                Item::new(
+                    options.own_section,
+                    action.title,
+                    action.note,
+                    Action::System(action.id),
+                )
+            }),
+    );
     if options.clipboard {
         for scope in ClearScope::ALL {
             if score(text, &scope.title()).is_some() {
@@ -1122,6 +1323,7 @@ pub fn activate<H: ResultHost>(host: H, row: &Item, previous: isize) -> Activati
             take: answer == Conflict::Take,
         },
         Action::QuitAll => Activation::close(apps::quit_all),
+        Action::System(id) => Activation::close(move || host.run_system_action(id)),
     }
 }
 

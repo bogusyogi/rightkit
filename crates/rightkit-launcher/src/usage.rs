@@ -96,3 +96,29 @@ impl Usage {
         body
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_use_outranks_old_use_and_the_least_used_is_dropped_at_capacity() {
+        const DAY: f64 = 86_400.0;
+        let now = 100.0 * DAY;
+        let mut usage = Usage::default();
+        for _ in 0..3 {
+            usage.record("app:old", now - 84.0 * DAY, 3);
+        }
+        for _ in 0..2 {
+            usage.record("app:recent", now, 3);
+        }
+        assert_eq!(usage.top("app:", 5, now), ["recent", "old"]);
+        assert_eq!(usage.bonus("app:recent", now), 8);
+        for _ in 0..30 {
+            usage.record("file:daily", now, 3);
+        }
+        assert_eq!(usage.bonus("file:daily", now), 80);
+        usage.record("app:new", now, 3);
+        assert_eq!(usage.top("app:", 5, now), ["recent", "new"]);
+    }
+}

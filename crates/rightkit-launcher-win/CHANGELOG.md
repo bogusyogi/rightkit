@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Additive: `ListHost::related_rows`, `View::related` and `results::related_rows`, the "Related" rows under name results while `launcherMeaningSearch` is on. Concealed clips are never read for it, a query with a name hit reads and sends nothing, and only a row for the same item is left out. Type-checked only, not run.
+- Additive: `results::SystemAction`, `ResultHost::system_actions` and `run_system_action`, the application's own system actions as launcher rows (`Action::System`). Not compiled.
+
 ## 0.2.2
 - Additive, moved from a host, not compiled: `results::row_glyph`, the mark of a row without a file icon, from its section and action rather than its title.
 - `results` and `clip_strip::tree` take an item's words from `Item::spoken`; what they say is unchanged. Not compiled or run.

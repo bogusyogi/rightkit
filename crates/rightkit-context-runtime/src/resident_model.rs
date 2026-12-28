@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use rightkit_embed::{EmbedError, EmbedderConfig, ExecutionProvider};
@@ -29,6 +29,8 @@ static REQUEST: OnceLock<Wake> = OnceLock::new();
 static PIPELINE_ID: OnceLock<String> = OnceLock::new();
 static LAST_USE: Mutex<Option<Instant>> = Mutex::new(None);
 static REPAIRED: AtomicBool = AtomicBool::new(false);
+static SERVING: Mutex<Weak<ResidentEmbedder>> = Mutex::new(Weak::new());
+static EMBEDDING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug)]
 pub struct ModelStatus {
@@ -107,6 +109,83 @@ pub(crate) fn request() {
     touch();
     if let Some(wake) = REQUEST.get() {
         wake.notify();
+    }
+}
+
+/// Why no vector can be given now: code, words and whether asking again later can help.
+pub(crate) type EmbedRefusal = (&'static str, &'static str, bool);
+
+const BUSY: EmbedRefusal = (
+    "embed_busy",
+    "the search model is loading or occupied",
+    true,
+);
+
+fn refusal(readiness: ModelReadiness, load: bool) -> Option<EmbedRefusal> {
+    match readiness {
+        ModelReadiness::Ready => None,
+        ModelReadiness::Off | ModelReadiness::NotShipped => Some((
+            "embed_unavailable",
+            "there is no search model on this computer",
+            false,
+        )),
+        ModelReadiness::NotRequested if !load => {
+            Some(("embed_not_loaded", "the search model is not loaded", false))
+        }
+        _ => Some(BUSY),
+    }
+}
+
+struct Occupied;
+
+impl Drop for Occupied {
+    fn drop(&mut self) {
+        EMBEDDING.store(false, Ordering::Release);
+    }
+}
+
+/// Vectors for a resident client's texts. Never waits for the model: a model that is loading,
+/// or already embedding, answers busy.
+pub(crate) fn embed_for_client(
+    texts: &[String],
+    query: bool,
+    load: bool,
+) -> Result<(String, Vec<Vec<f32>>), EmbedRefusal> {
+    if let Some(refused) = refusal(status().readiness, load) {
+        if load && refused.2 {
+            request();
+        }
+        return Err(refused);
+    }
+    let Some(embedder) = SERVING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .upgrade()
+    else {
+        if load {
+            request();
+        }
+        return Err(BUSY);
+    };
+    if embedder.calls.load(Ordering::Acquire) > 0 || EMBEDDING.swap(true, Ordering::AcqRel) {
+        return Err(BUSY);
+    }
+    let _occupied = Occupied;
+    let vectors = if query {
+        texts
+            .iter()
+            .map(|text| embedder.try_embed_query(text))
+            .collect()
+    } else {
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        embedder.try_embed_batch(&texts)
+    };
+    match vectors {
+        Ok(vectors) => Ok((embedder.pipeline_id.to_owned(), vectors)),
+        Err(error) => {
+            stderr_line!("[model] embedding failed: {error}");
+            Err(("embed_failed", "the search model could not embed", true))
+        }
     }
 }
 
@@ -218,6 +297,7 @@ fn load(wake: &Wake) -> Result<(MemoryStore, Arc<ResidentEmbedder>), (ModelReadi
         model,
         pipeline_id: PIPELINE_ID.get_or_init(|| pipeline_id),
         _lease: lease,
+        calls: AtomicUsize::new(0),
     });
     touch();
     let store = unloaded.with_embedder(embedder.clone());
@@ -225,6 +305,7 @@ fn load(wake: &Wake) -> Result<(MemoryStore, Arc<ResidentEmbedder>), (ModelReadi
         .reindex()
         .map_err(|error| (ModelReadiness::LoadFailed, error))?;
     crate::service::replace_resident_store(store.clone());
+    *SERVING.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&embedder);
     publish(ready);
     match store.reindex() {
         Ok((indexed, held)) => {
@@ -397,9 +478,23 @@ struct ResidentEmbedder {
     model: rightkit_embed::Embedder,
     pipeline_id: &'static str,
     _lease: ModelLease,
+    calls: AtomicUsize,
+}
+
+struct Call<'a>(&'a AtomicUsize);
+
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl ResidentEmbedder {
+    fn call(&self) -> Call<'_> {
+        self.calls.fetch_add(1, Ordering::AcqRel);
+        Call(&self.calls)
+    }
+
     fn vector_or_zero(&self, vector: Result<Vec<f32>, EmbedError>) -> Vec<f32> {
         vector.unwrap_or_else(|error| {
             stderr_line!("[model] embedding failed: {error}");
@@ -410,18 +505,21 @@ impl ResidentEmbedder {
 
 impl Embedder for ResidentEmbedder {
     fn embed(&self, text: &str) -> Vec<f32> {
+        let _call = self.call();
         let vector = self.vector_or_zero(self.model.embed(text));
         touch();
         vector
     }
 
     fn try_embed(&self, text: &str) -> Result<Vec<f32>, String> {
+        let _call = self.call();
         let vector = self.model.embed(text).map_err(|error| error.to_string());
         touch();
         vector
     }
 
     fn try_embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        let _call = self.call();
         let vectors = self
             .model
             .embed_batch(texts.iter().copied())
@@ -431,12 +529,14 @@ impl Embedder for ResidentEmbedder {
     }
 
     fn embed_query(&self, text: &str) -> Vec<f32> {
+        let _call = self.call();
         let vector = self.vector_or_zero(self.model.embed_query(text));
         touch();
         vector
     }
 
     fn try_embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
+        let _call = self.call();
         let vector = self
             .model
             .embed_query(text)
@@ -462,5 +562,23 @@ impl Embedder for ResidentEmbedder {
             dml_probe_ms: None,
             cpu_probe_ms: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_is_told_at_once_and_an_unloaded_model_loads_only_when_allowed() {
+        let code = |readiness, load| refusal(readiness, load).map(|refused| refused.0);
+        assert_eq!(code(ModelReadiness::Ready, false), None);
+        assert_eq!(code(ModelReadiness::Loading, true), Some("embed_busy"));
+        assert_eq!(code(ModelReadiness::NotRequested, true), Some("embed_busy"));
+        assert_eq!(
+            code(ModelReadiness::NotRequested, false),
+            Some("embed_not_loaded")
+        );
+        assert_eq!(code(ModelReadiness::Off, true), Some("embed_unavailable"));
     }
 }

@@ -481,7 +481,7 @@ features = "sync,jobs"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
-features = "cipher,drive,http,memory-rows,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
+features = "archive,cipher,drive,http,memory-rows,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-transcript-library]
 features = "store"
@@ -1225,6 +1225,16 @@ extra_build = [
   { cmd = "node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm \"$GATE_TARGET_DIR/wasm32-unknown-unknown/release/rightkit_relay_worker.wasm\" --out crates/rightkit-relay-worker/build" },
 ]
 setup = [{ cmd = "pnpm --dir crates/rightkit-relay-worker install --frozen-lockfile --ignore-scripts --offline", reads = ["crates/rightkit-relay-worker/package.json", "crates/rightkit-relay-worker/pnpm-lock.yaml", "crates/rightkit-relay-worker/pnpm-workspace.yaml"] }]
+
+# The signaling Worker, built and tested as the relay Worker is.
+[workspace.rightkit-signal-worker]
+systems = ["macos", "linux"]
+extra_reads = ["crates/rightkit-vault-sync-worker/scripts"]
+extra_build = [
+  { cmd = "cargo build --locked --release -p rightkit-signal-worker --lib --target wasm32-unknown-unknown", outputs = ["wasm32-unknown-unknown/release/rightkit_signal_worker.wasm"] },
+  { cmd = "node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm \"$GATE_TARGET_DIR/wasm32-unknown-unknown/release/rightkit_signal_worker.wasm\" --out crates/rightkit-signal-worker/build" },
+]
+setup = [{ cmd = "pnpm --dir crates/rightkit-signal-worker install --frozen-lockfile --ignore-scripts --offline", reads = ["crates/rightkit-signal-worker/package.json", "crates/rightkit-signal-worker/pnpm-lock.yaml", "crates/rightkit-signal-worker/pnpm-workspace.yaml"] }]
 
 [workspace.issues-tracker]
 dir = "packages/issues-tracker"

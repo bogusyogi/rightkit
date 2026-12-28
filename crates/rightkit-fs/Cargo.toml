@@ -17,6 +17,10 @@ path = "src/bin/rightkit-clonefile.rs"
 required-features = ["json"]
 
 [[test]]
+name = "profile_home"
+required-features = ["app-dirs"]
+
+[[test]]
 name = "publish_dir_policy"
 path = "tests/publish_dir_policy.rs"
 required-features = ["fs"]

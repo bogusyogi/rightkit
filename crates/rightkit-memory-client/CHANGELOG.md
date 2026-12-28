@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive (feature `host`): `HostClient::embed`.
+
 ## 0.3.0
 - `MemorySaveTool::without_provenance`, for a host that keeps no provenance table; `rightkit-agent-server` uses it in place of its own copy. Not compiled.
 - Security, not compiled: screening also rejects what `rightkit_logs::secrets` finds; `rightkit-logs` is now always a dependency.

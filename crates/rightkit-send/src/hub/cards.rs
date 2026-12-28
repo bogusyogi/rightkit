@@ -439,6 +439,15 @@ fn wall_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
+fn next_request() -> String {
+    format!(
+        "notch-{}-{}-{}",
+        std::process::id(),
+        wall_ms() as u64,
+        files::next_sequence()
+    )
+}
+
 fn command(value: serde_json::Value) -> String {
     value.to_string()
 }
@@ -1017,12 +1026,7 @@ impl<H: Host> Model<H> {
             "to": device.fingerprint,
             "paths": file_names,
         });
-        let request = format!(
-            "notch-{}-{}-{}",
-            std::process::id(),
-            wall_ms() as u64,
-            files::next_sequence()
-        );
+        let request = next_request();
         body["requestId"] = request.clone().into();
         if let Some(text) = text.as_deref().filter(|text| !text.is_empty()) {
             body["text"] = text.into();
@@ -1048,13 +1052,13 @@ impl<H: Host> Model<H> {
         }
         self.send_peer = Some(device.clone());
         self.send_summary = Summary::of(paths);
-        self.await_transfer(device.clone(), Some(request));
+        self.await_transfer(device.clone(), request);
     }
 
-    /// Shows the waiting card and watches for the transfer `request` becomes, or, for a retry or an
-    /// older service, for the next transfer to appear.
-    fn await_transfer(&mut self, peer: Device, request: Option<String>) {
-        self.send_request = request;
+    /// Shows the waiting card and watches for the transfer `request` becomes, or, with an older
+    /// service that names no requests, for the next transfer to appear.
+    fn await_transfer(&mut self, peer: Device, request: String) {
+        self.send_request = Some(request);
         self.send_baseline = self
             .state
             .as_ref()
@@ -1309,13 +1313,22 @@ impl<H: Host> Model<H> {
     fn retry(&mut self) {
         if self.card == Card::Sending {
             if let (Some(id), Some(peer)) = (self.send_transfer.clone(), self.send_peer.clone()) {
-                self.write(&command(serde_json::json!({"command": "retry", "id": id})));
-                self.await_transfer(peer, None);
+                let request = self.write_retry(&id);
+                self.await_transfer(peer, request);
             }
         } else if let Some(id) = self.retry_id.take() {
-            self.write(&command(serde_json::json!({"command": "retry", "id": id})));
+            self.write_retry(&id);
             self.clear_card();
         }
+    }
+
+    /// Writes a retry under a new request id and returns that id.
+    fn write_retry(&self, id: &str) -> String {
+        let request = next_request();
+        self.write(&command(
+            serde_json::json!({"command": "retry", "id": id, "requestId": request}),
+        ));
+        request
     }
 
     /// Opens a received file on the second click within the double-click time.

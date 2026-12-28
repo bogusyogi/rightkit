@@ -1019,6 +1019,8 @@ fn delivery_pass(store: &Store) {
     retry_outbound(store);
     lane.stage("receipts");
     super::receipts::background(store);
+    lane.stage("release_stopped");
+    super::release_stopped(store, local_chats(store).sessions());
     lane.stage("wake_parked");
     super::deliver_codex::wake_parked();
 }

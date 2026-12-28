@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `rightkit-send-bench` (bin): loopback benchmark of probe, first byte, completion, cancel-to-clean, goodput, CPU and memory, failures and wrong targets, as a JSON receipt.
+- Test: a shared inbox open to others, group-writable, without set-group-id or reached through a link is refused.
+- Fixed: a `retry` command that carries a `requestId` names the retried transfer under it in `sendRequests`, so a card can follow its own retry.
+- Fixed: the notch card's Retry took the next send row, another send's included. It carries a new request id and follows only the transfer named for it.
+- Test: the `handoff` identity round trip, and that its `Debug` and failure text carry no key material.
+
 ## 0.6.2
 
 - **Changed:** a device the owner has not allowed or named is shown as unconfirmed, held to the unproven limits and saved to the unverified folder, also when it presents a certificate: anyone can make one.

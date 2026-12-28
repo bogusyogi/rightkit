@@ -14,6 +14,7 @@
 //! `listed_entrypoint`); it is then a stale recipient, sent to only with `--even-if-stale`.
 
 use super::ChatError;
+use super::capability::{self, Capability};
 use super::deliver_claude::{start_identity, text_of};
 use super::deliver_codex::{
     ChatState, CodexThread, DiscoveryError, chat_state_of, find_thread_by_id, list_threads,
@@ -56,6 +57,9 @@ pub struct RosterEntry {
     /// computer has chats of one account only. Shown beside the name, never part of it.
     #[serde(default)]
     pub account: String,
+    /// What may really be done with the chat; absent from a computer that does not say.
+    #[serde(default)]
+    pub capability: Option<Capability>,
 }
 
 /// The liveness of a chat on a linked computer that could not be asked now: its row is
@@ -145,6 +149,7 @@ impl LocalSession {
             liveness: self.liveness.clone(),
             wake: wake_word(self, switches).to_string(),
             account: self.account(),
+            capability: Some(capability::of(self, switches)),
         }
     }
 
@@ -180,6 +185,8 @@ pub struct Peer {
     pub wake: String,
     /// The Claude account label (see `RosterEntry::account`).
     pub account: String,
+    /// See `RosterEntry::capability`; absent for a row that is only a name.
+    pub capability: Option<Capability>,
 }
 
 /// How recently a terminal chat must have been active to be listed: 6 hours. A documented
@@ -1384,7 +1391,12 @@ pub fn add_hook_harness_sessions(sessions: &mut Vec<LocalSession>, store: &Store
                 }
             }
             sessions.retain(|s| s.id != found.id);
-            sessions.push(hook_session(kind, found, registered.flatten()));
+            let mut session = hook_session(kind, found, registered.flatten());
+            // A registered harness's chats are listed from their transcripts, so they can be read.
+            if kind != muse::KIND {
+                session.raw["history"] = Value::Bool(true);
+            }
+            sessions.push(session);
         }
     }
     for session in sessions
@@ -1784,6 +1796,7 @@ pub fn merge_with(
             liveness: s.liveness.clone(),
             last_seen_ms: None,
             account: s.account(),
+            capability: Some(capability::of(s, &switches)),
         })
         .collect();
     for remote in remotes {
@@ -1813,6 +1826,11 @@ pub fn merge_with(
                 last_seen_ms,
                 wake: entry.wake.clone(),
                 account: entry.account.clone(),
+                capability: if last_seen_ms.is_some() {
+                    entry.capability.clone().map(Capability::unreachable)
+                } else {
+                    entry.capability.clone()
+                },
             });
         }
     }
@@ -2194,5 +2212,15 @@ pub(super) mod lock_tests {
         assert!(take_lock_wait() >= Duration::from_millis(100));
         assert_eq!(take_lock_wait(), Duration::ZERO);
         let _ = holder.join();
+    }
+}
+
+#[cfg(test)]
+mod sdk_listing_tests {
+    #[test]
+    fn an_sdk_session_is_never_listed_as_an_external_chat() {
+        let entry =
+            serde_json::json!({"entrypoint": "sdk-cli", "kind": "interactive", "updatedAt": 1000});
+        assert!(!super::listed_entrypoint(&entry, true, 1000));
     }
 }

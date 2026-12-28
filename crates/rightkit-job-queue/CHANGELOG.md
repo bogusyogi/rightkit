@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Test: an unrenewed lease stops counting after `TTL` and is pruned after `PRUNE_AFTER`.
+
 ## 0.6.7
 - Additive: `SupervisorConfig::with_lazy_start(bool)` (off by default) boots generation 1 automatically on the first `call` when the supervisor has never been started, keeping idle hosts free of a resident engine process until work arrives.
 

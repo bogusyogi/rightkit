@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Additive. `Mesh::start_loopback_only` and `SyncMesh::start_loopback_only`, for tests and measurements between endpoints in one computer: one socket on `127.0.0.1`, no relay, local discovery or port mapping. The tests use it, so macOS asks no firewall question. `start` is unchanged.
+- Fixed: `SyncMesh::network_change` panicked ("there is no reactor running") when called from a plain thread, its only use.
+- `Mesh::pair_keys` reads the pairing keys held for a peer.
+- `rightkit-mesh-contention` (bin): echo round trips on one stream, alone and while a bulk send runs, with a JSON receipt of the p95 ratio (bar: at most 2x).
+- `Mesh::network_change` forgets where each peer was last nearby, so the old network's evidence no longer lengthens a settle wait or adds its address to a dial.
+- Fixed: a connection whose handshake raced a revoke could be listed after `close_peer` had looked and stay open; it is now listed before trust is read. Tests: a stream survives `network_change` and ends at a later revoke, on both sides.
+- `signal_seal`: the end-to-end sealed envelope for remote-desktop signaling (SDP, ICE candidates, lifecycle notices) under the pairing keys, bound to both devices, audience, scope, session, expiry, generation and DTLS fingerprint, with replay refused.
+
 ## 0.3.2
 
 - Requires `rightkit-device-link-core` 0.2.1, for `devicelink::relay_admit::sign_relay_access`.

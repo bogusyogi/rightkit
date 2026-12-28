@@ -41,6 +41,7 @@ pub mod queue;
 pub mod seal;
 mod sealed_keys;
 pub mod settings;
+pub mod signal_seal;
 pub mod sync;
 pub mod transfer;
 

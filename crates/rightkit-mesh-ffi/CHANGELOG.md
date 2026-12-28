@@ -1,7 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Additive. `rkmesh_desk_start`/`_next`/`_command`: the phone's remote desktop viewer session, signaled through `desktop.*` requests.
+- `rkmesh_desk_command` takes `{"kind":"requestKeyframe"}`, for a decoder that failed; a picture dropped by a full queue asks too.
+
 ## 0.1.0 (unpublished)
 
+- New `rkmesh_term_*`: an SSH terminal (`rightkit-remote-terminal`) over the mesh SSH tunnel to a paired computer, with a caller-pinned host key and a caller-held Ed25519 seed. Not compiled.
+- Fixed: a restart for another relay left the other pairings' tasks, and with them the old runtime and endpoint, alive; restart and stop now end them the same way. Test: repeated start, restart and stop.
 - `Trust` answers `PeerTrust` with `Result` and says which computers were revoked, so mail from a computer this phone does not know is no longer deleted. The C interface is unchanged. Not compiled, not tested.
 - Delivery to hosts: the host's own static library crate takes this crate from a RightKit tag (README "Linking into a host"); the Swift side is the RightKitSwift product `RightKitMeshLink`. Not compiled here.
 - The phone checks the relay of a scanned QR against the owner-signed token grant and refuses a different one with `invalid_relay` (prana#457). The saved in-flight pairing gains `qr_relay`.

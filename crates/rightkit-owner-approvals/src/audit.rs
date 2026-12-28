@@ -58,12 +58,6 @@ pub fn record_security(event: &str, fields: Value) {
     else {
         return;
     };
-    let clean = |text: &str| -> String {
-        text.chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
-            .take(64)
-            .collect()
-    };
     let at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -84,6 +78,21 @@ pub fn record_security(event: &str, fields: Value) {
     } else {
         0
     };
+    let record = security_line(event, &fields, at, held);
+    let _ = JsonlStore::new(path, SECURITY_MAX_BYTES)
+        .with_owner_only(true)
+        .with_cross_process_lock()
+        .append_value(&record);
+}
+
+/// The line written for one security event, with every name and string cleaned.
+fn security_line(event: &str, fields: &Value, at: u64, held: u64) -> Value {
+    let clean = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+            .take(64)
+            .collect()
+    };
     let mut record = json!({ "v": 1, "at": at, "event": clean(event) });
     if held > 0
         && let Some(out) = record.as_object_mut()
@@ -100,10 +109,7 @@ pub fn record_security(event: &str, fields: Value) {
             out.insert(clean(name), value);
         }
     }
-    let _ = JsonlStore::new(path, SECURITY_MAX_BYTES)
-        .with_owner_only(true)
-        .with_cross_process_lock()
-        .append_value(&record);
+    record
 }
 
 /// Seconds between two written refusal lines with the same event, device and reason.
@@ -240,5 +246,30 @@ pub fn extension(path: &str) -> String {
         ext.to_ascii_lowercase()
     } else {
         String::new()
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn a_security_line_holds_only_cleaned_codes_and_a_flood_of_refusals_is_one_a_minute() {
+        let line = security_line(
+            "pin.refused",
+            &json!({"reason": "wrong pin\n\"x\"", "nested": {"pin": "0000"}, "ok": false}),
+            5,
+            2,
+        );
+        assert_eq!(
+            line,
+            json!({"v": 1, "at": 5, "event": "pin.refused", "reason": "wrongpinx",
+                "ok": false, "suppressed": 2})
+        );
+        let key = "made-up.refused|device-a|reason";
+        assert_eq!(refusal_gate(key, 100), Some(0));
+        assert_eq!(refusal_gate(key, 101), None);
+        assert_eq!(refusal_gate(key, 159), None);
+        assert_eq!(refusal_gate(key, 160), Some(2));
     }
 }

@@ -94,6 +94,7 @@ pub fn mark_excluded(report: &mut ScanReport, excluded: &Path) {
     report.incomplete_reasons.push(reason.clone());
     report.accounting.reclaim.upper_bytes = None;
     report.accounting.reclaim.state = Some(ReclaimState::Unknown);
+    report.accounting.provenance.reclaim = ByteSource::Unknown;
     report.accounting.reclaim.reasons.push(reason);
     for folder in &mut report.folders {
         folder.incomplete = true;

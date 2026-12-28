@@ -235,7 +235,7 @@ final class UsageRulesTests: XCTestCase {
         XCTAssertTrue(alert(120).isLimitReached)
     }
 
-    func testPublishedChangesFireForAStatusAndNotForTheSameStatusReadAgain() async throws {
+    func testPublishedChangesFireForAChangedFigureAndNotForTheSameReadingAgain() async throws {
         let suite = "usage-changes-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -250,14 +250,24 @@ final class UsageRulesTests: XCTestCase {
                 log: UsageLog(write: { _, _ in }, record: { _, _ in })),
             archive: UsageArchive(defaults: defaults, key: "k", backoffKey: "b", primaryID: "p",
                                   isKnownGlyph: { _ in true }, isCodex: { _ in false }))
+        source.readAt = now
+        source.used = 0.21
         var fired = 0
         let watch = store.publishedChanges.sink { fired += 1 }
         defer { watch.cancel() }
         XCTAssertEqual(fired, 1)
         await store.refresh(providerID: "b")?.value
-        let read = fired
+        var read = fired
         await store.refresh(providerID: "b")?.value
         XCTAssertEqual(fired, read)
+        source.used = 0.79
+        await store.refresh(providerID: "b")?.value
+        XCTAssertGreaterThan(fired, read)
+        read = fired
+        source.readAt = now.addingTimeInterval(30)
+        await store.refresh(providerID: "b")?.value
+        XCTAssertGreaterThan(fired, read)
+        read = fired
         source.error = .needsAuth
         await store.refresh(providerID: "b")?.value
         XCTAssertGreaterThan(fired, read)
@@ -302,6 +312,8 @@ private final class StubSource: UsageSource {
     let id: String
     var error: UsageSourceError?
     var reads = 0
+    var used = 0.4
+    var readAt: Date?
     var displayName: String { id }
     var glyphName: String { id }
     var signInRoute: UsageSignInRoute { .modal(name: "") }
@@ -312,7 +324,7 @@ private final class StubSource: UsageSource {
         reads += 1
         if let error { throw error }
         return UsageSnapshot(id: id, displayName: id, glyphName: id, fidelity: .official, status: .ok,
-                             windows: [UsageLimitWindow(id: "w", label: "", usedFraction: 0.4)])
+                             windows: [UsageLimitWindow(id: "w", label: "", usedFraction: used)], readAt: readAt)
     }
 }
 #endif

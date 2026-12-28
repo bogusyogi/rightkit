@@ -296,7 +296,7 @@ public actor MeshLink {
         started = false
     }
 
-    private func start() async throws {
+    func start() async throws {
         if started { return }
         let began = Date()
         try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)

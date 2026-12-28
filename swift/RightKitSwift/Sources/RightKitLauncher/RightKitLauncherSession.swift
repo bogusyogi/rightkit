@@ -60,11 +60,32 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
     @Published public private(set) var output: RightKitLauncherOutput?
     @Published public private(set) var iconsRevision = 0
 
-    public var config = RightKitLauncherConfig()
+    public var config = RightKitLauncherConfig() { didSet { related = nil } }
     public var options = RightKitLauncherOptions(currency: false, dictionary: true, shortcuts: true, calculator: true,
                                                  ask: .here, webEngine: .google)
     public var dismiss: () -> Void = {}
     public var onConfigChange: (RightKitLauncherConfig) -> Void = { _ in }
+    /// Calls the engine's `launcher.related`; set while search by meaning is possible.
+    public var relatedCall: (@MainActor (_ method: String, _ params: Data) async throws -> Data)?
+    /// The user's switch for search by meaning. Off: nothing is read or sent.
+    public var meaningSearch = false {
+        didSet {
+            guard oldValue, !meaningSearch, let call = relatedCall,
+                  let off = try? JSONSerialization.data(withJSONObject: ["off": true]) else { return }
+            relatedTask?.cancel()
+            related = nil
+            Task { _ = try? await call("launcher.related", off) }
+        }
+    }
+    private var relatedTask: Task<Void, Never>?
+    /// What can be found by meaning, read once per opening and again after a note or setting changes.
+    private var related: RelatedSources?
+
+    private struct RelatedSources {
+        let texts: Task<RightKitLauncherRelatedTexts, Never>
+        let snippets: [RightKitLauncherSnippet]
+        let clipRows: [String: Row]
+    }
     /// Puts a snippet's text into the app that was in front.
     public var pasteText: (String, NSRunningApplication?) -> Void = { _, _ in }
     public private(set) var previousApp: NSRunningApplication?
@@ -111,6 +132,9 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
 
     /// Opens the clipboard's own view on one entry.
     open func openClip(_ id: String) {}
+
+    /// The clipboard entries that may be found by meaning, asked for once per opening.
+    open func relatedClips() -> [RightKitLauncherRelatedClip<Row>] { [] }
 
     // MARK: - State
 
@@ -171,18 +195,24 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
         services.answers.reset()
         fileResults.clear()
         if !query.isEmpty { query = "" }
+        related = nil
         if selected != 0 { selected = 0 }
         recompute(searchFiles: false, keepSelection: false)
     }
 
     open func didShow() {
         focusToken += 1
-        services.notes.reloadIfChanged { [weak self] in self?.refresh() }
+        services.notes.reloadIfChanged { [weak self] in
+            self?.related = nil
+            self?.refresh()
+        }
         services.index.refresh()
         refreshAssistants()
     }
 
     public func didHide() {
+        relatedTask?.cancel()
+        related = nil
         services.files.cancel()
         services.notes.flushPending()
         DispatchQueue.main.async { [weak self] in
@@ -211,6 +241,79 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
         recompute(keepSelection: false)
         services.meter.record(.rows, stamp)
         ended()
+        startRelated()
+    }
+
+    private func startRelated() {
+        relatedTask?.cancel()
+        let text = typed
+        guard meaningSearch, relatedCall != nil, showsList, !text.isEmpty else { return }
+        relatedTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.findRelated(text)
+        }
+    }
+
+    private func findRelated(_ text: String) async {
+        guard let call = relatedCall, typed == text, showsList, confirming == nil else { return }
+        let names = items.filter { $0.section != .assistant && $0.section != .web }.map(\.title)
+        guard RightKitLauncherRelatedTexts.eligible(query: text, names: names) else { return }
+        let sources = relatedSources()
+        let texts = sources.texts
+        let params = await Task.detached { await texts.value.params(query: text, names: names) }.value
+        guard let params, !Task.isCancelled, typed == text,
+              let data = try? await call("launcher.related", params),
+              let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let keys = answer["keys"] as? [String],
+              !Task.isCancelled, typed == text, showsList, confirming == nil
+        else { return }
+        let shown = Set(items.map(\.title))
+        list.append(keys.compactMap { relatedRow($0, from: sources) }.filter { !shown.contains($0.title) })
+    }
+
+    private func relatedSources() -> RelatedSources {
+        if let related { return related }
+        let notes = config.notesEnabled
+            ? services.notes.live.prefix(500).map { (id: $0.id, text: $0.text) }
+            : []
+        let snippets = config.snippets
+        let named = snippets.map { (name: $0.name, body: $0.body) }
+        let clips = relatedClips()
+        let clipTexts = clips.map {
+            RightKitLauncherRelatedTexts.Clip(key: $0.key, body: $0.body, isPrivate: $0.isPrivate)
+        }
+        let texts = Task.detached(priority: .userInitiated) {
+            RightKitLauncherRelatedTexts(notes: notes, snippets: named, clips: clipTexts)
+        }
+        let made = RelatedSources(
+            texts: texts, snippets: snippets,
+            clipRows: Dictionary(clips.map { ($0.key, $0.row) }, uniquingKeysWith: { first, _ in first }))
+        related = made
+        return made
+    }
+
+    /// The row of one found key. Built only for what the engine found.
+    private func relatedRow(_ key: String, from sources: RelatedSources) -> Row? {
+        if let row = sources.clipRows[key] { return row }
+        if key.hasPrefix("note:") {
+            guard let note = services.notes.note(String(key.dropFirst("note:".count))),
+                  note.deletedAt == nil else { return nil }
+            return noteRow(note).moved(to: .related)
+        }
+        guard key.hasPrefix("snippet:"), let position = Int(key.dropFirst("snippet:".count)),
+              sources.snippets.indices.contains(position) else { return nil }
+        let snippet = sources.snippets[position]
+        let expanded = filled(RightKitSnippetNesting.expand(
+            snippet.body, snippets: sources.snippets,
+            visiting: [snippet.name.lowercased(), snippet.keyword.lowercased()].filter { !$0.isEmpty }),
+            "argument", "")
+        let firstLine = expanded.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? ""
+        return Row(id: key, section: .related,
+                   words.snippet(snippet.name, firstLine: String(firstLine.prefix(140)))) { [weak self] in
+            guard let self else { return }
+            self.pasteText(expanded, self.previousApp)
+        }
     }
 
     /// The view drew the rows of the last keystroke.
@@ -283,11 +386,13 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
 
     public func closeEditor() {
         guard editor.close() else { return }
+        related = nil
         focusToken += 1
         refresh()
     }
 
     public func deleteNote() {
+        related = nil
         if editor.discard() {
             focusToken += 1
         } else {

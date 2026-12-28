@@ -201,7 +201,8 @@ impl<H: ShareHost> Supervisor<H> {
                 return;
             }
             Some("retry") => {
-                self.retry(id.to_string());
+                let request = command["requestId"].as_str().unwrap_or("").to_string();
+                self.retry_for(id.to_string(), request);
                 return;
             }
             _ => {}

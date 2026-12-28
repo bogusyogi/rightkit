@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-remote-desktop-session",
+  "capabilities": [
+    {
+      "capability": "remote-desktop-session",
+      "summary": "Remote desktop host and viewer sessions over the WebRTC peer and sealed signaling: view-only start, control lease, direct path and relay decisions, immediate teardown on stop or revoke.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "New crate joining existing remote desktop crates; no precise implementation fingerprint, so declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

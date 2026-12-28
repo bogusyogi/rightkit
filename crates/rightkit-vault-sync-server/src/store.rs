@@ -605,6 +605,8 @@ pub enum ZoneCommitResult {
 /// SQLite backends implement one identical trait.
 #[async_trait(?Send)]
 pub trait SyncStore {
+    /// The durable ledger of this backend's sealed files.
+    fn file_ledger(&self) -> &dyn crate::ledger::FileLedger;
     /// Load and replay the full `v2_roster` chain (retained for roster verification; refuses > `MAX_ROSTER_ENTRIES`).
     async fn load_roster(&self, scope: &Scope) -> Result<Option<Roster>>;
     /// Batched admission snapshot: `erased_accounts`, `rate_limits` increment, `v2_devices` presence/active check, and optional `v2_deployment_owner`.
@@ -840,6 +842,7 @@ pub trait SyncStore {
 #[derive(Default)]
 pub struct MemorySyncStore {
     inner: Mutex<MemoryState>,
+    files: crate::ledger::MemoryFileLedger,
 }
 
 #[derive(Default)]
@@ -1077,6 +1080,10 @@ impl MemorySyncStore {
 
 #[async_trait(?Send)]
 impl SyncStore for MemorySyncStore {
+    fn file_ledger(&self) -> &dyn crate::ledger::FileLedger {
+        &self.files
+    }
+
     async fn load_roster(&self, scope: &Scope) -> Result<Option<Roster>> {
         let guard = self
             .inner
@@ -2340,6 +2347,7 @@ impl SyncStore for MemorySyncStore {
             .logs
             .remove(scope)
             .map_or(0, |rows| u64::try_from(rows.len()).unwrap_or(0));
+        self.files.erase(scope)?;
         guard.rosters.remove(scope);
         guard.devices.remove(scope);
         guard.checkpoints.remove(scope);

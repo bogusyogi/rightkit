@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added `meaning::answer`, the one route a host answers, with `FLOOR` (not measured) and `RELATED`.
+
+- Added `meaning`: the rules of search by meaning, a second lane under name search: per-source switches (all off by default), when it runs, which texts may be embedded (never private ones), vector freshness by content and pipeline, related results below name hits, the request a host sends, smaller batches after one without an answer. It loads no model and stores nothing on disk.
+
 ## 0.2.5
 
 - Fixed: `config::expand` did not recognise a snippet that includes itself by its keyword when it was opened by its name, or the other way round, and pasted its text once too often.
@@ -36,6 +42,7 @@
 
 ## Unreleased before 0.2.0
 
+- Test: launcher usage ranking by recency and its capacity.
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
 
 ## 0.1.0 (unreleased)

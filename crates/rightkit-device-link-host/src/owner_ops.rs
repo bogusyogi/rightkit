@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 use crate::circle_records::wipe_state;
 use crate::consts::PATH_FRESH_MS;
 use crate::error::{HostError, str_param};
+use crate::live::close_live;
+use crate::pairing::ending_on_removal;
 use crate::ports::Say;
 use crate::settings::phone_settings;
 use crate::shared::{Core, Shared};
@@ -316,6 +318,18 @@ impl Shared {
                             .p
                             .phone
                             .admin_allowed(&record.device.device_id, &record.pairing_id),
+                        "terminal": self
+                            .p
+                            .phone
+                            .terminal_allowed(&record.device.device_id, &record.pairing_id),
+                        "desktop": self
+                            .p
+                            .phone
+                            .desktop_allowed(&record.device.device_id, &record.pairing_id),
+                        "desktopRelay": self
+                            .p
+                            .phone
+                            .desktop_relay_allowed(&record.device.device_id, &record.pairing_id),
                     }),
                     Err(e) => json!({
                         "deviceId": record.device.device_id,
@@ -326,6 +340,7 @@ impl Shared {
             })
             .collect();
         Ok(json!({
+            "relayWorker": self.p.phone.relay_worker(),
             "enabled": settings.enabled,
             "defaults": { "read": settings.read.as_str(), "send": settings.send.as_str() },
             "phones": rows,
@@ -333,13 +348,32 @@ impl Shared {
     }
 
     pub(crate) fn phone_access_set(&self, params: &Value) -> Result<Value, HostError> {
+        if let Some(address) = params.get("relayWorker").and_then(Value::as_str) {
+            self.p.phone.set_relay_worker(Some(address))?;
+            return self.phone_access();
+        }
         let device_id = str_param(params, "deviceId")?;
+        let relay = match params.get("desktopRelay") {
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(allow)) => Some(*allow),
+            Some(_) => return Err(HostError::params("`desktopRelay` is true or false")),
+        };
         let read = phone_change(params, "read")?;
         let send = phone_change(params, "send")?;
         let admin = match params.get("admin") {
             None | Some(Value::Null) => None,
             Some(Value::Bool(allow)) => Some(*allow),
             Some(_) => return Err(HostError::params("`admin` is true or false")),
+        };
+        let terminal = match params.get("terminal") {
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(allow)) => Some(*allow),
+            Some(_) => return Err(HostError::params("`terminal` is true or false")),
+        };
+        let desktop = match params.get("desktop") {
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(allow)) => Some(*allow),
+            Some(_) => return Err(HostError::params("`desktop` is true or false")),
         };
         let record = self
             .registry_store()
@@ -356,6 +390,26 @@ impl Shared {
             self.p
                 .phone
                 .set_admin_access(device_id, &record.pairing_id, allow)?;
+        }
+        if let Some(allow) = terminal {
+            let stored = self
+                .p
+                .phone
+                .set_terminal_access(device_id, &record.pairing_id, allow);
+            // An SSH tunnel is checked only before it opens, so an open one ends here.
+            ending_on_removal(allow, stored.map(|_| record.clone()), |key| {
+                close_live(&self.p, key)
+            })?;
+        }
+        if let Some(allow) = relay {
+            self.p
+                .phone
+                .set_desktop_relay(device_id, &record.pairing_id, allow)?;
+        }
+        if let Some(allow) = desktop {
+            self.p
+                .phone
+                .set_desktop_access(device_id, &record.pairing_id, allow)?;
         }
         self.phone_access()
     }

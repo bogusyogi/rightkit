@@ -448,6 +448,27 @@ pub fn expired(store: &Store, session: &str, env: &Envelope) {
     );
 }
 
+/// What became of a message kept for a stopped chat (`chat::stopped`): `released`, `refused`
+/// or `expired`.
+pub(super) fn stopped_outcome(
+    store: &Store,
+    session: &str,
+    env: &Envelope,
+    state: &str,
+    detail: &str,
+) {
+    let by = by_for(store, &env.id, session);
+    report(
+        store,
+        &env.id,
+        &env.from.device,
+        &env.from.session,
+        &by,
+        state,
+        detail,
+    );
+}
+
 /// A message went into Codex's own queue (`queue_id`, which the queue row carries): watch it
 /// until the thread takes it. `chat_name` is the receiving Codex chat.
 pub fn watch_codex_queue(store: &Store, env: &Envelope, queue_id: &str, chat_name: &str) {

@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-remote-desktop-service",
+  "capabilities": [
+    {
+      "capability": "remote-desktop-service",
+      "summary": "The computer side of remote desktop inside an app engine: one session, signaling over the app link and a local socket to the capture process.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "New crate joining existing remote desktop crates; no precise implementation fingerprint, so declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

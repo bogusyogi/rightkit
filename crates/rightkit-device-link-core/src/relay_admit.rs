@@ -113,6 +113,20 @@ pub fn sign_relay_access(identity: &DeviceIdentity, host: &str, body: &[u8]) -> 
     identity.sign(format!("rightkit-relay-access-v1\n{host}\n{digest}").as_bytes())
 }
 
+/// This computer's signature, 128 hex, over one request to the owner's signaling Worker:
+/// `rightkit-signal-v1`, the address, `POST`, the path, the time and the body's SHA-256.
+pub fn sign_signal_post(
+    identity: &DeviceIdentity,
+    address: &str,
+    path: &str,
+    at_ms: u64,
+    body: &[u8],
+) -> String {
+    let digest = rightkit_fs::digest::sha256_bytes(body);
+    identity
+        .sign(format!("rightkit-signal-v1\n{address}\nPOST\n{path}\n{at_ms}\n{digest}").as_bytes())
+}
+
 /// Checks a guest's proof: every field well formed, the guest key distinct from the bootstrap and
 /// minting keys, and the signature valid under the guest key.
 pub fn verify_enrol(

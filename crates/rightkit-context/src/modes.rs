@@ -564,7 +564,7 @@ pub fn memory_durable(rest: &[String]) -> DispatchOutcome {
     }
 }
 
-/// `membrane history search|status|erase`: the ChatGPT and Codex history lane (Ledger transcripts).
+/// `membrane history search|status|pilot|erase`: the ChatGPT and Codex history lane (Ledger transcripts).
 /// Runs in process against the stores; nothing is searched while the manifest is absent or off.
 pub fn history(words: &[String]) -> DispatchOutcome {
     history_with_off_hint(words, host().history_off_hint)
@@ -710,8 +710,26 @@ pub fn history_with_off_hint(words: &[String], off_hint: &str) -> DispatchOutcom
                 ),
             }
         }
+        Some("pilot") => {
+            let tasks = match value_of("--tasks") {
+                Ok(Some(tasks)) => tasks,
+                Ok(None) => {
+                    return DispatchOutcome::UserError("history pilot needs --tasks FILE".into())
+                }
+                Err(error) => return DispatchOutcome::UserError(error),
+            };
+            let report = rightkit_context_runtime::ledger::pilot::run_default(Path::new(&tasks));
+            match report.map(serde_json::to_value) {
+                Ok(Ok(Value::Object(fields))) => {
+                    print_document(rightkit_context_runtime::ledger::pilot::REPORT_SCHEMA, fields)
+                }
+                Ok(Ok(_)) => DispatchOutcome::InternalError("history: unexpected result shape".into()),
+                Ok(Err(error)) => DispatchOutcome::InternalError(error.to_string()),
+                Err(error) => to_user(error),
+            }
+        }
         _ => DispatchOutcome::UserError(
-            "history: use search <text> [--scope S] [--limit N] [--kind text|tool_call|tool_result], status, or erase --conversation ID | --source ID".into(),
+            "history: use search <text> [--scope S] [--limit N] [--kind text|tool_call|tool_result], status, pilot --tasks FILE, or erase --conversation ID | --source ID".into(),
         ),
     }
 }

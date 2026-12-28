@@ -52,6 +52,11 @@ zeroize = { version = "1.9", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
+[[bin]]
+name = "rightkit-send-bench"
+path = "src/bin/rightkit-send-bench.rs"
+required-features = ["transport"]
+
 [[bench]]
 name = "budget"
 harness = false

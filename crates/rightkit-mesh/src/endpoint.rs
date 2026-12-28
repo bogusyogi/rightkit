@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read, Write};
+use std::net::Ipv4Addr;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -26,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use iroh::endpoint::{
     AfterHandshakeOutcome, BeforeConnectOutcome, Connection, EndpointHooks, IdleTimeout,
-    LocalTransportAddr, QuicTransportConfig, WeakConnectionHandle, presets,
+    LocalTransportAddr, PortmapperConfig, QuicTransportConfig, WeakConnectionHandle, presets,
 };
 use iroh::protocol::{AcceptError, ProtocolHandler, Router, RouterBuilder};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, TransportAddr};
@@ -459,6 +460,13 @@ fn settle_window(nearby_at: Option<u64>, failed_at: Option<u64>, now: u64) -> Op
     })
 }
 
+fn forget_nearby(book: &PathBook) {
+    let mut map = book.lock().unwrap_or_else(|e| e.into_inner());
+    for path in map.values_mut() {
+        path.nearby_at = None;
+    }
+}
+
 /// QUIC keep-alive and idle timeout on every connection (Pulse #500/#501): a peer that vanished
 /// without a close is noticed within `QUIC_MAX_IDLE`, so a dead connection does not linger in the
 /// reuse cache or the iroh remote map. The keep-alive is well inside the idle timeout.
@@ -476,9 +484,11 @@ struct TrustGate {
     open: Vec<&'static [u8]>,
     /// The only protocols a guest (`PeerInfo::guest`, Pulse #492) may open.
     guest: Vec<&'static [u8]>,
-    /// Every accepted connection that passed the gate and is still open, so [`Mesh::close_peer`]
-    /// can end a revoked device's live connections at once (R09). Weak handles (Pulse #560): a
-    /// strong list would be one more holder keeping a connection nobody serves alive.
+    /// Every connection that passed the gate and is still open, dialled and accepted alike (the
+    /// hook runs for both), independent of the shared dial cache, so [`Mesh::close_peer`] can end
+    /// a revoked device's live connections at once (R09). Bounded by the open connections: dead
+    /// entries are pruned at every handshake. Weak handles (Pulse #560): a strong list would be
+    /// one more holder keeping a connection nobody serves alive.
     live: Arc<Mutex<Vec<WeakConnectionHandle>>>,
 }
 
@@ -514,11 +524,14 @@ impl EndpointHooks for TrustGate {
     }
 
     async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> AfterHandshakeOutcome {
+        // Listed BEFORE trust is read: a revoke persisted meanwhile is either seen by the read
+        // below, or its `close_peer` finds this connection in the list.
+        {
+            let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            live.retain(|w| w.upgrade().is_some_and(|c| c.close_reason().is_none()));
+            live.push(conn.weak_handle());
+        }
         if self.allows(conn.remote_id().as_bytes(), conn.alpn()) {
-            if let Ok(mut live) = self.live.lock() {
-                live.retain(|w| w.upgrade().is_some_and(|c| c.close_reason().is_none()));
-                live.push(conn.weak_handle());
-            }
             AfterHandshakeOutcome::Accept
         } else {
             AfterHandshakeOutcome::Reject {
@@ -553,6 +566,13 @@ pub struct MeshInit {
     pub guest_alpns: Vec<&'static [u8]>,
 }
 
+/// Which interfaces the endpoint's sockets are bound on.
+#[derive(Clone, Copy)]
+enum Binding {
+    AllInterfaces,
+    LoopbackOnly,
+}
+
 /// A running mesh endpoint.
 pub struct Mesh {
     router: Router,
@@ -581,7 +601,7 @@ pub struct Mesh {
     paths: PathBook,
     /// One live connection per (peer, alpn) for [`Mesh::connect_shared`] (Pulse #480).
     shared: Mutex<HashMap<SharedKey, Arc<SharedSlot>>>,
-    /// The accepted connections of every peer, shared with the trust gate ([`Mesh::close_peer`]).
+    /// Every peer's open connections, in and out, shared with the trust gate ([`Mesh::close_peer`]).
     live: Arc<Mutex<Vec<WeakConnectionHandle>>>,
     /// What each paired device told us about itself (Pulse #560, `hello.rs`).
     hello: Arc<HelloBook>,
@@ -596,7 +616,7 @@ pub struct MeshCounts {
     pub open_per_peer: Vec<u32>,
     /// Cached dialled (peer, protocol) slots.
     pub shared_slots: usize,
-    /// Accepted-connection handles held for the trust gate.
+    /// Connection handles held for [`Mesh::close_peer`], dialled and accepted.
     pub accepted: usize,
     /// Peers with direct addresses learned out of band.
     pub known_peers: usize,
@@ -681,7 +701,31 @@ impl Mesh {
         init: MeshInit,
         extra: impl FnOnce(RouterBuilder) -> RouterBuilder,
     ) -> Result<Self, MeshError> {
-        let settings = init.settings;
+        Self::start_bound(init, extra, Binding::AllInterfaces).await
+    }
+
+    /// [`Mesh::start`] for tests and measurements between endpoints in one computer: the only
+    /// socket is on `127.0.0.1`, so no other computer can reach it and macOS asks no firewall
+    /// question. Relay, local discovery and port mapping are off whatever `init.settings` says, so
+    /// peers are reached only by a loopback address given to [`Mesh::note_addrs`]. An app never
+    /// calls this; no setting turns it on.
+    pub async fn start_loopback_only(
+        init: MeshInit,
+        extra: impl FnOnce(RouterBuilder) -> RouterBuilder,
+    ) -> Result<Self, MeshError> {
+        Self::start_bound(init, extra, Binding::LoopbackOnly).await
+    }
+
+    async fn start_bound(
+        init: MeshInit,
+        extra: impl FnOnce(RouterBuilder) -> RouterBuilder,
+        binding: Binding,
+    ) -> Result<Self, MeshError> {
+        let mut settings = init.settings;
+        if matches!(binding, Binding::LoopbackOnly) {
+            settings.use_relay = false;
+            settings.local_discovery = false;
+        }
         if !settings.enabled {
             return Err(MeshError::Disabled);
         }
@@ -708,7 +752,15 @@ impl Mesh {
             .keep_alive_interval(QUIC_KEEP_ALIVE)
             .max_idle_timeout(Some(idle))
             .build();
-        let endpoint = Endpoint::builder(presets::Minimal)
+        let mut endpoint_builder = Endpoint::builder(presets::Minimal);
+        if matches!(binding, Binding::LoopbackOnly) {
+            endpoint_builder = endpoint_builder
+                .portmapper_config(PortmapperConfig::Disabled)
+                .clear_ip_transports()
+                .bind_addr((Ipv4Addr::LOCALHOST, 0))
+                .map_err(|e| MeshError::Endpoint(e.to_string()))?;
+        }
+        let endpoint = endpoint_builder
             .secret_key(secret)
             .relay_mode(relay_mode)
             .transport_config(transport)
@@ -1119,8 +1171,10 @@ impl Mesh {
     /// cache (Pulse #560): a cached connection from before the change is likely dead and would cost
     /// a failed first stream. Nothing is closed: an entry only leaves the cache, and a stream in
     /// flight keeps its own handle. A cached `Legacy` hello is forgotten too (the peer may have
-    /// restarted on a current build).
+    /// restarted on a current build). Where each peer was last nearby is forgotten too: it was
+    /// seen from the network just left, so it must not lengthen a settle wait or add its address.
     pub async fn network_change(&self) {
+        forget_nearby(&self.paths);
         self.forget_shared();
         self.hello.clear_legacy();
         self.endpoint.network_change().await;
@@ -1322,6 +1376,11 @@ impl Mesh {
                 );
             }
         }
+    }
+
+    /// The pairing keys held for `peer`, newest epoch first; empty until a key exchange.
+    pub fn pair_keys(&self, peer: &[u8; 32]) -> Vec<PairKeys> {
+        self.exchange.held(peer)
     }
 
     /// Exchange mailbox keys with a paired device over a live connection (once per pairing, and to
@@ -1726,13 +1785,22 @@ pub struct SyncMesh {
 
 impl SyncMesh {
     pub fn start(init: MeshInit) -> Result<Self, MeshError> {
+        Self::start_bound(init, Binding::AllInterfaces)
+    }
+
+    /// See [`Mesh::start_loopback_only`]: for tests and measurements, never for an app.
+    pub fn start_loopback_only(init: MeshInit) -> Result<Self, MeshError> {
+        Self::start_bound(init, Binding::LoopbackOnly)
+    }
+
+    fn start_bound(init: MeshInit, binding: Binding) -> Result<Self, MeshError> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("pulse-mesh")
             .enable_all()
             .build()
             .map_err(|e| MeshError::Endpoint(e.to_string()))?;
-        let mesh = rt.block_on(Mesh::start(init, |router| router))?;
+        let mesh = rt.block_on(Mesh::start_bound(init, |router| router, binding))?;
         Ok(Self { rt, mesh })
     }
 
@@ -1824,10 +1892,9 @@ impl SyncMesh {
     /// See [`Mesh::network_change`] (Pulse #560).
     pub fn network_change(&self) {
         // Bounded: a wake handler must never hang on iroh's actor.
-        let _ = self.rt.block_on(tokio::time::timeout(
-            Duration::from_secs(5),
-            self.mesh.network_change(),
-        ));
+        let _ = self.rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), self.mesh.network_change()).await
+        });
     }
 
     /// Dial `peer` on `alpn` and open one stream (a paired device, or any device for an ALPN in
@@ -1944,5 +2011,30 @@ mod path_rule_tests {
             Some(SETTLE_NEARBY)
         );
         assert_eq!(settle_window(None, Some(now - 1_000), now), None);
+    }
+
+    #[test]
+    fn a_network_change_forgets_where_a_peer_was_nearby() {
+        let path = PeerPath {
+            label: PathLabel::Nearby,
+            remote: "192.168.1.9:1".to_string(),
+            rtt_ms: 1,
+            live: true,
+            since_ms: 1,
+            seen_ms: 1,
+            generation: 1,
+            open: 1,
+            nearby_at: Some(1),
+            settle_failed_at: None,
+        };
+        let book: PathBook = Arc::new(Mutex::new(HashMap::from([([1; 32], path)])));
+        forget_nearby(&book);
+        let map = book.lock().expect("the book");
+        let kept = &map[&[1; 32]];
+        assert_eq!(kept.nearby_at, None);
+        assert_eq!(
+            settle_window(kept.nearby_at, kept.settle_failed_at, 2),
+            Some(SETTLE_UNKNOWN)
+        );
     }
 }

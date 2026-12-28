@@ -460,3 +460,34 @@ fn codex_turn(line: &[u8]) -> Option<(Turn, bool)> {
     };
     turn(Role::Assistant, &value, text).map(|t| (t, primary))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claude_transcript_reads_as_the_typed_words_and_the_reply_text_only() {
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"do it"},"origin":{"kind":"human"},"timestamp":"2026-01-02T03:04:05Z"}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"On it."},{"type":"tool_use","name":"Bash","input":{}}]}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"subagent"}]}}"#,
+            r#"{"type":"user","toolUseResult":{"ok":true},"message":{"role":"user","content":[{"type":"tool_result","content":"output"}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#,
+        ];
+        let dir = std::env::temp_dir().join(format!("rk-read-turns-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("chat.jsonl");
+        std::fs::write(&path, lines.join("\n") + "\n").expect("write");
+        let read = read_turns("claude", &path, 10).expect("reads");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        let turns: Vec<(Role, &str)> = read
+            .turns
+            .iter()
+            .map(|t| (t.role, t.text.as_str()))
+            .collect();
+        assert_eq!(
+            turns,
+            [(Role::User, "do it"), (Role::Assistant, "On it.\n\nDone.")]
+        );
+    }
+}

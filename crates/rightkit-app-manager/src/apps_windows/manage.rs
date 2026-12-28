@@ -75,7 +75,7 @@ const UNINSTALL_WAIT: Duration = Duration::from_secs(300);
 
 /// What an uninstall needs from the host app.
 pub struct UninstallHost<'a> {
-    /// A fresh read of the installed apps.
+    /// A fresh read of the installed apps: never one held by `apps::generation`.
     pub inventory: &'a dyn Fn() -> Vec<Installed>,
     /// The registry view and wording for the leftovers scan.
     pub registry: ScanRegistry<'a>,

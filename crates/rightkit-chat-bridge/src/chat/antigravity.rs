@@ -92,6 +92,26 @@ fn route(root: &Path, id: &str) -> Route {
     }
 }
 
+/// The ids `route` sends through the CLI, read once for a whole listing.
+fn cli_only_ids(root: &Path) -> std::collections::HashSet<String> {
+    let ids = |path: &Path| -> std::collections::HashSet<String> {
+        open_index(path)
+            .and_then(|db| {
+                let mut query = db
+                    .prepare("SELECT conversation_id FROM conversation_summaries")
+                    .ok()?;
+                let rows = query.query_map([], |row| row.get::<_, String>(0)).ok()?;
+                Some(rows.flatten().collect())
+            })
+            .unwrap_or_default()
+    };
+    let [cli, desktop, ide] = index_paths(root);
+    let (desktop, ide) = (ids(&desktop), ids(&ide));
+    let mut only = ids(&cli);
+    only.retain(|id| !desktop.contains(id) && !ide.contains(id));
+    only
+}
+
 /// agy's executable, when it is installed where its installer puts it.
 pub fn agy_path() -> Option<PathBuf> {
     let home = crate::chat::account_home();
@@ -247,6 +267,11 @@ pub fn local_session(found: AgSession) -> LocalSession {
 /// on, the idle ones changed within the terminal-chat window (like Codex terminal threads).
 pub fn add_sessions(sessions: &mut Vec<LocalSession>, terminal: bool) {
     let now_ms = super::envelope::now_ms();
+    let by_cli = if agy_path().is_some() {
+        cli_only_ids(&gemini_dir())
+    } else {
+        Default::default()
+    };
     for mut found in list_sessions(SESSION_LIMIT) {
         if let Some(beat) = super::codex_hook::hook_harness_activity(KIND, &found.id) {
             let seen_ms = beat.seen_secs.saturating_mul(1000);
@@ -262,13 +287,16 @@ pub fn add_sessions(sessions: &mut Vec<LocalSession>, terminal: bool) {
                 let pid = row.pid;
                 *row = local_session(found);
                 row.pid = pid;
+                row.raw["cliRoute"] = by_cli.contains(&row.id).into();
             }
             continue;
         }
         let recent =
             found.updated_ms > 0 && super::roster::within_terminal_window(found.updated_ms, now_ms);
         if found.running || (terminal && recent) {
-            sessions.push(local_session(found));
+            let mut session = local_session(found);
+            session.raw["cliRoute"] = by_cli.contains(&session.id).into();
+            sessions.push(session);
         }
     }
 }

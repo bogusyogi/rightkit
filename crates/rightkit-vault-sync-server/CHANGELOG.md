@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: a second upload of an id that overlapped the first no longer turns the stored file's ledger row back into a reservation, so it stays listed and counted when the second upload fails.
+- File uploads reserve space in a durable ledger (schema 6) instead of listing every blob; `GET /v2/files` takes `limit`/`cursor` and has no 1,000-file cap (`FILE_STORAGE_CAP_COUNT`, default 100,000); `FILE_CLASS_TTL_DAYS` expires files uploaded with `?class=`; `log_safe_point` reports the position every active device confirmed (nothing is removed yet). `is_within_quota_rank` is removed.
 - Security: `rsa` 0.10, which fixes RUSTSEC-2023-0071. This crate only verifies passkey signatures, so it was not exposed. A passkey with an RSA key under 1024 bits is now refused.
 
 - Retire legacy TypeScript `packages/sync-worker` (including its Node/SQLite self-host `backup.ts` export/restore CLI); native self-host deployments are backed up and restored by stopping `rightkit-vault-sync-server` and copying `${SELFHOST_DATA_DIR}` (`shard-0.sqlite` + `blobs/`).

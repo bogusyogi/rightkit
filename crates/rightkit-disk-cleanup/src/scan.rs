@@ -719,6 +719,10 @@ fn run<P: FilesystemProvider>(
     // material gap (see `ScanGaps`) lies inside it; benign gaps elsewhere do
     // not taint it.
     let gaps = scan_gaps(&report);
+    report.accounting.provenance = ByteProvenance::of_scan(
+        ctx.reclaim_reasons.contains(NO_ALLOCATION) || ctx.reclaim_reasons.contains(NO_IDENTITY),
+        report.accounting.reclaim.upper_bytes.is_some(),
+    );
     report.folders = folders;
     for folder in &mut report.folders {
         folder.incomplete = gaps.covers(&folder.path);
@@ -1852,6 +1856,9 @@ fn walk<P: FilesystemProvider>(
     }
 }
 
+const NO_ALLOCATION: &str = "allocation metadata unavailable";
+const NO_IDENTITY: &str = "file identity unavailable; unique allocation not attributed";
+
 /// Account one regular file. Returns its bytes and, in lean mode, the entry
 /// to rank among its folder's files (instead of recording it directly).
 fn visit_file(
@@ -1865,7 +1872,7 @@ fn visit_file(
     let mut candidate_upper = metadata.allocation_size;
     let mut reasons: Vec<&'static str> = Vec::with_capacity(5);
     if metadata.allocation_size.is_none() {
-        reasons.push("allocation metadata unavailable");
+        reasons.push(NO_ALLOCATION);
     }
     if !metadata.metadata_complete {
         reasons.push("metadata incomplete");
@@ -1898,7 +1905,7 @@ fn visit_file(
             ctx.seen_files.insert(k);
         } else {
             candidate_upper = None;
-            reasons.push("file identity unavailable; unique allocation not attributed");
+            reasons.push(NO_IDENTITY);
         }
     }
     report.accounting.logical_bytes = report.accounting.logical_bytes.saturating_add(logical);

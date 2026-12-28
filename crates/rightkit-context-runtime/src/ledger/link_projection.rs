@@ -556,14 +556,14 @@ fn classify_link_kind(raw_source: &str, target: &str, image: bool) -> LedgerLink
     }
 }
 
-fn split_fragment(target: &str) -> (&str, Option<String>) {
+pub(crate) fn split_fragment(target: &str) -> (&str, Option<String>) {
     match target.split_once('#') {
         Some((path, fragment)) => (path, (!fragment.is_empty()).then(|| fragment.to_owned())),
         None => (target, None),
     }
 }
 
-fn is_external_target(target: &str) -> bool {
+pub(crate) fn is_external_target(target: &str) -> bool {
     let Some((scheme, _)) = target.split_once(':') else {
         return false;
     };
@@ -590,7 +590,7 @@ fn is_media_path(target: &str) -> bool {
     .any(|extension| target.ends_with(extension))
 }
 
-fn normalize_relative_target(source_path: &str, target: &str) -> Option<String> {
+pub(crate) fn normalize_relative_target(source_path: &str, target: &str) -> Option<String> {
     let target = target.split('?').next().unwrap_or(target);
     let mut parts = if target.starts_with('/') {
         Vec::new()
@@ -616,7 +616,7 @@ fn normalize_relative_target(source_path: &str, target: &str) -> Option<String> 
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn percent_decode(value: &str) -> String {
+pub(crate) fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;

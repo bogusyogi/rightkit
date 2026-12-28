@@ -266,6 +266,11 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     if let AdmittedRoute::GetFile { ref scope, ref id } = admitted {
         let key =
             SyncService::<D1SyncStore, WebCryptoEd25519Verifier, R2BlobStore>::file_key(scope, id);
+        if let Err(err) = service.check_file_live(scope, id, now_ms).await {
+            let mut resp = HttpResponse::from_error(&err);
+            service.apply_cors(&mut resp, &cors);
+            return into_worker_response(resp);
+        }
         match service.blobs().get_stream(&key).await {
             Ok(Some((size, stream_body))) => {
                 let headers = Headers::new();

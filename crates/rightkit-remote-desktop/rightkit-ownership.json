@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-remote-desktop",
+  "capabilities": [
+    {
+      "capability": "remote-desktop",
+      "summary": "Remote desktop session, lease and input rules: view-only default, exclusive control, stale-input rejection, key and button release, and the control and pointer wire messages.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

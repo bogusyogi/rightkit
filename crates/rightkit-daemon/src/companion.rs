@@ -105,6 +105,8 @@ pub trait CompanionHost: Send + Sync + 'static {
     /// A step whose failure matters only when it is not "not found".
     fn gone(&self, step: &str, result: io::Result<()>);
     fn thread_ended(&self, step: &str, result: std::thread::Result<()>);
+    /// The status word or the companion's pid may have changed.
+    fn changed(&self) {}
 }
 
 /// One `static` per companion.
@@ -235,6 +237,8 @@ impl<H: CompanionHost> Companion<H> {
         let mut slot = self.status.lock().unwrap_or_else(|e| e.into_inner());
         if slot.as_str() != status {
             *slot = status.to_string();
+            drop(slot);
+            self.host.changed();
         }
     }
 
@@ -423,70 +427,73 @@ impl<H: CompanionHost> Companion<H> {
     }
 
     fn on_event(&'static self) -> SupervisorEventFn {
-        Arc::new(move |event: &SupervisorEvent| match event {
-            SupervisorEvent::Started { pid, .. } => {
-                self.ownership.started();
-                self.pid.store(*pid, Ordering::SeqCst);
-                self.adopted.store(false, Ordering::SeqCst);
-                self.info("started", json!({ "pid": pid }));
-                self.set_status("starting");
-            }
-            SupervisorEvent::Ready { .. } => {
-                self.ownership.ready();
-                self.set_status("running");
-            }
-            SupervisorEvent::Exited { code, success, .. } => {
-                self.pid.store(0, Ordering::SeqCst);
-                self.adopted.store(false, Ordering::SeqCst);
-                self.info(
+        Arc::new(move |event: &SupervisorEvent| {
+            match event {
+                SupervisorEvent::Started { pid, .. } => {
+                    self.ownership.started();
+                    self.pid.store(*pid, Ordering::SeqCst);
+                    self.adopted.store(false, Ordering::SeqCst);
+                    self.info("started", json!({ "pid": pid }));
+                    self.set_status("starting");
+                }
+                SupervisorEvent::Ready { .. } => {
+                    self.ownership.ready();
+                    self.set_status("running");
+                }
+                SupervisorEvent::Exited { code, success, .. } => {
+                    self.pid.store(0, Ordering::SeqCst);
+                    self.adopted.store(false, Ordering::SeqCst);
+                    self.info(
                     "exited",
                     json!({ "code": code.map_or_else(|| "signal".to_string(), |code| code.to_string()) }),
                 );
-                if let Some(count) = self
-                    .ownership
-                    .exited(*success, self.spec.lost_ownership_within)
-                {
-                    self.warn(
+                    if let Some(count) = self
+                        .ownership
+                        .exited(*success, self.spec.lost_ownership_within)
+                    {
+                        self.warn(
                         "lost_ownership",
                         json!({ "consecutive": count, "wait_s": self.spec.lost_ownership_wait.as_secs() }),
                     );
+                    }
                 }
-            }
-            SupervisorEvent::Unhealthy {
-                consecutive_failures,
-                ..
-            } => self.warn(
-                "unhealthy",
-                json!({ "consecutive_failures": consecutive_failures }),
-            ),
-            SupervisorEvent::StartupTimedOut { .. } => self.warn(
-                "startup_timed_out",
-                json!({ "after_s": self.spec.startup_timeout.as_secs() }),
-            ),
-            SupervisorEvent::LaunchFailed { error } => {
-                self.warn("spawn_failed", json!({ "error": error }));
-            }
-            SupervisorEvent::RestartScheduled { .. } => self.set_status("starting"),
-            SupervisorEvent::Exhausted => self.latch(),
-            SupervisorEvent::Stopped => {
-                if !self.status().starts_with("latched") {
-                    self.set_status("stopped");
+                SupervisorEvent::Unhealthy {
+                    consecutive_failures,
+                    ..
+                } => self.warn(
+                    "unhealthy",
+                    json!({ "consecutive_failures": consecutive_failures }),
+                ),
+                SupervisorEvent::StartupTimedOut { .. } => self.warn(
+                    "startup_timed_out",
+                    json!({ "after_s": self.spec.startup_timeout.as_secs() }),
+                ),
+                SupervisorEvent::LaunchFailed { error } => {
+                    self.warn("spawn_failed", json!({ "error": error }));
                 }
+                SupervisorEvent::RestartScheduled { .. } => self.set_status("starting"),
+                SupervisorEvent::Exhausted => self.latch(),
+                SupervisorEvent::Stopped => {
+                    if !self.status().starts_with("latched") {
+                        self.set_status("stopped");
+                    }
+                }
+                SupervisorEvent::StopUnconfirmed { pid, .. } => {
+                    self.warn("stop_unconfirmed", json!({ "pid": pid }));
+                }
+                SupervisorEvent::Adopted { pid, .. } => {
+                    self.pid.store(*pid, Ordering::SeqCst);
+                    self.adopted.store(true, Ordering::SeqCst);
+                    self.info("adopted", json!({ "pid": pid }));
+                }
+                SupervisorEvent::ForeignExited { pid, .. } => {
+                    self.pid.store(0, Ordering::SeqCst);
+                    self.adopted.store(false, Ordering::SeqCst);
+                    self.info("foreign_exited", json!({ "pid": pid }));
+                }
+                SupervisorEvent::AwaitingDemand => {}
             }
-            SupervisorEvent::StopUnconfirmed { pid, .. } => {
-                self.warn("stop_unconfirmed", json!({ "pid": pid }));
-            }
-            SupervisorEvent::Adopted { pid, .. } => {
-                self.pid.store(*pid, Ordering::SeqCst);
-                self.adopted.store(true, Ordering::SeqCst);
-                self.info("adopted", json!({ "pid": pid }));
-            }
-            SupervisorEvent::ForeignExited { pid, .. } => {
-                self.pid.store(0, Ordering::SeqCst);
-                self.adopted.store(false, Ordering::SeqCst);
-                self.info("foreign_exited", json!({ "pid": pid }));
-            }
-            SupervisorEvent::AwaitingDemand => {}
+            self.host.changed();
         })
     }
 

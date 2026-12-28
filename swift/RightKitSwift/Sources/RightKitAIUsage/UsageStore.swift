@@ -595,6 +595,9 @@ public final class UsageStore: ObservableObject {
         do {
             var fresh = try await provider.fetchSnapshot(freshness: freshness)
             guard acceptsResult(from: provider, generation: generation) else { return nil }
+            if let accountBefore, reader?.trackedAccountID() != accountBefore {
+                return snapshots.first { $0.id == provider.id }
+            }
             let readAt = fresh.readAt ?? Date()
             if provider.kind == .usage { fresh.readAt = readAt }
             fresh.lastError = nil
@@ -602,7 +605,7 @@ public final class UsageStore: ObservableObject {
             logRead(providerID: provider.id, event: "usage.read_ok",
                     counts: ["source": source, "windows": fresh.windows.count], readAt: Date())
             var noReading = false
-            if let reader, let accountBefore, reader.trackedAccountID() == accountBefore {
+            if let reader, let accountBefore {
                 fetchedAccount[provider.id] = accountBefore
                 noReading = fresh.windows.isEmpty
                 if let book = claudeAccountBook, case .ok = fresh.status {

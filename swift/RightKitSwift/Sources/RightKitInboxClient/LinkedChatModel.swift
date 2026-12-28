@@ -31,6 +31,8 @@ public struct LinkedChatPeer: Decodable, Sendable, Hashable {
     public let liveness: String
     public let updatedMs: Double?
     public let folder: String
+    /// The Claude account's name when the computer has chats of more than one account, else empty or absent.
+    public let account: String?
 }
 
 public struct LinkedChatReceipt: Decodable, Sendable {
@@ -198,6 +200,7 @@ public struct LinkedChatFormat: Sendable {
 
     public func meta(_ chat: LinkedChatPeer) -> String {
         var line = chat.state
+        if let account = chat.account, !account.isEmpty { line = "\(account) · \(line)" }
         if chat.liveness != "unknown" { line += " · \(chat.liveness)" }
         return "\(line) · \(lastSeen(chat.updatedMs))"
     }

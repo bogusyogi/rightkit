@@ -1,0 +1,25 @@
+[package]
+publish = false
+name = "rightkit-remote-desktop-session"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Remote desktop host and viewer sessions: the session, lease and relay rules joined to the WebRTC peer and the sealed signaling envelope."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_remote_desktop_session"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-mesh = { version = "0.3.2", path = "../rightkit-mesh", default-features = false }
+rightkit-remote-desktop = { version = "0.1.0", path = "../rightkit-remote-desktop" }
+rightkit-remote-desktop-rtc = { version = "0.1.0", path = "../rightkit-remote-desktop-rtc" }
+thiserror = "2.0.17"
+
+[dev-dependencies]
+turn-client-proto = "0.8.0"
+turn-server-proto = "0.8.0"

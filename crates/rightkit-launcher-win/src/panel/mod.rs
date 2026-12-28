@@ -199,6 +199,9 @@ pub enum Kept {
     Chat(String),
 }
 
+/// Builds rows on a worker thread.
+pub type RowsJob<A> = Box<dyn FnOnce() -> Vec<Row<A>> + Send>;
+
 /// One result.
 #[derive(Clone)]
 pub struct Row<A> {
@@ -257,6 +260,8 @@ pub struct View<'a, A> {
     pub held: &'a [(&'static str, Vec<Row<A>>)],
     /// The file rows found for the current query, or none.
     pub files: &'a [Row<A>],
+    /// The rows found by meaning for the current query, or none.
+    pub related: &'a [Row<A>],
 }
 
 impl<A: Clone> View<'_, A> {
@@ -353,6 +358,19 @@ pub trait ListHost: Send + 'static {
         config: &Config,
         query: &str,
     ) -> Box<dyn FnOnce() -> Groups<Self::Action> + Send>;
+
+    /// Rows found by meaning, as a job for a worker thread; it starts [`meaning::PAUSE`] after
+    /// the last key and is dropped by the next one. `listed` is what is shown by name.
+    ///
+    /// [`meaning::PAUSE`]: rightkit_launcher::meaning::PAUSE
+    fn related_rows(
+        &self,
+        _config: &Config,
+        _query: &str,
+        _listed: &[Row<Self::Action>],
+    ) -> Option<RowsJob<Self::Action>> {
+        None
+    }
 
     /// Rows for the file names found; `capped` when the index stopped at its limit.
     fn file_rows(&self, found: Vec<Found>, capped: bool) -> Vec<Row<Self::Action>>;

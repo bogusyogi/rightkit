@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use rightkit_mesh::devicelink::PairedDevice;
 use rightkit_mesh::devicelink::guest_duty::{self, Named};
+use rightkit_mesh::devicelink::policy::is_phone_platform;
 use rightkit_mesh::devicelink::wire::unhex;
 use rightkit_mesh::link_call;
 use rightkit_mesh::tcp_tunnel::{self, FarRefusal, TunnelEnd, TunnelLimits};
@@ -23,6 +24,7 @@ use crate::inbound::answer_of;
 use crate::log;
 use crate::ports::{Ports, RunVia, Say};
 use crate::relay_admission::peer_gone_frame;
+use crate::settings::phone_settings;
 use crate::share_link::{HostLink, mesh_device};
 use crate::shared::Shared;
 use crate::util::{audit, short};
@@ -79,9 +81,22 @@ impl StreamService for SshService {
         };
         // Decided before the tunnel opens: a refused peer never reaches the local port.
         let owner = info.as_ref().is_some_and(|i| !i.guest) && link.own_computer(&device);
-        let end = tcp_tunnel::serve(stream, owner, SSH_PORT, SSH_LIMITS, log::peer_gone, |set| {
-            log::note_io("set_nodelay", set)
-        });
+        // A phone is carried only when its terminal is switched on for this pairing.
+        let terminal = info
+            .as_ref()
+            .is_some_and(|i| !i.guest && is_phone_platform(&i.platform))
+            && phone_settings(&self.p).enabled
+            && link
+                .pairing_id(&device)
+                .is_some_and(|pairing| self.p.phone.terminal_allowed(&device, &pairing));
+        let end = tcp_tunnel::serve(
+            stream,
+            owner || terminal,
+            SSH_PORT,
+            SSH_LIMITS,
+            log::peer_gone,
+            |set| log::note_io("set_nodelay", set),
+        );
         ssh_end("serve", &device, end, started);
     }
 }

@@ -226,21 +226,9 @@ impl PhoneChat {
         let peers = chat::local_peers(&store, &me);
         let listed = peers
             .iter()
-            .find(|p| p.local && p.session == id && kind.is_none_or(|k| p.kind == k));
-        match (kind, listed) {
-            (_, Some(peer)) => Ok(Target {
-                to: format!("{}:{}", peer.kind, peer.session),
-                name: peer.name.clone(),
-            }),
-            (Some(kind), None) => Ok(Target {
-                to: format!("{kind}:{id}"),
-                name: id.to_string(),
-            }),
-            (None, None) => Err(PhoneError::new(
-                "not_found",
-                "no chat on this computer has that id",
-            )),
-        }
+            .filter(|p| p.local)
+            .map(|p| (p.kind.as_str(), p.session.as_str(), p.name.as_str()));
+        exact_target(listed, kind, id)
     }
 
     pub fn typing_job(&self, to: &str, name: &str, text: &str) -> Result<Job, String> {
@@ -336,6 +324,36 @@ impl PhoneChat {
     }
 }
 
+/// The one chat of this computer a phone named, out of `listed` (kind, session, name). An id
+/// that two kinds hold is refused rather than sent to either.
+fn exact_target<'a>(
+    listed: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+    kind: Option<&str>,
+    id: &str,
+) -> Result<Target, PhoneError> {
+    let mut found =
+        listed.filter(|(k, session, _)| *session == id && kind.is_none_or(|want| *k == want));
+    match (found.next(), found.next(), kind) {
+        (Some((kind, session, _)), Some((other, ..)), _) if kind != other => {
+            Err(PhoneError::invalid(format!(
+                "more than one kind of chat has the id {session}; name it <kind>:<id>"
+            )))
+        }
+        (Some((kind, session, name)), _, _) => Ok(Target {
+            to: format!("{kind}:{session}"),
+            name: name.to_string(),
+        }),
+        (None, _, Some(kind)) => Ok(Target {
+            to: format!("{kind}:{id}"),
+            name: id.to_string(),
+        }),
+        (None, _, None) => Err(PhoneError::new(
+            "not_found",
+            "no chat on this computer has that id",
+        )),
+    }
+}
+
 /// The stand-in for [`PhoneChat`] in a build without chat: every chat request is refused as not
 /// built.
 #[derive(Clone, Copy, Debug)]
@@ -397,5 +415,24 @@ impl NoChat {
 
     pub fn send(&self, _caller: &Caller, _to: &str, _text: &str) -> Result<Value, PhoneError> {
         Err(self.not_built())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exact_target;
+
+    #[test]
+    fn a_phone_send_reaches_exactly_the_named_chat_or_nothing() {
+        let listed = [
+            ("claude", "a", "first"),
+            ("claude", "b", "second"),
+            ("codex", "b", "third"),
+        ];
+        let target = |kind, id| exact_target(listed.into_iter(), kind, id);
+        assert_eq!(target(None, "a").expect("one").to, "claude:a");
+        assert_eq!(target(Some("codex"), "b").expect("named").name, "third");
+        assert!(target(None, "b").is_err());
+        assert!(target(None, "c").is_err());
     }
 }

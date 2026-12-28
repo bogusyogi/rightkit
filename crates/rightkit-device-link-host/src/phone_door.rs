@@ -172,6 +172,11 @@ impl PhoneService {
         if let Some(state) = state {
             payload["state"] = json!(state);
         }
+        if method == "send.files.end"
+            && let Ok(value) = outcome
+        {
+            payload["timing"] = value["timing"].clone();
+        }
         let routine = match method {
             "send.files.chunk" => duration_ms < SLOW_REQUEST_MS,
             "activity.lease" | "browser.frame" | "browser.input" | "chat.read" | "chat.list"
