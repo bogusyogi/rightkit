@@ -11010,7 +11010,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(block_on(svc.store().load_roster(&scope))?, None);
+        assert!(block_on(svc.store().load_roster(&scope))?.is_none());
         assert!(!block_on(svc.store().has_any_device(&scope))?);
 
         // 2. Push log, put checkpoint, and approver post pair message admitted before erase -> 401 token_revoked!
@@ -11060,7 +11060,7 @@ mod tests {
             &format!("/v2/pair/{slot}/messages"),
             RouteHeaders {
                 authorization: Some(&bob_auth),
-                client_ip: Some("198.51.100.80".to_owned()),
+                client_ip: Some("198.51.100.80"),
                 ..RouteHeaders::default()
             },
             NOW_MS + 10,
