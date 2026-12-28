@@ -1,4 +1,4 @@
-// right-publish puts RightKit's own crates on crates.io and its packages on npm.
+// right-publish puts RightKit's own crates on crates.io and its packages on npm, and tags a RightKitSwift release.
 package main
 
 import (
@@ -12,7 +12,8 @@ import (
 )
 
 const usage = `right-publish crates --commit SHA [--check] [--resume] rightkit-NAME...
-right-publish npm --commit SHA [--check] [--tag TAG] @rightkit/NAME`
+right-publish npm --commit SHA [--check] [--tag TAG] @rightkit/NAME
+` + registry.SwiftUsage
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -45,6 +46,8 @@ func run(args []string) error {
 		publisher.WithoutAssets = strings.Split(*without, ",")
 	}
 	switch {
+	case args[0] == "swift" && *commit == "" && !*check && !*resume && *tag == "" && *without == "":
+		return publisher.Swift(flags.Args())
 	case args[0] == "crates" && flags.NArg() > 0 && *tag == "":
 		return publisher.Crates(flags.Args(), *resume)
 	case args[0] == "npm" && flags.NArg() == 1 && !*resume && *without == "":

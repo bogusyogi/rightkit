@@ -1,10 +1,11 @@
 # right-publish
 
-Puts RightKit's own crates on crates.io and its packages on npm, from a commit on `origin/main` that Gate has passed.
+Puts RightKit's own crates on crates.io and its packages on npm, from a commit on `origin/main` that Gate has passed. It also makes the tag that releases RightKitSwift.
 
 ```
 right-publish crates --commit SHA [--check] [--resume] rightkit-NAME...
 right-publish npm --commit SHA [--check] [--tag TAG] @rightkit/NAME
+right-publish swift digest --commit SHA
 ```
 
 - It packs the commit's own files. The checkout is never read, so an edit there cannot reach a customer.
@@ -16,3 +17,11 @@ right-publish npm --commit SHA [--check] [--tag TAG] @rightkit/NAME
 - `--check` does every check and publishes nothing. `--resume` leaves crates alone that are already live, to finish a run that stopped.
 - A pre-release npm package needs its own `--tag`, never `latest`.
 - On the Mac the tokens come from the keychain; on Windows from the account's own `cargo login` and `npm login`. No token is printed.
+
+## RightKitSwift
+
+A Swift release is one tag on GitHub, and it cannot be taken back. Start it with `gh workflow run publish-swift.yml -f version=X.Y.Z -f commit=SHA`; it is a dry run unless you add `-f dry_run=false`.
+
+- The workflow runs `right-publish swift verify`, builds and tests the package, then runs `right-publish swift tag` in a second job that needs the `release` environment. Neither command runs anywhere else.
+- Both check everything: the workflow, `main` and the commit; a clean checkout of this repository; `VERSION`; a dated changelog heading; that the two `Package.swift` files match; that the tag is free; and the reviewer's approval.
+- The approval is an entry in `ci/approved-artifacts.json`. Its `sha256` is what `right-publish swift digest` prints for the reviewed commit.

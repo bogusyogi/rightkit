@@ -157,7 +157,7 @@ A gate dispatch compares the admitted commit with its parent. The planner refuse
 - **Swift.** `swift/RightKitSwift` (including the `rightkit-cloudkit-helper` executable product, empty off macOS) builds and tests on the macOS
   runner when its directory changed. The repository-root `Package.swift` (the manifest apps resolve by
   URL and tag) is checked with `swift package describe --type json`, which validates every target path
-  without compiling; `scripts/swift-root-manifest.mjs` guards it against drift from
+  without compiling; `scripts/swift-root-manifest.test.mjs` guards it against drift from
   `swift/RightKitSwift/Package.swift`.
 - **Root suites.** `ownership-approval`, `characterization`, `infrastructure`, `swift/contracts`
   and `scripts` run when their directory changed.
@@ -424,7 +424,7 @@ and the receipts that check the recorded command. A crate with no `platforms`, o
 Its per-run concurrency group permits independent qualifications concurrently; `publish-direct.yml` uploads
 serially in the `publish` concurrency group, so dependency-ordered dispatches publish in order.
 
-**RightKitSwift tags** use a third route, `publish-swift.yml`, dispatched directly (`gh workflow run publish-swift.yml -f version=X.Y.Z -f commit=<sha>`; `dry_run` defaults to true) as `publish-reviewed.yml` is. It qualifies itself and needs no shared-CI run. Its `verify` job (hosted `xcode-27`, `contents: read` and `actions: read` only, no secret, no environment) runs `node scripts/preflight.mjs --commit "$GITHUB_SHA"` first, then the workflow contract, then every guard in `scripts/ci/publish-swift.mjs` (trusted context, clean checkout on `origin/main`, VERSION, CHANGELOG, manifest drift, tag absent, reviewer approval bound to the tree digest of `Package.swift` and `swift/RightKitSwift`), then `publish-swift.mjs qualify` (`swift build`, `swift test` and the generic iOS and watchOS `xcodebuild` builds of the root package). The `tag` job (`release` environment, `contents: write`) compiles nothing: it re-verifies and pushes the one tag. This is the named Swift exception to P4 in `docs/PIPELINE-ARCHITECTURE.md`.
+**RightKitSwift tags** use a third route, `publish-swift.yml`, dispatched directly (`gh workflow run publish-swift.yml -f version=X.Y.Z -f commit=<sha>`; `dry_run` defaults to true) as `publish-reviewed.yml` is. It qualifies itself and needs no shared-CI run. Its `verify` job (hosted `xcode-27`, `contents: read` and `actions: read` only, no secret, no environment) runs `node scripts/preflight.mjs --commit "$GITHUB_SHA"` first, then the workflow contract, then every guard in `right-publish swift verify`, built from that commit (trusted context, clean checkout on `origin/main`, VERSION, CHANGELOG, manifest drift, tag absent, reviewer approval bound to the tree digest of `Package.swift` and `swift/RightKitSwift`), then the build and tests (`swift build`, `swift test` and the generic iOS and watchOS `xcodebuild` builds of the root package). The `tag` job (`release` environment, `contents: write`) builds only `right-publish`, which re-verifies and pushes the one tag. This is the named Swift exception to P4 in `docs/PIPELINE-ARCHITECTURE.md`.
 
 The rest of this section is the reviewed route. After R8 Astra signoff on exact diff, commit both approval layers in `ci/approved-artifacts.json` (schema 2):
 

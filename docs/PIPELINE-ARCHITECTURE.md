@@ -72,7 +72,7 @@ broker enrollment) are written by the agent whose change needs them & reviewed b
 | ③ e2e journeys outside the broker | `rightkit-qa` runner | `crates/rightkit-qa` (`journeys run`) |
 | RightKit publication loop (check → compile → canary → dispatch → watch) | RightKit | `scripts/ci/rk-pipeline.mjs` |
 | ③/④ hosted qualification and upload | RightKit | `.github/workflows/publish.yml`, `publish-direct.yml`, `publish-reviewed.yml` |
-| RightKitSwift tag (self-qualifying) | RightKit | `.github/workflows/publish-swift.yml`, `scripts/ci/publish-swift.mjs` |
+| RightKitSwift tag (self-qualifying) | RightKit | `.github/workflows/publish-swift.yml`, `right-publish/registry/swift.go` |
 | Hook installation on the Mac and the Dell | workspace | `tools/setup-workspace.py`, `workspace-doctor` |
 
 ## 4. Interfaces
@@ -84,7 +84,7 @@ broker enrollment) are written by the agent whose change needs them & reviewed b
 | `node scripts/ci/rk-pipeline.mjs preflight <unit...>` / `loop` | ①→② | Check of HEAD first; red starts no canary, compile or dispatch. Then `rk-preflight` / `rk-npm-preflight` per unit through the broker; receipts per unit and SHA. |
 | `node scripts/ci/rk-pipeline.mjs dispatch <unit...>` | ③ | Only with a green local receipt for HEAD, HEAD on origin; through the digest-pinned `rightkit-dispatch` adapter. |
 | `publish.yml` | ①→③ | `guard` → `scans` (preflight first) → `plan` → build lanes → `pack` → `verify` (windows-2025, xcode-27) → `verify-linux` → `qualified`. Every job needs `scans`. |
-| `publish-swift.yml` (dispatch from `main`: `gh workflow run publish-swift.yml -f version=X.Y.Z -f commit=<sha>`, dry run by default) | ①→④ | Named P4 exception. `verify` (`xcode-27`, read-only): preflight first, the workflow contract, every guard (trusted context, clean checkout on `origin/main`, VERSION, CHANGELOG, manifest drift, tag absent, approval bound to the tree digest), then `publish-swift.mjs qualify` (`swift build`, `swift test`, generic iOS and watchOS `xcodebuild`). `tag` (`release` environment, `contents: write`) re-verifies, compiles nothing and pushes the one tag. No shared-CI run is required. |
+| `publish-swift.yml` (dispatch from `main`: `gh workflow run publish-swift.yml -f version=X.Y.Z -f commit=<sha>`, dry run by default) | ①→④ | Named P4 exception. `verify` (`xcode-27`, read-only): preflight first, the workflow contract, every guard (trusted context, clean checkout on `origin/main`, VERSION, CHANGELOG, manifest drift, tag absent, approval bound to the tree digest), then the build and tests (`swift build`, `swift test`, generic iOS and watchOS `xcodebuild`). `tag` (`release` environment, `contents: write`) builds only `right-publish`, re-verifies and pushes the one tag. No shared-CI run is required. |
 | `ci.yml` (push, pull request) | ① | `plan` runs preflight first; every other job needs `plan`; native jobs run only on a broker dispatch. |
 | `right-release doctor [--platform mac\|win] [--gates]` | ①+② | The build's own checks for one app, reported as rows. |
 | `right-release build` / `dev` / `qa` / `upload` | ②–④ | Build is upload-free, upload is build-free; upload needs an explicit tier. |
