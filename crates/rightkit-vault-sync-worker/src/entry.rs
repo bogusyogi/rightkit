@@ -361,7 +361,7 @@ pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) 
         Ok(cfg) => cfg,
         Err(err) => {
             console_error!(
-                "rightkit-sync-worker scheduled housekeeping skipped: config_error ({})",
+                "rightkit-vault-sync-worker scheduled housekeeping skipped: config_error ({})",
                 err.log_class()
             );
             return;
@@ -371,7 +371,7 @@ pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) 
         Ok(db) => db,
         Err(_) => {
             console_error!(
-                "rightkit-sync-worker scheduled housekeeping skipped: missing_d1_binding"
+                "rightkit-vault-sync-worker scheduled housekeeping skipped: missing_d1_binding"
             );
             return;
         }
@@ -383,7 +383,7 @@ pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) 
     let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
     if let Err(err) = service.run_scheduled(now_ms).await {
         console_error!(
-            "rightkit-sync-worker scheduled housekeeping failed: {}",
+            "rightkit-vault-sync-worker scheduled housekeeping failed: {}",
             err.log_class()
         );
     }

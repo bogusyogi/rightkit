@@ -3,7 +3,7 @@
 // roster, the recovery proof and the recovery bundle. No key, password, Secret Key or recovery code is ever an argument
 // here: the recovery code is turned into a lookup id and a signature by the core before this layer sees it.
 //
-// Route contract against RightKit `packages/sync-worker/src/v2/{routes,pair,recovery}.ts`.
+// Route contract against RightKit `crates/rightkit-vault-sync-server` (`rightkit-sync-v2/1`).
 // Calls fail closed with `relay` when the origin is not configured or the host is unreachable.
 import { EnrollError } from "./errors.js";
 import { ENROLL_LIMITS, PAIR_KINDS, isHexOf, isName, type Invitation, type PairKind, type RelayMessage } from "./types.js";

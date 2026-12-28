@@ -15,7 +15,7 @@
 //! * [`keydist`]: collection keys wrapped to each active device's X25519 key and signed by the issuer, and the key
 //!   rotation a revocation demands.
 //! * [`transport`]: the [`SyncServer`] trait the client talks to, the refusal codes, and how it maps onto
-//!   `packages/sync-worker`.
+//!   `rightkit-vault-sync-server` / `rightkit-vault-sync-worker`.
 //! * `http` (feature `http`, on by default): [`HttpSyncServer`], the trait over `rightkit-http` for the worker's
 //!   `/v2` routes and the v1 record store for key wraps.
 //! * [`bridge`]: the one table between the vault's revision ids and the sync log's revisions and operation ids.

@@ -7,9 +7,9 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Tier: `block` when any fingerprint blocks, `advise` when fingerprints only advise, `none` when there are no fingerprints.
 - Detection: `fingerprinted` when the owner declares dependency or source fingerprints; `declaration-only` when it declares ownership without a precise fingerprint. A declared dependency alone does not prove integration.
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
-- Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
+- Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 359 (57 with fingerprints, 302 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 358 (57 with fingerprints, 301 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -313,7 +313,6 @@ Capabilities: 359 (57 with fingerprints, 302 declaration-only). Internal owners 
 | stremio-addons | `rightkit-stremio` | none | declaration-only | 0 | rightkit-stremio: staged 0.1.1, not published |
 | structured-logging | `@rightkit/logs`, `rightkit-logs` | advise | fingerprinted | 8 (0 block, 8 advise) | @rightkit/logs: published 0.1.9 (npm); rightkit-logs: published 0.4.9 (crates.io) |
 | sync-key-management | `rightkit-sync-keys` | none | declaration-only | 0 | rightkit-sync-keys: published 0.1.0 (crates.io) |
-| sync-worker | `@rightkit/sync-worker` | none | declaration-only | 0 | @rightkit/sync-worker: none recorded |
 | sys | `rightkit-sys` | none | declaration-only | 0 | rightkit-sys: staged 0.1.0, not published |
 | sysmem | `rightkit-sysmem` | none | declaration-only | 0 | rightkit-sysmem: published 0.1.0 (crates.io) |
 | system-monitor | `rightkit-system-monitor` | none | declaration-only | 0 | rightkit-system-monitor: published 0.3.4 (crates.io) |

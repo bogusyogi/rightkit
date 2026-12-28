@@ -1,5 +1,5 @@
 //! In-process fake of the `rightkit-sync-http/1` server (the shapes of
-//! `packages/sync-worker`), on rightkit-http's loopback mock server. Multi-tenant by bearer
+//! `rightkit-vault-sync-server`), on rightkit-http's loopback mock server. Multi-tenant by bearer
 //! token, with per-zone sequence numbers, conditional saves, a compaction floor and one-shot
 //! injected failures.
 

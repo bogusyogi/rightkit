@@ -74,7 +74,7 @@ test('dependency outside the declared closure is refused (packed, consumer manif
   const entry = inventory.npm[NAME];
   const source = JSON.parse(read('packages/settings-ui/package.json'));
   assert.throws(() => validatePackedClosure({ ...source, dependencies: { 'left-pad': '1.0.0' } }, entry, NAME, source.version), /outside reviewed closure: left-pad/);
-  assert.throws(() => validatePackedClosure({ ...source, peerDependencies: { ...source.peerDependencies, '@rightkit/sync-worker': '*' } }, entry, NAME, source.version), /outside reviewed closure/);
+  assert.throws(() => validatePackedClosure({ ...source, peerDependencies: { ...source.peerDependencies, '@rightkit/unapproved-fixture': '*' } }, entry, NAME, source.version), /outside reviewed closure/);
   assert.throws(() => validatePackedClosure({ ...source, exports: { ...source.exports, './extra': './x.js' } }, entry, NAME, source.version), /export surface/);
   assert.throws(() => validatePackedClosure({ ...source, version: '9.9.9' }, entry, NAME, source.version), /identity/);
   const peerless = clone(source); delete peerless.peerDependencies['@rightkit/logs'];

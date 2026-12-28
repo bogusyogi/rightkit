@@ -4,13 +4,13 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.98.0"
 publish = false
-description = "Cloudflare Workers (wasm32-unknown-unknown + D1) host for rightkit-vault-sync-server implementing rightkit-sync-v2/1."
+description = "Cloudflare Workers (wasm32-unknown-unknown + D1/R2) host for rightkit-vault-sync-server implementing rightkit-sync-http/1 and rightkit-sync-v2/1."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 keywords = ["cloudflare", "worker", "wasm", "sync", "d1"]
 categories = ["wasm", "web-programming"]
-include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "migrations/**", "scripts/**", "wrangler.single-owner.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

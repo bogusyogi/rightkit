@@ -65,7 +65,7 @@
 //!   the retryable error.
 //! - Tombstone without `enc` (a `deletedAt` date but no sealed field): quarantined like any
 //!   other unauthenticated record, never passed through as a deletion. A server may drop the
-//!   out-of-line body of an old tombstone when it compacts (`packages/sync-worker`) but must
+//!   out-of-line body of an old tombstone when it compacts (`rightkit-vault-sync-server`) but must
 //!   keep the sealed `enc`, so every honest tombstone still authenticates. A tombstone
 //!   without `enc` therefore cannot come from an honest server; it could be a forged
 //!   deletion, and no client acts on it. Every deletion a client applies is authenticated.

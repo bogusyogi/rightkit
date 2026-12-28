@@ -1,6 +1,6 @@
 # rightkit-vault-sync-worker
 
-Cloudflare Workers (`wasm32-unknown-unknown` + D1/R2) host crate over `rightkit-vault-sync-server` implementing `rightkit-sync-v2/1`.
+Cloudflare Workers (`wasm32-unknown-unknown` + D1/R2) host crate over `rightkit-vault-sync-server` implementing `rightkit-sync-http/1` (v1) and `rightkit-sync-v2/1` (v2).
 
 ## Implemented Routes (Step 1 + Slice 1 + Slice 2 + Slice 3 + Slice 4c)
 
@@ -18,7 +18,8 @@ The same `rightkit-vault-sync-worker` WASM bundle serves every RightKit app, but
 
 ## Bindings, CORS & Post-Erase Policy
 
-- **Single D1 database (`DB_0`):** Unlike the TypeScript Worker's `SHARD_COUNT=4` multi-shard layout, the Rust deployment binds a single D1 database (`DB_0`). Multi-shard routing (`DB_1..DB_N`) is deliberately omitted.
+- **Single D1 database (`DB_0`):** Deployments bind a single D1 database (`DB_0`) using `migrations/0001..0005.sql`. Multi-shard routing (`DB_1..DB_N`) is deliberately omitted.
+- **Explicit `RECOVERY_APP`:** Set `RECOVERY_APP` explicitly for deployments serving `/v2/device/*`, `/v2/recovery/*`, or default-app `/v2/owner/claim`. Missing or blank `RECOVERY_APP` fails closed (`403 app_not_allowed`) with no fallback default.
 - **Optional R2 bucket (`BLOBS`):** Bind an R2 bucket named `BLOBS` to enable `/v2/files`, `/v2/files/{id}`, and `/v2/files/delete` (controlled by `FILE_STORAGE_CAP_BYTES`, default 1 GiB, and 1000-file account cap).
 - **Strict single-origin CORS (`WEB_ORIGINS`):** Set `WEB_ORIGINS` to one bare `https://` web app origin (e.g., `https://vault.example.com`; `http://` is permitted only for loopback `localhost`, `127.0.0.1`, or `[::1]`). In `DEPLOYMENT_MODE=single-owner`, more than one origin or any malformed origin fails closed to an empty allowlist. Wildcards (`*`), arbitrary `Origin` reflection, and `Access-Control-Allow-Credentials` are never emitted.
 - **Cron Triggers (`[triggers] crons`):** Configure a periodic cron trigger (for example `"0 * * * *"`) in `wrangler.toml` so `#[event(scheduled)]` prunes expired pairing slots/messages, recovery tokens, old rate-limit windows, stale throttle entries, and erase markers older than 7 days.
@@ -40,6 +41,12 @@ The same `rightkit-vault-sync-worker` WASM bundle serves every RightKit app, but
     --wasm-bindgen /path/to/verified/wasm-bindgen-0.2.131/wasm-bindgen \
     --expected-version 0.2.131
   ```
+
+## Deployment, Migrations, and Ciphertext Backup/Restore
+
+- `migrations/0001_init.sql`..`0005_single_owner_claim.sql` define the canonical D1/SQLite schema.
+- `wrangler.single-owner.toml` is the placeholder single-owner Cloudflare Free Plan profile (`compatibility_date = "2026-04-01"`, `preview_urls = false`, `DB_0`, `BLOBS`, `MAX_SAVE_RECORDS = "35"`, explicit `RECOVERY_APP`).
+- `scripts/cf-deploy.mjs` (backed by pure-Node `scripts/backup.mjs`, tested by `scripts/cf-deploy.test.mjs`) provides single-owner Cloudflare `deploy`, `upgrade`, `rollback`, `backup`, and `restore` over `DB_0` + `BLOBS`. To apply migrations directly without `cf-deploy.mjs`, run `wrangler d1 migrations apply DB_0 --remote --config <wrangler.toml>`.
 
 ## Scope & Deliberate Omissions
 

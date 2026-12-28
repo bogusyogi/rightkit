@@ -1,6 +1,6 @@
-# ADR: sync-worker storage stays on sharded D1, with R2 for large bodies
+# ADR: sync-worker storage stays on D1, with R2 for large bodies
 
-Status: accepted, 2026-12-22. Scope: `packages/sync-worker` (`@rightkit/sync-worker`, RP-C11 and C70).
+Status: accepted, 2026-12-22; updated 2026-12-28 (`packages/sync-worker` retired and replaced by `crates/rightkit-vault-sync-server` + `crates/rightkit-vault-sync-worker` using a single D1 database `DB_0` and R2 bucket `BLOBS` per app deployment; RP-C11 and C70).
 
 ## Decision
 
