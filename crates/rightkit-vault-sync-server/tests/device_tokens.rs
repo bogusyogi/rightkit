@@ -109,8 +109,12 @@ fn journey(url: &str) -> Outcome {
     assert_eq!(second.bearer()?, None);
     assert_ne!(second.generation(), before);
 
+    let held = tokens(url, 2)?;
+    store(url, &held).fetch_changes(None)?;
     roster.revoke(keys(2)?.id())?;
     roster.sync(&server, 3)?;
+    assert!(held.bearer()?.is_some(), "its token has not run out");
+    assert!(store(url, &held).fetch_changes(None).is_err());
     assert_eq!(tokens(url, 2)?.bearer()?, None, "a revoked computer");
     assert!(tokens(url, 1)?.bearer()?.is_some());
     Ok(())
