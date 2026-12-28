@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7
+
+- Prioritize live Mac dictation while leaving queued file work at normal priority.
+
 ## 0.4.6
 
 - Resume a resident stream on press without opening a precise epoch. Distinguish resident recording cutoffs from exact native capture acknowledgements.

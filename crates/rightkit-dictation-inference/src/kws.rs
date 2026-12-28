@@ -2139,7 +2139,25 @@ impl Kws {
             Some((fresh.real_samples, fresh.tail_samples)),
             fresh.records,
         );
-        let found = fresh.found;
+        // Speech before the wake can suppress the full keyword. Retry only
+        // during a live candidate, with the same full-command model & threshold.
+        // Keep all timestamps on the recording clock, even after cropping.
+        let mut found = fresh.found;
+        let mut snapshot_start_sample = snapshot_start_sample;
+        const SHORT_CONTEXT: usize = 20_000; // 1.25 seconds at 16 kHz
+        if let (None, Some(origin), Some(offset)) = (
+            &found,
+            snapshot_start_sample,
+            audio.len().checked_sub(SHORT_CONTEXT),
+        ) {
+            let start = origin.saturating_add(offset);
+            if offset > 0 && start <= candidate.end_sample {
+                found = self
+                    .confirm_spotter
+                    .decode_fresh(&audio[offset..], self.switches.fresh_tail_samples)?;
+                snapshot_start_sample = Some(start);
+            }
+        }
         let Some(result) = found else {
             return Ok((empty_result(), None));
         };

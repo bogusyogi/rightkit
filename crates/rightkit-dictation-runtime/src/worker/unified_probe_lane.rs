@@ -1266,6 +1266,10 @@ impl AsrExecutor {
                     }
                     let idle_started = Instant::now();
                     let job = main_worker_mailbox.recv();
+                    // The decoder also runs file jobs. Boost only live requests.
+                    #[cfg(target_os = "macos")]
+                    let _priority = matches!(job, MainAsrJob::Final(_) | MainAsrJob::Opening(_) | MainAsrJob::Background(_) | MainAsrJob::Stream(_))
+                        .then(live_priority::Guard::enter);
                     let idle_before_ms = idle_started.elapsed().as_millis() as u64;
                     if matches!(job, MainAsrJob::LeaseYield) {
                         model = AsrRuntime::ProbeDisabled;
@@ -2636,3 +2640,39 @@ pub(crate) fn latch_probe_lane_failure(failed: &mut bool) -> bool {
 
 #[cfg(test)]
 mod unified_probe_lane_tests;
+
+#[cfg(target_os = "macos")]
+mod live_priority {
+    use std::ffi::c_void;
+
+    unsafe extern "C" {
+        fn pthread_self() -> *mut c_void;
+        fn pthread_override_qos_class_start_np(
+            thread: *mut c_void,
+            class: u32,
+            relative: i32,
+        ) -> *mut c_void;
+        fn pthread_override_qos_class_end_np(token: *mut c_void) -> i32;
+    }
+
+    pub(super) struct Guard(*mut c_void);
+
+    impl Guard {
+        pub(super) fn enter() -> Self {
+            const USER_INITIATED: u32 = 0x19;
+            // SAFETY: current pthread is live for the scope of this non-Send guard.
+            Self(unsafe { pthread_override_qos_class_start_np(pthread_self(), USER_INITIATED, 0) })
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: each successful override is ended once, including early exits.
+                unsafe {
+                    pthread_override_qos_class_end_np(self.0);
+                }
+            }
+        }
+    }
+}
