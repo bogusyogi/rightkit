@@ -154,8 +154,8 @@ reads = ["scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "
 [[check]]
 id = "vault-sync-worker-packager"
 kind = "node"
-cmd = "node --test crates/rightkit-vault-sync-worker/scripts/package-worker.test.mjs"
-reads = ["crates/rightkit-vault-sync-worker/scripts"]
+cmd = "node --test crates/rightkit-vault-sync-worker/scripts/package-worker.test.mjs crates/rightkit-vault-sync-worker/scripts/cf-deploy.test.mjs"
+reads = ["crates/rightkit-vault-sync-worker/scripts", "crates/rightkit-vault-sync-worker/migrations", "crates/rightkit-vault-sync-worker/Cargo.toml"]
 
 [workspace.host-tools]
 dir = "."
@@ -1176,13 +1176,6 @@ systems = ["macos"]
 extra_reads = ["crates/rightkit-record/helpers/macos"]
 timeout_s = 1800
 tests = ["xcrun swift build --package-path crates/rightkit-record/helpers/macos -c release", "xcrun swift test --package-path crates/rightkit-record/helpers/macos"]
-
-[workspace.sync-worker]
-dir = "packages/sync-worker"
-kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/sync-worker/package.json", "packages/sync-worker/pnpm-lock.yaml", "packages/sync-worker/pnpm-workspace.yaml"] }]
-tests = ["pnpm run typecheck", "pnpm run test", "pnpm run test:selfhost"]
 
 # The relay Worker, Rust built for wasm32, then packed by the sync Worker's script with the pinned wasm-bindgen from the
 # PATH (its README says which). The tests run that build in Cloudflare's local runtime.

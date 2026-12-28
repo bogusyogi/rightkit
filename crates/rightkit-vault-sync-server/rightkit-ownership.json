@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "vault-sync-server-core",
-      "summary": "Portable async server core for rightkit-sync-v2/1: HS256 JWT auth, Ed25519 op verification, hash-chained log push/pull, and storage trait shared by Cloudflare D1 and native SQLite hosts; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Portable async server core and native single-binary self-host server for rightkit-sync-http/1 and rightkit-sync-v2/1: HS256 JWT auth, Ed25519 op verification, hash-chained log push/pull, v1 zone/record storage with R2/filesystem blob spill, and storage trait shared by Cloudflare D1 and native SQLite hosts; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

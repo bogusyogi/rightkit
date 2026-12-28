@@ -1,4 +1,4 @@
-//! HS256 JWT bearer authentication matching `packages/sync-worker/src/auth.ts`.
+//! HS256 JWT bearer authentication for `rightkit-sync-http/1` and `rightkit-sync-v2/1`.
 
 use std::collections::BTreeSet;
 
@@ -277,7 +277,7 @@ fn ct_eq_32(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Verify `Authorization: Claim <secret>` against `ENROLMENT_CLAIM_SECRET` using constant-time
-/// SHA-256 digest comparison (matching `packages/sync-worker/src/v2/owner.ts`).
+/// SHA-256 digest comparison (`POST /v2/owner/claim`).
 pub fn verify_claim_secret(auth_header: Option<&str>, configured: Option<&str>) -> Result<()> {
     let expected = configured.unwrap_or("");
     if expected.len() < MIN_CLAIM_SECRET_LEN {
@@ -322,7 +322,7 @@ pub fn address_key(client_ip: Option<&str>) -> String {
     HEXLOWER.encode(prefix)
 }
 
-/// Mint a device-bound HS256 sync JWT matching `packages/sync-worker/src/v2/device.ts` (`mintDeviceToken`).
+/// Mint a device-bound HS256 sync JWT (`POST /v2/device/session` / `POST /v2/owner/claim`).
 pub fn mint_device_token(
     secret: &str,
     app: &str,

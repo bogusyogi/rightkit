@@ -5863,7 +5863,7 @@
     {
       "package": "rightkit-vault-sync-server",
       "capability": "vault-sync-server-core",
-      "summary": "Portable async server core for rightkit-sync-v2/1: HS256 JWT auth, Ed25519 op verification, hash-chained log push/pull, and storage trait shared by Cloudflare D1 and native SQLite hosts; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Portable async server core and native single-binary self-host server for rightkit-sync-http/1 and rightkit-sync-v2/1: HS256 JWT auth, Ed25519 op verification, hash-chained log push/pull, v1 zone/record storage with R2/filesystem blob spill, and storage trait shared by Cloudflare D1 and native SQLite hosts; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -5874,7 +5874,7 @@
     {
       "package": "rightkit-vault-sync-worker",
       "capability": "vault-sync-cloudflare-worker",
-      "summary": "Cloudflare Workers (wasm32-unknown-unknown + D1) host over rightkit-vault-sync-server implementing rightkit-sync-v2/1; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Cloudflare Workers (wasm32-unknown-unknown + D1/R2) host over rightkit-vault-sync-server implementing rightkit-sync-http/1 and rightkit-sync-v2/1 (with D1 migrations and single-owner deploy/backup/restore scripts); declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -7337,17 +7337,6 @@
       "package": "@rightkit/social-ui",
       "capability": "social-ui",
       "summary": "Social media management UI: accounts, drafts, approvals and analytics screens with their data layer.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
-      "package": "@rightkit/sync-worker",
-      "capability": "sync-worker",
-      "summary": "Cloudflare Worker implementing the server side of rightkit-sync-http/1 on D1 and R2, deployed for HeardRight; the `rightkit-sync` `http` feature is its supported client (rightkit#967); declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

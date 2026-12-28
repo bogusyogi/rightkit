@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Result, ServerError};
 
-/// Largest sealed file one upload may carry (`50 MiB + 800 * 16` matching `packages/sync-worker/src/v2/limits.ts`).
+/// Largest sealed file one upload may carry (`50 MiB + 800 * 16`).
 pub const MAX_FILE_BYTES: usize = 50 * 1_048_576 + 800 * 16;
 /// Maximum sealed files one account may hold.
 pub const MAX_FILES: usize = 1000;

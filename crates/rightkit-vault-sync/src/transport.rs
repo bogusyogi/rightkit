@@ -1,7 +1,7 @@
 //! The server as the client sees it. The server is hostile: it stores and orders signed ciphertext and answers
 //! these calls, and the client verifies every answer. Nothing here is trusted for secrecy or authenticity.
 //!
-//! # Mapping to the sync worker (`packages/sync-worker`)
+//! # Mapping to the sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`)
 //!
 //! The operation log, the roster and the checkpoints are the worker's `rightkit-sync-v2/1` routes (README, "Account
 //! operation log"); key wraps stay on the `rightkit-sync-http/1` record store. The [`crate::http`] module carries

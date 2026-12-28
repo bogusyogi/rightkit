@@ -1,5 +1,4 @@
-//! WebAuthn assertion verification and credential registration validation matching
-//! `packages/sync-worker/src/v2/webauthn.ts` and `recovery.ts` (`credentialsOf`).
+//! WebAuthn assertion verification and credential registration validation for `/v2/recovery/*`.
 
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use serde::{Deserialize, Serialize};

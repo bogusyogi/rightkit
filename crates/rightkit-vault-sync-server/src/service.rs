@@ -63,7 +63,6 @@ pub const CLAIM_IP_PER_MIN: u64 = 10;
 pub const DEVICE_IP_PER_MIN: u64 = 60;
 pub const DEVICE_ACCOUNT_PER_MIN: u64 = 60;
 pub const DEVICE_CHALLENGE_TTL_MS: i64 = 2 * 60_000;
-pub const DEFAULT_RECOVERY_APP: &str = "rightpass";
 
 pub const PAIR_TTL_MS: i64 = 10 * 60_000;
 pub const PAIR_LINGER_MS: i64 = 60_000;
@@ -120,7 +119,7 @@ pub struct ServiceConfig {
     pub single_owner: bool,
     pub owner_account_id: Option<String>,
     pub rate_limit_per_minute: u64,
-    pub recovery_app: String,
+    pub recovery_app: Option<String>,
     pub enrolment_claim_secret: Option<String>,
 }
 
@@ -138,7 +137,7 @@ impl ServiceConfig {
             single_owner: false,
             owner_account_id: None,
             rate_limit_per_minute: DEFAULT_RATE_LIMIT_PER_MINUTE,
-            recovery_app: DEFAULT_RECOVERY_APP.to_owned(),
+            recovery_app: None,
             enrolment_claim_secret: None,
         }
     }
@@ -196,8 +195,7 @@ impl ServiceConfig {
             .unwrap_or(DEFAULT_RATE_LIMIT_PER_MINUTE);
         let recovery_app = get("RECOVERY_APP")
             .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| DEFAULT_RECOVERY_APP.to_owned());
+            .filter(|v| !v.is_empty());
         let enrolment_claim_secret = get("ENROLMENT_CLAIM_SECRET").filter(|s| !s.is_empty());
 
         Ok(Self {
@@ -683,7 +681,7 @@ pub struct DeviceSessionResponse {
     pub expires_in: i64,
 }
 
-/// Wire body of `GET /v1/sync/health` (exact parity with `packages/sync-worker/src/index.ts`).
+/// Wire body of `GET /v1/sync/health` (`rightkit-sync-http/1`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthV1Response {
     pub ok: bool,
@@ -691,7 +689,7 @@ pub struct HealthV1Response {
     pub max_save_records: usize,
 }
 
-/// Wire body of `GET /v2/sync/health` (exact parity with `packages/sync-worker/src/v2/routes.ts`).
+/// Wire body of `GET /v2/sync/health` (`rightkit-sync-v2/1`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthResponse {
     pub ok: bool,
@@ -1596,7 +1594,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         };
 
         let app = match obj.get("app") {
-            None => self.config.recovery_app.clone(),
+            None => self.config.recovery_app.clone().unwrap_or_default(),
             Some(serde_json::Value::String(s)) => s.trim().to_owned(),
             Some(_) => String::new(),
         };
@@ -2067,6 +2065,29 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         }
     }
 
+    fn recovery_app(&self) -> Result<&str> {
+        let Some(app) = self
+            .config
+            .recovery_app
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(ServerError::refused(
+                403,
+                "app_not_allowed",
+                "RECOVERY_APP is not configured on this worker",
+            ));
+        };
+        if !self.config.allowed_apps.contains(app) {
+            return Err(ServerError::refused(
+                403,
+                "app_not_allowed",
+                "recovery is not enabled on this worker",
+            ));
+        }
+        Ok(app)
+    }
+
     /// `POST /v2/device/challenge` `{ account, device }`.
     async fn device_challenge_body(
         &self,
@@ -2075,7 +2096,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         now_ms: i64,
     ) -> Result<DeviceChallengeResponse> {
         let (account, device, _) = self.parse_device_named_body(body, now_ms).await?;
-        let app = self.config.recovery_app.as_str();
+        let app = self.recovery_app()?;
         let scope = Scope::for_authenticated_principal(app, &account)?;
 
         let p1 = random_id("").map_err(|_| ServerError::Storage("random source failed".into()))?;
@@ -2133,7 +2154,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             )
         })?;
 
-        let app = self.config.recovery_app.as_str();
+        let app = self.recovery_app()?;
         let scope = Scope::for_authenticated_principal(app, &account)?;
         let lookup = self
             .store
@@ -2251,7 +2272,8 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             )
         })?;
 
-        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        let app = self.recovery_app()?;
+        let scope = Scope::for_authenticated_principal(app, &account)?;
         self.throttle_account(
             &scope,
             "device",
@@ -2754,7 +2776,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             ));
         };
         let token_hash_hex = sha256_hex_str(&format!("rightpass-recovery-session|{token}"));
-        let app = self.config.recovery_app.as_str();
+        let app = self.recovery_app()?;
         let Some(row) = self
             .store
             .lookup_recovery_session(app, &token_hash_hex, now_ms)
@@ -2928,7 +2950,8 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 "lookup must be 32 bytes of lower-case hex",
             ));
         };
-        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        let app = self.recovery_app()?;
+        let scope = Scope::for_authenticated_principal(app, &account)?;
 
         let challenge = random_hex_32()?;
         let expires_at = now_ms.saturating_add(RECOVERY_CHALLENGE_TTL_MS);
@@ -2950,7 +2973,8 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         now_ms: i64,
     ) -> Result<RecoveryWebAuthnChallengeResponse> {
         let (account, _) = parse_recovery_account_body(body)?;
-        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        let app = self.recovery_app()?;
+        let scope = Scope::for_authenticated_principal(app, &account)?;
 
         let challenge = random_hex_32()?;
         let expires_at = now_ms.saturating_add(RECOVERY_CHALLENGE_TTL_MS);
@@ -3019,7 +3043,8 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             ));
         };
 
-        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        let app = self.recovery_app()?;
+        let scope = Scope::for_authenticated_principal(app, &account)?;
 
         let taken = self
             .store
@@ -3076,7 +3101,8 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         };
         let assertion = parse_assertion(obj.get("assertion"))?;
 
-        let scope = Scope::for_authenticated_principal(&self.config.recovery_app, &account)?;
+        let app = self.recovery_app()?;
+        let scope = Scope::for_authenticated_principal(app, &account)?;
 
         let Some(taken) = self
             .store
@@ -4510,13 +4536,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         }
 
         if trimmed.starts_with("/v2/recovery/") {
-            if !self.config.allowed_apps.contains(&self.config.recovery_app) {
-                return Err(ServerError::refused(
-                    403,
-                    "app_not_allowed",
-                    "recovery is not enabled on this worker",
-                ));
-            }
+            let recovery_app = self.recovery_app()?;
             return match trimmed {
                 "/v2/recovery/register" => {
                     if method != "POST" {
@@ -4525,7 +4545,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                     let principal = self.authenticate_header(authorization, now_ms)?;
                     let scope = principal.scope()?;
                     self.admit_principal(&principal, &scope, 1, now_ms).await?;
-                    if principal.app != self.config.recovery_app {
+                    if principal.app != recovery_app {
                         return Err(ServerError::refused(
                             403,
                             "app_not_allowed",
@@ -4610,13 +4630,25 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 if method != "POST" {
                     return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
                 }
+                if self.config.jwt_secret.is_empty() {
+                    return Err(ServerError::refused(
+                        503,
+                        "auth_not_configured",
+                        "SYNC_JWT_SECRET is not configured on this deployment",
+                    ));
+                }
                 self.throttle_ip("owner_claim", client_ip, CLAIM_IP_PER_MIN, now_ms)
                     .await?;
                 verify_claim_secret(authorization, self.config.enrolment_claim_secret.as_deref())?;
                 Ok(AdmittedRoute::OwnerClaim)
             }
             "/v2/device/challenge" | "/v2/device/session" => {
-                if !self.config.allowed_apps.contains(&self.config.recovery_app) {
+                if !self
+                    .config
+                    .recovery_app
+                    .as_deref()
+                    .is_some_and(|app| self.config.allowed_apps.contains(app))
+                {
                     return Err(ServerError::refused(
                         403,
                         "app_not_allowed",
@@ -6946,7 +6978,7 @@ mod tests {
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
         cfg.single_owner = true;
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
         SyncService::new(store, cfg)
     }
@@ -7045,7 +7077,7 @@ mod tests {
         uncfg_apps.insert("ward".to_owned());
         let mut uncfg = ServiceConfig::new(SECRET, uncfg_apps);
         uncfg.single_owner = true;
-        uncfg.recovery_app = "ward".to_owned();
+        uncfg.recovery_app = Some("ward".to_owned());
         let uncfg_svc = SyncService::new(MemorySyncStore::new(), uncfg);
         let uncfg_res = block_on(uncfg_svc.handle_request(HttpRequest {
             method: "POST".to_owned(),
@@ -7676,7 +7708,7 @@ mod tests {
         let mut cfg = ServiceConfig::new(SECRET, apps);
         cfg.rate_limit_per_minute = 3;
         cfg.single_owner = true;
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
         let svc = SyncService::new(store, cfg);
         svc.store().seed_deployment_owner("ward", "alice")?;
@@ -7874,7 +7906,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::with_verifier(
             store,
             cfg,
@@ -8707,7 +8739,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::with_verifier(
             store,
             cfg,
@@ -9057,7 +9089,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::new(store, cfg);
         let auth = bearer("alice", "ward", Some(d1.id()))?;
 
@@ -9221,7 +9253,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new("", apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::new(MemorySyncStore::new(), cfg);
 
         let resp = block_on(svc.handle_request(HttpRequest {
@@ -9260,7 +9292,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::with_verifier(
             store,
             cfg,
@@ -10720,7 +10752,7 @@ mod tests {
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
         cfg.single_owner = true;
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
         let svc =
             SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, MemoryBlobStore::new());
@@ -11877,7 +11909,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc =
             SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, MemoryBlobStore::new());
         let d1_auth = bearer("alice", "ward", Some(d1.id()))?;
@@ -11987,7 +12019,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc = SyncService::new(store, cfg);
         let d1_auth = bearer("alice", "ward", Some(d1.id()))?;
         let d2_auth = bearer("alice", "ward", Some(d2.id()))?;
@@ -12506,7 +12538,7 @@ mod tests {
         let mut apps = BTreeSet::new();
         apps.insert("ward".to_owned());
         let mut cfg = ServiceConfig::new(SECRET, apps);
-        cfg.recovery_app = "ward".to_owned();
+        cfg.recovery_app = Some("ward".to_owned());
         let svc =
             SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, MemoryBlobStore::new());
 
@@ -13952,6 +13984,130 @@ mod tests {
                 .objects
                 .is_empty()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn missing_recovery_app_fails_closed_with_no_rightpass_default(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        // Even if "rightpass" is in ALLOWED_APPS, omitting RECOVERY_APP (or passing blank) must
+        // NEVER silently default to "rightpass".
+        for raw_recovery in [None, Some(""), Some("   ")] {
+            let cfg = ServiceConfig::from_env_lookup(|key| match key {
+                "SYNC_JWT_SECRET" => Some(SECRET.to_owned()),
+                "ALLOWED_APPS" => Some("rightpass,ward".to_owned()),
+                "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+                "ENROLMENT_CLAIM_SECRET" => Some(CLAIM_SECRET.to_owned()),
+                "RECOVERY_APP" => raw_recovery.map(str::to_owned),
+                _ => None,
+            })?;
+            assert_eq!(cfg.recovery_app, None);
+
+            let svc = SyncService::new(MemorySyncStore::new(), cfg);
+
+            // Health endpoints still answer 200 (v1-only deployments do not require RECOVERY_APP).
+            let h1 = block_on(svc.handle_request(HttpRequest {
+                method: "GET".to_owned(),
+                path: "/v1/sync/health".to_owned(),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(h1.status, 200);
+
+            // /v2/recovery/* fails closed with 403 app_not_allowed.
+            let rec_res = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/recovery/challenge".to_owned(),
+                body: br#"{"account":"alice","lookup":"0000000000000000000000000000000000000000000000000000000000000000"}"#.to_vec(),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(rec_res.status, 403);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&rec_res.body)?.pointer("/error/code"),
+                Some(&serde_json::json!("app_not_allowed"))
+            );
+
+            // /v2/device/challenge fails closed with 403 app_not_allowed.
+            let dev_res =
+                block_on(
+                    svc.handle_request(HttpRequest {
+                        method: "POST".to_owned(),
+                        path: "/v2/device/challenge".to_owned(),
+                        body: br#"{"account":"alice","device":"00000000000000000000000000000000"}"#
+                            .to_vec(),
+                        now_ms: NOW_MS,
+                        ..HttpRequest::default()
+                    }),
+                );
+            assert_eq!(dev_res.status, 403);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&dev_res.body)?.pointer("/error/code"),
+                Some(&serde_json::json!("app_not_allowed"))
+            );
+
+            // /v2/owner/claim without explicit "app" fails closed with 403 app_not_allowed.
+            let d1 = DeviceKeys::generate()?;
+            let root = RosterEntry::bootstrap("alice", &d1);
+            let claim_res = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/owner/claim".to_owned(),
+                authorization: Some(format!("Claim {CLAIM_SECRET}")),
+                body: serde_json::to_vec(&serde_json::json!({ "entry": root }))?,
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(claim_res.status, 403);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&claim_res.body)?
+                    .pointer("/error/code"),
+                Some(&serde_json::json!("app_not_allowed"))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn owner_claim_returns_503_when_jwt_secret_empty_before_checking_claim_secret(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let d1 = DeviceKeys::generate()?;
+        let root = RosterEntry::bootstrap("alice", &d1);
+        let claim_body = serde_json::to_vec(&serde_json::json!({
+            "app": "ward",
+            "entry": root,
+        }))?;
+
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let mut cfg = ServiceConfig::new("", apps);
+        cfg.single_owner = true;
+        cfg.recovery_app = Some("ward".to_owned());
+        cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
+        let svc = SyncService::new(MemorySyncStore::new(), cfg);
+
+        // Both a valid Claim header and a missing/wrong Claim header must fail closed with
+        // 503 auth_not_configured BEFORE looking at ENROLMENT_CLAIM_SECRET, and claim nothing.
+        for auth in [
+            Some(format!("Claim {CLAIM_SECRET}")),
+            Some("Claim wrong-secret-0123456789abcdef".to_owned()),
+            None,
+        ] {
+            let res = block_on(svc.handle_request(HttpRequest {
+                method: "POST".to_owned(),
+                path: "/v2/owner/claim".to_owned(),
+                authorization: auth,
+                body: claim_body.clone(),
+                now_ms: NOW_MS,
+                ..HttpRequest::default()
+            }));
+            assert_eq!(res.status, 503);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&res.body)?.pointer("/error/code"),
+                Some(&serde_json::json!("auth_not_configured"))
+            );
+        }
+
+        assert!(block_on(svc.store().load_deployment_owner())?.is_none());
         Ok(())
     }
 }

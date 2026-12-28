@@ -48,7 +48,7 @@ export const PER_FILE = Object.freeze({
   "yaml-parse": ["*.yml", "*.yaml"],
 });
 
-// One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
+// One install per pnpm lock root (RightKit has three: root, e2e-app, desktop-app-template).
 export const lockRootsOf = (tracked) => tracked.filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml")).map((f) => path.posix.dirname(f)).sort();
 
 // App rules that read the history between the trunk and the commit.

@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "vault-sync-cloudflare-worker",
-      "summary": "Cloudflare Workers (wasm32-unknown-unknown + D1) host over rightkit-vault-sync-server implementing rightkit-sync-v2/1; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Cloudflare Workers (wasm32-unknown-unknown + D1/R2) host over rightkit-vault-sync-server implementing rightkit-sync-http/1 and rightkit-sync-v2/1 (with D1 migrations and single-owner deploy/backup/restore scripts); declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-/// Wire error envelope (`{"error":{"code","message"}}`) matching `packages/sync-worker/src/http.ts`.
+/// Wire error envelope (`{"error":{"code","message"}}`).
 #[derive(Debug, Serialize)]
 pub(crate) struct WireErrorBody<'a> {
     pub(crate) error: WireErrorInner<'a>,

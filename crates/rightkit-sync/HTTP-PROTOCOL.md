@@ -1,7 +1,7 @@
 # rightkit-sync-http/1
 
 Wire protocol between a `rightkit-sync` client (`http::HttpBackend`, feature `http`) and a record
-server. The reference server is `packages/sync-worker` (Cloudflare Worker, D1, R2). The protocol is
+server. The reference server is `crates/rightkit-vault-sync-server` / `crates/rightkit-vault-sync-worker` (Rust Cloudflare Worker on D1/R2 + native SQLite self-host). The protocol is
 the transport of the `Backend` contract in `API.md`: a zone with a delta feed, per-record
 compare-and-swap, and tombstones as ordinary records. A server only ever sees ciphertext and
 ordering metadata when the client wraps `HttpBackend` in `cipher::EncryptingBackend`.
