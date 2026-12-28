@@ -97,6 +97,7 @@ mod server;
 mod service;
 mod shutdown;
 pub mod single_instance;
+pub mod start_spans;
 pub mod stop;
 pub mod subscription;
 mod suite_signer;
