@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive: `runtime::KeyedAuth::new` takes any `AuthProvider`, not only `DriveAuth`.
+
 ## 0.4.7
 
 - Additive, moved from a host, not compiled: `HistoryRecovery::{replay_if_recorded, finish_after_synced_pass}` and `TranscriptSyncSlot::delete_everywhere_for_renderer`.

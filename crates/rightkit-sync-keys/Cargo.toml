@@ -15,10 +15,11 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 # `SyncKeys`: a `KeyProvider` as `rightkit-sync`'s `cipher::VersionedKeyProvider`. Off by default so a host
 # that only holds keys links no sync engine.
 sync = ["dep:rightkit-sync"]
-# `runtime` module: a desktop sync host over the Drive app folder: pass thread, key handover and revoke calls, wipes.
+# `runtime` module: a desktop sync host over the Drive app folder or a hosted sync server: pass thread, key handover and revoke calls, wipes.
 runtime = [
     "sync",
     "rightkit-sync/drive",
+    "rightkit-sync/http",
     "dep:rightkit-http",
     "dep:rightkit-crypto",
     "dep:rightkit-time",

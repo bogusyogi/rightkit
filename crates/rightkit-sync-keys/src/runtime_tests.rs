@@ -31,6 +31,7 @@ struct Computer {
     in_round: Arc<AtomicBool>,
     erased_in_a_round: Arc<AtomicBool>,
     peer: Mutex<Option<&'static SyncRuntime>>,
+    hosted: Mutex<Option<HostedStore>>,
 }
 
 struct Data {
@@ -95,6 +96,9 @@ impl SyncHost for Computer {
     }
     fn access_token(&self) -> Result<(String, String), Failure> {
         Err(fail(SIGN_IN_AGAIN, "signed out"))
+    }
+    fn hosted(&self) -> Result<Option<HostedStore>, Failure> {
+        Ok(self.hosted.lock().unwrap().clone())
     }
     fn device_id(&self) -> Option<String> {
         Some(self.device.to_string())
@@ -179,6 +183,7 @@ fn computer_in(
         in_round: Arc::default(),
         erased_in_a_round: Arc::default(),
         peer: Mutex::new(None),
+        hosted: Mutex::new(None),
     }));
     (host, Box::leak(Box::new(SyncRuntime::new(host))))
 }
@@ -737,4 +742,191 @@ fn a_store_not_open_yet_fails_its_erase_until_it_opens() {
     );
     open.store(true, Ordering::SeqCst);
     assert!(copy.erase().is_ok());
+}
+
+/// A server on this computer that answers `rightkit-sync-http/1`: every zone is made on request and keeps what it is sent.
+struct Server {
+    url: String,
+    zones: Arc<Mutex<HashMap<String, Vec<Value>>>>,
+}
+
+impl Server {
+    fn start() -> Server {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let zones: Arc<Mutex<HashMap<String, Vec<Value>>>> = Arc::default();
+        let kept = zones.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let kept = kept.clone();
+                std::thread::spawn(move || answer(stream, &kept));
+            }
+        });
+        Server { url, zones }
+    }
+
+    fn store(&self, token: Option<&'static str>) -> HostedStore {
+        HostedStore {
+            client: rightkit_http::Client::new(
+                rightkit_http::ClientConfig::default()
+                    .https_only(false)
+                    .address_policy(rightkit_http::AddressPolicy::default().allow_loopback()),
+            ),
+            base_url: self.url.clone(),
+            tokens: Arc::new(Session(token)),
+        }
+    }
+}
+
+struct Session(Option<&'static str>);
+
+impl TokenSource for Session {
+    fn bearer(&self) -> SyncResult<Option<String>> {
+        Ok(self.0.map(str::to_owned))
+    }
+    fn account_scope(&self) -> Option<String> {
+        self.0.map(|_| "one-account".to_owned())
+    }
+}
+
+fn answer(stream: std::net::TcpStream, zones: &Mutex<HashMap<String, Vec<Value>>>) {
+    use std::io::{BufRead, Read, Write};
+    let mut reader = std::io::BufReader::new(stream);
+    let mut first = String::new();
+    reader.read_line(&mut first).unwrap();
+    let (mut length, mut signed_in) = (0, false);
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let line = line.trim().to_ascii_lowercase();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap();
+        }
+        signed_in |= line == "authorization: bearer session";
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let path = first.split(' ').nth(1).unwrap_or("").to_owned();
+    let mut zones = zones.lock().unwrap();
+    let rest = path.strip_prefix("/v1/sync/zones/").unwrap_or("");
+    let zone = rest.split('/').next().unwrap_or("").to_owned();
+    let (status, answer) = if path == "/v1/sync/health" {
+        (200, json!({ "protocol": "rightkit-sync-http/1" }))
+    } else if !signed_in {
+        (401, json!({ "error": "unauthorized" }))
+    } else if rest == zone {
+        zones.entry(zone).or_default();
+        (200, json!({}))
+    } else if let Some(records) = zones.get_mut(&zone) {
+        if rest.ends_with("/save") {
+            let sent: Value = serde_json::from_slice(&body).unwrap();
+            let sent = sent["records"].as_array().unwrap().clone();
+            let outcomes: Vec<Value> = sent
+                .iter()
+                .map(|record| json!({ "name": record["name"], "status": "ok" }))
+                .collect();
+            records.extend(sent);
+            (200, json!({ "outcomes": outcomes }))
+        } else {
+            let mut listed = records.clone();
+            for record in &mut listed {
+                record["change_tag"] = json!("1");
+            }
+            (
+                200,
+                json!({ "records": listed, "new_token": "1", "more_coming": false }),
+            )
+        }
+    } else {
+        (404, json!({ "error": "zone_missing" }))
+    };
+    let answer = answer.to_string();
+    let _ = write!(
+        reader.into_inner(),
+        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+        answer.len()
+    );
+}
+
+/// The host has no Google sign-in, so any use of Drive fails these tests.
+#[test]
+fn a_hosted_store_needs_no_google_sign_in_and_gets_sealed_records_only() {
+    let server = Server::start();
+    let (host, runtime) = computer("hosted");
+    *host.hosted.lock().unwrap() = Some(server.store(Some("session")));
+    assert_eq!(runtime.status_json()["backend"], "hosted");
+    assert_eq!(
+        runtime.call("sync.drive.check", &json!({})).unwrap()["ok"],
+        true
+    );
+    let made = runtime.call("sync.key.create", &json!({})).unwrap();
+    assert_eq!(made["created"], true);
+
+    let run = runtime.build().unwrap();
+    let mut record = RawRecord::new("Note", "one");
+    record.set(rightkit_sync::field::UPDATED_AT, FieldValue::Date(1));
+    record.set("text", FieldValue::Text("private words".into()));
+    run.journal_zone.prepare().unwrap();
+    let saved = run
+        .journal_zone
+        .save_records(&[record], SavePolicy::IfServerUnchanged)
+        .unwrap();
+    assert!(saved.iter().all(|outcome| outcome.result.is_ok()));
+    let read = run.journal_zone.fetch_changes(None).unwrap();
+    assert_eq!(
+        read.records[0].get("text"),
+        Some(&FieldValue::Text("private words".into()))
+    );
+    let kept = serde_json::to_string(&server.zones.lock().unwrap()["journal"]).unwrap();
+    assert!(kept.contains("\"enc\"") && !kept.contains("private words"));
+
+    // A second computer sees that the account has a key, and makes none of its own.
+    let (other, second) = computer("hosted-second");
+    *other.hosted.lock().unwrap() = Some(server.store(Some("session")));
+    assert_eq!(
+        second.call("sync.key.create", &json!({})).unwrap_err().0,
+        "sync_key_elsewhere"
+    );
+    assert!(!other.keys.enrolled());
+    clean(&[host, other]);
+}
+
+#[test]
+fn a_hosted_store_makes_no_key_while_signed_out_or_unreachable() {
+    let server = Server::start();
+    let (host, runtime) = computer("hosted-out");
+    let create = || runtime.call("sync.key.create", &json!({})).unwrap_err().0;
+    *host.hosted.lock().unwrap() = Some(server.store(None));
+    assert_eq!(create(), "sync_sign_in_again");
+    let mut gone = server.store(Some("session"));
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    gone.base_url = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    *host.hosted.lock().unwrap() = Some(gone);
+    assert_eq!(create(), "sync_server_unreachable");
+    assert!(!host.keys.enrolled());
+    clean(&[host]);
+}
+
+#[test]
+fn a_store_change_changes_the_account_scope() {
+    let server = Server::start();
+    let hosted = Remote::Hosted(server.store(Some("session")));
+    let scope = |remote: &Remote| {
+        rightkit_sync::AuthProvider::account_scope(&remote.auth(|| Some("key".into()), || true))
+    };
+    let google = KeyedAuth::new(
+        HttpAuth::new(Arc::new(Session(Some("session")))),
+        || Some("key".into()),
+        || Some("one-account".into()),
+        || true,
+    );
+    assert!(scope(&hosted).is_some());
+    assert_ne!(
+        scope(&hosted),
+        rightkit_sync::AuthProvider::account_scope(&google)
+    );
 }
