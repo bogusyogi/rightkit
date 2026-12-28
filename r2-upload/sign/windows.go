@@ -96,6 +96,24 @@ func checkVerification(text, name string) error {
 	return nil
 }
 
+// MakeAppx finds the program that makes MSIX packages: beside signtool, or in an installed Windows SDK.
+func MakeAppx() (string, error) {
+	if signtool := os.Getenv("AZURE_SIGNTOOL_PATH"); signtool != "" && os.Getenv("MAKEAPPX_PATH") == "" {
+		if beside := filepath.Join(filepath.Dir(signtool), "makeappx.exe"); MustBeFile(beside) == nil {
+			return beside, nil
+		}
+	}
+	path, err := signingTool("MAKEAPPX_PATH", `Microsoft.Windows.SDK.BuildTools\bin\*\x64\makeappx.exe`)
+	if err == nil || os.Getenv("MAKEAPPX_PATH") != "" {
+		return path, err
+	}
+	found, _ := filepath.Glob(filepath.Join(os.Getenv("ProgramFiles(x86)"), "Windows Kits", "10", "bin", "10.*", "x64", "makeappx.exe"))
+	if len(found) == 0 {
+		return "", err
+	}
+	return found[len(found)-1], nil
+}
+
 func signingTool(setting, usual string) (string, error) {
 	if path := os.Getenv(setting); path != "" {
 		return path, MustBeFile(path)
