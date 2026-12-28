@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"debug/pe"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -209,14 +210,35 @@ func (j *Job) packWindows(scratch, sealed string) (*contents, error) {
 	}, nil
 }
 
+// templateFolder is the name an app's own installer hooks use to include the shared ones.
+const templateFolder = "RIGHT_PACKAGE_TEMPLATES"
+
+//go:embed templates
+var installerTemplates embed.FS
+
+func writeTemplates(folder string) error {
+	files, err := fs.Sub(installerTemplates, "templates")
+	if err != nil {
+		return err
+	}
+	return os.CopyFS(folder, files)
+}
+
 func (j *Job) runTauri(scratch, target, triple, list string) error {
 	own, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	templates := filepath.Join(scratch, "installer")
+	if err := writeTemplates(templates); err != nil {
+		return err
+	}
 	settings, err := json.Marshal(map[string]any{"bundle": map[string]any{
 		"createUpdaterArtifacts": false,
-		"windows":                map[string]any{"signCommand": map[string]any{"cmd": own, "args": []string{"sign", "%1"}}},
+		"windows": map[string]any{
+			"signCommand": map[string]any{"cmd": own, "args": []string{"sign", "%1"}},
+			"nsis":        map[string]any{"template": filepath.Join(templates, "nsis-in-place-upgrade.nsi")},
+		},
 	}})
 	if err != nil {
 		return err
@@ -226,7 +248,7 @@ func (j *Job) runTauri(scratch, target, triple, list string) error {
 		return err
 	}
 	for name, value := range map[string]string{
-		"CARGO_TARGET_DIR": target, signedList: list,
+		"CARGO_TARGET_DIR": target, signedList: list, templateFolder: templates,
 		// The installer template has the uninstaller signed by the program and script named here, and stops when that fails.
 		"RIGHT_RELEASE_SIGN_UNINSTALLER": "1", "RIGHT_RELEASE_NODE": own, "RIGHT_RELEASE_SIGN_WINDOWS": "sign",
 	} {
