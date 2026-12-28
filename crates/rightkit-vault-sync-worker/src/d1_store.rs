@@ -8,12 +8,18 @@ use std::fmt;
 
 use async_trait::async_trait;
 use js_sys::Uint8Array;
-use rightkit_vault_sync::{Action, DeviceId, Hash, Roster, RosterEntry, ZERO_HASH};
+use rightkit_vault_sync::{
+    Action, DeviceId, Hash, Roster, RosterEntry, SignedCheckpoint, ZERO_HASH,
+};
 use rightkit_vault_sync_server::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, AdmissionSnapshot, AppendRosterResult,
-    AppendRowResult, CallerDeviceState, ClaimOwnerResult, DeviceRecord, DeviceSessionLookup,
-    LogHead, LogSnapshot, NewLogRow, Result, RosterAppendSnapshot, RosterHead, RosterPage, Scope,
-    ServerError, StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
+    AppendRowResult, CallerDeviceState, CheckpointDeviceState, CheckpointPrefetch,
+    ClaimOwnerResult, CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup, LogHead,
+    LogSnapshot, NewLogRow, OpenPairSlotResult, PairMessageRow, PairSlotRow, PostPairMessageInput,
+    PostPairMessageResult, PutCheckpointResult, RecoveryBundleData, RecoveryChallengeConsumed,
+    RecoveryRow, RecoverySessionRow, RegisterRecoveryInput, RegisterRecoveryResult, Result,
+    RosterAppendSnapshot, RosterHead, RosterPage, Scope, ServerError, StoredCheckpointRow,
+    StoredLogRow, SyncStore, MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
@@ -283,6 +289,121 @@ struct ExpiresAtRow {
 #[derive(Deserialize)]
 struct SignKeyRow {
     sign_key: String,
+}
+
+#[derive(Deserialize)]
+struct CheckpointDevRow {
+    #[serde(default)]
+    revoked_seq: Option<D1U64>,
+    sign_key: String,
+    ck_counter: D1U64,
+    ck_seq: D1U64,
+    #[serde(default)]
+    ck_body: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CkCounterOnlyRow {
+    ck_counter: D1U64,
+}
+
+#[derive(Deserialize)]
+struct CkAfterRow {
+    ck_counter: D1U64,
+    ck_seq: D1U64,
+    #[serde(default)]
+    ck_body: Option<String>,
+    #[serde(default)]
+    revoked_seq: Option<D1U64>,
+}
+
+#[derive(Deserialize)]
+struct StoredCkRow {
+    device: String,
+    ck_seq: D1U64,
+    ck_body: String,
+}
+
+#[derive(Deserialize)]
+struct SlotOnlyRow {
+    slot: String,
+}
+
+#[derive(Deserialize)]
+struct PairSlotFullRow {
+    slot: String,
+    app: String,
+    account_id: String,
+    secret_hash: String,
+    expires_at: D1U64,
+    next_n: D1U64,
+    has_request: D1U64,
+}
+
+#[derive(Deserialize)]
+struct PairMsgRow {
+    n: D1U64,
+    sender: String,
+    kind: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
+struct StrikesRow {
+    strikes: D1U64,
+}
+
+#[derive(Deserialize)]
+struct WebAuthnOnlyRow {
+    webauthn: String,
+}
+
+#[derive(Deserialize)]
+struct RecoveryD1Row {
+    verifier: String,
+    generation: D1U64,
+    state: String,
+    meta: String,
+    statements: String,
+    webauthn: String,
+}
+
+#[derive(Deserialize)]
+struct SessionD1Row {
+    account_id: String,
+    generation: D1U64,
+}
+
+#[derive(Deserialize)]
+struct GenerationOnlyRow {
+    generation: D1U64,
+}
+
+fn d1_to_i64(v: D1U64) -> Result<i64> {
+    i64::try_from(v.0).map_err(|_| ServerError::Corrupt)
+}
+
+fn pair_slot_from_d1(row: PairSlotFullRow) -> Result<PairSlotRow> {
+    Ok(PairSlotRow {
+        slot: row.slot,
+        app: row.app,
+        account_id: row.account_id,
+        secret_hash: decode_hash_hex(&row.secret_hash)?,
+        expires_at: d1_to_i64(row.expires_at)?,
+        next_n: row.next_n.0,
+        has_request: row.has_request.0 != 0,
+    })
+}
+
+fn recovery_from_d1(row: RecoveryD1Row) -> Result<RecoveryRow> {
+    Ok(RecoveryRow {
+        verifier: decode_hash_hex(&row.verifier)?,
+        generation: row.generation.0,
+        state: row.state,
+        meta: row.meta,
+        statements: row.statements,
+        webauthn: row.webauthn,
+    })
 }
 
 #[async_trait(?Send)]
@@ -1403,5 +1524,854 @@ impl SyncStore for D1SyncStore {
             .prepare("SELECT app, account_id FROM v2_deployment_owner WHERE singleton = 1");
         let found: Option<OwnerRow> = stmt.first(None).await.map_err(d1_err)?;
         Ok(found.map(|r| (r.app, r.account_id)))
+    }
+
+    async fn load_checkpoint_prefetch(
+        &self,
+        scope: &Scope,
+        cp: &SignedCheckpoint,
+    ) -> Result<CheckpointPrefetch> {
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let dev_stmt = self
+            .db
+            .prepare(
+                "SELECT revoked_seq, sign_key, ck_counter, ck_seq, ck_body FROM v2_devices
+                 WHERE app = ?1 AND account_id = ?2 AND device = ?3",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(cp.device.as_str()),
+            ])
+            .map_err(d1_err)?;
+
+        let head_stmt = self
+            .db
+            .prepare(
+                "SELECT COALESCE(MAX(seq), 0) AS n FROM v2_log
+                 WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+
+        let link_stmt = self
+            .db
+            .prepare("SELECT link FROM v2_log WHERE app = ?1 AND account_id = ?2 AND seq = ?3")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_u64(cp.server_seq)?,
+            ])
+            .map_err(d1_err)?;
+
+        let roster_stmt = self
+            .db
+            .prepare("SELECT hash FROM v2_roster WHERE app = ?1 AND account_id = ?2 AND seq = ?3")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_u64(cp.roster_seq)?,
+            ])
+            .map_err(d1_err)?;
+
+        let results = self
+            .db
+            .batch(vec![dev_stmt, head_stmt, link_stmt, roster_stmt])
+            .await
+            .map_err(d1_err)?;
+
+        let dev_rows: Vec<CheckpointDevRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let device = match dev_rows.into_iter().next() {
+            Some(row) => Some(CheckpointDeviceState {
+                revoked: row.revoked_seq.is_some(),
+                sign_key: decode_hash_hex(&row.sign_key)?,
+                ck_counter: row.ck_counter.0,
+                ck_seq: row.ck_seq.0,
+                ck_body: row.ck_body,
+            }),
+            None => None,
+        };
+
+        let head_rows: Vec<CountRow> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let log_head_seq = head_rows.into_iter().next().map_or(0, |r| r.n.0);
+
+        let log_link_at_seq = if cp.server_seq == 0 {
+            Some(ZERO_HASH)
+        } else {
+            let link_rows: Vec<LinkRow> = results
+                .get(2)
+                .ok_or(ServerError::Corrupt)?
+                .results()
+                .map_err(d1_err)?;
+            link_rows
+                .into_iter()
+                .next()
+                .map(|r| decode_hash_hex(&r.link))
+                .transpose()?
+        };
+
+        let roster_hash_at_seq = if cp.roster_seq == 0 {
+            Some(ZERO_HASH)
+        } else {
+            let roster_rows: Vec<HashOnlyRow> = results
+                .get(3)
+                .ok_or(ServerError::Corrupt)?
+                .results()
+                .map_err(d1_err)?;
+            roster_rows
+                .into_iter()
+                .next()
+                .map(|r| decode_hash_hex(&r.hash))
+                .transpose()?
+        };
+
+        Ok(CheckpointPrefetch {
+            device,
+            log_head_seq,
+            log_link_at_seq,
+            roster_hash_at_seq,
+        })
+    }
+
+    async fn put_checkpoint(
+        &self,
+        scope: &Scope,
+        cp: &SignedCheckpoint,
+        body_json: &str,
+        now_ms: i64,
+    ) -> Result<PutCheckpointResult> {
+        let upd = self
+            .db
+            .prepare(
+                "UPDATE v2_devices SET ck_counter = ?4, ck_seq = ?5, ck_body = ?6, ck_at = ?7
+                 WHERE app = ?1 AND account_id = ?2 AND device = ?3
+                   AND revoked_seq IS NULL AND ck_counter < ?4 AND ck_seq <= ?5
+                 RETURNING ck_counter",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(cp.device.as_str()),
+                d1_u64(cp.counter)?,
+                d1_u64(cp.server_seq)?,
+                JsValue::from_str(body_json),
+                d1_i64(now_ms)?,
+            ])
+            .map_err(d1_err)?;
+        let updated: Option<CkCounterOnlyRow> = upd.first(None).await.map_err(d1_err)?;
+        if updated.is_some_and(|r| r.ck_counter.0 == cp.counter) {
+            return Ok(PutCheckpointResult::Updated);
+        }
+
+        let check = self
+            .db
+            .prepare(
+                "SELECT ck_counter, ck_seq, ck_body, revoked_seq FROM v2_devices
+                 WHERE app = ?1 AND account_id = ?2 AND device = ?3",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(cp.device.as_str()),
+            ])
+            .map_err(d1_err)?;
+        let after: Option<CkAfterRow> = check.first(None).await.map_err(d1_err)?;
+        if let Some(row) = after {
+            if row.revoked_seq.is_none() && row.ck_counter.0 == cp.counter {
+                if let Some(body) = row.ck_body {
+                    if serde_json::from_str::<SignedCheckpoint>(&body)
+                        .ok()
+                        .is_some_and(|stored| stored.signature == cp.signature)
+                    {
+                        return Ok(PutCheckpointResult::Idempotent {
+                            floor: row.ck_seq.0,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(PutCheckpointResult::Stale)
+    }
+
+    async fn list_checkpoints(&self, scope: &Scope) -> Result<Vec<StoredCheckpointRow>> {
+        let stmt = self
+            .db
+            .prepare(
+                "SELECT device, ck_seq, ck_body FROM v2_devices
+                 WHERE app = ?1 AND account_id = ?2 AND ck_counter > 0 AND ck_body IS NOT NULL
+                 ORDER BY device",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let res = stmt.all().await.map_err(d1_err)?;
+        let rows: Vec<StoredCkRow> = res.results().map_err(d1_err)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let ck_body: serde_json::Value = serde_json::from_str(&row.ck_body)
+                .map_err(|e| ServerError::Encoding(e.to_string()))?;
+            out.push(StoredCheckpointRow {
+                device: row.device,
+                ck_seq: row.ck_seq.0,
+                ck_body,
+            });
+        }
+        Ok(out)
+    }
+
+    async fn open_pair_slot(
+        &self,
+        scope: &Scope,
+        slot: &str,
+        secret_hash: &Hash,
+        now_ms: i64,
+        expires_at: i64,
+    ) -> Result<OpenPairSlotResult> {
+        let secret_hex = encode_hash_hex(secret_hash);
+        let del_msgs = self
+            .db
+            .prepare(
+                "DELETE FROM v2_pair_messages
+                 WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE expires_at <= ?1)",
+            )
+            .bind(&[d1_i64(now_ms)?])
+            .map_err(d1_err)?;
+        let del_slots = self
+            .db
+            .prepare("DELETE FROM v2_pair_slots WHERE expires_at <= ?1")
+            .bind(&[d1_i64(now_ms)?])
+            .map_err(d1_err)?;
+        let ins = self
+            .db
+            .prepare(
+                "INSERT INTO v2_pair_slots (slot, app, account_id, secret_hash, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (slot) DO NOTHING RETURNING slot",
+            )
+            .bind(&[
+                JsValue::from_str(slot),
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(&secret_hex),
+                d1_i64(now_ms)?,
+                d1_i64(expires_at)?,
+            ])
+            .map_err(d1_err)?;
+
+        let results = self
+            .db
+            .batch(vec![del_msgs, del_slots, ins])
+            .await
+            .map_err(d1_err)?;
+        let inserted: Vec<SlotOnlyRow> = results
+            .get(2)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if inserted.iter().any(|r| r.slot == slot) {
+            return Ok(OpenPairSlotResult::Opened { expires_at });
+        }
+
+        if let Some(existing) = self.get_pair_slot(slot).await? {
+            if existing.app == scope.app()
+                && existing.account_id == scope.account()
+                && existing.secret_hash == *secret_hash
+            {
+                return Ok(OpenPairSlotResult::AlreadyOpenSame {
+                    expires_at: existing.expires_at,
+                });
+            }
+        }
+        Ok(OpenPairSlotResult::Taken)
+    }
+
+    async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>> {
+        let stmt = self
+            .db
+            .prepare(
+                "SELECT slot, app, account_id, secret_hash, expires_at, next_n, has_request
+                 FROM v2_pair_slots WHERE slot = ?1",
+            )
+            .bind(&[JsValue::from_str(slot)])
+            .map_err(d1_err)?;
+        let found: Option<PairSlotFullRow> = stmt.first(None).await.map_err(d1_err)?;
+        found.map(pair_slot_from_d1).transpose()
+    }
+
+    async fn post_pair_message(
+        &self,
+        input: PostPairMessageInput<'_>,
+    ) -> Result<PostPairMessageResult> {
+        let ins = self
+            .db
+            .prepare(
+                "INSERT INTO v2_pair_messages (slot, n, sender, kind, body, created_at)
+                 SELECT s.slot, s.next_n, ?2, ?3, ?4, ?5 FROM v2_pair_slots s
+                 WHERE s.slot = ?1 AND s.expires_at > ?5 AND s.next_n <= ?6
+                   AND (?3 <> 'request' OR s.has_request = 0)
+                 RETURNING n",
+            )
+            .bind(&[
+                JsValue::from_str(input.slot),
+                JsValue::from_str(input.role),
+                JsValue::from_str(input.kind),
+                JsValue::from_str(input.body),
+                d1_i64(input.now_ms)?,
+                d1_u64(input.max_messages)?,
+            ])
+            .map_err(d1_err)?;
+        let upd = self
+            .db
+            .prepare(
+                "UPDATE v2_pair_slots
+                 SET next_n = next_n + 1,
+                     has_request = CASE WHEN ?2 = 'request' THEN 1 ELSE has_request END
+                 WHERE slot = ?1
+                   AND EXISTS (SELECT 1 FROM v2_pair_messages m WHERE m.slot = ?1 AND m.n = v2_pair_slots.next_n)",
+            )
+            .bind(&[
+                JsValue::from_str(input.slot),
+                JsValue::from_str(input.kind),
+            ])
+            .map_err(d1_err)?;
+
+        let results = self.db.batch(vec![ins, upd]).await.map_err(d1_err)?;
+        let inserted: Vec<CountRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        if let Some(row) = inserted.into_iter().next() {
+            return Ok(PostPairMessageResult::Posted { n: row.n.0 });
+        }
+
+        match self.get_pair_slot(input.slot).await? {
+            None => Ok(PostPairMessageResult::UnknownSlot),
+            Some(r) if r.expires_at <= input.now_ms => Ok(PostPairMessageResult::Expired),
+            Some(r) if input.kind == "request" && r.has_request => {
+                Ok(PostPairMessageResult::RequestExists)
+            }
+            Some(_) => Ok(PostPairMessageResult::MailboxFull),
+        }
+    }
+
+    async fn get_pair_slot_and_messages(
+        &self,
+        slot: &str,
+        after: u64,
+        limit: u64,
+    ) -> Result<(Option<PairSlotRow>, Vec<PairMessageRow>)> {
+        let slot_stmt = self
+            .db
+            .prepare(
+                "SELECT slot, app, account_id, secret_hash, expires_at, next_n, has_request
+                 FROM v2_pair_slots WHERE slot = ?1",
+            )
+            .bind(&[JsValue::from_str(slot)])
+            .map_err(d1_err)?;
+        let msgs_stmt = self
+            .db
+            .prepare(
+                "SELECT n, sender, kind, body FROM v2_pair_messages
+                 WHERE slot = ?1 AND n > ?2 ORDER BY n ASC LIMIT ?3",
+            )
+            .bind(&[JsValue::from_str(slot), d1_u64(after)?, d1_u64(limit)?])
+            .map_err(d1_err)?;
+
+        let results = self
+            .db
+            .batch(vec![slot_stmt, msgs_stmt])
+            .await
+            .map_err(d1_err)?;
+        let slot_rows: Vec<PairSlotFullRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let slot_row = slot_rows
+            .into_iter()
+            .next()
+            .map(pair_slot_from_d1)
+            .transpose()?;
+
+        let msg_rows: Vec<PairMsgRow> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let msgs = msg_rows
+            .into_iter()
+            .map(|r| PairMessageRow {
+                n: r.n.0,
+                sender: r.sender,
+                kind: r.kind,
+                body: r.body,
+            })
+            .collect();
+        Ok((slot_row, msgs))
+    }
+
+    async fn shorten_pair_slot_expiry(&self, slot: &str, new_expires_at: i64) -> Result<()> {
+        let stmt = self
+            .db
+            .prepare("UPDATE v2_pair_slots SET expires_at = ?2 WHERE slot = ?1 AND expires_at > ?2")
+            .bind(&[JsValue::from_str(slot), d1_i64(new_expires_at)?])
+            .map_err(d1_err)?;
+        stmt.run().await.map_err(d1_err)?;
+        Ok(())
+    }
+
+    async fn delete_pair_slot(&self, slot: &str) -> Result<()> {
+        let del_msgs = self
+            .db
+            .prepare("DELETE FROM v2_pair_messages WHERE slot = ?1")
+            .bind(&[JsValue::from_str(slot)])
+            .map_err(d1_err)?;
+        let del_slot = self
+            .db
+            .prepare("DELETE FROM v2_pair_slots WHERE slot = ?1")
+            .bind(&[JsValue::from_str(slot)])
+            .map_err(d1_err)?;
+        self.db
+            .batch(vec![del_msgs, del_slot])
+            .await
+            .map_err(d1_err)?;
+        Ok(())
+    }
+
+    async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+        let key = format!("{}|{}", scope.app(), scope.account());
+        let stmt = self
+            .db
+            .prepare(
+                "INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until)
+                 VALUES ('rec_lock', ?1, 0, ?2, 1, 0)
+                 ON CONFLICT (scope, key, window_start)
+                 DO UPDATE SET count = excluded.count, strikes = v2_throttle.strikes + 1, until = 0
+                 RETURNING strikes",
+            )
+            .bind(&[JsValue::from_str(&key), d1_i64(now_ms)?])
+            .map_err(d1_err)?;
+        let found: Option<StrikesRow> = stmt.first(None).await.map_err(d1_err)?;
+        Ok(found.map_or(1, |r| r.strikes.0))
+    }
+
+    async fn store_recovery_challenge(
+        &self,
+        scope: &Scope,
+        kind: &str,
+        challenge_hex: &str,
+        lookup: &str,
+        created_at: i64,
+        expires_at: i64,
+    ) -> Result<Option<String>> {
+        let purge = self
+            .db
+            .prepare("DELETE FROM v2_recovery_tokens WHERE kind = ?1 AND expires_at <= ?2")
+            .bind(&[JsValue::from_str(kind), d1_i64(created_at)?])
+            .map_err(d1_err)?;
+        let ins = self
+            .db
+            .prepare(
+                "INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+            )
+            .bind(&[
+                JsValue::from_str(challenge_hex),
+                JsValue::from_str(kind),
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(lookup),
+                d1_i64(created_at)?,
+                d1_i64(expires_at)?,
+            ])
+            .map_err(d1_err)?;
+        let webauthn_stmt = self
+            .db
+            .prepare("SELECT webauthn FROM v2_recovery WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+
+        let results = self
+            .db
+            .batch(vec![purge, ins, webauthn_stmt])
+            .await
+            .map_err(d1_err)?;
+        let rows: Vec<WebAuthnOnlyRow> = results
+            .get(2)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        Ok(rows.into_iter().next().map(|r| r.webauthn))
+    }
+
+    async fn consume_recovery_challenge(
+        &self,
+        scope: &Scope,
+        kind: &str,
+        challenge_hex: &str,
+        lookup: &str,
+        now_ms: i64,
+    ) -> Result<Option<RecoveryChallengeConsumed>> {
+        let del = self
+            .db
+            .prepare(
+                "DELETE FROM v2_recovery_tokens
+                 WHERE id = ?1 AND kind = ?2 AND app = ?3 AND account_id = ?4
+                   AND lookup = ?5 AND expires_at > ?6
+                 RETURNING expires_at",
+            )
+            .bind(&[
+                JsValue::from_str(challenge_hex),
+                JsValue::from_str(kind),
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(lookup),
+                d1_i64(now_ms)?,
+            ])
+            .map_err(d1_err)?;
+        let row_stmt = self
+            .db
+            .prepare(
+                "SELECT verifier, generation, state, meta, statements, webauthn
+                 FROM v2_recovery WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+
+        let results = self.db.batch(vec![del, row_stmt]).await.map_err(d1_err)?;
+        let exp_rows: Vec<ExpiresAtRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let rec_rows: Vec<RecoveryD1Row> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        match (exp_rows.into_iter().next(), rec_rows.into_iter().next()) {
+            (Some(exp), Some(row)) if row.state == "active" => {
+                Ok(Some(RecoveryChallengeConsumed {
+                    expires_at: d1_to_i64(exp.expires_at)?,
+                    row: recovery_from_d1(row)?,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    async fn update_recovery_webauthn(&self, scope: &Scope, webauthn_json: &str) -> Result<()> {
+        let stmt = self
+            .db
+            .prepare("UPDATE v2_recovery SET webauthn = ?3 WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(webauthn_json),
+            ])
+            .map_err(d1_err)?;
+        stmt.run().await.map_err(d1_err)?;
+        Ok(())
+    }
+
+    async fn store_recovery_session(
+        &self,
+        scope: &Scope,
+        token_hash_hex: &str,
+        generation: u64,
+        now_ms: i64,
+        expires_at: i64,
+    ) -> Result<()> {
+        let key = format!("{}|{}", scope.app(), scope.account());
+        let purge = self
+            .db
+            .prepare("DELETE FROM v2_recovery_tokens WHERE kind = 'session' AND expires_at <= ?1")
+            .bind(&[d1_i64(now_ms)?])
+            .map_err(d1_err)?;
+        let ins = self
+            .db
+            .prepare(
+                "INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at)
+                 VALUES (?1, 'session', ?2, ?3, '', ?4, ?5, ?6)",
+            )
+            .bind(&[
+                JsValue::from_str(token_hash_hex),
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_u64(generation)?,
+                d1_i64(now_ms)?,
+                d1_i64(expires_at)?,
+            ])
+            .map_err(d1_err)?;
+        let clear = self
+            .db
+            .prepare("DELETE FROM v2_throttle WHERE scope = 'rec_lock' AND key = ?1")
+            .bind(&[JsValue::from_str(&key)])
+            .map_err(d1_err)?;
+        self.db
+            .batch(vec![purge, ins, clear])
+            .await
+            .map_err(d1_err)?;
+        Ok(())
+    }
+
+    async fn lookup_recovery_session(
+        &self,
+        app: &str,
+        token_hash_hex: &str,
+        now_ms: i64,
+    ) -> Result<Option<RecoverySessionRow>> {
+        let stmt = self
+            .db
+            .prepare(
+                "SELECT account_id, generation FROM v2_recovery_tokens
+                 WHERE id = ?1 AND kind = 'session' AND app = ?2 AND expires_at > ?3",
+            )
+            .bind(&[
+                JsValue::from_str(token_hash_hex),
+                JsValue::from_str(app),
+                d1_i64(now_ms)?,
+            ])
+            .map_err(d1_err)?;
+        let found: Option<SessionD1Row> = stmt.first(None).await.map_err(d1_err)?;
+        Ok(found.map(|r| RecoverySessionRow {
+            account_id: r.account_id,
+            generation: r.generation.0,
+        }))
+    }
+
+    async fn load_recovery_bundle(&self, scope: &Scope) -> Result<RecoveryBundleData> {
+        let limit = u64::try_from(MAX_ROSTER_ENTRIES).map_err(|_| ServerError::Corrupt)?;
+        let row_stmt = self
+            .db
+            .prepare(
+                "SELECT verifier, generation, state, meta, statements, webauthn
+                 FROM v2_recovery WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let roster_stmt = self
+            .db
+            .prepare(
+                "SELECT entry FROM v2_roster
+                 WHERE app = ?1 AND account_id = ?2 ORDER BY seq ASC LIMIT ?3",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_u64(limit)?,
+            ])
+            .map_err(d1_err)?;
+
+        let results = self
+            .db
+            .batch(vec![row_stmt, roster_stmt])
+            .await
+            .map_err(d1_err)?;
+        let rec_rows: Vec<RecoveryD1Row> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        let row = rec_rows
+            .into_iter()
+            .next()
+            .map(recovery_from_d1)
+            .transpose()?;
+        let roster_rows: Vec<EntryOnlyRow> = results
+            .get(1)
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        Ok(RecoveryBundleData {
+            row,
+            roster_entries: roster_rows.into_iter().map(|r| r.entry).collect(),
+        })
+    }
+
+    async fn load_recovery_row(&self, scope: &Scope) -> Result<Option<RecoveryRow>> {
+        let stmt = self
+            .db
+            .prepare(
+                "SELECT verifier, generation, state, meta, statements, webauthn
+                 FROM v2_recovery WHERE app = ?1 AND account_id = ?2",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let found: Option<RecoveryD1Row> = stmt.first(None).await.map_err(d1_err)?;
+        found.map(recovery_from_d1).transpose()
+    }
+
+    async fn claim_recovery_enroll(
+        &self,
+        scope: &Scope,
+        generation: u64,
+        now_ms: i64,
+    ) -> Result<bool> {
+        let stmt = self
+            .db
+            .prepare(
+                "UPDATE v2_recovery SET state = 'claimed', claimed_at = ?3
+                 WHERE app = ?1 AND account_id = ?2 AND generation = ?4 AND state = 'active'
+                 RETURNING generation",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_i64(now_ms)?,
+                d1_u64(generation)?,
+            ])
+            .map_err(d1_err)?;
+        let found: Option<GenerationOnlyRow> = stmt.first(None).await.map_err(d1_err)?;
+        Ok(found.is_some_and(|r| r.generation.0 == generation))
+    }
+
+    async fn release_recovery_enroll(
+        &self,
+        scope: &Scope,
+        generation: u64,
+        claimed_at: i64,
+    ) -> Result<()> {
+        let stmt = self
+            .db
+            .prepare(
+                "UPDATE v2_recovery SET state = 'active', claimed_at = NULL
+                 WHERE app = ?1 AND account_id = ?2 AND generation = ?3
+                   AND state = 'claimed' AND claimed_at = ?4",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                d1_u64(generation)?,
+                d1_i64(claimed_at)?,
+            ])
+            .map_err(d1_err)?;
+        stmt.run().await.map_err(d1_err)?;
+        Ok(())
+    }
+
+    async fn complete_recovery_enroll(
+        &self,
+        scope: &Scope,
+        input: CompleteRecoveryEnrollInput<'_>,
+    ) -> Result<u64> {
+        let verifier_hex = encode_hash_hex(input.new_verifier);
+        let upd = self
+            .db
+            .prepare(
+                "UPDATE v2_recovery
+                 SET verifier = ?3, generation = generation + 1, state = 'active',
+                     claimed_at = NULL, statements = ?4, updated_at = ?5
+                 WHERE app = ?1 AND account_id = ?2 AND generation = ?6 AND state = 'claimed'
+                 RETURNING generation",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(&verifier_hex),
+                JsValue::from_str(input.statements_json),
+                d1_i64(input.now_ms)?,
+                d1_u64(input.generation)?,
+            ])
+            .map_err(d1_err)?;
+        let del = self
+            .db
+            .prepare("DELETE FROM v2_recovery_tokens WHERE id = ?1")
+            .bind(&[JsValue::from_str(input.session_token_hash)])
+            .map_err(d1_err)?;
+        let results = self.db.batch(vec![upd, del]).await.map_err(d1_err)?;
+        let rows: Vec<GenerationOnlyRow> = results
+            .first()
+            .ok_or(ServerError::Corrupt)?
+            .results()
+            .map_err(d1_err)?;
+        Ok(rows
+            .into_iter()
+            .next()
+            .map_or(input.generation.saturating_add(1), |r| r.generation.0))
+    }
+
+    async fn register_recovery(
+        &self,
+        scope: &Scope,
+        input: RegisterRecoveryInput<'_>,
+    ) -> Result<RegisterRecoveryResult> {
+        let held_stmt = self
+            .db
+            .prepare("SELECT generation FROM v2_recovery WHERE app = ?1 AND account_id = ?2")
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+            ])
+            .map_err(d1_err)?;
+        let held: Option<GenerationOnlyRow> = held_stmt.first(None).await.map_err(d1_err)?;
+        let held_gen = held.map_or(0, |r| r.generation.0);
+        if input.generation > held_gen.saturating_add(input.max_step) {
+            return Ok(RegisterRecoveryResult::GenerationTooHigh);
+        }
+
+        let verifier_hex = encode_hash_hex(input.verifier);
+        let replace_flag: u64 = if input.replace_webauthn { 1 } else { 0 };
+        let upsert = self
+            .db
+            .prepare(
+                "INSERT INTO v2_recovery (app, account_id, verifier, generation, state, meta, webauthn, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7)
+                 ON CONFLICT (app, account_id) DO UPDATE SET
+                   verifier = excluded.verifier,
+                   generation = excluded.generation,
+                   state = 'active',
+                   claimed_at = NULL,
+                   meta = excluded.meta,
+                   webauthn = CASE WHEN ?8 = 1 THEN excluded.webauthn ELSE v2_recovery.webauthn END,
+                   updated_at = excluded.updated_at
+                 WHERE excluded.generation >= v2_recovery.generation
+                 RETURNING generation",
+            )
+            .bind(&[
+                JsValue::from_str(scope.app()),
+                JsValue::from_str(scope.account()),
+                JsValue::from_str(&verifier_hex),
+                d1_u64(input.generation)?,
+                JsValue::from_str(input.meta_json),
+                JsValue::from_str(input.webauthn_json),
+                d1_i64(input.now_ms)?,
+                d1_u64(replace_flag)?,
+            ])
+            .map_err(d1_err)?;
+        let landed: Option<GenerationOnlyRow> = upsert.first(None).await.map_err(d1_err)?;
+        match landed {
+            Some(r) => Ok(RegisterRecoveryResult::Registered {
+                generation: r.generation.0,
+            }),
+            None => Ok(RegisterRecoveryResult::GenerationRegressed),
+        }
     }
 }

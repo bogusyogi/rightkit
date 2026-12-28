@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use data_encoding::HEXLOWER;
 use rightkit_vault_sync::{
-    Action, DeviceId, Hash, OpKind, Roster, RosterEntry, SignedOp, ZERO_HASH,
+    Action, DeviceId, Hash, OpKind, Roster, RosterEntry, SignedCheckpoint, SignedOp, ZERO_HASH,
 };
 use serde::{Deserialize, Serialize};
 
@@ -291,6 +291,156 @@ pub struct DeviceSessionLookup {
     pub owner: Option<(String, String)>,
 }
 
+/// Per-device checkpoint state read from `v2_devices`.
+///
+/// `v2_devices` is trusted only because every row is written alongside a verified
+/// `v2_roster` entry in the same atomic transaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckpointDeviceState {
+    pub revoked: bool,
+    pub sign_key: [u8; 32],
+    pub ck_counter: u64,
+    pub ck_seq: u64,
+    pub ck_body: Option<String>,
+}
+
+/// Batched prefetch for `POST /v2/sync/checkpoints`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckpointPrefetch {
+    pub device: Option<CheckpointDeviceState>,
+    pub log_head_seq: u64,
+    pub log_link_at_seq: Option<Hash>,
+    pub roster_hash_at_seq: Option<Hash>,
+}
+
+/// One stored device checkpoint returned by `GET /v2/sync/checkpoints`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredCheckpointRow {
+    pub device: String,
+    pub ck_seq: u64,
+    pub ck_body: serde_json::Value,
+}
+
+/// Outcome of an atomic conditional checkpoint update on `v2_devices`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PutCheckpointResult {
+    Updated,
+    Idempotent { floor: u64 },
+    Stale,
+}
+
+/// One row of `v2_pair_slots`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairSlotRow {
+    pub slot: String,
+    pub app: String,
+    pub account_id: String,
+    pub secret_hash: Hash,
+    pub expires_at: i64,
+    pub next_n: u64,
+    pub has_request: bool,
+}
+
+/// One row of `v2_pair_messages`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairMessageRow {
+    pub n: u64,
+    pub sender: String,
+    pub kind: String,
+    pub body: String,
+}
+
+/// Outcome of opening a pairing mailbox (`POST /v2/pair/{slot}`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenPairSlotResult {
+    Opened { expires_at: i64 },
+    AlreadyOpenSame { expires_at: i64 },
+    Taken,
+}
+
+/// Outcome of posting a pairing message (`POST /v2/pair/{slot}/messages`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostPairMessageResult {
+    Posted { n: u64 },
+    UnknownSlot,
+    Expired,
+    RequestExists,
+    MailboxFull,
+}
+
+/// Parameters for posting a pairing message.
+#[derive(Clone, Copy, Debug)]
+pub struct PostPairMessageInput<'a> {
+    pub slot: &'a str,
+    pub role: &'a str,
+    pub kind: &'a str,
+    pub body: &'a str,
+    pub now_ms: i64,
+    pub max_messages: u64,
+}
+
+/// One row of `v2_recovery`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryRow {
+    pub verifier: [u8; 32],
+    pub generation: u64,
+    pub state: String,
+    pub meta: String,
+    pub statements: String,
+    pub webauthn: String,
+}
+
+/// Result of consuming a single-use recovery challenge (`kind = 'challenge' | 'webauthn'`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryChallengeConsumed {
+    pub expires_at: i64,
+    pub row: RecoveryRow,
+}
+
+/// Valid recovery session token row (`v2_recovery_tokens` with `kind = 'session'`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoverySessionRow {
+    pub account_id: String,
+    pub generation: u64,
+}
+
+/// Data loaded for `GET /v2/recovery/bundle`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecoveryBundleData {
+    pub row: Option<RecoveryRow>,
+    pub roster_entries: Vec<String>,
+}
+
+/// Input for `POST /v2/recovery/register`.
+#[derive(Clone, Copy, Debug)]
+pub struct RegisterRecoveryInput<'a> {
+    pub verifier: &'a [u8; 32],
+    pub generation: u64,
+    pub meta_json: &'a str,
+    pub replace_webauthn: bool,
+    pub webauthn_json: &'a str,
+    pub now_ms: i64,
+    pub max_step: u64,
+}
+
+/// Outcome of `POST /v2/recovery/register`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegisterRecoveryResult {
+    Registered { generation: u64 },
+    GenerationTooHigh,
+    GenerationRegressed,
+}
+
+/// Input for completing `POST /v2/recovery/enroll`.
+#[derive(Clone, Copy, Debug)]
+pub struct CompleteRecoveryEnrollInput<'a> {
+    pub generation: u64,
+    pub new_verifier: &'a [u8; 32],
+    pub statements_json: &'a str,
+    pub session_token_hash: &'a str,
+    pub now_ms: i64,
+}
+
 /// Portable async storage backend for `rightkit-sync-v2/1`.
 ///
 /// Uses `?Send` so Cloudflare Workers `wasm32` futures (which wrap `!Send` `JsFuture`) and native
@@ -375,6 +525,100 @@ pub trait SyncStore {
     async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>>;
     async fn has_any_device(&self, scope: &Scope) -> Result<bool>;
     async fn load_deployment_owner(&self) -> Result<Option<(String, String)>>;
+    // Checkpoints
+    async fn load_checkpoint_prefetch(
+        &self,
+        scope: &Scope,
+        cp: &SignedCheckpoint,
+    ) -> Result<CheckpointPrefetch>;
+    async fn put_checkpoint(
+        &self,
+        scope: &Scope,
+        cp: &SignedCheckpoint,
+        body_json: &str,
+        now_ms: i64,
+    ) -> Result<PutCheckpointResult>;
+    async fn list_checkpoints(&self, scope: &Scope) -> Result<Vec<StoredCheckpointRow>>;
+    // Pairing mailboxes
+    async fn open_pair_slot(
+        &self,
+        scope: &Scope,
+        slot: &str,
+        secret_hash: &Hash,
+        now_ms: i64,
+        expires_at: i64,
+    ) -> Result<OpenPairSlotResult>;
+    async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>>;
+    async fn post_pair_message(
+        &self,
+        input: PostPairMessageInput<'_>,
+    ) -> Result<PostPairMessageResult>;
+    async fn get_pair_slot_and_messages(
+        &self,
+        slot: &str,
+        after: u64,
+        limit: u64,
+    ) -> Result<(Option<PairSlotRow>, Vec<PairMessageRow>)>;
+    async fn shorten_pair_slot_expiry(&self, slot: &str, new_expires_at: i64) -> Result<()>;
+    async fn delete_pair_slot(&self, slot: &str) -> Result<()>;
+    // Recovery & WebAuthn
+    async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64>;
+    async fn store_recovery_challenge(
+        &self,
+        scope: &Scope,
+        kind: &str,
+        challenge_hex: &str,
+        lookup: &str,
+        created_at: i64,
+        expires_at: i64,
+    ) -> Result<Option<String>>;
+    async fn consume_recovery_challenge(
+        &self,
+        scope: &Scope,
+        kind: &str,
+        challenge_hex: &str,
+        lookup: &str,
+        now_ms: i64,
+    ) -> Result<Option<RecoveryChallengeConsumed>>;
+    async fn update_recovery_webauthn(&self, scope: &Scope, webauthn_json: &str) -> Result<()>;
+    async fn store_recovery_session(
+        &self,
+        scope: &Scope,
+        token_hash_hex: &str,
+        generation: u64,
+        now_ms: i64,
+        expires_at: i64,
+    ) -> Result<()>;
+    async fn lookup_recovery_session(
+        &self,
+        app: &str,
+        token_hash_hex: &str,
+        now_ms: i64,
+    ) -> Result<Option<RecoverySessionRow>>;
+    async fn load_recovery_bundle(&self, scope: &Scope) -> Result<RecoveryBundleData>;
+    async fn load_recovery_row(&self, scope: &Scope) -> Result<Option<RecoveryRow>>;
+    async fn claim_recovery_enroll(
+        &self,
+        scope: &Scope,
+        generation: u64,
+        now_ms: i64,
+    ) -> Result<bool>;
+    async fn release_recovery_enroll(
+        &self,
+        scope: &Scope,
+        generation: u64,
+        claimed_at: i64,
+    ) -> Result<()>;
+    async fn complete_recovery_enroll(
+        &self,
+        scope: &Scope,
+        input: CompleteRecoveryEnrollInput<'_>,
+    ) -> Result<u64>;
+    async fn register_recovery(
+        &self,
+        scope: &Scope,
+        input: RegisterRecoveryInput<'_>,
+    ) -> Result<RegisterRecoveryResult>;
 }
 
 /// In-memory `SyncStore` for unit tests and protocol conformance checks.
@@ -387,6 +631,7 @@ pub struct MemorySyncStore {
 struct MemoryState {
     rosters: BTreeMap<Scope, Vec<RosterEntry>>,
     devices: BTreeMap<Scope, BTreeMap<DeviceId, DeviceRecord>>,
+    checkpoints: BTreeMap<Scope, BTreeMap<DeviceId, MemoryCheckpoint>>,
     floors: BTreeMap<Scope, BTreeMap<DeviceId, u64>>,
     logs: BTreeMap<Scope, Vec<MemoryLogRow>>,
     erased: BTreeMap<Scope, i64>,
@@ -394,6 +639,33 @@ struct MemoryState {
     rate_limits: BTreeMap<(Scope, i64), u64>,
     throttles: BTreeMap<(String, String, i64), u64>,
     device_challenges: BTreeMap<String, MemoryDeviceChallenge>,
+    pair_slots: BTreeMap<String, PairSlotRow>,
+    pair_messages: BTreeMap<String, Vec<PairMessageRow>>,
+    recovery: BTreeMap<Scope, MemoryRecoveryRow>,
+    recovery_tokens: BTreeMap<String, MemoryRecoveryToken>,
+    recovery_failures: BTreeMap<Scope, (u64, i64)>,
+}
+
+#[derive(Clone, Default)]
+struct MemoryCheckpoint {
+    ck_counter: u64,
+    ck_seq: u64,
+    ck_body: Option<String>,
+}
+
+#[derive(Clone)]
+struct MemoryRecoveryRow {
+    row: RecoveryRow,
+    claimed_at: Option<i64>,
+}
+
+#[derive(Clone)]
+struct MemoryRecoveryToken {
+    kind: String,
+    scope: Scope,
+    lookup: String,
+    generation: u64,
+    expires_at: i64,
 }
 
 #[derive(Clone)]
@@ -538,6 +810,37 @@ impl MemorySyncStore {
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
         Ok(guard.device_challenges.len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_pair_slot_count(&self) -> Result<usize> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard.pair_slots.len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_recovery_token_count(&self, kind: &str) -> Result<usize> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard
+            .recovery_tokens
+            .values()
+            .filter(|t| t.kind == kind)
+            .count())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recovery_failure_count(&self, scope: &Scope) -> Result<u64> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard.recovery_failures.get(scope).map_or(0, |&(n, _)| n))
     }
 
     fn build_roster(scope: &Scope, entries: &[RosterEntry]) -> Result<Option<Roster>> {
@@ -1062,5 +1365,574 @@ impl SyncStore for MemorySyncStore {
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
         Ok(guard.owner.clone())
+    }
+
+    async fn load_checkpoint_prefetch(
+        &self,
+        scope: &Scope,
+        cp: &SignedCheckpoint,
+    ) -> Result<CheckpointPrefetch> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        // `v2_devices` is trusted only because every row is written alongside a verified
+        // `v2_roster` entry in the same atomic transaction.
+        let device = guard
+            .devices
+            .get(scope)
+            .and_then(|devs| devs.get(&cp.device))
+            .map(|rec| {
+                let ck = guard.checkpoints.get(scope).and_then(|m| m.get(&cp.device));
+                CheckpointDeviceState {
+                    revoked: rec.revoked,
+                    sign_key: rec.sign_key,
+                    ck_counter: ck.map_or(0, |c| c.ck_counter),
+                    ck_seq: ck.map_or(rec.ck_seq, |c| c.ck_seq),
+                    ck_body: ck.and_then(|c| c.ck_body.clone()),
+                }
+            });
+        let log_head_seq = guard
+            .logs
+            .get(scope)
+            .and_then(|rows| rows.last())
+            .map_or(0, |last| last.seq);
+        let log_link_at_seq = if cp.server_seq == 0 {
+            Some(ZERO_HASH)
+        } else {
+            guard
+                .logs
+                .get(scope)
+                .and_then(|rows| rows.iter().find(|r| r.seq == cp.server_seq))
+                .map(|r| r.link)
+        };
+        let roster_hash_at_seq = if cp.roster_seq == 0 {
+            Some(ZERO_HASH)
+        } else {
+            guard
+                .rosters
+                .get(scope)
+                .and_then(|rows| rows.iter().find(|r| r.seq == cp.roster_seq))
+                .map(RosterEntry::hash)
+        };
+        Ok(CheckpointPrefetch {
+            device,
+            log_head_seq,
+            log_link_at_seq,
+            roster_hash_at_seq,
+        })
+    }
+
+    async fn put_checkpoint(
+        &self,
+        scope: &Scope,
+        cp: &SignedCheckpoint,
+        body_json: &str,
+        _now_ms: i64,
+    ) -> Result<PutCheckpointResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let active = guard
+            .devices
+            .get(scope)
+            .and_then(|devs| devs.get(&cp.device))
+            .is_some_and(|rec| !rec.revoked);
+        if !active {
+            return Ok(PutCheckpointResult::Stale);
+        }
+        let ck_entry = guard
+            .checkpoints
+            .entry(scope.clone())
+            .or_default()
+            .entry(cp.device.clone())
+            .or_default();
+        if ck_entry.ck_counter < cp.counter && ck_entry.ck_seq <= cp.server_seq {
+            ck_entry.ck_counter = cp.counter;
+            ck_entry.ck_seq = cp.server_seq;
+            ck_entry.ck_body = Some(body_json.to_owned());
+            if let Some(devs) = guard.devices.get_mut(scope) {
+                if let Some(rec) = devs.get_mut(&cp.device) {
+                    rec.ck_seq = cp.server_seq;
+                }
+            }
+            guard
+                .floors
+                .entry(scope.clone())
+                .or_default()
+                .insert(cp.device.clone(), cp.server_seq);
+            return Ok(PutCheckpointResult::Updated);
+        }
+        let sig_hex = HEXLOWER.encode(&cp.signature);
+        if ck_entry.ck_counter == cp.counter
+            && ck_entry.ck_body.as_deref().is_some_and(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("signature")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .as_deref()
+                    == Some(sig_hex.as_str())
+            })
+        {
+            return Ok(PutCheckpointResult::Idempotent {
+                floor: ck_entry.ck_seq,
+            });
+        }
+        Ok(PutCheckpointResult::Stale)
+    }
+
+    async fn list_checkpoints(&self, scope: &Scope) -> Result<Vec<StoredCheckpointRow>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let mut out = Vec::new();
+        if let Some(cks) = guard.checkpoints.get(scope) {
+            for (dev, ck) in cks {
+                if ck.ck_counter > 0 {
+                    if let Some(raw) = ck.ck_body.as_deref() {
+                        let val: serde_json::Value = serde_json::from_str(raw)
+                            .map_err(|e| ServerError::Encoding(e.to_string()))?;
+                        out.push(StoredCheckpointRow {
+                            device: dev.as_str().to_owned(),
+                            ck_seq: ck.ck_seq,
+                            ck_body: val,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    async fn open_pair_slot(
+        &self,
+        scope: &Scope,
+        slot: &str,
+        secret_hash: &Hash,
+        now_ms: i64,
+        expires_at: i64,
+    ) -> Result<OpenPairSlotResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let expired_keys: Vec<String> = guard
+            .pair_slots
+            .iter()
+            .filter(|(_, s)| s.expires_at <= now_ms)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in expired_keys {
+            guard.pair_slots.remove(&k);
+            guard.pair_messages.remove(&k);
+        }
+        if let Some(existing) = guard.pair_slots.get(slot) {
+            if existing.app == scope.app()
+                && existing.account_id == scope.account()
+                && existing.secret_hash == *secret_hash
+            {
+                return Ok(OpenPairSlotResult::AlreadyOpenSame {
+                    expires_at: existing.expires_at,
+                });
+            }
+            return Ok(OpenPairSlotResult::Taken);
+        }
+        guard.pair_slots.insert(
+            slot.to_owned(),
+            PairSlotRow {
+                slot: slot.to_owned(),
+                app: scope.app().to_owned(),
+                account_id: scope.account().to_owned(),
+                secret_hash: *secret_hash,
+                expires_at,
+                next_n: 1,
+                has_request: false,
+            },
+        );
+        Ok(OpenPairSlotResult::Opened { expires_at })
+    }
+
+    async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard.pair_slots.get(slot).cloned())
+    }
+
+    async fn post_pair_message(
+        &self,
+        input: PostPairMessageInput<'_>,
+    ) -> Result<PostPairMessageResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let Some(slot_row) = guard.pair_slots.get_mut(input.slot) else {
+            return Ok(PostPairMessageResult::UnknownSlot);
+        };
+        if slot_row.expires_at <= input.now_ms {
+            return Ok(PostPairMessageResult::Expired);
+        }
+        if input.kind == "request" && slot_row.has_request {
+            return Ok(PostPairMessageResult::RequestExists);
+        }
+        if slot_row.next_n > input.max_messages {
+            return Ok(PostPairMessageResult::MailboxFull);
+        }
+        let n = slot_row.next_n;
+        slot_row.next_n = slot_row.next_n.saturating_add(1);
+        if input.kind == "request" {
+            slot_row.has_request = true;
+        }
+        guard
+            .pair_messages
+            .entry(input.slot.to_owned())
+            .or_default()
+            .push(PairMessageRow {
+                n,
+                sender: input.role.to_owned(),
+                kind: input.kind.to_owned(),
+                body: input.body.to_owned(),
+            });
+        Ok(PostPairMessageResult::Posted { n })
+    }
+
+    async fn get_pair_slot_and_messages(
+        &self,
+        slot: &str,
+        after: u64,
+        limit: u64,
+    ) -> Result<(Option<PairSlotRow>, Vec<PairMessageRow>)> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let slot_row = guard.pair_slots.get(slot).cloned();
+        let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
+        let msgs = guard
+            .pair_messages
+            .get(slot)
+            .map(|v| {
+                v.iter()
+                    .filter(|m| m.n > after)
+                    .take(limit_usize)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok((slot_row, msgs))
+    }
+
+    async fn shorten_pair_slot_expiry(&self, slot: &str, new_expires_at: i64) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if let Some(s) = guard.pair_slots.get_mut(slot) {
+            if new_expires_at < s.expires_at {
+                s.expires_at = new_expires_at;
+            }
+        }
+        Ok(())
+    }
+
+    async fn delete_pair_slot(&self, slot: &str) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        guard.pair_messages.remove(slot);
+        guard.pair_slots.remove(slot);
+        Ok(())
+    }
+
+    async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let entry = guard
+            .recovery_failures
+            .entry(scope.clone())
+            .or_insert((0, now_ms));
+        entry.0 = entry.0.saturating_add(1);
+        entry.1 = now_ms;
+        Ok(entry.0)
+    }
+
+    async fn store_recovery_challenge(
+        &self,
+        scope: &Scope,
+        kind: &str,
+        challenge_hex: &str,
+        lookup: &str,
+        created_at: i64,
+        expires_at: i64,
+    ) -> Result<Option<String>> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        guard
+            .recovery_tokens
+            .retain(|_, t| t.kind != kind || t.expires_at > created_at);
+        guard.recovery_tokens.insert(
+            challenge_hex.to_owned(),
+            MemoryRecoveryToken {
+                kind: kind.to_owned(),
+                scope: scope.clone(),
+                lookup: lookup.to_owned(),
+                generation: 0,
+                expires_at,
+            },
+        );
+        Ok(guard.recovery.get(scope).map(|r| r.row.webauthn.clone()))
+    }
+
+    async fn consume_recovery_challenge(
+        &self,
+        scope: &Scope,
+        kind: &str,
+        challenge_hex: &str,
+        lookup: &str,
+        now_ms: i64,
+    ) -> Result<Option<RecoveryChallengeConsumed>> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let expires_at = match guard.recovery_tokens.get(challenge_hex) {
+            Some(tok)
+                if tok.kind == kind
+                    && &tok.scope == scope
+                    && tok.lookup == lookup
+                    && tok.expires_at > now_ms =>
+            {
+                let exp = tok.expires_at;
+                guard.recovery_tokens.remove(challenge_hex);
+                Some(exp)
+            }
+            _ => None,
+        };
+        let Some(exp) = expires_at else {
+            return Ok(None);
+        };
+        let Some(rec) = guard.recovery.get(scope) else {
+            return Ok(None);
+        };
+        if rec.row.state != "active" {
+            return Ok(None);
+        }
+        Ok(Some(RecoveryChallengeConsumed {
+            expires_at: exp,
+            row: rec.row.clone(),
+        }))
+    }
+
+    async fn update_recovery_webauthn(&self, scope: &Scope, webauthn_json: &str) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if let Some(rec) = guard.recovery.get_mut(scope) {
+            rec.row.webauthn = webauthn_json.to_owned();
+        }
+        Ok(())
+    }
+
+    async fn store_recovery_session(
+        &self,
+        scope: &Scope,
+        token_hash_hex: &str,
+        generation: u64,
+        now_ms: i64,
+        expires_at: i64,
+    ) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        guard
+            .recovery_tokens
+            .retain(|_, t| t.kind != "session" || t.expires_at > now_ms);
+        guard.recovery_tokens.insert(
+            token_hash_hex.to_owned(),
+            MemoryRecoveryToken {
+                kind: "session".to_owned(),
+                scope: scope.clone(),
+                lookup: String::new(),
+                generation,
+                expires_at,
+            },
+        );
+        guard.recovery_failures.remove(scope);
+        Ok(())
+    }
+
+    async fn lookup_recovery_session(
+        &self,
+        app: &str,
+        token_hash_hex: &str,
+        now_ms: i64,
+    ) -> Result<Option<RecoverySessionRow>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard
+            .recovery_tokens
+            .get(token_hash_hex)
+            .filter(|t| t.kind == "session" && t.scope.app() == app && t.expires_at > now_ms)
+            .map(|t| RecoverySessionRow {
+                account_id: t.scope.account().to_owned(),
+                generation: t.generation,
+            }))
+    }
+
+    async fn load_recovery_bundle(&self, scope: &Scope) -> Result<RecoveryBundleData> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let row = guard.recovery.get(scope).map(|r| r.row.clone());
+        let mut roster_entries = Vec::new();
+        if let Some(list) = guard.rosters.get(scope) {
+            for e in list.iter().take(MAX_ROSTER_ENTRIES) {
+                roster_entries.push(
+                    serde_json::to_string(e)
+                        .map_err(|err| ServerError::Encoding(err.to_string()))?,
+                );
+            }
+        }
+        Ok(RecoveryBundleData {
+            row,
+            roster_entries,
+        })
+    }
+
+    async fn load_recovery_row(&self, scope: &Scope) -> Result<Option<RecoveryRow>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        Ok(guard.recovery.get(scope).map(|r| r.row.clone()))
+    }
+
+    async fn claim_recovery_enroll(
+        &self,
+        scope: &Scope,
+        generation: u64,
+        now_ms: i64,
+    ) -> Result<bool> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let Some(rec) = guard.recovery.get_mut(scope) else {
+            return Ok(false);
+        };
+        if rec.row.state != "active" || rec.row.generation != generation {
+            return Ok(false);
+        }
+        rec.row.state = "claimed".to_owned();
+        rec.claimed_at = Some(now_ms);
+        Ok(true)
+    }
+
+    async fn release_recovery_enroll(
+        &self,
+        scope: &Scope,
+        generation: u64,
+        claimed_at: i64,
+    ) -> Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        if let Some(rec) = guard.recovery.get_mut(scope) {
+            if rec.row.state == "claimed"
+                && rec.row.generation == generation
+                && rec.claimed_at == Some(claimed_at)
+            {
+                rec.row.state = "active".to_owned();
+                rec.claimed_at = None;
+            }
+        }
+        Ok(())
+    }
+
+    async fn complete_recovery_enroll(
+        &self,
+        scope: &Scope,
+        input: CompleteRecoveryEnrollInput<'_>,
+    ) -> Result<u64> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let next_gen = input.generation.saturating_add(1);
+        if let Some(rec) = guard.recovery.get_mut(scope) {
+            if rec.row.state == "claimed" && rec.row.generation == input.generation {
+                rec.row.verifier = *input.new_verifier;
+                rec.row.generation = next_gen;
+                rec.row.state = "active".to_owned();
+                rec.row.statements = input.statements_json.to_owned();
+                rec.claimed_at = None;
+            }
+        }
+        guard.recovery_tokens.remove(input.session_token_hash);
+        Ok(next_gen)
+    }
+
+    async fn register_recovery(
+        &self,
+        scope: &Scope,
+        input: RegisterRecoveryInput<'_>,
+    ) -> Result<RegisterRecoveryResult> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let held_gen = guard.recovery.get(scope).map_or(0, |r| r.row.generation);
+        if input.generation > held_gen.saturating_add(input.max_step) {
+            return Ok(RegisterRecoveryResult::GenerationTooHigh);
+        }
+        if let Some(existing) = guard.recovery.get_mut(scope) {
+            if input.generation < existing.row.generation {
+                return Ok(RegisterRecoveryResult::GenerationRegressed);
+            }
+            existing.row.verifier = *input.verifier;
+            existing.row.generation = input.generation;
+            existing.row.state = "active".to_owned();
+            existing.row.meta = input.meta_json.to_owned();
+            if input.replace_webauthn {
+                existing.row.webauthn = input.webauthn_json.to_owned();
+            }
+            existing.claimed_at = None;
+        } else {
+            guard.recovery.insert(
+                scope.clone(),
+                MemoryRecoveryRow {
+                    row: RecoveryRow {
+                        verifier: *input.verifier,
+                        generation: input.generation,
+                        state: "active".to_owned(),
+                        meta: input.meta_json.to_owned(),
+                        statements: "[]".to_owned(),
+                        webauthn: input.webauthn_json.to_owned(),
+                    },
+                    claimed_at: None,
+                },
+            );
+        }
+        Ok(RegisterRecoveryResult::Registered {
+            generation: input.generation,
+        })
     }
 }

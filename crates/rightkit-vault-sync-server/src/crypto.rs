@@ -88,13 +88,56 @@ pub fn check_strict_ed25519_inputs(pub_key: &[u8; 32], sig: &[u8; 64]) -> bool {
     is_canonical_s(&s_bytes)
 }
 
-/// Async strict Ed25519 verifier abstraction (`?Send` for Cloudflare Workers `JsFuture`).
+/// WebAuthn COSE algorithm identifiers accepted for recovery authenticators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebAuthnAlg {
+    /// COSE `-7`: ECDSA w/ SHA-256 on P-256.
+    Es256,
+    /// COSE `-257`: RSASSA-PKCS1-v1_5 w/ SHA-256.
+    Rs256,
+}
+
+impl WebAuthnAlg {
+    pub const fn from_cose(id: i64) -> Option<Self> {
+        match id {
+            -7 => Some(Self::Es256),
+            -257 => Some(Self::Rs256),
+            _ => None,
+        }
+    }
+
+    pub const fn as_cose(self) -> i64 {
+        match self {
+            Self::Es256 => -7,
+            Self::Rs256 => -257,
+        }
+    }
+}
+
+/// Async strict Ed25519 + WebAuthn SPKI verifier abstraction (`?Send` for Cloudflare Workers `JsFuture`).
 #[async_trait(?Send)]
 pub trait Ed25519Verifier {
     async fn verify_strict(&self, pub_key: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Result<bool>;
+
+    /// True when `spki` (DER SubjectPublicKeyInfo) is a usable public key for `alg`.
+    async fn webauthn_spki_importable(&self, _alg: WebAuthnAlg, _spki: &[u8]) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Verify a WebAuthn assertion signature (`sig`: DER ECDSA for ES256 or PKCS#1 v1.5 for RS256)
+    /// over `msg` (`authenticatorData || SHA-256(clientDataJSON)`) against DER `spki`.
+    async fn verify_webauthn_spki(
+        &self,
+        _alg: WebAuthnAlg,
+        _spki: &[u8],
+        _msg: &[u8],
+        _sig: &[u8],
+    ) -> Result<bool> {
+        Ok(false)
+    }
 }
 
-/// Native pure-Rust strict Ed25519 verifier backed by `ed25519-dalek::VerifyingKey::verify_strict`.
+/// Native pure-Rust verifier backed by `ed25519-dalek` (Ed25519) plus `p256` / `rsa` (WebAuthn SPKI).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DalekVerifier;
 
@@ -108,6 +151,55 @@ impl Ed25519Verifier for DalekVerifier {
             return Ok(false);
         };
         Ok(vk.verify_strict(msg, &Signature::from_bytes(sig)).is_ok())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn webauthn_spki_importable(&self, alg: WebAuthnAlg, spki: &[u8]) -> Result<bool> {
+        use p256::pkcs8::DecodePublicKey as _;
+        use rsa::pkcs8::DecodePublicKey as _;
+        Ok(match alg {
+            WebAuthnAlg::Es256 => p256::PublicKey::from_public_key_der(spki).is_ok(),
+            WebAuthnAlg::Rs256 => rsa::RsaPublicKey::from_public_key_der(spki).is_ok(),
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn verify_webauthn_spki(
+        &self,
+        alg: WebAuthnAlg,
+        spki: &[u8],
+        msg: &[u8],
+        sig: &[u8],
+    ) -> Result<bool> {
+        use p256::ecdsa::signature::Verifier as _;
+        use p256::pkcs8::DecodePublicKey as _;
+        use rsa::pkcs8::DecodePublicKey as _;
+        use sha2_rsa::{Digest as _, Sha256 as Sha256Rsa};
+
+        match alg {
+            WebAuthnAlg::Es256 => {
+                let Some(raw) = crate::webauthn::der_to_raw_p256(sig) else {
+                    return Ok(false);
+                };
+                let Ok(ec) = p256::PublicKey::from_public_key_der(spki) else {
+                    return Ok(false);
+                };
+                let vk = p256::ecdsa::VerifyingKey::from(&ec);
+                let Ok(parsed_sig) = p256::ecdsa::Signature::from_slice(&raw) else {
+                    return Ok(false);
+                };
+                Ok(vk.verify(msg, &parsed_sig).is_ok())
+            }
+            WebAuthnAlg::Rs256 => {
+                let Ok(key) = rsa::RsaPublicKey::from_public_key_der(spki) else {
+                    return Ok(false);
+                };
+                let digest = Sha256Rsa::digest(msg);
+                Ok(key
+                    .verify(rsa::Pkcs1v15Sign::new::<Sha256Rsa>(), &digest, sig)
+                    .is_ok())
+            }
+        }
     }
 }
 
