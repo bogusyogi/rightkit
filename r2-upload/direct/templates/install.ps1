@@ -127,7 +127,6 @@ try {
   $PostSwapArgs = @(Expand-BootstrapArgs $PostSwapArgsTemplate $VersionRoot $Version)
   Invoke-BoundedExe $StableExe $PostSwapArgs 240 | Out-Null; if ($LASTEXITCODE -ne 0) { throw 'Post-swap hook failed' }
   $StableBin = Split-Path $StableExe -Parent; $InstallRootResolved = [IO.Path]::GetFullPath($InstallRoot).TrimEnd([IO.Path]::DirectorySeparatorChar); $UserPath = [Environment]::GetEnvironmentVariable('Path','User'); $Kept = @($UserPath -split ';' | Where-Object { $Entry = $_.Trim(); $Entry -ne '' -and -not ($Entry.TrimEnd([IO.Path]::DirectorySeparatorChar).StartsWith(($InstallRootResolved + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase) -and -not $Entry.TrimEnd([IO.Path]::DirectorySeparatorChar).Equals($StableBin.TrimEnd([IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) }); $NewPath = ((@($StableBin) + $Kept) -join ';'); if ($NewPath -ne $UserPath) { [Environment]::SetEnvironmentVariable('Path', $NewPath, 'User') }
-  Remove-Retired $Previous; Remove-Item -Force $Journal; Write-Output ('@@PRODUCT@@ ' + $Version + ' installed')
 } catch {
   $InstallError = $_; $RollbackErrors = New-Object 'System.Collections.Generic.List[string]'
   try { if ($Switched) { Remove-Retired $Current }; if ($PriorDetached -and (Test-Path -LiteralPath $Previous)) { Rename-Item -LiteralPath $Previous -NewName (Split-Path -Leaf $Current) } } catch { $RollbackErrors.Add($_.Exception.Message) }
@@ -139,3 +138,6 @@ try {
   }
   throw $InstallError
 } finally { try { if (Test-Path -LiteralPath $Work) { Remove-Item -LiteralPath $Work -Recurse -Force } } catch { Write-Warning ('Installer work cleanup failed: ' + $_.Exception.Message) } }
+# The new version is active and healthy. A file that cannot be removed now is left for the next install, and undoes nothing.
+foreach ($Leftover in $Previous, $Journal) { try { Remove-Retired $Leftover } catch { Write-Warning ('Could not remove ' + $Leftover + ': ' + $_.Exception.Message) } }
+Write-Output ('@@PRODUCT@@ ' + $Version + ' installed')

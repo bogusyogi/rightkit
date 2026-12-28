@@ -15,7 +15,8 @@ const publisher = "CN=Damned Ventures LLC"
 
 var fingerprint = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-// The installers are the ones published with Gate 0.6.39, with the product's settings in place of Gate's.
+// The installers are the ones published with Gate 0.6.39, with the product's settings in place of Gate's and one repair on Windows:
+// a cleanup that fails after the update no longer undoes it.
 //
 //go:embed templates/install.sh
 var posixInstaller string
