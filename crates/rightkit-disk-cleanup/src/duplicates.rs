@@ -137,11 +137,24 @@ pub fn is_network_path(path: &Path) -> bool {
 
 #[cfg(windows)]
 fn is_network_volume(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::{Component, Prefix};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Component, PathBuf, Prefix};
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
     use windows::core::PCWSTR;
     const DRIVE_REMOTE: u32 = 4;
+    // `Prefix` knows `\\?\` only with backslashes; it reads `//?/C:/x` as a server named `?`.
+    let text: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .map(|unit| {
+            if unit == u16::from(b'/') {
+                u16::from(b'\\')
+            } else {
+                unit
+            }
+        })
+        .collect();
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&text));
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return false;
     };
