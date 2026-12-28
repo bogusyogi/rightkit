@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.7
+
+- Removed: `rightkit-legal rust-licenses`. The command only called RightKit's deleted Node release tool; it now names its replacement, `right-package notices`.
+
 ## 0.6.6
 
 - Company facts name Rotten Hand LLC, doing business as Orthic Labs, at 169 Madison Ave STE 15182; new `paymentsTakenBy` fact (Damned Ventures LLC) prints in paid apps' commerce texts, and `paid: false` (also a `legalPoliciesModule` option, default paid) renders no refund policy or commerce text. Policy digests change.

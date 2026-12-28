@@ -9,8 +9,6 @@ declares the whole desktop mandatory set (`scripts/ownership/mandatory-set.json`
 
 ## Build & release
 
-Keep the published `@rightkit/release` version pinned in `package.json` & the lockfile. Match `qa.version` in `right-release.config.json` to the exact `rightkit-qa` dependency in `qa-e2e/Cargo.toml`. Enrollment verifies the runner binary. Approval of its digest on each host is separate.
-
 Run these checks in the app’s own repository after committing the selected source.
 
 ```sh
@@ -20,7 +18,14 @@ gate preflight . --commit HEAD
 gate build . --commit HEAD --workspace rightapp
 ```
 
-After renaming the app, use its discovered workspace ID in place of `rightapp`. Repeat `--workspace` for each workspace needed. For an actual desktop release, `pnpm exec right-release ship --no-upload --platform mac` runs doctor, builds through Gate, signs & packages, then runs installed QA. Use `--platform win` on Windows. Add `--dry-run` to preview the plan. An installer still needs separate publication authority.
+After renaming the app, use its discovered workspace ID in place of `rightapp`. Repeat `--workspace` for each workspace needed. For an actual desktop release, build with `--to package`, then sign and pack the built app on its own system with RightKit's Go tool (`r2-upload/README.md`):
+
+```sh
+right-package --app <built app> --commit <sha> --out <folder> --check right-package.json    # says whether it could start
+right-package --app <built app> --commit <sha> --out <folder> right-package.json
+```
+
+It uploads nothing. `right-upload` does that, and only for a release Adrian asked for.
 
 Frontend development stays in the app. Keep the native build, packaging, QA admission & publication commands out of app scripts and install hooks.
 
@@ -32,7 +37,7 @@ Frontend development stays in the app. Keep the native build, packaging, QA admi
 | Shell (host) | `src-tauri/` | `rightkit-tauri-shell` hosts the window (hardened webview, window state, single instance, tray and menu hooks, renderer log commands) and registers the settings, legal-receipt and licence services under one caller policy (`src/services.rs`); `rightkit-device` keeps the device identity in the OS credential store; `rightkit-crash` installs the process hook first |
 | Supervisor | `src-tauri/src/lib.rs` (`engine_config`, `engine_call`) | `rightkit-job-queue` `EngineSupervisor` owns the engine sidecar: restart budget, per-call deadline, no replay of a timed-out call |
 | Engine + CLI | `crates/engine`, `crates/protocol` | the engine serves the `rightkit-job-queue` contract (one command table for `--stdio` frames and the one-shot CLI); `rightapp-protocol` holds the app id, method names and the data root |
-| Release | `right-release.config.json` | Shared Mac & Windows recipes declare sidecars, updater artifacts, signing & QA. |
+| Release | `right-package.json` | Names the installers and the updater archive; `right-package` reads the rest from the app. |
 | Legal | `legal/`, `legal-snapshot.config.json`, `src/generated/legal-contract.json` | the six legal documents, the generated manifest and acceptance contract, passing the release legal contract (M12, M14) |
 | QA | `rightkit-qa.toml`, `journeys.toml`, `qa-e2e/`, `tests/scenarios/`, `src-tauri/tests/` | declared user journeys run against the installed app on the owner's real data under snapshot and restore, through the owner door of `rightkit-control` (M20, M25, ADR-0005); every Rust test is tagged `// rk-test: pure` or `contract` |
 | Switches | `switches.json` | the release switch inventory (M23): every environment read in the sources, with the build feature that compiles it out |
@@ -58,7 +63,6 @@ template contract test fails the moment it is wired but still listed.
 | M11 | `rightkit-credentials` | wired (through `rightkit-device`) |
 | M15, M16 | `rightkit-tauri-shell` `logs`, `@rightkit/logs`, `rightkit-crash` | wired |
 | M18 | `@rightkit/app-update` | wired (`src/lib/updates.ts`) |
-| M19 | `@rightkit/release` | wired (config, scripts) |
 | M20 | `rightkit-control`, `rightkit-qa`, `@rightkit/qa`, `@rightkit/qa-chrome` | wired: `rightkit-control` in the one build (`src-tauri/src/lib.rs`), `rightkit-qa` in `qa-e2e/` |
 | M10 | `rightkit-app-settings`, `@rightkit/settings-ui` | wired: the settings document under the data root behind the shell's `rightkit_settings_*` commands (`src-tauri/src/services.rs`), the Settings view (`src/App.tsx`) |
 | M14 | `@rightkit/legal`, `@rightkit/legal-ui`, `@rightkit/onboarding` | wired: the first-run agreement gate (`src/Setup.tsx`) records the acceptance in the shell's native legal receipt, which checks it against the generated manifest and contract compiled into the shell and stamps the time itself |
@@ -104,32 +108,27 @@ crash reports under `crashes/`; the engine keeps its own files beside them. The 
 Work from the **primary checkout** of the new app's repository. Read `docs/rules/release-signing.md` before step 9 and
 `docs/rules/rightkit.md` before any Rust command.
 
-1. **Copy and rename.** Copy this directory to the new repository root and `git init`. From there run
-   `pnpm dlx @rightkit/release@0.6.120-rc.51 init --name "<Product Name>" --id <reverse.dns.bundle.id>`
-   (`--slug`, `--dir` and `--dry-run` are optional). It rewrites the template identity in text files, re-sorts `Cargo.lock` so
-   `cargo --locked` accepts it, re-hashes the legal manifest and prints the steps below that only a person can do. It keeps the
-   `r2-rightapps` distribution service name.
+1. **Copy and rename.** Copy this directory to the new repository root and `git init`. Replace `RightApp`, `rightapp` and
+   `app.rightsuite.rightapp` with the product name, its short name and its bundle id in every text file and file name, but keep
+   `r2-rightapps`: that is the upload service. Run `gate lock .` for `Cargo.lock`. Step 6 makes the legal manifest again.
 2. **Install.** `pnpm install` (never npm or npx); the template is its own pnpm workspace. `prepare` registers the agent hook and writes no git hook.
    Commit `pnpm-lock.yaml` and `Cargo.lock`.
-3. **Doctor.** `pnpm release:doctor`. Every files and host row must pass before you build anything.
-4. **Register the repository on each host.** Add it to `packages/build-control-policy/src/ownership-repositories.json` in RightKit (and its byte copy
-   in `crates/rightkit-ownership/src`), then run `right-release ownership trust-refresh` on the Mac and on the Dell. That needs a
-   person with administrator rights; an agent cannot do it.
+3. **Check.** `gate doctor`, then `gate standard .`. Both must pass before you build anything.
+4. **Register the repository.** Add it to `packages/build-control-policy/src/ownership-repositories.json` in RightKit and its byte copy
+   in `crates/rightkit-ownership/src`.
 5. **Brand.** Run `/brand <code>`; put the approved palette in `assets/brand/brand.json`, then `pnpm brand:sync`. Add the real icon
    master and run `pnpm exec tauri icon <master.png>` (replaces the placeholder icons and adds `icon.icns`).
 6. **Legal.** Set the app's public legal host in `legal-snapshot.config.json`, replace `legal/PRODUCT_SCHEDULE.md` and
    `legal/PRIVACY_NOTICE.md` with reviewed text, then `pnpm exec legal-snapshot` (it regenerates `legal/legal-manifest.json` and
    `src/generated/legal-contract.json`). The release legal contract refuses placeholder markers and a missing third-party notice.
-7. **Pins.** Keep every `@rightkit/*` and `rightkit-*` pin exact and equal to the published registry; the `rightkit-registry` row of
-   `right-release doctor` verifies them, and `right-release deps --check` / `--audit` report outdated packages and advisories. When bumping an npm pin, keep the old version in `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` until the install
+7. **Pins.** Keep every `@rightkit/*` and `rightkit-*` pin exact and equal to the newest published version. When bumping an npm pin, keep the old version in `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` until the install
    has rewritten `pnpm-lock.yaml`, then remove it. Each `tauri-plugin-*` crate is pinned to the same version as its npm counterpart.
 8. **Engine, shell, journeys.** Domain work goes in `crates/engine` behind the contract (names in `crates/protocol`); keep the shell a
    thin host and add each plugin's permission to `capabilities/default.json`; add a journey to `journeys.toml` for every release-critical
    flow, and an entry to `switches.json` for every new environment read.
 9. **Updater and release.** Replace the endpoint and `pubkey` in `src-tauri/tauri.conf.json` (the suite updater public key, copied from
-   a shipped app; never generate keys). In `right-release.config.json` set the artifact names and, if the app is public,
-   `distribution.provider` to `github-releases`. Signing and notarization are provisioned: never run `az login` or browser auth.
-10. **Verify the app.** Run `pnpm typecheck`, `pnpm build` & `pnpm exec right-release doctor --platform mac` on Mac or `--platform win` on Windows. Run the Gate checks above on the exact commit. Require installed QA against the sealed artifact before delivery.
+   a shipped app; never generate keys). In `right-package.json` set the installer names. A public app also says so there, and is published on GitHub (`r2-upload/README.md`). Signing and notarization are provisioned: never run `az login` or browser auth.
+10. **Verify the app.** Run `pnpm typecheck` & `pnpm build`. Run the Gate checks above on the exact commit. Require installed QA against the sealed artifact before delivery.
 
 `placeholders.json` lists what an app must still replace before it can ship.
 

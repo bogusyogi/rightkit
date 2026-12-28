@@ -12,7 +12,7 @@
 >
 > **Current qualification path:** `swift test` and `swift build -c release` in `RightKitSwift/`, the iOS Simulator
 > build (`xcodebuild -scheme RightKitSwift-Package -destination 'generic/platform=iOS Simulator' build`), then
-> `right-release publish swift` (main, clean tree, HEAD on origin/main, root-manifest drift check, free tag, gate evidence,
+> `gh workflow run publish-swift.yml` (main, clean tree, HEAD on origin/main, root-manifest drift check, free tag, gate evidence,
 > then `git tag <VERSION>` and push of that tag to `bogusyogi/rightkit`; use `--dry-run` for everything but the tag).
 > Each adopting app is qualified separately.
 
@@ -68,10 +68,10 @@ The sections below are the original gate text.
 
 ## 6. Publication and clean-clone proof (originally "Registry"; superseded by git URL + exact tag)
 
-- Publish only through the `right-release publish swift` lane (main, clean tree, HEAD on origin/main, root-manifest drift check, free tag, gate evidence, then tag and push). Do not hand-run a publish.
+- Publish only through the `gh workflow run publish-swift.yml` lane (main, clean tree, HEAD on origin/main, root-manifest drift check, free tag, gate evidence, then tag and push). Do not hand-run a publish.
 - In a clean directory outside the Claude workspace, resolve the exact git URL + version tag, run `swift test`, and build the HeardRight integration without sibling paths.
 - Record package version, git URL and tag, archive SHA-256, resolved dependency metadata, test logs, and clean-clone path in the evidence bundle.
-- Gate: `right-release doctor` rejects path/branch/revision dependencies and non-exact pins before app adoption.
+- Gate: apps take no path, branch or revision dependency.
 
 ## 7. Template and ScrapeRight proof
 

@@ -6,20 +6,17 @@ import { join } from 'node:path';
 import { agentDoorViolation, claudeHookDecision, clineHookDecision, githubActionsOnlyViolation, managedBuildViolation, rustRightManagedHost } from './index.mjs';
 
 test('agent door blocks recognized direct builds and permits the managed entries', () => {
-  // The door trusts the installed sealed gate, not a path in the host config (7065ef9be). It judges the path, not the --to verb.
-  const options = { platform: 'darwin', hasDoor: () => true, gateEntry: () => '/pin/rightkit-gate.mjs', realpath: (p) => p };
-  for (const command of ['vite build', 'pnpm run build', 'pnpm exec vite build', 'tsc', 'node scripts/build.mjs', 'node /app/rightkit-gate.mjs --to dev', 'rightkit-gate --to dev']) {
+  const options = { platform: 'darwin', hasDoor: () => true };
+  for (const command of ['vite build', 'pnpm run build', 'pnpm exec vite build', 'tsc', 'node scripts/build.mjs', 'node /app/rightkit-gate.mjs --to dev', 'rightkit-gate --to dev', 'rightkit-host-gate --to dev', 'pnpm exec rightkit-host-gate --to dev']) {
     assert.ok(agentDoorViolation(command, options), command);
   }
-  for (const command of ['rightkit-host-gate --to dev', 'pnpm exec rightkit-host-gate --to dev', 'rustright cargo check', 'pnpm exec rustright cargo check', 'node /pin/rightkit-gate.mjs --to dev', 'node --check scripts/build.mjs', 'node --test unit.test.mjs']) {
+  for (const command of ['gate preflight .', 'gate build . --workspace app', 'rustright cargo check', 'pnpm exec rustright cargo check', 'node --check scripts/build.mjs', 'node --test unit.test.mjs']) {
     assert.equal(agentDoorViolation(command, options), null, command);
   }
   assert.equal(agentDoorViolation('vite build', { ...options, platform: 'linux' }), null);
   assert.equal(agentDoorViolation('vite build', { ...options, hasDoor: () => false }), null);
-  // With no installed gate the door stays shut (7065ef9be removed the "no pin, no door" return).
-  const bare = { ...options, gateEntry: () => null };
-  assert.ok(agentDoorViolation('vite build', bare));
-  assert.equal(agentDoorViolation('node /pin/rightkit-gate.mjs --to dev', bare), 'untrusted-gate');
+  // The deleted Node gate is refused wherever a copy of it lies.
+  assert.equal(agentDoorViolation('node /pin/rightkit-gate.mjs --to dev', options), 'untrusted-gate');
 });
 
 test('public agent hooks apply the door policy in a managed repository', async () => {
@@ -37,10 +34,10 @@ test('public agent hooks apply the door policy in a managed repository', async (
       assert.equal(claudeHookDecision(input).hookSpecificOutput?.permissionDecision, 'deny', command);
       assert.equal(clineHookDecision(input).cancel, true, command);
     }
-    const safe = { platform: 'darwin', cwd: repo, environment: { HOME: home }, command: 'rightkit-host-gate --to dev' };
+    const safe = { platform: 'darwin', cwd: repo, environment: { HOME: home }, command: 'gate preflight .' };
     assert.equal(claudeHookDecision(safe).decision, 'allow');
     assert.equal(clineHookDecision(safe).cancel, false);
-    // A gate that is neither the installed one nor a sealed candidate is refused, whatever a config file says.
+    // A copy of the deleted Node gate is refused, whatever a config file says.
     const other = { ...safe, command: `node ${pin} --to dev` };
     assert.match(claudeHookDecision(other).hookSpecificOutput.permissionDecisionReason, /untrusted-gate/);
     assert.match(clineHookDecision(other).errorMessage, /untrusted-gate/);
