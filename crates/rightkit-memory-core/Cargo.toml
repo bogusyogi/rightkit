@@ -34,4 +34,4 @@ rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "
 
 [dev-dependencies]
 # rightkit-embed's vector store links SQLite; the test binaries bundle one so they link on Windows too.
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }

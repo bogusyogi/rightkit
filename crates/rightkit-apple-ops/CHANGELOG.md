@@ -2,6 +2,7 @@
 
 ## 0.2.1
 
+- Dependency: `rusqlite` 0.41 -> 0.43, with fixes for use-after-free bugs. A consumer that names `rusqlite` types directly moves to 0.43 with this release.
 - A documentation read that finds nothing now says how many cache records could not be read.
 
 ## 0.2.0 (unpublished)

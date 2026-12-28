@@ -24,7 +24,7 @@ bench-internals = ["inference"]
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", default-features = false, features = ["bundled"], optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 rightkit-onnx = { version = "0.3.0", path = "../rightkit-onnx", features = ["half"], optional = true }
-rusqlite = { version = "0.41", default-features = false, optional = true }
+rusqlite = { version = "0.43", default-features = false, optional = true }
 serde_json = { version = "1.0.154", optional = true }
 thiserror = "2"
 tokenizers = { version = "0.23.2", default-features = false, features = ["onig"], optional = true }
