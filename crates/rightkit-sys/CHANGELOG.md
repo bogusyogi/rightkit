@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Additive, Windows and macOS not compiled: `heap::SwitchedHeap`, a `TaggedHeap` with a start-time environment opt-out, `heap::tagging`, and an off-by-default periodic reclaim (`heap::{reclaim, start_reclaim, reclaim_state}`).
+
+## Unreleased
+
+- Test: a `TaggedHeap` block stays counted under the tag that allocated it through `realloc` and `dealloc`.
+
 ## 0.1.0 (unpublished)
 
 - Additive, written, not compiled: `host::hostname` on Windows, `win::{find_program_window, find_hidden_program_window}`. Written, not compiled.

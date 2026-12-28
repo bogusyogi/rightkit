@@ -1,6 +1,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::ffi::CStr;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
+use std::time::Duration;
 
 const COUNT: usize = 32;
 
@@ -136,6 +138,238 @@ unsafe impl GlobalAlloc for TaggedHeap {
     }
 }
 
+const UNDECIDED: u8 = 0;
+const TAGGED: u8 = 1;
+const PLAIN: u8 = 2;
+
+static MODE: AtomicU8 = AtomicU8::new(UNDECIDED);
+
+/// Whether a switch value turns a default-on behaviour off: `0` or `off`.
+pub fn switched_off(value: Option<&[u8]>) -> bool {
+    matches!(value, Some(b"0" | b"off"))
+}
+
+/// Whether a switch value turns a default-off behaviour on: `1` or `on`.
+pub fn switched_on(value: Option<&[u8]>) -> bool {
+    matches!(value, Some(b"1" | b"on"))
+}
+
+/// Reads an environment variable into `buffer` without allocating, so an allocator may call it.
+#[cfg(unix)]
+fn environment<'a>(name: &CStr, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+    // SAFETY: `name` ends in NUL; the result is null or a NUL-ended string, copied at once.
+    let value = unsafe {
+        let found = libc::getenv(name.as_ptr());
+        if found.is_null() {
+            return None;
+        }
+        CStr::from_ptr(found).to_bytes()
+    };
+    let held = buffer.get_mut(..value.len())?;
+    held.copy_from_slice(value);
+    Some(held)
+}
+
+#[cfg(windows)]
+fn environment<'a>(name: &CStr, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn GetEnvironmentVariableA(name: *const u8, buffer: *mut u8, size: u32) -> u32;
+    }
+
+    let size = u32::try_from(buffer.len()).ok()?;
+    // SAFETY: `name` ends in NUL and `buffer` holds `size` bytes.
+    let length =
+        unsafe { GetEnvironmentVariableA(name.as_ptr().cast(), buffer.as_mut_ptr(), size) };
+    let length = usize::try_from(length).ok()?;
+    (length > 0).then(|| buffer.get(..length)).flatten()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn environment<'a>(_name: &CStr, _buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+    None
+}
+
+/// Whether blocks are tagged in this process. False only after a [`SwitchedHeap`] read its switch
+/// as off; then [`usage`] has nothing to report.
+pub fn tagging() -> bool {
+    MODE.load(Ordering::Acquire) != PLAIN
+}
+
+/// [`TaggedHeap`] with an opt-out: the named environment variable set to `off` makes every block a
+/// plain System block. It is read once, at the first allocation, and never changes afterwards.
+pub struct SwitchedHeap(pub &'static CStr);
+
+impl SwitchedHeap {
+    fn plain(&self) -> bool {
+        let mode = MODE.load(Ordering::Acquire);
+        if mode != UNDECIDED {
+            return mode == PLAIN;
+        }
+        let mut buffer = [0u8; 8];
+        let read = if switched_off(environment(self.0, &mut buffer)) {
+            PLAIN
+        } else {
+            TAGGED
+        };
+        match MODE.compare_exchange(UNDECIDED, read, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => read == PLAIN,
+            Err(first) => first == PLAIN,
+        }
+    }
+}
+
+// SAFETY: the choice between System and TaggedHeap is made before the first block exists and never
+// changes, so a block is always released by the side that made it.
+unsafe impl GlobalAlloc for SwitchedHeap {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's contract is passed on unchanged.
+        unsafe {
+            if self.plain() {
+                System.alloc(layout)
+            } else {
+                TaggedHeap.alloc(layout)
+            }
+        }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's contract is passed on unchanged.
+        unsafe {
+            if self.plain() {
+                System.alloc_zeroed(layout)
+            } else {
+                TaggedHeap.alloc_zeroed(layout)
+            }
+        }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: the caller's contract is passed on unchanged.
+        unsafe {
+            if self.plain() {
+                System.dealloc(ptr, layout)
+            } else {
+                TaggedHeap.dealloc(ptr, layout)
+            }
+        }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: the caller's contract is passed on unchanged.
+        unsafe {
+            if self.plain() {
+                System.realloc(ptr, layout, new_size)
+            } else {
+                TaggedHeap.realloc(ptr, layout, new_size)
+            }
+        }
+    }
+}
+
+static RECLAIMING: AtomicBool = AtomicBool::new(false);
+static RECLAIMS: AtomicU64 = AtomicU64::new(0);
+
+/// Asks the platform allocator to give freed pages back. False where there is no such call.
+#[cfg(target_os = "macos")]
+pub fn reclaim() -> bool {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+
+    // SAFETY: a null zone means every zone and a zero goal means all that can be released.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    true
+}
+
+/// Asks the platform allocator to give freed pages back. False where there is no such call.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn reclaim() -> bool {
+    // SAFETY: `malloc_trim` takes no pointer and is safe to call from any thread.
+    unsafe { libc::malloc_trim(0) };
+    true
+}
+
+/// Asks the platform allocator to give freed pages back. False where there is no such call.
+#[cfg(windows)]
+pub fn reclaim() -> bool {
+    #[repr(C)]
+    struct Optimize {
+        version: u32,
+        flags: u32,
+    }
+
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn HeapSetInformation(
+            heap: *mut std::ffi::c_void,
+            class: i32,
+            information: *const Optimize,
+            length: usize,
+        ) -> i32;
+    }
+
+    const HEAP_OPTIMIZE_RESOURCES: i32 = 3;
+    let information = Optimize {
+        version: 1,
+        flags: 0,
+    };
+    // SAFETY: a null heap means every heap of the process and `information` states its own size.
+    unsafe {
+        HeapSetInformation(
+            std::ptr::null_mut(),
+            HEAP_OPTIMIZE_RESOURCES,
+            &information,
+            std::mem::size_of::<Optimize>(),
+        ) != 0
+    }
+}
+
+/// Asks the platform allocator to give freed pages back. False where there is no such call.
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    all(target_os = "linux", target_env = "gnu")
+)))]
+pub fn reclaim() -> bool {
+    false
+}
+
+/// Calls [`reclaim`] on its own thread once per `every`, only when the named environment variable is
+/// `on` at this call. Without it nothing is started. A second call starts nothing.
+///
+/// # Errors
+///
+/// The thread could not be started.
+pub fn start_reclaim(switch: &CStr, every: Duration) -> std::io::Result<()> {
+    let mut buffer = [0u8; 8];
+    if !switched_on(environment(switch, &mut buffer)) || RECLAIMING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    std::thread::Builder::new()
+        .name("rk-heap-reclaim".into())
+        .spawn(move || {
+            loop {
+                let began = std::time::Instant::now();
+                while let Some(left) = every.checked_sub(began.elapsed()) {
+                    std::thread::park_timeout(left);
+                }
+                if reclaim() {
+                    RECLAIMS.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        })
+        .map(drop)
+}
+
+/// Whether periodic reclaim was switched on, and how many times it has run.
+pub fn reclaim_state() -> (bool, u64) {
+    (
+        RECLAIMING.load(Ordering::SeqCst),
+        RECLAIMS.load(Ordering::Relaxed),
+    )
+}
+
 #[cfg(windows)]
 pub fn totals() -> Option<(u64, u64)> {
     use std::ffi::c_void;
@@ -195,4 +429,20 @@ pub fn totals() -> Option<(u64, u64)> {
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn totals() -> Option<(u64, u64)> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_explicit_value_changes_a_switch() {
+        for value in [None, Some(&b""[..]), Some(b"yes"), Some(b"OFF ")] {
+            assert!(!switched_off(value), "{value:?}");
+            assert!(!switched_on(value), "{value:?}");
+        }
+        assert!(switched_off(Some(b"off")) && switched_off(Some(b"0")));
+        assert!(switched_on(Some(b"on")) && switched_on(Some(b"1")));
+        assert!(!switched_on(Some(b"off")));
+    }
 }
