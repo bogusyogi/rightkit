@@ -556,7 +556,9 @@ mod retry_tests {
     use std::sync::Arc;
     use std::thread;
 
-    fn spawn_sequence_server(statuses: Vec<u16>) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
+    fn spawn_sequence_server(
+        statuses: Vec<u16>,
+    ) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let addr = listener.local_addr().expect("local addr");
         let count = Arc::new(AtomicUsize::new(0));
@@ -582,7 +584,11 @@ mod retry_tests {
                     let mut sink = vec![0u8; content_len];
                     let _ = reader.read_exact(&mut sink);
                 }
-                let body = if status == 200 { r#"{"ok":true}"# } else { r#"{"error":"refused"}"# };
+                let body = if status == 200 {
+                    r#"{"ok":true}"#
+                } else {
+                    r#"{"error":"refused"}"#
+                };
                 let raw = format!(
                     "HTTP/1.1 {status} TEST\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
