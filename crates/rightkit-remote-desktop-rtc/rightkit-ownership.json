@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-remote-desktop-rtc",
+  "capabilities": [
+    {
+      "capability": "remote-desktop-rtc",
+      "summary": "WebRTC peer for remote desktop: H.264 track, control and pointer data channels, host, STUN and TURN candidates, fingerprint check and ICE restart; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "New crate for the remote desktop transport; no precise implementation fingerprint, so declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
