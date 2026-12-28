@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Test: a job asked for while the same job runs is not started a second time.
+- Additive: `apps::generation::{Inventory, Snapshot}`, one numbered inventory read shared by the views that only show apps; a read that ends after a newer one, or across an invalidation, is dropped. Tests written; not compiled or run.
+- Additive, not compiled: `apps_windows::pages::{refresh_shared_inventory, shared_app, shared_leftover_parts, shared_icons_now_and_later}` over that read. Uninstall still reads the system afresh.
+
 ## 0.3.0
 - Security (not compiled): update-feed URLs, `split_feed` included, are read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); an unreadable one is refused.
 
