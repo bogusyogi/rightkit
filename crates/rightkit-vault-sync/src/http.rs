@@ -12,6 +12,7 @@
 //!   The HTTP client's own retry layer retries a GET after a 5xx or a connect failure; it does not replay a POST
 //!   (every POST here is idempotent by design, but the sync pass owns the retry and its backoff, so a retry never
 //!   happens twice).
+use core::cell::Cell;
 use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
@@ -100,15 +101,65 @@ impl DeviceSession {
         &self.base
     }
 
-    fn try_sign_in(&self) -> Option<(Zeroizing<String>, Duration)> {
+    /// The token and how long to use it. A failure says whether the server refused this device or gave no usable answer.
+    pub(crate) fn sign_in(&self) -> Result<(Zeroizing<String>, Duration), TransportError> {
+        let failed = Cell::new(None);
         let post = |path: &str, json: Vec<u8>| {
             let req = request(&self.base, true, path, Some(json)).max_response_bytes(16 * 1024);
-            let response = self.client.send_any(&req).ok()?;
-            (200..300)
-                .contains(&response.status)
-                .then_some(response.body)
+            match self.client.send_any(&req) {
+                Ok(answer) if (200..300).contains(&answer.status) => return Some(answer.body),
+                Ok(answer) => failed.set(Some(match answer.status {
+                    status @ (401 | 403) => TransportError::Refused {
+                        code: RefusalCode::Auth(status),
+                        message: "the server refused this device".to_string(),
+                    },
+                    _ => TransportError::Unavailable {
+                        retry_after_ms: answer.retry_after().map(millis),
+                    },
+                })),
+                Err(error) => failed.set(Some(transport_error(error))),
+            }
+            None
         };
-        sign_in(&post, &self.audience, &self.account, &self.keys)
+        sign_in(&post, &self.audience, &self.account, &self.keys).ok_or_else(|| {
+            failed.take().unwrap_or(TransportError::Unavailable {
+                retry_after_ms: None,
+            })
+        })
+    }
+
+    fn try_sign_in(&self) -> Option<(Zeroizing<String>, Duration)> {
+        self.sign_in().ok()
+    }
+
+    /// Enrols this device as the first one of a single-owner server that nobody has claimed.
+    #[cfg(feature = "sync-store")]
+    pub(crate) fn claim(&self, app: &str, claim_secret: &str) -> Result<(), TransportError> {
+        let entry = crate::roster::RosterEntry::bootstrap(&self.account, &self.keys);
+        let body = serde_json::json!({ "app": app, "entry": entry });
+        let request = request(
+            &self.base,
+            true,
+            "/v2/owner/claim",
+            Some(body.to_string().into_bytes()),
+        )
+        .secret_header("authorization", format!("Claim {claim_secret}"))
+        .max_response_bytes(16 * 1024);
+        let answer = self.client.send_any(&request).map_err(transport_error)?;
+        if (200..300).contains(&answer.status) {
+            return Ok(());
+        }
+        Err(error_for_status(
+            Route::Roster,
+            answer.status,
+            &answer.body,
+            answer.retry_after(),
+        ))
+    }
+
+    #[cfg(feature = "sync-store")]
+    pub(crate) fn account(&self) -> &str {
+        &self.account
     }
 
     /// Returns `(bearer_token, used_fallback_account_token)`.

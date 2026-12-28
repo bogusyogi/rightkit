@@ -15519,6 +15519,7 @@ dependencies = [
  "rightkit-http",
  "rightkit-identity",
  "rightkit-password-vault",
+ "rightkit-sync",
  "serde",
  "serde_json",
  "sha2 0.11.1",
