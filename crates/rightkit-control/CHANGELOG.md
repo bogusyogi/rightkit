@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.6.17
+## 0.7.0
 
+- Breaking on Linux: needs tauri 2.13. The Linux code uses `gtk` 0.19 and `webkit2gtk` 3, as tauri 2.13 does, and only one version of `gtk-sys` can be linked. An app on tauri 2.12 stays on the version before this one there. This ends the `glib` advisory (RUSTSEC-2024-0429).
 - Added: one optional read order restricted to the authenticated tester of a private dev session.
 
 ## 0.6.16

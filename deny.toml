@@ -12,7 +12,6 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 unmaintained = "workspace"
 yanked = "deny"
 ignore = [
-  { id = "RUSTSEC-2024-0429", reason = "VariantStrIter in glib before 0.20 can crash. glib arrives only on Linux and BSD, through gtk 0.18, which the locked tauri 2.12 asks for; tauri 2.13 moves to gtk 0.19 and a fixed glib, and that upgrade ends this entry. Until then nothing in the graph calls VariantStrIter: only glib itself names it, and RightKit's own uses of glib, in rightkit-control's Linux view and the vendored tauri-runtime-wry, do not." },
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained (a notice, not a known vulnerability) and has no fixed version. rightkit-pdf reads font files with it directly, and typst, lopdf, usvg and fontdb bring it in. The maintained replacement is skrifa. No migration is planned." },
   { id = "RUSTSEC-2026-0235", reason = "Scope is the mitex DEFAULT_SPEC path only: the typeset wrapper passes None, so mitex deserializes its embedded include_bytes data and user LaTeX never becomes archive bytes." },
 ]

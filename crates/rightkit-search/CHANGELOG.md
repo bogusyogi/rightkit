@@ -2,6 +2,7 @@
 
 ## 0.4.9
 
+- Dependency: `rusqlite` 0.41 -> 0.43, with fixes for use-after-free bugs. A consumer that names `rusqlite` types directly moves to 0.43 with this release.
 - The number before this one is on crates.io with other code: everything since that publication is in this version.
 - **Fixed**: `ranked_select`, `ranked_join_select` and `fts_snippet_expr` refuse a table name that is not a plain identifier (`None` or an empty string). Not compiled.
 - **Fixed**: a query of only operators with no value (`from:`) matches nothing instead of every row; `from: bob` still searches `bob`. Not compiled.

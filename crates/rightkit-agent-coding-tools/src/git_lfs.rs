@@ -36,7 +36,7 @@
 //!
 //! git2 in this workspace: `remote.url()` returns `Result<_, git2::Error>`,
 //! `reference.symbolic_target()` returns `Result<Option<&str>, _>`, and
-//! `repo.remotes().iter()` needs `.flatten().flatten()`. This module does
+//! `repo.remotes().iter()` yields `Result<&str, _>`. This module does
 //! not call `head.shorthand()`, `remote.pushurl()`, or `index.conflict_get()`,
 //! so those divergences do not apply here, but every git2 call below was
 //! checked against the working call sites in `git_read.rs`, `git_clone.rs`,
@@ -127,6 +127,7 @@ fn scan_pointers(repo: &Repository) -> Result<Vec<LfsPointer>, String> {
                 .workdir()
                 .ok_or_else(|| "Bare repositories are unsupported for LFS scan.".to_string())?;
             let mut options = git2::StatusOptions::new();
+            options.update_index(false);
             options
                 .include_ignored(false)
                 .include_untracked(true)

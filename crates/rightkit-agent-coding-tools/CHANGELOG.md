@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- Security: `git2` 0.22 with libgit2 2.0 (RUSTSEC-2026-0706). Reading status or a diff still leaves the repository's index file alone, although libgit2 now refreshes it by default.
 - Security: `rquickjs` 0.15, whose QuickJS fixes use-after-free bugs (RUSTSEC-2026-0709). A script that gets stuck after an `await` is still stopped at its deadline.
 - Additive: `BrowserSession::console_error_count`. Not compiled.
 - Fixed: `git_write` push stops after 10 minutes: the sideband and negotiation steps abort, and a timeout says the remote may still have taken the push. Not compiled.

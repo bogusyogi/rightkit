@@ -4,22 +4,21 @@ version = "0.0.0"
 edition = "2021"
 rust-version = "1.98.0"
 publish = false
-description = "Gate consumer: builds rightkit-tauri-shell the way a Tauri 2.12 app (ViewRight, ScrapeRight) does, with the wv2-0_39 generation and no wv2-0_38."
+description = "Gate consumer: builds rightkit-tauri-shell the way a Tauri 2.12 or 2.13 app does, with the wv2-0_39 generation and no wv2-0_38."
 
-# Standalone consumer with its own lock. The RightKit workspace and this consumer use Tauri 2.12.
+# Standalone consumer with its own lock. The RightKit workspace and this consumer use Tauri 2.13.
 # Place at <repo>/ci/consumers/wv2-0_39/ (the paths below are relative to that directory).
 [workspace]
 
 [features]
 # Each feature set mirrors one `wv2-0_39` row of ci/gate.config.json.
 engine = ["rightkit-tauri-shell/engine"]
-# Mirrors the rightkit-qa `wv2-0_39` row (`control,wv2-0_39`): the QA control server on the Tauri 2.12 graph.
+# Mirrors the rightkit-qa `wv2-0_39` row (`control,wv2-0_39`): the QA control server on the Tauri 2.13 graph.
 qa = ["dep:rightkit-qa"]
 
 [dependencies]
-# The Tauri 2.12 graph the apps lock (HeardRight moved to tauri 2.12.5, wry 0.57, webview2-com 0.39,
-# windows 0.62; rightkit#1283). The Cargo.lock beside this file follows the pin through the gate's lock patch.
-tauri = "=2.12.5"
+# The Tauri 2.13 graph: webview2-com 0.39 and windows 0.62, as in 2.12 (rightkit#1283). The Cargo.lock beside this file follows the pin through the gate's lock patch.
+tauri = "=2.13.1"
 # default-features = false keeps the other default features off; wv2-0_39 is the only generation.
 rightkit-tauri-shell = { path = "../../../crates/rightkit-tauri-shell", default-features = false, features = ["wv2-0_39"] }
 # Optional (feature `qa`): default-features = false keeps the defaults off; `control` pulls tauri.

@@ -13,7 +13,7 @@ include = ["src/**", "tests/**", "build.rs", "Cargo.toml", "README.md", "CHANGEL
 
 [dependencies]
 # `unstable` gates Window::add_child (the multi-webview API). This crate is the only user of it.
-tauri = { version = "2", features = ["unstable"] }
+tauri = { version = "2.13", features = ["unstable"] }
 url = "2"
 
 # Windows: freezing a parked view. The generation Tauri 2.12 resolves, so its controller's type is this one.

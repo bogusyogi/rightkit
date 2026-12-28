@@ -57,6 +57,7 @@ impl Tool for GitDiffTool {
             }
         };
         let mut opts = DiffOptions::new();
+        opts.update_index(false);
         opts.include_untracked(true)
             .recurse_untracked_dirs(true)
             .show_untracked_content(true)
@@ -72,7 +73,9 @@ impl Tool for GitDiffTool {
                 if let Err(error) = crate::git_read::validate_repo_relative_path(path) {
                     return ToolResult::error(error);
                 }
-                opts.pathspec(path);
+                if let Err(error) = opts.pathspec(path) {
+                    return ToolResult::error(format!("Path '{path}': {error}"));
+                }
             }
         }
 

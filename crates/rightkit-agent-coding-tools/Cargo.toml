@@ -61,7 +61,7 @@ rightkit-child-process = { version = "0.5.22", features = ["tokio"], path = "../
 futures = "0.3"
 tempfile = "3"
 scraper = "0.29"
-git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
+git2 = { version = "0.22.0", default-features = false, features = ["vendored-libgit2"] }
 ignore = "0.4"
 globset = "0.4"
 regex = "1"

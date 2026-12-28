@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0
+- Security: `git2` 0.22 with libgit2 2.0 (RUSTSEC-2026-0706). Reading status or a diff still leaves the repository's index file alone, although libgit2 now refreshes it by default.
 
 - Fixed: a session id with a path separator or a bare `.` or `..` is refused by `MobileRuntime::new`. Not compiled.
 - Fixed: an unreadable journal fails the open instead of reading as empty. Not compiled.

@@ -296,9 +296,6 @@ pub fn set_state_icon<R: Runtime>(
     let Some(tray) = app.tray_by_id(tray_id) else {
         return false;
     };
-    #[cfg(target_os = "macos")]
-    let _ = tray.set_icon_with_as_template(Some(img), false);
-    #[cfg(not(target_os = "macos"))]
     let _ = tray.set_icon(Some(img));
     true
 }
