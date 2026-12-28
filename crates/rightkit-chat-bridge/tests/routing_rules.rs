@@ -170,6 +170,7 @@ fn linked(title: &str, liveness: &str) -> RemoteChats {
         },
         listing: Ok(RemoteListing {
             device: "desk".into(),
+            notify_only: false,
             chats: vec![RosterEntry {
                 session: "shared-id".into(),
                 name: title.into(),

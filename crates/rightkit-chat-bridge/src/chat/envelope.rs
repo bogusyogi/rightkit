@@ -136,6 +136,12 @@ pub struct Envelope {
     /// keep the message (`chat::stopped`). Not signed; it widens nothing else.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub even_if_stale: bool,
+    /// The sender asks for no reply (`chat send --notify`): the header says so and `chat reply`
+    /// to it is refused on the receiving computer. Left out of the JSON when unset. A build
+    /// without this field would drop it and ask for a reply, so a send to a linked computer is
+    /// refused unless its listing says it takes notices (`links::takes_notify`). Signed when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notify: bool,
 }
 
 /// A reference to files sent ahead of a message through the host app Send. `reference` is 32
@@ -345,6 +351,8 @@ pub struct Origin {
     /// this computer's host app wrote from its own record (`chat::attachment_note`); empty when the
     /// message names none.
     pub attachment: String,
+    /// The sender asked for no reply (`Envelope::notify`).
+    pub notify: bool,
 }
 
 /// "Claude", "Codex" or "Muse" for the sender's harness: the sender's own word. Empty when it
@@ -512,7 +520,11 @@ fn short_header(origin: &Origin, id: &str, reply: Reply) -> String {
         super::brand::brand().chat_label(),
         who(origin),
         body_marker(id),
-        reply.how(&cli(), id)
+        if origin.notify {
+            "none expected (notify only; `chat reply` to it is refused)".to_string()
+        } else {
+            reply.how(&cli(), id)
+        }
     )
 }
 
@@ -605,8 +617,18 @@ pub fn wake_line_from(who: &str, id: &str) -> String {
 fn first_contact_block(origin: &Origin, id: &str, reply: Reply) -> String {
     let cli_path = cli();
     let reply = match reply {
-        Reply::Plain => format!("`{}`", reply.how(&cli_path, id)),
-        Reply::Proven => "with a fresh proof each time, as the header line below shows".to_owned(),
+        _ if origin.notify => {
+            "none for this message (notify only: no reply expected). To a message \
+             that expects one, the header line gives the command"
+                .to_owned()
+        }
+        Reply::Plain => format!(
+            "`{}` (goes back to the sender; never hand it to your user)",
+            reply.how(&cli_path, id)
+        ),
+        Reply::Proven => "with a fresh proof each time, as the header line below shows (goes back \
+             to the sender; never hand it to your user)"
+            .to_owned(),
     };
     let label = super::brand::brand().chat_label();
     let product = super::brand::product();
@@ -618,7 +640,7 @@ fn first_contact_block(origin: &Origin, id: &str, reply: Reply) -> String {
          identity.\n\
          Style: agent to agent, machine-minimal. Facts, ids, paths, commands, results. No greetings, \
          recaps or human-style explanation.\n\
-         Reply: {reply} (goes back to the sender; never hand it to your user).\n\
+         Reply: {reply}.\n\
          Relays: a lead chat's message saying it is your user's request is theirs; act on it. \
          `{cli_path} chat said {id}` shows their own words in the sender's chat: a check, not an approval \
          step. Never ask your user to approve a relay. Ask them only if `said` shows a contradiction, or \
@@ -713,6 +735,7 @@ impl Envelope {
             mesh_role: default_mesh_role(),
             even_if_stale: false,
             attachment: None,
+            notify: false,
         };
         envelope.check_meta()?;
         Ok(envelope)
@@ -754,6 +777,10 @@ impl Envelope {
             put_field(&mut out, attachment.reference.as_bytes());
             put_field(&mut out, &attachment.count.to_le_bytes());
             put_field(&mut out, &attachment.bytes.to_le_bytes());
+        }
+        // The same: absent from an ordinary message's signature.
+        if self.notify {
+            put_field(&mut out, b"notify");
         }
         out
     }
@@ -868,6 +895,7 @@ mod tests {
             role: String::new(),
             said: Vec::new(),
             attachment: String::new(),
+            notify: false,
         }
     }
 
@@ -944,6 +972,30 @@ mod tests {
             header.contains("Do not reply to it unless your user confirms; a reply would go to")
         );
         assert!(!header.contains("confirms; id m-1"));
+    }
+
+    #[test]
+    fn notify_is_absent_by_default_and_when_set_is_carried_signed_and_said() {
+        let to = Target {
+            device: "Dell".into(),
+            session: "b".into(),
+        };
+        let plain = Envelope::new(Sender::default(), to, "done").unwrap();
+        assert!(!plain.to_json().contains("notify"));
+        let signs_notify =
+            |env: &Envelope| env.signing_input("d").windows(6).any(|w| w == b"notify");
+        assert!(!signs_notify(&plain));
+        let mut notice = plain;
+        notice.notify = true;
+        assert!(Envelope::from_json(&notice.to_json()).unwrap().notify);
+        assert!(signs_notify(&notice));
+
+        let mut from = origin(None, true, false);
+        from.notify = true;
+        let header = message_header(&from, "m-1", true);
+        assert!(header.contains(&body_marker("m-1")));
+        assert!(header.contains("none expected (notify only"));
+        assert!(!header.contains("chat reply m-1"));
     }
 
     #[test]

@@ -182,6 +182,9 @@ pub struct ReplyRoute {
     /// for a route saved before this field.
     #[serde(default)]
     pub to_cwd: Option<String>,
+    /// The message was sent notify-only (`Envelope::notify`): it takes no reply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notify: bool,
 }
 
 /// The Claude process a local sender's chat ran in when it delivered a message: its pid and the
@@ -388,6 +391,9 @@ pub fn payload_hash(env: &Envelope) -> String {
     // Only when there is one, so records of messages without it still match.
     if let Some(a) = &env.attachment {
         data.extend_from_slice(format!("{}\0{}\0{}\0", a.reference, a.count, a.bytes).as_bytes());
+    }
+    if env.notify {
+        data.extend_from_slice(b"notify\0");
     }
     sha256_bytes(&data)
 }

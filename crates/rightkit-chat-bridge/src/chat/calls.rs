@@ -765,6 +765,28 @@ mod tests {
     }
 
     #[test]
+    fn one_session_id_on_two_devices_is_two_targets_with_one_call_in_flight_each() {
+        let dir = Dir::new();
+        let calls = dir.calls();
+        let adapter = fake(Outcome::Unknown("waiting".into()));
+        let state = |id: &str, device: &str| {
+            let mut call = intent(id, id, Requester::Owner);
+            call.target = CallTarget::new(Target::ExistingSession {
+                device: device.into(),
+                session_id: "target".into(),
+                generation: "1".into(),
+            });
+            calls.create(call, None, 10).unwrap();
+            calls.dispatch(id, &adapter, 10).unwrap().state
+        };
+        assert_eq!(state("a", "there"), CallState::Unknown);
+        assert_eq!(state("b", "elsewhere"), CallState::Unknown);
+        assert_eq!(state("c", "there"), CallState::Queued);
+        assert_eq!(state("d", "elsewhere"), CallState::Queued);
+        assert_eq!(adapter.sent.get(), 2);
+    }
+
+    #[test]
     fn an_agent_proposal_is_not_sent_until_the_owner_approves_it() {
         let dir = Dir::new();
         let adapter = fake(Outcome::Answered("ok".into()));
