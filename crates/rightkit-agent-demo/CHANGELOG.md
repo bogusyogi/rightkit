@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking: needs `rightkit-tauri-shell` 0.10 and tauri 2.13. No other change. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.
+
 ## 0.2.3
 
 - Requires `rightkit-automation` 0.7.15, the first with `ResultKind::Unconfirmed`, and names the `rightkit-fs` features it uses. Not compiled.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking: needs `rightkit-tauri-shell` 0.10 and tauri 2.13. No other change. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.
+
 ## 0.4.2
 
 - Fixed, **not compiled or tested**: a PDF over 150 MiB saves, and a save over the source is refused when another program changed it during the write. Needs the new `rightkit-docs` `write_pdf_bytes`.

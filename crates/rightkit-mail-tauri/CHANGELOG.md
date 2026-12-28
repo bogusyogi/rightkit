@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: needs `rightkit-tauri-shell` 0.10 and tauri 2.13. No other change. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.
+
 ## 0.3.1
 - Requires `rightkit-tauri-shell` 0.9.2 or a later 0.9 release, no longer exactly 0.9.2, so the shell's fixes reach a mail app.
 

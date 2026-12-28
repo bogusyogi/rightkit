@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: needs `rightkit-control` 0.7 and tauri 2.13; `OwnerSession` is the type of that version. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.
+
 ## 0.1.5
 
 - Fix: the restore guard writes why it failed before it releases its lock. `qa close` could read "the restore guard stopped ()", with no reason.

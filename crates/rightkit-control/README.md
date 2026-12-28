@@ -17,7 +17,7 @@ Version 0.6.8 adds `native_child_window` on macOS (see "A child's own hidden pan
 
 The owner door has no order that runs caller-supplied code. Without a valid pass no listener of that name exists, the token file is never opened and the session variables are ignored. The pass is read and verified again on every owner order.
 
-The owner door is built on Windows (since 0.5.0), macOS (0.6.0) and Linux (0.6.4). On any other system the crate builds the public door alone and `owner_session()` is `None`. The service sits behind the default feature `service`. A tool that only checks or mints passes depends on the crate with `default-features = false` and links no Tauri. On Windows the service needs one WebView2 binding feature: `wv2-0_39` (Tauri 2.12 and later, a default) or `wv2-0_38` (Tauri 2.11, with `default-features = false`). On Linux it needs Tauri 2.13 (since 0.7.0).
+The owner door is built on Windows (since 0.5.0), macOS (0.6.0) and Linux (0.6.4). On any other system the crate builds the public door alone and `owner_session()` is `None`. The service sits behind the default feature `service`. A tool that only checks or mints passes depends on the crate with `default-features = false` and links no Tauri. On Windows the service needs one WebView2 binding feature: `wv2-0_39` (Tauri 2.12 and later, a default) or `wv2-0_38` (Tauri 2.11, with `default-features = false`). Since 0.7.0 the service needs Tauri 2.13 on every system; on an older Tauri stay on 0.6.
 
 An app that puts more than one page in a window (`tauri/unstable`, `Window::add_child`) turns on `multiwebview`. Tauri stops listing such a window as a webview window; with the feature, orders for its label still reach the window's own page. The added pages take no orders.
 

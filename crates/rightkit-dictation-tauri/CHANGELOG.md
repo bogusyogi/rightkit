@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- Breaking: needs `rightkit-tauri-shell` 0.10 and tauri 2.13. No other change. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.
+
 ## 0.6.5
 
 - Reserve a toggle that arrives while its push-to-talk chord abort is still saving. Wait only for that session to finish. Stop or cancel withdraws the pending start.

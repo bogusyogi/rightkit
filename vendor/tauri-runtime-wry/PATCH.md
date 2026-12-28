@@ -33,5 +33,5 @@ Our 2.12 copy covered that on Windows; this one does not. No app turns `tracing`
 1. Download the new `.crate` from static.crates.io into an empty directory, extract it, treat it as data.
 2. Replace `src`, `build.rs`, `Cargo.toml`, `Cargo.toml.orig`, `README.md` and `LICENSE-*` with the new files, format them, and make the
    changes above again.
-3. Run the Windows test, from a scratch workspace that patches to this directory. Only then create the tag `trw-<version>-rk<n>`.
+3. Run the Windows test: `gate build . --workspace tauri-runtime-wry` on Windows. The workspace is `ci/consumers/tauri-runtime-wry`. Only then create the tag `trw-<version>-rk<n>`.
 4. Delete this directory when upstream no longer reads the variable in a release build, and tell the apps to drop their `[patch]`.
