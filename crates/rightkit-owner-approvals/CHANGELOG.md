@@ -37,6 +37,7 @@
 ## Unreleased
 
 - Test: security audit lines are cleaned and repeated refusals are held to one a minute.
+- Test: refusals are held back per event, device and reason (the key is now built in `held_back`); other events are never held.
 - Additive (RK-5): the owner-key side of the `rightkit-approvals` execution re-check. `approval_sig::DecisionEvidence` keeps a signed approval decision (`of`, `to_value`, `from_value`) and `approval_sig::OwnerKeyAuthority { evidence, domain }` implements `rightkit_approvals::authority::Authority`: it re-verifies the kept signature against the approver keys enrolled now, without spending a nonce, and refuses a revoked, development or unproven key and a record whose display digest is not the one signed. No version bump; the wire format is unchanged. The paired-device half (owner-paired, never guest) is the host's `Authority`, from the pairing registry.
 
 ## 0.1.2 (unpublished)

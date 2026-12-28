@@ -187,4 +187,17 @@ mod tests {
         assert!(!folder.join("gone").exists());
         assert!(any_alive(&folder));
     }
+
+    #[test]
+    fn a_clock_set_back_does_not_keep_a_lease_alive() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(renew(folder.path(), "early"));
+        OpenOptions::new()
+            .write(true)
+            .open(folder.path().join("early"))
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(3600))
+            .unwrap();
+        assert!(!any_alive(folder.path()));
+    }
 }
