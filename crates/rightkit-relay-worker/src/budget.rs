@@ -1,7 +1,13 @@
-//! How much one device may send at once.
+//! How much one device may send at once, and all of them in a month.
 
 pub const BURST_BYTES: i64 = 32 * 1024 * 1024;
 const BYTES_PER_MS: i64 = 16 * 1024;
+
+/// The month's allowance `gigabytes` names; `None` when it is no amount above zero.
+pub fn monthly_bytes(gigabytes: &str) -> Option<i64> {
+    let amount: f64 = gigabytes.trim().parse().ok()?;
+    (amount.is_finite() && amount > 0.0).then_some((amount * 1e9) as i64)
+}
 
 /// What a device may still send, filled again as time passes.
 pub struct Bucket {
@@ -35,6 +41,15 @@ impl Bucket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_monthly_allowance_is_a_number_above_zero() {
+        assert_eq!(monthly_bytes(" 50 "), Some(50_000_000_000));
+        assert_eq!(monthly_bytes("0.5"), Some(500_000_000));
+        for text in ["", "50 GB", "0", "-1", "NaN", "inf"] {
+            assert_eq!(monthly_bytes(text), None, "{text:?}");
+        }
+    }
 
     #[test]
     fn a_device_that_sent_its_burst_waits_and_is_let_through_again() {
