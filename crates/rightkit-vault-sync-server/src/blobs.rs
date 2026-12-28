@@ -426,6 +426,10 @@ pub struct FsBlobStore {
     root: std::path::PathBuf,
 }
 
+/// Holds the date, in milliseconds, of the file stored last, and is the lock for storing one.
+#[cfg(not(target_arch = "wasm32"))]
+const COMMIT_ORDER_FILE: &str = ".commit-order";
+
 #[cfg(not(target_arch = "wasm32"))]
 fn format_hardlink_unsupported_error(err: std::io::Error) -> ServerError {
     ServerError::Storage(format!(
@@ -463,6 +467,36 @@ impl FsBlobStore {
         let store = Self { root };
         let _ = store.cleanup_stale_temps(std::time::Duration::from_secs(3_600));
         Ok(store)
+    }
+
+    /// Date `file` later than every file stored before it, and keep other writers out until the
+    /// returned handle is dropped. The quota ranks files by this date, so a file that gets its name
+    /// later must never look older, whatever the clock or a slow disk does.
+    fn take_commit_turn(&self, file: &std::fs::File) -> std::io::Result<std::fs::File> {
+        use std::io::{Read as _, Seek as _, Write as _};
+
+        let mut order = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.root.join(COMMIT_ORDER_FILE))?;
+        order.lock()?;
+        let mut last = String::new();
+        order.read_to_string(&mut last)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .unwrap_or(0);
+        let at = now.max(last.trim().parse::<u64>().unwrap_or(0).saturating_add(1));
+        order.rewind()?;
+        // A fixed width, so a shorter number never leaves old digits behind.
+        write!(order, "{at:020}")?;
+        order.sync_all()?;
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at))?;
+        file.sync_all()?;
+        Ok(order)
     }
 
     /// Recursively remove abandoned `.tmp-*` files whose modification age is at least `max_age`.
@@ -678,17 +712,20 @@ impl BlobStore for FsBlobStore {
             .open(&tmp_path)
             .map_err(|e| ServerError::Storage(e.to_string()))?;
 
-        let write_result = (|| -> std::io::Result<()> {
-            file.write_all(&body)?;
-            file.sync_all()?;
-            Ok(())
-        })();
+        // The slow part is done before the lock; the turn is held until the file has its name.
+        let turn = file
+            .write_all(&body)
+            .and_then(|()| file.sync_all())
+            .and_then(|()| self.take_commit_turn(&file));
         // Windows cannot unlink an open file.
         drop(file);
-        if let Err(err) = write_result {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(ServerError::Storage(err.to_string()));
-        }
+        let _turn = match turn {
+            Ok(turn) => turn,
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(ServerError::Storage(err.to_string()));
+            }
+        };
 
         // `hard_link` is atomic and fails with `AlreadyExists` without overwriting `target`.
         match std::fs::hard_link(&tmp_path, &target) {
@@ -933,6 +970,31 @@ mod tests {
         assert_eq!(removed, 1);
         assert_eq!(block_on(store.head(key1))?, None);
         assert!(block_on(store.head(key2))?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn fs_blob_store_dates_files_in_the_order_they_are_stored(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let temp = TempBlobDir::new("commit-order")?;
+        // The last file was stored while the clock ran a day ahead.
+        let ahead = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis()
+            .saturating_add(86_400_000);
+        std::fs::create_dir_all(&temp.0)?;
+        std::fs::write(temp.0.join(COMMIT_ORDER_FILE), ahead.to_string())?;
+        let (one, two) = (FsBlobStore::open(&temp.0)?, FsBlobStore::open(&temp.0)?);
+        let body = b"sealed".to_vec();
+        let sha: [u8; 32] = Sha256::digest(&body).into();
+        let mut last = i64::try_from(ahead)?;
+        for (store, id) in [(&one, "c"), (&two, "b"), (&one, "a")] {
+            let key = format!("ward/alice/v2-files/{id}");
+            block_on(store.put_if_absent(&key, body.clone(), 6, &sha, 0))?;
+            let at = block_on(store.head(&key))?.ok_or("stored")?.uploaded_ms;
+            assert!(at > last, "{id}: {at} is not after {last}");
+            last = at;
+        }
         Ok(())
     }
 
