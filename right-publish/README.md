@@ -11,7 +11,8 @@ right-publish npm --commit SHA [--check] [--tag TAG] @rightkit/NAME
 - Several crates go up in the order they need each other. Every crate is checked before the first one is uploaded.
 - crates.io takes about one new version a minute. The tool waits when it is told to.
 - It refuses a unit that `ci/known-red.json` names, and any file that is or holds a key or a token: a crate's own files, and the packed npm archive. A reviewed test value is admitted by a record in `.rightkit/secret-scan-records.json`.
-- It refuses crates while `deny.toml` ignores a security advisory that `.rightkit/advisory-exceptions.json` does not explain, whose review date has passed, or whose crate has a version or a user in `Cargo.lock` that the review does not name.
+- Some tests skip when a model or tool is missing, and still pass. It refuses a crate that `ci/asset-gated.json` lists for that, unless `--without-assets NAME,...` names it.
+- It refuses crates while an entry in either list has no match in the other, or while `deny.toml` ignores a security advisory that `.rightkit/advisory-exceptions.json` does not explain, whose review date has passed, or whose crate has a version or a user in `Cargo.lock` that the review does not name.
 - `--check` does every check and publishes nothing. `--resume` leaves crates alone that are already live, to finish a run that stopped.
 - A pre-release npm package needs its own `--tag`, never `latest`.
 - On the Mac the tokens come from the keychain; on Windows from the account's own `cargo login` and `npm login`. No token is printed.

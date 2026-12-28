@@ -201,7 +201,7 @@ func refused(t *testing.T, err error, want string) {
 var crateFiles = map[string]string{
 	"Cargo.toml": "[workspace]\n", "Cargo.lock": "version = 4\n", "vendor/patched/Cargo.toml": "[package]\n",
 	"crates/rightkit-aa/Cargo.toml": "[package]\n", "crates/rightkit-bb/Cargo.toml": "[package]\n",
-	knownRed: `{"macos":{}}`, secretRecords: `{"records":[]}`, denyRules: "", advisories: `{"exceptions":[]}`,
+	knownRed: `{"macos":{}}`, secretRecords: `{"records":[]}`, denyRules: "", advisories: `{"exceptions":[]}`, assetGated: `{"crates":{}}`,
 }
 
 func TestCratesGoUpInTheOrderTheyNeedEachOther(t *testing.T) {
@@ -488,7 +488,8 @@ func TestAnIgnoredAdvisoryNeedsACurrentReview(t *testing.T) {
 		"no owner":              {from: `"owner":"o"`, to: `"owner":""`, want: "needs a crate"},
 		"no evidence":           {from: "src/lib.rs", want: "needs a crate"},
 		"another reason":        {from: `"why"`, to: `"because"`, want: "needs a crate"},
-		"not listed":            {from: "RUSTSEC-1", to: "RUSTSEC-2", want: "does not explain"},
+		"not listed":            {from: "RUSTSEC-1", to: "RUSTSEC-2", want: "does not ignore"},
+		"no entry at all":       {from: good, to: `{"exceptions":[]}`, want: "does not explain"},
 		"another version":       {moreLock: "[[package]]\nname = \"old\"\nversion = \"1.1.0\"\n", want: "was not reviewed for old 1.1.0"},
 		"another crate uses it": {moreLock: "[[package]]\nname = \"new\"\nversion = \"1.0.0\"\ndependencies = [\"old 1.0.0\"]\n", want: "its use in new"},
 	} {
@@ -511,5 +512,25 @@ func TestAnIgnoredAdvisoryNeedsACurrentReview(t *testing.T) {
 				refused(t, err, c.want)
 			}
 		})
+	}
+}
+
+func TestACrateWhoseTestsMaySkipMustBeNamed(t *testing.T) {
+	files := maps.Clone(crateFiles)
+	files["crates/rightkit-aa/tests/a.rs"] = `var("RIGHTKIT_REQUIRE_ASSETS")`
+	refused(t, newBench(t, files).Crates([]string{"rightkit-aa"}, false), "list the crate in")
+	files[assetGated] = `{"crates":{"rightkit-aa":"a speech model"}}`
+	both := []string{"rightkit-aa", "rightkit-bb"}
+	b := newBench(t, files)
+	refused(t, b.Crates(both, false), "a speech model")
+	b.WithoutAssets = both
+	refused(t, b.Crates(both, false), "--without-assets names rightkit-bb")
+	b.WithoutAssets = []string{"rightkit-aa"}
+	refused(t, b.Crates([]string{"rightkit-bb"}, false), "--without-assets names rightkit-aa")
+	if got := b.published(); got != nil {
+		t.Fatalf("published %q", got)
+	}
+	if err := b.Crates(both, false); err != nil {
+		t.Fatal(err)
 	}
 }

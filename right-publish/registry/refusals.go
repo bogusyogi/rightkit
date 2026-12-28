@@ -23,6 +23,7 @@ const (
 	secretRecords = ".rightkit/secret-scan-records.json"
 	advisories    = ".rightkit/advisory-exceptions.json"
 	denyRules     = "deny.toml"
+	assetGated    = "ci/asset-gated.json"
 )
 
 // forbiddenName is what never belongs in a published crate or package, whatever it holds.
@@ -56,6 +57,48 @@ func (p *Publisher) notRed(name, folder string) error {
 	return nil
 }
 
+// assetsKnown refuses a crate whose tests pass by skipping when an asset is missing, unless the person publishing named it.
+func (p *Publisher) assetsKnown(crates []Crate) error {
+	text, err := p.git("show", p.Commit+":"+assetGated)
+	if err != nil {
+		return err
+	}
+	var gated struct{ Crates map[string]string }
+	if err := json.Unmarshal([]byte(text), &gated); err != nil {
+		return fmt.Errorf("%s: %w", assetGated, err)
+	}
+	for _, c := range crates {
+		if why, listed := gated.Crates[c.Name]; listed && !slices.Contains(p.WithoutAssets, c.Name) {
+			return fmt.Errorf("%s has tests that skip without their assets (%s: %s); name it in --without-assets to publish it", c.Name, assetGated, why)
+		} else if !listed {
+			if err := noHiddenSkips(filepath.Dir(c.manifest)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, name := range p.WithoutAssets {
+		_, listed := gated.Crates[name]
+		if !listed || !slices.ContainsFunc(crates, func(c Crate) bool { return c.Name == name }) {
+			return fmt.Errorf("--without-assets names %s, which is not in %s or not being published", name, assetGated)
+		}
+	}
+	return nil
+}
+
+// noHiddenSkips refuses a crate whose tests know the switch for missing assets while the list says nothing of it.
+func noHiddenSkips(dir string) error {
+	return filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() || filepath.Ext(file) != ".rs" {
+			return err
+		}
+		text, err := os.ReadFile(file)
+		if err == nil && bytes.Contains(text, []byte("RIGHTKIT_REQUIRE_ASSETS")) {
+			return fmt.Errorf("%s reads RIGHTKIT_REQUIRE_ASSETS, so its tests may skip: list the crate in %s", file, assetGated)
+		}
+		return err
+	})
+}
+
 // advisory is one known security problem in a dependency that RightKit ships with, and who looked at it.
 type advisory struct {
 	ID, Crate, Path, Owner, Rationale, Evidence, ReviewBy, ApprovedBy string
@@ -86,6 +129,11 @@ func (p *Publisher) advisoriesReviewed(now time.Time) error {
 		}
 		if err := read([]byte(text)); err != nil {
 			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	for _, a := range reviewed.Exceptions {
+		if !slices.ContainsFunc(deny.Advisories.Ignore, func(i struct{ ID, Reason string }) bool { return i.ID == a.ID }) {
+			return fmt.Errorf("%s explains %s, which %s does not ignore", advisories, a.ID, denyRules)
 		}
 	}
 	for _, ignored := range deny.Advisories.Ignore {

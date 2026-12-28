@@ -63,6 +63,9 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 	if err != nil {
 		return err
 	}
+	if err := p.assetsKnown(crates); err != nil {
+		return err
+	}
 	var todo []Crate
 	for _, c := range crates {
 		sum, err := p.checksum(c)
