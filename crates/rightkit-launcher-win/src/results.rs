@@ -54,6 +54,8 @@ pub enum Action {
     ChatOpen(String),
     Define(String),
     NoteEdit(String),
+    /// One of the application's [`SystemAction`]s, by id.
+    System(&'static str),
 }
 
 type Item = Row<Action>;
@@ -100,6 +102,7 @@ pub fn row_glyph(
         ("chat", _) => RowGlyph::Bubble,
         ("actions", _) => RowGlyph::Magnifier,
         ("hotkey", _) => RowGlyph::Sliders,
+        (_, Action::System(_)) => RowGlyph::Power,
         (section, action) if section == own_section => pages
             .iter()
             .find(|(id, _)| matches!(action, Action::Page(page) if page == id))
@@ -180,6 +183,13 @@ pub struct UsageRow {
     pub title: String,
     pub words: &'static [&'static str],
     pub summary: String,
+}
+
+/// A system action of the application's, listed when the query scores on `title`.
+pub struct SystemAction {
+    pub id: &'static str,
+    pub title: String,
+    pub note: String,
 }
 
 /// A drive and its sizes as the application writes them.
@@ -279,6 +289,11 @@ pub trait ResultHost: Copy + Send + 'static {
     fn utc_offset(&self) -> i64;
     fn pages(&self) -> Vec<Page>;
     fn usage_rows(&self) -> Vec<UsageRow>;
+    fn system_actions(&self) -> Vec<SystemAction> {
+        Vec::new()
+    }
+    /// Runs the chosen [`SystemAction`].
+    fn run_system_action(&self, _id: &'static str) {}
     fn drives(&self) -> Vec<Drive>;
     fn size_text(&self, bytes: u64) -> String;
     fn open_page(&self, page: &'static str);
@@ -881,6 +896,19 @@ fn own_items<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item>
             )
         })
         .collect();
+    out.extend(
+        host.system_actions()
+            .into_iter()
+            .filter(|action| score(text, &action.title).is_some())
+            .map(|action| {
+                Item::new(
+                    options.own_section,
+                    action.title,
+                    action.note,
+                    Action::System(action.id),
+                )
+            }),
+    );
     if options.clipboard {
         for scope in ClearScope::ALL {
             if score(text, &scope.title()).is_some() {
@@ -1122,6 +1150,7 @@ pub fn activate<H: ResultHost>(host: H, row: &Item, previous: isize) -> Activati
             take: answer == Conflict::Take,
         },
         Action::QuitAll => Activation::close(apps::quit_all),
+        Action::System(id) => Activation::close(move || host.run_system_action(id)),
     }
 }
 
