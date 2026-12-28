@@ -1,4 +1,4 @@
-// G32: no crate an app ships reads a release-switch selector (packages/release/release-switch-registry.json `denyNames`) in its
+// G32: no crate an app ships reads a release-switch selector (ci/release-switch-names.json `denyNames`) in its
 // non-test source. Gate 0.6.97 Tier 1 t8 (bogusyogi/rightkit#2003) refused pulse-hub.exe at package because rightkit-control
 // 0.6.0-0.6.2 read RIGHTKIT_QA_HIDDEN in service/session.rs; every app that ships the crate would have been refused the same way,
 // and only a built binary showed it. This rule finds it in RightKit's own source, before a release.

@@ -262,7 +262,7 @@ Hidden launches: the app must not take focus itself. When `rightkit_control::own
 An app sometimes needs a QA-only input that a scenario chooses, such as which data source a QA build reads. Three parts make it safe:
 
 1. **The app reads it itself, behind its own `qa-native` feature (legacy in-app service only; an app on the one build reads no QA input, and classes S1 to S4 are refused in its binary).** `rightkit_daemon::test_selector!` and the daemon's `test-mode` are gone (rightkit-daemon 0.5.3, rightkit#1437), so a release build must carry neither the read nor the name: fence the `std::env::var` read with the app's QA feature.
-2. **The app declares the key in its `switches.json`** as a QA switch (class S1 to S4 with `compiledOut` naming the app's QA feature; see `packages/release/README.md`).
+2. **The app declares the key in its `switches.json`** as a QA switch (class S1 to S4 with `compiledOut` naming the app's QA feature).
 3. **A scenario sets it in an `[inputs]` table**, or `inputs = { .. }`, placed before the first `[[step]]` (an inline `inputs = { .. }` written after one belongs to that step and is ignored):
 
 ```toml
@@ -412,7 +412,7 @@ Unmatched commands reach the real engine. Rules live in the page, so a reload or
 
 - The harness drives webview windows only. Pulse observed that native-drawn surfaces are outside its reach: the Windows notch draws its panels on the desktop rather than in a webview, so the control server cannot drive them.
 - Pressed-state checks on Windows are advisory. Pulse's `tests/ui.rs` reports a control with no pressed state as advisory, because whether a hidden WebView2 produces `:active` is unmeasured.
-- Installed-package lane: shipped and proven on macOS only; the Windows installed run (sealed NSIS installer) is not proven in this dispatch and is tracked in #424. `right-release qa --stage installed` mounts the sealed DMG or runs the sealed NSIS installer into throwaway folders and runs `rightkit-qa journeys run` against it (`packages/release/release-qa-installed.mjs`, installed-QA mode `RIGHT_RELEASE_QA_STAGE=installed`, `installed.rs`); `journeys run` drives the installed dev copy at its fixed path under a mandatory snapshot and restore (GATE-CONTRACT GC-A10; `run-tests --credential-owner <installed executable>` binds the owner identity into the restore marker). Gap ledger row 56 is closed.
+- Installed-package lane: shipped and proven on macOS only; the Windows installed run (sealed NSIS installer) is not proven in this dispatch and is tracked in #424. `right-release qa --stage installed` mounts the sealed DMG or runs the sealed NSIS installer into throwaway folders and runs `rightkit-qa journeys run` against it (`@rightkit/release`, installed-QA mode `RIGHT_RELEASE_QA_STAGE=installed`, `installed.rs`); `journeys run` drives the installed dev copy at its fixed path under a mandatory snapshot and restore (GATE-CONTRACT GC-A10; `run-tests --credential-owner <installed executable>` binds the owner identity into the restore marker). Gap ledger row 56 is closed.
 
 ## Mocks and validators (legacy in-app service)
 
@@ -431,7 +431,7 @@ Publication status is tracked in `INDEX.md`.
 
 ## Runtime budget
 
-Generated from `runtime-budget.json`; edit that file, then run `node packages/release/runtime-budgets.mjs sync <crate-dir>`.
+Generated from `runtime-budget.json`; change both together.
 
 - Resident memory ceiling: 45.0 MiB.
 - CPU ceiling (idle, steady state): 1%.
@@ -446,7 +446,7 @@ Generated from `runtime-budget.json`; edit that file, then run `node packages/re
 
 ## Runtime budget status
 
-Windows 0.7.1 is not yet measured, so the publish refusal for rightkit-qa stays deferred (`ci/runtime-budget-deferred.json`, rightkit#808).
+Windows 0.7.1 is not yet measured (rightkit#808).
 
 ## QA root limits
 

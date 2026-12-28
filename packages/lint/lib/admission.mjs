@@ -4,8 +4,7 @@
 //
 // A unit is a crate (crates/<dir>/Cargo.toml with a [package]) or an npm package (packages/<dir>/package.json).
 // It is admitted by its own rightkit-ownership.json: valid JSON, `package` equal to the manifest name, and at
-// least one capability with a `capability` and a `summary` (packages/release declares itself in
-// ownership-declaration.json, since its rightkit-ownership.json is the catalog generated from every declaration). Manifest metadata ([package.metadata.rightkit],
+// least one capability with a `capability` and a `summary`. Manifest metadata ([package.metadata.rightkit],
 // package.json `rightkit`) is optional; where it is present it may not carry an admission or ownership key,
 // and it admits nothing when the ownership file is missing. Files only: no compile, network or git.
 
@@ -14,8 +13,6 @@ import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 
 export const OWNERSHIP_FILE = "rightkit-ownership.json";
-/** packages/release holds the generated catalog under OWNERSHIP_FILE; its own declaration has this name. */
-export const RELEASE_DECLARATION_FILE = "ownership-declaration.json";
 /** Keys that would make manifest metadata a second admission source. */
 export const ADMISSION_KEYS = Object.freeze(["admission", "admitted", "ownership", "owner", "owners", "capability", "capabilities", "package"]);
 
@@ -61,7 +58,7 @@ export function units(root) {
 export function checkAdmission(root) {
   const { units: list, findings } = units(root);
   for (const unit of list) {
-    const file = `${unit.dir}/${unit.dir === "packages/release" ? RELEASE_DECLARATION_FILE : OWNERSHIP_FILE}`;
+    const file = `${unit.dir}/${OWNERSHIP_FILE}`;
     if (unit.metadata !== undefined) {
       if (unit.metadata === null || typeof unit.metadata !== "object" || Array.isArray(unit.metadata)) {
         findings.push({ kind: "metadata-shape", file: unit.manifest, unit: unit.name, message: "manifest rightkit metadata must be a table/object" });

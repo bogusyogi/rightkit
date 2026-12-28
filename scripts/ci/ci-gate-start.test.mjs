@@ -8,11 +8,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, planningWorkflow, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
-import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
+import { crateWorkspaces, pathDependencies, reverseDependents } from "./crate-workspaces.mjs";
 import { cacheArchives, PASS_RECORDS } from "./ci-scans-contract.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { GATE_ON_RUNNER_STEP_NAME } from "../../packages/ci/manifest.mjs";
-import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 
 const GATE_CHECKOUT_STEP_NAME = "Check out the RustRight gate at its pinned commit";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -101,7 +100,7 @@ test("ci-plan's G16 estimate line is computed from ci.yml's gate-start limits, n
   assert.match(source, /if \(gateStart\) summary\.push\("", gateStartEstimate\(workflow\)\.text\)/);
 });
 
-test("G16 estimate: the longest chain beside hygiene + native counts, and the line names it (ownership and publish-route are parallel to the native matrices)", () => {
+test("G16 estimate: the longest chain beside hygiene + native counts, and the line names it (ownership and scans are parallel to the native matrices)", () => {
   const base = gateStartEstimate(CI);
   assert.equal(base.beside, 50); assert.equal(base.longest, "hygiene + native");
   const slowOwnership = structuredClone(CI);
@@ -110,10 +109,10 @@ test("G16 estimate: the longest chain beside hygiene + native counts, and the li
   assert.equal(a.total, 1 + 4 + 60 + 5);
   assert.equal(a.text, "G16 estimate (job limits; queue time not counted): guard 1 + plan 4 + ownership 60 + summary 5 = 70 minutes");
   const slowRoute = structuredClone(CI);
-  slowRoute.jobs["publish-route"]["timeout-minutes"] = 55;
+  slowRoute.jobs["scans"]["timeout-minutes"] = 55;
   const b = gateStartEstimate(slowRoute);
   assert.equal(b.total, 1 + 4 + 55 + 5);
-  assert.match(b.text, /plan 4 \+ publish-route 55 \+ summary 5 = 65 minutes$/);
+  assert.match(b.text, /plan 4 \+ scans 55 \+ summary 5 = 65 minutes$/);
   // Hygiene and native still add: lengthening hygiene alone moves the total by the same amount.
   const slowHygiene = structuredClone(CI);
   slowHygiene.jobs.hygiene["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 14 || 45 }}";
@@ -420,14 +419,14 @@ test("G16: each native job has room for the observed 312 s setup and cleanup wit
 });
 
 test("G16: a gate start's critical path ends inside 60 minutes of job limits (item 138 (2))", () => {
-  const limit = Object.fromEntries(["private-repo-guard", "plan", "hygiene", "shards-windows", "shards-macos", "closure-windows", "closure-macos", "ownership", "publish-route", "summary"].map((job) => [job, gateStartLimit(job)]));
+  const limit = Object.fromEntries(["private-repo-guard", "plan", "hygiene", "shards-windows", "shards-macos", "closure-windows", "closure-macos", "ownership", "scans", "summary"].map((job) => [job, gateStartLimit(job)]));
   const native = Math.max(limit["shards-windows"], limit["shards-macos"], limit["closure-windows"], limit["closure-macos"]);
-  // guard -> plan -> hygiene -> shards and closure (in parallel) -> summary; ownership and publish-route run beside them from plan.
+  // guard -> plan -> hygiene -> shards and closure (in parallel) -> summary; ownership and scans run beside them from plan.
   assert.equal(CI.jobs["private-repo-guard"].needs, undefined, "the guard is the first job");
   assert.deepEqual(CI.jobs.plan.needs, ["private-repo-guard"]);
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.deepEqual([...CI.jobs[job].needs].sort(), ["hygiene", "plan"]);
-  for (const job of ["hygiene", "ownership", "publish-route"]) assert.deepEqual(CI.jobs[job].needs, ["plan"]);
-  const beside = Math.max(limit.hygiene + native, limit.ownership, limit["publish-route"]);
+  for (const job of ["hygiene", "ownership", "scans"]) assert.deepEqual(CI.jobs[job].needs, ["plan"]);
+  const beside = Math.max(limit.hygiene + native, limit.ownership, limit["scans"]);
   const total = limit["private-repo-guard"] + limit.plan + beside + limit.summary;
   assert.deepEqual({ guard: limit["private-repo-guard"], plan: limit.plan, hygiene: limit.hygiene, native, summary: limit.summary, total }, { guard: 1, plan: 4, hygiene: 9, native: 41, summary: 5, total: 60 });
   assert.ok(total <= 60, `the limits along a gate start's critical path add up to ${total} minutes`);
@@ -465,7 +464,7 @@ test("the summary job checks out every file its verdict imports (run 48827660232
   walk(path.join(ROOT, entry));
   const outside = [...seen].map((file) => path.relative(ROOT, file).split(path.sep).join("/")).filter((file) => !held.some((dir) => file.startsWith(`${dir}/`)));
   assert.deepEqual(outside, []);
-  assert.ok(seen.size > 3, "the walk followed shards.mjs into packages/release");
+  assert.ok(seen.size > 3, "the walk followed shards.mjs and what it imports");
 });
 
 // A gate build names its commit in full, or through the one job-level name the pin contract binds: RUSTRIGHT, or

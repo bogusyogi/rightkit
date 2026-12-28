@@ -39,6 +39,9 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 	if err := p.resolve(); err != nil {
 		return err
 	}
+	if err := p.advisoriesReviewed(time.Now()); err != nil {
+		return err
+	}
 	cargo, env, err := p.cargo()
 	if err != nil {
 		return err
@@ -60,6 +63,9 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 	if err != nil {
 		return err
 	}
+	if err := p.assetsKnown(crates); err != nil {
+		return err
+	}
 	var todo []Crate
 	for _, c := range crates {
 		sum, err := p.checksum(c)
@@ -72,6 +78,17 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 			}
 			p.Log(fmt.Sprintf("%s %s is already live", c.Name, c.Version))
 			continue
+		}
+		dir := filepath.Dir(c.manifest)
+		folder, err := inside(work, dir)
+		if err != nil {
+			return err
+		}
+		if err := p.notRed(c.Name, folder); err != nil {
+			return err
+		}
+		if err := p.noSecrets(dir, folder); err != nil {
+			return err
 		}
 		if err := p.passed(c.Name); err != nil {
 			return err

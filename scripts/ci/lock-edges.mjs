@@ -1,8 +1,8 @@
-import { createRequire } from "node:module";
+import { loadTomlParse } from "./toml-parser.mjs";
 
-// The TOML parser is a dependency of @rightkit/release, not of the repository root. It loads on first use: preflight starts without an
+// The TOML parser is a devDependency of the repository root. It loads on first use: preflight starts without an
 // install, and only the rule that needs the parser fails then.
-const parse = (text) => createRequire(new URL("../../packages/release/package.json", import.meta.url))("smol-toml").parse(text);
+const parse = (text) => loadTomlParse()(text);
 
 /** The packages a crate always needs: its non-optional normal and build dependencies, for every target, by real package name. */
 export function requiredDependencies(manifestText) {

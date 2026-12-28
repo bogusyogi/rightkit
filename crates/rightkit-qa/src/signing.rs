@@ -2,8 +2,7 @@
 //!
 //! The `sign` suite step writes a receipt and exports its path as `RIGHTKIT_QA_SIGNING_EVIDENCE`
 //! (and the signed main binary as `RIGHTKIT_QA_APP_BINARY`). The receipt is schema 1, written by
-//! `packages/release/suite-signing.mjs` (the file near :211, the per-file records at :102 for mac
-//! and :121 for Windows):
+//! `@rightkit/release`'s signing step:
 //!
 //! `{ "schema": 1, "step": "..", "files": [{ "file", "signed", "sha256Before", "sha256After", .. }] }`
 //!

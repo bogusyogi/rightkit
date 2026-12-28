@@ -40,9 +40,6 @@ func (p *Publisher) Package(name, tag string) error {
 	if !packageName.MatchString(name) {
 		return fmt.Errorf("%q is not a RightKit package", name)
 	}
-	if name == "@rightkit/release" {
-		return errors.New("@rightkit/release goes out only as the archive Gate stored, which this tool does not do")
-	}
 	if tag != "" && (!distTag.MatchString(tag) || likeVersion.MatchString(tag)) {
 		return fmt.Errorf("the tag must be a short lowercase word such as rc, not %q", tag)
 	}
@@ -75,6 +72,9 @@ func (p *Publisher) Package(name, tag string) error {
 	if live != nil {
 		return fmt.Errorf("%s %s is already on npm: bump the version", name, version)
 	}
+	if err := p.notRed(name, folder); err != nil {
+		return err
+	}
 	if err := p.checks(folder); err != nil {
 		return err
 	}
@@ -85,6 +85,9 @@ func (p *Publisher) Package(name, tag string) error {
 	defer os.RemoveAll(work)
 	archive, err := p.pack(name, folder, work)
 	if err != nil {
+		return err
+	}
+	if err := p.noPackedSecrets(archive, folder, work); err != nil {
 		return err
 	}
 	bytes, err := os.ReadFile(archive)
@@ -104,7 +107,7 @@ func (p *Publisher) Package(name, tag string) error {
 	return p.arrived(name, version, tag, want, tries, failed)
 }
 
-// checks runs Gate's own checks of the package. One without a workspace of its own is covered by the repository's rules, which run beside any name.
+// checks runs Gate's own checks of the package, in the workspace that .gate.toml gives it.
 func (p *Publisher) checks(folder string) error {
 	text, err := p.git("show", p.Commit+":.gate.toml")
 	if err != nil {
@@ -118,11 +121,14 @@ func (p *Publisher) checks(folder string) error {
 	if err := toml.Unmarshal([]byte(text), &settings); err != nil {
 		return fmt.Errorf(".gate.toml: %w", err)
 	}
-	workspace := "release-package"
+	workspace := ""
 	for id, w := range settings.Workspace {
 		if w.Dir == folder {
 			workspace = id
 		}
+	}
+	if workspace == "" {
+		return fmt.Errorf("%s has no workspace in .gate.toml, so Gate does not check it", folder)
 	}
 	gate, err := p.gate()
 	if err != nil {

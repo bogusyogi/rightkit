@@ -9,7 +9,7 @@
 //       pull request or the head.
 //       Limit: every lane posts as one GitHub account, so this reads that an approval line names the head; it cannot
 //       prove the reviewer wrote that line.
-//   (b) a local Class A through the installed gate passed whole on the head; any failed check refuses (no hosted job
+//   (b) `gate preflight` passed whole on the head; any failed check refuses (no hosted job
 //       runs Class A, so nothing is left to a later run).
 //   (c) main's latest `ci` dispatch is completed and green on its tip, and no `ci` run is in progress on main.
 //   (d) the head is current: it contains main's present tip (git merge-base --is-ancestor), so the merged tree is main's
@@ -36,8 +36,7 @@ import { pathToFileURL } from "node:url";
 
 export const REPO = "bogusyogi/rightkit";
 export const BOARD = { repo: "bogusyogi/orthic", issue: 36 };
-const PUBLISH_WORKFLOWS = /^(publish-crate-owner|publish|publish-direct|publish-relay|publish-owner|publish-npm-owner|publish-reviewed|publish-swift|publish-app|registry-admin)$/;
-const GATE_PASS = /rightkit-gate: --to preflight: pass \(RustRight gate, preflight\)/;
+const PUBLISH_WORKFLOWS = /^(publish-swift|registry-admin)$/;
 
 class Refusal extends Error {}
 // The run name carries a request ID, so a run is matched by its workflow file.
@@ -70,11 +69,9 @@ export function checkApproval(comments, head, pr) {
   return verdict;
 }
 
-// (b) A local Class A through the installed gate must pass whole. The five scans proposal 45(a) once exempted locally
-// (actionlint, shellcheck, cargo-audit, cargo-deny, ghsa-audit) were proven by a hosted Class A; no hosted job runs Class A
-// now (G17), and the gate host has the tools, so a failing scan is a failure like any other.
+// (b) `gate preflight` on the head must pass whole: exit 0 is a pass, 1 is a failed check, anything else is no answer.
 export function checkLocalClassA({ status, output }) {
-  if (status === 0 && GATE_PASS.test(output)) return { failed: [] };
+  if (status === 0) return { failed: [] };
   if (status === 1) refuse("b", `the local Class A failed: ${String(output).trim().split("\n").pop()}`);
   refuse("b", `the local Class A did not answer pass or fail (exit ${status}): ${String(output).trim().split("\n").pop()}`);
 }
@@ -149,7 +146,7 @@ export function pushOnlyEvents(runs, newMain) {
   return [...new Set(runs.filter((r) => isCi(r) && r.head_sha === newMain && r.event !== "workflow_dispatch").map((r) => r.event))];
 }
 
-// The run and jobs part of the check, shared with publication admission (scripts/ci/publish-admission.mjs): a gate-dispatched ci
+// The run and jobs part of the check, a gate-dispatched ci
 // run on exactly `newMain`, completed and successful, every job success or skipped. The hygiene log is not read here.
 export function checkGateRunJobs({ run, jobs }, { newMain }) {
   if (!run) refuse("after", `no gate-dispatched ci run on main's tip ${short(newMain)}`);
@@ -189,11 +186,8 @@ function boardComments() {
   for (let page = 1; page <= Math.ceil(n / 100); page += 1) out.push(...api(`repos/${BOARD.repo}/issues/${BOARD.issue}/comments?per_page=100&page=${page}`));
   return out;
 }
-// The door runs the gate installed in the RustRight folder and refuses RK_GATE on a local host, so none is passed on.
 function localClassA(sha) {
-  const env = { ...process.env };
-  delete env.RK_GATE;
-  return sh(process.execPath, ["packages/release/bin/rightkit-gate.mjs", "--to", "preflight", "--commit", sha], { env });
+  return sh("gate", ["preflight", ".", "--commit", sha]);
 }
 
 export async function mergeBatch({ pr, method = "squash", apply = false, waitMain = false, log = console.log }) {

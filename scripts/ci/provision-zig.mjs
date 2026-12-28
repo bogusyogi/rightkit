@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Provision ci/zig.json's pinned zig and write the C, C++ and archiver wrappers the gate's cross-target clippy steps name
-// (packages/release/local-publish.mjs crossCompileEnv): `cc-<rust target>`, `cxx-<rust target>`, `ar-<rust target>` for each
+// (scripts/ci/cross-targets.mjs crossCompileEnv): `cc-<rust target>`, `cxx-<rust target>`, `ar-<rust target>` for each
 // of CROSS_TARGETS. The archive is refused unless its sha256 is the pinned one and `zig version` reports the pinned version.
 // The wrapper directory is exported as RIGHTKIT_CROSS_CC_DIR (GITHUB_ENV on Actions; printed for a local host's profile).
 import { spawnSync } from "node:child_process";
@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CROSS_CC_ENV, CROSS_TARGETS, ZIG_TARGETS } from "../../packages/release/cross-targets.mjs";
+import { CROSS_CC_ENV, CROSS_TARGETS, ZIG_TARGETS } from "./cross-targets.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const PINS_FILE = path.join(ROOT, "ci", "zig.json");

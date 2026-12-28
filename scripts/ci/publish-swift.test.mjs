@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { parseYaml } from "./workflow-yaml.mjs";
-import { REPOSITORY, loadApprovedArtifacts } from "./upload.mjs";
+import { REPOSITORY, loadApprovedArtifacts } from "./swift-approvals.mjs";
 import { assertSwiftDoc, proveSwiftMutations, SWIFT_MUTATIONS } from "./swift-workflow-contract.mjs";
 import {
   QUALIFY_COMMANDS, SWIFT_NAME, TREE_DIGEST_CONTRACT, WORKFLOW_REF, checkApproval, checkCheckout, checkIdentity, checkSourceFiles,

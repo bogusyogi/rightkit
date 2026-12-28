@@ -4,8 +4,8 @@ This template is the reference for the rule in `docs/APP-BOUNDARY.md`: an app co
 
 The starting point of a Right Suite desktop app: a small, buildable skeleton of the pattern the mature apps share
 (ScrapeRight is the reference). It carries **no product behaviour and no real brand**, and it never copies shared code:
-every RightKit capability it uses is an exact pin from the published set (`packages/release/rightkit-versions.json` `registry`), and the app
-declares the whole desktop mandatory set (`packages/release/ownership-mandatory-set.json`, profile `desktop`) from its first commit.
+every RightKit capability it uses is an exact pin from the published set (`ci/published-versions.json` `registry`), and the app
+declares the whole desktop mandatory set (`scripts/ownership/mandatory-set.json`, profile `desktop`) from its first commit.
 
 ## Build & release
 
@@ -105,15 +105,15 @@ Work from the **primary checkout** of the new app's repository. Read `docs/rules
 `docs/rules/rightkit.md` before any Rust command.
 
 1. **Copy and rename.** Copy this directory to the new repository root and `git init`. From there run
-   `node <rightkit checkout>/packages/release/cli/right-release.mjs init --name "<Product Name>" --id <reverse.dns.bundle.id>`
+   `pnpm dlx @rightkit/release@0.6.120-rc.51 init --name "<Product Name>" --id <reverse.dns.bundle.id>`
    (`--slug`, `--dir` and `--dry-run` are optional). It rewrites the template identity in text files, re-sorts `Cargo.lock` so
    `cargo --locked` accepts it, re-hashes the legal manifest and prints the steps below that only a person can do. It keeps the
    `r2-rightapps` distribution service name.
 2. **Install.** `pnpm install` (never npm or npx); the template is its own pnpm workspace. `prepare` registers the agent hook and writes no git hook.
    Commit `pnpm-lock.yaml` and `Cargo.lock`.
 3. **Doctor.** `pnpm release:doctor`. Every files and host row must pass before you build anything.
-4. **Register the repository on each host.** Add it to `packages/release/ownership-repositories.json` in RightKit (and its byte copy
-   under `packages/build-control-policy`), then run `right-release ownership trust-refresh` on the Mac and on the Dell. That needs a
+4. **Register the repository on each host.** Add it to `packages/build-control-policy/src/ownership-repositories.json` in RightKit (and its byte copy
+   in `crates/rightkit-ownership/src`), then run `right-release ownership trust-refresh` on the Mac and on the Dell. That needs a
    person with administrator rights; an agent cannot do it.
 5. **Brand.** Run `/brand <code>`; put the approved palette in `assets/brand/brand.json`, then `pnpm brand:sync`. Add the real icon
    master and run `pnpm exec tauri icon <master.png>` (replaces the placeholder icons and adds `icon.icns`).

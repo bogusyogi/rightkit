@@ -1,4 +1,4 @@
-# cargo-deny policy for this app's Cargo workspace (rightkit-gate runs `cargo deny check` here, and a person can run it by hand).
+# cargo-deny policy for this app's Cargo workspace (run `cargo deny check` by hand).
 # Without this file the allow-list is empty and every licence fails, MIT included. The licence list is the RightKit root policy
 # (deny.toml in the RightKit repository); keep the two in step when RightKit widens it.
 
@@ -15,7 +15,6 @@ unmaintained = "workspace"
 yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2024-0429", reason = "glib arrives only through tauri's Linux/BSD-gated GTK dependency; RightKit release targets are Windows and macOS only. Invalidated the moment any GTK (Linux or BSD) target ships." },
-  { id = "RUSTSEC-2023-0071", reason = "Marvin timing attack applies to RSA private-key operations; rightkit-ownership only parses and exports public keys and verifies signatures, and no RustCrypto RSA private-key operation exists in the workspace." },
 ]
 
 [licenses]

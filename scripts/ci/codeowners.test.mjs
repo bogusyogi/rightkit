@@ -1,4 +1,4 @@
-// C4-02 (owner protection): the QA admission and ownership policy files decide release admission,
+// C4-02 (owner protection): the ownership policy and the upload and publish refusals protect customers,
 // so .github/CODEOWNERS must be tracked and must own each of them. This file holds CODEOWNERS to
 // that: every policy file is listed with an owner, and every concrete path the file names exists
 // in the checkout, so a rename cannot silently drop protection.
@@ -12,15 +12,12 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CODEOWNERS = ".github/CODEOWNERS";
 const POLICY_FILES = [
-  "/packages/release/qa-admission-policy.json",
-  "/packages/release/release-qa-floor.json",
-  "/packages/release/rightkit-ownership.json",
-  "/packages/release/devtools-policy.json",
-  "/packages/release/release-qa-policy.mjs",
-  "/packages/release/release-qa-hardening.mjs",
-  "/packages/release/release-qa-audit.mjs",
-  "/packages/release/release-qa-receipt.mjs",
-  "/packages/release/ownership-policy-bundle.mjs",
+  "/scripts/ownership/catalog-config.json",
+  "/scripts/ownership/internal-owners.json",
+  "/scripts/ownership/mandatory-set.json",
+  "/crates/rightkit-ownership/catalog/ownership-catalog.json",
+  "/r2-upload/qa.go",
+  "/right-publish/registry/refusals.go",
   "/.github/CODEOWNERS",
 ];
 
@@ -50,7 +47,7 @@ test("C4-02: .github/CODEOWNERS is tracked", () => {
   );
 });
 
-test("C4-02: CODEOWNERS owns the QA admission and ownership policy files", () => {
+test("C4-02: CODEOWNERS owns the ownership policy and the upload and publish refusals", () => {
   // The last rule for a path wins, as on GitHub, so a later line for a path replaces an earlier one.
   const owned = new Map(rules().map((rule) => [rule.pattern, rule.owners]));
   for (const file of POLICY_FILES) {

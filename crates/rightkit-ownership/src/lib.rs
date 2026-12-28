@@ -1,6 +1,6 @@
 //! RightKit's ownership scanner, verdict and admission: the single Rust implementation.
 //!
-//! This crate replaces the Node scanner in `packages/release` (`ownership-scan-worker.mjs`
+//! This crate replaces the Node scanner of `@rightkit/release` (`ownership-scan-worker.mjs`
 //! and the modules it imports). The RustRight broker links it as a library.
 //!
 //! - [`worker`]: [`Scanner`], the in-process scan worker (inputs probe and protected
@@ -49,9 +49,8 @@ pub mod worker;
 #[cfg(test)]
 mod tests;
 
-/// The ownership capability catalog the scanner enforces, embedded at build time. A
-/// byte-identical copy of `packages/release/rightkit-ownership.json` (a test fails on
-/// drift), so the crate works from crates.io without the source tree.
+/// The ownership capability catalog the scanner enforces, embedded at build time.
+/// `scripts/ownership/catalog.mjs` writes it from every unit's `rightkit-ownership.json`.
 const CATALOG: &str = include_str!("../catalog/ownership-catalog.json");
 
 /// The embedded scan catalog as JSON text.

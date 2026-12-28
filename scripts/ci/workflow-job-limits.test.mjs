@@ -1,7 +1,7 @@
 // orthic#36 RK-06 (G16, GC-A27): every job in every .github/workflows file has a timeout-minutes, and no arm of it is
 // above 60 except the rows below. The list only shrinks: a row whose job is gone or is now at 60 or less fails, and so
 // does raising a listed limit or adding a job above 60. Publication jobs are lowered row by row once their runs are
-// measured (the rest are at their measured-safe limits); publish-relay waits for crates.io rate limits and compiles nothing.
+// measured (the rest are at their measured-safe limits).
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,10 +16,7 @@ const MAX = 60;
 // { file, job, limit }: the limit each job carries today, as the ceiling it may not rise above.
 export const ABOVE_60 = [
   // No run of either has been measured, so neither is lowered yet.
-  { file: "publish-app.yml", job: "publish", limit: 90 },
-  { file: "reviewed-registry-readback.yml", job: "consumer", limit: 90 },
   // Waits for crates.io rate limits and compiles nothing; the publication owner's call.
-  { file: "publish-relay.yml", job: "relay", limit: 180 },
 ];
 
 /** Every number a `timeout-minutes` value can take: a plain number, or each numeric arm of an `a && N || M` expression. */

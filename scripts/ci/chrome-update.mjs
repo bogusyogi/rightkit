@@ -132,7 +132,7 @@ export async function applyUpdate({ root = ROOT, version, fetchImpl = fetch, log
     log(applied.stdout.trim());
   } });
   // Tests that assert a pinned digest literally follow it (each mirror names the archive whose pin it checks).
-  const mirrors = ["scripts/ci/publish.test.mjs", "packages/qa-chrome/src/install.test.ts"];
+  const mirrors = ["packages/qa-chrome/src/install.test.ts"];
   for (const rel of mirrors) {
     const f = path.join(root, rel); if (!fs.existsSync(f)) continue;
     let text = fs.readFileSync(f, "utf8");
@@ -157,7 +157,7 @@ export async function applyUpdate({ root = ROOT, version, fetchImpl = fetch, log
   if (await published("npm", pkg.name, pkg.version, fetchImpl)) {
     pkg.version = bumpPatch(pkg.version); write(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`);
     changelogLine(write, path.join(root, "packages", "qa-chrome", "CHANGELOG.md"), pkg.version, note); bumped.push(`${pkg.name} ${pkg.version}`);
-    // @rightkit/qa pins qa-chrome exactly: follow it, and its reviewed PK14 recipe (version, closure pin, hashes).
+    // @rightkit/qa pins qa-chrome exactly: follow it, and its consumer recipe (version, closure pin).
     const qaFile = path.join(root, "packages", "qa", "package.json");
     const qa = JSON.parse(fs.readFileSync(qaFile, "utf8"));
     const oldChrome = qa.dependencies?.["@rightkit/qa-chrome"];
@@ -173,14 +173,6 @@ export async function applyUpdate({ root = ROOT, version, fetchImpl = fetch, log
       edit("consumer.mjs", [[`EXPECTED_VERSION = '${oldQa}'`, `EXPECTED_VERSION = '${qa.version}'`]]);
       edit("README.md", [[`| \`${oldQa}\` |`, `| \`${qa.version}\` |`], [oldChrome, pkg.version]]);
       edit("package.json", [[`"@rightkit/qa-chrome": "${oldChrome}"`, `"@rightkit/qa-chrome": "${pkg.version}"`]]);
-      const invFile = path.join(root, "ci", "consumer-recipes.json");
-      const inv = JSON.parse(fs.readFileSync(invFile, "utf8"));
-      const entry = inv.npm?.["@rightkit/qa"];
-      if (entry) {
-        if (entry.closure?.install?.["@rightkit/qa-chrome"]) entry.closure.install["@rightkit/qa-chrome"] = pkg.version;
-        for (const f of Object.keys(entry.files)) entry.files[f] = crypto.createHash("sha256").update(fs.readFileSync(path.join(root, f))).digest("hex");
-        write(invFile, `${JSON.stringify(inv, null, 2)}\n`);
-      }
     }
   }
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -190,7 +182,6 @@ export async function applyUpdate({ root = ROOT, version, fetchImpl = fetch, log
 /** Every file a daily update may write (applyUpdate, chrome-pins.mjs --apply, the lockfile). */
 export const UPDATE_WRITES = Object.freeze([
   "ci/chrome-for-testing.json",
-  "ci/consumer-recipes.json",
   "ci/consumers/npm/qa/README.md",
   "ci/consumers/npm/qa/consumer.mjs",
   "ci/consumers/npm/qa/package.json",
@@ -205,7 +196,6 @@ export const UPDATE_WRITES = Object.freeze([
   "packages/qa/CHANGELOG.md",
   "packages/qa/package.json",
   "pnpm-lock.yaml",
-  "scripts/ci/publish.test.mjs",
 ]);
 
 const hashOf = (data) => (data === null ? null : crypto.createHash("sha256").update(data).digest("hex"));

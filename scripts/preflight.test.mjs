@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { addDays, readObjects } from "../packages/release/app-check.mjs";
+import { readObjects } from "./ci/source-tree.mjs";
 import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules } from "./preflight.mjs";
 
 const tree = (t, files) => {
@@ -89,164 +89,50 @@ tempfile = "3"
   assert.match(problem, /^ci\/consumers\/wv2\/Cargo\.lock lists rightkit-a without cc, real-name, windows-sys, which crates\/rightkit-a\/Cargo\.toml requires/);
 });
 
-test("version-pins refuses a crate's dispatch exception left at the old version", (t) => {
-  const failures = run("version-pins", t, {
-    "crates/rightkit-a/Cargo.toml": '[package]\nname = "rightkit-a"\nversion = "0.6.1"\n',
-    "ci/rk-pipeline.json": JSON.stringify({ dispatch: { exceptions: { "rightkit-a": { version: "0.6.0", allow: [] } } } }),
-  });
-  assert.equal(failures.length, 1);
-  assert.match(failures[0].problem, /dispatch\.exceptions\["rightkit-a"\]\.version is "0\.6\.0" but crates\/rightkit-a\/Cargo\.toml is 0\.6\.1/);
-});
-
 test("a rule that throws is a FAIL, never a pass", (t) => {
-  const { root, files } = tree(t, {});
-  const { failures } = runRules({ root, files, commit: "not-a-commit", only: ["eol-policy"] });
+  const { root, files } = tree(t, RIGHTKIT);
+  const { failures } = runRules({ root, files, repo: path.join(root, "missing"), only: ["eol-pinned"] });
   assert.equal(failures.length, 1);
   assert.match(failures[0].problem, /^the rule itself failed/);
-});
-
-test("mandatory-floors refuses a registryMax that left its min, and a set with no entry to check (rightkit#2111)", (t) => {
-  const file = "packages/release/ownership-mandatory-set.json";
-  const problems = (data) => run("mandatory-floors", t, { [file]: JSON.stringify(data) }).map((f) => f.subject);
-  const owner = (name, min, registryMax) => ({ name, min, registryMax });
-  assert.deepEqual(problems({ rows: [{ owners: [owner("same", "0.2.0", "0.2.0"), owner("raised", "0.3.0", "0.2.0")] }], pending: [{ name: "floor-only", min: "0.1.0" }] }), ["raised"]);
-  assert.deepEqual(problems({ rows: [] }), ["registryMax"]);
 });
 
 test("every rule names its scan-gap family or the invariant it enforces", () => {
   for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d+|EC-\d{2}|EN2–EN7|GC-A\d{2}|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2})$/, rule.id);
 });
 
-// ---- regression fixtures from tonight's refusals, built from this checkout's real recipe data -----------------------------
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const copyFromRepo = (root, rel) => {
-  fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
-  fs.cpSync(path.join(REPO, rel), path.join(root, rel), { recursive: true });
-};
-
-test("G01: a changed consumer recipe fails with the file and its committed hash (rightkit-automation 0.6.1, e0901f6)", (t) => {
-  const { root } = tree(t, {});
-  for (const rel of ["ci/consumer-recipes.json", "crates/rightkit-automation/Cargo.toml", "ci/consumers/rightkit-automation"]) copyFromRepo(root, rel);
-  const mine = () => runRules({ root, files: [], only: ["consumer-recipe"] }).failures.filter((f) => f.problem.startsWith("rightkit-automation:"));
-  assert.deepEqual(mine(), [], "the committed recipe passes");
-  fs.appendFileSync(path.join(root, "ci/consumers/rightkit-automation/Cargo.toml"), "\n# changed\n");
-  const [failure, ...rest] = mine();
-  assert.equal(rest.length, 0);
-  assert.match(failure.problem, /recipe differs from reviewed PK\d+ inventory/);
-  assert.match(failure.problem, /Cargo\.toml: inventory [0-9a-f]{12}…, committed [0-9a-f]{64}/);
-  assert.match(failure.fix, /^review the recipe change/, "the fix asks for review; preflight never writes an approved hash");
-});
-
-test("G02: an export missing from importClosures fails (@rightkit/app-update ./suite-api, d6eec41)", (t) => {
-  const { root } = tree(t, {});
-  for (const rel of ["ci/consumer-recipes.json", "packages/app-update/package.json"]) copyFromRepo(root, rel);
-  const mine = () => runRules({ root, files: [], only: ["npm-surface"] }).failures.filter((f) => f.problem.startsWith("@rightkit/app-update:"));
-  assert.deepEqual(mine(), [], "the committed entry passes");
-  const file = path.join(root, "ci/consumer-recipes.json");
-  const inventory = JSON.parse(fs.readFileSync(file, "utf8"));
-  delete inventory.npm["@rightkit/app-update"].importClosures["./suite-api"];
-  fs.writeFileSync(file, JSON.stringify(inventory));
-  assert.match(mine()[0].problem, /importClosures must cover reviewed surface exactly once/);
-});
-
 // ---- P2 of docs/PIPELINE-ARCHITECTURE.md; the rest of P2 and P9 is in preflight-offline.test.mjs -------------------------------------------------------------------------
 const PREFLIGHT = fileURLToPath(new URL("./preflight.mjs", import.meta.url));
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
-
-test("P2: --repo checks another repository's committed files, not its working tree (G04 fixture: CRLF against eol=lf)", (t) => {
+test("P2: --repo checks another repository's committed files, not its working tree", (t) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-repo-"));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   git(repo, "init", "-q");
   for (const [k, v] of [["user.email", "t@example.test"], ["user.name", "t"], ["core.autocrlf", "false"]]) git(repo, "config", k, v);
-  fs.writeFileSync(path.join(repo, "a.json"), "{}\r\n");
-  git(repo, "add", "a.json");
-  git(repo, "commit", "-q", "-m", "crlf");
-  fs.writeFileSync(path.join(repo, ".gitattributes"), "*.json text eol=lf\n");
-  git(repo, "add", ".gitattributes");
-  git(repo, "commit", "-q", "-m", "attributes after the fact");
-  const run = (...args) => spawnSync(process.execPath, [PREFLIGHT, "--repo", repo, "--only", "eol-policy", ...args], { encoding: "utf8" });
+  fs.mkdirSync(path.join(repo, "scripts"));
+  fs.writeFileSync(path.join(repo, "scripts/preflight.mjs"), "// the file that makes this tree RightKit's\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "no pinned line endings");
+  const run = (...args) => spawnSync(process.execPath, [PREFLIGHT, "--repo", repo, "--only", "eol-pinned", ...args], { encoding: "utf8" });
   const red = run();
   assert.equal(red.status, 1, red.stdout + red.stderr);
-  assert.match(red.stdout, /FAIL eol-policy \(G04\): 1 file\(s\) committed with CRLF.*: a\.json/);
-  fs.writeFileSync(path.join(repo, "a.json"), "{}\n");
+  assert.match(red.stdout, /FAIL eol-pinned \(G25\): 1 tracked text file/);
+  fs.writeFileSync(path.join(repo, ".gitattributes"), "* text=auto eol=lf\n");
   assert.equal(run().status, 1, "an uncommitted fix is not what is pushed");
   assert.equal(run("--worktree").status, 0, "the working tree a compile would see is clean");
-  git(repo, "add", "--renormalize", "a.json");
-  git(repo, "commit", "-q", "-m", "renormalize");
+  git(repo, "add", ".gitattributes");
+  git(repo, "commit", "-q", "-m", "pinned");
   const green = run();
   assert.equal(green.status, 0, green.stdout + green.stderr);
-});
-
-// ---- P11 of docs/PIPELINE-ARCHITECTURE.md: one client name (the rule moved to packages/release/app-check.mjs and is tested there) ----
-const OLD = ["right", "kit"].join("");
-
-test("G01: a unit about to publish is checked even when its inventory entry and recipe are deleted", (t) => {
-  const { root } = tree(t, {
-    "packages/release/rightkit-versions.json": JSON.stringify({ registry: { cargo: { "rightkit-gone": "0.1.0" }, npm: { "@rightkit/gone": "0.1.0" } } }),
-    "crates/rightkit-gone/Cargo.toml": `[package]\nname = "rightkit-gone"\nversion = "0.2.0"\n`,
-    "packages/gone/package.json": JSON.stringify({ name: "@rightkit/gone", version: "0.2.0" }),
-    "ci/consumer-recipes.json": JSON.stringify({ schema: 1, cargo: {}, npm: {} }),
-    // Listed as uncovered: that excuses a unit with nothing to publish, never one about to publish.
-    "ci/recipe-coverage.json": JSON.stringify({ schema: 1, uncovered: { cargo: { "rightkit-gone": "no recipe yet" }, npm: { "@rightkit/gone": "no recipe yet" } } }),
-  });
-  const problems = runRules({ root, files: [], only: ["consumer-recipe", "npm-recipe"] }).failures.map((f) => f.problem);
-  assert.ok(problems.some((p) => p.startsWith("rightkit-gone:")), problems.join("\n"));
-  assert.ok(problems.some((p) => p.startsWith("@rightkit/gone:") && /missing reviewed PK example/.test(p)), problems.join("\n"));
-  // At its published version the unit has nothing to publish, so no recipe is required yet.
-  fs.writeFileSync(path.join(root, "packages/release/rightkit-versions.json"), JSON.stringify({ registry: { cargo: { "rightkit-gone": "0.2.0" }, npm: { "@rightkit/gone": "0.2.0" } } }));
-  assert.deepEqual(runRules({ root, files: [], only: ["consumer-recipe", "npm-recipe"] }).failures, []);
-});
-
-test("G01: recipe coverage is explicit: a publishable unit has a recipe or is listed, and the list holds only those", (t) => {
-  const { root } = tree(t, {
-    "packages/release/rightkit-versions.json": JSON.stringify({ registry: { cargo: { "rightkit-new": "0.1.0", "rightkit-old": "0.1.0" }, npm: { "@rightkit/new": "0.1.0" } } }),
-    "crates/rightkit-new/Cargo.toml": `[package]\nname = "rightkit-new"\nversion = "0.1.0"\n`,
-    "crates/rightkit-old/Cargo.toml": `[package]\nname = "rightkit-old"\nversion = "0.1.0"\n`,
-    "crates/rightkit-internal/Cargo.toml": `[package]\nname = "rightkit-internal"\nversion = "0.1.0"\npublish = false\n`,
-    "packages/new/package.json": JSON.stringify({ name: "@rightkit/new", version: "0.1.0" }),
-    "packages/private/package.json": JSON.stringify({ name: "@rightkit/private", version: "0.1.0", private: true }),
-    "ci/consumer-recipes.json": JSON.stringify({ schema: 1, cargo: {}, npm: {} }),
-    "ci/recipe-coverage.json": JSON.stringify({ schema: 1, uncovered: { cargo: { "rightkit-old": "why", "rightkit-renamed": "why" }, npm: {} } }),
-  });
-  const problems = runRules({ root, files: [], only: ["consumer-recipe", "npm-recipe"] }).failures.map((f) => f.problem.split(": ").slice(0, 2).join(": "));
-  assert.deepEqual(problems.sort(), [
-    "@rightkit/new: publishable but has no reviewed consumer recipe (ci/consumer-recipes.json npm) and is not listed in ci/recipe-coverage.json uncovered.npm",
-    "rightkit-new: publishable but has no reviewed consumer recipe (ci/consumer-recipes.json cargo) and is not listed in ci/recipe-coverage.json uncovered.cargo",
-    "rightkit-renamed: listed in ci/recipe-coverage.json uncovered.cargo but no publishable crate has that name",
-  ].sort());
-});
-
-test("G01: this tree's recipe coverage list names exactly its publishable units without a recipe", () => {
-  const coverage = JSON.parse(fs.readFileSync(new URL("../ci/recipe-coverage.json", import.meta.url), "utf8"));
-  const inventory = JSON.parse(fs.readFileSync(new URL("../ci/consumer-recipes.json", import.meta.url), "utf8"));
-  for (const unit of Object.keys(coverage.uncovered.cargo)) assert.ok(!inventory.cargo[unit], `${unit} has a recipe; take it off the list`);
-  for (const unit of Object.keys(coverage.uncovered.npm)) assert.ok(!inventory.npm[unit], `${unit} has a recipe; take it off the list`);
-  assert.deepEqual(runRules({ root: fileURLToPath(new URL("..", import.meta.url)), files: [], only: ["consumer-recipe", "npm-recipe"] }).failures.filter((f) => /recipe-coverage/.test(f.problem)), []);
-});
-
-test("P11: retireAliasText rewrites to rustright and is idempotent", async () => {
-  const { retireAliasText } = await import("./preflight.mjs");
-  const text = `${OLD} cargo test && ${OLD} status x\n["${OLD}", "cargo", "build"]\n`;
-  const once = retireAliasText(text);
-  assert.equal(once.count, 3);
-  assert.equal(once.text, `rustright cargo test && rustright status x\n["rustright", "cargo", "build"]\n`);
-  assert.equal(retireAliasText(once.text).count, 0);
-});
-
-test("G01 recipe rules do not apply to an app: no recipe inventory or version feed means nothing to check", (t) => {
-  const { root } = tree(t, { "crates/app-core/Cargo.toml": '[package]\nname = "app-core"\nversion = "0.1.0"\n', "packages/ui/package.json": JSON.stringify({ name: "@app/ui", version: "1.0.0" }) });
-  assert.deepEqual(runRules({ root, files: [], only: ["consumer-recipe", "npm-recipe"] }).failures, []);
 });
 
 // ---- G25 and G26: what only a Windows or a macOS runner showed ---------------------------------------------------------------------
 // Both police RightKit's own tree: they switch on scripts/preflight.mjs being committed, so an app checked from here stays quiet.
 const RIGHTKIT = { "scripts/preflight.mjs": "// the file that makes this tree RightKit's\n" };
-// The Right Suite API projections as .gitattributes pinned them when rightkit#1175 added the Swift one: four of five.
-const SUITE_PINS = ["/contracts/right-suite-api.v1.json", "/crates/rightkit-license/src/suite_api_generated.rs", "/packages/app-update/src/suite-api.generated.ts", "/packages/release/suite-api.generated.mjs"].map((f) => `${f} text eol=lf\n`).join("");
+// The Right Suite API projections as .gitattributes pinned them when rightkit#1175 added the Swift one: three of four.
+const SUITE_PINS = ["/contracts/right-suite-api.v1.json", "/crates/rightkit-license/src/suite_api_generated.rs", "/packages/app-update/src/suite-api.generated.ts"].map((f) => `${f} text eol=lf\n`).join("");
 const SWIFT_PROJECTION = "swift/RightKitSwift/Sources/RightKitLicense/RightSuiteAPI.generated.swift";
-
 test("G25: a text file whose line ending is left to the host is refused (the Swift Right Suite API projection of rightkit#1175); one default pin removes the class", (t) => {
-  const suite = { ...RIGHTKIT, "contracts/right-suite-api.v1.json": "{}\n", "crates/rightkit-license/src/suite_api_generated.rs": "pub const A: u32 = 1;\n", "packages/app-update/src/suite-api.generated.ts": "export const A = 1;\n", "packages/release/suite-api.generated.mjs": "export const A = 1;\n", [SWIFT_PROJECTION]: "// generated\npublic enum RightSuiteAPI {}\n" };
+  const suite = { ...RIGHTKIT, "contracts/right-suite-api.v1.json": "{}\n", "crates/rightkit-license/src/suite_api_generated.rs": "pub const A: u32 = 1;\n", "packages/app-update/src/suite-api.generated.ts": "export const A = 1;\n", [SWIFT_PROJECTION]: "// generated\npublic enum RightSuiteAPI {}\n" };
   // These two lines pin the files the fixture itself needs, so the Swift projection is the only text file left to the host.
   const historical = tree(t, { ...suite, ".gitattributes": `${SUITE_PINS}/.gitattributes text eol=lf\n/scripts/preflight.mjs text eol=lf\n` });
   const red = runRules({ ...historical, only: ["eol-pinned"] }).failures;
@@ -286,8 +172,8 @@ test("G25 and G26 stay quiet on a repository that is not RightKit's; looksBinary
   assert.equal(looksBinary(Buffer.alloc(300, 1)), true, "mostly non-printable bytes");
 });
 
-const OUTDATED_TEST = "packages/release/outdated-command.test.mjs";
-// packages/release/outdated-command.test.mjs at 8e14bf6d (before #1187), its first test verbatim but for how `app` is bound. Every fixture
+const OUTDATED_TEST = "packages/outdated/outdated-command.test.mjs";
+// packages/outdated/outdated-command.test.mjs at 8e14bf6d (before #1187), its first test verbatim but for how `app` is bound. Every fixture
 // line starts with "|", stripped here, so none of them reads as a test( of this file.
 const outdatedTest = (bind) => `
 |import assert from "node:assert/strict";
@@ -315,7 +201,6 @@ test("G26: a temp directory passed to realpath and also compared unresolved is r
   const red = run("tmpdir-realpath", t, { ...RIGHTKIT, [OUTDATED_TEST]: source });
   assert.equal(red.length, 1);
   assert.match(red[0].problem, new RegExp(`^${OUTDATED_TEST.replaceAll(".", "\\.")}:${line} compares app, a temp directory this test keeps unresolved, although the same test passes app to realpath`));
-  assert.equal(red[0].identity, `tmpdir-realpath|${OUTDATED_TEST}|app`);
   assert.match(red[0].fix, /bind app to realpathSync\(\.\.\.\) where the test creates it/);
   // #1187's fix, and the same thing spelled the other ways it can be spelled.
   for (const bind of ["realpathSync(tempDir(t))", "fs.realpathSync(mkdtempSync(path.join(os.tmpdir(), 'x-')))", "await realpath(tmp())"]) {
@@ -339,134 +224,6 @@ test("G26 reports only the contradiction: a nested call, a derived path, a test 
   assert.deepEqual(subjects(block("object", "const app = mkdtempSync(path.join(os.tmpdir(), 'x-'));", "realpathSync.native(app);", 'assert.deepEqual(result, { dir: path.resolve(app, "y") });')), ["app"]);
 });
 
-// ---- the thin caller: app-check.mjs's rules and ratchet, behind this file's command line and RightKit's own baseline ---------------
-// The rule, export and baseline tests are packages/release/app-check.test.mjs. These run them through scripts/preflight.mjs.
-const appRepo = (t, files) => {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-app-"));
-  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
-  const repo = path.join(parent, "AppRepo"); // the baseline key is the lowercased basename: "apprepo"
-  fs.mkdirSync(repo);
-  git(repo, "init", "-q");
-  for (const [k, v] of [["user.email", "t@example.test"], ["user.name", "t"], ["core.autocrlf", "false"]]) git(repo, "config", k, v);
-  for (const [file, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); }
-  git(repo, "commit", "-q", "--allow-empty", "-m", "start (#1)");
-  fs.mkdirSync(path.join(repo, "docs"), { recursive: true });
-  fs.writeFileSync(path.join(repo, "docs/CONTRACT.md"), "# Contract\n\n## App\n");
-  git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", "app (#1)\n\nContract: docs/CONTRACT.md#App");
-  return { repo, parent };
-};
-const preflight = async (argv, io = {}) => { const lines = []; const errs = []; const code = await main(argv, { out: (l) => lines.push(l), err: (l) => errs.push(l), ...io }); return { code, lines, text: lines.join("\n"), errs }; };
-const writeBaseline = (parent, known) => { const file = path.join(parent, "baseline.json"); fs.writeFileSync(file, JSON.stringify({ schema: 1, about: "t", known })); return file; };
-const KNOWN_ID = "qa-platform|tests/q.rs|platform:macos";
-
-test("ratchet: a listed finding is KNOWN and passes; an unlisted one fails; a listed identity that is gone is STALE and fails", async (t) => {
-  const { repo, parent } = appRepo(t, { "tests/q.rs": 'let r = ["platform:macos"];\n', "tests/r.rs": 'let r = ["platform:osx"];\n' });
-  const args = (known, ...more) => ["--repo", repo, "--worktree", "--only", "qa-platform", "--baseline", writeBaseline(parent, known), ...more];
-  const fresh = await preflight(args({}));
-  assert.equal(fresh.code, 1);
-  assert.match(fresh.text, /^FAIL qa-platform \(G13\): tests\/q\.rs:1 /m);
-  const partial = await preflight(args({ apprepo: [KNOWN_ID] }));
-  assert.equal(partial.code, 1);
-  assert.match(partial.text, /^KNOWN qa-platform: tests\/q\.rs:1 /m);
-  assert.match(partial.text, /^FAIL qa-platform \(G13\): tests\/r\.rs:1 /m);
-  const known = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:osx"] }));
-  assert.equal(known.code, 0, known.text);
-  assert.match(known.text, /^preflight: \w+ passed 1 rules .*\(2 known finding\(s\) in ci\/app-check-baseline\.json/m, "the summary carries preflight's label and the central file's name");
-  const stale = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:osx", "qa-platform|tests/gone.rs|platform:macos"] }));
-  assert.equal(stale.code, 1);
-  assert.match(stale.text, /^STALE baseline entry qa-platform\|tests\/gone\.rs\|platform:macos: .*remove it from ci\/app-check-baseline\.json known\["apprepo"\]/m);
-});
-
-test("preflight checks an app with its own .rightkit/app-check-baseline.json the way rightkit-gate check does, and RightKit's rules stay quiet on an app", async (t) => {
-  const { repo } = appRepo(t, {
-    "tests/q.rs": 'let r = ["platform:macos"];\n',
-    // An app entry carries its added date and a sunset at most 90 days after it (packages/release/app-check.mjs); `now` is injected below.
-    ".rightkit/app-check-baseline.json": JSON.stringify({ schema: 1, known: [{ id: KNOWN_ID, issue: "app#1", added: "2026-10-24", sunset: addDays("2026-10-24", 60) }] }),
-    "crates/app-core/Cargo.toml": '[package]\nname = "app-core"\nversion = "0.1.0"\n',
-  });
-  const result = await preflight(["--repo", repo, "--commit", "HEAD"], { now: new Date(`${addDays("2026-10-24", 7)}T12:00:00Z`) });
-  assert.equal(result.code, 0, result.text);
-  assert.match(result.text, /^KNOWN qa-platform: tests\/q\.rs:1 /m);
-  assert.ok(Number(/passed (\d+) rules/.exec(result.text)?.[1]) > 40, `an app meets the shared rule table, not a few rules: ${result.text}`);
-  assert.match(result.text, /passed \d+ rules .*\(1 known finding\(s\) in \.rightkit\/app-check-baseline\.json/);
-});
-
-// ---- the shell contract (packages/release/shell-contract.mjs) runs here and is ratcheted like G13-G21 -----------------------
-const SHELL_RULES = ["shell-window-hidden", "shell-plugin-order", "shell-handler", "shell-csp", "shell-grants", "qa-window-label", "devtools-declaration", "shell-lifecycle-external", "legal-receipt-native"];
-const SHELL_APP = { "src-tauri/tauri.conf.json": JSON.stringify({ app: { windows: [{ label: "main", title: "App" }], security: { csp: "default-src 'self'; frame-ancestors 'none'; connect-src 'self'" } } }) };
-const SHELL_ID = "shell-window-hidden|src-tauri/tauri.conf.json|base:main";
-
-test("shell contract: --list shows the shell rules together, in order, with their SC-R gap ids", async () => {
-  const listed = await preflight(["--list"]);
-  assert.equal(listed.code, 0);
-  const all = [...SHELL_RULES, "autostart-owner", "tauri-contract"];
-  const block = (first, count) => { const at = listed.lines.findIndex((l) => l.startsWith(`${first} (`)); return listed.lines.slice(at, at + count); };
-  assert.deepEqual(block(all[0], all.length), all.map((id, i) => `${id} (SC-R${i + 1}) compile`), "a static rule is compile tier (REQUIRES_ARTIFACT is empty)");
-  assert.equal(listed.lines.filter((l) => l.includes("(SC-R")).length, all.length);
-  assert.deepEqual(block("legion-schema-projection", 4), ["legion-schema-projection (LG-02) compile", "legion-legacy-tokens (LG-03) compile", "legion-retirement-ledger (LG-04) compile", "legion-authority-body (LG-05) compile"]);
-});
-
-test("shell contract: a finding FAILs, is KNOWN when its identity is in the baseline, and is STALE once the app is fixed", async (t) => {
-  const { repo, parent } = appRepo(t, SHELL_APP);
-  const args = (known, ...more) => ["--repo", repo, "--worktree", "--only", SHELL_RULES.join(","), "--baseline", writeBaseline(parent, known), ...more];
-  const fresh = await preflight(args({}));
-  assert.equal(fresh.code, 1, fresh.text);
-  assert.match(fresh.text, /^FAIL shell-window-hidden \(SC-R1\): src-tauri\/tauri\.conf\.json:\d+ window "main" is created at startup on base without "visible": false/m);
-  assert.match(fresh.text, /^     fix: set "visible": false on window "main" in src-tauri\/tauri\.conf\.json/m);
-  const known = await preflight(args({ apprepo: [SHELL_ID] }));
-  assert.equal(known.code, 0, known.text);
-  assert.match(known.text, /^KNOWN shell-window-hidden: src-tauri\/tauri\.conf\.json:\d+ window "main"/m);
-  assert.match(known.text, /\(1 known finding\(s\)/);
-  assert.equal((await preflight(args({ otherapp: [SHELL_ID] }))).code, 1, "another repository's entry does not excuse it");
-  assert.equal((await preflight(["--repo", repo, "--worktree", "--only", "qa-platform", "--baseline", writeBaseline(parent, { apprepo: [SHELL_ID] })])).code, 0, "a run that skipped the rule cannot judge its entries stale");
-  const fixed = { ...SHELL_APP, "src-tauri/tauri.conf.json": SHELL_APP["src-tauri/tauri.conf.json"].replace('"title":"App"', '"title":"App","visible":false') };
-  fs.writeFileSync(path.join(repo, "src-tauri/tauri.conf.json"), fixed["src-tauri/tauri.conf.json"]);
-  const stale = await preflight(args({ apprepo: [SHELL_ID] }));
-  assert.equal(stale.code, 1, stale.text);
-  assert.match(stale.text, /^STALE baseline entry shell-window-hidden\|src-tauri\/tauri\.conf\.json\|base:main: no longer found in apprepo/m);
-  assert.equal((await preflight(args({}))).code, 0, "fixed, and nothing listed: green");
-  const printed = await preflight(["--repo", repo, "--worktree", "--only", SHELL_RULES.join(","), "--print-baseline"]);
-  assert.deepEqual(JSON.parse(printed.text), []);
-});
-
-test("shell contract: --print-baseline prints the identities of the shell findings for a person to paste", async (t) => {
-  const { repo } = appRepo(t, { ...SHELL_APP, "src-tauri/tauri.macos.conf.json": JSON.stringify({ app: { windows: [{ label: "main" }] } }) });
-  const printed = await preflight(["--repo", repo, "--worktree", "--only", SHELL_RULES.join(","), "--print-baseline"]);
-  assert.deepEqual(JSON.parse(printed.text), [SHELL_ID, "shell-window-hidden|src-tauri/tauri.macos.conf.json|macos:main"]);
-});
-
-test("preflight keeps its rule order: the app rules sit where they always did among RightKit's own", () => {
-  assert.deepEqual(RULES.map((r) => `${r.id} (${r.gap})`), [
-    "eol-policy (G04)", "eol-pinned (G25)", "consumer-recipe (G01)", "npm-recipe (G01)", "npm-surface (G02)", "npm-surface-self-check (G02)", "version-pins (G03)", "feed-legacy (G27)", "published-manifest-frozen (G29)", "published-contents-frozen (G34)", "consumer-locks (G08)", "file-url (G12)", "generated-docs (G10)", "shared-behavior-presentation (G40)", "tmpdir-realpath (G26)", "gate-table-twice (G41)", "release-switch-reads (G32)", "build-script-scope (G35)", "class-a-coverage (G36)", "publish-route-contract (G37)", "consumer-copies (G38)", "breaking-version (G39)", "mandatory-floors (P9)", "node-tests-run (G42)", "release-size (G43)", "retired-alias (P11)", "journey-enforcement (EN2–EN7)", "lint-waiver-added (G30)", "sidecar-config (G33)", "cargo-profile-extra (GC-A15)", "qa-stash-ignored (G29)",
-    "qa-platform (G13)", "test-harness (G14)", "scenario-skip (G15)", "release-config (G16)", "skip-checks (G17)", "qa-dev-server (G18)", "ffmpeg-release-escape (G19)", "switches-inventory (G20)", "source-switch-inventory (G31)", "speech-link (G21)", "e2e-under-cargo-test (G22)", "scratch-checkout (G23)", "trust-policy-exclude (G24)", "commit-citations (G28)", "suite-key-literal (C3-04)", "suite-updater-key (C3-14)", "engine-record-store (C3-05)", "version-already-sealed (EC-01)", "sign-receipt-in-snapshot (EC-02)", "qa-runner-pin-mismatch (EC-03)", "lint-table-not-adopted (EC-04)", "rightkit-pin-behind-feed (EC-05)", "preseal-script-missing (EC-06)",
-    "shell-window-hidden (SC-R1)", "shell-plugin-order (SC-R2)", "shell-handler (SC-R3)", "shell-csp (SC-R4)", "shell-grants (SC-R5)", "qa-window-label (SC-R6)", "devtools-declaration (SC-R7)", "shell-lifecycle-external (SC-R8)", "legal-receipt-native (SC-R9)", "autostart-owner (SC-R10)", "tauri-contract (SC-R11)",
-    "release-config-identity (CA-01)", "pnpm-node-floor (CA-05)", "rust-dependency-msrv (CA-05)", "release-age (CA-06)", "notice-lock-digest (CA-14)", "doc-comment-bare-cr (CA-15)",
-    "checkout-step-input (CA-07)", "source-relation (CA-09)", "checkout-longpaths (CA-11)",
-    "workflow-action-pair (CA-04)", "referenced-input (CA-07)", "caddy-global-options (CA-08)",
-    "legion-schema-projection (LG-02)", "legion-legacy-tokens (LG-03)", "legion-retirement-ledger (LG-04)", "legion-authority-body (LG-05)",
-    "retired-token (CA-13)", "route-deny-policy (CA-13)", "layer-reach (CA-13)", "spec-route-parity (CA-13)",
-    "source-closure (SF-01)", "mandatory-foundation (OW-05)", "ownership-exceptions (OW-06)",
-  ]);
-});
-
-test("ratchet: this checkout's baseline keys one entry per repository with known debt", () => {
-  const baseline = JSON.parse(fs.readFileSync(new URL("../ci/app-check-baseline.json", import.meta.url), "utf8"));
-  assert.equal(baseline.schema, 1);
-  assert.deepEqual(Object.keys(baseline.known).sort(), ["mailright", "rightkit"], "one entry per repository with known debt and no baseline of its own; apps with none, or with their own .rightkit/app-check-baseline.json, are absent");
-});
-
-test("scripts/retire-rightkit-alias.mjs still finds what it takes from preflight: the exempt list, the generated-file test and the rewrite", async () => {
-  const preflightModule = await import("./preflight.mjs");
-  assert.equal(typeof preflightModule.retireAliasText, "function");
-  assert.equal(typeof preflightModule.isGeneratedFile, "function");
-  assert.ok(preflightModule.RETIRED_ALIAS_EXEMPT.test("scripts/preflight.mjs") && preflightModule.RETIRED_ALIAS_EXEMPT.test("packages/release/app-check.mjs") && preflightModule.RETIRED_ALIAS_EXEMPT.test("packages/release/app-check.test.mjs"));
-  assert.equal(preflightModule.RETIRED_ALIAS_EXEMPT.test("packages/release/cli/right-release.mjs"), false);
-  const dry = spawnSync(process.execPath, [fileURLToPath(new URL("./retire-rightkit-alias.mjs", import.meta.url)), "--dry-run", "--repo", fileURLToPath(new URL("../desktop-app-template", import.meta.url))], { encoding: "utf8" });
-  assert.equal(dry.status, 0, dry.stderr);
-  assert.match(dry.stdout, /invocation\(s\) in \d+ file\(s\) would move to rustright/);
-});
-
 // git quotes a non-ASCII path unless the listing is NUL-split; a quoted path matched no crate folder and was never judged.
 test("published-contents-frozen judges a changed file whose path git would quote", (t) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-frozen-"));
@@ -475,7 +232,7 @@ test("published-contents-frozen judges a changed file whose path git would quote
   const commit = (message) => { git(repo, "add", "-A"); git(repo, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message); };
   git(repo, "init", "-q", "-b", "main");
   save("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
-  save("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"rightkit-a":"0.1.0"}}}\n');
+  save("ci/published-versions.json", '{"registry":{"cargo":{"rightkit-a":"0.1.0"}}}\n');
   save("crates/rightkit-a/Cargo.toml", '[package]\nname = "rightkit-a"\nversion = "0.1.0"\n');
   save("crates/rightkit-a/src/é.rs", "pub fn one() {}\n");
   commit("start");
@@ -495,7 +252,7 @@ test("published-contents-frozen judges a changed file whose path git would quote
 });
 
 // The batched readers must answer what one git process per name answered: a lost object or path is a finding lost.
-test("batched git reads: names with spaces, non-ASCII, a folder, a missing or outside path, and each commit's own message and files", (t) => {
+test("batched git reads: names with spaces, non-ASCII, a folder, a missing or outside path", (t) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-batch-"));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   const as = ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false"];
@@ -507,32 +264,10 @@ test("batched git reads: names with spaces, non-ASCII, a folder, a missing or ou
   git(repo, ...as, "commit", "-q", "-m", "start (#1)");
   git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
   git(repo, "checkout", "-q", "--detach");
-  const commit = (message, file, text) => {
-    if (file) { fs.writeFileSync(path.join(repo, file), text); git(repo, "add", "-A"); }
-    git(repo, ...as, "commit", "-q", "--allow-empty", "--allow-empty-message", "-m", message);
-    return git(repo, "rev-parse", "HEAD").trim();
-  };
   const specs = ["HEAD:docs/é c.md", "HEAD:docs", "HEAD:docs/none.md", "HEAD:../none.md", "HEAD:./docs/C.md"];
   const read = readObjects(repo, specs, { batchBytes: 1 });
   assert.deepEqual(specs.map((spec) => read.get(spec)?.type), ["blob", "tree", undefined, undefined, "blob"]);
   assert.equal(read.get("HEAD:docs/é c.md").bytes.toString("utf8"), "# C\n\n## One\n");
-  const unnamed = commit("", "a b é.mjs", "1\n");
-  const empty = commit("changes nothing");
-  const absent = commit("x (#1)\n\nContract: docs/none.md#One", "b.mjs", "1\n");
-  const outside = commit("y (#1)\n\nContract: ../none.md#One", "b.mjs", "2\n");
-  commit("good (#1)\n\nContract: docs/C.md#One", "b.mjs", "3\n");
-  const saved = process.env.RK_PUSH_BEFORE;
-  t.after(() => { if (saved === undefined) delete process.env.RK_PUSH_BEFORE; else process.env.RK_PUSH_BEFORE = saved; });
-  delete process.env.RK_PUSH_BEFORE;
-  const found = RULES.find((rule) => rule.id === "commit-citations").run({ repo, commit: "HEAD" }).map((f) => f.problem);
-  const at = (sha, subject) => `commit ${sha.slice(0, 12)} (${subject}) `;
-  assert.deepEqual(found, [
-    `${at(unnamed, "")}cites no issue`,
-    `${at(unnamed, "")}changes code or behaviour but has no \`Contract: <file>#<section>\` line`,
-    `${at(empty, "changes nothing")}cites no issue`,
-    `${at(absent, "x (#1)")}cites the contract file docs/none.md, which that commit does not hold`,
-    `${at(outside, "y (#1)")}cites the contract file ../none.md, which that commit does not hold`,
-  ]);
 });
 
 test("G34 batches moved crates' Git reads independent of crate count and keeps package policy", (t) => {
@@ -554,7 +289,7 @@ test("G34 batches moved crates' Git reads independent of crate count and keeps p
   const original = "#[cfg(test)]\nmod tests {\n    // old tests\n}\n";
   git(repo, "init", "-q", "-b", "main");
   save("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
-  save("packages/release/rightkit-versions.json", JSON.stringify({ registry: { cargo: Object.fromEntries(Array.from({ length: count }, (_, i) => [pkg(i), version])) } }));
+  save("ci/published-versions.json", JSON.stringify({ registry: { cargo: Object.fromEntries(Array.from({ length: count }, (_, i) => [pkg(i), version])) } }));
   for (let i = 0; i < count; i++) {
     save(`${old(i)}/Cargo.toml`, `[package]\nname = "${pkg(i)}"\nversion = "${version}"\ninclude = ["src/**", "tests/**"]\n`);
     save(`${old(i)}/src/quoted é.rs`, original);

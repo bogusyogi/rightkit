@@ -3,11 +3,14 @@ package registry
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
+	"compress/gzip"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +33,8 @@ type bench struct {
 	upload func(crate string) error
 	npm    map[string]npmVersion
 	tags   map[string]string
+	// built is what the npm package's build wrote into its archive.
+	built string
 }
 
 func newBench(t *testing.T, files map[string]string) *bench {
@@ -58,7 +63,7 @@ func newBench(t *testing.T, files map[string]string) *bench {
 			t.Fatal(err)
 		}
 	}
-	b.git("add", "-A")
+	b.git("add", "-A", "-f")
 	b.git("commit", "-qm", "one")
 	b.git("remote", "add", "origin", repo)
 	b.Commit = b.git("rev-parse", "HEAD")
@@ -96,7 +101,7 @@ func (b *bench) run(c Command) (string, error) {
 	case "pnpm":
 		b.calls = append(b.calls, "pnpm "+args[0])
 		if args[0] == "pack" {
-			return "", os.WriteFile(filepath.Join(args[2], "rightkit-ax.tgz"), []byte("packed"), 0o644)
+			return "", os.WriteFile(filepath.Join(args[2], "rightkit-ax.tgz"), packed(b.t, b.built), 0o644)
 		}
 		return "", nil
 	case "npm":
@@ -134,6 +139,23 @@ func (b *bench) cargo(args []string) (string, error) {
 		b.live[name] = sum(name)
 	}
 	return "", err
+}
+
+// packed is an npm archive with one built file.
+func packed(t *testing.T, text string) []byte {
+	t.Helper()
+	var archive bytes.Buffer
+	zipped := gzip.NewWriter(&archive)
+	files := tar.NewWriter(zipped)
+	header := tar.Header{Name: "package/dist/index.js", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(text))}
+	err := files.WriteHeader(&header)
+	if err == nil {
+		_, err = files.Write([]byte(text))
+	}
+	if err := errors.Join(err, files.Close(), zipped.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return archive.Bytes()
 }
 
 func sum(name string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(name))) }
@@ -179,6 +201,7 @@ func refused(t *testing.T, err error, want string) {
 var crateFiles = map[string]string{
 	"Cargo.toml": "[workspace]\n", "Cargo.lock": "version = 4\n", "vendor/patched/Cargo.toml": "[package]\n",
 	"crates/rightkit-aa/Cargo.toml": "[package]\n", "crates/rightkit-bb/Cargo.toml": "[package]\n",
+	knownRed: `{"macos":{}}`, secretRecords: `{"records":[]}`, denyRules: "", advisories: `{"exceptions":[]}`, assetGated: `{"crates":{}}`,
 }
 
 func TestCratesGoUpInTheOrderTheyNeedEachOther(t *testing.T) {
@@ -327,6 +350,8 @@ func npmBench(t *testing.T, system, version string) *bench {
 		"packages/ax/package.json": fmt.Sprintf(`{"name":"@rightkit/ax","version":%q}`, version),
 		".gate.toml":               "[workspace.ax]\ndir = \"packages/ax\"\n",
 		".gitignore":               "node_modules\n",
+		knownRed:                   `{"macos":{}}`,
+		secretRecords:              `{"records":[]}`,
 	})
 	if err := os.MkdirAll(filepath.Join(b.Repo, "node_modules"), 0o755); err != nil {
 		t.Fatal(err)
@@ -341,7 +366,7 @@ func npmBench(t *testing.T, system, version string) *bench {
 	b.System, b.Home = system, func() (string, error) { return home, nil }
 	b.upload = func(string) error {
 		live := npmVersion{Version: version}
-		live.Dist.Shasum = fmt.Sprintf("%x", sha1.Sum([]byte("packed")))
+		live.Dist.Shasum = fmt.Sprintf("%x", sha1.Sum(packed(t, b.built)))
 		b.npm[version] = live
 		b.tags["rc"] = version
 		return nil
@@ -395,5 +420,117 @@ func TestAnNPMFailureNamesNoToken(t *testing.T) {
 	b.upload = func(string) error { return errors.New("401 for test-token") }
 	err := b.Package("@rightkit/ax", "")
 	refused(t, err, "401 for <redacted>")
-	refused(t, b.Package("@rightkit/release", "rc"), "only as the archive Gate stored")
+}
+
+// The test values are put together here, so that this file holds none of them whole.
+var testSecrets = map[string]string{
+	"a private key":     "-----BEGIN RSA PRIVATE " + "KEY-----\nProc-Type: 4,ENCRYPTED\n\n" + strings.Repeat("A", 64),
+	"an AWS access key": "AKIA" + strings.Repeat("Z", 16),
+	"a GitHub token":    "ghp_" + strings.Repeat("a", 36),
+	"an npm token":      "npm_" + strings.Repeat("a", 36),
+}
+
+func TestASecretIsNeverPublished(t *testing.T) {
+	const file = "crates/rightkit-bb/src/lib.rs"
+	with := func(more map[string]string) *bench {
+		files := maps.Clone(crateFiles)
+		maps.Copy(files, more)
+		return newBench(t, files)
+	}
+	both := []string{"rightkit-aa", "rightkit-bb"}
+	for what, secret := range testSecrets {
+		b := with(map[string]string{file: secret})
+		refused(t, b.Crates(both, false), "src/lib.rs ("+what+")")
+		if got := b.published(); got != nil {
+			t.Fatalf("published %q", got)
+		}
+		n := npmBench(t, "darwin", "1.0.0")
+		n.built = secret
+		refused(t, n.Package("@rightkit/ax", ""), "dist/index.js ("+what+")")
+
+		record := func(text string) string {
+			return fmt.Sprintf(`{"records":[{"path":%q,"kind":"fixture","sha256":"%x"}]}`, file, sha256.Sum256([]byte(text)))
+		}
+		refused(t, with(map[string]string{file: secret, secretRecords: record("older")}).Crates(both, false), what)
+		if err := with(map[string]string{file: secret, secretRecords: record(secret)}).Crates(both, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{".env", ".env.example", "keys/AuthKey.p8", "a.PEM"} {
+		refused(t, with(map[string]string{"crates/rightkit-aa/" + name: ""}).Crates(both, false), name+" (its name)")
+	}
+}
+
+func TestAUnitListedAsBrokenIsRefused(t *testing.T) {
+	for _, key := range []string{"rightkit-aa", "rust:rightkit-aa", "crates/rightkit-aa"} {
+		files := maps.Clone(crateFiles)
+		files[knownRed] = fmt.Sprintf(`{"macos":{},"windows":{%q:"a test fails"}}`, key)
+		b := newBench(t, files)
+		refused(t, b.Crates([]string{"rightkit-aa"}, false), "for windows: a test fails")
+	}
+	b := npmBench(t, "darwin", "1.0.0")
+	if err := os.WriteFile(filepath.Join(b.Repo, knownRed), []byte(`{"macos":{"npm:packages/ax":"it is broken"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.git("commit", "-qam", "red")
+	b.Commit = b.git("rev-parse", "HEAD")
+	refused(t, b.Package("@rightkit/ax", ""), "it is broken")
+}
+
+func TestAnIgnoredAdvisoryNeedsACurrentReview(t *testing.T) {
+	const good = `{"exceptions":[{"id":"RUSTSEC-1","crate":"old","affectedVersions":["1.0.0"],"dependents":["rightkit-aa 0.1.0"],"path":"rightkit-aa -> old",` +
+		`"owner":"o","rationale":"why","evidence":"src/lib.rs","reviewBy":"2026-12-15","approvedBy":"Adrian"}]}`
+	const lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\n[[package]]\nname = \"rightkit-aa\"\nversion = \"0.2.0\"\ndependencies = [\"old\"]\n"
+	for name, c := range map[string]struct{ from, to, moreLock, day, want string }{
+		"on its last day":       {day: "2026-12-15"},
+		"overdue":               {day: "2026-12-17", want: "was to be reviewed"},
+		"no date":               {from: "2026-12-15", want: "was to be reviewed"},
+		"no owner":              {from: `"owner":"o"`, to: `"owner":""`, want: "needs a crate"},
+		"no evidence":           {from: "src/lib.rs", want: "needs a crate"},
+		"another reason":        {from: `"why"`, to: `"because"`, want: "needs a crate"},
+		"not listed":            {from: "RUSTSEC-1", to: "RUSTSEC-2", want: "does not ignore"},
+		"no entry at all":       {from: good, to: `{"exceptions":[]}`, want: "does not explain"},
+		"another version":       {moreLock: "[[package]]\nname = \"old\"\nversion = \"1.1.0\"\n", want: "was not reviewed for old 1.1.0"},
+		"another crate uses it": {moreLock: "[[package]]\nname = \"new\"\nversion = \"1.0.0\"\ndependencies = [\"old 1.0.0\"]\n", want: "its use in new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := maps.Clone(crateFiles)
+			files[denyRules] = "[advisories]\nignore = [{ id = \"RUSTSEC-1\", reason = \"why\" }]\n"
+			files[advisories] = strings.ReplaceAll(good, c.from, c.to)
+			if c.from == "" {
+				files[advisories] = good
+			}
+			files["Cargo.lock"] = lock + c.moreLock
+			b := newBench(t, files)
+			now, err := time.Parse(time.DateOnly, cmp.Or(c.day, "2026-12-01"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = b.advisoriesReviewed(now); c.want == "" && err != nil {
+				t.Fatal(err)
+			} else if c.want != "" {
+				refused(t, err, c.want)
+			}
+		})
+	}
+}
+
+func TestACrateWhoseTestsMaySkipMustBeNamed(t *testing.T) {
+	files := maps.Clone(crateFiles)
+	files["crates/rightkit-aa/tests/a.rs"] = `var("RIGHTKIT_REQUIRE_ASSETS")`
+	refused(t, newBench(t, files).Crates([]string{"rightkit-aa"}, false), "list the crate in")
+	files[assetGated] = `{"crates":{"rightkit-aa":"a speech model"}}`
+	both := []string{"rightkit-aa", "rightkit-bb"}
+	b := newBench(t, files)
+	refused(t, b.Crates(both, false), "a speech model")
+	b.WithoutAssets = both
+	refused(t, b.Crates(both, false), "--without-assets names rightkit-bb")
+	b.WithoutAssets = []string{"rightkit-aa"}
+	refused(t, b.Crates([]string{"rightkit-bb"}, false), "--without-assets names rightkit-aa")
+	if got := b.published(); got != nil {
+		t.Fatalf("published %q", got)
+	}
+	if err := b.Crates(both, false); err != nil {
+		t.Fatal(err)
+	}
 }

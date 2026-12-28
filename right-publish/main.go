@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/bogusyogi/rightkit/right-publish/registry"
 )
@@ -31,6 +32,7 @@ func run(args []string) error {
 	check := flags.Bool("check", false, "do every check, publish nothing")
 	resume := flags.Bool("resume", false, "crates: leave versions that are already live alone")
 	tag := flags.String("tag", "", "npm: the tag of a pre-release, such as rc")
+	without := flags.String("without-assets", "", "crates: names, split by commas, that may go out although tests of theirs skip without assets")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -39,10 +41,13 @@ func run(args []string) error {
 		return err
 	}
 	publisher.CheckOnly = *check
+	if *without != "" {
+		publisher.WithoutAssets = strings.Split(*without, ",")
+	}
 	switch {
 	case args[0] == "crates" && flags.NArg() > 0 && *tag == "":
 		return publisher.Crates(flags.Args(), *resume)
-	case args[0] == "npm" && flags.NArg() == 1 && !*resume:
+	case args[0] == "npm" && flags.NArg() == 1 && !*resume && *without == "":
 		return publisher.Package(flags.Arg(0), *tag)
 	}
 	return errors.New("\n" + usage)

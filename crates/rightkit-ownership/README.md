@@ -1,6 +1,6 @@
 # rightkit-ownership
 
-The single Rust implementation of RightKit's ownership scanner, verdict and admission. It replaces the Node scanner in `packages/release` (`ownership-scan-worker.mjs` and the modules it imports) and is linked as a library by the RustRight broker.
+The single Rust implementation of RightKit's ownership scanner, verdict and admission. It replaces the Node scanner of `@rightkit/release` (`ownership-scan-worker.mjs` and the modules it imports) and is linked as a library by the RustRight broker.
 
 Catalog capability: `ownership-scanner`. Version 0.4.0 (see [CHANGELOG.md](CHANGELOG.md) and [INDEX.md](../../INDEX.md)).
 
@@ -42,7 +42,7 @@ The finding names the file, the line of the spawn, the first uncovered API and t
 
 ## Tests
 
-The ownership fixtures are read in place from `packages/release/fixtures/ownership/cases` (no vendored copy). The unit and fixture tests were removed on 2026-11-03 (end-to-end tests only).
+The ownership fixtures are read in place from `crates/rightkit-ownership/tests/fixtures/ownership/cases` (no vendored copy). The unit and fixture tests were removed on 2026-11-03 (end-to-end tests only).
 
 ## Windows
 
@@ -50,4 +50,4 @@ Windows-specific code: the ACL evaluation (`evaluate_windows_acl`, `src/trust.rs
 
 ## Changelog
 
-- 0.2.1: refresh the embedded catalog from packages/release/rightkit-ownership.json (adds rightkit-fsindex and rightkit-ownership rows).
+- 0.2.1: refresh the embedded catalog from crates/rightkit-ownership/catalog/ownership-catalog.json (adds rightkit-fsindex and rightkit-ownership rows).

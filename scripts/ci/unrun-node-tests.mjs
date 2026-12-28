@@ -1,12 +1,12 @@
 // A committed JavaScript test that no .gate.toml step starts never runs, and nothing says so: on 27 December 2026 the gate started 17 of
-// the 485 test files of packages/release and none of scripts/preflight.test.mjs. unrun-tests.mjs does the same for crates.
+// the 485 test files of the Node release tool and none of scripts/preflight.test.mjs. unrun-tests.mjs does the same for crates.
 // A command this file cannot read covers nothing, so a new kind of runner is a finding until it is taught here, never a pass.
 import path from "node:path";
 
 export const NODE_TEST = /\.test\.(?:mjs|cjs|js|jsx|mts|ts|tsx)$/;
 const NOT_OURS = /(?:^|\/)(?:node_modules|vendor|fixtures)\//;
 // Runners that find the test files themselves; each has a test that it finds them all.
-const FINDS_ALL = new Set(["packages/release/scripts/run-tests.mjs"]);
+const FINDS_ALL = new Set([]);
 
 const words = (command) => [...String(command).matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
 const oneGlob = (glob) => glob.split(/(\*\*\/|\*)/).map((part) => (part === "**/" ? "(?:.*/)?" : part === "*" ? "[^/]*" : part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))).join("");

@@ -77,15 +77,15 @@ test("Swift cache targets SwiftPM build directories with scoped compatibility ke
   assert.doesNotMatch(cache.with.path, /DerivedData/);
 });
 
-test("every native job installs the workspace; hygiene installs the release closure without scripts", () => {
-  // Rust shards run gate build, whose preflight imports the release package's dependencies (47c4846eb, #2430).
+test("every native job installs the workspace; hygiene installs the root package without scripts", () => {
+  // Rust shards run gate build, whose preflight parses TOML with the root package's smol-toml (47c4846eb, #2430).
   const jobs = NATIVE;
   for (const name of ["shards-windows", "shards-macos"]) {
     assert.equal(setup(jobs[name]).with["install-dependencies"], "true");
   }
   for (const name of ["closure-windows", "closure-macos"]) assert.equal(setup(jobs[name]).with["install-dependencies"], "true");
   assert.equal(setup(jobs.hygiene).with["install-dependencies"], undefined);
-  assert.equal(setup(jobs.hygiene).with["install-filter"], "--filter @rightkit/release...");
+  assert.equal(setup(jobs.hygiene).with["install-filter"], "--filter rightkit-shared");
   assert.equal(setup(jobs.hygiene).with["ignore-install-scripts"], "true");
   for (const name of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) {
     assert.match(setup(jobs[name]).with.rust, /matrix\.rust|true/);
@@ -108,8 +108,8 @@ test("no dispatch cancels another; ownership stays required outside compile admi
   assert.equal(WORKFLOW.concurrency["cancel-in-progress"], "false");
   const jobs = WORKFLOW.jobs;
   assert.deepEqual(jobs.ownership.needs, ["plan"]);
-  assert.ok(!jobs.hygiene.steps.some((step) => step.run?.includes("right-release ownership")));
-  assert.ok(jobs.ownership.steps.some((step) => step.run?.includes("right-release ownership --app .")));
+  assert.ok(!jobs.hygiene.steps.some((step) => step.run?.includes("scripts/ownership/")));
+  assert.ok(jobs.ownership.steps.some((step) => step.run?.includes("scripts/ownership/catalog.mjs --check")));
   assert.ok(jobs.summary.needs.includes("ownership"));
   for (const host of ["windows", "macos"]) {
     const marker = jobs[`mark-green-${host}`];
@@ -136,7 +136,7 @@ test("ownership failure or omission blocks aggregate while empty compile baselin
       windows_shard_count: "0", windows_closure_count: "0", macos_shard_count: "0", macos_closure_count: "0", evidence: "[]",
     };
     const fixture = () => ({
-      "private-repo-guard": { result: "success" }, plan: { result: "success", outputs }, hygiene: { result: "success" }, ownership: { result: "success" },
+      "private-repo-guard": { result: "success" }, plan: { result: "success", outputs }, hygiene: { result: "success" }, ownership: { result: "success" }, scans: { result: "success" },
       "shards-windows": { result: "skipped" }, "closure-windows": { result: "skipped" }, "shards-macos": { result: "skipped" }, "closure-macos": { result: "skipped" },
     });
     for (const result of ["success", "failure", "cancelled", "skipped", undefined]) {
@@ -180,8 +180,7 @@ test("the plan job reads no Actions history & no cache marker proves a green run
   }
 });
 
-test("shared CI and crates qualification run the same native Windows OpenSSL scripts", () => {
-  const publish = readYaml("../../.github/workflows/publish.yml");
+test("shared CI runs the native Windows OpenSSL scripts, which stay offline", () => {
   const scripts = [
     ["Select native Windows Perl for vendored OpenSSL", "select-native-perl.ps1"],
     ["Locate native Windows OpenSSL for SQLCipher system crypto", "locate-native-openssl.ps1"],
@@ -189,13 +188,9 @@ test("shared CI and crates qualification run the same native Windows OpenSSL scr
   for (const [name, file] of scripts) {
     const call = `& "$env:GITHUB_WORKSPACE/scripts/ci/${file}"`;
     const shared = ACTION.runs.steps.find((step) => step.name === name);
-    const qualification = publish.jobs.verify.steps.find((step) => step.name === name);
     assert.equal(shared.if, "${{ inputs.rust == 'true' && runner.os == 'Windows' }}");
     assert.equal(shared.run.trim(), call);
-    assert.equal(qualification.if, "${{ needs.plan.outputs.registry == 'crates' && runner.os == 'Windows' }}");
-    assert.equal(qualification.run.trim(), call);
     assert.equal(shared.shell, "pwsh");
-    assert.equal(qualification.shell, "pwsh");
     const source = fs.readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
     assert.ok(!/secrets|GITHUB_TOKEN|Invoke-WebRequest|Invoke-RestMethod/i.test(source), `${file} must stay offline and secret-free`);
   }

@@ -219,14 +219,18 @@ func TestInstallerAndUninstallerAreBothSigned(t *testing.T) {
 func TestWindowsSettings(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "app", "src-tauri", "tauri.conf.json"), "{}")
+	write(t, filepath.Join(dir, "flat", "tauri.conf.json"), "{}")
+	write(t, filepath.Join(dir, "neither", "package.json"), "{}")
 	read := func(windows string) error {
 		_, err := ReadConfig(write(t, filepath.Join(dir, "right-package.json"), `{"app":"sample","provider":"r2-rightapps","windows":`+windows+`}`))
 		return err
 	}
-	if err := read(`{"installer":"Sample_x64-setup.exe","project":"app"}`); err != nil {
-		t.Error(err)
+	for _, project := range []string{"app", "flat"} {
+		if err := read(`{"installer":"Sample_x64-setup.exe","project":"` + project + `"}`); err != nil {
+			t.Error(err)
+		}
 	}
-	for _, bad := range []string{`{"installer":"Sample.exe","project":"app"}`, `{"installer":"Sample_x64-setup.exe","project":"gone"}`, `null`} {
+	for _, bad := range []string{`{"installer":"Sample.exe","project":"app"}`, `{"installer":"Sample_x64-setup.exe","project":"gone"}`, `{"installer":"Sample_x64-setup.exe","project":"neither"}`, `null`} {
 		if read(bad) == nil {
 			t.Errorf("%s was accepted", bad)
 		}

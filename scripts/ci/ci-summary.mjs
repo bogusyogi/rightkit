@@ -18,8 +18,8 @@ try {
       counts[`${family}-${host}`] = /^\d+$/.test(value ?? "") ? Number(value) : NaN;
     }
   }
-  const required = ["private-repo-guard", "plan", "hygiene", ...(only === "closure" ? [] : ["ownership"])];
-  // Compile baselines prove host work only; ownership still blocks overall CI below.
+  const required = ["private-repo-guard", "plan", "hygiene", ...(only === "closure" ? [] : ["ownership", "scans"])];
+  // Compile baselines prove host work only; ownership and scans still block overall CI below.
   const compileRequired = ["private-repo-guard", "plan", "hygiene"];
   const aggregate = summaryVerdict(needs, { required, counts });
   // The plan job hands its evidence plan over as a file (EVIDENCE_PLAN, from the ci-plan artifact): as a job output it can
