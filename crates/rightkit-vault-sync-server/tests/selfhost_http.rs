@@ -1471,3 +1471,23 @@ async fn selfhost_enforces_header_timeout_bounded_shutdown_drain_and_upload_conc
     drop(stalled_upload);
     Ok(())
 }
+
+#[test]
+fn the_program_says_why_it_does_not_start() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(rightkit_vault_sync::random_id("rk-sync-refusal-")?);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("shard-1.sqlite"), b"")?;
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rightkit-vault-sync-server"))
+        .env("SELFHOST_DATA_DIR", &dir)
+        .env("SELFHOST_PORT", "0")
+        .env("SELFHOST_PUBLIC_ORIGIN", "http://127.0.0.1:8787")
+        .env("SYNC_JWT_SECRET", "a-secret-of-this-test-0123456789abcdef")
+        .env("ALLOWED_APPS", "ward")
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert!(!out.status.success());
+    assert!(said.contains("shard-1.sqlite"), "{said}");
+    assert!(!said.contains("a-secret-of-this-test"), "{said}");
+    Ok(())
+}

@@ -57,10 +57,8 @@ async fn main() -> ExitCode {
     let running = match serve(config).await {
         Ok(server) => server,
         Err(err) => {
-            eprintln!(
-                "rightkit-vault-sync-server failed to start: {}",
-                err.log_class()
-            );
+            // Nothing has been served yet, so the text holds only settings and paths of this computer.
+            eprintln!("rightkit-vault-sync-server failed to start: {err}");
             return ExitCode::FAILURE;
         }
     };
