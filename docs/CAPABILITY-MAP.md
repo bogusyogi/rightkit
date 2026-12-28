@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 357 (56 with fingerprints, 301 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 365 (56 with fingerprints, 309 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -271,13 +271,19 @@ Capabilities: 357 (56 with fingerprints, 301 declaration-only). Internal owners 
 | preview-player | `rightkit-preview` | none | declaration-only | 0 | rightkit-preview: none recorded |
 | privileged-helper | `rightkit-privileged-helper` | none | declaration-only | 0 | rightkit-privileged-helper: published 0.2.1 (crates.io) |
 | prompt-recipes | `rightkit-prompt-recipes` | none | declaration-only | 0 | rightkit-prompt-recipes: published 0.2.1 (crates.io) |
+| pty-session-keeper | `rightkit-pty-keeper` | none | declaration-only | 0 | rightkit-pty-keeper: none recorded |
 | qa-dev-entry | `rightkit-qa-host` | none | declaration-only | 0 | rightkit-qa-host: published 0.1.0 (crates.io) |
 | qa-evidence | `@rightkit/qa` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/qa: published 0.7.0 (npm) |
 | reddit-reader | `rightkit-reddit-reader` | none | declaration-only | 0 | rightkit-reddit-reader: none recorded |
 | relay-cloudflare-worker | `rightkit-relay-worker` | none | declaration-only | 0 | rightkit-relay-worker: none recorded |
 | remote-agent-gateway | `rightkit-remote-gateway` | none | declaration-only | 0 | rightkit-remote-gateway: published 0.1.11 (crates.io) |
 | remote-compute | `rightkit-remote-compute` | none | declaration-only | 0 | rightkit-remote-compute: published 0.2.2 (crates.io) |
+| remote-desktop | `rightkit-remote-desktop` | none | declaration-only | 0 | rightkit-remote-desktop: none recorded |
+| remote-desktop-rtc | `rightkit-remote-desktop-rtc` | none | declaration-only | 0 | rightkit-remote-desktop-rtc: none recorded |
+| remote-desktop-service | `rightkit-remote-desktop-service` | none | declaration-only | 0 | rightkit-remote-desktop-service: none recorded |
+| remote-desktop-session | `rightkit-remote-desktop-session` | none | declaration-only | 0 | rightkit-remote-desktop-session: none recorded |
 | remote-run | `rightkit-remote-run` | none | declaration-only | 0 | rightkit-remote-run: none recorded |
+| remote-terminal-client | `rightkit-remote-terminal` | none | declaration-only | 0 | rightkit-remote-terminal: none recorded |
 | repo-graph | `rightkit-repo-graph` | none | declaration-only | 0 | rightkit-repo-graph: published 0.4.4 (crates.io) |
 | repo-graph-grammars | `rightkit-repo-graph-grammars` | none | declaration-only | 0 | rightkit-repo-graph-grammars: published 0.1.1 (crates.io) |
 | research | `rightkit-research` | none | declaration-only | 0 | rightkit-research: published 0.1.2 (crates.io) |
@@ -297,6 +303,7 @@ Capabilities: 357 (56 with fingerprints, 301 declaration-only). Internal owners 
 | shared-presets | `@rightkit/config` | none | declaration-only | 0 | @rightkit/config: published 0.1.1 (npm) |
 | shared-speech-service | `rightkit-speech-client` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-speech-client: published 0.5.3 (crates.io) |
 | signal | `rightkit-signal` | none | declaration-only | 0 | rightkit-signal: published 0.1.0 (crates.io) |
+| signaling-cloudflare-worker | `rightkit-signal-worker` | none | declaration-only | 0 | rightkit-signal-worker: none recorded |
 | social-analytics | `rightkit-social-analytics` | none | declaration-only | 0 | rightkit-social-analytics: published 0.3.1 (crates.io) |
 | social-inbox | `rightkit-social-inbox` | none | declaration-only | 0 | rightkit-social-inbox: published 0.3.1 (crates.io) |
 | social-publish | `rightkit-social-publish` | none | declaration-only | 0 | rightkit-social-publish: published 0.2.1 (crates.io) |
@@ -366,6 +373,7 @@ Capabilities: 357 (56 with fingerprints, 301 declaration-only). Internal owners 
 | web-session | `rightkit-web-session` | none | declaration-only | 0 | rightkit-web-session: published 0.1.3 (crates.io) |
 | win32-ui-toolkit | `rightkit-win-ui` | none | declaration-only | 0 | rightkit-win-ui: published 0.1.4 (crates.io) |
 | windows-native-overlay-renderer | `rightkit-overlay-win` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-overlay-win: published 0.1.9 (crates.io) |
+| windows-remote-desktop-host | `rightkit-remote-desktop-win` | none | declaration-only | 0 | rightkit-remote-desktop-win: none recorded |
 | windows-uia-provider | `rightkit-a11y-win` | none | declaration-only | 0 | rightkit-a11y-win: published 0.1.0 (crates.io) |
 | workflow-connector-gen | `rightkit-connector-gen` | none | declaration-only | 0 | rightkit-connector-gen: published 0.1.0 (crates.io) |
 | workspace-ui | `@rightkit/workspace-ui` | none | declaration-only | 0 | @rightkit/workspace-ui: published 0.4.0 (npm) |
