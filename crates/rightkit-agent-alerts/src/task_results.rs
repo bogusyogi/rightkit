@@ -187,6 +187,9 @@ impl TaskFollower {
         row: &Value,
         state: &mut EventFollow,
     ) -> Result<(), H::Failure> {
+        if row.get("dropped").and_then(Value::as_bool) == Some(true) {
+            return self.after_a_gap(host, state);
+        }
         let Some(task) = row.pointer("/payload/task_id").and_then(Value::as_str) else {
             return Ok(());
         };
@@ -206,6 +209,46 @@ impl TaskFollower {
             "task.succeeded" | "task.failed" | "task.cancelled" => self.end_running(host, task),
             _ => return Ok(()),
         }
+        self.finished(host, task, state)
+    }
+
+    /// Events were lost: the running task may have ended among them, so its status is asked.
+    fn after_a_gap<H: TaskHost>(
+        &self,
+        host: &H,
+        state: &mut EventFollow,
+    ) -> Result<(), H::Failure> {
+        let Some(task) = self.lock().clone() else {
+            return Ok(());
+        };
+        let status = match host.call(self.config.status_method, json!({"taskId": task})) {
+            Ok(status) => status,
+            Err(failure) if failure.refusal().is_some() => {
+                self.end_running(host, &task);
+                return Ok(());
+            }
+            Err(failure) => return Err(failure),
+        };
+        match status.get("status").and_then(Value::as_str).unwrap_or("") {
+            "succeeded" | "failed" | "cancelled" => {
+                self.end_running(host, &task);
+                self.finished(host, &task, state)
+            }
+            "uncertain" => {
+                self.end_running(host, &task);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Tells how `task` ended, once.
+    fn finished<H: TaskHost>(
+        &self,
+        host: &H,
+        task: &str,
+        state: &mut EventFollow,
+    ) -> Result<(), H::Failure> {
         if state.has_seen(task) {
             return Ok(());
         }
@@ -305,5 +348,97 @@ impl TaskFollower {
             status: (status != "failed" && !status.is_empty()).then(|| status.to_string()),
             reason: line(message),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FOLLOWER: FollowConfig = FollowConfig {
+        thread: "t",
+        stop_thread: "s",
+        wait: "w",
+        poll_every: Duration::ZERO,
+        tries: 1,
+        seen_max: 8,
+        origin: "notch",
+        kinds: &["act"],
+        acting_kind: "act",
+        not_signed_in: "signed_out",
+        excerpt_chars: 80,
+        status_method: "status",
+        result_method: "result",
+        stop_method: "stop",
+    };
+
+    struct Unreachable;
+
+    impl EngineFailure for Unreachable {
+        fn refusal(&self) -> Option<(&str, &str)> {
+            None
+        }
+        fn reason(&self) -> String {
+            String::new()
+        }
+    }
+
+    /// An engine that knows one task, and what was shown and told.
+    struct Host {
+        status: Mutex<&'static str>,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl TaskHost for Host {
+        type Failure = Unreachable;
+
+        fn attached(&self) -> bool {
+            true
+        }
+        fn subscribe(&self, _: Value, _: &mut dyn FnMut(&Value)) -> Result<(), Unreachable> {
+            Ok(())
+        }
+        fn call(&self, _: &str, _: Value) -> Result<Value, Unreachable> {
+            let status = *self.status.lock().unwrap();
+            Ok(json!({"kind": "act", "status": status, "result": {"text": "done"}}))
+        }
+        fn notifications(&self) -> bool {
+            true
+        }
+        fn excerpt(&self, text: &str, _: usize) -> String {
+            text.to_string()
+        }
+        fn run_card(&self, stopping: Option<bool>) {
+            self.seen.lock().unwrap().push(format!("card {stopping:?}"));
+        }
+        fn answer(&self, outcome: Outcome) {
+            self.seen.lock().unwrap().push(format!("{outcome:?}"));
+        }
+        fn problem(&self, _: Problem<'_>) {}
+    }
+
+    #[test]
+    fn a_task_that_ended_among_lost_events_loses_its_card_and_is_told_once() {
+        let host = Host {
+            status: Mutex::new("running"),
+            seen: Mutex::new(Vec::new()),
+        };
+        let (follower, mut state) = (TaskFollower::new(FOLLOWER), EventFollow::default());
+        let event = |topic: &str| {
+            json!({"topic": topic, "payload":
+                {"task_id": "1", "detail": {"origin_kind": "notch"}}})
+        };
+        let gap = json!({"dropped": true, "next": 9});
+        let mut take = |row: &Value| assert!(follower.handle(&host, row, &mut state).is_ok());
+        take(&event("task.running"));
+        take(&gap);
+        assert_eq!(*host.seen.lock().unwrap(), ["card Some(false)"]);
+        *host.status.lock().unwrap() = "succeeded";
+        take(&gap);
+        let told = host.seen.lock().unwrap().clone();
+        assert_eq!(told[1..2], ["card None"], "{told:?}");
+        assert!(told[2].starts_with("Succeeded"), "{told:?}");
+        take(&event("task.succeeded"));
+        assert_eq!(*host.seen.lock().unwrap(), told);
     }
 }
