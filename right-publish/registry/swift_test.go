@@ -202,7 +202,7 @@ func TestTheChangelogNeedsOneRealDate(t *testing.T) {
 	b := newSwiftBench(t)
 	for text, ok := range map[string]bool{
 		"## 0.9.0 - 2026-10-20\n": true, "## 0.9.0 — 2026-10-20\r\n": true, "## 0.9.0 — unpublished staging\n": false, "## 0.8.1 - 2026-10-18\n": false,
-		"## 0.9.0 - 2026-02-30\n": false, "## 0.9.00 - 2026-10-20\n## 10.9.0 - 2026-10-20\n": false,
+		"## 0.9.0 - 2026-02-30\n": false, "## 0.9.0 - 0026-10-20\n": false, "## 0.9.00 - 2026-10-20\n## 10.9.0 - 2026-10-20\n": false,
 		"## 0.9.0 - 2026-10-20\n\n## 0.9.0 - 2026-10-21\n": false, " - ## 0.9.0 - 2026-10-20\n": false,
 	} {
 		b.write("swift/RightKitSwift/CHANGELOG.md", "# c\n\n"+text)
@@ -368,4 +368,13 @@ func TestAMissingChangelogIsRefused(t *testing.T) {
 	}
 	_, err := b.swiftDate("0.9.0")
 	refused(t, err, "CHANGELOG.md")
+}
+
+func TestALinkInTheTreeHasNoDigest(t *testing.T) {
+	b := newSwiftBench(t)
+	id := b.git("rev-parse", "HEAD:Package.swift")
+	b.git("update-index", "--cacheinfo", "120000,"+id+",Package.swift")
+	b.git("commit", "-qm", "a link")
+	_, err := b.swiftDigest(b.git("rev-parse", "HEAD"))
+	refused(t, err, "not a plain file")
 }

@@ -170,6 +170,11 @@ func (p *Publisher) swiftDigest(commit string) (string, error) {
 	if !strings.Contains(list, "\tPackage.swift\x00") || !strings.Contains(list, "\t"+swiftFolder+"/VERSION\x00") {
 		return "", fmt.Errorf("%s has no Package.swift or no %s/VERSION", commit, swiftFolder)
 	}
+	for record := range strings.SplitSeq(strings.TrimSuffix(list, "\x00"), "\x00") {
+		if !strings.HasPrefix(record, "100644 blob ") && !strings.HasPrefix(record, "100755 blob ") {
+			return "", fmt.Errorf("%s holds something that is not a plain file: %s", commit, record)
+		}
+	}
 	sum := sha256.Sum256([]byte("rightkit-swift-tree/v1\x00" + list))
 	return hex.EncodeToString(sum[:]), nil
 }
@@ -190,7 +195,7 @@ func (p *Publisher) swiftDate(version string) (string, error) {
 	}
 	headings := regexp.MustCompile(`(?m)^## `+regexp.QuoteMeta(version)+` [-–—] (\S+)[ \t]*\r?$`).FindAllStringSubmatch(string(changelog), -1)
 	if len(headings) == 1 {
-		if _, err := time.Parse(time.DateOnly, headings[0][1]); err == nil {
+		if date, err := time.Parse(time.DateOnly, headings[0][1]); err == nil && date.Year() >= 2000 {
 			return headings[0][1], nil
 		}
 	}
