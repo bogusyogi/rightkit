@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rightkit_remote_desktop_session::{
-    Grant, HostEvent, HostSession, Indicator, PairKeys, PeerNetwork, Scope,
-    SignalRoute, SignalSession, Signaling,
+    Grant, HostEvent, HostSession, Indicator, PairKeys, PeerNetwork, Scope, SignalRoute,
+    SignalSession, Signaling,
 };
 use serde_json::json;
 

@@ -44,9 +44,9 @@ use rightkit_child_process::RunOptions;
 #[cfg(unix)]
 use rightkit_hooks::STDIN_CAP;
 use rightkit_hooks::{HookEvent, Reply, Wire};
+use serde_json::Value;
 #[cfg(unix)]
 use serde_json::json;
-use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
