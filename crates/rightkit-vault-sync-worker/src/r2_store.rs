@@ -20,8 +20,10 @@ impl R2BlobStore {
     }
 
     fn require_bucket(&self) -> Result<&Bucket> {
-        self.bucket.as_ref().ok_or_else(|| {
-            ServerError::refused(503, "blob_store_unavailable", "this worker stores no files")
+        self.bucket.as_ref().ok_or(ServerError::Refused {
+            status: 503,
+            code: "blob_store_unavailable",
+            message: "this worker stores no files",
         })
     }
 }

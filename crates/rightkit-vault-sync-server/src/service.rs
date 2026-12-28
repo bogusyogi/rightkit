@@ -3823,10 +3823,8 @@ pub fn parse_allowed_origin(raw: &str) -> Option<String> {
     }
     let (is_https, authority) = if let Some(rest) = raw.strip_prefix("https://") {
         (true, rest)
-    } else if let Some(rest) = raw.strip_prefix("http://") {
-        (false, rest)
     } else {
-        return None;
+        (false, raw.strip_prefix("http://")?)
     };
     if authority.is_empty()
         || authority

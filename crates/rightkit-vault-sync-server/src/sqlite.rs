@@ -4177,7 +4177,7 @@ mod tests {
         let slot = "0123456789abcdef0123456789abcdef";
         let pair_secret_bytes = [0x42u8; 16];
         let pair_secret_hex = HEXLOWER.encode(&pair_secret_bytes);
-        let pair_secret_hash_hex = HEXLOWER.encode(Sha256::digest(&pair_secret_bytes).as_slice());
+        let pair_secret_hash_hex = HEXLOWER.encode(Sha256::digest(pair_secret_bytes).as_slice());
         let open_pair = block_on(svc.handle_request(HttpRequest {
             method: "POST".to_owned(),
             path: format!("/v2/pair/{slot}"),
@@ -4357,7 +4357,8 @@ mod tests {
         )?;
 
         let report = block_on(svc.prune_housekeeping(prune_now))?;
-        assert_eq!(report.rate_windows, 1);
+        // The refused read after the erase counted one request; the other is the seeded old row.
+        assert_eq!(report.rate_windows, 2);
         // 'alice' from step 5 (at NOW_MS+1000, >7d ago) + 'old' -> 2 expired markers pruned; 'live' survives.
         assert_eq!(report.erase_markers, 2);
         assert_eq!(report.pair_slots, 1);
