@@ -617,6 +617,16 @@ build = [
 ]
 tests = ["go vet ./...", "go test ./..."]
 
+# The patched tauri-runtime-wry the apps pin: tauri on top of it, and its own tests. The crash test runs only on Windows.
+
+[workspace.tauri-runtime-wry]
+dir = "ci/consumers/tauri-runtime-wry"
+kind = "cargo"
+extra_reads = ["vendor/tauri-runtime-wry"]
+b = ["cargo test -p tauri-runtime-wry --locked --release --no-run"]
+build = ["cargo build --locked --release"]
+tests = ["cargo test -p tauri-runtime-wry --locked --release"]
+
 [workspace.rundb-go]
 dir = "rundb"
 kind = "go"

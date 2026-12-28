@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.2
+
+- Requires `rightkit-control` 0.7. It uses only the pass code there, which takes no tauri, so an app on tauri 2.12 can still use this version.
+
 ## 0.11.1
 - Breaking: removed the `clipboard` module, `desktop_mac::read_clipboard` and `desktop_mac::copy_clipboard`. No app used them; the Go package `qa/go/clipboard` has the checks. 0.11 is not published yet, so its number covers this.
 

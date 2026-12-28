@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-content-views = { version = "=0.1.1" }
+rightkit-content-views = { version = "=0.2.0" }
 tauri = { version = "2", default-features = false, features = ["test"] }

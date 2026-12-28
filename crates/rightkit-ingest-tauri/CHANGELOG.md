@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: needs `rightkit-tauri-shell` 0.10 and tauri 2.13. No other change. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.
+
 ## 0.1.0 (unpublished)
 
 - Fixed: an engine Init that cannot be encoded is logged as an error saying the engine will not start. Not compiled.

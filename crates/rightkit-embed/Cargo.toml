@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-embed"
-version = "0.7.3"
+version = "0.7.4"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -21,7 +21,7 @@ vector = ["dep:rusqlite", "dep:rightkit-db"]
 bench-internals = ["inference"]
 
 [dependencies]
-rightkit-db = { version = "0.5.3", path = "../rightkit-db", default-features = false, features = ["bundled"], optional = true }
+rightkit-db = { version = "0.5.15", path = "../rightkit-db", default-features = false, features = ["bundled"], optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 rightkit-onnx = { version = "0.3.0", path = "../rightkit-onnx", features = ["half"], optional = true }
 rusqlite = { version = "0.43", default-features = false, optional = true }

@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.7.3
+## 0.7.4
 
 - Dependency: `rusqlite` 0.41 -> 0.43, with fixes for use-after-free bugs. A consumer that names `rusqlite` types directly moves to 0.43 with this release.
+
+## 0.7.3
+
 - Fixed: `VectorStore::get` sets `Nearest::score` to NaN instead of a fixed 1.0, which was not a similarity. Not compiled.
 
 - **Fixed:** a cold Core ML function or ONNX graph is built outside the model lock, so warm embeds do not wait behind it. Not compiled.
