@@ -1250,10 +1250,12 @@ fn send(
             &me,
             &from,
             to,
-            text,
-            Some(even_if_stale),
+            chat::Notice {
+                text,
+                id: &id,
+                even_if_stale,
+            },
             &sessions,
-            &id,
         )
     } else {
         chat::send_text_checked_from_roster_traced(
