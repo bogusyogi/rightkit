@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4
 
 - Windows Zephyr Send alignment on long recordings now skips unrelated decoder context when the full search region fits near the end. Preserve original timestamps and the existing deadline.
 

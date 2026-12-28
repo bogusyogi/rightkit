@@ -12661,7 +12661,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "cc",
  "half",
