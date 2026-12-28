@@ -39,6 +39,9 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 	if err := p.resolve(); err != nil {
 		return err
 	}
+	if err := p.advisoriesReviewed(time.Now()); err != nil {
+		return err
+	}
 	cargo, env, err := p.cargo()
 	if err != nil {
 		return err

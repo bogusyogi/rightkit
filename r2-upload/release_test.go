@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -201,6 +203,30 @@ func TestQAMarksAreTheOnesRightKitWrites(t *testing.T) {
 	}
 	for mark := range sources {
 		t.Errorf("qaCode does not look for %q", mark)
+	}
+}
+
+// Every development key in rightkit-control must be one the check looks for.
+func TestLinuxDevelopmentKeysAreTheOnesRightKitTrusts(t *testing.T) {
+	text, err := os.ReadFile("../crates/rightkit-control/src/pass/verify.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, found := strings.Cut(string(text), "LINUX_DEVELOPMENT_KEYS: &[[u8; 65]] = &[")
+	list, _, ended := strings.Cut(list, "];")
+	if !found || !ended {
+		t.Fatal("verify.rs has no LINUX_DEVELOPMENT_KEYS list")
+	}
+	var keys []byte
+	for _, hex := range regexp.MustCompile(`0x([0-9a-f]{2})`).FindAllStringSubmatch(list, -1) {
+		b, err := strconv.ParseUint(hex[1], 16, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, byte(b))
+	}
+	if string(keys) != linuxDevelopmentKey {
+		t.Errorf("qa.go looks for %x; verify.rs trusts %x", linuxDevelopmentKey, keys)
 	}
 }
 

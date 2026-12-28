@@ -11,12 +11,18 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 const (
 	knownRed      = "ci/known-red.json"
 	secretRecords = ".rightkit/secret-scan-records.json"
+	advisories    = ".rightkit/advisory-exceptions.json"
+	denyRules     = "deny.toml"
 )
 
 // forbiddenName is what never belongs in a published crate or package, whatever it holds.
@@ -44,6 +50,68 @@ func (p *Publisher) notRed(name, folder string) error {
 		for _, key := range []string{name, "rust:" + name, folder, "npm:" + folder} {
 			if why, listed := units[key]; listed {
 				return fmt.Errorf("%s is listed in %s for %s: %s", name, knownRed, system, why)
+			}
+		}
+	}
+	return nil
+}
+
+// advisory is one known security problem in a dependency that RightKit ships with, and who looked at it.
+type advisory struct {
+	ID, Crate, Path, Owner, Rationale, Evidence, ReviewBy, ApprovedBy string
+	AffectedVersions, UnaffectedVersions, Dependents                  []string
+}
+
+// advisoriesReviewed refuses while deny.toml ignores a security advisory that nobody answers for, whose review is overdue, or whose
+// crate has another version or another user in Cargo.lock than the review looked at.
+func (p *Publisher) advisoriesReviewed(now time.Time) error {
+	var deny struct {
+		Advisories struct{ Ignore []struct{ ID, Reason string } }
+	}
+	var lock struct {
+		Package []struct {
+			Name, Version string
+			Dependencies  []string
+		}
+	}
+	var reviewed struct{ Exceptions []advisory }
+	for file, read := range map[string]func([]byte) error{
+		denyRules:    func(b []byte) error { return toml.Unmarshal(b, &deny) },
+		"Cargo.lock": func(b []byte) error { return toml.Unmarshal(b, &lock) },
+		advisories:   func(b []byte) error { return json.Unmarshal(b, &reviewed) },
+	} {
+		text, err := p.git("show", p.Commit+":"+file)
+		if err != nil {
+			return err
+		}
+		if err := read([]byte(text)); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	for _, ignored := range deny.Advisories.Ignore {
+		at := slices.IndexFunc(reviewed.Exceptions, func(a advisory) bool { return a.ID == ignored.ID })
+		if at < 0 {
+			return fmt.Errorf("%s ignores %s, which %s does not explain", denyRules, ignored.ID, advisories)
+		}
+		a := reviewed.Exceptions[at]
+		if slices.Contains([]string{a.Crate, a.Path, a.Owner, a.Rationale, a.Evidence, a.ApprovedBy}, "") || a.Rationale != ignored.Reason {
+			return fmt.Errorf("%s: %s needs a crate, path, owner, evidence, approvedBy and the same reason as %s", advisories, a.ID, denyRules)
+		}
+		if due, err := time.Parse(time.DateOnly, a.ReviewBy); err != nil || now.After(due.AddDate(0, 0, 1)) {
+			return fmt.Errorf("%s: %s was to be reviewed by %q", advisories, a.ID, a.ReviewBy)
+		}
+		for _, locked := range lock.Package {
+			if locked.Name == a.Crate && !slices.Contains(a.AffectedVersions, locked.Version) && !slices.Contains(a.UnaffectedVersions, locked.Version) {
+				return fmt.Errorf("%s: %s was not reviewed for %s %s", advisories, a.ID, a.Crate, locked.Version)
+			}
+			for _, needs := range locked.Dependencies {
+				name, version, _ := strings.Cut(needs, " ")
+				if name != a.Crate || slices.Contains(a.UnaffectedVersions, version) {
+					continue
+				}
+				if !slices.ContainsFunc(a.Dependents, func(d string) bool { user, _, _ := strings.Cut(d, " "); return user == locked.Name }) {
+					return fmt.Errorf("%s: %s was not reviewed for its use in %s", advisories, a.ID, locked.Name)
+				}
 			}
 		}
 	}

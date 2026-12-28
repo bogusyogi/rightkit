@@ -3,6 +3,7 @@ package registry
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -200,7 +201,7 @@ func refused(t *testing.T, err error, want string) {
 var crateFiles = map[string]string{
 	"Cargo.toml": "[workspace]\n", "Cargo.lock": "version = 4\n", "vendor/patched/Cargo.toml": "[package]\n",
 	"crates/rightkit-aa/Cargo.toml": "[package]\n", "crates/rightkit-bb/Cargo.toml": "[package]\n",
-	knownRed: `{"macos":{}}`, secretRecords: `{"records":[]}`,
+	knownRed: `{"macos":{}}`, secretRecords: `{"records":[]}`, denyRules: "", advisories: `{"exceptions":[]}`,
 }
 
 func TestCratesGoUpInTheOrderTheyNeedEachOther(t *testing.T) {
@@ -474,4 +475,41 @@ func TestAUnitListedAsBrokenIsRefused(t *testing.T) {
 	b.git("commit", "-qam", "red")
 	b.Commit = b.git("rev-parse", "HEAD")
 	refused(t, b.Package("@rightkit/ax", ""), "it is broken")
+}
+
+func TestAnIgnoredAdvisoryNeedsACurrentReview(t *testing.T) {
+	const good = `{"exceptions":[{"id":"RUSTSEC-1","crate":"old","affectedVersions":["1.0.0"],"dependents":["rightkit-aa 0.1.0"],"path":"rightkit-aa -> old",` +
+		`"owner":"o","rationale":"why","evidence":"src/lib.rs","reviewBy":"2026-12-15","approvedBy":"Adrian"}]}`
+	const lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\n[[package]]\nname = \"rightkit-aa\"\nversion = \"0.2.0\"\ndependencies = [\"old\"]\n"
+	for name, c := range map[string]struct{ from, to, moreLock, day, want string }{
+		"on its last day":       {day: "2026-12-15"},
+		"overdue":               {day: "2026-12-17", want: "was to be reviewed"},
+		"no date":               {from: "2026-12-15", want: "was to be reviewed"},
+		"no owner":              {from: `"owner":"o"`, to: `"owner":""`, want: "needs a crate"},
+		"no evidence":           {from: "src/lib.rs", want: "needs a crate"},
+		"another reason":        {from: `"why"`, to: `"because"`, want: "needs a crate"},
+		"not listed":            {from: "RUSTSEC-1", to: "RUSTSEC-2", want: "does not explain"},
+		"another version":       {moreLock: "[[package]]\nname = \"old\"\nversion = \"1.1.0\"\n", want: "was not reviewed for old 1.1.0"},
+		"another crate uses it": {moreLock: "[[package]]\nname = \"new\"\nversion = \"1.0.0\"\ndependencies = [\"old 1.0.0\"]\n", want: "its use in new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := maps.Clone(crateFiles)
+			files[denyRules] = "[advisories]\nignore = [{ id = \"RUSTSEC-1\", reason = \"why\" }]\n"
+			files[advisories] = strings.ReplaceAll(good, c.from, c.to)
+			if c.from == "" {
+				files[advisories] = good
+			}
+			files["Cargo.lock"] = lock + c.moreLock
+			b := newBench(t, files)
+			now, err := time.Parse(time.DateOnly, cmp.Or(c.day, "2026-12-01"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = b.advisoriesReviewed(now); c.want == "" && err != nil {
+				t.Fatal(err)
+			} else if c.want != "" {
+				refused(t, err, c.want)
+			}
+		})
+	}
 }

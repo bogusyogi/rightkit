@@ -27,8 +27,14 @@ var qaCode = []struct {
 	{"the QA control server", 1, []string{"RIGHTKIT-QA-CONTROL-SERVER-PRESENT"}},
 	{"the app's private dev entry point", 1, []string{"RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT"}},
 	{"the shell's developer inspection", 1, []string{"RIGHTKIT-SHELL-DEV-INSPECT-COMPILED"}},
+	{"a development owner key", 1, []string{linuxDevelopmentKey}},
 	{"the WebDriver test driver", 2, []string{"tauri-plugin-wdio-webdriver", "tauri_plugin_wdio_webdriver", "wdio-webdriver:default"}},
 }
+
+// linuxDevelopmentKey opens the owner door of a Linux build in development. It is in rightkit-control's LINUX_DEVELOPMENT_KEYS, and no
+// release may trust it.
+const linuxDevelopmentKey = "\x04\xce\xf7\xc9\x94\x6a\xee\xe9\xdc\x80\x64\xe4\x3e\x6b\xfe\xab\x0e\xd4\xb2\xd1\x2b\x55\xee\x42\x9d\x6e\x75\x4a\x9d\x82\xd9\x91\x4e" +
+	"\x6e\x97\x55\x7c\x70\xb6\x2f\x69\xdf\xcc\xa1\x3a\x49\x6a\x64\xf1\x78\xc5\xbc\x7c\x86\x69\xec\xc8\x3c\x6d\xe0\xbc\x33\xd3\x6c\x6b"
 
 const maxNesting = 4
 

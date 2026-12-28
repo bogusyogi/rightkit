@@ -110,8 +110,8 @@ Linux has no security chip to hold a key, so the Linux key is a P-256 key whose 
 While the Linux build is in development the keys compiled in are **development keys** (ruling K12, bogusyogi/orthic#48), not the owner's: `pass::LINUX_DEVELOPMENT_KEYS`, one per cloud lane that runs Linux journeys. `pass::verify` accepts a pass signed by an `OWNER_KEYS` key or, on Linux, by one of these. Three things keep them off released apps:
 
 - They are compiled in on Linux only, so no Windows or macOS build carries them or trusts them.
-- `@rightkit/release` refuses to pack or publish a Linux artifact whose bytes contain any of them, and refuses one that does not contain the owner's real Linux key (`linux-owner-key.json`, which lists the same development keys and whose `owner` is empty until that key exists). Every Linux release is refused until then.
-- Before the first Linux release the owner makes the real key, its public half goes in `OWNER_KEYS` and `linux-owner-key.json`, the development keys are removed, and a new `rightkit-control` is published. Cloud runs then need a pass from the owner's key, as K9 says.
+- `right-upload` refuses a release that contains one of them (`r2-upload/qa.go`; its test reads this list, so a key added here must be added there).
+- Before the first Linux release the owner makes the real key, its public half goes in `OWNER_KEYS`, the development keys are removed, and a new `rightkit-control` is published. Cloud runs then need a pass from the owner's key, as K9 says.
 
 A lane adds its development key like this; the private half never leaves its session, and a lane that loses its session adds a new key and removes its old entry:
 

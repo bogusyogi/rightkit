@@ -49,7 +49,7 @@ reads = [
   ".rightkit-local-build.json", ".rightkit-test-env.json", ".gate.toml", "Cargo.lock",
   "Cargo.toml", "INDEX.md", "Package.swift", "README.md", "characterization", "ci",
   "contracts", "crates", "deny.toml", "desktop-app-template", "docs", "e2e-app",
-  "infrastructure", "legal", "native-artifacts", "owner-fixes", "ownership-approval",
+  "infrastructure", "legal", "native-artifacts", "owner-fixes",
   "package.json", "packages", "pnpm-lock.yaml", "pnpm-workspace.yaml", "release-evidence",
   "rust-toolchain.toml", "scripts", "spikes", "swift", "tasks", "vendor",
 ]
@@ -125,12 +125,6 @@ id = "license-vector-contract"
 kind = "node"
 cmd = "node --test swift/contracts/contracts.test.mjs"
 reads = ["swift/contracts", "swift/RightKitSwift/Tests/RightKitLicenseTests/Contracts", "crates/rightkit-license/test-vectors", "packages/license/test-vectors"]
-
-[[check]]
-id = "ownership-approval-contracts"
-kind = "node"
-cmd = "node --test ownership-approval/adapters/package-manifest.test.mjs ownership-approval/adapters/runtime-environment.test.mjs ownership-approval/adapters/receipt.test.mjs ownership-approval/adapters/public-check-producer.test.mjs ownership-approval/adapters/windows-acl.test.mjs ownership-approval/install-trust.test.mjs ownership-approval/prepare-enrollment.test.mjs"
-reads = ["ownership-approval", "packages/release"]
 
 [[check]]
 id = "infrastructure-contracts"
@@ -607,7 +601,7 @@ tests = ["go vet ./...", "go test ./..."]
 dir = "r2-upload"
 kind = "go"
 toolchain = "go1.27.5"
-extra_reads = ["crates/rightkit-qa/src/embedded/mod.rs", "crates/rightkit-control/src/service/session.rs", "crates/rightkit-tauri-shell/src/devtools.rs"]
+extra_reads = ["crates/rightkit-qa/src/embedded/mod.rs", "crates/rightkit-control/src/service/session.rs", "crates/rightkit-control/src/pass/verify.rs", "crates/rightkit-tauri-shell/src/devtools.rs"]
 build = [
   { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}"] },
   { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}"] },
