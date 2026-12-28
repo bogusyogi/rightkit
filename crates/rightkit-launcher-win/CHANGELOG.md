@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+- Additive: `ListHost::related_rows`, `View::related` and `results::related_rows`, the "Related" rows under name results while `launcherMeaningSearch` is on. Type-checked only, not run.
 - Additive: `results::SystemAction`, `ResultHost::system_actions` and `run_system_action`, the application's own system actions as launcher rows (`Action::System`). Not compiled.
 
 ## 0.2.2

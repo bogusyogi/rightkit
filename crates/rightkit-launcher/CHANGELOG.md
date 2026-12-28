@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added `meaning::answer`, the one route a host answers, with `FLOOR` (not measured) and `RELATED`.
+
+- Added `meaning`: the rules of search by meaning, a second lane under name search: per-source switches (all off by default), when it runs, which texts may be embedded (never private ones), vector freshness by content and pipeline, related results below name hits, cancel by keystroke. It loads no model and stores nothing on disk.
+
 ## 0.2.5
 
 - Fixed: `config::expand` did not recognise a snippet that includes itself by its keyword when it was opened by its name, or the other way round, and pasted its text once too often.

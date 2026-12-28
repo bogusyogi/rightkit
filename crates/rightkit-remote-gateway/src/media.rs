@@ -66,6 +66,7 @@ fn track_answer(state: &str, rest: &[&str]) -> Value {
 /// at most 200 characters).
 pub fn control(settings: &Settings, _origin: Origin, args: &Value) -> Result<Value> {
     // Nothing types, launches or takes focus while the user holds the screen (spot takeover, #355).
+    let _running = crate::take_over::enter()?;
     super::screen::user_in_control()?;
     settings.require_media()?;
     let verb = match args["verb"].as_str() {

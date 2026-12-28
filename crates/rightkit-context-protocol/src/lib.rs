@@ -143,8 +143,9 @@ pub use push::{
     PACKET_REDUCTION_PLAN_SCHEMA_VERSION,
 };
 pub use resident::{
-    ResidentAnswerV1, ResidentErrorV1, ResidentOp, ResidentRequestV1, ResidentServiceFileV1,
-    RESIDENT_APP, RESIDENT_ENDPOINT_VERSION, RESIDENT_MAX_FRAME_BYTES, RESIDENT_SERVICE,
+    EmbedArgs, EmbedDataV1, EmbedRole, ResidentAnswerV1, ResidentErrorV1, ResidentOp,
+    ResidentRequestV1, ResidentServiceFileV1, EMBED_MAX_TEXTS, EMBED_MAX_TEXT_BYTES, RESIDENT_APP,
+    RESIDENT_ENDPOINT_VERSION, RESIDENT_MAX_FRAME_BYTES, RESIDENT_SERVICE,
 };
 pub use session_transcript::{
     SessionTranscriptAppendReceiptV1, SessionTranscriptAppendV1, SessionTranscriptConflictV1,

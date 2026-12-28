@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added: the resident answers `embed` from its one search model, and `embed_busy` at once while it loads or is occupied. It asks for a load only when the request says so.
+
 - Additive: `RunHistory::default_journals` and `RunHistory::this_device`.
 - Added: `ledger::pilot` scores a list of tasks against admitted Cortex facts without and with raw transcript bodies, citing session, event and lookup ref for each found fact. It reads only and trains or deletes nothing. Tested on made-up data on Linux; no real pilot has run.
 
