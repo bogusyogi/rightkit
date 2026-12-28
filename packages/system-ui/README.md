@@ -17,6 +17,7 @@ helpers. The views hold no IPC and no product: they render over typed clients th
 | `@rightkit/system-ui/host` | `configureSystemHost`, `systemHost`, `SystemHost`, `SystemEventMap`. |
 | `@rightkit/system-ui/api` | `SystemClient`, `AppsClient`, the data model and formatting helpers (`bytes`, `ago`, `tone`, ...). |
 | `@rightkit/system-ui/metrics`, `/activityLease`, `/visible`, `/monitorModel` | Live metrics, the activity lease, visibility-aware intervals, the process monitor's state and rules (`useMonitorModel`, `isSystem`, `comparator`). |
+| `@rightkit/system-ui/chatCalls`, `/chatCallPicker` | The `@` calls of a chat composer: `useChatCalls` state and rules, and the unstyled picker, chip and origin card, worded by the host. |
 | `@rightkit/system-ui/storageScreen` | Storage logic: `useStorageScreen`, `useItemPreview`, and the group and pane rules (`VISIBLE_GROUPS`, `VISIBLE_NOTES`, `actionable`, `onNetwork`). |
 | `@rightkit/system-ui/duplicatesScreen` | Duplicates logic: `useDuplicatesScreen`. |
 | `@rightkit/system-ui/tauri` | `tauriSystemHost`, `tauriSystemClient`, `tauriAppsClient`, `tauriSystemSubscribe`: the Tauri implementation (the only entry that imports `@tauri-apps/api`). |

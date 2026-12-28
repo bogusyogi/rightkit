@@ -138,3 +138,117 @@ it("a message taken after the screen was left is not offered again as a draft", 
   await act(async () => take(accepted));
   expect(third.result.current.draft).toBe("");
 });
+
+/** A client that counts its reads and holds nothing back, with one unread message. */
+function counting(extra: Partial<ChatClient> = {}) {
+  const read = { status: 0, summary: 0, inbox: 0, pages: 0 };
+  let generation = "one";
+  const client: ChatClient = {
+    status: () => { read.status += 1; return Promise.resolve({ enabled: true, hubRunning: true, device: "here", chatsHere: 1, links: [] }); },
+    inbox: () => { read.inbox += 1; return Promise.resolve({ messages: [], evicted: 0 }); },
+    peers: () => Promise.resolve([peer("a")]),
+    summary: () => { read.summary += 1; return Promise.resolve({ generation, unread: 1, evicted: 0 }); },
+    inboxPage: () => {
+      read.pages += 1;
+      return Promise.resolve({ messages: [{ id: "m", chat: "a", from: "b", body: "hi", receivedMs: 1 }], evicted: 0, total: 1, next: null });
+    },
+    send: () => Promise.resolve({ msgId: "m-a", chat: "a", state: "sent", detail: "" }),
+    link: () => Promise.reject(new Error("not in this test")),
+    unlink: () => Promise.reject(new Error("not in this test")),
+    ...extra,
+  };
+  return { client, read, arrive: () => { generation = "two"; } };
+}
+
+const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+it("message bodies are read only while the inbox is open, and again when the generation changes", async () => {
+  vi.useFakeTimers();
+  try {
+    const { client, read, arrive } = counting();
+    const { result } = renderHook(() => useChatState({ client, keptChatKey: "g-chat", keptDraftKey: "g-draft" }));
+    await tick(60_000);
+    expect([read.inbox, read.pages]).toEqual([0, 0]);
+    expect(result.current.inboxCount).toBe(1);
+    act(() => result.current.setInboxOpen(true));
+    await tick(0);
+    expect([read.pages, result.current.inbox?.messages.length]).toEqual([1, 1]);
+    await tick(6_000);
+    expect(read.pages).toBe(1);
+    arrive();
+    await tick(3_000);
+    expect(read.pages).toBe(2);
+    act(() => result.current.setInboxOpen(false));
+    await tick(60_000);
+    expect(read.pages).toBe(2);
+    expect(result.current.inbox?.messages).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a read that has not answered is not asked again, and does not hold up the others", async () => {
+  vi.useFakeTimers();
+  try {
+    let asked = 0;
+    const { client, read } = counting({ summary: () => { asked += 1; return new Promise(() => {}); } });
+    renderHook(() => useChatState({ client, keptChatKey: "s-chat", keptDraftKey: "s-draft" }));
+    await tick(12_000);
+    expect(asked).toBe(1);
+    expect(read.status).toBe(5);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a later receipt is shown with the message it is about, read from where the last one ended", async () => {
+  vi.useFakeTimers();
+  try {
+    const after: number[] = [];
+    const { client } = counting({
+      receipts: (from) => {
+        after.push(from);
+        return Promise.resolve(from < 2
+          ? { updates: [{ seq: 2, msgId: "m-a", state: "picked-up", detail: "", by: "a" }], cursor: 2 }
+          : { updates: [], cursor: 2 });
+      },
+    });
+    const { result } = renderHook(() => useChatState({ client, keptChatKey: "r-chat", keptDraftKey: "r-draft" }));
+    await tick(0);
+    act(() => result.current.setSelectedId("a"));
+    act(() => result.current.setDraft("yes"));
+    act(() => result.current.send());
+    await tick(3_000);
+    expect(result.current.receiptUpdate?.state).toBe("picked-up");
+    expect(after).toEqual([0, 2]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a later word on one chat's message is never shown under another chat", async () => {
+  vi.useFakeTimers();
+  try {
+    let update: { seq: number; msgId: string; state: string; detail: string; by: string } | null = null;
+    const { client } = counting({
+      peers: () => Promise.resolve([peer("a"), peer("b")]),
+      send: (target) => Promise.resolve({ msgId: `m-${target}`, chat: target, state: "sent", detail: "" }),
+      receipts: () => Promise.resolve({ updates: update ? [update] : [], cursor: update ? 1 : 0 }),
+    });
+    const { result } = renderHook(() => useChatState({ client, keptChatKey: "x-chat", keptDraftKey: "x-draft" }));
+    await tick(0);
+    for (const id of ["a", "b"]) {
+      act(() => result.current.setSelectedId(id));
+      act(() => result.current.setDraft("yes"));
+      act(() => result.current.send());
+      await tick(0);
+    }
+    update = { seq: 1, msgId: "m-a", state: "picked-up", detail: "", by: "a" };
+    await tick(3_000);
+    expect([result.current.receipt?.msgId, result.current.receiptUpdate]).toEqual(["m-b", null]);
+    act(() => result.current.setSelectedId("a"));
+    expect([result.current.receipt?.msgId, result.current.receiptUpdate?.msgId]).toEqual(["m-a", "m-a"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

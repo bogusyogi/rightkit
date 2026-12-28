@@ -71,6 +71,14 @@
       "types": "./dist/chatState.d.ts",
       "import": "./dist/chatState.js"
     },
+    "./chatCalls": {
+      "types": "./dist/chatCalls.d.ts",
+      "import": "./dist/chatCalls.js"
+    },
+    "./chatCallPicker": {
+      "types": "./dist/views/ChatCallPicker.d.ts",
+      "import": "./dist/views/ChatCallPicker.js"
+    },
     "./alwaysOnState": {
       "types": "./dist/alwaysOnState.d.ts",
       "import": "./dist/alwaysOnState.js"
@@ -98,6 +106,18 @@
     "./duplicatesScreen": {
       "types": "./dist/duplicatesScreen.d.ts",
       "import": "./dist/duplicatesScreen.js"
+    },
+    "./usageGlimpse": {
+      "types": "./dist/usageGlimpse.d.ts",
+      "import": "./dist/usageGlimpse.js"
+    },
+    "./views/UsageGlimpse": {
+      "types": "./dist/views/UsageGlimpse.d.ts",
+      "import": "./dist/views/UsageGlimpse.js"
+    },
+    "./views/TakeOverCard": {
+      "types": "./dist/views/TakeOverCard.d.ts",
+      "import": "./dist/views/TakeOverCard.js"
     },
     "./package.json": "./package.json",
     "./chartGeometry": {
