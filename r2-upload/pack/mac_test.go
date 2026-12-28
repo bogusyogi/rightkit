@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
 
 const entitlements = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.network.client</key><true/></dict></plist>`
@@ -118,7 +120,7 @@ func TestPackagesARealApp(t *testing.T) {
 	if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", updated).CombinedOutput(); err != nil {
 		t.Errorf("%v: %s", err, out)
 	}
-	has, err := entitlementsOf(filepath.Join(updated, "Contents/Library/LoginItems/Helper.app"))
+	has, err := sign.EntitlementsOf(filepath.Join(updated, "Contents/Library/LoginItems/Helper.app"))
 	if err != nil || has["com.apple.security.network.client"] != true {
 		t.Errorf("the helper's entitlements are %v: %v", has, err)
 	}
@@ -153,7 +155,7 @@ func TestRefusesBeforeAnyWork(t *testing.T) {
 		}, "Contents/MacOS/gone"},
 		"a helper that would lose its entitlements": {"", func(job *Job, dir string) {
 			helper := filepath.Join(job.App, "Contents/Library/LoginItems/Helper.app")
-			if err := (signer{"-"}).sign(helper, "--entitlements", filepath.Join(dir, "helper.plist")); err != nil {
+			if err := (sign.Signer{Identity: "-"}).Sign(helper, "--entitlements", filepath.Join(dir, "helper.plist")); err != nil {
 				t.Fatal(err)
 			}
 			job.Config.Mac.Entitlements = nil

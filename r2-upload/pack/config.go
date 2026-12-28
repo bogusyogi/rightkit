@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
 
 // Config is an app's right-package.json. Its paths are relative to that file.
@@ -80,8 +82,8 @@ func ReadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: windows.installer %q is not a -setup.exe file name", path, c.Windows.Installer)
 		}
 		c.Windows.Project = filepath.Join(c.folder, c.Windows.Project)
-		err := mustBeFile(filepath.Join(c.Windows.Project, "src-tauri", "tauri.conf.json"))
-		if err != nil && mustBeFile(filepath.Join(c.Windows.Project, "tauri.conf.json")) != nil {
+		err := sign.MustBeFile(filepath.Join(c.Windows.Project, "src-tauri", "tauri.conf.json"))
+		if err != nil && sign.MustBeFile(filepath.Join(c.Windows.Project, "tauri.conf.json")) != nil {
 			return nil, fmt.Errorf("%s: windows.project: %w", path, err)
 		}
 	}
@@ -96,13 +98,13 @@ func ReadConfig(path string) (*Config, error) {
 	}
 	if c.Mac.Background != "" {
 		c.Mac.Background = filepath.Join(c.folder, c.Mac.Background)
-		if err := mustBeFile(c.Mac.Background); err != nil {
+		if err := sign.MustBeFile(c.Mac.Background); err != nil {
 			return nil, fmt.Errorf("%s: mac.background: %w", path, err)
 		}
 	}
 	for program, plist := range c.Mac.Entitlements {
 		c.Mac.Entitlements[program] = filepath.Join(c.folder, plist)
-		if err := mustBeFile(c.Mac.Entitlements[program]); err != nil {
+		if err := sign.MustBeFile(c.Mac.Entitlements[program]); err != nil {
 			return nil, fmt.Errorf("%s: mac.entitlements[%q]: %w", path, program, err)
 		}
 	}
@@ -119,12 +121,4 @@ func (c *Config) distribution() map[string]any {
 		systems = append(systems, "windows")
 	}
 	return map[string]any{"provider": c.Provider, "repository": c.Repository, "systems": systems}
-}
-
-func mustBeFile(path string) error {
-	info, err := os.Stat(path)
-	if err == nil && !info.Mode().IsRegular() {
-		err = fmt.Errorf("%s is not a file", path)
-	}
-	return err
 }
