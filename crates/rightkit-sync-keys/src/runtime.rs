@@ -117,6 +117,8 @@ pub trait SyncHost: Send + Sync {
         Ok(())
     }
     /// The approving side of [`SyncHost::join`]. Called only for the computer whose key the owner last approved and which took it.
+    /// `message` is that computer's own word: check that what it asks to list is `device`. The answer has no field `ready`. A
+    /// revoke waits for this call, so it must end by itself and not call the runtime.
     fn enrol(&self, _device: &str, _message: &Value) -> Result<Value, Failure> {
         Err(fail(
             "sync_no_list",
@@ -1269,9 +1271,18 @@ impl SyncRuntime {
     /// The key is here. A list that could not be reached is asked again by the next `sync.key.accept`, without a code.
     fn join(&self, device: &str) -> Result<Value, Failure> {
         self.host.join(&|message| {
-            self.host
+            let answer = self
+                .host
                 .peer_json(device, "sync.key.transfer", &json!({ "join": message }))
-                .map_err(peer_fail)
+                .map_err(peer_fail)?;
+            // A version that does not know `join` answers as if asked for the key.
+            if answer.get("ready").is_some() {
+                return Err(fail(
+                    "sync_peer_too_old",
+                    "the approving computer needs a newer version of the app",
+                ));
+            }
+            Ok(answer)
         })?;
         *self.joining.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(json!({ "installed": true }))
@@ -1369,10 +1380,10 @@ impl SyncRuntime {
                         "the owner has not approved that computer here",
                     ));
                 }
+                // Held until the list has it: a revoke that comes now waits, so it is never undone by this.
+                let enrolled = self.host.enrol(device, &params["join"]);
                 drop(approved);
-                self.host
-                    .enrol(device, &params["join"])
-                    .map_err(|(code, message)| (code.to_string(), message))
+                enrolled.map_err(|(code, message)| (code.to_string(), message))
             }
             "sync.key.transfer" => Ok(match keys.approve_take_transfer(device) {
                 Some(transfer) => {

@@ -38,6 +38,10 @@ struct Computer {
     cursors: Mutex<Vec<PathBuf>>,
     /// The server's list of computers, as this one keeps it. `None`: its store has none.
     list: Mutex<Option<Vec<String>>>,
+    /// Runs while this computer puts another one on the list.
+    while_listing: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Its version does not know `join`.
+    old_version: AtomicBool,
     /// The facts, when they change in the test; else [`OneFact`].
     rows: Mutex<Option<Arc<Rows>>>,
 }
@@ -221,6 +225,12 @@ impl SyncHost for Computer {
     }
     fn enrol(&self, device: &str, message: &Value) -> Result<Value, Failure> {
         assert_eq!(message["name"], device);
+        if let Some(run) = self.while_listing.lock().unwrap().take() {
+            run();
+        }
+        if self.old_version.load(Ordering::SeqCst) {
+            return Ok(json!({ "ready": false }));
+        }
         match self.list.lock().unwrap().as_mut() {
             Some(list) => list.push(device.to_owned()),
             None => return Err(fail("sync_server_unreachable", "no answer")),
@@ -267,6 +277,8 @@ fn computer_in(
         facts: AtomicBool::new(false),
         cursors: Mutex::default(),
         list: Mutex::default(),
+        while_listing: Mutex::default(),
+        old_version: AtomicBool::new(false),
         rows: Mutex::default(),
     }));
     (host, Box::leak(Box::new(SyncRuntime::new(host))))
@@ -462,6 +474,10 @@ fn a_mistyped_code_can_be_typed_again() {
     let unlisted = runtime.call("sync.key.accept", &right).unwrap_err().0;
     assert_eq!(unlisted, "sync_peer_refused");
     assert!(target.keys.enrolled());
+    owner.old_version.store(true, Ordering::SeqCst);
+    let too_old = runtime.call("sync.key.accept", &json!({})).unwrap_err().0;
+    assert_eq!(too_old, "sync_peer_too_old");
+    owner.old_version.store(false, Ordering::SeqCst);
     *owner.list.lock().unwrap() = Some(Vec::new());
     assert_eq!(
         runtime.call("sync.key.accept", &json!({})).unwrap()["installed"],
@@ -473,10 +489,27 @@ fn a_mistyped_code_can_be_typed_again() {
     let stranger = json!({ "join": { "name": "typo-other" } });
     let refused = approving.on_peer("typo-other", "sync.key.transfer", &stranger);
     assert_eq!(refused.unwrap_err().0, "sync_not_approved");
-    let _ = approving.call("sync.revoke", &json!({ "device": "typo-target" }));
+    // A revoke that comes while the computer is being listed ends after the listing, never before it.
+    let (ended, wait) = std::sync::mpsc::channel();
+    *owner.while_listing.lock().unwrap() = Some(Box::new(move || {
+        let revoke = ended.clone();
+        std::thread::spawn(move || {
+            let _ = approving.call("sync.revoke", &json!({ "device": "typo-target" }));
+            revoke.send("revoked").unwrap();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        ended.send("listed").unwrap();
+    }));
+    approving
+        .on_peer("typo-target", "sync.key.transfer", &join)
+        .unwrap();
+    assert_eq!(
+        [wait.recv().unwrap(), wait.recv().unwrap()],
+        ["listed", "revoked"]
+    );
     let revoked = approving.on_peer("typo-target", "sync.key.transfer", &join);
     assert_eq!(revoked.unwrap_err().0, "sync_not_approved");
-    assert_eq!(listed(), ["typo-target"]);
+    assert_eq!(listed(), ["typo-target", "typo-target"]);
     clean(&[owner, target]);
 }
 
