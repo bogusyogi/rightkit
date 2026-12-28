@@ -41,6 +41,7 @@ type File struct {
 	SHA256     string   `json:"sha256"`     // of the download
 	Member     string   `json:"member"`     // its name inside the downloaded .tar.gz, .tgz, .zip or .nupkg
 	FileSHA256 string   `json:"fileSha256"` // of that member
+	Folder     string   `json:"folder"`     // instead of member: everything in this folder of the archive goes into to
 	Executable bool     `json:"executable"`
 }
 
@@ -112,12 +113,14 @@ func readConfig(path string) (*Config, error) {
 			problem = "names an unknown system"
 		case (f.From == "") == (f.URL == ""):
 			problem = "needs either from or url"
-		case f.From != "" && (!inside(f.From) || f.SHA256+f.Member+f.FileSHA256 != ""):
-			problem = "from is a file below this one, and takes no hash or member"
+		case f.From != "" && (!inside(f.From) || f.SHA256+f.Member+f.FileSHA256+f.Folder != ""):
+			problem = "from is a file below this one, and takes no hash, member or folder"
 		case f.URL != "" && (!strings.HasPrefix(f.URL, "https://") || !digest.MatchString(f.SHA256)):
 			problem = "needs an https address and the download's sha256"
 		case (f.Member != "") != (f.FileSHA256 != "") || f.FileSHA256 != "" && !digest.MatchString(f.FileSHA256):
 			problem = "member and fileSha256 go together"
+		case f.Folder != "" && f.Member != "":
+			problem = "takes a member or a folder, not both"
 		}
 		if problem != "" {
 			return nil, fmt.Errorf("%s: %q %s", path, f.To, problem)
@@ -204,6 +207,9 @@ func (s stager) place(f File, from, to string) error {
 			return err
 		}
 	}
+	if f.Folder != "" {
+		return placeFolder(f, from, to, mode)
+	}
 	if f.Member == "" {
 		file, err := os.Open(from)
 		if err != nil {
@@ -222,6 +228,26 @@ func (s stager) place(f File, from, to string) error {
 	})
 	if err == nil && found != 1 {
 		err = fmt.Errorf("%s has %d files called %s", f.URL, found, f.Member)
+	}
+	return err
+}
+
+// placeFolder needs no hash for each file: the one of the download covers them.
+func placeFolder(f File, from, to string, mode fs.FileMode) error {
+	found := false
+	err := members(from, func(name string, content io.Reader) error {
+		name, inside := strings.CutPrefix(name, strings.TrimSuffix(f.Folder, "/")+"/")
+		if !inside {
+			return nil
+		}
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return fmt.Errorf("%s has a file that would land outside %s: %s", f.URL, f.To, name)
+		}
+		found = true
+		return write(filepath.Join(to, filepath.FromSlash(name)), content, "", mode)
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("%s has nothing in %s", f.URL, f.Folder)
 	}
 	return err
 }

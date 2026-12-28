@@ -194,3 +194,41 @@ func TestRefusesSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestStagesAFolderOfTheDownload(t *testing.T) {
+	var packed bytes.Buffer
+	z := zip.NewWriter(&packed)
+	for _, name := range []string{"tool", "_internal/a.txt", "_internal/deep/b.txt"} {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	settings := func(folder string) func(string) string {
+		return func(base string) string {
+			return fmt.Sprintf(`{"clear":["out"],"files":[{"to":"out/inner","url":"%s/tool.zip","sha256":"%s","folder":"%s"}]}`, base, sum(packed.Bytes()), folder)
+		}
+	}
+	s, app, _ := setup(t, map[string][]byte{"/tool.zip": packed.Bytes()}, settings("_internal"))
+	if err := s.run(filepath.Join(app, "right-stage.json")); err != nil {
+		t.Fatal(err)
+	}
+	for place, want := range map[string]string{"out/inner/a.txt": "_internal/a.txt", "out/inner/deep/b.txt": "_internal/deep/b.txt"} {
+		if got, err := os.ReadFile(filepath.Join(app, filepath.FromSlash(place))); err != nil || string(got) != want {
+			t.Errorf("%s holds %q, %v", place, got, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(app, "out", "inner", "tool")); err == nil {
+		t.Error("a file outside the folder was unpacked too")
+	}
+	s, app, _ = setup(t, map[string][]byte{"/tool.zip": packed.Bytes()}, settings("absent"))
+	if err := s.run(filepath.Join(app, "right-stage.json")); err == nil {
+		t.Error("a folder that is not in the download was accepted")
+	}
+}

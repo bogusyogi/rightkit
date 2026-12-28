@@ -1,0 +1,217 @@
+#!/usr/bin/env sh
+set -eu
+
+NAME={{quote .Name}}
+TITLE={{quote .Title}}
+KEPT={{quote .Kept}}
+NEXT={{quote .Next}}
+
+prefix="${HOME}/.local"
+mode=install
+tarball=""
+url=""
+want_sha=""
+system=0
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+usage() {
+  cat <<'USAGE'
+{{.Title}} Linux installer.
+
+  ./install.sh                         install from this unpacked folder for your user
+  ./install.sh --system                install for every user (root): /usr/local
+  ./install.sh --prefix DIR            install under DIR (bin/, share/)
+  ./install.sh --tarball FILE          install from a {{.Name}}-*.tar.gz (checks FILE.sha256 if present)
+  ./install.sh --url URL [--sha256 H]  download a tarball, verify, install
+  ./install.sh --uninstall [--system|--prefix DIR]
+
+Installs bin/{{.Name}}{{if .Completions}}, shell completions for bash, zsh and fish,{{end}} and a manifest
+(share/{{.Name}}/install-manifest) that --uninstall reads. {{.Kept}}
+A folder under the prefix may be a link to a folder you own. With --system, or
+as root, no link that leads out of the prefix is followed.
+USAGE
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --system) system=1; prefix=/usr/local; shift ;;
+    --prefix) [ $# -ge 2 ] && [ -n "$2" ] || die "--prefix needs a directory"; prefix="$2"; shift 2 ;;
+    --tarball) [ $# -ge 2 ] || die "--tarball needs a file"; tarball="$2"; shift 2 ;;
+    --url) [ $# -ge 2 ] || die "--url needs a URL"; url="$2"; shift 2 ;;
+    --sha256) [ $# -ge 2 ] || die "--sha256 needs a hash"; want_sha="$2"; shift 2 ;;
+    --uninstall) mode=uninstall; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument $1 (see --help)" ;;
+  esac
+done
+
+[ "$(uname -s)" = Linux ] || die "this installer is for Linux"
+if [ "$system" = 1 ] && [ "$(id -u)" != 0 ]; then
+  die "--system needs root (run it with sudo)"
+fi
+
+bindir="$prefix/bin"
+sharedir="$prefix/share/$NAME"
+manifest="$sharedir/install-manifest"
+{{if .Completions -}}
+bash_dir="$prefix/share/bash-completion/completions"
+zsh_dir="$prefix/share/zsh/site-functions"
+fish_dir="$prefix/share/fish/vendor_completions.d"
+{{end -}}
+
+unset CDPATH
+real_prefix=""
+resolve_prefix() {
+  real_prefix="$(cd -P -- "$prefix" && pwd -P)" || die "cannot resolve $prefix"
+  real_prefix="${real_prefix%/}"
+}
+
+follow=0
+if [ "$system" = 0 ] && [ "$(id -u)" != 0 ]; then follow=1; fi
+
+within() {
+  up="$1"
+  while [ ! -e "$up" ] && [ ! -L "$up" ]; do up="$(dirname -- "$up")"; done
+  real="$(cd -P -- "$up" 2>/dev/null && pwd -P)" || return 1
+  case "$real/" in
+    "$real_prefix"/*) return 0 ;;
+  esac
+  [ "$follow" = 1 ] && [ -O "$real" ]
+}
+
+require_within() {
+  for folder in "$@"; do
+    within "$folder" || die "$folder leads outside $prefix"
+  done
+}
+
+listed() {
+  case "$1" in
+    "$prefix"/*) ;;
+    *) return 1 ;;
+  esac
+  case "/${1#"$prefix"/}/" in
+    */../*) return 1 ;;
+  esac
+  within "$(dirname -- "$1")"
+}
+
+uninstall() {
+  [ -f "$manifest" ] || die "nothing installed under $prefix (no $manifest)"
+  resolve_prefix
+  require_within "$sharedir"
+  left=0
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if listed "$path"; then rm -f -- "$path"; else say "skipping $path (outside $prefix)"; left=1; fi
+  done < "$manifest"
+  [ "$left" = 0 ] || die "$TITLE is not fully removed: the files named above are left, and $manifest is kept"
+  rm -f -- "$manifest"
+  rmdir "$sharedir" 2>/dev/null || true
+  say "$TITLE removed from $prefix. $KEPT"
+}
+
+if [ "$mode" = uninstall ]; then
+  uninstall
+  exit 0
+fi
+
+work=""
+new_list=""
+cleanup() {
+  [ -z "$work" ] || rm -rf "$work"
+  [ -z "$new_list" ] || rm -f "$new_list"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+sha256_of() { sha256sum "$1" | awk '{print $1}'; }
+
+if [ -n "$url" ]; then
+  command -v curl >/dev/null 2>&1 || die "--url needs curl"
+  work="$(mktemp -d)"
+  tarball="$work/$(basename "$url")"
+  say "Downloading $url"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$tarball" "$url" || die "download failed"
+  if [ -z "$want_sha" ]; then
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$tarball.sha256" "$url.sha256" 2>/dev/null || die "no checksum: pass --sha256 HASH or publish $url.sha256"
+    want_sha="$(awk '{print $1}' "$tarball.sha256")"
+    [ -n "$want_sha" ] || die "no checksum: pass --sha256 HASH or publish $url.sha256"
+  fi
+fi
+
+if [ -n "$tarball" ]; then
+  [ -f "$tarball" ] || die "no such file: $tarball"
+  if [ -z "$want_sha" ] && [ -f "$tarball.sha256" ]; then
+    want_sha="$(awk '{print $1}' "$tarball.sha256")"
+    [ -n "$want_sha" ] || die "no hash in $tarball.sha256"
+  fi
+  if [ -n "$want_sha" ]; then
+    got="$(sha256_of "$tarball")"
+    [ "$got" = "$want_sha" ] || die "checksum mismatch for $tarball (expected $want_sha, got $got)"
+    say "Checksum OK"
+  else
+    say "warning: no checksum to verify $tarball against"
+  fi
+  [ -n "$work" ] || work="$(mktemp -d)"
+  tar -C "$work" -xzf "$tarball"
+  src="$(find "$work" -mindepth 1 -maxdepth 1 -type d -name "$NAME-*" | head -n 1)"
+  [ -n "$src" ] || die "the tarball has no $NAME-* folder"
+else
+  src="$(cd "$(dirname "$0")" && pwd)"
+fi
+
+[ -x "$src/bin/$NAME" ] || die "no bin/$NAME in $src"
+"$src/bin/$NAME" --version >/dev/null 2>&1 || die "the packaged binary does not run on this machine"
+
+mkdir -p "$prefix"
+resolve_prefix
+require_within "$bindir" "$sharedir"{{if .Completions}} "$bash_dir" "$zsh_dir" "$fish_dir"{{end}}
+
+old_manifest=""
+if [ -f "$manifest" ]; then
+  old_manifest="$(cat "$manifest")"
+fi
+
+mkdir -p "$bindir" "$sharedir"{{if .Completions}} "$bash_dir" "$zsh_dir" "$fish_dir"{{end}}
+new_list="$(mktemp)"
+tmp_bin="$bindir/.$NAME.new.$$"
+rm -f -- "$tmp_bin"
+install -m 0755 "$src/bin/$NAME" "$tmp_bin"
+mv -fT -- "$tmp_bin" "$bindir/$NAME"
+printf '%s\n' "$bindir/$NAME" >> "$new_list"
+
+{{if .Completions -}}
+complete_for() {
+  part="$2.new.$$"
+  rm -f -- "$part"
+  if "$bindir/$NAME" completion "$1" > "$part" 2>/dev/null; then
+    mv -fT -- "$part" "$2"
+    printf '%s\n' "$2" >> "$new_list"
+  else
+    rm -f "$part" "$2"
+  fi
+}
+complete_for bash "$bash_dir/$NAME"
+complete_for zsh "$zsh_dir/_$NAME"
+complete_for fish "$fish_dir/$NAME.fish"
+
+{{end -}}
+if [ -n "$old_manifest" ]; then
+  printf '%s\n' "$old_manifest" | while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if ! grep -qxF -- "$path" "$new_list" && listed "$path"; then rm -f -- "$path"; fi
+  done
+fi
+mv -fT -- "$new_list" "$manifest"
+chmod 0644 "$manifest"
+
+version="$("$bindir/$NAME" --version 2>/dev/null || echo "$NAME")"
+say "Installed $version to $bindir/$NAME"
+case ":${PATH}:" in
+  *":$bindir:"*) ;;
+  *) say "Add $bindir to your PATH, for example: echo 'export PATH=\"$bindir:\$PATH\"' >> ~/.profile" ;;
+esac
+say "Next: $NEXT"

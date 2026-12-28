@@ -9,7 +9,7 @@ go run github.com/bogusyogi/rightkit/right-stage@COMMIT right-stage.json
 An app calls it from the package step in its `.gate.toml`, before `tauri build`. `right-stage.json`, with paths relative to itself:
 
 - `clear`: folders emptied first, so nothing from an earlier build is packed.
-- `files`: each has `to` and either `from` (a file in the repository) or `url` with the download's `sha256`. For a file inside a `.tar.gz` or zip, add `member` and `fileSha256`. `systems` limits it to `macos`, `windows` or `linux`; `executable` makes it one.
+- `files`: each has `to` and either `from` (a file in the repository) or `url` with the download's `sha256`. For a file inside a `.tar.gz` or zip, add `member` and `fileSha256`; for a whole folder of it, `folder`, and `to` is then a folder too. `systems` limits it to `macos`, `windows` or `linux`; `executable` makes it one.
 - `lists`: a JSON file naming every other file in its folder with its size and SHA-256, after the `fields` given.
 
 - `helpers`: small Mac apps built from a Swift package (`package`, `product`, `archs`) into `to`, with `info` for their Info.plist, the app's own version from the JSON file `version`, `resources`, a provisioning `profile`, and `appIntents` for a module whose actions Shortcuts should offer. Name each one's place in the app under `bundle.macOS.files` for Tauri, and its entitlements in `right-package.json`.

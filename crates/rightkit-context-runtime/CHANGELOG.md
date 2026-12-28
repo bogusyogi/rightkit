@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2
 
 - Fixed: `blueprint export mermaid` ignored the word and wrote the HTML map. A word after `export` is now its format, and an unknown one is refused.
 
