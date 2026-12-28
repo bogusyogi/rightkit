@@ -199,8 +199,8 @@ fn make_enroll_entry(
         log_link: ZERO_HASH,
         signer: signer.id().clone(),
         pairing: Some(PairingProof {
-            transcript_hash: [0x22u8; 32],
-            confirm_tag: [0x33u8; 32],
+            nonce_new: [0x22u8; 16],
+            nonce_approver: [0x33u8; 16],
         }),
         signature: Vec::new(),
         subject_signature: Vec::new(),
@@ -374,7 +374,8 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
     let tmp = TempDir::new("full-lifecycle")?;
     let clock_val = Arc::new(AtomicI64::new(NOW_MS));
     let clock_ref = Arc::clone(&clock_val);
-    let clock = Arc::new(move || clock_ref.load(Ordering::SeqCst));
+    let clock: Arc<dyn Fn() -> i64 + Send + Sync> =
+        Arc::new(move || clock_ref.load(Ordering::SeqCst));
 
     let env = base_env(&tmp.path);
     let cfg = config_from_map(&env)?;
@@ -544,12 +545,12 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
             audience: PUBLIC_ORIGIN.to_owned(),
             expires_at: ch_exp,
         },
-    );
+    )?;
     let dev_sess_body = serde_json::to_vec(&serde_json::json!({
         "account": "alice",
         "device": d2.id().as_str(),
         "challenge": ch_hex,
-        "signature": HEXLOWER.encode(dev_sig.as_slice()),
+        "signature": HEXLOWER.encode(&dev_sig),
     }))?;
     let dev_sess_resp = send_http(
         addr,
@@ -1023,7 +1024,7 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
 async fn selfhost_enforces_body_caps_and_never_trusts_spoofed_cf_connecting_ip(
 ) -> core::result::Result<(), Box<dyn std::error::Error>> {
     let tmp = TempDir::new("security-guards")?;
-    let clock = Arc::new(|| NOW_MS);
+    let clock: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(|| NOW_MS);
 
     // 1. Default (SELFHOST_CLIENT_IP_HEADER unset): spoofed `cf-connecting-ip` MUST be ignored,
     //    so all claim attempts from 127.0.0.1 share one IP bucket and trip 429 after CLAIM_IP_PER_MIN.
