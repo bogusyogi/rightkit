@@ -3,7 +3,7 @@ name = "tauri-runtime-wry-consumer"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Gate consumer: builds tauri on the patched vendor/tauri-runtime-wry, as an app that pins it does, and runs that crate's own tests."
+description = "Gate consumer: builds tauri on the patched vendor/tauri-runtime-wry, as an app that pins it does."
 
 # Its own workspace, so that the patch never reaches the RightKit workspace.
 [workspace]

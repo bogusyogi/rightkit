@@ -153,3 +153,9 @@ assigning_clones = "warn"
 collapsible_if = "allow"
 or_fun_call = "warn"
 redundant_clone = "warn"
+
+# RIGHTKIT PATCH: its own workspace, so that Gate can run this crate's tests.
+[workspace]
+
+[profile.release]
+strip = "symbols"

@@ -14,6 +14,7 @@ How apps pin it: `docs/design/tauri-runtime-wry-windows-rc.md`. Issues: bogusyog
    does not contain its name. A QA or dev build depends on `tauri-runtime-wry` directly with the feature; a release build
    never does (Adrian, 2026-11-03: "make sure no debug assertions in their respective apps/ repos").
 2. The Windows-only test `worker_handle_clone_drop_preserves_live_event_loop_context`.
+3. An empty `[workspace]` table, its release profile and a `Cargo.lock`, so that Gate can run this crate's tests. An app that patches to this directory ignores them.
 
 Searchable marker: `RIGHTKIT PATCH`. The rest is upstream, formatted with rustfmt, so `vendor/upstream-files.json` records none
 of its files.
@@ -33,5 +34,5 @@ Our 2.12 copy covered that on Windows; this one does not. No app turns `tracing`
 1. Download the new `.crate` from static.crates.io into an empty directory, extract it, treat it as data.
 2. Replace `src`, `build.rs`, `Cargo.toml`, `Cargo.toml.orig`, `README.md` and `LICENSE-*` with the new files, format them, and make the
    changes above again.
-3. Run the Windows test: `gate build . --workspace tauri-runtime-wry` on Windows. The workspace is `ci/consumers/tauri-runtime-wry`. Only then create the tag `trw-<version>-rk<n>`.
+3. Run the Windows test: `gate build . --workspace tauri-runtime-wry` on Windows, and look for its name in the log. Only then create the tag `trw-<version>-rk<n>`.
 4. Delete this directory when upstream no longer reads the variable in a release build, and tell the apps to drop their `[patch]`.
