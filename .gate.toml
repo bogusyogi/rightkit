@@ -141,7 +141,7 @@ reads = ["scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "
 [[check]]
 id = "vault-sync-worker-packager"
 kind = "node"
-cmd = "node --test crates/rightkit-vault-sync-worker/scripts/package-worker.test.mjs crates/rightkit-vault-sync-worker/scripts/cf-deploy.test.mjs"
+cmd = "node --test crates/rightkit-vault-sync-worker/scripts/package-worker.test.mjs"
 reads = ["crates/rightkit-vault-sync-worker/scripts", "crates/rightkit-vault-sync-worker/migrations", "crates/rightkit-vault-sync-worker/Cargo.toml"]
 
 [workspace.host-tools]

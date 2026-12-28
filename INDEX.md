@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (306)
+## Rust crates (307)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -87,6 +87,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-child-process` | crates.io | 0.5.23 | 0.5.18 | not yet published | owned-processes | Ownership-safe child lifecycle, restart, and health primitives for Right Suite apps. |
 | `rightkit-clipboard` | crates.io | 0.1.3 | 0.1.2 | not yet published | clipboard | Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks. |
 | `rightkit-clipboard-history` | crates.io | 0.5.1 | 0.4.2 | not yet published | clipboard-history | Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets. |
+| `rightkit-cloudflare-setup` | crates.io | 0.1.0 | none recorded | never published |  | Shared Cloudflare Workers setup client: OAuth PKCE sign-in, SHA-256 verified bundle upload, D1/R2/Durable Objects provisioning, TURN key management, var updates, and ownership tagging without wrangler or Node. |
 | `rightkit-code-audit-commands` | crates.io | 0.3.0 | 0.2.0 | not yet published | code-audit-commands | Code audit command logic (audit, assurance, coverage, minimize, report, review, rules, verify) as library modules for a host CLI |
 | `rightkit-code-audit-engine` | crates.io | 0.2.2 | 0.2.1 | not yet published | code-audit-engine | Repository code audit engine: native providers, DAG and scheduler, evidence issuers, findings history and review runtime |
 | `rightkit-code-audit-provider-sdk` | crates.io | 0.1.2 | 0.1.1 | not yet published | code-audit-provider-sdk | Code audit provider SDK: provider registry, source and effect interfaces for audit providers |
