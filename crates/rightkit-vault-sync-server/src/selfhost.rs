@@ -5,27 +5,41 @@
 //!
 //! Security invariants:
 //! - Binds `127.0.0.1:8787` by default.
+//! - Holds an exclusive OS lock on `${SELFHOST_DATA_DIR}/.selfhost.lock` (`0o600` on Unix) for the
+//!   full server lifetime and enforces `0o700` on `${SELFHOST_DATA_DIR}`.
+//! - Refuses legacy multi-shard (`SHARD_COUNT != 1` or `shard-<N>.sqlite` for `N >= 1`) and
+//!   TypeScript `DirBlobStore` (`blobs/*.blob`, `blobs/*.key`) directories fail-closed.
 //! - The origin passed to [`SyncService`] is always `SELFHOST_PUBLIC_ORIGIN`, never derived from
 //!   the incoming `Host` header or request target.
 //! - Client IP comes from `SELFHOST_CLIENT_IP_HEADER` (last comma-separated entry) only when
-//!   explicitly configured, otherwise from the TCP peer address (`ConnectInfo<SocketAddr>`);
-//!   incoming `cf-connecting-ip` headers are never trusted by default.
+//!   explicitly configured, otherwise from the TCP peer address; incoming `cf-connecting-ip`
+//!   headers are never trusted by default.
 //! - Authentication, header checks, throttling, and admission run BEFORE reading the request body,
-//!   and body reads are strictly capped at `AdmittedRoute::max_body_bytes()`.
+//!   body reads are strictly capped at `AdmittedRoute::max_body_bytes()`, concurrent file uploads
+//!   are bounded by a semaphore (`503 server_busy`), and connections enforce header-read and idle
+//!   timeouts plus a bounded shutdown drain.
 
+use std::future::Future;
+use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::{to_bytes, Body};
+use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, State};
 use axum::response::Response;
+use axum::serve::{IncomingStream, Listener};
 use axum::Router;
 use http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode};
-use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
+use tokio::time::Sleep;
 
 use crate::auth::valid_name;
 use crate::blobs::FsBlobStore;
@@ -45,6 +59,13 @@ pub const MAX_COMPACT_HOURS: u64 = 24 * 31;
 pub const MIN_COMPACT_INTERVAL_MS: u64 = 100;
 pub const MAX_COMPACT_INTERVAL_MS: u64 = MAX_COMPACT_HOURS * 3_600 * 1_000;
 pub const MIN_SYNC_JWT_SECRET_LEN: usize = 32;
+pub const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const DEFAULT_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+pub const MAX_OPEN_CONNECTIONS: usize = 256;
+pub const MAX_CONCURRENT_FILE_UPLOADS: usize = 4;
+
+const LOCK_FILE_NAME: &str = ".selfhost.lock";
 
 /// Concrete native [`SyncService`] wired to SQLite, local filesystem blobs, and `ed25519-dalek`.
 pub type NativeSyncService = SyncService<SqliteSyncStore, DalekVerifier, FsBlobStore>;
@@ -88,6 +109,28 @@ pub struct SelfHostConfig {
     pub compact_every: Duration,
     pub client_ip_header: Option<String>,
     pub service: ServiceConfig,
+}
+
+/// Runtime tuning hooks for [`serve_with_options`] (defaults match production hardening).
+#[derive(Clone)]
+pub struct SelfHostOptions {
+    pub clock: ClockFn,
+    pub header_read_timeout: Duration,
+    pub idle_timeout: Duration,
+    pub max_open_connections: usize,
+    pub max_concurrent_file_uploads: usize,
+}
+
+impl Default for SelfHostOptions {
+    fn default() -> Self {
+        Self {
+            clock: Arc::new(system_now_ms),
+            header_read_timeout: DEFAULT_HEADER_READ_TIMEOUT,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            max_open_connections: MAX_OPEN_CONNECTIONS,
+            max_concurrent_file_uploads: MAX_CONCURRENT_FILE_UPLOADS,
+        }
+    }
 }
 
 /// Validate `SELFHOST_PUBLIC_ORIGIN`: bare origin (`https://...`, or `http://` for loopback
@@ -294,6 +337,18 @@ impl SelfHostConfig {
             ));
         }
 
+        if let Some(shards_raw) = get("SHARD_COUNT")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+        {
+            if shards_raw != "1" {
+                return Err(ConfigError::new(
+                    "SHARD_COUNT",
+                    "SHARD_COUNT must be 1; multi-shard databases are not supported",
+                ));
+            }
+        }
+
         let compact_every = if let Some(ms_raw) = get("SELFHOST_COMPACT_INTERVAL_MS")
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
@@ -347,14 +402,317 @@ impl SelfHostConfig {
     }
 }
 
+fn create_private_data_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| {
+                ServerError::Storage(format!("failed to create SELFHOST_DATA_DIR: {e}"))
+            })?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| {
+            ServerError::Storage(format!(
+                "failed to set permissions on SELFHOST_DATA_DIR: {e}"
+            ))
+        })?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| ServerError::Storage(format!("failed to create SELFHOST_DATA_DIR: {e}")))
+    }
+}
+
+fn is_legacy_multi_shard_file(name: &str) -> bool {
+    let Some(after_prefix) = name.strip_prefix("shard-") else {
+        return false;
+    };
+    let num_str = after_prefix
+        .strip_suffix(".sqlite")
+        .or_else(|| after_prefix.strip_suffix(".sqlite-wal"))
+        .or_else(|| after_prefix.strip_suffix(".sqlite-shm"));
+    let Some(digits) = num_str else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && digits.parse::<u64>().is_ok_and(|n| n >= 1)
+}
+
+fn validate_data_dir_layout(data_dir: &Path) -> Result<()> {
+    if data_dir.exists() {
+        let entries = std::fs::read_dir(data_dir).map_err(|e| {
+            ServerError::Storage(format!("failed to inspect SELFHOST_DATA_DIR: {e}"))
+        })?;
+        for entry_res in entries {
+            let entry = entry_res.map_err(|e| {
+                ServerError::Storage(format!("failed to inspect SELFHOST_DATA_DIR: {e}"))
+            })?;
+            if let Some(name) = entry.file_name().to_str() {
+                if is_legacy_multi_shard_file(name) {
+                    return Err(ServerError::Storage(format!(
+                        "multi-shard database `{name}` found in SELFHOST_DATA_DIR; only single-database shard-0.sqlite is supported"
+                    )));
+                }
+            }
+        }
+    }
+
+    let blobs_dir = data_dir.join("blobs");
+    if blobs_dir.exists() {
+        let entries = std::fs::read_dir(&blobs_dir)
+            .map_err(|e| ServerError::Storage(format!("failed to inspect blobs directory: {e}")))?;
+        for entry_res in entries {
+            let entry = entry_res.map_err(|e| {
+                ServerError::Storage(format!("failed to inspect blobs directory: {e}"))
+            })?;
+            if let Some(name) = entry.file_name().to_str() {
+                if name.ends_with(".blob") || name.ends_with(".key") {
+                    return Err(ServerError::Storage(format!(
+                        "legacy TypeScript DirBlobStore file `{name}` found in blobs/; incompatible with native FsBlobStore"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn acquire_data_dir_lock(data_dir: &Path) -> Result<std::fs::File> {
+    let lock_path = data_dir.join(LOCK_FILE_NAME);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let file = opts.open(&lock_path).map_err(|e| {
+        ServerError::Storage(format!("failed to open lock file {LOCK_FILE_NAME}: {e}"))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600)).map_err(
+            |e| {
+                ServerError::Storage(format!(
+                    "failed to set permissions on lock file {LOCK_FILE_NAME}: {e}"
+                ))
+            },
+        )?;
+    }
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(ServerError::Storage(format!(
+            "another rightkit-vault-sync-server process already holds {LOCK_FILE_NAME} in SELFHOST_DATA_DIR"
+        ))),
+        Err(std::fs::TryLockError::Error(e)) => Err(ServerError::Storage(format!(
+            "failed to acquire lock on {LOCK_FILE_NAME}: {e}"
+        ))),
+    }
+}
+
+/// Wrapper for TCP peer address exposed through [`ConnectInfo`] on [`GuardedListener`].
+#[derive(Clone, Copy, Debug)]
+struct PeerAddr(SocketAddr);
+
+struct GuardedListener {
+    listener: TcpListener,
+    slots: Arc<Semaphore>,
+    head_timeout: Duration,
+    idle_timeout: Duration,
+}
+
+impl GuardedListener {
+    fn new(
+        listener: TcpListener,
+        max_connections: usize,
+        head_timeout: Duration,
+        idle_timeout: Duration,
+    ) -> Self {
+        Self {
+            listener,
+            slots: Arc::new(Semaphore::new(max_connections.max(1))),
+            head_timeout,
+            idle_timeout,
+        }
+    }
+}
+
+impl Listener for GuardedListener {
+    type Io = GuardedIo;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (GuardedIo, SocketAddr) {
+        let Ok(permit) = Arc::clone(&self.slots).acquire_owned().await else {
+            return std::future::pending().await;
+        };
+        let (stream, addr) = Listener::accept(&mut self.listener).await;
+        (
+            GuardedIo::new(stream, permit, self.head_timeout, self.idle_timeout),
+            addr,
+        )
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
+impl Connected<IncomingStream<'_, GuardedListener>> for PeerAddr {
+    fn connect_info(stream: IncomingStream<'_, GuardedListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+struct HeadWatch {
+    deadline: Pin<Box<Sleep>>,
+    tail: Vec<u8>,
+}
+
+impl HeadWatch {
+    fn finished_by(&mut self, fresh: &[u8]) -> bool {
+        self.tail.extend_from_slice(fresh);
+        if self.tail.windows(4).any(|w| w == b"\r\n\r\n") {
+            return true;
+        }
+        let keep = self.tail.len().saturating_sub(3);
+        self.tail.drain(..keep);
+        false
+    }
+}
+
+struct GuardedIo {
+    inner: TcpStream,
+    _permit: OwnedSemaphorePermit,
+    head: Option<HeadWatch>,
+    idle: Pin<Box<Sleep>>,
+    idle_timeout: Duration,
+}
+
+impl GuardedIo {
+    fn new(
+        inner: TcpStream,
+        permit: OwnedSemaphorePermit,
+        head_timeout: Duration,
+        idle_timeout: Duration,
+    ) -> Self {
+        Self {
+            inner,
+            _permit: permit,
+            head: Some(HeadWatch {
+                deadline: Box::pin(tokio::time::sleep(head_timeout)),
+                tail: Vec::new(),
+            }),
+            idle: Box::pin(tokio::time::sleep(idle_timeout)),
+            idle_timeout,
+        }
+    }
+}
+
+impl AsyncRead for GuardedIo {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        if let Some(watch) = this.head.as_mut() {
+            if watch.deadline.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "request header timeout",
+                )));
+            }
+        }
+        if this.idle.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "connection idle timeout",
+            )));
+        }
+        let before = buf.filled().len();
+        let polled = Pin::new(&mut this.inner).poll_read(cx, buf);
+        if let Poll::Ready(Ok(())) = &polled {
+            if buf.filled().len() > before {
+                this.idle
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + this.idle_timeout);
+                if let (Some(watch), Some(fresh)) = (this.head.as_mut(), buf.filled().get(before..))
+                {
+                    if watch.finished_by(fresh) {
+                        this.head = None;
+                    }
+                }
+            }
+        }
+        polled
+    }
+}
+
+impl AsyncWrite for GuardedIo {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = &mut *self;
+        let polled = Pin::new(&mut this.inner).poll_write(cx, data);
+        if let Poll::Ready(Ok(n)) = &polled {
+            if *n > 0 {
+                this.idle
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + this.idle_timeout);
+            }
+        }
+        polled
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let this = &mut *self;
+        let polled = Pin::new(&mut this.inner).poll_write_vectored(cx, bufs);
+        if let Poll::Ready(Ok(n)) = &polled {
+            if *n > 0 {
+                this.idle
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + this.idle_timeout);
+            }
+        }
+        polled
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+}
+
 struct AppState {
     service: Arc<NativeSyncService>,
     public_origin: String,
     client_ip_header: Option<HeaderName>,
     clock: ClockFn,
+    upload_slots: Arc<Semaphore>,
 }
 
-/// Live handle to a started native self-host HTTP server and its scheduled housekeeping task.
+/// Live handle to a started native self-host HTTP server, its scheduled housekeeping task,
+/// and the exclusive lock on `SELFHOST_DATA_DIR`.
 pub struct RunningSelfHost {
     addr: SocketAddr,
     host: String,
@@ -363,6 +721,7 @@ pub struct RunningSelfHost {
     shutdown_tx: watch::Sender<bool>,
     server_task: JoinHandle<std::io::Result<()>>,
     housekeeping_task: JoinHandle<()>,
+    _lock_file: std::fs::File,
 }
 
 impl RunningSelfHost {
@@ -395,33 +754,81 @@ impl RunningSelfHost {
             .map_err(|e| ServerError::Storage(format!("housekeeping task failed: {e}")))?
     }
 
-    /// Stop accepting new connections, cancel the housekeeping loop, drain in-flight requests,
-    /// and checkpoint the SQLite WAL cleanly.
+    /// Stop accepting new connections, cancel the housekeeping loop, drain in-flight requests
+    /// (bounded to [`DEFAULT_SHUTDOWN_DRAIN_TIMEOUT`]), checkpoint SQLite WAL, and release the
+    /// directory lock.
     pub async fn shutdown(self) -> Result<()> {
-        let _ = self.shutdown_tx.send(true);
-        let _ = self.housekeeping_task.await;
-        let server_outcome = self
-            .server_task
+        self.shutdown_with_timeout(DEFAULT_SHUTDOWN_DRAIN_TIMEOUT)
             .await
-            .map_err(|e| ServerError::Storage(format!("http server task failed: {e}")))?;
-        server_outcome.map_err(|e| ServerError::Storage(format!("http server error: {e}")))?;
-        let svc = Arc::clone(&self.service);
-        tokio::task::spawn_blocking(move || svc.store().flush())
+    }
+
+    /// Same as [`Self::shutdown`], with a custom bounded drain timeout (for deterministic tests).
+    pub async fn shutdown_with_timeout(self, drain_timeout: Duration) -> Result<()> {
+        let Self {
+            service,
+            shutdown_tx,
+            mut server_task,
+            housekeeping_task,
+            _lock_file,
+            ..
+        } = self;
+
+        let _ = shutdown_tx.send(true);
+        let _ = housekeeping_task.await;
+
+        match tokio::time::timeout(drain_timeout, &mut server_task).await {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(err))) => {
+                drop(_lock_file);
+                return Err(ServerError::Storage(format!("http server error: {err}")));
+            }
+            Ok(Err(err)) => {
+                drop(_lock_file);
+                return Err(ServerError::Storage(format!(
+                    "http server task failed: {err}"
+                )));
+            }
+            Err(_) => {
+                server_task.abort();
+                let _ = server_task.await;
+            }
+        }
+
+        let svc = Arc::clone(&service);
+        let flush_res = tokio::task::spawn_blocking(move || svc.store().flush())
             .await
-            .map_err(|e| ServerError::Storage(format!("sqlite flush task failed: {e}")))??;
-        Ok(())
+            .map_err(|e| ServerError::Storage(format!("sqlite flush task failed: {e}")))?;
+        drop(_lock_file);
+        flush_res
     }
 }
 
 /// Open storage (`shard-0.sqlite` + `blobs/`), bind the HTTP listener, and start scheduled housekeeping.
 pub async fn serve(config: SelfHostConfig) -> Result<RunningSelfHost> {
-    serve_with_clock(config, Arc::new(system_now_ms)).await
+    serve_with_options(config, SelfHostOptions::default()).await
 }
 
 /// Same as [`serve`], with an injectable wall-clock source for deterministic testing.
 pub async fn serve_with_clock(config: SelfHostConfig, clock: ClockFn) -> Result<RunningSelfHost> {
-    std::fs::create_dir_all(&config.data_dir)
-        .map_err(|e| ServerError::Storage(format!("failed to create SELFHOST_DATA_DIR: {e}")))?;
+    serve_with_options(
+        config,
+        SelfHostOptions {
+            clock,
+            ..SelfHostOptions::default()
+        },
+    )
+    .await
+}
+
+/// Same as [`serve`], with configurable clock, connection timeouts, and concurrency caps.
+pub async fn serve_with_options(
+    config: SelfHostConfig,
+    opts: SelfHostOptions,
+) -> Result<RunningSelfHost> {
+    validate_data_dir_layout(&config.data_dir)?;
+    create_private_data_dir(&config.data_dir)?;
+    let lock_file = acquire_data_dir_lock(&config.data_dir)?;
+
     let db_path = config.data_dir.join("shard-0.sqlite");
     let blobs_dir = config.data_dir.join("blobs");
 
@@ -442,25 +849,32 @@ pub async fn serve_with_clock(config: SelfHostConfig, clock: ClockFn) -> Result<
             None => None,
         };
 
-    let listener = TcpListener::bind((config.host.as_str(), config.port))
+    let raw_listener = TcpListener::bind((config.host.as_str(), config.port))
         .await
         .map_err(|e| ServerError::Storage(format!("failed to bind listener: {e}")))?;
-    let addr = listener
+    let addr = raw_listener
         .local_addr()
         .map_err(|e| ServerError::Storage(format!("failed to inspect bound address: {e}")))?;
+    let listener = GuardedListener::new(
+        raw_listener,
+        opts.max_open_connections,
+        opts.header_read_timeout,
+        opts.idle_timeout,
+    );
 
     let state = Arc::new(AppState {
         service: Arc::clone(&service),
         public_origin: config.public_origin,
         client_ip_header,
-        clock: Arc::clone(&clock),
+        clock: Arc::clone(&opts.clock),
+        upload_slots: Arc::new(Semaphore::new(opts.max_concurrent_file_uploads.max(1))),
     });
 
     let (shutdown_tx, server_shutdown_rx) = watch::channel(false);
     let mut sched_shutdown_rx = shutdown_tx.subscribe();
 
     let sched_service = Arc::clone(&service);
-    let sched_clock = Arc::clone(&clock);
+    let sched_clock = Arc::clone(&opts.clock);
     let compact_every = config.compact_every;
     let housekeeping_task = tokio::spawn(async move {
         let mut timer = tokio::time::interval(compact_every);
@@ -503,7 +917,7 @@ pub async fn serve_with_clock(config: SelfHostConfig, clock: ClockFn) -> Result<
     let server_task = tokio::spawn(async move {
         axum::serve(
             listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
+            app.into_make_service_with_connect_info::<PeerAddr>(),
         )
         .with_graceful_shutdown(async move {
             wait_shutdown(&mut shutdown_for_server).await;
@@ -515,10 +929,11 @@ pub async fn serve_with_clock(config: SelfHostConfig, clock: ClockFn) -> Result<
         addr,
         host: config.host,
         service,
-        clock,
+        clock: opts.clock,
         shutdown_tx,
         server_task,
         housekeeping_task,
+        _lock_file: lock_file,
     })
 }
 
@@ -599,7 +1014,7 @@ fn into_axum_response(resp: HttpResponse) -> Response {
 
 async fn handle_axum_request(
     State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(PeerAddr(peer)): ConnectInfo<PeerAddr>,
     req: Request<Body>,
 ) -> Response {
     let (parts, body) = req.into_parts();
@@ -670,6 +1085,24 @@ async fn handle_axum_request(
             state.service.apply_cors(&mut resp, &cors);
             return into_axum_response(resp);
         }
+    };
+
+    // Bound concurrent buffered file uploads before reading up to MAX_FILE_BYTES (50 MiB).
+    let _upload_permit = if matches!(admitted, AdmittedRoute::PutFile { .. }) {
+        match Arc::clone(&state.upload_slots).try_acquire_owned() {
+            Ok(permit) => Some(permit),
+            Err(_) => {
+                let mut resp = HttpResponse::from_error(&ServerError::Refused {
+                    status: 503,
+                    code: "server_busy",
+                    message: "too many concurrent file uploads; retry shortly",
+                });
+                state.service.apply_cors(&mut resp, &cors);
+                return into_axum_response(resp);
+            }
+        }
+    } else {
+        None
     };
 
     // Phase 2: Bounded body read strictly capped at `admitted.max_body_bytes()`.

@@ -224,9 +224,31 @@ fn ensure_v1_compat_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// SQLite `PRAGMA user_version` for the `0001`..`0005` schema supported by this binary.
+pub const SQLITE_SCHEMA_VERSION: i32 = 5;
+
 /// SQLite-backed [`SyncStore`] for the native self-host carrier.
 pub struct SqliteSyncStore {
     conn: Mutex<Connection>,
+}
+
+fn initialize_schema(conn: &Connection) -> Result<()> {
+    let user_version: i32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    if user_version > SQLITE_SCHEMA_VERSION {
+        return Err(ServerError::Storage(format!(
+            "database schema version {user_version} is newer than supported version {SQLITE_SCHEMA_VERSION}"
+        )));
+    }
+    conn.execute_batch(SCHEMA_V2_LOG_SQL)
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    ensure_v1_compat_columns(conn)?;
+    if user_version < SQLITE_SCHEMA_VERSION {
+        conn.execute_batch(&format!("PRAGMA user_version = {SQLITE_SCHEMA_VERSION};"))
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+    }
+    Ok(())
 }
 
 impl SqliteSyncStore {
@@ -238,9 +260,7 @@ impl SqliteSyncStore {
         let conn = opts
             .open_writer()
             .map_err(|e| ServerError::Storage(e.to_string()))?;
-        conn.execute_batch(SCHEMA_V2_LOG_SQL)
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        ensure_v1_compat_columns(&conn)?;
+        initialize_schema(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -249,9 +269,7 @@ impl SqliteSyncStore {
     /// Open an in-memory SQLite database with the `0001`..`0005` schema (for tests).
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory().map_err(|e| ServerError::Storage(e.to_string()))?;
-        conn.execute_batch(SCHEMA_V2_LOG_SQL)
-            .map_err(|e| ServerError::Storage(e.to_string()))?;
-        ensure_v1_compat_columns(&conn)?;
+        initialize_schema(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -5660,6 +5678,28 @@ mod tests {
             4
         );
         svc.store().flush()?;
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_refuses_newer_schema_user_version(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let temp = TempDbDir::new("newer-schema-version")?;
+        let db_path = temp.db_path();
+        {
+            let raw = Connection::open(&db_path)?;
+            raw.execute_batch("PRAGMA user_version = 99;")?;
+        }
+        let err = match SqliteSyncStore::open(&db_path) {
+            Ok(_) => return Err("expected newer schema version to be refused".into()),
+            Err(e) => e,
+        };
+        let msg = err.to_string();
+        assert!(msg.contains("99"), "expected version 99 in error: {msg}");
+        assert!(
+            msg.contains(&SQLITE_SCHEMA_VERSION.to_string()),
+            "expected supported version in error: {msg}"
+        );
         Ok(())
     }
 }

@@ -26,9 +26,9 @@ use rightkit_vault_sync::{
     RosterEntry, SessionChallenge, SignedCheckpoint, SignedOp, ZERO_HASH,
 };
 use rightkit_vault_sync_server::{
-    mint_device_token, parse_public_origin, serve_selfhost_with_clock, SelfHostConfig,
-    CLAIM_IP_PER_MIN, DEFAULT_COMPACT_HOURS, DEFAULT_SELFHOST_HOST, DEFAULT_SELFHOST_PORT,
-    PAIR_TTL_MS,
+    mint_device_token, parse_public_origin, serve_selfhost_with_clock, serve_selfhost_with_options,
+    ClockFn, SelfHostConfig, SelfHostOptions, CLAIM_IP_PER_MIN, DEFAULT_COMPACT_HOURS,
+    DEFAULT_SELFHOST_HOST, DEFAULT_SELFHOST_PORT, PAIR_TTL_MS,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -393,7 +393,7 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
         serde_json::json!({
             "ok": true,
             "protocol": "rightkit-sync-http/1",
-            "max_save_records": 40,
+            "max_save_records": 35,
         })
     );
     let h1_post = send_http(addr, "POST", "/v1/sync/health", &[], &[]).await?;
@@ -401,10 +401,12 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
 
     let h2 = send_http(addr, "GET", "/v2/sync/health", &[], &[]).await?;
     assert_eq!(h2.status, 200);
+    let h2_json = h2.json()?;
     assert_eq!(
-        h2.json()?.get("protocol"),
+        h2_json.get("protocol"),
         Some(&serde_json::json!("rightkit-sync-v2/1"))
     );
+    assert_eq!(h2_json.get("max_push_ops"), Some(&serde_json::json!(35)));
 
     // 2. Strict CORS preflight and origin allowlist (never reflects unknown or API's own origin).
     let preflight = send_http(
@@ -1194,5 +1196,278 @@ async fn selfhost_enforces_body_caps_and_never_trusts_spoofed_cf_connecting_ip(
     .await?;
     assert_eq!(ok_client2.status, 401);
     running2.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selfhost_refuses_legacy_multi_shard_and_ts_dir_blob_store(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let clock: ClockFn = Arc::new(|| NOW_MS);
+
+    // 1. SHARD_COUNT != 1 refused at config validation.
+    let tmp_cfg = TempDir::new("shard-count-cfg")?;
+    let mut env_shards = base_env(&tmp_cfg.path);
+    env_shards.insert("SHARD_COUNT".to_owned(), "4".to_owned());
+    let cfg_err = config_from_map(&env_shards)
+        .err()
+        .ok_or("expected SHARD_COUNT=4 refusal")?;
+    assert_eq!(cfg_err.setting, "SHARD_COUNT");
+
+    // 2. Existing `shard-1.sqlite` in SELFHOST_DATA_DIR refused on startup.
+    let tmp_shard = TempDir::new("legacy-shard-file")?;
+    std::fs::write(tmp_shard.path.join("shard-1.sqlite"), b"")?;
+    let shard_err = match serve_selfhost_with_clock(
+        config_from_map(&base_env(&tmp_shard.path))?,
+        Arc::clone(&clock),
+    )
+    .await
+    {
+        Ok(_) => return Err("expected shard-1.sqlite to be refused".into()),
+        Err(e) => e,
+    };
+    assert!(
+        shard_err.to_string().contains("shard-1.sqlite"),
+        "unexpected error: {shard_err}"
+    );
+
+    // 3. Existing TS DirBlobStore `blobs/abc.blob` refused on startup.
+    let tmp_blob = TempDir::new("legacy-ts-blob")?;
+    std::fs::create_dir_all(tmp_blob.path.join("blobs"))?;
+    std::fs::write(tmp_blob.path.join("blobs/abc.blob"), b"old")?;
+    let blob_err = match serve_selfhost_with_clock(
+        config_from_map(&base_env(&tmp_blob.path))?,
+        Arc::clone(&clock),
+    )
+    .await
+    {
+        Ok(_) => return Err("expected blobs/abc.blob to be refused".into()),
+        Err(e) => e,
+    };
+    assert!(
+        blob_err.to_string().contains("abc.blob"),
+        "unexpected error: {blob_err}"
+    );
+
+    // 4. Existing TS DirBlobStore `blobs/abc.key` refused on startup.
+    let tmp_key = TempDir::new("legacy-ts-key")?;
+    std::fs::create_dir_all(tmp_key.path.join("blobs"))?;
+    std::fs::write(tmp_key.path.join("blobs/abc.key"), b"old")?;
+    let key_err =
+        match serve_selfhost_with_clock(config_from_map(&base_env(&tmp_key.path))?, clock).await {
+            Ok(_) => return Err("expected blobs/abc.key to be refused".into()),
+            Err(e) => e,
+        };
+    assert!(
+        key_err.to_string().contains("abc.key"),
+        "unexpected error: {key_err}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selfhost_exclusive_lock_blocks_second_server_until_shutdown(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("exclusive-lock")?;
+    let env = base_env(&tmp.path);
+    let clock: ClockFn = Arc::new(|| NOW_MS);
+
+    let running1 = serve_selfhost_with_clock(config_from_map(&env)?, Arc::clone(&clock)).await?;
+
+    // Second server targeting the exact same SELFHOST_DATA_DIR MUST fail immediately.
+    let lock_err = match serve_selfhost_with_clock(config_from_map(&env)?, Arc::clone(&clock)).await
+    {
+        Ok(_) => return Err("expected second server on locked data_dir to fail".into()),
+        Err(e) => e,
+    };
+    assert!(
+        lock_err.to_string().contains(".selfhost.lock"),
+        "expected lock error naming .selfhost.lock, got: {lock_err}"
+    );
+
+    // After the first server shuts down, a fresh server acquires the lock cleanly.
+    running1.shutdown().await?;
+    let running2 = serve_selfhost_with_clock(config_from_map(&env)?, clock).await?;
+    let health = send_http(running2.addr(), "GET", "/v2/sync/health", &[], &[]).await?;
+    assert_eq!(health.status, 200);
+    running2.shutdown().await?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selfhost_enforces_private_unix_permissions(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = TempDir::new("unix-perms")?;
+    let env = base_env(&tmp.path);
+    let clock: ClockFn = Arc::new(|| NOW_MS);
+    let running = serve_selfhost_with_clock(config_from_map(&env)?, clock).await?;
+    let addr = running.addr();
+
+    // Claim owner and upload one sealed file so blob subdirs, blob file, and `.commit-order` exist.
+    let d1 = DeviceKeys::generate()?;
+    let root = RosterEntry::bootstrap("alice", &d1);
+    let claim_auth = format!("Claim {CLAIM_SECRET}");
+    let claim = send_http(
+        addr,
+        "POST",
+        "/v2/owner/claim",
+        &[
+            ("Authorization", &claim_auth),
+            ("Content-Type", "application/json"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?,
+    )
+    .await?;
+    assert_eq!(claim.status, 201);
+    let tok = claim
+        .json()?
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing claim token")?
+        .to_owned();
+    let auth = format!("Bearer {tok}");
+
+    let file_id = "0123456789abcdef0123456789abcdef";
+    let body = b"private-mode-blob-payload".to_vec();
+    let sha = HEXLOWER.encode(Sha256::digest(&body).as_slice());
+    let up = send_http(
+        addr,
+        "POST",
+        &format!("/v2/files/{file_id}"),
+        &[
+            ("Authorization", &auth),
+            ("Content-Length", &body.len().to_string()),
+            ("x-rightkit-sha256", &sha),
+        ],
+        &body,
+    )
+    .await?;
+    assert_eq!(up.status, 200);
+
+    let mode_of = |p: &std::path::Path| -> core::result::Result<u32, Box<dyn std::error::Error>> {
+        Ok(std::fs::metadata(p)?.permissions().mode() & 0o777)
+    };
+    assert_eq!(mode_of(&tmp.path)?, 0o700);
+    assert_eq!(mode_of(&tmp.path.join("blobs"))?, 0o700);
+    assert_eq!(mode_of(&tmp.path.join("blobs/ward/alice/v2-files"))?, 0o700);
+    assert_eq!(mode_of(&tmp.path.join(".selfhost.lock"))?, 0o600);
+    assert_eq!(mode_of(&tmp.path.join("blobs/.commit-order"))?, 0o600);
+    assert_eq!(
+        mode_of(
+            &tmp.path
+                .join(format!("blobs/ward/alice/v2-files/{file_id}"))
+        )?,
+        0o600
+    );
+
+    running.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selfhost_enforces_header_timeout_bounded_shutdown_drain_and_upload_concurrency_cap(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("timeouts-and-cap")?;
+    let env = base_env(&tmp.path);
+    let clock: ClockFn = Arc::new(|| NOW_MS);
+    let running = serve_selfhost_with_options(
+        config_from_map(&env)?,
+        SelfHostOptions {
+            clock,
+            header_read_timeout: Duration::from_millis(200),
+            idle_timeout: Duration::from_secs(5),
+            max_open_connections: 16,
+            max_concurrent_file_uploads: 1,
+        },
+    )
+    .await?;
+    let addr = running.addr();
+
+    // 1. Slow client sending an incomplete HTTP request head is closed once header_read_timeout fires.
+    let mut slow = TcpStream::connect(addr).await?;
+    slow.write_all(b"GET /v2/sync/health HTTP/1.1\r\n").await?;
+    slow.flush().await?;
+    let mut slow_buf = Vec::new();
+    let slow_res = tokio::time::timeout(Duration::from_secs(2), slow.read_to_end(&mut slow_buf))
+        .await
+        .map_err(|_| "slow header client was not closed within timeout")?;
+    // Either EOF (0 bytes) or connection reset proves the server closed the stalled socket.
+    if let Ok(n) = slow_res {
+        assert_eq!(n, 0);
+    }
+
+    // 2. Claim owner, then stall upload #1 mid-body holding the single upload permit -> upload #2 gets 503 server_busy!
+    let d1 = DeviceKeys::generate()?;
+    let root = RosterEntry::bootstrap("alice", &d1);
+    let claim_auth = format!("Claim {CLAIM_SECRET}");
+    let claim = send_http(
+        addr,
+        "POST",
+        "/v2/owner/claim",
+        &[
+            ("Authorization", &claim_auth),
+            ("Content-Type", "application/json"),
+        ],
+        &serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?,
+    )
+    .await?;
+    assert_eq!(claim.status, 201);
+    let tok = claim
+        .json()?
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing claim token")?
+        .to_owned();
+    let auth = format!("Bearer {tok}");
+
+    let mut stalled_upload = TcpStream::connect(addr).await?;
+    let dummy_sha = HEXLOWER.encode([0x55u8; 32].as_slice());
+    let partial_req = format!(
+        "POST /v2/files/11111111111111111111111111111111 HTTP/1.1\r\n\
+         Host: {addr}\r\n\
+         Authorization: {auth}\r\n\
+         Content-Length: 100\r\n\
+         x-rightkit-sha256: {dummy_sha}\r\n\
+         Connection: close\r\n\r\n\
+         0123456789"
+    );
+    stalled_upload.write_all(partial_req.as_bytes()).await?;
+    stalled_upload.flush().await?;
+    // Give upload #1 time to pass admission and enter `to_bytes` holding the single upload permit.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let body2 = b"second-upload-while-saturated".to_vec();
+    let sha2 = HEXLOWER.encode(Sha256::digest(&body2).as_slice());
+    let busy = send_http(
+        addr,
+        "POST",
+        "/v2/files/22222222222222222222222222222222",
+        &[
+            ("Authorization", &auth),
+            ("Content-Length", &body2.len().to_string()),
+            ("x-rightkit-sha256", &sha2),
+        ],
+        &body2,
+    )
+    .await?;
+    assert_eq!(busy.status, 503);
+    assert_eq!(
+        busy.json()?.pointer("/error/code"),
+        Some(&serde_json::json!("server_busy"))
+    );
+
+    // 3. Shutdown while `stalled_upload` is still open finishes cleanly within the bounded drain timeout.
+    let started = std::time::Instant::now();
+    running
+        .shutdown_with_timeout(Duration::from_millis(250))
+        .await?;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "bounded shutdown drain took too long: {:?}",
+        started.elapsed()
+    );
+    drop(stalled_upload);
     Ok(())
 }

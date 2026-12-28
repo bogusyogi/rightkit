@@ -45,9 +45,11 @@ pub use error::{Result, ServerError};
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub use selfhost::{
     parse_public_origin, serve as serve_selfhost, serve_with_clock as serve_selfhost_with_clock,
-    system_now_ms, ClockFn, ConfigError, NativeSyncService, RunningSelfHost, SelfHostConfig,
-    DEFAULT_COMPACT_HOURS, DEFAULT_SELFHOST_HOST, DEFAULT_SELFHOST_PORT, MAX_COMPACT_HOURS,
-    MIN_SYNC_JWT_SECRET_LEN,
+    serve_with_options as serve_selfhost_with_options, system_now_ms, ClockFn, ConfigError,
+    NativeSyncService, RunningSelfHost, SelfHostConfig, SelfHostOptions, DEFAULT_COMPACT_HOURS,
+    DEFAULT_HEADER_READ_TIMEOUT, DEFAULT_IDLE_TIMEOUT, DEFAULT_SELFHOST_HOST,
+    DEFAULT_SELFHOST_PORT, DEFAULT_SHUTDOWN_DRAIN_TIMEOUT, MAX_COMPACT_HOURS,
+    MAX_CONCURRENT_FILE_UPLOADS, MAX_OPEN_CONNECTIONS, MIN_SYNC_JWT_SECRET_LEN,
 };
 pub use service::{
     apply_cors_headers, eval_cors_plan, is_within_quota_rank, parse_allowed_origin,
@@ -71,10 +73,10 @@ pub use service::{
     RATE_WINDOW_MS, RECOVERY_BUNDLE_MAX_CHARS, RECOVERY_CHALLENGE_TTL_MS, RECOVERY_ENROLL_BYTES,
     RECOVERY_IP_PER_MIN, RECOVERY_MAX_STATEMENTS, RECOVERY_MAX_STEP, RECOVERY_META_BYTES,
     RECOVERY_REGISTER_BYTES, RECOVERY_SESSION_TTL_MS, RECOVERY_SMALL_BODY_BYTES,
-    RECOVERY_STATEMENT_BYTES, ROSTER_POST_MAX_BODY_BYTES,
+    RECOVERY_STATEMENT_BYTES, ROSTER_POST_MAX_BODY_BYTES, SINGLE_OWNER_FREE_MAX_PUSH_OPS,
 };
 #[cfg(feature = "sqlite")]
-pub use sqlite::SqliteSyncStore;
+pub use sqlite::{SqliteSyncStore, SQLITE_SCHEMA_VERSION};
 pub use store::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, encode_stored_op_meta, AdmissionSnapshot,
     AppendRosterResult, AppendRowResult, CallerDeviceState, CallerGuard, CheckpointDeviceState,

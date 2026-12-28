@@ -42,6 +42,7 @@ pub const PROTOCOL_V2: &str = "rightkit-sync-v2/1";
 pub const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
 pub const MAX_BATCH: usize = 100;
 pub const DEFAULT_MAX_PUSH_OPS: usize = 40;
+pub const SINGLE_OWNER_FREE_MAX_PUSH_OPS: usize = 35;
 pub const MAX_LOG_PAGE: usize = 200;
 pub const MAX_ROSTER_PAGE: usize = 200;
 pub const MAX_ROSTER_ENTRY_BYTES: usize = 8 * 1024;
@@ -144,16 +145,6 @@ impl ServiceConfig {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .collect();
-        let max_push_ops = get("MAX_SAVE_RECORDS")
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(DEFAULT_MAX_PUSH_OPS);
-        let storage_cap_bytes = get("ACCOUNT_STORAGE_CAP_BYTES")
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(DEFAULT_STORAGE_CAP_BYTES);
-        let file_cap_bytes = get("FILE_STORAGE_CAP_BYTES")
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&n| n >= 1)
-            .unwrap_or(DEFAULT_FILE_STORAGE_CAP_BYTES);
         let single_owner = match get("DEPLOYMENT_MODE").as_deref().map(str::trim) {
             None | Some("") | Some("multi-tenant") => false,
             Some("single-owner") => true,
@@ -163,6 +154,25 @@ impl ServiceConfig {
                 ))
             }
         };
+        let paid_plan = matches!(get("CF_PLAN").as_deref().map(str::trim), Some("paid"));
+        let default_max_push_ops = if paid_plan {
+            MAX_BATCH
+        } else if single_owner {
+            SINGLE_OWNER_FREE_MAX_PUSH_OPS
+        } else {
+            DEFAULT_MAX_PUSH_OPS
+        };
+        let max_push_ops = get("MAX_SAVE_RECORDS")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(default_max_push_ops);
+        let storage_cap_bytes = get("ACCOUNT_STORAGE_CAP_BYTES")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_STORAGE_CAP_BYTES);
+        let file_cap_bytes = get("FILE_STORAGE_CAP_BYTES")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(DEFAULT_FILE_STORAGE_CAP_BYTES);
         let web_origins = parse_web_origins(get("WEB_ORIGINS").as_deref(), single_owner);
         let owner_account_id = get("OWNER_ACCOUNT_ID")
             .map(|v| v.trim().to_owned())
@@ -12178,6 +12188,34 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(&bad_method.body)?.pointer("/error/code"),
             Some(&serde_json::json!("method_not_allowed"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn max_push_ops_defaults_follow_deployment_mode_and_plan(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let single_free = ServiceConfig::from_env_lookup(|k| match k {
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            _ => None,
+        })?;
+        assert_eq!(single_free.effective_max_push_ops(), 35);
+
+        let multi_free = ServiceConfig::from_env_lookup(|_| None)?;
+        assert_eq!(multi_free.effective_max_push_ops(), 40);
+
+        let single_paid = ServiceConfig::from_env_lookup(|k| match k {
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            "CF_PLAN" => Some("paid".to_owned()),
+            _ => None,
+        })?;
+        assert_eq!(single_paid.effective_max_push_ops(), 100);
+
+        let explicit = ServiceConfig::from_env_lookup(|k| match k {
+            "DEPLOYMENT_MODE" => Some("single-owner".to_owned()),
+            "MAX_SAVE_RECORDS" => Some("22".to_owned()),
+            _ => None,
+        })?;
+        assert_eq!(explicit.effective_max_push_ops(), 22);
         Ok(())
     }
 }
