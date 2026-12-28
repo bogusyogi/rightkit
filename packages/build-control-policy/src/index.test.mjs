@@ -272,6 +272,16 @@ test('Orthic public remotes fail dynamic work closed when policy is absent, wron
   }
 });
 
+test('a git that does not answer in time never makes a public repository private', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rightkit-hook-slow-git-'));
+  try {
+    await setOrigin(root);
+    assert.match(githubActionsOnlyViolation('pnpm test', { cwd: root, environment: {}, gitTimeoutMs: 1 }) ?? 'allowed', /^github-actions-only:/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('only owning repository origin determines public policy', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rightkit-hook-origin-'));
   try {

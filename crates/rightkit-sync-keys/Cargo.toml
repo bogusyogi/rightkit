@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-sync-keys"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "End-to-end sync key management for Right Suite apps: account data key, versioned rotation, per-zone key derivation, OS credential storage, and device-approval key transfer (X25519 + short code + AEAD)."
@@ -25,6 +25,8 @@ runtime = [
     "dep:rightkit-time",
     "dep:serde_json",
 ]
+# `membership` module: this computer's place on the list of a single-owner sync server, for a host's `hosted`, `join` and `enrol`.
+membership = ["runtime", "dep:rightkit-vault-sync", "dep:serde", "zeroize/serde"]
 # `report` module: the `sync.status` and `sync.drive.check` answers read back, for a command line.
 report = ["dep:serde_json", "dep:rightkit-app-cli"]
 
@@ -33,6 +35,8 @@ rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-identity = { version = "0.1.1", path = "../rightkit-identity" }
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-sync = { version = "0.4.8", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
+rightkit-vault-sync = { version = "0.2.1", path = "../rightkit-vault-sync", default-features = false, features = ["sync-store"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
