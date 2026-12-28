@@ -41,6 +41,10 @@ actor RecordingComputerClient: ComputerClient {
     }
     func spotCurrent(peer: Peer) async throws -> SpotTakeover? { takeover }
     func renewActivityLease(peer: Peer) async {}
+    func offered(peer: Peer) async -> ComputerOffer {
+        calls.append("offered")
+        return ComputerOffer(desktop: true, terminal: true)
+    }
     func browserPending(peer: Peer) async throws -> [BrowserRequest] { [] }
     func browserSessions(peer: Peer) async throws -> [BrowserSession] { [] }
     func browserChallenge(peer: Peer, id: String) async throws -> String { throw CancellationError() }
@@ -95,12 +99,12 @@ final class ComputerUpkeepTests: XCTestCase {
         XCTAssertNil(feed.offeredAdmin)
     }
 
-    func testPullingReadsTheChatsThenWhatWasSent() async {
+    func testPullingReadsTheChatsThenTheOfferThenWhatWasSent() async {
         let client = RecordingComputerClient()
         let feed = ComputerFeed(peer: peer, store: store, pickupFailed: "failed")
         await feed.pullToRefresh(client: client, locked: { false })
         let calls = await client.calls
-        XCTAssertEqual(calls, ["chats", "received"])
+        XCTAssertEqual(calls, ["chats", "offered", "received"])
     }
 }
 

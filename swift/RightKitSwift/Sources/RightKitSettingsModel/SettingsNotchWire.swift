@@ -155,10 +155,13 @@ public struct SettingsWindowShortcut: Decodable, Sendable, Equatable, Identifiab
 public struct SettingsWindowManagement: Decodable, Sendable, Equatable {
     public var enabled: Bool?
     public var actions: [SettingsWindowShortcut]?
+    /// The display sleep shortcut.
+    public var displayOff: SettingsHotkeyState?
 
-    public init(enabled: Bool? = nil, actions: [SettingsWindowShortcut]? = nil) {
+    public init(enabled: Bool? = nil, actions: [SettingsWindowShortcut]? = nil, displayOff: SettingsHotkeyState? = nil) {
         self.enabled = enabled
         self.actions = actions
+        self.displayOff = displayOff
     }
 }
 

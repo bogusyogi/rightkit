@@ -1,5 +1,32 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- Fixed (`RightKitSystem`): the private IOHID thermal calls are looked up at run time, so a macOS without one of them no longer stops the app from starting. There are then no thermal readings, and `report` hears `hid_thermal.unavailable` with the missing name. Not compiled.
+- Fixed (`RightKitWindowControl`): `RightKitZoomButtonMaximizer` bounds each Accessibility call by what is left of its 120 ms, and reports a click that ran over (`report:`, else the system log). What a click does is unchanged. Not compiled.
+- Fixed (`RightKitRemoteDesktopHost`): the picture comes back after the Mac is unlocked. The bridge watches the console lock for the whole session, not only while capture runs. A session that starts on a locked Mac waits for the unlock. Secure keyboard entry is not forwarded: the protocol has no message for it. Not compiled for macOS.
+- Fixed (`RightKitRemoteDesktopViewer`, `RightKitMeshLink`): after a decode failure, a layout change or a lost path the viewer asks the computer for a keyframe (`requestKeyframe`), again each second until one decodes, and does not call the old picture live meanwhile.
+- Fixed (`RightKitRemoteTerminal`): a terminal that arrives after its screen closed is closed.
+- Fixed (`RightKitApprovals`): `RemoteGatewayPolicy.protectedKeys` lists `transcriptArchive`.
+- Breaking (`RightKitMeshClient`): `ComputerClient.offered(peer:)` and `ComputerOffer` replace `desktopOffered` and `terminalOffered`, so a refresh makes one `phone.hello` call, and the path shows online before it.
+- Fixed (`RightKitLauncher`): search by meaning reads and writes its texts once per launcher opening, off the main actor, and builds rows only for what was found. A query that a name answers sends nothing. Private clips are not sent.
+- Fixed (package tests): `CRightKitMeshFFITestStub` defines `rkmesh_desk_start`, `rkmesh_desk_next` and `rkmesh_desk_command`.
+- Added (`RightKitSystem`, `RightKitSettingsModel`): `RightKitDisplayOff` follows `screensDidSleep`/`screensDidWake` and reports `observedOff`, `notObserved` and `woke` after `requested`; `SettingsWindowManagement.displayOff`. Not compiled.
+- Added (`RightKitRemoteDesktopHost`, `RightKitMeshLink`): `RightKitRemoteDesktopBridge` joins the capture host to an engine's Unix socket and shows the sharing banner with Stop; `MeshRemoteDesktopTransport` is the viewer's `RemoteDesktopTransport` over `rkmesh_desk_*`. Not compiled.
+- Added (`RightKitRemoteTerminal`): iOS terminal screen (SwiftTerm 1.10.0, MIT) with host key enrolment by fingerprint, explicit New shell and Resume session, scrollback, selection, IME, resize, a Ctrl/Esc/Tab/arrows key bar and connection states, over a `RemoteTerminalTransport`; `MeshRemoteTerminalTransport` runs SSH through the mesh tunnel with a key made on the phone and kept in Keychain. Not compiled.
+- Added (`RightKitMeshLink`, `RightKitMeshClient`): `rkmesh_term_*` wrappers (`MeshTerminalRequest`, `MeshTerminalHandle`), `ComputerFeed.terminalAllowed`, and `MeshChatClient.link()` is public. Not compiled.
+- Added (`RightKitMeshClient`): `SentFiles.timing` (`SendTiming`): chunk calls, bytes, time in calls and total for one send. Chunk size is unchanged. Not compiled.
+- Added (`RightKitRemoteDesktopViewer`): iOS remote desktop screen over a `RemoteDesktopTransport` the session engine implements: VideoToolbox H.264 (Annex B) picture, view-only start with explicit Control, trackpad and touch modes, pinch zoom, key bar with latching modifiers, stale-picture cover and release of held keys on loss or background.
+- Added (`RightKitMeshClient`): `ComputerFeed.desktopAvailable`, true when the computer's `phone.hello` methods include `desktop.start`.
+- Added (`RightKitRemoteDesktopHost`, macOS): shares one chosen display of the logged-in console session as hardware H.264 Annex B access units (ScreenCaptureKit and VideoToolbox, up to 1080p at 15-30 fps, keyframe on request, bitrate change) and posts decoded pointer, button, scroll and key input as CGEvents. Held input is released on stop, lock, geometry change and when control is turned off. No audio, clipboard or recording.
+- Fixed (`RightKitAIUsage`): `publishedChanges` fires when a reading's figures, read time, reset, error or account change, not only its status. A reading that arrives after the account behind it changed is dropped.
+- Fixed (`RightKitSend`): `NearbySendModel` no longer shows the engine's notice, which names no request and could be another send's, as the state of its own send. Not compiled.
+- Fixed (`RightKitSend`): every send and retry carries its own request id and its card follows only the transfer the service names for it, never the newest send row. A send held while sharing starts keeps its chosen device (the default, for a paste) and asks again if that device does not turn up; it never goes to another. A retry is followed only with a `rightkit-send` that names retries.
+- Fixed (`RightKitLauncher`): a snippet that includes itself by its other word (name or keyword) is left as written.
+- Fixed (`RightKitInboxClient`): a chat row's detail line starts with the Claude account label (`LinkedChatPeer.account`) when the engine sends one.
+- Added (`RightKitMemoryClient`): `MemorySyncStatus.keyOutOfDate`, so a host can say that the sync key held here is older than the newest one.
+- Added (`RightKitLauncher`): search by meaning as a second lane: `meaningSearch`, `relatedCall`, `relatedClips`, `RightKitLauncherSections.related` and `RightKitLauncherList.append`. Parsed only, not compiled.
+
 ## 0.16.0 - 2026-12-28
 
 - Breaking (`RightKitVaultProviderFFI`, `RightKitVaultProvider`): `CRightKitVaultProviderFFI` and `RightKitVaultProviderFFI` speak vault provider ABI 6 (`RKVP_ABI_VERSION = 6`, matching `rightkit-vault-provider-ffi` 0.3.0), adding `VaultSyncFFI`, `VaultSyncFFIBridge`, `VaultPairingController`, `VaultRecoveryController`, and single-flight `VaultSyncCoordinator` over `rightkit-vault-sync`.

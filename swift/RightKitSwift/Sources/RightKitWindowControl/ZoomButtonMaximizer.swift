@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import ApplicationServices
+import os
 import RightKitAccessibility
 import RightKitHotkeys
 import RightKitOverlay
@@ -17,6 +18,7 @@ public final class RightKitZoomButtonMaximizer: @unchecked Sendable {
     private static let buttonCorner = CGSize(width: 80, height: 30)
     private static let messageTimeout: Float = 0.05
     private static let checkBudget: UInt64 = 120_000_000
+    private static let logger = Logger(subsystem: "rightkit", category: "zoom-button")
     private static let idleStop: TimeInterval = 60
     private static let captureBundles: Set<String> = ["com.apple.screencaptureui", "com.apple.screencapture"]
     private static let captureOwners: Set<String> = ["screencaptureui", "screencapture"]
@@ -31,7 +33,14 @@ public final class RightKitZoomButtonMaximizer: @unchecked Sendable {
     private var refreshQueued = false
     private let refreshQueue: DispatchQueue
 
-    public init(queueLabel: String = "rightkit.zoom-button.windows") {
+    private let report: (@Sendable (String, [String: Int]) -> Void)?
+
+    /// `report` hears `zoom_button.over_budget` (with `elapsed_ms`) when a click near a zoom button kept
+    /// the system behaviour because Accessibility answered too slowly. Without it, the system log does.
+    /// It runs on the event tap's thread.
+    public init(queueLabel: String = "rightkit.zoom-button.windows",
+                report: (@Sendable (String, [String: Int]) -> Void)? = nil) {
+        self.report = report
         refreshQueue = DispatchQueue(label: queueLabel, qos: .userInitiated)
     }
 
@@ -76,19 +85,47 @@ public final class RightKitZoomButtonMaximizer: @unchecked Sendable {
               CGRect(origin: top.bounds.origin, size: Self.buttonCorner).contains(location)
         else { return nil }
 
-        let started = DispatchTime.now().uptimeNanoseconds
-        let inBudget = { DispatchTime.now().uptimeNanoseconds - started < Self.checkBudget }
-        guard let hit = RightKitAXElement.application(pid: top.pid, messagingTimeout: Self.messageTimeout).element(atPosition: location) else { return nil }
-        hit.setMessagingTimeout(Self.messageTimeout)
-        guard hit.string("AXRole") == "AXButton",
-              hit.string("AXSubrole") == "AXZoomButton", inBudget(),
-              let window = hit.element("AXParent") ?? hit.element("AXWindow")
-        else { return nil }
-        window.setMessagingTimeout(Self.messageTimeout)
-        guard window.string("AXRole") == "AXWindow", window.pid == top.pid, inBudget() else { return nil }
-        guard window.isFullScreen != true, inBudget() else { return nil }
-        guard window.isSettable("AXSize"), window.isSettable("AXPosition"), inBudget() else { return nil }
+        let budget = AccessibilityBudget(total: Self.checkBudget, perCall: UInt64(Self.messageTimeout * 1_000_000_000),
+                                         started: DispatchTime.now().uptimeNanoseconds)
+        let window = zoomButtonWindow(of: top.pid, at: location, budget: budget)
+        let now = DispatchTime.now().uptimeNanoseconds
+        let overBudget = window == nil ? budget.timeout(at: now) == nil : now - budget.started >= budget.total
+        guard !overBudget else {
+            overBudgetClick(elapsedMs: Int((now - budget.started) / 1_000_000))
+            return nil
+        }
+        // The calls above may have left a shorter bound than the one the toggle is given.
+        window?.setMessagingTimeout(Self.messageTimeout)
         return window
+    }
+
+    /// Each call is bounded by what is left of `budget`; nil also when nothing is left for the next one.
+    private func zoomButtonWindow(of pid: pid_t, at location: CGPoint,
+                                  budget: AccessibilityBudget) -> RightKitAXElement? {
+        func bound(_ element: RightKitAXElement) -> Bool {
+            guard let timeout = budget.timeout(at: DispatchTime.now().uptimeNanoseconds) else { return false }
+            element.setMessagingTimeout(timeout)
+            return true
+        }
+        let application = RightKitAXElement.application(pid: pid)
+        guard bound(application), let hit = application.element(atPosition: location),
+              bound(hit), hit.string("AXRole") == "AXButton",
+              bound(hit), hit.string("AXSubrole") == "AXZoomButton",
+              bound(hit), let window = hit.element("AXParent") ?? (bound(hit) ? hit.element("AXWindow") : nil),
+              bound(window), window.string("AXRole") == "AXWindow", window.pid == pid,
+              bound(window), window.isFullScreen != true,
+              bound(window), window.isSettable("AXSize"),
+              bound(window), window.isSettable("AXPosition")
+        else { return nil }
+        return window
+    }
+
+    private func overBudgetClick(elapsedMs: Int) {
+        if let report {
+            report("zoom_button.over_budget", ["elapsed_ms": elapsedMs])
+        } else {
+            Self.logger.notice("zoom_button.over_budget elapsed_ms=\(elapsedMs, privacy: .public): the click kept the system behaviour")
+        }
     }
 
     private func keepFresh() {

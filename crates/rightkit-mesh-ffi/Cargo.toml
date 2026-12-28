@@ -9,6 +9,9 @@ repository = "https://github.com/bogusyogi/rightkit"
 publish = false
 include = ["src/**", "include/**", "ios-netwatch/**", "android/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
+[dev-dependencies]
+tempfile = "3"
+
 [lib]
 name = "rightkit_mesh_ffi"
 path = "src/lib.rs"
@@ -28,6 +31,11 @@ release = "the free call of the handle drops the runtime and the endpoint"
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
+rightkit-remote-terminal = { version = "0.1.0", path = "../rightkit-remote-terminal" }
+rightkit-remote-desktop-service = { version = "0.1.0", path = "../rightkit-remote-desktop-service" }
+rightkit-remote-desktop-session = { version = "0.1.0", path = "../rightkit-remote-desktop-session" }
+# Only to build the phone's Ed25519 key from its seed; same features as rightkit-remote-terminal.
+russh = { version = "0.67.1", default-features = false, features = ["ring"] }
 # No desktop code: the phone links the mesh with default features off (no fast-apple-datapath: private syscalls fail App Store review).
 rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "sync", "time"] }

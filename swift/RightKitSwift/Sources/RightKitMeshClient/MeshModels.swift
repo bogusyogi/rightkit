@@ -320,12 +320,25 @@ extension ClaudeAccountUsage {
     }
 }
 
+/// Where one send's time went: `inCalls` is the sum of the serial chunk calls (retries included in their call), `total` runs
+/// from the first chunk to the computer's end answer.
+public struct SendTiming: Sendable, Equatable {
+    public var chunkCalls = 0
+    public var chunkBytes: UInt64 = 0
+    public var inCalls: Duration = .zero
+    public var total: Duration = .zero
+
+    public init() {}
+}
+
 public struct SentFiles: Sendable, Equatable {
+    public let timing: SendTiming?
     public let count: Int
     public let folder: String?
     public let sample: [String]
 
-    public init(count: Int, folder: String?, sample: [String]) {
+    public init(count: Int, folder: String?, sample: [String], timing: SendTiming? = nil) {
+        self.timing = timing
         self.count = count
         self.folder = folder
         self.sample = sample
