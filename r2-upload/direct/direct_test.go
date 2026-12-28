@@ -396,13 +396,13 @@ func TestAWindowsUpdateIsUndoneOnlyWhenItFailed(t *testing.T) {
 	}
 	for name, one := range map[string]struct {
 		held    string // in the install folder
-		broken  bool   // the new program does not start
+		broken  bool   // the new program says that it is not well
 		because string
 	}{
 		"nothing in the way":           {"", false, "1.2.3 installed"},
 		"the record is held open":      {"integration-journal.json", false, "Could not remove"},
 		"the old version is held open": {`current.previous\old.txt`, false, "Could not remove"},
-		"the new version is broken":    {"", true, ""},
+		"the new version is broken":    {"", true, "Health assertion failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, dir := newBench(t), t.TempDir()
@@ -415,7 +415,11 @@ func TestAWindowsUpdateIsUndoneOnlyWhenItFailed(t *testing.T) {
 				t.Fatal(err)
 			}
 			if one.broken {
-				if err := os.WriteFile(native, []byte("not a program"), 0o755); err != nil {
+				unwell := bytes.ReplaceAll(program, []byte(`"status":"complete"`), []byte(`"status":"unusable"`))
+				if bytes.Equal(unwell, program) {
+					t.Fatal("the program does not hold its answer")
+				}
+				if err := os.WriteFile(native, unwell, 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
