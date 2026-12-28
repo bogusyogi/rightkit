@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Changed (`RightKitCloudProviders`): `CloudflareOAuth.init` now accepts an optional `scopes: [String]` parameter (defaulting to dot-delimited `CloudflareOAuth.defaultScopes`, keeping `page.write` for CodeRight callers) and exposes `CloudflareOAuth.wardSyncSetupScopes`. Replaces invalid colon-delimited scope strings (`account:read`, `workers:write`, `pages:write`, `d1:write`, `r2:write`) that Cloudflare's OAuth server refuses.
+- Fixed (`RightKitCloudProviders`): `CloudflareOAuth` asks for Cloudflare's own scope ids (`workers-scripts.write` and so on); it refused the names used before. `init` takes `scopes`, so an app can ask for less than `defaultScopes`.
 
 ## 0.16.0 - 2026-12-28
 

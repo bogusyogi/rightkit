@@ -29,23 +29,12 @@ public struct CloudflareOAuth: CloudflareOAuthClientProtocol {
     private static let tokenURL = URL(string: "https://dash.cloudflare.com/oauth2/token")!
     private static let revokeURL = URL(string: "https://dash.cloudflare.com/oauth2/revoke")!
 
-    /// Dot-delimited default scopes matching Cloudflare's OAuth scope registry (`GET /client/v4/oauth/scopes`).
-    /// Includes `page.write` so CodeRight callers that omit `scopes` keep Pages access.
+    /// Scope ids as Cloudflare's registry lists them (`GET /client/v4/oauth/scopes`). An app that needs less passes its own.
     public static let defaultScopes: [String] = [
         "account-settings.read",
         "memberships.read",
         "workers-scripts.write",
         "page.write",
-        "d1.write",
-        "workers-r2.write",
-        "offline_access",
-    ]
-
-    /// Minimal dot-delimited scopes required for Ward single-owner sync setup (no Pages scope).
-    public static let wardSyncSetupScopes: [String] = [
-        "account-settings.read",
-        "memberships.read",
-        "workers-scripts.write",
         "d1.write",
         "workers-r2.write",
         "offline_access",
