@@ -6123,6 +6123,8 @@ mod forged_tests {
     thread_local! {
         static TEST_PEERS: std::cell::RefCell<Vec<mesh::MeshPeer>> =
             const { std::cell::RefCell::new(Vec::new()) };
+        /// `Some(calls so far)`: the link drops after each delivery is written.
+        static TEST_DROPS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     }
 
     impl mesh::MeshChat for TestMesh {
@@ -6135,6 +6137,14 @@ mod forged_tests {
             method: &str,
             _params: serde_json::Value,
         ) -> Result<serde_json::Value, mesh::MeshFailure> {
+            if method == mesh::DELIVER && TEST_DROPS.with(|d| d.get().is_some()) {
+                TEST_DROPS.with(|d| d.set(d.get().map(|calls| calls + 1)));
+                return Err(mesh::MeshFailure::new(
+                    "request_failed",
+                    "the link dropped",
+                    true,
+                ));
+            }
             if method == mesh::DELIVER {
                 return Ok(json!({"status": "delivered", "detail": "Delivered."}));
             }
@@ -6278,6 +6288,35 @@ mod forged_tests {
         receiver.save_links(&links).expect("links");
         env.from.device_id = local_device_id(&receiver).to_uppercase();
         assert!(sender_link(&receiver, &env).is_none());
+    }
+
+    #[test]
+    fn a_link_that_drops_mid_send_is_unknown_and_not_sent_again() {
+        let store = fresh("dropped-link");
+        paired(&[("mesh-drop-box", "DropBox")]);
+        TEST_DROPS.with(|d| d.set(Some(0)));
+        let dropped = links::find(&store, "DropBox").expect("a link");
+        let env = Envelope::new(
+            Sender {
+                device: "Dell".into(),
+                session: "s-1".into(),
+                name: "Claude chat".into(),
+                harness: "claude".into(),
+                device_id: String::new(),
+            },
+            Target {
+                device: "DropBox".into(),
+                session: "s-9".into(),
+            },
+            "run it once",
+        )
+        .expect("an envelope");
+        let (posted, _) = links::post_traced_in(&store, &dropped, &env);
+        let calls = TEST_DROPS.with(|d| d.replace(None));
+        paired(&[]);
+        let receipt = posted.expect("a receipt, not a failure");
+        assert_eq!(receipt["status"], "unknown", "{receipt}");
+        assert_eq!(calls, Some(1));
     }
 
     #[test]

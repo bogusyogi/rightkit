@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- Security: `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84). HTML with two low surrogates in a row made the parser throw.
+- Fixed: the package builds on Windows; its build used the Unix `cp`.
+
 ## 0.2.3 (unpublished)
 
 - New subpath `link`: `safeLinkHref` alone, from `@rightkit/agent-ui-web` (new dependency). Addresses are judged with entities decoded; quotes in relative links are encoded instead of refused. Not compiled.

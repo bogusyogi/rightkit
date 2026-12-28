@@ -122,7 +122,9 @@ pub fn find_duplicates(paths: &[PathBuf], options: &DuplicateOptions) -> Duplica
 /// mapped network drive (Windows), or a network mount under `/Volumes` (Mac); false otherwise.
 pub fn is_network_path(path: &Path) -> bool {
     if let Some(text) = path.to_str() {
-        let unc = text.starts_with("\\\\") || text.starts_with("//");
+        // Either slash spells the same Windows path.
+        let text = text.replace('/', "\\");
+        let unc = text.starts_with("\\\\");
         if unc && !text.starts_with("\\\\?\\") {
             return true;
         }
@@ -135,11 +137,24 @@ pub fn is_network_path(path: &Path) -> bool {
 
 #[cfg(windows)]
 fn is_network_volume(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::{Component, Prefix};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Component, PathBuf, Prefix};
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
     use windows::core::PCWSTR;
     const DRIVE_REMOTE: u32 = 4;
+    // `Prefix` knows `\\?\` only with backslashes; it reads `//?/C:/x` as a server named `?`.
+    let text: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .map(|unit| {
+            if unit == u16::from(b'/') {
+                u16::from(b'\\')
+            } else {
+                unit
+            }
+        })
+        .collect();
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&text));
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return false;
     };
@@ -1196,6 +1211,23 @@ mod tests {
             scan_folder_when(true, "off here", "relative").map(|_| ()),
             Err("Choose a folder by its full path.".to_string())
         );
+    }
+
+    #[test]
+    fn a_unc_path_is_a_network_one_and_a_long_local_path_is_not() {
+        for share in [
+            r"\\server\share",
+            r"\\server\share\folder",
+            "//server/share",
+            r"\\?\UNC\server\share",
+            r"\\?\unc\server\share",
+            "//?/UNC/server/share",
+        ] {
+            assert!(is_network_path(Path::new(share)), "{share}");
+        }
+        for local in [r"\\?\C:\x", "//?/C:/x", r"C:\x", "/home/x"] {
+            assert!(!is_network_path(Path::new(local)), "{local}");
+        }
     }
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);

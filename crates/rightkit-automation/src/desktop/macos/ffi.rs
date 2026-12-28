@@ -326,6 +326,45 @@ pub(super) unsafe fn ax_frame(element: AXUIElementRef) -> Option<AxCGRect> {
         .then_some(frame)
 }
 
+/// Read the character count separately. Missing or ill-typed attributes must
+/// never turn into an empty baseline.
+pub(super) unsafe fn ax_character_count(element: AXUIElementRef) -> Option<isize> {
+    let raw = ax_copy(element, "AXNumberOfCharacters")?;
+    let number =
+        CFType::wrap_under_create_rule(raw).downcast_into::<core_foundation::number::CFNumber>()?;
+    let count = isize::try_from(number.to_i64()?).ok()?;
+    (0..=MAX_PROOF_UTF16_UNITS)
+        .contains(&count)
+        .then_some(count)
+}
+
+/// Chromium can expose a stale AXValue while serving the text backing its
+/// selection via AXStringForRange. Never accept a partial range.
+pub(super) unsafe fn ax_complete_range(element: AXUIElementRef) -> Option<String> {
+    let length = ax_character_count(element)?;
+    if length == 0 {
+        return None;
+    }
+    let range = AxCFRange {
+        location: 0,
+        length,
+    };
+    let parameter = crate::macos::AXValueCreate(
+        K_AX_VALUE_CFRANGE_TYPE as i32,
+        std::ptr::from_ref(&range).cast(),
+    );
+    if parameter.is_null() {
+        return None;
+    }
+    let parameter = CFType::wrap_under_create_rule(parameter);
+    let raw = ax_parameterized_copy(element, "AXStringForRange", parameter.as_CFTypeRef())?;
+    let value = CFType::wrap_under_create_rule(raw).downcast_into::<CFString>()?;
+    if value.char_len() != length {
+        return None;
+    }
+    bounded_proof_string(value)
+}
+
 #[cfg(test)]
 mod owned_array_tests {
     use super::*;

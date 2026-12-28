@@ -265,17 +265,18 @@ fn remote_command(link: &Link, args: &[&str]) -> String {
     command
 }
 
-/// Why a remote command failed. A timeout is kept apart: the remote may have run the command
-/// (and accepted a post) even though nothing came back.
+/// Why a remote command failed. No answer (a timeout, or a connection that dropped) is kept
+/// apart: the remote may have run the command (and accepted a post) even though nothing came
+/// back.
 enum RunFailure {
-    TimedOut(String),
+    NoAnswer(String),
     Other(String),
 }
 
 impl RunFailure {
     fn into_message(self) -> String {
         match self {
-            RunFailure::TimedOut(m) | RunFailure::Other(m) => m,
+            RunFailure::NoAnswer(m) | RunFailure::Other(m) => m,
         }
     }
 }
@@ -325,7 +326,7 @@ fn run_checked(link: &Link, args: &[&str], timeout: Duration) -> Result<String, 
         .stderr_cap(OUTPUT_CAP);
     let done = match rightkit_child_process::run(&program, &command_args, &options) {
         Ok(done) if done.timed_out => {
-            return Err(RunFailure::TimedOut(format!(
+            return Err(RunFailure::NoAnswer(format!(
                 "{} did not answer within {} s",
                 link.device,
                 timeout.as_secs()
@@ -346,13 +347,36 @@ fn run_checked(link: &Link, args: &[&str], timeout: Duration) -> Result<String, 
         } else {
             detail.to_string()
         };
-        Err(RunFailure::Other(format!(
+        let failure = if ssh_dropped(status.code(), &err) {
+            RunFailure::NoAnswer
+        } else {
+            RunFailure::Other
+        };
+        Err(failure(format!(
             "{} answered {}: {}",
             link.device,
             status.code().unwrap_or(-1),
             detail
         )))
     }
+}
+
+/// What ssh writes when it failed before it could run the remote command.
+const SSH_NEVER_RAN: [&str; 8] = [
+    "ssh: connect to host",
+    "ssh: Could not resolve hostname",
+    "Permission denied (",
+    "Host key verification failed",
+    "kex_exchange_identification",
+    "Connection timed out during banner exchange",
+    "Unable to negotiate with",
+    "Bad owner or permissions",
+];
+
+/// Whether a failed ssh run may have run the remote command: ssh ended with its own failure
+/// code (255, or no code when it was killed) and did not say it never got that far.
+fn ssh_dropped(code: Option<i32>, stderr: &str) -> bool {
+    matches!(code, None | Some(255)) && !SSH_NEVER_RAN.iter().any(|s| stderr.contains(s))
 }
 
 /// Decode what `b64` made (plain base64, `=` padding), and what a person pasting it may have
@@ -1601,7 +1625,7 @@ fn post_ssh(link: &Link, env: &Envelope) -> Result<Value, String> {
     };
     let out = match run_checked(link, &["post", &encoded], REMOTE_TIMEOUT) {
         Ok(out) => out,
-        Err(RunFailure::TimedOut(why)) => return Ok(unknown(why)),
+        Err(RunFailure::NoAnswer(why)) => return Ok(unknown(why)),
         Err(RunFailure::Other(why)) => return Err(why),
     };
     let Some(line) = last_json_line(&out) else {
@@ -1728,6 +1752,26 @@ mod tests {
         let params = deliver_params(&env(), None);
         assert!(params.get("verdict_ms").is_none());
         assert!(params["envelope"].is_string());
+    }
+
+    #[test]
+    fn a_connection_lost_after_the_command_started_is_not_a_failure_to_send() {
+        for lost in [
+            "client_loop: send disconnect: Broken pipe",
+            "Timeout, server peer not responding.",
+            "",
+        ] {
+            assert!(ssh_dropped(Some(255), lost), "{lost}");
+        }
+        for never in [
+            "ssh: connect to host peer port 22: Connection refused",
+            "ssh: Could not resolve hostname peer: Name or service not known",
+            "user@peer: Permission denied (publickey).",
+        ] {
+            assert!(!ssh_dropped(Some(255), never), "{never}");
+        }
+        // The remote command's own exit: it ran and answered.
+        assert!(!ssh_dropped(Some(2), "refused"));
     }
 
     #[test]

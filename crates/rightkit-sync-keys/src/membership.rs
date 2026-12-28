@@ -20,7 +20,7 @@ use rightkit_sync::cipher::EncryptingBackend;
 use rightkit_sync::http::{HttpBackend, HttpBackendConfig, TokenSource};
 use rightkit_sync::{field, Backend, FieldValue, RawRecord, SavePolicy};
 use rightkit_vault_sync::{
-    random_id, ApproverSession, Config, DeviceId, DeviceKeys, DeviceTokens, HttpSyncServer,
+    random_id, Action, ApproverSession, Config, DeviceId, DeviceKeys, DeviceTokens, HttpSyncServer,
     NewDeviceSession, PairingOffer, PairingRequest, PairingReveal, RosterEntry, SyncClient,
     TransportError,
 };
@@ -32,8 +32,8 @@ use zeroize::Zeroizing;
 use crate::runtime::{Ask, Failure, HostedStore};
 use crate::{HostKeys, SyncKeys, ZoneKeys};
 
-/// The zone that says which list entry is which computer.
-const COMPUTERS: &str = "sync-computers";
+/// The zone that says which list entry is which computer. A host names it in [`SyncHost::own_zones`](crate::runtime::SyncHost::own_zones).
+pub const COMPUTERS: &str = "sync-computers";
 const CURRENT: &str = "current";
 const NEXT: &str = "next";
 
@@ -314,7 +314,8 @@ impl Membership {
         Ok(())
     }
 
-    /// Takes `device` off the list. `false` when the list has no computer known by that name.
+    /// Takes `device` off the list, and every entry it put there, except this computer's: those computers need a new approval
+    /// anyway once the key changes. `false` when the list has no computer known by that name.
     pub fn remove(&self, device: &str) -> Result<bool, Failure> {
         let unread = |e| fail("sync_server_unreachable", e);
         let zone = self.computers()?;
@@ -326,15 +327,23 @@ impl Membership {
         let bad = |e: rightkit_vault_sync::Error| fail("sync_remove_failed", e);
         let entry = DeviceId::parse(entry).map_err(bad)?;
         let place = self.current()?;
-        if place.keys()?.id() == &entry {
+        let me = place.keys()?.id().clone();
+        if me == entry {
             return Err(fail("sync_remove_failed", "that is this computer"));
         }
         let mut roster = self.roster(&place)?;
-        if roster.confirmed_roster().is_active(&entry) {
-            roster.revoke(&entry).map_err(bad)?;
+        let active = |roster: &SyncClient| -> Vec<DeviceId> {
+            let list = roster.confirmed_roster();
+            let mut listed = brought(list.entries(), &entry, &me);
+            listed.retain(|id| list.is_active(id));
+            listed
+        };
+        // One at a time: each is signed over the list as the server has it.
+        for gone in active(&roster) {
+            roster.revoke(&gone).map_err(bad)?;
             self.publish(&mut roster)?;
         }
-        if roster.confirmed_roster().is_active(&entry) {
+        if !active(&roster).is_empty() {
             return Err(fail("sync_remove_failed", "the list changed; try again"));
         }
         Ok(true)
@@ -471,6 +480,17 @@ impl Membership {
             Arc::new(SyncKeys::new(Arc::new(keys))),
         ))
     }
+}
+
+/// `first` and every entry it or one of those put on the list, but not `me` and what `me` put there.
+fn brought(entries: &[RosterEntry], first: &DeviceId, me: &DeviceId) -> Vec<DeviceId> {
+    let mut found = vec![first.clone()];
+    for entry in entries {
+        if entry.action == Action::Enroll && &entry.device != me && found.contains(&entry.signer) {
+            found.push(entry.device.clone());
+        }
+    }
+    found
 }
 
 /// The server sees that there are so many computers, not what they are called.

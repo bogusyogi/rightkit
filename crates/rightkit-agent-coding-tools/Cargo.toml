@@ -73,7 +73,7 @@ rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins"
 portable-pty = { version = "0.9", optional = true }
 # PNG and JPEG decode for the bounded image downscale (`tool_options::images_downscaled`), in every build.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-rquickjs = { version = "=0.14.0", features = ["futures"], optional = true }
+rquickjs = { version = "=0.15.0", features = ["futures"], optional = true }
 
 # One Cargo workspace and lock per crate (rightkit#1285).
 [target."cfg(unix)".dependencies]

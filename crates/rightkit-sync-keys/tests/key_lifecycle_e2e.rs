@@ -312,12 +312,12 @@ fn key_is_created_once_survives_reload_and_rotates_with_old_records_readable() {
         .is_none());
     assert!(KeyId::parse("not-a-key-id").is_err());
 
-    // Rotate: new id, new scope, old record still opens, both lookups agree.
+    // Rotate: new id, same scope, old record opens until the store is sealed again, both lookups agree.
     let second = manager(&dir).rotate().expect("rotate");
     assert_eq!(second.version(), 2);
     assert_ne!(second.key_id(), first.key_id());
     let provider = zone_keys(&dir);
-    assert_ne!(provider.account_scope().expect("scope"), scope_v1);
+    assert_eq!(provider.account_scope().expect("scope"), scope_v1);
     let record_v2 = seal(&provider, b"written under version two");
     assert_eq!(
         open(&provider, &record_v1).as_deref(),

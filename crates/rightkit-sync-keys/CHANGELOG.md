@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5 (2026-12-28)
+
+- Changed: a change of the key keeps the account scope (`KeyManager::scope_key_id`), so a computer keeps its cursor, its deletions and its queue, and asks for no consent. A replaced or reset key still starts anew. Before its next round, `SyncRuntime` seals the store again: all of it on the computer that changed the key, and on one given the new key only what it had synced itself. After that `ZoneKeys` answers `None` for an older version, so a record sealed under one is set aside.
+- What a change of the key leaves to seal again is kept for each key version. A second change while the store is being sealed again leaves its own, so no row stays behind under a key that is no longer taken.
+- Changed: a computer that meets a revoke made elsewhere under its own key runs no round and sends nothing until it is approved again (`sync_key_out_of_date`, `keyOutOfDate`).
+- Fixed: a computer approved after a change of the key could not read what was written before it.
+- Changed: `Membership::remove` also takes off the entries the computer had put on the list, except this computer's.
+- Changed: an approval to be put on the list holds for `runtime::APPROVED_FOR`, 15 minutes.
+- Additive: `runtime::SyncHost::own_zones`, the zones a host seals itself with `ZoneKeys`, to be sealed again with the others; `membership::COMPUTERS`, which is one.
+
 ## 0.1.4
 
 - Additive: feature `membership`, module `membership`: `Membership` keeps a computer's place on the list of a single-owner `rightkit-vault-sync-server`. The first computer claims the server with a setup code (`claim`), a later one is listed during the approval of its key (`join`, `enrol`), and `remove` takes one off the list, after which the server refuses it at once. `hosted` answers the store, or an error while there is none, never `None`. The sign-in is one entry of the OS credential store; `forget` erases it as part of a wipe.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: `task_results` asks for the running task's status after the event stream reports lost events, so its card comes down and its result is told when it ended among them.
+
 ## 0.1.0
 
 - Changed, moved from a host, not compiled: `hub_alerts::HubAlerts::take` takes the notification and alert-kind settings, and `levels::drop_hub_owned_warnings` takes the hub check setting and whether the hub runs.

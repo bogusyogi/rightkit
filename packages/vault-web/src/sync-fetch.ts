@@ -43,6 +43,9 @@ const API_PATH = /^\/v[12]\//;
 /**
  * The fetch for one origin (`https://host`). A path outside `/v1/` and `/v2/`, or one with `..`, a backslash or `//`, is
  * refused without a request. A failure, a refusal or an answer from another origin is `null`.
+ *
+ * A transient refusal (network failure / status 0 or HTTP 5xx, such as a cold-start worker limit) is retried at most
+ * once; 2xx and 4xx responses are never retried here.
  */
 export function createSyncFetch(origin: string, XhrCtor: SyncXhrCtor = XMLHttpRequest): SyncFetch {
   let base: string;
@@ -51,8 +54,8 @@ export function createSyncFetch(origin: string, XhrCtor: SyncXhrCtor = XMLHttpRe
   } catch {
     return () => null;
   }
-  return (post, path, bearer, body) => {
-    if (!API_PATH.test(path) || path.includes("..") || path.includes("\\") || path.includes("//")) return null;
+
+  function attempt(post: boolean, path: string, bearer: string | null, body: Uint8Array | null): { reply: SyncReply | null; retryable: boolean } {
     try {
       const xhr = new XhrCtor();
       xhr.open(post ? "POST" : "GET", base + path, false);
@@ -66,18 +69,29 @@ export function createSyncFetch(origin: string, XhrCtor: SyncXhrCtor = XMLHttpRe
       if (bearer !== null) xhr.setRequestHeader("Authorization", `Bearer ${bearer}`);
       if (body !== null) xhr.setRequestHeader("Content-Type", "application/json");
       xhr.send(body === null ? null : new Uint8Array(body));
-      if (xhr.status === 0 || new URL(xhr.responseURL).origin !== base) return null;
+      if (xhr.status === 0) return { reply: null, retryable: true };
+      if (new URL(xhr.responseURL).origin !== base) return { reply: null, retryable: false };
       const response = xhr.response;
-      if (!(response instanceof ArrayBuffer) || response.byteLength > SYNC_MAX_ANSWER_BYTES) return null;
+      if (!(response instanceof ArrayBuffer) || response.byteLength > SYNC_MAX_ANSWER_BYTES) {
+        return { reply: null, retryable: false };
+      }
       // Retry-After is read as whole seconds only; an HTTP date is left out.
       const retry = xhr.getResponseHeader("Retry-After");
-      return {
+      const reply: SyncReply = {
         status: xhr.status,
         body: new Uint8Array(response),
         ...(retry !== null && /^\d+$/.test(retry) ? { retryAfter: Number(retry) } : {}),
       };
+      return { reply, retryable: xhr.status >= 500 && xhr.status <= 599 };
     } catch {
-      return null;
+      return { reply: null, retryable: true };
     }
+  }
+
+  return (post, path, bearer, body) => {
+    if (!API_PATH.test(path) || path.includes("..") || path.includes("\\") || path.includes("//")) return null;
+    const first = attempt(post, path, bearer, body);
+    if (!first.retryable) return first.reply;
+    return attempt(post, path, bearer, body).reply;
   };
 }

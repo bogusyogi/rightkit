@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Test: `EventBroadcaster::stream` over a real local socket: a reader cut off inside a frame resumes after the last whole one; a cursor older than the log, or from before an engine restart, gets `dropped` (bogusyogi/prana#686, #734).
+
 ## 0.2.3
 - **Security (not compiled):** `call` sends every engine payload on stdin, never on the command line, where other local users can read it.
 - **Security (not compiled):** `Door::serve` takes the request's `params` and hands the engine only what the caller may set: a param `Door::owner_params` reserves for the owner's windows is removed for anyone else. `Request::{dispatch, device}` receive them; act on these, not on the params as received.

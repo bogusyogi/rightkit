@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Changed: a sync request that failed on the network or with a 5xx is sent once more.
+
 ## 0.5.1
 
 - Added `WORKER_TRUSTED_TYPE_POLICY` (`"rightkit-worker"`) and `createTrustedWorker(url, options)` (`src/trusted-worker.ts`, accepting `URL | string` such as Vite `?worker&url` imports) to construct dedicated workers with a cached same-origin Trusted Types `TrustedScriptURL` policy under strict `require-trusted-types-for 'script'` CSPs, with validated `URL` fallback when `trustedTypes` is absent.

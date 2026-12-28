@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added opt-in `offscreen-qa` for dedicated test binaries. Layered windows still render without showing, taking focus or reasserting topmost placement.
+
 ## 0.1.10
 
 - Fixed: an answer with many unclosed `*`, `_` or `[` marks took time that grew with the square of its length (2.4 s for 128 KiB); each mark is now looked for once. A link address over 4096 characters stays as typed.

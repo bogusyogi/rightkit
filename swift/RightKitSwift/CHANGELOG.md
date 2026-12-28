@@ -26,6 +26,9 @@
 - Fixed (`RightKitInboxClient`): a chat row's detail line starts with the Claude account label (`LinkedChatPeer.account`) when the engine sends one.
 - Added (`RightKitMemoryClient`): `MemorySyncStatus.keyOutOfDate`, so a host can say that the sync key held here is older than the newest one.
 - Added (`RightKitLauncher`): search by meaning as a second lane: `meaningSearch`, `relatedCall`, `relatedClips`, `RightKitLauncherSections.related` and `RightKitLauncherList.append`. Parsed only, not compiled.
+- `RightKitDictationPill`: with `RIGHTKIT_OFFSCREEN_QA` defined the pill, splash and hub transitions never order a window in or take focus. Nothing defines it by default.
+- `RightKitDictationPill`: the recording time is published only when its second changes, not on every frame.
+- Fixed (`RightKitCloudProviders`): `CloudflareOAuth` asks for Cloudflare's own scope ids (`workers-scripts.write` and so on); it refused the names used before. `init` takes `scopes`, so an app can ask for less than `defaultScopes`.
 
 ## 0.16.0 - 2026-12-28
 

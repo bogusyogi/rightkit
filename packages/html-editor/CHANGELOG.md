@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- Security: `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84). A document with two low surrogates in a row made the parser throw.
+
 ## 0.3.8
 
 - Fixed: a click on a link in an HTML preview could do nothing. The page's message can reach the app before the app knows of the click; the app now waits up to half a second for it. A page still cannot open a link without a click.

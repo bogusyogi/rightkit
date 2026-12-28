@@ -8,16 +8,16 @@
 //!   as they expire. Until the server knows the device, the fallback [`TokenSource`] answers; if the server responds
 //!   `401 device_token_needed` to a fallback token, the cached negative sign-in window is cleared and the request is
 //!   retried once with a fresh device token.
-//! * **Retries.** One call is one request (plus at most one retry on `401 device_token_needed` after fallback auth).
-//!   The HTTP client's own retry layer retries a GET after a 5xx or a connect failure; it does not replay a POST
-//!   (every POST here is idempotent by design, but the sync pass owns the retry and its backoff, so a retry never
-//!   happens twice).
+//! * **Retries.** `rightkit-http`'s own retry policy is pinned to `max_attempts = 2` (one retry on retryable
+//!   `408/425/429/500/502/503/504` or transport failures, honouring backoff and `Retry-After`) with
+//!   `retry_unsafe_statuses(true)` on idempotent sync POSTs, plus at most one retry on `401 device_token_needed`
+//!   after fallback auth. Longer backoff after repeated failures remains owned by the sync pass.
 use core::cell::Cell;
 use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use rightkit_http::{Client, ClientConfig, ErrorClass, HttpError, Request, Response};
+use rightkit_http::{Client, ClientConfig, ErrorClass, HttpError, Request, Response, RetryPolicy};
 use zeroize::Zeroizing;
 
 use crate::identity::DeviceKeys;
@@ -36,6 +36,14 @@ const SESSION_RETRY: Duration = Duration::from_secs(60);
 
 /// One attachment, 50 MiB at most, on a slow line.
 const FILE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Single retry (2 total attempts) using `rightkit-http`'s built-in backoff and `Retry-After` handling.
+fn sync_retry_policy() -> RetryPolicy {
+    RetryPolicy {
+        max_attempts: 2,
+        ..RetryPolicy::default()
+    }
+}
 
 /// First-party HTTP client paired with a device-key session cache and bounded 1x retry when a
 /// deviceless fallback account token receives `401 device_token_needed`.
@@ -58,7 +66,9 @@ impl DeviceSession {
         stored: TokenSource,
     ) -> Result<Self, TransportError> {
         let host = checked_host(host)?;
-        let client = Client::new(ClientConfig::first_party(vec![host.clone()]).https_only(true));
+        let mut config = ClientConfig::first_party(vec![host.clone()]).https_only(true);
+        config.retry = sync_retry_policy();
+        let client = Client::new(config);
         let base = format!("https://{host}");
         Ok(Self {
             client,
@@ -137,7 +147,7 @@ impl DeviceSession {
     pub(crate) fn claim(&self, app: &str, claim_secret: &str) -> Result<(), TransportError> {
         let entry = crate::roster::RosterEntry::bootstrap(&self.account, &self.keys);
         let body = serde_json::json!({ "app": app, "entry": entry });
-        let request = request(
+        let req = request(
             &self.base,
             true,
             "/v2/owner/claim",
@@ -145,7 +155,7 @@ impl DeviceSession {
         )
         .secret_header("authorization", format!("Claim {claim_secret}"))
         .max_response_bytes(16 * 1024);
-        let answer = self.client.send_any(&request).map_err(transport_error)?;
+        let answer = self.client.send_any(&req).map_err(transport_error)?;
         if (200..300).contains(&answer.status) {
             return Ok(());
         }
@@ -312,8 +322,10 @@ fn request(base: &str, post: bool, path: &str, json: Option<Vec<u8>>) -> Request
     let url = format!("{base}{path}");
     let request = if post {
         Request::post(url)
+            .retry(sync_retry_policy())
+            .retry_unsafe_statuses(true)
     } else {
-        Request::get(url)
+        Request::get(url).retry(sync_retry_policy())
     };
     match json {
         Some(json) => request
@@ -532,5 +544,101 @@ fn transport_error(error: HttpError) -> TransportError {
             retry_after_ms: retry_after.map(millis),
         },
         _ => TransportError::Rejected(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+
+    fn spawn_sequence_server(
+        statuses: Vec<u16>,
+    ) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let count = Arc::new(AtomicUsize::new(0));
+        let count_bg = Arc::clone(&count);
+        let handle = thread::spawn(move || {
+            for status in statuses {
+                let Ok((stream, _)) = listener.accept() else {
+                    break;
+                };
+                count_bg.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(stream);
+                let mut content_len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(rest) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_len = rest.trim().parse::<usize>().unwrap_or(0);
+                    }
+                }
+                if content_len > 0 {
+                    let mut sink = vec![0u8; content_len];
+                    let _ = reader.read_exact(&mut sink);
+                }
+                let body = if status == 200 {
+                    r#"{"ok":true}"#
+                } else {
+                    r#"{"error":"refused"}"#
+                };
+                let raw = format!(
+                    "HTTP/1.1 {status} TEST\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let mut stream = reader.into_inner();
+                let _ = stream.write_all(raw.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{}", addr.port()), count, handle)
+    }
+
+    fn loopback_client() -> Client {
+        let mut config = ClientConfig::default()
+            .https_only(false)
+            .address_policy(rightkit_http::AddressPolicy::default().allow_loopback());
+        config.retry = sync_retry_policy();
+        Client::new(config)
+    }
+
+    #[test]
+    fn get_503_twice_sends_exactly_two_requests() {
+        let (base, count, handle) = spawn_sequence_server(vec![503, 503]);
+        let client = loopback_client();
+        let req = request(&base, false, "/v2/sync/log", None);
+        let resp = client.send_any(&req).expect("response");
+        assert_eq!(resp.status, 503);
+        let _ = handle.join();
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn post_503_then_200_sends_two_requests_and_succeeds() {
+        let (base, count, handle) = spawn_sequence_server(vec![503, 200]);
+        let client = loopback_client();
+        let req = request(&base, true, "/v2/sync/log/push", Some(b"{}".to_vec()));
+        let resp = client.send_any(&req).expect("response");
+        assert_eq!(resp.status, 200);
+        let _ = handle.join();
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn post_409_sends_only_one_request() {
+        let (base, count, handle) = spawn_sequence_server(vec![409]);
+        let client = loopback_client();
+        let req = request(&base, true, "/v2/owner/claim", Some(b"{}".to_vec()));
+        let resp = client.send_any(&req).expect("response");
+        assert_eq!(resp.status, 409);
+        let _ = handle.join();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 }
