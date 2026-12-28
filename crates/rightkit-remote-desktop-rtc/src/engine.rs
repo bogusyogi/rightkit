@@ -1,6 +1,7 @@
 //! The engine thread: `str0m` is sans-IO, so this owns the sockets, the clock and the timers.
 
 use std::collections::HashMap;
+use std::io::{self, ErrorKind};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -26,6 +27,10 @@ const QUEUED_VIDEO_LIMIT: usize = 60;
 const IDLE: Duration = Duration::from_millis(200);
 const STUN_RETRY: Duration = Duration::from_millis(500);
 const STUN_ATTEMPTS: u8 = 5;
+/// Socket errors in a row that are retried at once: a burst of ICMP reports clears in these.
+const PROMPT_ERRORS: u32 = 16;
+/// The wait before each further retry, so a socket that stays broken does not spin a core.
+const ERROR_PAUSE: Duration = Duration::from_millis(10);
 
 pub(crate) enum Input {
     Command(Command),
@@ -107,14 +112,48 @@ fn check_fingerprint(sdp: &str, expected: &str) -> Result<(), Error> {
     }
 }
 
-fn read(socket: UdpSocket, index: usize, input: Sender<Input>, stop: Arc<AtomicBool>) {
+fn read(
+    mut receive: impl FnMut(&mut [u8]) -> io::Result<(usize, SocketAddr)>,
+    index: usize,
+    input: Sender<Input>,
+    stop: Arc<AtomicBool>,
+) {
     let mut buffer = vec![0; 65_536];
+    let mut errors = 0_u32;
     while !stop.load(Ordering::Relaxed) {
-        // Timeouts and ICMP errors are ordinary on UDP; the stop flag ends the loop.
-        if let Ok((length, from)) = socket.recv_from(&mut buffer) {
-            let datagram = Input::Datagram(index, from, buffer[..length].to_vec());
-            if input.send(datagram).is_err() {
-                break;
+        match receive(&mut buffer) {
+            Ok((length, from)) => {
+                errors = 0;
+                let datagram = Input::Datagram(index, from, buffer[..length].to_vec());
+                if input.send(datagram).is_err() {
+                    break;
+                }
+            }
+            // The read timeout already waited.
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                errors = 0;
+            }
+            // No error ends the reader: an ICMP port unreachable arrives as one (WSAECONNRESET
+            // on Windows) and the socket still works. The stop flag ends the loop.
+            Err(_) => {
+                errors = errors.saturating_add(1);
+                if errors > PROMPT_ERRORS {
+                    std::thread::sleep(ERROR_PAUSE);
+                }
+            }
+        }
+    }
+}
+
+/// Ends and joins the socket readers, also when setup fails after some have started.
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for socket in &mut self.sockets {
+            // Wakes the reader at once; its read timeout is the fallback.
+            let _ = socket.socket.send_to(&[], socket.local);
+            if let Some(reader) = socket.reader.take() {
+                let _ = reader.join();
             }
         }
     }
@@ -161,15 +200,25 @@ impl Engine {
             queued_video,
             lost_video: false,
         };
+        let mut unbound = None;
         for address in &config.addresses {
-            let socket = UdpSocket::bind((*address, 0))?;
+            // An interface can go away between listing and binding; the others still serve.
+            let socket = match UdpSocket::bind((*address, 0)) {
+                Ok(socket) => socket,
+                Err(error) => {
+                    unbound = Some(error);
+                    continue;
+                }
+            };
             socket.set_read_timeout(Some(IDLE))?;
             let local = socket.local_addr()?;
             let index = engine.sockets.len();
             let (clone, input, stop) = (socket.try_clone()?, input.clone(), engine.stop.clone());
             let reader = std::thread::Builder::new()
                 .name("remote-desktop-rtc-socket".into())
-                .spawn(move || read(clone, index, input, stop))?;
+                .spawn(move || {
+                    read(|buffer| clone.recv_from(buffer), index, input, stop);
+                })?;
             engine.sockets.push(Socket {
                 socket,
                 local,
@@ -194,6 +243,9 @@ impl Engine {
                     });
                 }
             }
+        }
+        if engine.sockets.is_empty() {
+            return Err(unbound.map_or(Error::NoAddress, Error::Io));
         }
         if let Some(turn) = &config.turn {
             engine.set_turn(turn)?;
@@ -248,14 +300,6 @@ impl Engine {
         }
         if let Some(relay) = &mut self.relay {
             relay.release(&self.sockets[relay.socket].socket);
-        }
-        self.stop.store(true, Ordering::Relaxed);
-        for socket in &mut self.sockets {
-            // Wakes the reader at once; its read timeout is the fallback.
-            let _ = socket.socket.send_to(&[], socket.local);
-            if let Some(reader) = socket.reader.take() {
-                let _ = reader.join();
-            }
         }
     }
 
@@ -593,5 +637,107 @@ impl Engine {
             _ => return,
         };
         let _ = self.events.send(report);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv6Addr;
+    use std::sync::mpsc;
+
+    use super::*;
+
+    const LOOPBACK: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    /// TEST-NET-1: no computer has it, so it cannot be bound.
+    const NOT_OURS: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
+
+    fn engine(
+        addresses: Vec<IpAddr>,
+        turn: Option<TurnServer>,
+    ) -> (Result<Engine, Error>, Receiver<Input>) {
+        let (input, inbox) = mpsc::channel();
+        let config = Config {
+            role: Role::Host,
+            addresses,
+            stun: Vec::new(),
+            turn,
+            relay_only: false,
+        };
+        let engine = Engine::new(config, input, mpsc::channel().0, Arc::default());
+        (engine, inbox)
+    }
+
+    #[test]
+    fn a_setup_that_fails_late_ends_the_socket_readers() {
+        // No IPv6 socket for this server, so setup fails after the reader started.
+        let turn = TurnServer {
+            server: (Ipv6Addr::LOCALHOST, 3478).into(),
+            username: "user".into(),
+            password: "pass".into(),
+        };
+        let (engine, inbox) = engine(vec![LOOPBACK], Some(turn));
+        assert!(matches!(engine, Err(Error::NoAddress)));
+        // Each reader holds a sender: the channel closes only when all of them ended.
+        assert!(matches!(
+            inbox.recv_timeout(Duration::from_secs(2)),
+            Err(RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn an_address_that_cannot_be_bound_is_skipped() {
+        let (some, _inbox) = engine(vec![NOT_OURS, LOOPBACK], None);
+        assert_eq!(some.map(|engine| engine.sockets.len()).ok(), Some(1));
+        let (none, _inbox) = engine(vec![NOT_OURS], None);
+        assert!(matches!(none, Err(Error::Io(_))));
+    }
+
+    #[test]
+    fn a_socket_that_stays_broken_does_not_spin() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (input, _inbox) = mpsc::channel();
+        let reader = {
+            let (stop, calls) = (stop.clone(), calls.clone());
+            std::thread::spawn(move || {
+                let broken = |_: &mut [u8]| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    Err(io::Error::from(ErrorKind::NotConnected))
+                };
+                read(broken, 0, input, stop);
+            })
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        stop.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        let calls = calls.load(Ordering::Relaxed);
+        assert!(calls < 100, "{calls} reads in 300 ms");
+    }
+
+    #[test]
+    fn resets_from_an_unreachable_port_do_not_end_the_reader() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (input, inbox) = mpsc::channel();
+        let mut resets = 40;
+        let from = SocketAddr::from((LOOPBACK, 9));
+        let reader = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let receive = move |buffer: &mut [u8]| {
+                    if resets > 0 {
+                        resets -= 1;
+                        return Err(io::Error::from(ErrorKind::ConnectionReset));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                    buffer[0] = 7;
+                    Ok((1, from))
+                };
+                read(receive, 0, input, stop);
+            })
+        };
+        let got = inbox.recv_timeout(Duration::from_secs(2));
+        assert!(matches!(got, Ok(Input::Datagram(0, _, data)) if data == [7]));
+        stop.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
     }
 }

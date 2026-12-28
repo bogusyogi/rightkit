@@ -70,8 +70,20 @@ pub fn listen_local(desktop: Arc<Desktop>, endpoint: &Path) -> io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let mut token = [0; TOKEN];
     getrandom::fill(&mut token).map_err(|_| io::Error::from(io::ErrorKind::Other))?;
-    let text = json!({ "port": listener.local_addr()?.port(), "token": token.to_vec() });
-    fs::write(endpoint, text.to_string())?;
+    let text =
+        json!({ "port": listener.local_addr()?.port(), "token": token.to_vec() }).to_string();
+    // Owner-only on Windows too: the token gives the screen, so the folder's ACL is not enough.
+    rightkit_fs::atomic_write_with_options(
+        endpoint,
+        rightkit_fs::AtomicWriteOptions {
+            create_parents: false,
+            durable: false,
+            privacy: rightkit_fs::Privacy::OwnerOnly,
+            ..Default::default()
+        },
+        |file| file.write_all(text.as_bytes()),
+    )
+    .map_err(io::Error::other)?;
     std::thread::Builder::new()
         .name("remote-desktop-listen".to_owned())
         .spawn(move || {
@@ -128,6 +140,15 @@ fn describe(list: &[Monitor]) -> Vec<u8> {
 
 /// Ends what is running before the next one starts.
 fn end<T>(_running: Option<T>) {}
+
+/// The engine stops capture when the screen locks, but the running capture is what sees the
+/// unlock. A protected one therefore stays, sending no picture, until the next start or the
+/// session's end.
+fn stop_capture<T>(running: &mut Option<T>, protected: bool) {
+    if !protected {
+        *running = None;
+    }
+}
 
 /// Sends the display list now and again whenever it changes, until the connection ends.
 fn watch_displays(writer: &Writer, open: &AtomicBool) {
@@ -209,7 +230,12 @@ fn banner(message: &Value, words: &Words, writer: &Writer) -> Option<Banner> {
     })
 }
 
-fn capture(message: &Value, writer: &Writer, generation: &Arc<AtomicU32>) -> Option<Session> {
+fn capture(
+    message: &Value,
+    writer: &Writer,
+    generation: &Arc<AtomicU32>,
+    protected: &Arc<AtomicBool>,
+) -> Option<Session> {
     let wanted = message["display"].as_u64()?;
     let monitor = monitors()
         .ok()?
@@ -225,6 +251,7 @@ fn capture(message: &Value, writer: &Writer, generation: &Arc<AtomicU32>) -> Opt
         bitrate_bps,
     };
     let (writer, generation) = (Arc::clone(writer), Arc::clone(generation));
+    let protected = Arc::clone(protected);
     Session::start(config, move |event| match event {
         Event::AccessUnit {
             data, timestamp_us, ..
@@ -236,8 +263,9 @@ fn capture(message: &Value, writer: &Writer, generation: &Arc<AtomicU32>) -> Opt
         Event::Geometry {
             generation: next, ..
         } => generation.store(next, Ordering::Relaxed),
-        Event::Protected(protected) => {
-            send(&writer, LOCKED, &[u8::from(protected)]);
+        Event::Protected(locked) => {
+            protected.store(locked, Ordering::Relaxed);
+            send(&writer, LOCKED, &[u8::from(locked)]);
         }
         Event::Ended(EndReason::Stopped | EndReason::DisplayGone) => {}
         Event::Ended(_) => {
@@ -260,6 +288,7 @@ fn serve(stream: TcpStream, words: &Words) {
             .spawn(move || watch_displays(&writer, &open))
     };
     let generation = Arc::new(AtomicU32::new(0));
+    let protected = Arc::new(AtomicBool::new(false));
     let mut session: Option<Session> = None;
     let mut shown: Option<Banner> = None;
     while let Ok((tag, payload)) = read_message(&mut reader) {
@@ -267,12 +296,13 @@ fn serve(stream: TcpStream, words: &Words) {
         match tag {
             START => {
                 end(session.take());
-                session = capture(&message, &writer, &generation);
+                protected.store(false, Ordering::Relaxed);
+                session = capture(&message, &writer, &generation, &protected);
                 if session.is_none() {
                     send(&writer, STOP_PRESSED, &[]);
                 }
             }
-            STOP => session = None,
+            STOP => stop_capture(&mut session, protected.load(Ordering::Relaxed)),
             KEYFRAME => {
                 if let Some(session) = &session {
                     session.request_keyframe();
@@ -297,6 +327,10 @@ fn serve(stream: TcpStream, words: &Words) {
                 }
                 end(shown.take());
                 shown = banner(&message, words, &writer);
+                // The session is over, so a capture kept for the unlock ends with it.
+                if message["state"] == "hidden" {
+                    end(session.take());
+                }
             }
             _ => {}
         }
@@ -324,6 +358,35 @@ pub fn run_screen(endpoint: &Path, words: &Words) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_owner_can_read_the_endpoint_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("remote-desktop-screen-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let endpoint = dir.join("endpoint.json");
+        // An earlier run or version may have left a file others can read.
+        fs::write(&endpoint, "old").unwrap();
+        fs::set_permissions(&endpoint, fs::Permissions::from_mode(0o644)).unwrap();
+        listen_local(Arc::new(Desktop::default()), &endpoint).unwrap();
+        let mode = fs::metadata(&endpoint).unwrap().permissions().mode();
+        let written = connect(&endpoint).is_some();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(written);
+    }
+
+    #[test]
+    fn a_stop_on_the_lock_screen_keeps_the_capture_that_sees_the_unlock() {
+        let mut running = Some(());
+        stop_capture(&mut running, true);
+        assert!(running.is_some());
+        stop_capture(&mut running, false);
+        assert!(running.is_none());
+    }
 
     #[test]
     fn a_click_moves_first_and_keys_become_scan_codes() {
