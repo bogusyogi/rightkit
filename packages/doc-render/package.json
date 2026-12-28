@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/doc-render",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Brand-neutral, read-only document renderer (Markdown, sanitized HTML, safe email frame) for Right Suite readers.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -42,7 +42,7 @@
     "@types/mdast": "^4.0.4",
     "dompurify": "^3.4.18",
     "github-slugger": "^2.0.0",
-    "parse5": "8.0.1",
+    "parse5": "8.1.1",
     "remark-frontmatter": "^5.0.0",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
