@@ -13,7 +13,6 @@
 //!
 //! Nothing here logs a record's content, a key, a token or a code.
 
-use crate::drive::DriveAuth;
 use crate::duty_lease::{self, State};
 use crate::families::{Family, FamilyMapper};
 use crate::{AuthProvider, Backend, ConsentChoice, PassOutcome, SyncEngine, SyncResult};
@@ -208,11 +207,11 @@ impl Runner {
     }
 }
 
-/// The engine's `AuthProvider` over Drive's sign-in state, with an account scope that binds both a key scope and the account, so a
+/// The engine's `AuthProvider` over the store's sign-in state, with an account scope that binds both a key scope and the account, so a
 /// rotated key or another account pauses a family for the owner's consent instead of publishing into it. The host supplies the
 /// three questions only it can answer.
 pub struct KeyedAuth {
-    inner: DriveAuth,
+    inner: Box<dyn AuthProvider>,
     key_scope: Box<dyn Fn() -> Option<String> + Send + Sync>,
     account: Box<dyn Fn() -> Option<String> + Send + Sync>,
     switch: Box<dyn Fn() -> bool + Send + Sync>,
@@ -221,13 +220,13 @@ pub struct KeyedAuth {
 impl KeyedAuth {
     /// `key_scope` is the sync key's scope string, `account` the signed-in account, `switch` the owner's sync switch.
     pub fn new(
-        inner: DriveAuth,
+        inner: impl AuthProvider + 'static,
         key_scope: impl Fn() -> Option<String> + Send + Sync + 'static,
         account: impl Fn() -> Option<String> + Send + Sync + 'static,
         switch: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         KeyedAuth {
-            inner,
+            inner: Box::new(inner),
             key_scope: Box::new(key_scope),
             account: Box::new(account),
             switch: Box::new(switch),
