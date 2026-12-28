@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive: `runtime::SyncHost::join` and `enrol`, for a server that admits computers by its own list. After the owner's approval gave a computer the key, that computer asks the approving one to put it on the list, over the same link. A list that could not be reached is asked again by the next `sync.key.accept`, without a code. The defaults do nothing.
+
 ## 0.1.2
 
 - Additive: a desktop sync host can keep its sealed records on a `rightkit-sync-http/1` server instead of the Drive app folder: `runtime::SyncHost::hosted` and `runtime::HostedStore`. The default stays Drive. A host that changes store asks for consent and sends its records again.
