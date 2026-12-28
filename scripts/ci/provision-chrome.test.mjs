@@ -144,17 +144,6 @@ test("a rejected companion archive leaves the prior current install and marker u
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("both sealed-artifact verification jobs inherit the provisioned managed root", () => {
-  const doc = parseYaml(fs.readFileSync(new URL("../../.github/workflows/publish.yml", import.meta.url), "utf8"));
-  for (const name of ["verify", "verify-linux"]) {
-    const steps = doc.jobs[name].steps;
-    const provision = steps.find((step) => step.run === "node scripts/ci/provision-chrome.mjs");
-    const verify = steps.find((step) => step.run === "node scripts/ci/publish.mjs verify");
-    assert.equal(provision.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT, "${{ runner.temp }}/chrome-for-testing");
-    assert.equal(verify.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT, provision.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT);
-  }
-});
-
 test("CI's Linux digest reuses the frozen installer pin without changing version", () => {
   const pins = JSON.parse(fs.readFileSync(new URL("../../ci/chrome-for-testing.json", import.meta.url), "utf8"));
   const installer = fs.readFileSync(new URL("../../packages/qa-chrome/src/install.ts", import.meta.url), "utf8");

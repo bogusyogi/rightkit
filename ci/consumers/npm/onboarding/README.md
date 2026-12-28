@@ -28,4 +28,4 @@ Provenance repair: `provenance.mjs` now checks canonical fixture-root containmen
 
 Optional separate negative command: set `RIGHTKIT_CONSUMER_NEGATIVE_ROOT` to explicit external scratch directory, then run `node provenance-negative.mjs`. It constructs matching synthetic npm archive plus ancestor-installed export & modified in-fixture export; both must reject before import side-effect marker exists. Expected JSON `recipeId:onboarding-provenance-negative`, `ok:true`, `rejectedBeforeImport:2`. This runner source has not been executed.
 
-Closure pin: `@rightkit/platform-ui@0.4.0` is published per frozen `01-packages.md:45,244` & canonical `packages/release/rightkit-versions.json:605`. Registry-readback react-shell 0.7.2 packed manifest declares peer `>=0.2.8 <1` & dev pin `0.4.0`. Fresh installation remains runner-owned; no execution receipt is claimed.
+Closure pin: `@rightkit/platform-ui@0.4.0` is published per frozen `01-packages.md:45,244` & canonical `ci/published-versions.json:605`. Registry-readback react-shell 0.7.2 packed manifest declares peer `>=0.2.8 <1` & dev pin `0.4.0`. Fresh installation remains runner-owned; no execution receipt is claimed.

@@ -1,5 +1,7 @@
 # Runtime budgets for long-running shared crates
 
+> **December 2026 (bogusyogi/rightkit#2960):** the code that enforced this page at publish and in an app's build went with the Node release tool. The rule still holds; it is checked by the person or agent who publishes.
+
 Added 2026-10-11 after rightkit-fsindex 0.1.0 reached 5.4 GB resident and 65% CPU inside the Pulse hub without any audit noticing (gap ledger #76). Every audit until then was static: declarations, ownership, duplication, adoption. None measured a crate under its real load.
 
 ## Rule: three classes
@@ -19,7 +21,7 @@ Every crate that reaches `right-release publish cargo` declares exactly one clas
 A continuous crate must declare and prove a runtime budget before it is published or adopted:
 
 1. **Declare** absolute ceilings for resident memory, steady-state idle CPU, wake-ups per second and disk operations per second, and the `requiredScale` (unit and minimum count) the measurement must reach. A value that is not stated is `null`, and the gate refuses `null`: a budget is never inferred or invented.
-2. **Measure** with a repeatable in-repo bench and record the run with `node packages/release/runtime-budgets.mjs record <crate-dir> --result <bench-output> --scope <synthetic|real|installed> --command "<exact command>" --description "<data set>"`. The command detects the host and HEAD, copies the raw output to `runtime-budget.evidence/<os>-<arch>-<version>-<scope>.txt` (commit it), stores its sha256 in the record, and refuses uncommitted code under test. Figures are never typed by hand.
+2. **Measure** with a repeatable in-repo bench and record the run in the evidence file by hand. The command detects the host and HEAD, copies the raw output to `runtime-budget.evidence/<os>-<arch>-<version>-<scope>.txt` (commit it), stores its sha256 in the record, and refuses uncommitted code under test. Figures are never typed by hand.
 3. **Expose** the figures at runtime through `status()` or an equivalent. The file points at that API (`status.api`, `status.file`: a `pub fn` or `pub struct` item, not a comment) and lists which figures it exposes; it must expose resident memory.
 4. **Gate**: `right-release publish cargo` refuses a crate that fails the checks below. `runtimeBudgetAdoptionCheck` additionally needs a fresh `installed`-scope measurement taken from the installed app.
 5. **First consumer at scale** (whole disk, whole mailbox, whole repo) runs the crate under that load with the figures visible before the app ships it on; a crate is not "adopted" until that run is recorded as an `installed` measurement naming the app and its version.
@@ -49,7 +51,7 @@ The publish gate refuses a held-resource crate when:
 
 A crate cannot move from always-on to held-resource without the table naming every file the scanner flags: that is the "uncovered file" rule. An always-on part inside an otherwise held-resource crate (a global thread pool created at first use, a process-wide cache, a detached child) makes the crate always-on unless that part is itself behind a held value; the scanner flags it and the gate does not accept it silently.
 
-**Adoption (where the proof happens).** `appRuntimeBudgetAdoptionCheck` runs inside `collectPreflight` (`packages/release/preflight.mjs`), which `release.mjs` calls from `resolveReleaseBuildInputs` for `right-release doctor`, `--dry-run` and the pre-build preflight that blocks a build (`preflightFailures`). It reads the app's `Cargo.lock` files (`cargoLockPaths`), finds locked crates listed in the shipped `runtime-budget-classes.json` (generated from the crates' manifests with `node packages/release/runtime-budgets.mjs classes crates`; a test fails when the file drifts) and requires, for each, an entry in `runtime-budget-adoption.json` at the app root: scope `installed`, `app.name` equal to the app, `app.version` equal to the app's current version, `crateVersion` equal to the locked version, raw bench evidence under `runtime-budget.evidence/` (hash and `RESULT budget` line re-checked), every figure within the crate's declared ceilings, and the declared `requiredScale` reached. A held-resource crate with undeclared ceilings or scale blocks every app that links it until they are declared. `runtimeBudgetAdoptionCheck` is the crate-side equivalent (it needs `app`, reads the crate's `runtime-budget.json`, and skips the per-host publish measurement). Today the classes file lists no crate, because no crate has yet been declared held-resource, so the app check is wired but inert. There is no `record` command for the app-side file yet; its records have the same shape and evidence rules as crate records.
+**Adoption (where the proof happens).** In the published `@rightkit/release`, `appRuntimeBudgetAdoptionCheck` runs inside `collectPreflight`, which `release.mjs` calls from `resolveReleaseBuildInputs` for `right-release doctor`, `--dry-run` and the pre-build preflight that blocks a build (`preflightFailures`). It reads the app's `Cargo.lock` files (`cargoLockPaths`), finds locked crates listed in the shipped `runtime-budget-classes.json` (generated from the crates' manifests with `node packages/release/runtime-budgets.mjs classes crates`; a test fails when the file drifts) and requires, for each, an entry in `runtime-budget-adoption.json` at the app root: scope `installed`, `app.name` equal to the app, `app.version` equal to the app's current version, `crateVersion` equal to the locked version, raw bench evidence under `runtime-budget.evidence/` (hash and `RESULT budget` line re-checked), every figure within the crate's declared ceilings, and the declared `requiredScale` reached. A held-resource crate with undeclared ceilings or scale blocks every app that links it until they are declared. `runtimeBudgetAdoptionCheck` is the crate-side equivalent (it needs `app`, reads the crate's `runtime-budget.json`, and skips the per-host publish measurement). Today the classes file lists no crate, because no crate has yet been declared held-resource, so the app check is wired but inert. There is no `record` command for the app-side file yet; its records have the same shape and evidence rules as crate records.
 
 **Filled examples** (checked against the real source by tests):
 - `rightkit-vad`: the table above. It passes.
@@ -57,7 +59,7 @@ A crate cannot move from always-on to held-resource without the table naming eve
 
 ## The artifact: `crates/<crate>/runtime-budget.json`
 
-Schema 1, checked by `packages/release/runtime-budgets.mjs`:
+Schema 1:
 
 ```json
 {
@@ -122,7 +124,7 @@ The publish gate refuses when any of these holds:
 
 **Not covered.** Workspace `[profile.*]`, `[patch]`, the toolchain, and the host OS version are not part of freshness; re-measure after changing them. Evidence is checked for hash and content consistency and for being committed raw output; the gate does not run the bench and cannot prove it ran. The continuous-work scan is textual: it finds the listed patterns in non-test `src` (comments and `#[cfg(test)]` modules removed) and says nothing about crates that do continuous work through other means (for example callbacks into a framework).
 
-**README view.** Generate the section instead of writing it: `node packages/release/runtime-budgets.mjs sync crates/<crate>`. The gate compares the section line by line with what the JSON renders.
+**README view.** Write the same figures in both; nothing compares them now.
 
 ## Required scale per crate
 

@@ -8,7 +8,7 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Declaration-only: the scanner is the enforcement point, so it has no competing-dependency fingerprints.",
-        "Shared contract fixtures live in packages/release/fixtures/ownership and are run in place by this crate's tests."
+        "Shared contract fixtures live in crates/rightkit-ownership/tests/fixtures/ownership and are run in place by this crate's tests."
       ]
     },
     {

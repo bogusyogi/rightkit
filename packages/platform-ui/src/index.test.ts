@@ -16,9 +16,8 @@ describe("platform primitives and the QA gate", () => {
     assert.equal("bootstrapQaPlatform" in ordinaryEntry, false);
   });
 
-  it("the ordinary compiled output carries no QA control", async () => {
-    const scanner: string = "../../release/qa-control-scan.mjs";
-    const { scanWebBundle } = await import(scanner);
+  it("the ordinary compiled output carries no QA control", () => {
+    const qaControl = /RIGHTKIT_QA_PLATFORM|bootstrapQaPlatform|resolveQaPlatform|configureQaPlatform|@rightkit\/platform-ui\/qa/;
     const pending = [join(here, "index.js"), join(here, "headless.js")];
     const reachable = new Set<string>();
     while (pending.length) {
@@ -28,7 +27,9 @@ describe("platform primitives and the QA gate", () => {
       const text = readFileSync(file, "utf8");
       for (const match of text.matchAll(/(?:from\s*|import\s*\()\s*["'](\.[^"']+)["']/g)) pending.push(resolve(dirname(file), match[1]));
     }
-    assert.deepEqual(scanWebBundle([...reachable], { requireFiles: true }).findings, []);
+    assert.ok(reachable.size >= 2);
+    assert.match(readFileSync(join(here, "qa.js"), "utf8"), qaControl, "the QA entry itself carries what this looks for");
+    assert.deepEqual([...reachable].filter((file) => qaControl.test(readFileSync(file, "utf8"))), []);
   });
 
   it("normalizes platform names", () => {

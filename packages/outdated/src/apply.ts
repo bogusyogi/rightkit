@@ -604,7 +604,7 @@ export async function runApply(options: ApplyOptions, deps: ApplyDeps = {}): Pro
       continue;
     }
     if (entry.kind === "rightkit") {
-      report.skipped.push(unapplied(entry, "rightkit sources are updated through right-release, not right-update"));
+      report.skipped.push(unapplied(entry, "rightkit sources are updated by hand, not by right-update"));
       continue;
     }
 

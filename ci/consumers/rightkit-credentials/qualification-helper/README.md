@@ -20,7 +20,7 @@ Source commit: `8f38ac109e09b182b0e5c0f4e365606a3522f45b`, prefix `swift/RightKi
 
 Run on provisioned Mac from RightKit primary checkout. Set `SCRATCH` to fresh absolute directory under `/Volumes/D/scratch`; parent must already exist. Export `FIXTURE` from this checkout. Build uses static library, so staged helper has no private dylib dependency.
 
-Set `PROFILE` to issued `MAC_APP_DIRECT` profile for this identifier (bundle record `6A3SLN3NW3`, profile `W7AVF2AK9C`, produced by `packages/release/apple-profile-create.mjs`). Profile embeds at `Contents/embedded.provisionprofile` before signing, so codesign seals it. Signing without it still passes preparer signature & entitlement-shape checks yet leaves keychain-access-group unauthorized at runtime: readiness then fails. Before embedding, decode profile (`security cms -D`) & require application-identifier `6KLGD3LLKF.org.rightkit.qualification.credentials`, authorization for `6KLGD3LLKF.org.rightkit.qualification.credentials`, team `6KLGD3LLKF`, OSX platform, future expiry, debugging disabled & embedded Developer ID certificate fingerprint matching signing identity. Issued profile authorizes team wildcard `6KLGD3LLKF.*`; signed helper must still request exactly `[6KLGD3LLKF.org.rightkit.qualification.credentials]`, never that wildcard. ASC Admin key stays on provisioned Mac; profile bytes alone carry no private key.
+Set `PROFILE` to issued `MAC_APP_DIRECT` profile for this identifier (bundle record `6A3SLN3NW3`, profile `W7AVF2AK9C`). Profile embeds at `Contents/embedded.provisionprofile` before signing, so codesign seals it. Signing without it still passes preparer signature & entitlement-shape checks yet leaves keychain-access-group unauthorized at runtime: readiness then fails. Before embedding, decode profile (`security cms -D`) & require application-identifier `6KLGD3LLKF.org.rightkit.qualification.credentials`, authorization for `6KLGD3LLKF.org.rightkit.qualification.credentials`, team `6KLGD3LLKF`, OSX platform, future expiry, debugging disabled & embedded Developer ID certificate fingerprint matching signing identity. Issued profile authorizes team wildcard `6KLGD3LLKF.*`; signed helper must still request exactly `[6KLGD3LLKF.org.rightkit.qualification.credentials]`, never that wildcard. ASC Admin key stays on provisioned Mac; profile bytes alone carry no private key.
 
 ```sh
 set -eu
@@ -74,7 +74,7 @@ xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx14.0" \
   -o "$SCRATCH/RightKitCredentialsQualification.app/Contents/MacOS/RightKitCredentialsQualification"
 cp "$SCRATCH/source/Info.plist" "$SCRATCH/RightKitCredentialsQualification.app/Contents/Info.plist"
 cp "$PROFILE" "$SCRATCH/RightKitCredentialsQualification.app/Contents/embedded.provisionprofile"
-node packages/release/sign-macos.mjs \
+pnpm exec node node_modules/@rightkit/release/sign-macos.mjs \
   --entitlements "$SCRATCH/source/entitlements.plist" \
   --receipt "$SCRATCH/signing.json" \
   "$SCRATCH/RightKitCredentialsQualification.app"

@@ -5,7 +5,7 @@ sealed `file:` archive. The reviewed closure pins `smol-toml` 1.9.1 and the upda
 the `@rightkit/ci` 0.3.2 that the published updater resolves, all recorded in `ci/consumer-recipes.json`; the
 consumer manifest lists exactly those pins.
 
-Surface: `@rightkit/release` declares an explicit `exports` map in `packages/release/package.json`: one `"./<file>"`
+Surface: `@rightkit/release` declares an explicit `exports` map in its `package.json`: one `"./<file>"`
 key per supported subpath (the two bin files, `./package.json`, the README's SDK modules and the modules product
 repositories import today; inventory in `docs/RELEASE-EXPORTS.md`), no `"."` index and no wildcard. The reviewed
 surface is that key list. The consumer never imports the package root: it executes the installed `right-release`

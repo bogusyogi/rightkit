@@ -28,7 +28,7 @@ tauri-plugin-process = "=2.4.0"
 tauri-plugin-updater = "=2.14.1"
 
 # RightKit shared crates: exact registry pins only (no path/git/vendored copies), equal to
-# packages/release/rightkit-versions.json `registry` (the published set). The mandatory owners (ownership-mandatory-set.json,
+# ci/published-versions.json `registry` (the published set). The mandatory owners (scripts/ownership/mandatory-set.json,
 # profile desktop) are all declared in this workspace and wired by the shell, see README "Foundation owners".
 # M1 window host: rightkit-tauri-shell hosts the window (hardened webview, window state, single instance, watchdog). `logs`
 # registers the renderer log commands @rightkit/logs invokes (M15); `license` (with `host-services`) registers the settings,

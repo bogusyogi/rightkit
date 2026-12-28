@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "_comment": "Single source for every RustSec advisory exception. deny.toml [advisories].ignore and .cargo/audit.toml must match it exactly; packages/release/advisory-exceptions.mjs fails on missing fields, expired reviewBy, scope drift against Cargo.lock, or any mismatch. Renewal needs fresh evidence. Policy: Astra 2026-10-22, D:/scratch/rk-888/astra-advisories-answer.md. unaffectedVersions lists other locked versions of the same crate that the advisory does not cover. dependents is the exact set of Cargo.lock packages that directly depend on an affected version; the gate fails if a consumer is added or removed, and every hop of path must be a Cargo.lock dependency edge.",
+  "_comment": "Single source for every RustSec advisory exception. deny.toml [advisories].ignore must match it exactly; cargo-deny reads that list in CI. Renewal needs fresh evidence. Policy: Astra 2026-10-22, D:/scratch/rk-888/astra-advisories-answer.md. unaffectedVersions lists other locked versions of the same crate that the advisory does not cover. dependents is the exact set of Cargo.lock packages that directly depend on an affected version; the gate fails if a consumer is added or removed, and every hop of path must be a Cargo.lock dependency edge.",
   "exceptions": [
     {
       "id": "RUSTSEC-2023-0071",

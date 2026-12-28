@@ -63,7 +63,7 @@ func TestConfigRefusesWhatItDoesNotUnderstand(t *testing.T) {
 	}
 }
 
-// The sums are of what packages/release/dmg-layout.mjs writes for the same disk image, which the Finder shows correctly today.
+// The sums are of what the retired Node tool's dmg-layout.mjs wrote for the same disk image, which the Finder shows correctly today.
 func TestDiskImageLooksAsBefore(t *testing.T) {
 	link := alias("/m", "HeardRight", ".background/background.tiff",
 		node{2, 1766800000, 500e6}, node{20, 1766800001, 0}, node{21, 1766800002, 250e6})

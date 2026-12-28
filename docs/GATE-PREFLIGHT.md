@@ -27,29 +27,12 @@ Every committed workflow job appears once below. The repository rule refuses a n
 | ffmpeg-windows.yml | build | Workflow inventory | Windows binary production |
 | measure-build.yml | plan, measure | Build measurement contract tests | Times of real builds; publishes nothing |
 | release-app.yml | package | Dispatch only, secrets per step, no stored output, upload off by default | Signing, notarizing, packaging, authorized upload |
-| publish-app.yml | retired, publish | Workflow inventory | Actual route refusal or authorized publication |
-| publish-direct.yml | upload | Receipt contract tests | Actual baseline and upload |
-| publish-crate-owner.yml | plan, publish, check | Owner route contract tests | Lint, tests and package of each crate on its systems; the proof, the packed file, registry and credentials |
-| publish-npm-owner.yml | proof, publish, check | Owner route and manifest contracts | Tests and install of each package on its systems; the proof, registry, credentials and provenance |
-| publish-owner.yml | verify, publish | Publish-route checks | Independent verification, owner authorization and publication |
-| publish-relay.yml | relay | Workflow inventory | Scheduled or completed-run event and relay |
-| publish-reviewed.yml | seal-check, upload | Reviewed workflow and route contracts | Actual seal, authorized upload and registry result |
 | publish-swift.yml | verify, tag | Version pins and workflow inventory | Native verification and tag creation |
-| publish.yml | guard, scans, plan | Version pins, recipes, closure and publish-route checks | Actual admission and artifact scans |
-| publish.yml | build-swap, sign-swap, build-credentials-helper, sign-credentials-helper | Workflow inventory | Native helpers and signing |
-| publish.yml | pack, verify, verify-linux, qualified | Source closure, manifest and evidence contracts | Packaged contents, platform verification and qualified artifacts |
-| qualify-existing-swift.yml | qualify | Workflow inventory | Existing Swift release qualification |
-| qualify-fs.yml | candidate, native | Package and version checks | Actual candidate and native filesystem behavior |
-| qualify-runtime.yml | candidate, measure, qualify | Package and version checks | Candidate behavior and runtime budget measurement |
-| r22-qualification-proof.yml | candidate-admission, packaged-launcher, qualified | Engine pin parity, stored archive and gate acceptance contracts | Package once, consume the same bytes on both hosts, verify both reports |
 | registry-admin.yml | admin | Workflow inventory | Registry state and authorized administration |
-| registry-readback.yml | provenance, consumer | Workflow inventory | Actual registry provenance and clean consumer |
 | repair-hygiene.yml | private-repo-guard, hygiene | Manifest and lock checks | Visibility, native tool invocation and repair patch |
-| reviewed-registry-readback.yml | provenance, consumer | Workflow inventory | Reviewed artifact provenance and clean consumer |
-| supplement-archive-scan.yml | archive-scan | Workflow inventory | Scan of the actual archive |
 
 ## Regression boundaries
 
 The [acceptance ledger](gate-acceptance/README.md) maps the RustRight archive observations to behaviors. For this layer the repeatable failures are skipped repository rules, stale or missing comparison bases, accidental push CI, unmatched gate pins, selecting every unit unexpectedly, job waves exceeding the dispatch budget, missing selected-file scans and mismatched release or target arguments. The command regression uses the same native argument transformation as the runner. One machine target still needs distinct native command arguments. Reintroducing separate target directories for each request would violate the current machine policy.
 
-Use `node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/push-range.test.mjs` for focused regression tests. The managed run also checks the whole repository on the selected commit. Ordinary worktree diagnostics cannot certify a commit. The gate engine owns cache identity, target leases, cancellation, log streaming and machine-wide concurrency. A passing repository rule cannot certify those behaviors, installation, signing, provenance or publication.
+Use `node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs` for focused regression tests. The managed run also checks the whole repository on the selected commit. Ordinary worktree diagnostics cannot certify a commit. The gate engine owns cache identity, target leases, cancellation, log streaming and machine-wide concurrency. A passing repository rule cannot certify those behaviors, installation, signing, provenance or publication.

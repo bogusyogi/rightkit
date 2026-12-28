@@ -73,6 +73,17 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 			p.Log(fmt.Sprintf("%s %s is already live", c.Name, c.Version))
 			continue
 		}
+		dir := filepath.Dir(c.manifest)
+		folder, err := inside(work, dir)
+		if err != nil {
+			return err
+		}
+		if err := p.notRed(c.Name, folder); err != nil {
+			return err
+		}
+		if err := p.noSecrets(dir, folder); err != nil {
+			return err
+		}
 		if err := p.passed(c.Name); err != nil {
 			return err
 		}

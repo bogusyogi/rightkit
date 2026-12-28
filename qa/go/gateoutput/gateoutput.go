@@ -3,7 +3,7 @@
 // verifies the stored file by re-hashing it. It never builds anything: a missing, unstored,
 // ambiguous or mismatching output is a typed error that names the reference.
 //
-// The record shape is the one packages/release/gate-release-admission.mjs readGateStored reads:
+// The record shape:
 //
 //	{ "commit", "to", "class_a", "workspaces": { "<id>": {
 //	    "not_stored": [...], "stored": [ { "step", "class"?, "folder", "sha256": { "<rel>": "<hex>" } } ] } } }

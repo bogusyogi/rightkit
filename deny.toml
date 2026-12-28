@@ -4,7 +4,7 @@
 all-features = true
 
 [advisories]
-# Generated from .rightkit/advisory-exceptions.json when the workspace has one; packages/release/advisory-exceptions.mjs fails on any mismatch.
+# Generated from .rightkit/advisory-exceptions.json when the workspace has one; keep the two lists the same.
 # Do not add an ignore here without an entry there (owner, evidence, absolute reviewBy date).
 version = 2
 db-urls = ["https://github.com/rustsec/advisory-db"]

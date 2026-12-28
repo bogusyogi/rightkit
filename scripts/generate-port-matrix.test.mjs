@@ -45,7 +45,7 @@ function fixture() {
     "// swift-tools-version: 6.1", "import PackageDescription", "let package = Package(", '    name: "RightKitSwift",', "    products: [",
     '        .library(name: "RightKitLicense", targets: ["RightKitLicense"]),', '        .library(name: "RightKitHub", targets: ["RightKitHub"]),', "    ],", "    targets: [])", ""].join("\n"));
   write(path.join(root, "swift/RightKitSwift/VERSION"), "0.9.0\n");
-  write(path.join(root, "packages/release/rightkit-versions.json"), {
+  write(path.join(root, "ci/published-versions.json"), {
     schema: 2,
     npm: {},
     stagedNpm: { "@rightkit/ui": "1.0.0", "@rightkit/web": "0.6.0" },
@@ -59,12 +59,12 @@ function fixture() {
     stagedSwift: { "rightkit-swift": { url: "https://github.com/Orthic-Labs/rightkit", version: "0.8.0" } },
   });
   const capability = (pkg, name) => ({ package: pkg, capability: name, summary: name, detection: "declaration-only", fingerprints: [] });
-  write(path.join(root, "packages/release/rightkit-ownership.json"), {
+  write(path.join(root, "crates/rightkit-ownership/catalog/ownership-catalog.json"), {
     schema: 1, version: "3.0.0", internalOwners: [],
     capabilities: [capability("rightkit-alpha", "alpha-cap"), capability("rightkit-delta", "delta-cap"), capability("@rightkit/ui", "ui-cap"), capability("rightkit-unused", "unused-cap")],
   });
   const owner = (name, ecosystem) => ({ name, ecosystem });
-  write(path.join(root, "packages/release/ownership-mandatory-set.json"), {
+  write(path.join(root, "scripts/ownership/mandatory-set.json"), {
     schema: 1, defaultProfile: "desktop", defaultApps: ["appone", "apptwo", "appthree", "appfour"], appDeclarationFile: "rightkit-mandatory.json",
     profiles: { desktop: {}, apple: { ratified: false } },
     rows: [
@@ -241,7 +241,7 @@ test("Apple targets: tag, branch, path and range pins, products linked, test-onl
   const fx = fixture();
   const stagedOnly = appOf(modelOf(fx), "appfour").appleTargets.find((t) => t.file === "ios/project.yml");
   assert.equal(stagedOnly.state, "ahead", "a staged version is not a published one");
-  const versionsFile = path.join(fx.root, "packages/release/rightkit-versions.json");
+  const versionsFile = path.join(fx.root, "ci/published-versions.json");
   const versions = JSON.parse(readFileSync(versionsFile, "utf8"));
   versions.swift["rightkit-swift"] = { url: "https://github.com/Orthic-Labs/rightkit", version: "0.8.0" };
   write(versionsFile, versions);
@@ -580,7 +580,7 @@ test("a foundation owner declared only as a dev dependency counts only when the 
   assert.equal(m2.status, "open", "a dev-only pin does not declare the row");
   assert.deepEqual(m2.missing, ["rightkit-beta"]);
   assert.match(cellOf(modelOf(fx), "rightkit-beta", "apptwo").detail, /declared only as a dev dependency/);
-  const setFile = path.join(fx.root, "packages/release/ownership-mandatory-set.json");
+  const setFile = path.join(fx.root, "scripts/ownership/mandatory-set.json");
   const set = JSON.parse(readFileSync(setFile, "utf8"));
   set.rows.find((r) => r.id === "M2").owners[0].allowDev = true;
   write(setFile, set);

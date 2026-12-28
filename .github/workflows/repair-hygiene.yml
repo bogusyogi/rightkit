@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           rust: "true"
-          install-filter: --filter @rightkit/release...
+          install-filter: --filter rightkit-shared
           ignore-install-scripts: "true"
           cache-key: rk-ubuntu-hygiene
           save-cache: "false"

@@ -91,7 +91,7 @@ export function packageIdentity(crateText, rootText) {
 
 /**
  * The crates whose RightKit requirements changed between `before` and `after` while their version stayed one the feed records as published.
- * `before`/`after`: { root, crates: Map(dir -> Cargo.toml text) }; `published`: { [crate]: version } (rightkit-versions.json registry.cargo).
+ * `before`/`after`: { root, crates: Map(dir -> Cargo.toml text) }; `published`: { [crate]: version } (ci/published-versions.json registry.cargo).
  */
 export function frozenManifestProblems({ before, after, published }) {
   const out = [];

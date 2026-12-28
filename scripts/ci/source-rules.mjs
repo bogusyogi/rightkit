@@ -1,0 +1,219 @@
+// Rules over RightKit's committed files that no compiler and no test sees: a defect one of them names reaches an app only at run time.
+import path from "node:path";
+import { waiverKindOf, waiversIn } from "./lint-waivers.mjs";
+import { git, readJson, readObjects, readText } from "./source-tree.mjs";
+
+const gitLookups = new Map();
+function gitLookup(args, { cwd }) {
+  const key = JSON.stringify([cwd, args]);
+  if (!gitLookups.has(key)) { try { gitLookups.set(key, { out: git(args, { cwd }) }); } catch (error) { gitLookups.set(key, { error }); } }
+  const hit = gitLookups.get(key);
+  if (hit.error) throw hit.error;
+  return hit.out;
+}
+const FILE_URL_PATHNAME = /new URL\((?:[^()]|\([^()]*\))*import\.meta\.url\s*\)\s*\.pathname/g;
+export function fileUrls({ root, files }) {
+  const out = [];
+  for (const file of files) {
+    if (!/\.(?:mjs|cjs|js|ts|mts|cts|tsx)$/.test(file) || file.startsWith("vendor/") || file.includes("/node_modules/") || file === "scripts/preflight.mjs") continue;
+    const text = readText(root, file);
+    if (!text || !text.includes("import.meta.url")) continue;
+    for (const m of text.matchAll(FILE_URL_PATHNAME)) {
+      const line = text.slice(0, m.index).split("\n").length;
+      out.push({ problem: `${file}:${line} turns a file URL into a path with .pathname (C:\\ becomes /C:/ and spaces become %20 on Windows)`, fix: `use fileURLToPath(new URL(..., import.meta.url)) from node:url` });
+    }
+  }
+  return out;
+}
+const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
+const scanned = (file) => !SKIPPED_TREE.test(file);
+const lineOf = (text, offset) => text.slice(0, offset).split("\n").length;
+const blankComments = (text) => text.replace(/^[ \t]*\/\/.*$/gm, (m) => " ".repeat(m.length));
+const rustFiles = (files) => files.filter((f) => f.endsWith(".rs") && scanned(f));
+const dirOf = (file) => path.posix.dirname(file);
+// The values rightkit-qa's util::platform() returns (crates/rightkit-qa/src/util.rs). Linux joined darwin and windows there; O2 qualifies
+// on Linux, so a Linux-only journey is a real requirement, not one that skips forever (rightkit#2225).
+export const QA_PLATFORMS = Object.freeze(["darwin", "windows", "linux"]);
+export function qaPlatform({ root, files }) {
+  const out = [];
+  for (const file of rustFiles(files)) {
+    const text = readText(root, file);
+    if (!text || !text.includes("platform:")) continue;
+    for (const m of blankComments(text).matchAll(/([\[,]\s*)"platform:([A-Za-z0-9_-]+)"/g)) {
+      m.index += m[1].length; m[0] = m[0].slice(m[1].length); m[1] = m[2];
+      if (QA_PLATFORMS.includes(m[1])) continue;
+      out.push({ file, subject: `platform:${m[1]}`, problem: `${file}:${lineOf(text, m.index)} requirement ${m[0]} never matches (rightkit-qa platform() is "darwin", "windows" or "linux"), so the test skips forever`, fix: `spell it "platform:darwin", "platform:windows" or "platform:linux"` });
+    }
+  }
+  return out;
+}
+export function cargoTestTargets(text) {
+  const targets = [];
+  let current = null;
+  String(text ?? "").split("\n").forEach((raw, i) => {
+    const line = raw.replace(/\s+#.*$/, "");
+    if (/^\s*\[/.test(line)) {
+      current = /^\s*\[\[test\]\]\s*$/.test(line) ? { name: undefined, path: undefined, harness: true, line: i + 1 } : null;
+      if (current) targets.push(current);
+      return;
+    }
+    if (!current) return;
+    const kv = /^\s*([A-Za-z_-]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!kv) return;
+    if (kv[1] === "name" || kv[1] === "path") current[kv[1]] = /^"([^"]*)"$/.exec(kv[2])?.[1];
+    else if (kv[1] === "harness") current.harness = kv[2] !== "false";
+  });
+  return targets;
+}
+const TOP_LEVEL_MAIN = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+main\s*\(/m;
+export function testHarness({ root, files }) {
+  const out = [];
+  for (const file of files.filter((f) => /(^|\/)Cargo\.toml$/.test(f) && scanned(f))) {
+    const text = readText(root, file);
+    if (!text || !text.includes("[[test]]")) continue;
+    for (const t of cargoTestTargets(text)) {
+      if (!t.harness || (!t.name && !t.path)) continue;
+      const base = dirOf(file);
+      const candidates = t.path ? [path.posix.join(base, t.path)] : [path.posix.join(base, "tests", `${t.name}.rs`), path.posix.join(base, "tests", t.name ?? "", "main.rs")];
+      const source = candidates.map((c) => readText(root, c)).find((s) => s !== null);
+      if (source === undefined || source === null || !TOP_LEVEL_MAIN.test(blankComments(source))) continue;
+      out.push({ file, subject: t.name ?? path.posix.basename(t.path, ".rs"), problem: `${file}:${t.line} [[test]] ${t.name ?? t.path} defines fn main but does not set harness = false: cargo test runs it as a libtest target, ignores main and passes with 0 tests`, fix: "add harness = false to the [[test]] table, or turn main into #[test] functions" });
+    }
+  }
+  return out;
+}
+export function scenarioSkip({ root, files }) {
+  const out = [];
+  for (const file of rustFiles(files)) {
+    const text = readText(root, file);
+    if (!text || !text.includes(".scenario(") || !text.includes("SKIP")) continue;
+    const lines = text.split("\n");
+    let ordinal = 0;
+    lines.forEach((line, i) => {
+      if (!/\be?println!\s*\(\s*"SKIP/.test(line) || /^\s*\/\//.test(line)) return;
+      ordinal += 1;
+      if (!lines.slice(i, i + 4).some((l) => /\breturn\s*;/.test(l))) return;
+      out.push({ file, subject: `${file}#${ordinal}`, problem: `${file}:${i + 1} prints SKIP and returns inside a scenario test: the skip reports green`, fix: "fail the test (panic or assert) when the scenario cannot run, or mark it #[ignore = \"why\"] so the skip is counted" });
+    });
+  }
+  return out;
+}
+const DEV_UNVERIFIED = /\bDevFfmpeg\s*::\s*unverified\b/g;
+const DEV_OVERRIDES_PREDICATE = String.raw`(?:feature\s*=\s*"dev-overrides"|any\s*\(\s*(?:test\s*,\s*feature\s*=\s*"dev-overrides"|feature\s*=\s*"dev-overrides"\s*,\s*test)\s*\))`;
+const DEV_OVERRIDES_GATE = new RegExp(String.raw`#\s*\[\s*cfg\s*\(\s*${DEV_OVERRIDES_PREDICATE}\s*\)\s*\]`, "g");
+const DEV_OVERRIDES_FILE_GATE = new RegExp(String.raw`^(?:\s*#\s*!\s*\[[^\]]*\])*\s*#\s*!\s*\[\s*cfg\s*\(\s*${DEV_OVERRIDES_PREDICATE}\s*\)\s*\]`);
+const ITEM_START = /^(?:(?:pub|fn|const|static|mod|impl|struct|enum|union|trait|type|use|unsafe|async|extern|let|macro_rules)\b|\{)/;
+const NON_CODE = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|b?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^\\'\n])'/g;
+const blankNonCode = (text) => text.replace(NON_CODE, (m) => m.replace(/[^\n]/g, " "));
+function devOverrideItems(text, prose) {
+  const spans = [];
+  for (const gate of text.matchAll(DEV_OVERRIDES_GATE)) {
+    if (prose[gate.index] !== "#") continue;
+    let brackets = 0;
+    let braces = 0;
+    let end = prose.length;
+    let first = gate.index + gate[0].length;
+    for (let attribute = /^\s*#\s*\[/.exec(prose.slice(first)); attribute; attribute = /^\s*#\s*\[/.exec(prose.slice(first))) {
+      let depth = 1;
+      first += attribute[0].length;
+      for (; first < prose.length && depth > 0; first++) depth += prose[first] === "[" ? 1 : prose[first] === "]" ? -1 : 0;
+    }
+    const item = ITEM_START.test(prose.slice(first).trimStart());
+    for (let i = gate.index + gate[0].length; i < prose.length; i++) {
+      const c = prose[i];
+      if (c === "(" || c === "[") brackets += 1;
+      else if (c === ")" || c === "]") brackets -= 1;
+      else if (c === "{") braces += 1;
+      else if (c === "}") braces -= 1;
+      if (braces < 0 || brackets < 0) { end = i; break; }
+      if (!item && c === "," && brackets === 0 && braces === 0) { end = i + 1; break; }
+      if (brackets === 0 && braces === 0 && (c === ";" || c === "}")) { end = i + 1; break; }
+    }
+    spans.push([gate.index, end]);
+  }
+  return spans;
+}
+export function ffmpegReleaseEscape({ root, files }) {
+  const out = [];
+  for (const file of rustFiles(files)) {
+    if (/(^|\/)tests\//.test(file) || /(^|\/)(?:tests|[^/]*_tests?)\.rs$/.test(file) || /(^|\/)crates\/rightkit-ffmpeg\//.test(file)) continue;
+    const text = readText(root, file);
+    if (!text || !/allow_in_release_builds|DevFfmpeg\s*::\s*unverified/.test(text) || /^\s*#!\[cfg\(test\)\]/m.test(text)) continue;
+    const testModule = /^#\[cfg\(test\)\]/m.exec(text)?.index ?? Infinity;
+    const prose = blankNonCode(text);
+    const gated = devOverrideItems(text, prose);
+    const allow = [...blankComments(text).matchAll(/allow_in_release_builds/g)].find((m) => m.index < testModule);
+    const fileGated = DEV_OVERRIDES_FILE_GATE.test(text.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")));
+    const unverified = fileGated ? undefined : [...prose.matchAll(DEV_UNVERIFIED)].find((m) => m.index < testModule && !gated.some(([from, to]) => m.index >= from && m.index < to));
+    const uses = [];
+    const fixes = [];
+    if (allow) { uses.push(`${file}:${lineOf(text, allow.index)} uses allow_in_release_builds`); fixes.push("remove it from non-test code; only tests and crates/rightkit-ffmpeg itself may name it"); }
+    if (unverified) { uses.push(`${file}:${lineOf(text, unverified.index)} uses DevFfmpeg::unverified`); fixes.push('resolve the binary with rightkit_ffmpeg::resolve_ffmpeg_handle, which refuses in release builds; keep DevFfmpeg::unverified in tests or under #[cfg(any(test, feature = "dev-overrides"))] (or #![cfg(...)] at the top of the file)'); }
+    if (uses.length) out.push({ file, subject: file, problem: `${uses.join(" and ")} outside test code: a release build could ship what the ffmpeg gate refuses`, fix: fixes.join("; ") });
+  }
+  return out;
+}
+const SPEECH_FREE = /^swift\/RightKitSwift\/(?:Sources|Tests)\/.+\.swift$/;
+const IMPORT_SPEECH = /^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*(?:(?:public|internal|package|private|fileprivate|open)[ \t]+)?import[ \t]+(?:(?:struct|class|enum|protocol|typealias|func|var|let)[ \t]+)?Speech\b/m;
+export function speechLink({ root, files }) {
+  const out = [];
+  for (const file of files.filter((f) => SPEECH_FREE.test(f))) {
+    const text = readText(root, file);
+    if (text === null) continue;
+    const hit = IMPORT_SPEECH.exec(blankComments(text));
+    if (hit) out.push({ file, subject: file, problem: `${file}:${lineOf(text, hit.index)} imports Speech: RightKitSwift must not link Speech.framework (Apple Speech was removed, rightkit#978)`, fix: "delete the import; Parakeet and Whisper are the only speech engines" });
+  }
+  return out;
+}
+// The trunk the merge-base rules compare with: the default branch the repository declares in .rightgit.json, "main" without one.
+function trunkRef(repo) {
+  let top = repo;
+  try { top = gitLookup(["rev-parse", "--show-toplevel"], { cwd: repo }).trim() || repo; } catch { top = repo; }
+  const branch = readJson(top, ".rightgit.json")?.defaultBranch;
+  return "origin/" + (typeof branch === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(branch) && !branch.includes("..") ? branch : "main");
+}
+const waiverFiles = (files) => files.filter((f) => scanned(f) && waiverKindOf(f));
+function waiverAnchor(repo, commit) {
+  const trunk = trunkRef(repo);
+  try {
+    const tip = gitLookup(["cat-file", "-t", commit], { cwd: repo }).trim() === "commit" ? commit : git(["rev-parse", "HEAD"], { cwd: repo }).trim();
+    let trunkCommit = "";
+    try { trunkCommit = git(["rev-parse", "--verify", "--quiet", `${trunk}^{commit}`], { cwd: repo }).trim(); } catch { trunkCommit = ""; }
+    if (!trunkCommit) {
+      // Gate commit copies hold the commit, its history and tags, with no remote trunk ref.
+      // Anchor deterministically on the commit's first parent so cache identity depends only on the commit.
+      try {
+        return { anchor: gitLookup(["rev-parse", tip + "^1"], { cwd: repo }).trim(), trunk, how: "its first parent (no " + trunk + " ref in this copy)" };
+      } catch {
+        return { anchor: null, trunk, why: "no " + trunk + " ref in this copy and the commit has no parent" };
+      }
+    }
+    const base = gitLookup(["merge-base", tip, trunkCommit], { cwd: repo }).trim();
+    if (!base) return { anchor: null, trunk, why: "git merge-base with " + trunk + " printed nothing" };
+    if (base !== tip) return { anchor: base, trunk, how: "the merge-base with " + trunk };
+    try { return { anchor: gitLookup(["rev-parse", tip + "^1"], { cwd: repo }).trim(), trunk, how: "its first parent (the commit is already on " + trunk + ")" }; } catch { return { anchor: null, trunk, why: "the commit is on " + trunk + " and has no parent" }; }
+  } catch (error) { return { anchor: null, trunk, why: String(error.message).split("\n")[0] }; }
+}
+export function lintWaiversAdded({ root, commit, files, repo, sourceBase = null }) {
+  const at = sourceBase ? { anchor: sourceBase, how: "the selected source base" } : waiverAnchor(repo, commit);
+  if (!at.anchor) return [{ subject: "anchor", problem: "cannot tell which lint waivers this commit adds: " + at.why, fix: "fetch " + at.trunk + " into this repository, then check again" }];
+  const out = [];
+  // A file the commit does not change since the anchor holds the same waivers as at the anchor, so only changed files are compared: one git diff
+  // instead of a git cat-file process per waiver-bearing file (35.7 s on RightKit, rightkit#2053, GC-A27). The changed ones are read in one batch.
+  let changed = null;
+  try { changed = new Set(git(["diff", "--name-only", "-z", "--no-renames", at.anchor, commit ?? "HEAD", "--"], { cwd: repo }).split("\0").filter(Boolean)); } catch { changed = null; }
+  const held = [];
+  for (const file of waiverFiles(files)) {
+    if (changed && !changed.has(file)) continue;
+    const now = waiversIn(readText(root, file) ?? "", waiverKindOf(file));
+    if (now.length) held.push({ file, now });
+  }
+  const anchored = readObjects(repo, held.map(({ file }) => at.anchor + ":" + file));
+  for (const { file, now } of held) {
+    const object = anchored.get(at.anchor + ":" + file);
+    let before = 0;
+    if (object?.type === "blob") { try { before = waiversIn(object.bytes.toString("utf8"), waiverKindOf(file)).length; } catch { before = 0; } }
+    if (now.length > before) out.push({ file, subject: file, problem: file + " holds " + now.length + " lint waiver(s), " + before + " at " + at.anchor.slice(0, 12) + " (" + at.how + "): " + (now.length - before) + " added (" + now.map((w) => "line " + w.line + ": " + w.reason).join("; ") + ")", fix: "remove the added waiver and fix what the lint points at; existing waivers are cleaned up by the repository's own chat and none may be added meanwhile" });
+  }
+  return out;
+}

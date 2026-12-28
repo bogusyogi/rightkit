@@ -4,9 +4,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pnpmBuildClosureArgs } from "./select.mjs";
 import { TEST_COMMAND } from "./test-results.mjs";
-import { oneOutput } from "../../packages/release/cross-targets.mjs";
-import { checkArgs } from "../../packages/release/deterministic-scans.mjs";
-import { defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
+import { oneOutput } from "./cross-targets.mjs";
+import { checkArgs } from "./cargo-args.mjs";
+import { defaultCheckFeatureSets, hostFeatureSets } from "./feature-sets.mjs";
 
 // Pure shard planning for the RightKit CI workflow (.github/workflows/ci.yml): which GitHub Actions jobs a
 // push needs, per runner OS, and which gate tokens each job runs. No process. The only file read is a Swift
@@ -422,8 +422,8 @@ export function gateStartEstimate(workflow) {
   const limit = (job) => gateStartLimit(workflow, job);
   const native = Math.max(...["shards-windows", "shards-macos", "closure-windows", "closure-macos"].map(limit));
   const parts = { guard: limit("private-repo-guard"), plan: limit("plan"), hygiene: limit("hygiene"), native, summary: limit("summary") };
-  // After plan, hygiene then the native matrices run as one chain, beside ownership and publish-route; summary waits for all of them (ci.yml `needs`).
-  const chains = [["hygiene + native", parts.hygiene + native], ["ownership", limit("ownership")], ["publish-route", limit("publish-route")]];
+  // After plan, hygiene then the native matrices run as one chain, beside ownership and scans; summary waits for all of them (ci.yml `needs`).
+  const chains = [["hygiene + native", parts.hygiene + native], ["ownership", limit("ownership")], ["scans", limit("scans")]];
   const [longest, beside] = chains.reduce((best, chain) => (chain[1] > best[1] ? chain : best));
   const total = parts.guard + parts.plan + beside + parts.summary;
   const middle = longest === "hygiene + native" ? `hygiene ${parts.hygiene} + native ${native}` : `${longest} ${beside}`;

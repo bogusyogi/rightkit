@@ -128,7 +128,7 @@ runs:
       with:
         components: rustfmt, clippy
         targets: aarch64-apple-darwin, x86_64-pc-windows-gnu, x86_64-unknown-linux-gnu
-    # Cross-target clippy (packages/release/cross-targets.mjs, Adrian 2026-11-02): the zig C toolchain for the other two OS targets.
+    # Cross-target clippy (scripts/ci/cross-targets.mjs, Adrian 2026-11-02): the zig C toolchain for the other two OS targets.
     - name: Provision the pinned zig for cross-target clippy
       if: ${{ inputs.rust == 'true' }}
       shell: bash

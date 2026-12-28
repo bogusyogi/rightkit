@@ -149,7 +149,7 @@ pub fn run() {
     let license = services::license_setup(services::LICENSE.as_ref(), store, &data_root)
         .and_then(|setup| services::license_client(setup, device.clone()))
         .expect("licence client");
-    // QA control never ships: this registration exists only in a `qa-native` build, which right-release refuses to seal.
+    // QA control never ships: this registration exists only in a `qa-native` build, which right-package refuses.
     #[cfg(feature = "qa-native")]
     let builder = match rightkit_qa::embedded::Control::<tauri::Wry>::new().build_if_enabled() {
         Some(control) => builder.plugin(control),

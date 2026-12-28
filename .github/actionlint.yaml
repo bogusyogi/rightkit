@@ -1,18 +1,11 @@
-# actionlint configuration for the deterministic scans (packages/release/deterministic-scans.mjs passes
-# it with -config-file, since the exported commit has no .git for discovery).
+# actionlint configuration, read by ci.yml's scans job and by a local `actionlint`.
 self-hosted-runner:
   # The macOS runner label this repository uses; newer than actionlint's built-in label list.
   labels:
     - xcode-27
 paths:
   # GitHub's concurrency `queue` key (single | max) is newer than actionlint 1.7.12's schema. Ignored only in
-  # the three workflows that use it, where their contracts pin `queue: max` with `cancel-in-progress: false`.
-  .github/workflows/publish-direct.yml:
-    ignore:
-      - 'unexpected key "queue" for "concurrency" section'
-  .github/workflows/publish-reviewed.yml:
-    ignore:
-      - 'unexpected key "queue" for "concurrency" section'
+  # the workflow that uses it, where its contract pins `queue: max` with `cancel-in-progress: false`.
   .github/workflows/publish-swift.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'

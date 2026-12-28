@@ -709,7 +709,7 @@ impl NativeCatalog {
                         format!("companion {companion} is stale-unverified"),
                     ));
                 }
-                // Staging (packages/release/stage-sidecar.mjs) refuses nested companions; the
+                // Staging (right-stage) refuses nested companions; the
                 // catalog refuses them too so the two cannot disagree.
                 if !other.companions.is_empty() {
                     return Err(invalid(

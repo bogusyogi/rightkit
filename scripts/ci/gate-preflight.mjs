@@ -7,19 +7,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { main, namedFolders } from "../preflight.mjs";
-import { repositoryName } from "../../packages/release/consumer-input-contracts.mjs";
-import { loadTomlParse } from "../../packages/release/toml-parser.mjs";
+import { loadTomlParse } from "./toml-parser.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, selectionArgs, shardsConfig } from "./shards.mjs";
-import { scanTargets, unrecordedViolations } from "./secret-scan.mjs";
-import { readSecretScanRecords, scanCrateForSecrets } from "../../packages/release/secret-scan.mjs";
+import { readSecretScanRecords, scanCrateForSecrets, scanTargets, unrecordedViolations } from "./secret-scan.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), "utf8");
 const json = (dir, file) => JSON.parse(read(dir, file));
 
 function sourceCheckout(dir) {
-  try { return path.resolve(sourceRelease(dir), "../.."); } catch { return dir; }
+  try { return sourceRoot(dir); } catch { return dir; }
 }
 
 /** The tree of the files on disk, read as the gate reads it (its commit.go diskTree): in a copy of the index, with new files and without its own notes. */
@@ -129,25 +127,25 @@ export async function scanFolders(dir, targets) {
 
 // Gate 0.6.13 runs in the checkout itself. An older Gate runs in a copy that has no installed packages and reads the source
 // checkout's Git objects through one link: the parser is the one installed there.
-export function sourceRelease(dir) {
+export function sourceRoot(dir) {
   const link = ".git/objects/info/alternates";
-  if (!fs.existsSync(path.join(dir, link))) return path.join(dir, "packages", "release");
+  if (!fs.existsSync(path.join(dir, link))) return dir;
   const objects = read(dir, link).trim();
   if (/[\r\n]/.test(objects) || !path.isAbsolute(objects) || path.basename(objects) !== "objects" || path.basename(path.dirname(objects)) !== ".git") {
     throw new Error("expected the gate copy's source Git object directory");
   }
-  return path.resolve(objects, "../../packages/release");
+  return path.resolve(objects, "../..");
 }
 export function managedInputs(dir, env) {
   if (env.GATE_LANE !== "check") throw new Error("run through the managed gate");
   const { commit, parent } = selectedRange(dir, env.GATE_COMMIT);
-  const release = sourceRelease(dir);
-  const installed = json(release, "node_modules/smol-toml/package.json");
-  const expected = json(root, "packages/release/package.json").dependencies["smol-toml"];
+  const source = sourceRoot(dir);
+  const installed = json(source, "node_modules/smol-toml/package.json");
+  const expected = json(root, "package.json").devDependencies["smol-toml"];
   if (installed.name !== "smol-toml" || installed.version !== expected) {
     throw new Error(`preflight requires the locked smol-toml ${expected} dependency in the source checkout`);
   }
-  return { commit, parent, release };
+  return { commit, parent, source };
 }
 
 /** The package name a Cargo.toml or package.json declares, or null when the file is absent. */
@@ -158,29 +156,13 @@ export function manifestName(dir, file) {
   return /^\[package\][^\[]*?^name\s*=\s*"([^"]+)"/ms.exec(text)?.[1] ?? null;
 }
 
-// The isolated repository deliberately has no remotes. Use only the Git
-// metadata of the source whose objects the gate has mounted, never its files.
-export function sourceRepositoryName(release) {
-  const previous = process.env.RK_REPOSITORY_NAME;
-  delete process.env.RK_REPOSITORY_NAME;
-  try {
-    const name = repositoryName(path.resolve(release, "../.."));
-    if (!name) throw new Error("preflight requires a GitHub source origin for Windows checkout path limits");
-    return name;
-  } finally {
-    if (previous !== undefined) process.env.RK_REPOSITORY_NAME = previous;
-  }
-}
-
 async function managed() {
-  const { commit, parent, release } = managedInputs(root, process.env);
-  process.env.RK_RELEASE_PACKAGE_ROOT = release;
-  delete process.env.RK_PREFLIGHT_COMPILE_TIER_PASSED;
+  const { commit, parent, source } = managedInputs(root, process.env);
+  process.env.RK_TOML_PACKAGE_ROOT = source;
   const parseToml = loadTomlParse();
   if (!parseToml(read(root, ".gate.toml")).check?.some((check) => check.id === "repository-preflight" && check.reads_commit === true)) {
     throw new Error("repository-preflight must be bound to the selected commit");
   }
-  process.env.RK_REPOSITORY_NAME = sourceRepositoryName(release);
   const files = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", commit], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
   const unlinked = checkForeignSymbols({ root, files });
   const problems = [...unrunTests({ root, files, parseToml }), ...(unlinked.problems ?? [])];
@@ -190,8 +172,7 @@ async function managed() {
   console.log(`preflight: source rules on ${commit}, content base ${parent}; commit-history rules run on the committed CI/release path`);
   const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
   console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
-  const changed = folders ? execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", parent, commit, "--"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean) : null;
-  const code = await main(["--commit", commit], { snapshot: root, folders, changed, sourceBase: parent });
+  const code = await main(["--commit", commit], { snapshot: root, folders, sourceBase: parent });
   if (folders) {
     // A build that names its workspaces dispatches no CI (OD-31), so no CI plan is made for it; the folders it named are still read for secrets.
     console.log(`preflight: no CI plan for a build that names its workspaces; ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);

@@ -56,8 +56,8 @@ const (
 // catalogPaths is where the ownership catalog lives: at the root of the rightkit repository, or
 // under rightkit/ when the repository is the workspace. The first one present at head is read.
 var catalogPaths = []string{
-	"packages/release/rightkit-ownership.json",
-	"rightkit/packages/release/rightkit-ownership.json",
+	"crates/rightkit-ownership/catalog/ownership-catalog.json",
+	"rightkit/crates/rightkit-ownership/catalog/ownership-catalog.json",
 }
 
 // readCatalog returns the first of catalogPaths that exists at head.
@@ -439,7 +439,7 @@ func buildPacket(repoPath, base, head string, bounded LimitSet) (Packet, error) 
 
 	catalogContent := stringify(catalog, "")
 	catalogBytes := redact.Text(string(catalogContent))
-	root := strings.TrimSuffix(catalogPath, "packages/release/rightkit-ownership.json")
+	root := strings.TrimSuffix(catalogPath, "crates/rightkit-ownership/catalog/ownership-catalog.json")
 	api, err := apiSources(repoPath, headCommit, root, changedFiles, bounded.MaxAPIBytes)
 	if err != nil {
 		return none, err

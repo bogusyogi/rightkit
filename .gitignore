@@ -26,7 +26,7 @@ target/
 /.rightkit-source-identity.json
 .legion/
 
-# The gate's pack output of packages/release (RK-03); stored by the gate, never part of a commit.
+# The gate's pack output (RK-03); stored by the gate, never part of a commit.
 .gate-pack/
 
 # Fontshare fonts: their license forbids sharing the files through a repository.

@@ -45,10 +45,8 @@ use crate::preview::{preview_url, PreviewStore};
 /// General policy summary. Original owner wording & app authorization live in release policy docs.
 pub const OWNER_DECISION: &str = "App UI and shell DevTools are denied in every build. Only release-authorized hosts may inspect explicitly registered, IPC-isolated opened content.";
 
-/// Bytes a binary carries when it was built with the `content-devtools` feature. `right-release`
-/// accepts Tauri's devtools code in a binary only if this marker is present and the app is on the
-/// allow-list (`packages/release/devtools-policy.json`). Keep identical to
-/// `CONTENT_ONLY_MARKER` in `packages/release/devtools-policy.mjs`.
+/// Bytes a binary carries when it was built with the `content-devtools` feature, so that build can be told
+/// from one that turned Tauri's devtools on for every webview.
 pub const CONTENT_ONLY_MARKER: &str = "RIGHTKIT-SHELL-DEVTOOLS-CONTENT-ONLY-COMPILED";
 
 #[cfg(feature = "content-devtools")]
@@ -58,7 +56,7 @@ static CONTENT_ONLY_MARKER_BYTES: &[u8] = b"RIGHTKIT-SHELL-DEVTOOLS-CONTENT-ONLY
 /// Historical marker text of the removed `dev-inspect` feature. `right-release` scans Mach-O, PE
 /// and ELF files for exactly this string and refuses to seal or upload a build that has it, so
 /// binaries built by older shells stay recognisable. Keep identical to `DEV_INSPECT_MARKER` in
-/// `packages/release/qa-control-scan.mjs`. Never reference this constant at run time (it would
+/// `r2-upload/qa.go`. Never reference this constant at run time (it would
 /// put the string into every binary that links the shell).
 pub const DEV_INSPECT_MARKER: &str = "RIGHTKIT-SHELL-DEV-INSPECT-COMPILED";
 

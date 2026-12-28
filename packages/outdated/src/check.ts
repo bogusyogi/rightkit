@@ -417,7 +417,8 @@ async function checkSwiftpm(repo: string, source: Extract<Source, { kind: "swift
 async function checkRightkit(repo: string, source: Extract<Source, { kind: "rightkit" }>, config: UpdateManifest["policy"], deps: CheckDeps): Promise<CheckEntry[]> {
   const versionsRel = source.versions ?? RIGHTKIT_VERSIONS_DEFAULT;
   const versions = readJsonFile(path.join(repo, versionsRel));
-  const npm = isObject(versions) ? versions.npm : undefined;
+  const registry = isObject(versions) ? versions.registry : undefined;
+  const npm = isObject(registry) ? registry.npm : isObject(versions) ? versions.npm : undefined;
   if (!isObject(npm)) throw new Error(`${versionsRel} has no npm registry section`);
 
   const pins = Object.entries(npm).filter((pair): pair is [string, string] => typeof pair[1] === "string");

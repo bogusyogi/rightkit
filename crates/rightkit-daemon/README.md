@@ -269,7 +269,7 @@ Compatibility with HeardRight's speech service (see `rightkit-speech-client`): `
 
 ## Runtime budget
 
-Generated from `runtime-budget.json`; edit that file, then run `node packages/release/runtime-budgets.mjs sync <crate-dir>`.
+Generated from `runtime-budget.json`; change both together.
 
 - Resident memory ceiling: 22.0 MiB.
 - CPU ceiling (idle, steady state): 1%.

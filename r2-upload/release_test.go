@@ -176,17 +176,31 @@ func TestAnInstallerOfAnUnknownKindIsRefused(t *testing.T) {
 	refused(t, err, "not an installer that can be opened")
 }
 
-func TestQAListMatchesThePackagingTool(t *testing.T) {
-	text, err := os.ReadFile("../packages/release/qa-control-scan.mjs")
-	if err != nil {
-		t.Fatal(err)
+// The marks are written by RightKit's own QA code. One that is renamed there and not here would let QA code through.
+func TestQAMarksAreTheOnesRightKitWrites(t *testing.T) {
+	sources := map[string]string{
+		"RIGHTKIT-QA-CONTROL-SERVER-PRESENT":  "../crates/rightkit-qa/src/embedded/mod.rs",
+		"RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT":  "../crates/rightkit-control/src/service/session.rs",
+		"RIGHTKIT-SHELL-DEV-INSPECT-COMPILED": "../crates/rightkit-tauri-shell/src/devtools.rs",
 	}
 	for _, kind := range qaCode {
 		for _, mark := range kind.text {
+			source, ours := sources[mark]
+			if !ours {
+				continue // the WebDriver plugin's own names
+			}
+			delete(sources, mark)
+			text, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !bytes.Contains(text, []byte(`"`+mark+`"`)) {
-				t.Errorf("packages/release/qa-control-scan.mjs no longer has %q", mark)
+				t.Errorf("%s no longer has %q", source, mark)
 			}
 		}
+	}
+	for mark := range sources {
+		t.Errorf("qaCode does not look for %q", mark)
 	}
 }
 

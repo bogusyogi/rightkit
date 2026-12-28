@@ -157,7 +157,7 @@ try {
     const constants = {
       DEFAULT_HELD_PATTERN: '/sign|secur|licen|credential/', LAND_MODES: ['commit', 'push'], MANIFEST_RELATIVE_PATH: '.rightkit/update.json',
       PLATFORMS: ['macos-arm64', 'macos-x86_64', 'windows-x86_64', 'windows-arm64', 'linux-x86_64'], POLICIES: ['auto-land', 'agent-pr', 'held'],
-      RIGHTKIT_VERSIONS_DEFAULT: 'packages/release/rightkit-versions.json', SCHEMA_VERSION: 1,
+      RIGHTKIT_VERSIONS_DEFAULT: 'ci/published-versions.json', SCHEMA_VERSION: 1,
     };
     for (const [name, value] of Object.entries(constants)) assert.deepEqual(outdated[name], value, name);
     assert.match(outdated.USER_AGENT, /^right-update\/\d+\.\d+\.\d+ \(\+https:\/\/github\.com\/[\w-]+\/rightkit\)$/);
@@ -568,7 +568,7 @@ try {
     ];
     const repo = gitRepo('check-sources', {
       '.rightkit/update.json': manifestOf(sources), 'Package.swift': swiftPackage, 'apps/project.yml': projectYml, '.rightgit.json': { schemaVersion: 1 },
-      'packages/release/rightkit-versions.json': { npm: { '@rightkit/alpha': '0.1.0', '@rightkit/beta': '0.2.0', note: 5 } },
+      'ci/published-versions.json': { npm: { '@rightkit/alpha': '0.1.0', '@rightkit/beta': '0.2.0', note: 5 } },
     });
     const validated = outdated.loadManifest(repo);
     assert.equal(validated.valid, true, validated.errors.join('; '));
@@ -596,7 +596,7 @@ try {
     // The RightKit versions file, and the workflow drift row for a repository with .rightgit.json.
     assert.equal(row('rightkit', '@rightkit/alpha').status, 'current');
     assert.equal(row('rightkit', '@rightkit/beta').status, 'outdated');
-    assert.equal(row('rightkit', '@rightkit/beta').source, 'packages/release/rightkit-versions.json');
+    assert.equal(row('rightkit', '@rightkit/beta').source, 'ci/published-versions.json');
     assert.deepEqual(row('rightkit', 'rightgit-workflows'), { name: 'rightgit-workflows', kind: 'rightkit', source: '.rightgit.json', pinned: 'installed', latest: 'rendered', status: 'outdated', policy: 'auto-land', reason: 'visibility gate did not confirm a public repository' });
     const brokenDrift = await outdated.checkSources(repo, { ...validated.manifest, sources: [{ kind: 'rightkit' }] }, { fetch, exec: noExec, drift: async () => ({ ok: false, driftDetected: null, visibility: { allowed: true }, errors: ['render failed'] }) });
     assert.equal(brokenDrift.find(entry => entry.name === 'rightgit-workflows').error, 'drift check failed: render failed');

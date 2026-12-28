@@ -1,6 +1,6 @@
 # The proof of this app is its declared user journeys, run against the real built app on the owner's real data under a snapshot and restore
 # (docs/E2E-TESTING-STANDARD.md in RightKit). `rightkit-qa journeys check` validates this file; `rightkit-qa journeys run` builds
-# through the broker, launches outside it and writes the receipt that `right-release qa` seals.
+# through the broker, launches outside it and writes the receipt.
 version = 1
 app = "rke2e"
 

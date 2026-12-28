@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- **Breaking (feature `engine`):** the release job family no longer names `right-release`, which is gone. A peer job may run `gate preflight`, `gate build` (also `--to package`) and `right-package --app APP --out FOLDER [--check] right-package.json`. Every path of a package job stays in the checkout, a link included, and its commit is the job's own. The tools that upload or publish are refused, as are `install-app`, `qa` and `ship`. Removed: `NodePackage`, `Plan::package`, `ReleasePolicy::own_repos` and `ReleasePolicy::own_app`. Added: `JobSite::commit`.
+
 ## 0.1.0
 
 - Fixed: a job with fewer than two argv entries is refused, not a panic. Not compiled.

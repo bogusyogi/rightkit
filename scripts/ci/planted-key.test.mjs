@@ -51,7 +51,7 @@ test("the preflight step of a named build scans the named folder and stops on a 
   for (const file of Object.keys(replaced)) assert.ok(imports.includes(file), `${step} no longer imports ${file}`);
   for (const file of imports) put(file, replaced[file] ?? `export * from ${url(file)};\n`);
   put(step, source);
-  put("packages/release/package.json", fs.readFileSync(path.join(root, "packages/release/package.json"), "utf8"));
+  put("package.json", fs.readFileSync(path.join(root, "package.json"), "utf8"));
   put(".gate.toml", '[[check]]\nid = "repository-preflight"\nreads_commit = true\n\n[workspace.named]\ndir = "named"\n');
   put("named/notes.txt", "nothing secret\n");
   git(put(), "init", "-q");

@@ -17,8 +17,8 @@ import (
 	"unicode/utf16"
 )
 
-// qaCode is the text each kind of QA code leaves in a program that contains it. packages/release/qa-control-scan.mjs has
-// the same list; qa_test.go fails when they differ.
+// qaCode is the text each kind of QA code leaves in a program that contains it. The marks come from
+// rightkit-qa, rightkit-control and rightkit-tauri-shell; release_test.go fails when one of them changes there.
 var qaCode = []struct {
 	name string
 	min  int

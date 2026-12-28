@@ -2,7 +2,6 @@
 // Generates the Right Suite API host and trust-root projections from contracts/right-suite-api.v1.json. Do not hand-edit the outputs.
 //   crates/rightkit-license/src/suite_api_generated.rs            Rust constants (rightkit-license suite_api)
 //   packages/app-update/src/suite-api.generated.ts                TypeScript constants (@rightkit/app-update ./suite-api)
-//   packages/release/suite-api.generated.mjs                      ESM constants (@rightkit/release)
 //   swift/RightKitSwift/Sources/RightKitLicense/RightSuiteAPI.generated.swift  Swift constants (RightKitLicense)
 //   crates/rightkit-license/test-vectors/right-suite-api.v1.json  the contract itself, for the crate's tests
 // The client projections never carry legacyHosts outside their LEGACY_HOSTS / RIGHT_SUITE_LEGACY_HOSTS constant:
@@ -20,7 +19,6 @@ export const RUST_PATH = "crates/rightkit-license/src/suite_api_generated.rs";
 export const TS_PATH = "packages/app-update/src/suite-api.generated.ts";
 /** The contract itself, byte for byte: the vector the tests of rightkit-license read. */
 export const TEST_VECTOR_PATH = "crates/rightkit-license/test-vectors/right-suite-api.v1.json";
-export const MJS_PATH = "packages/release/suite-api.generated.mjs";
 export const SWIFT_PATH = "swift/RightKitSwift/Sources/RightKitLicense/RightSuiteAPI.generated.swift";
 
 const SCHEMA = "right-suite-api.v1";
@@ -278,17 +276,12 @@ function tsProjection(c) {
   return [`// ${HEADER}`, "// Right Suite API host constants (contract right-suite-api.v1) for @rightkit/app-update ./suite-api.", "", ...jsBody(c, { typed: true })].join("\n");
 }
 
-function mjsProjection(c) {
-  return [`// ${HEADER}`, "// Right Suite API host constants (contract right-suite-api.v1) for @rightkit/release.", "", ...jsBody(c, { typed: false })].join("\n");
-}
-
 /** Every projection the contract determines: repository-relative path -> exact bytes. */
 export function renderProjections(text) {
   const c = parseContract(text);
   return new Map([
     [RUST_PATH, rustProjection(c)],
     [TS_PATH, tsProjection(c)],
-    [MJS_PATH, mjsProjection(c)],
     [SWIFT_PATH, swiftProjection(c)],
     [TEST_VECTOR_PATH, text],
   ]);

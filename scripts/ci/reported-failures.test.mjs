@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parse as parseToml } from "../../packages/release/node_modules/smol-toml/dist/index.js";
+import { parse as parseToml } from "smol-toml";
 import { checkForeignSymbols, declaredForeign, missingSymbols } from "./foreign-symbols.mjs";
 import { managedInputs, selectedRange } from "./gate-preflight.mjs";
 import { repeatedGateTables } from "./gate-tables.mjs";
@@ -188,7 +188,7 @@ test("a closure job caches the repository's target/ once when it checks a root-w
   }
 });
 test("L283: the repository preflight finds its parser in the folder it runs in, with no copy's link file", () => {
-  const dir = folder({ "packages/release/node_modules/smol-toml/package.json": fs.readFileSync(path.join(root, "packages/release/node_modules/smol-toml/package.json"), "utf8") });
+  const dir = folder({ "node_modules/smol-toml/package.json": fs.readFileSync(path.join(root, "node_modules/smol-toml/package.json"), "utf8") });
   const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   git("init", "-q");
   git("commit", "--allow-empty", "-qm", "one");
@@ -196,7 +196,7 @@ test("L283: the repository preflight finds its parser in the folder it runs in, 
   git("update-ref", "refs/remotes/origin/main", parent);
   git("commit", "--allow-empty", "-qm", "two");
   const commit = git("rev-parse", "HEAD");
-  assert.deepEqual(managedInputs(dir, { GATE_COMMIT: commit, GATE_LANE: "check" }), { commit, parent, release: path.join(dir, "packages", "release") });
+  assert.deepEqual(managedInputs(dir, { GATE_COMMIT: commit, GATE_LANE: "check" }), { commit, parent, source: dir });
 });
 
 test("a .gate.toml with the same table twice is refused with both lines; arrays, strings and this repository's own file are not", () => {

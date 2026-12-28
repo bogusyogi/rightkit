@@ -2,7 +2,7 @@
 // Imports every exported runtime module of each workspace npm package in a fresh Node process, from the source tree, before
 // anything is compiled or packed. A module that does anything at import (prints, exits non-zero, reads its command line) fails:
 // the publish verify's import check (scripts/ci/consume.mjs) imports every export of the sealed tarball, and 0.6.6's verify
-// (run 40168412670) failed there after 27 minutes because cli/right-release.mjs and sign-windows.mjs ran at import (#1189).
+// (run 40168412670) failed there after 27 minutes because two command files ran at import (#1189).
 // Declared bin targets are skipped (consume.mjs only resolves them; their smoke run executes them), as are entries in
 // rightkit.publishCheck.skipImport, and a skipImport entry that imports quietly fails as stale. A wildcard key (`./*`) is expanded
 // against the source tree and every match is probed. An export whose target is missing from the source tree is accepted as

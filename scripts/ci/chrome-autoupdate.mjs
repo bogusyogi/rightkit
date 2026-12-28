@@ -6,18 +6,15 @@
 //
 //   1. chrome-update --check. Current: log and exit.
 //   2. Outdated: only in an idle, clean primary checkout (HEAD == origin/main, no tracked or untracked changes, no
-//      rk-pipeline coordinator lock held, no pre-flight running); otherwise log `deferred` with the reason and exit (the
+//      gate run in progress); otherwise log `deferred` with the reason and exit (the
 //      next daily run retries; nothing is half-applied).
 //   3. chrome-update --apply (all pins, digests from the official archives, patch bumps and the qa cascade).
-//   4. Refresh the pnpm lockfile (generated in a temporary copy) and run the focused checks (publish contract tests,
+//   4. Refresh the pnpm lockfile (generated in a temporary copy) and run the focused checks (Chrome provisioning tests,
 //      chrome-pins agreement, qa-chrome type check). A red check or a git error restores the files the update wrote,
 //      leaves every other change, and files an issue.
 //   5. Commit only what the update wrote, on main at the commit it started from (any other change in the checkout,
-//      another branch or a moved HEAD refuses the commit) and push, then run
-//      the publication loops for the bumped units: crates rightkit-browser (its pre-flight
-//      builds and runs the browser fixture against the new Chrome locally) and npm @rightkit/qa-chrome / @rightkit/qa.
-//   6. Any unit that does not publish is reported in a GitHub issue in bogusyogi/rightkit with the loop's lines; the new
-//      pin stays on main (being current is the requirement; a red unit is work to do, not a reason to roll back).
+//      another branch or a moved HEAD refuses the commit) and push. It publishes nothing: rightkit-browser,
+//      @rightkit/qa-chrome and @rightkit/qa carry the pin and are published by hand with right-publish.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,7 +24,6 @@ import { applyUpdate, commitUpdate, generateInCopy, lockfileInputs, restoreUpdat
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const NODE = process.execPath;
 const LOG_DIR = "/Volumes/D/scratch/rk-chrome-update";
-const PIPELINE_LOCK = "/Volumes/D/scratch/rk-pipeline/state.json.lock";
 const REPO = "bogusyogi/rightkit";
 fs.mkdirSync(LOG_DIR, { recursive: true });
 const logFile = path.join(LOG_DIR, `${new Date().toISOString().slice(0, 10)}.ndjson`);
@@ -49,10 +45,7 @@ function idleReason() {
   if (git("rev-parse", "--abbrev-ref", "HEAD").out.trim() !== "main") return "the primary checkout is not on main";
   git("fetch", "-q", "origin");
   if (git("rev-parse", "HEAD").out.trim() !== git("rev-parse", "origin/main").out.trim()) return "HEAD is not origin/main";
-  if (fs.existsSync(PIPELINE_LOCK)) {
-    try { const pid = JSON.parse(fs.readFileSync(PIPELINE_LOCK, "utf8")).pid; process.kill(pid, 0); return `the publication coordinator (pid ${pid}) is running`; } catch { /* stale lock: the coordinator reclaims it */ }
-  }
-  if (sh("pgrep", ["-f", "rk-(npm-)?preflight[.]mjs"]).out.trim()) return "a pre-flight is running";
+  if (sh("pgrep", ["-f", "gate (preflight|build|ci)"]).out.trim()) return "a gate run is in progress";
   return null;
 }
 
@@ -99,7 +92,7 @@ async function main() {
       // Frozen: fills node_modules and fails on a lockfile that does not fit, without ever writing it.
       ["install", () => sh("pnpm", ["install", "--frozen-lockfile", ...store])],
       ["pins-agree", () => sh(NODE, [path.join(ROOT, "scripts", "chrome-pins.mjs")])],
-      ["contract-tests", () => sh(NODE, ["--test", "scripts/ci/publish.test.mjs"])],
+      ["contract-tests", () => sh(NODE, ["--test", "scripts/ci/provision-chrome.test.mjs"])],
       ["qa-chrome-typecheck", () => sh("pnpm", ["--dir", "packages/qa-chrome", "run", "typecheck"])],
     ];
     for (const [name, step] of steps) {
@@ -121,7 +114,7 @@ async function main() {
     fileIssue("Chrome for Testing update failed; pin not moved", `The daily update committed nothing:\n\n\`\`\`\n${tail(error.message)}\n\`\`\``);
     return 1;
   }
-  const commit = commitUpdate(ROOT, staged.own, `chrome: Chrome for Testing ${version} (current Stable), daily update\n\nscripts/ci/chrome-autoupdate.mjs: every pin moved to Google's Stable with archive and executable digests from the\nofficial downloads (chrome-update.mjs --apply); pins agree; publish contract tests and the qa-chrome type check pass.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, ["-c", "user.name=Adrian D'souza", "-c", "user.email=adrian@orthiclabs.com"]);
+  const commit = commitUpdate(ROOT, staged.own, `chrome: Chrome for Testing ${version} (current Stable), daily update\n\nscripts/ci/chrome-autoupdate.mjs: every pin moved to Google's Stable with archive and executable digests from the\nofficial downloads (chrome-update.mjs --apply); pins agree; the Chrome provisioning tests and the qa-chrome type check pass.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, ["-c", "user.name=Adrian D'souza", "-c", "user.email=adrian@orthiclabs.com"]);
   // Push only the update's own commit: a failed commit, an edit that slipped into it or a commit someone else made
   // on top of `before` must not be published.
   if (commit.code !== 0) {
@@ -139,19 +132,7 @@ async function main() {
   const push = git("push", "origin", "main");
   log("commit", { commit: commit.code, push: push.code, head: git("rev-parse", "--short", "HEAD").out.trim() });
   if (commit.code !== 0 || push.code !== 0) { fileIssue(`Chrome for Testing ${version}: commit or push failed`, `\`\`\`\n${tail(commit.out + push.out, 30)}\n\`\`\``); return 1; }
-
-  // Publication of the units the pin lives in. The dispatch adapter is pinned to the committed dispatcher, which this
-  // update does not change, so no re-pin is needed.
-  const loops = [["crates", ["rightkit-browser"]], ["npm", ["@rightkit/qa-chrome", "@rightkit/qa"]]];
-  const problems = [];
-  for (const [registry, units] of loops) {
-    const r = sh(NODE, [path.join(ROOT, "scripts", "ci", "rk-pipeline.mjs"), "loop", "--registry", registry, "--jobs", "2", ...units], { timeoutMs: 6 * 60 * 60_000 });
-    const lines = r.out.split("\n").filter((l) => /PUBLISHED|failure|RED|held|unfinished|refused/.test(l));
-    log("publish", { registry, code: r.code, lines });
-    if (r.code !== 0) problems.push(`${registry} (exit ${r.code}):\n${lines.join("\n")}`);
-  }
-  if (problems.length) fileIssue(`Chrome for Testing ${version}: pinned on main, not every unit published`, `The pin is current on main. These units did not publish:\n\n\`\`\`\n${problems.join("\n\n")}\n\`\`\`\n\nLog: ${logFile}`);
-  return problems.length ? 1 : 0;
+  return 0;
 }
 
 main().then((code) => process.exit(code), (error) => { log("error", { message: error.message }); process.exit(1); });

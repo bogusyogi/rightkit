@@ -192,12 +192,12 @@ importers:
       '@rightkit/ci':
         specifier: workspace:*
         version: link:packages/ci
-      '@rightkit/release':
-        specifier: workspace:*
-        version: link:packages/release
       es-module-lexer:
         specifier: 3.0.4
         version: 3.0.4
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
 
   packages/agent-rpc-client: {}
 
