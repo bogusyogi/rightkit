@@ -8,15 +8,16 @@
 //!   as they expire. Until the server knows the device, the fallback [`TokenSource`] answers; if the server responds
 //!   `401 device_token_needed` to a fallback token, the cached negative sign-in window is cleared and the request is
 //!   retried once with a fresh device token.
-//! * **Retries.** Every request retries at most once on a transient server refusal (`500..=599` or transport/timeout
-//!   failure, such as a cold-start Worker limit), and once on `401 device_token_needed` after fallback auth.
-//!   Longer backoff after repeated failures remains owned by the sync pass.
+//! * **Retries.** `rightkit-http`'s own retry policy is pinned to `max_attempts = 2` (one retry on retryable
+//!   `408/425/429/500/502/503/504` or transport failures, honouring backoff and `Retry-After`) with
+//!   `retry_unsafe_statuses(true)` on idempotent sync POSTs, plus at most one retry on `401 device_token_needed`
+//!   after fallback auth. Longer backoff after repeated failures remains owned by the sync pass.
 use core::cell::Cell;
 use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use rightkit_http::{Client, ClientConfig, ErrorClass, HttpError, Request, Response};
+use rightkit_http::{Client, ClientConfig, ErrorClass, HttpError, Request, Response, RetryPolicy};
 use zeroize::Zeroizing;
 
 use crate::identity::DeviceKeys;
@@ -35,6 +36,14 @@ const SESSION_RETRY: Duration = Duration::from_secs(60);
 
 /// One attachment, 50 MiB at most, on a slow line.
 const FILE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Single retry (2 total attempts) using `rightkit-http`'s built-in backoff and `Retry-After` handling.
+fn sync_retry_policy() -> RetryPolicy {
+    RetryPolicy {
+        max_attempts: 2,
+        ..RetryPolicy::default()
+    }
+}
 
 /// First-party HTTP client paired with a device-key session cache and bounded 1x retry when a
 /// deviceless fallback account token receives `401 device_token_needed`.
@@ -57,7 +66,9 @@ impl DeviceSession {
         stored: TokenSource,
     ) -> Result<Self, TransportError> {
         let host = checked_host(host)?;
-        let client = Client::new(ClientConfig::first_party(vec![host.clone()]).https_only(true));
+        let mut config = ClientConfig::first_party(vec![host.clone()]).https_only(true);
+        config.retry = sync_retry_policy();
+        let client = Client::new(config);
         let base = format!("https://{host}");
         Ok(Self {
             client,
@@ -104,8 +115,8 @@ impl DeviceSession {
     pub(crate) fn sign_in(&self) -> Result<(Zeroizing<String>, Duration), TransportError> {
         let failed = Cell::new(None);
         let post = |path: &str, json: Vec<u8>| {
-            let build = || request(&self.base, true, path, Some(json.clone())).max_response_bytes(16 * 1024);
-            match self.send_with_one_retry(build) {
+            let req = request(&self.base, true, path, Some(json)).max_response_bytes(16 * 1024);
+            match self.client.send_any(&req) {
                 Ok(answer) if (200..300).contains(&answer.status) => return Some(answer.body),
                 Ok(answer) => failed.set(Some(match answer.status {
                     status @ (401 | 403) => TransportError::Refused {
@@ -131,33 +142,20 @@ impl DeviceSession {
         self.sign_in().ok()
     }
 
-    /// Sends one request, retrying at most once on a transient 5xx refusal or transport/timeout error.
-    fn send_with_one_retry(&self, build: impl Fn() -> Request) -> Result<Response, HttpError> {
-        let first = self.client.send_any(&build());
-        let should_retry = match &first {
-            Ok(resp) => (500..=599).contains(&resp.status),
-            Err(err) => matches!(err.class(), ErrorClass::Transport | ErrorClass::Timeout),
-        };
-        if !should_retry {
-            return first;
-        }
-        self.client.send_any(&build())
-    }
-
     /// Enrols this device as the first one of a single-owner server that nobody has claimed.
     #[cfg(feature = "sync-store")]
     pub(crate) fn claim(&self, app: &str, claim_secret: &str) -> Result<(), TransportError> {
         let entry = crate::roster::RosterEntry::bootstrap(&self.account, &self.keys);
-        let body = serde_json::json!({ "app": app, "entry": entry })
-            .to_string()
-            .into_bytes();
-        let answer = self
-            .send_with_one_retry(|| {
-                request(&self.base, true, "/v2/owner/claim", Some(body.clone()))
-                    .secret_header("authorization", format!("Claim {claim_secret}"))
-                    .max_response_bytes(16 * 1024)
-            })
-            .map_err(transport_error)?;
+        let body = serde_json::json!({ "app": app, "entry": entry });
+        let req = request(
+            &self.base,
+            true,
+            "/v2/owner/claim",
+            Some(body.to_string().into_bytes()),
+        )
+        .secret_header("authorization", format!("Claim {claim_secret}"))
+        .max_response_bytes(16 * 1024);
+        let answer = self.client.send_any(&req).map_err(transport_error)?;
         if (200..300).contains(&answer.status) {
             return Ok(());
         }
@@ -211,8 +209,8 @@ impl DeviceSession {
         }
     }
 
-    /// Sends a request built by `build`, retrying at most once on a transient 5xx/transport refusal,
-    /// and once with a freshly signed-in device token if the fallback token received `401 device_token_needed`.
+    /// Sends a request built by `build`, retrying once with a freshly signed-in device token if
+    /// the request used the fallback token and received `401 device_token_needed`.
     /// Returns `None` if no non-empty bearer token is available.
     pub(crate) fn send(
         &self,
@@ -223,60 +221,37 @@ impl DeviceSession {
             Some((token, used_fallback)) if !token.is_empty() => (token, used_fallback),
             _ => return None,
         };
-        let response = match self.send_with_one_retry(|| build().bearer(&token).max_response_bytes(cap)) {
+        let req = build().bearer(&token).max_response_bytes(cap);
+        let response = match self.client.send_any(&req) {
             Ok(resp) => resp,
             Err(err) => return Some(Err(err)),
         };
         if response.status == 401 && used_fallback && is_device_token_needed(&response.body) {
             if let Some(device_token) = self.refresh_after_device_token_needed() {
-                return Some(
-                    self.send_with_one_retry(|| build().bearer(&device_token).max_response_bytes(cap)),
-                );
+                let retry_req = build().bearer(&device_token).max_response_bytes(cap);
+                return Some(self.client.send_any(&retry_req));
             }
         }
         Some(Ok(response))
     }
 
     /// Sends a request carrying a large owned body (e.g. up to 50 MiB sealed attachment),
-    /// copying `body` only when needed for the bounded 1x retry (fallback auth or payloads <= 2 MiB).
+    /// copying `body` ONLY when sending with a fallback token that may trigger the 1x retry.
     pub(crate) fn send_with_body(
         &self,
         build: impl Fn(Vec<u8>) -> Request,
         body: Vec<u8>,
         cap: usize,
     ) -> Option<Result<Response, HttpError>> {
-        const RETRY_BODY_CAP: usize = 2 * 1024 * 1024;
         let (token, used_fallback) = match self.current() {
             Some((token, used_fallback)) if !token.is_empty() => (token, used_fallback),
             _ => return None,
         };
-        let mut retry_body = (used_fallback || body.len() <= RETRY_BODY_CAP).then(|| body.clone());
+        let retry_body = used_fallback.then(|| body.clone());
         let req = build(body).bearer(&token).max_response_bytes(cap);
-        let first = self.client.send_any(&req);
-        let transient = match &first {
-            Ok(resp) => (500..=599).contains(&resp.status),
-            Err(err) => matches!(err.class(), ErrorClass::Transport | ErrorClass::Timeout),
-        };
-        let response = if transient {
-            if let Some(bytes) = retry_body.take() {
-                match self
-                    .client
-                    .send_any(&build(bytes).bearer(&token).max_response_bytes(cap))
-                {
-                    Ok(resp) => resp,
-                    Err(err) => return Some(Err(err)),
-                }
-            } else {
-                match first {
-                    Ok(resp) => resp,
-                    Err(err) => return Some(Err(err)),
-                }
-            }
-        } else {
-            match first {
-                Ok(resp) => resp,
-                Err(err) => return Some(Err(err)),
-            }
+        let response = match self.client.send_any(&req) {
+            Ok(resp) => resp,
+            Err(err) => return Some(Err(err)),
         };
         if response.status == 401 && used_fallback && is_device_token_needed(&response.body) {
             if let Some(retry_body) = retry_body {
@@ -347,8 +322,10 @@ fn request(base: &str, post: bool, path: &str, json: Option<Vec<u8>>) -> Request
     let url = format!("{base}{path}");
     let request = if post {
         Request::post(url)
+            .retry(sync_retry_policy())
+            .retry_unsafe_statuses(true)
     } else {
-        Request::get(url)
+        Request::get(url).retry(sync_retry_policy())
     };
     match json {
         Some(json) => request
@@ -567,5 +544,95 @@ fn transport_error(error: HttpError) -> TransportError {
             retry_after_ms: retry_after.map(millis),
         },
         _ => TransportError::Rejected(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::thread;
+
+    fn spawn_sequence_server(statuses: Vec<u16>) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let count = Arc::new(AtomicUsize::new(0));
+        let count_bg = Arc::clone(&count);
+        let handle = thread::spawn(move || {
+            for status in statuses {
+                let Ok((stream, _)) = listener.accept() else {
+                    break;
+                };
+                count_bg.fetch_add(1, Ordering::SeqCst);
+                let mut reader = BufReader::new(stream);
+                let mut content_len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(rest) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_len = rest.trim().parse::<usize>().unwrap_or(0);
+                    }
+                }
+                if content_len > 0 {
+                    let mut sink = vec![0u8; content_len];
+                    let _ = reader.read_exact(&mut sink);
+                }
+                let body = if status == 200 { r#"{"ok":true}"# } else { r#"{"error":"refused"}"# };
+                let raw = format!(
+                    "HTTP/1.1 {status} TEST\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let mut stream = reader.into_inner();
+                let _ = stream.write_all(raw.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{}", addr.port()), count, handle)
+    }
+
+    fn loopback_client() -> Client {
+        let mut config = ClientConfig::default()
+            .https_only(false)
+            .address_policy(rightkit_http::AddressPolicy::default().allow_loopback());
+        config.retry = sync_retry_policy();
+        Client::new(config)
+    }
+
+    #[test]
+    fn get_503_twice_sends_exactly_two_requests() {
+        let (base, count, handle) = spawn_sequence_server(vec![503, 503]);
+        let client = loopback_client();
+        let req = request(&base, false, "/v2/sync/log", None);
+        let resp = client.send_any(&req).expect("response");
+        assert_eq!(resp.status, 503);
+        let _ = handle.join();
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn post_503_then_200_sends_two_requests_and_succeeds() {
+        let (base, count, handle) = spawn_sequence_server(vec![503, 200]);
+        let client = loopback_client();
+        let req = request(&base, true, "/v2/sync/log/push", Some(b"{}".to_vec()));
+        let resp = client.send_any(&req).expect("response");
+        assert_eq!(resp.status, 200);
+        let _ = handle.join();
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn post_409_sends_only_one_request() {
+        let (base, count, handle) = spawn_sequence_server(vec![409]);
+        let client = loopback_client();
+        let req = request(&base, true, "/v2/owner/claim", Some(b"{}".to_vec()));
+        let resp = client.send_any(&req).expect("response");
+        assert_eq!(resp.status, 409);
+        let _ = handle.join();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 }
