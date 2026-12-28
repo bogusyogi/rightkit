@@ -135,3 +135,84 @@ test("Retry-After in whole seconds is passed on, and an HTTP date is left out", 
   const date = createSyncFetch(ORIGIN, xhrDouble({ retryAfter: "Wed, 21 Oct 2026 07:28:00 GMT" }, []))(false, "/v1/sync/pass", null, null);
   assert.equal(date?.retryAfter, undefined);
 });
+
+function xhrSequence(answers: readonly Answer[], sent: Sent[]): SyncXhrCtor {
+  let idx = 0;
+  return class {
+    responseType = "";
+    timeout = 0;
+    withCredentials = true;
+    status = 0;
+    response: unknown = null;
+    responseURL = "";
+    private method = "";
+    private url = "";
+    private headers: Record<string, string> = {};
+    private current: Answer = {};
+
+    open(method: string, url: string, async: boolean): void {
+      if (async) throw new Error("the request must be synchronous");
+      this.method = method;
+      this.url = url;
+      this.current = answers[Math.min(idx++, answers.length - 1)] ?? {};
+    }
+    setRequestHeader(name: string, value: string): void {
+      this.headers[name] = value;
+    }
+    getResponseHeader(name: string): string | null {
+      return name === "Retry-After" ? (this.current.retryAfter ?? null) : null;
+    }
+    send(body: Uint8Array | null): void {
+      sent.push({
+        method: this.method,
+        url: this.url,
+        headers: { ...this.headers },
+        body,
+        responseType: this.responseType,
+        timeout: this.timeout,
+        withCredentials: this.withCredentials,
+      });
+      if (this.current.throws) throw new Error("transient network refusal");
+      this.status = this.current.status ?? 200;
+      this.response = this.current.response ?? new ArrayBuffer(0);
+      this.responseURL = this.current.responseURL ?? this.url;
+    }
+  };
+}
+
+test("retries once on a 5xx or network refusal, stops after 1 retry, and never retries 4xx", () => {
+  // 503 then 200 -> succeeds on retry
+  const sent503: Sent[] = [];
+  const r1 = createSyncFetch(ORIGIN, xhrSequence([{ status: 503 }, { status: 200, response: Uint8Array.from([7]).buffer }], sent503))(
+    true,
+    "/v2/sync/log/push",
+    "tok",
+    Uint8Array.from([1]),
+  );
+  assert.equal(r1?.status, 200);
+  assert.deepEqual([...(r1?.body ?? [])], [7]);
+  assert.equal(sent503.length, 2);
+
+  // Network throw then 200 -> succeeds on retry
+  const sentThrow: Sent[] = [];
+  const r2 = createSyncFetch(ORIGIN, xhrSequence([{ throws: true }, { status: 200 }], sentThrow))(false, "/v2/sync/health", null, null);
+  assert.equal(r2?.status, 200);
+  assert.equal(sentThrow.length, 2);
+
+  // Persistent 503 -> bounded at 2 total attempts (1 initial + 1 retry)
+  const sentPersist: Sent[] = [];
+  const r3 = createSyncFetch(ORIGIN, xhrSequence([{ status: 503 }, { status: 503 }, { status: 200 }], sentPersist))(
+    true,
+    "/v2/sync/log/push",
+    "tok",
+    Uint8Array.from([1]),
+  );
+  assert.equal(r3?.status, 503);
+  assert.equal(sentPersist.length, 2);
+
+  // 401 -> never retried here
+  const sent401: Sent[] = [];
+  const r4 = createSyncFetch(ORIGIN, xhrSequence([{ status: 401 }, { status: 200 }], sent401))(false, "/v2/sync/log", "tok", null);
+  assert.equal(r4?.status, 401);
+  assert.equal(sent401.length, 1);
+});

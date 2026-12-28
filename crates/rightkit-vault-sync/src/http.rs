@@ -8,10 +8,9 @@
 //!   as they expire. Until the server knows the device, the fallback [`TokenSource`] answers; if the server responds
 //!   `401 device_token_needed` to a fallback token, the cached negative sign-in window is cleared and the request is
 //!   retried once with a fresh device token.
-//! * **Retries.** One call is one request (plus at most one retry on `401 device_token_needed` after fallback auth).
-//!   The HTTP client's own retry layer retries a GET after a 5xx or a connect failure; it does not replay a POST
-//!   (every POST here is idempotent by design, but the sync pass owns the retry and its backoff, so a retry never
-//!   happens twice).
+//! * **Retries.** Every request retries at most once on a transient server refusal (`500..=599` or transport/timeout
+//!   failure, such as a cold-start Worker limit), and once on `401 device_token_needed` after fallback auth.
+//!   Longer backoff after repeated failures remains owned by the sync pass.
 use core::cell::Cell;
 use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
@@ -105,8 +104,8 @@ impl DeviceSession {
     pub(crate) fn sign_in(&self) -> Result<(Zeroizing<String>, Duration), TransportError> {
         let failed = Cell::new(None);
         let post = |path: &str, json: Vec<u8>| {
-            let req = request(&self.base, true, path, Some(json)).max_response_bytes(16 * 1024);
-            match self.client.send_any(&req) {
+            let build = || request(&self.base, true, path, Some(json.clone())).max_response_bytes(16 * 1024);
+            match self.send_with_one_retry(build) {
                 Ok(answer) if (200..300).contains(&answer.status) => return Some(answer.body),
                 Ok(answer) => failed.set(Some(match answer.status {
                     status @ (401 | 403) => TransportError::Refused {
@@ -132,20 +131,33 @@ impl DeviceSession {
         self.sign_in().ok()
     }
 
+    /// Sends one request, retrying at most once on a transient 5xx refusal or transport/timeout error.
+    fn send_with_one_retry(&self, build: impl Fn() -> Request) -> Result<Response, HttpError> {
+        let first = self.client.send_any(&build());
+        let should_retry = match &first {
+            Ok(resp) => (500..=599).contains(&resp.status),
+            Err(err) => matches!(err.class(), ErrorClass::Transport | ErrorClass::Timeout),
+        };
+        if !should_retry {
+            return first;
+        }
+        self.client.send_any(&build())
+    }
+
     /// Enrols this device as the first one of a single-owner server that nobody has claimed.
     #[cfg(feature = "sync-store")]
     pub(crate) fn claim(&self, app: &str, claim_secret: &str) -> Result<(), TransportError> {
         let entry = crate::roster::RosterEntry::bootstrap(&self.account, &self.keys);
-        let body = serde_json::json!({ "app": app, "entry": entry });
-        let request = request(
-            &self.base,
-            true,
-            "/v2/owner/claim",
-            Some(body.to_string().into_bytes()),
-        )
-        .secret_header("authorization", format!("Claim {claim_secret}"))
-        .max_response_bytes(16 * 1024);
-        let answer = self.client.send_any(&request).map_err(transport_error)?;
+        let body = serde_json::json!({ "app": app, "entry": entry })
+            .to_string()
+            .into_bytes();
+        let answer = self
+            .send_with_one_retry(|| {
+                request(&self.base, true, "/v2/owner/claim", Some(body.clone()))
+                    .secret_header("authorization", format!("Claim {claim_secret}"))
+                    .max_response_bytes(16 * 1024)
+            })
+            .map_err(transport_error)?;
         if (200..300).contains(&answer.status) {
             return Ok(());
         }
@@ -199,8 +211,8 @@ impl DeviceSession {
         }
     }
 
-    /// Sends a request built by `build`, retrying once with a freshly signed-in device token if
-    /// the request used the fallback token and received `401 device_token_needed`.
+    /// Sends a request built by `build`, retrying at most once on a transient 5xx/transport refusal,
+    /// and once with a freshly signed-in device token if the fallback token received `401 device_token_needed`.
     /// Returns `None` if no non-empty bearer token is available.
     pub(crate) fn send(
         &self,
@@ -211,37 +223,60 @@ impl DeviceSession {
             Some((token, used_fallback)) if !token.is_empty() => (token, used_fallback),
             _ => return None,
         };
-        let req = build().bearer(&token).max_response_bytes(cap);
-        let response = match self.client.send_any(&req) {
+        let response = match self.send_with_one_retry(|| build().bearer(&token).max_response_bytes(cap)) {
             Ok(resp) => resp,
             Err(err) => return Some(Err(err)),
         };
         if response.status == 401 && used_fallback && is_device_token_needed(&response.body) {
             if let Some(device_token) = self.refresh_after_device_token_needed() {
-                let retry_req = build().bearer(&device_token).max_response_bytes(cap);
-                return Some(self.client.send_any(&retry_req));
+                return Some(
+                    self.send_with_one_retry(|| build().bearer(&device_token).max_response_bytes(cap)),
+                );
             }
         }
         Some(Ok(response))
     }
 
     /// Sends a request carrying a large owned body (e.g. up to 50 MiB sealed attachment),
-    /// copying `body` ONLY when sending with a fallback token that may trigger the 1x retry.
+    /// copying `body` only when needed for the bounded 1x retry (fallback auth or payloads <= 2 MiB).
     pub(crate) fn send_with_body(
         &self,
         build: impl Fn(Vec<u8>) -> Request,
         body: Vec<u8>,
         cap: usize,
     ) -> Option<Result<Response, HttpError>> {
+        const RETRY_BODY_CAP: usize = 2 * 1024 * 1024;
         let (token, used_fallback) = match self.current() {
             Some((token, used_fallback)) if !token.is_empty() => (token, used_fallback),
             _ => return None,
         };
-        let retry_body = used_fallback.then(|| body.clone());
+        let mut retry_body = (used_fallback || body.len() <= RETRY_BODY_CAP).then(|| body.clone());
         let req = build(body).bearer(&token).max_response_bytes(cap);
-        let response = match self.client.send_any(&req) {
-            Ok(resp) => resp,
-            Err(err) => return Some(Err(err)),
+        let first = self.client.send_any(&req);
+        let transient = match &first {
+            Ok(resp) => (500..=599).contains(&resp.status),
+            Err(err) => matches!(err.class(), ErrorClass::Transport | ErrorClass::Timeout),
+        };
+        let response = if transient {
+            if let Some(bytes) = retry_body.take() {
+                match self
+                    .client
+                    .send_any(&build(bytes).bearer(&token).max_response_bytes(cap))
+                {
+                    Ok(resp) => resp,
+                    Err(err) => return Some(Err(err)),
+                }
+            } else {
+                match first {
+                    Ok(resp) => resp,
+                    Err(err) => return Some(Err(err)),
+                }
+            }
+        } else {
+            match first {
+                Ok(resp) => resp,
+                Err(err) => return Some(Err(err)),
+            }
         };
         if response.status == 401 && used_fallback && is_device_token_needed(&response.body) {
             if let Some(retry_body) = retry_body {
