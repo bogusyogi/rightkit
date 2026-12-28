@@ -9,11 +9,13 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,7 +87,7 @@ func TestTheFilesAreTheOnesPublishedWithGate(t *testing.T) {
 	for name, want := range map[string]string{
 		"release-manifest.json": "babcd549cecb615144875aca94662cb4512c48dc662f06dbab7daa2c98321482", // it holds the hash of checksums.json, which holds those of the evidence
 		"install.sh":            "3a1bd7ef8ec1357af7324f8fd4ce64ccbab72d9e6dac03be9c8d2c516a3ef584",
-		"install.ps1":           "40e5afe6312f5ed2c51d8c5f4f8cea202aa27aa9c3a29ae90e52d57466ccb115",
+		"install.ps1":           "fb9b9042ecb3a82f0e769a89f6406c38a6390cf06e4b74a404ad1aa6b6cb89fb", // the published one with its last cleanup moved out of the undoing
 	} {
 		content, err := os.ReadFile(filepath.Join(folder, name))
 		if err != nil {
@@ -358,6 +360,100 @@ func TestTheInstallerInstallsTheReleaseAndRefusesAChangedOne(t *testing.T) {
 			}
 			if _, err := os.Lstat(program); err == nil {
 				t.Error("it was installed")
+			}
+		})
+	}
+}
+
+// What people run on Windows, with the network, the catalog check and the user's saved Path stood in for. The file is really held open,
+// from the moment the old version is set aside, so Windows itself refuses the removal.
+const windowsHost = `param($Installer, $Release, $Certificate, $Hold)
+$ErrorActionPreference = 'Stop'
+$global:Signer = New-Object Security.Cryptography.X509Certificates.X509Certificate2 $Certificate
+function Invoke-WebRequest($Uri, $OutFile) { Copy-Item -LiteralPath (Join-Path $Release (Split-Path -Leaf $Uri)) -Destination $OutFile }
+function Test-FileCatalog($CatalogFilePath, $Path, [switch]$Detailed) { [pscustomobject]@{ Status = 'Valid' } }
+function Get-AuthenticodeSignature($FilePath) { [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $global:Signer } }
+function Rename-Item($LiteralPath, $NewName) {
+  Microsoft.PowerShell.Management\Rename-Item -LiteralPath $LiteralPath -NewName $NewName
+  if ($Hold -and $NewName -eq 'current.previous') { $global:Held = [IO.File]::Open($Hold, 'Open', 'Read', 'Read') }
+}
+& $Installer -Version 1.2.3
+`
+
+func TestAWindowsUpdateIsUndoneOnlyWhenItFailed(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("install.ps1 is for Windows")
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	about := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: strings.TrimPrefix(publisher, "CN=")},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	certificate, err := x509.CreateCertificate(rand.Reader, about, about, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, one := range map[string]struct {
+		held    string // in the install folder
+		broken  bool   // the new program does not start
+		because string
+	}{
+		"nothing in the way":           {"", false, "1.2.3 installed"},
+		"the record is held open":      {"integration-journal.json", false, "Could not remove"},
+		"the old version is held open": {`current.previous\old.txt`, false, "Could not remove"},
+		"the new version is broken":    {"", true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, dir := newBench(t), t.TempDir()
+			b.job.catalog = func(_, catalog string) (string, error) {
+				return sum(certificate), os.WriteFile(catalog, []byte("a catalog"), 0o644)
+			}
+			native := filepath.Join(b.job.Native, "windows-x86_64", "bin", "gate.exe")
+			program, err := os.ReadFile(native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if one.broken {
+				if err := os.WriteFile(native, []byte("not a program"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b.made(t)
+			installer := filepath.Join(b.job.Out, "install.ps1")
+			text, err := os.ReadFile(installer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const saved = "[Environment]::SetEnvironmentVariable('Path', $NewPath, 'User')"
+			if bytes.Count(text, []byte(saved)) != 1 {
+				t.Fatal("the installer saves the user's Path in another way: this test would change it")
+			}
+			root := filepath.Join(dir, "RustRight", "release")
+			current, hold := filepath.Join(root, "current"), ""
+			if one.held != "" {
+				hold = filepath.Join(root, one.held)
+			}
+			host, public := filepath.Join(dir, "host.ps1"), filepath.Join(dir, "signer.cer")
+			if err := errors.Join(os.MkdirAll(filepath.Join(current, "bin"), 0o755),
+				os.WriteFile(filepath.Join(current, "bin", "gate.exe"), program, 0o755),
+				os.WriteFile(filepath.Join(current, "old.txt"), []byte("the old version"), 0o644),
+				os.WriteFile(installer, bytes.Replace(text, []byte(saved), []byte("$null = $NewPath"), 1), 0o755),
+				os.WriteFile(host, []byte(windowsHost), 0o644), os.WriteFile(public, certificate, 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", host, installer, b.job.Out, public, hold)
+			command.Env = append(os.Environ(), "LOCALAPPDATA="+dir, "TEMP="+dir, "TMP="+dir)
+			said, err := command.CombinedOutput()
+			if (err != nil) != one.broken || !strings.Contains(string(said), one.because) {
+				t.Errorf("%v: %s", err, said)
+			}
+			_, gone := os.Stat(filepath.Join(current, "old.txt"))
+			if old := gone == nil; old != one.broken {
+				t.Errorf("the old version is in place: %v, want %v: %s", old, one.broken, said)
+			}
+			if now, err := os.ReadFile(filepath.Join(current, "bin", "gate.exe")); err != nil || !bytes.Equal(now, program) {
+				t.Errorf("no working program is left: %v: %s", err, said)
 			}
 		})
 	}
