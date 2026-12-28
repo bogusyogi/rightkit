@@ -99,12 +99,12 @@ final class ComputerUpkeepTests: XCTestCase {
         XCTAssertNil(feed.offeredAdmin)
     }
 
-    func testPullingReadsTheChatsThenWhatWasSent() async {
+    func testPullingReadsTheChatsThenTheOfferThenWhatWasSent() async {
         let client = RecordingComputerClient()
         let feed = ComputerFeed(peer: peer, store: store, pickupFailed: "failed")
         await feed.pullToRefresh(client: client, locked: { false })
         let calls = await client.calls
-        XCTAssertEqual(calls, ["chats", "received"])
+        XCTAssertEqual(calls, ["chats", "offered", "received"])
     }
 }
 
