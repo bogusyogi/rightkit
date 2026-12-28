@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Docs: `rsa` 0.10 fixes RUSTSEC-2023-0071, so the docs no longer say that no fixed release exists. RSA keys stay refused. No code change.
+
 ## 0.2.0
 
 - SSHSIG (PROTOCOL.sshsig): `parse_signed_data` strictly parses the signed-data preamble that git's SSH signing sends to an agent (refusing trailing bytes, an empty or non-printable namespace, a non-empty reserved field, an unknown hash name and a digest of the wrong length). `sign_message` builds and armors an SSHSIG with `sign_with`, and `verify_message` checks one. Only `sha256` and `sha512` are accepted.
