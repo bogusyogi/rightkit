@@ -7748,7 +7748,8 @@ mod tests {
             let scope = Scope::for_authenticated_principal("ward", &acct)?;
             let d = DeviceKeys::generate()?;
             store.seed_roster_entry(&scope, RosterEntry::bootstrap(&acct, &d))?;
-            auths.push((acct, bearer(&acct, "ward", Some(d.id()))?));
+            let token = bearer(&acct, "ward", Some(d.id()))?;
+            auths.push((acct, token));
         }
         let svc = test_service(store, DEFAULT_STORAGE_CAP_BYTES);
 

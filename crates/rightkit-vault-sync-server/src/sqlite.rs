@@ -3644,18 +3644,31 @@ mod tests {
 
         let resp1 = r_a.map_err(|_| "enroll thread A panicked")?;
         let resp2 = r_b.map_err(|_| "enroll thread B panicked")?;
-        let mut statuses = [resp1.status, resp2.status];
-        statuses.sort_unstable();
-        assert_eq!(statuses, [201, 403]);
-        let loser_body = if resp1.status == 403 {
-            &resp1.body
+        let (winner, loser) = if resp1.status == 201 {
+            (&resp1, &resp2)
         } else {
-            &resp2.body
+            (&resp2, &resp1)
         };
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(loser_body)?.pointer("/error/code"),
-            Some(&serde_json::json!("recovery_consumed"))
+        assert_eq!(winner.status, 201);
+        // The loser either meets the winner's claim, or comes after it spent the session.
+        let loser_json = serde_json::from_slice::<serde_json::Value>(&loser.body)?;
+        let refusal = (
+            loser.status,
+            loser_json
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str),
         );
+        assert!(
+            matches!(
+                refusal,
+                (403, Some("recovery_consumed")) | (401, Some("invalid_token"))
+            ),
+            "{refusal:?}"
+        );
+        let roster_rows: i64 =
+            Connection::open(&path)?
+                .query_row("SELECT COUNT(*) FROM v2_roster", [], |r| r.get(0))?;
+        assert_eq!(roster_rows, 2);
         Ok(())
     }
 
