@@ -89,6 +89,8 @@ pub struct Control<R: Runtime> {
     storage_keys: &'static [&'static str],
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     natives: Vec<NativeTarget>,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    dev_read: Option<owner::DevRead>,
 }
 
 pub fn builder<R: Runtime>(app: &'static str) -> Control<R> {
@@ -101,10 +103,20 @@ pub fn builder<R: Runtime>(app: &'static str) -> Control<R> {
         storage_keys: &[],
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         natives: Vec::new(),
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        dev_read: None,
     }
 }
 
 impl<R: Runtime> Control<R> {
+    /// Register one observation for an admitted dev entry only. The callback must
+    /// validate target identity and must not change state or log reply data.
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub fn dev_read(mut self, name: &'static str, read: fn(&Value) -> Option<Value>) -> Self {
+        self.dev_read = Some(owner::DevRead { name, read });
+        self
+    }
+
     pub fn product_command<F>(mut self, name: &'static str, f: F) -> Self
     where
         F: Fn(&AppHandle<R>, Value) -> Result<Value, CommandError> + Send + Sync + 'static,
@@ -299,6 +311,7 @@ impl<R: Runtime> Control<R> {
             signed_apps,
             storage_keys,
             natives,
+            dev_read,
         } = self;
         let owner = session::open(app);
         let commands = Arc::new(commands);
@@ -318,6 +331,7 @@ impl<R: Runtime> Control<R> {
                     commands,
                     signed_apps,
                     owner::OwnerParts {
+                        dev_read,
                         natives,
                         placement,
                         storage_keys,
