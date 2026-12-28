@@ -604,7 +604,7 @@ fn prf_seal_open_round_trip_and_refusals() -> TestRes {
 
 #[test]
 fn prepare_owner_claim_uses_rust_root_key_and_is_idempotent_across_retries() -> TestRes {
-    let s = Session::create("correct-horse-battery-staple", "dev_initial")?;
+    let s = start()?;
     let first_json = s.core.prepare_owner_claim(None, None)?;
     let first: Value = serde_json::from_str(&first_json)?;
 

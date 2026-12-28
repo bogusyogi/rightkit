@@ -26,12 +26,12 @@ use crate::crypto::{check_strict_ed25519_pubkey, DalekVerifier, Ed25519Verifier}
 use crate::error::{Result, ServerError, WireErrorBody, WireErrorInner};
 use crate::ledger::{FileCaps, LedgerFile};
 use crate::store::{
-    encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState, CallerGuard,
-    ClaimOwnerResult, CompleteRecoveryEnrollInput, EraseReport, LogHead, LogSnapshot, NewLogRow,
-    OpenPairSlotResult, PairSlotRow, PendingZoneWrite, PostPairMessageInput, PostPairMessageResult,
-    PrepareZoneResult, PruneReport, PutCheckpointResult, RegisterRecoveryInput,
-    RegisterRecoveryResult, RosterWriteGuard, StoredV1Record, SyncStore, ZoneCommitResult,
-    ZoneSavePolicy, ZoneWriteOutcome, ERASE_MARKER_TTL_MS, MAX_ROSTER_ENTRIES,
+    decode_hash_hex, encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState,
+    CallerGuard, ClaimOwnerResult, CompleteRecoveryEnrollInput, EraseReport, LogHead, LogSnapshot,
+    NewLogRow, OpenPairSlotResult, PairSlotRow, PendingZoneWrite, PostPairMessageInput,
+    PostPairMessageResult, PrepareZoneResult, PruneReport, PutCheckpointResult,
+    RegisterRecoveryInput, RegisterRecoveryResult, RosterWriteGuard, StoredV1Record, SyncStore,
+    ZoneCommitResult, ZoneSavePolicy, ZoneWriteOutcome, ERASE_MARKER_TTL_MS, MAX_ROSTER_ENTRIES,
 };
 use crate::webauthn::{
     parse_assertion, validate_webauthn_credentials, verify_webauthn_assertion, StoredCredential,
@@ -11543,6 +11543,13 @@ mod tests {
             async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
                 self.0.load_deployment_owner().await
             }
+            async fn load_or_create_jwt_secret(
+                &self,
+                candidate: &str,
+                now_ms: i64,
+            ) -> Result<String> {
+                self.0.load_or_create_jwt_secret(candidate, now_ms).await
+            }
             async fn load_checkpoint_prefetch(
                 &self,
                 scope: &Scope,
@@ -13958,7 +13965,7 @@ mod tests {
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         let owner = DeviceKeys::generate()?;
         let stranger = DeviceKeys::generate()?;
-        let owner_key_hex = encode_hash_hex(&owner.sign_public());
+        let owner_key_hex = crate::store::encode_hash_hex(&owner.sign_public());
 
         // Malformed OWNER_ROOT_SIGN_KEY fails closed during config parsing.
         assert!(ServiceConfig::from_env_lookup(|k| match k {

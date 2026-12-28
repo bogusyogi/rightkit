@@ -122,7 +122,7 @@ impl MigrationBatchExecutor for D1SyncStore {
                 .map_err(d1_err)?,
         );
         for stmt in statements {
-            batch.push(self.db.prepare(stmt));
+            batch.push(self.db.prepare(stmt.as_str()));
         }
         match self.db.batch(batch).await {
             Ok(_) => Ok(true),
