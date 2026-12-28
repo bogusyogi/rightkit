@@ -11,6 +11,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { parse } from 'smol-toml';
+
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PKG_DIR = resolve(SCRIPT_DIR, '..');
 const REPO_ROOT = resolve(PKG_DIR, '..', '..');
@@ -60,136 +62,25 @@ export const WORKER_SOURCES = [
   },
 ];
 
-function stripComment(line) {
-  let inQuotes = false;
-  let escaped = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (ch === '\\' && inQuotes) {
-      escaped = true;
-      continue;
-    }
-    if (ch === '"') {
-      inQuotes = !inQuotes;
-      continue;
-    }
-    if (ch === '#' && !inQuotes) {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
+const only = (value, keys) => Object.fromEntries(keys.filter((key) => value[key] !== undefined).map((key) => [key, value[key]]));
 
-function parseTomlValue(raw) {
-  const s = raw.trim();
-  if (s.startsWith('"') && s.endsWith('"')) {
-    return JSON.parse(s);
-  }
-  if (s === 'true') return true;
-  if (s === 'false') return false;
-  if (/^-?\d+$/.test(s)) return Number(s);
-  if (s.startsWith('[') && s.endsWith(']')) {
-    const inner = s.slice(1, -1).trim();
-    if (!inner) return [];
-    return JSON.parse(s);
-  }
-  throw new Error(`unsupported TOML value: ${s}`);
-}
-
-/**
- * Parse the wrangler.toml fields needed for the Worker deployment manifest directly from source.
- */
+/** The fields of a wrangler.toml that a deployment of the Worker needs. */
 export function parseWranglerToml(text) {
-  const doc = {
-    main_module: 'index.js',
-    compatibility_date: '',
-    d1: [],
-    r2: [],
-    durable_objects: [],
-    durable_object_migrations: [],
-    vars: [],
-    crons: [],
-  };
-
-  let section = '';
-  let currentItem = null;
-
-  const flushItem = () => {
-    if (!currentItem) return;
-    if (section === 'd1_databases') {
-      if (currentItem.binding) doc.d1.push({ binding: currentItem.binding });
-    } else if (section === 'r2_buckets') {
-      if (currentItem.binding) doc.r2.push({ binding: currentItem.binding });
-    } else if (section === 'durable_objects.bindings') {
-      if (currentItem.name && currentItem.class_name) {
-        doc.durable_objects.push({ binding: currentItem.name, class_name: currentItem.class_name });
-      }
-    } else if (section === 'migrations') {
-      if (currentItem.tag) {
-        const mig = { tag: currentItem.tag };
-        if (Array.isArray(currentItem.new_sqlite_classes) && currentItem.new_sqlite_classes.length > 0) {
-          mig.new_sqlite_classes = currentItem.new_sqlite_classes;
-        }
-        if (Array.isArray(currentItem.new_classes) && currentItem.new_classes.length > 0) {
-          mig.new_classes = currentItem.new_classes;
-        }
-        if (Array.isArray(currentItem.deleted_classes) && currentItem.deleted_classes.length > 0) {
-          mig.deleted_classes = currentItem.deleted_classes;
-        }
-        doc.durable_object_migrations.push(mig);
-      }
-    }
-    currentItem = null;
-  };
-
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = stripComment(rawLine).trim();
-    if (!line) continue;
-
-    const arrTable = /^\[\[([^\]]+)\]\]$/.exec(line);
-    if (arrTable) {
-      flushItem();
-      section = arrTable[1].trim();
-      currentItem = {};
-      continue;
-    }
-
-    const table = /^\[([^\]]+)\]$/.exec(line);
-    if (table) {
-      flushItem();
-      section = table[1].trim();
-      continue;
-    }
-
-    const eqIdx = line.indexOf('=');
-    if (eqIdx === -1) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const val = parseTomlValue(line.slice(eqIdx + 1));
-
-    if (currentItem) {
-      currentItem[key] = val;
-    } else if (section === '') {
-      if (key === 'compatibility_date') doc.compatibility_date = String(val);
-      if (key === 'main') {
-        const mainStr = String(val);
-        doc.main_module = mainStr.startsWith('build/') ? mainStr.slice('build/'.length) : mainStr;
-      }
-    } else if (section === 'triggers') {
-      if (key === 'crons' && Array.isArray(val)) doc.crons = val.map(String);
-    } else if (section === 'vars') {
-      doc.vars.push(key);
-    }
-  }
-  flushItem();
-
+  const doc = parse(text);
   if (!doc.compatibility_date) {
     throw new Error('wrangler.toml missing compatibility_date');
   }
-  return doc;
+  return {
+    main_module: (doc.main ?? 'build/index.js').replace(/^build\//, ''),
+    compatibility_date: doc.compatibility_date,
+    d1: (doc.d1_databases ?? []).map((d1) => only(d1, ['binding'])),
+    r2: (doc.r2_buckets ?? []).map((r2) => only(r2, ['binding'])),
+    durable_objects: (doc.durable_objects?.bindings ?? []).map((object) => ({ binding: object.name, class_name: object.class_name })),
+    // Whole, so that a rename or a transfer of a class is never left out.
+    durable_object_migrations: (doc.migrations ?? []).map((migration) => ({ ...migration })),
+    vars: Object.keys(doc.vars ?? {}),
+    crons: doc.triggers?.crons ?? [],
+  };
 }
 
 function parseTargetDir(argv) {
