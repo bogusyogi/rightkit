@@ -57,3 +57,32 @@ pub fn frame_to_hex(id: u64, bundle: SecretBundle) -> Result<Zeroizing<String>> 
 pub fn bundle_from_hex(text: &str) -> Result<SecretBundle> {
     receive_delivery_hex(text, &Limits::default()).map(|delivery| delivery.bundle)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAMES: EntryNames<'_> = EntryNames {
+        cert: "cert",
+        key: "key",
+    };
+
+    #[test]
+    fn an_identity_survives_the_handoff_and_no_debug_or_failure_text_shows_the_key() {
+        let identity = ZeroizingIdentity::generate("made up").expect("identity");
+        let (cert, key) = (identity.cert_der().to_vec(), identity.key_der().to_vec());
+        let shown = format!("{identity:?}");
+        assert!(!shown.contains(&format!("{:?}", &key[..8]).replace(['[', ']'], "")));
+        let frame = frame_to_hex(7, bundle_of(identity, &NAMES).expect("bundle")).expect("frame");
+        let bundle = bundle_from_hex(&frame).expect("parses");
+        assert!(
+            !format!("{bundle:?}").contains(&format!("{:?}", &key[..8]).replace(['[', ']'], ""))
+        );
+        let back = identity_from_bundle(&bundle, &NAMES).expect("identity");
+        assert_eq!((back.cert_der(), back.key_der()), (&cert[..], &key[..]));
+
+        let damaged = &frame[..frame.len() - 2];
+        let failure = bundle_from_hex(damaged).expect_err("cut frame refused");
+        assert!(!format!("{failure} {failure:?}").contains(&damaged[damaged.len() - 16..]));
+    }
+}

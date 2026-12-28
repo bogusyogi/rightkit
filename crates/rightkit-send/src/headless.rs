@@ -202,4 +202,30 @@ mod tests {
             Err("full")
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_inbox_open_to_others_or_writable_by_the_group_is_refused() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("rk-send-shared-{}", std::process::id()));
+        let inbox = dir.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        let meta = std::fs::metadata(&inbox).expect("meta");
+        let (owner, group) = (meta.uid(), Some(meta.gid()));
+        let sound = |mode: u32| {
+            std::fs::set_permissions(&inbox, std::fs::Permissions::from_mode(mode)).expect("mode");
+            shared_inbox_sound(&inbox, owner, group)
+        };
+        assert!(sound(0o2750));
+        for mode in [0o750, 0o2770, 0o2755, 0o2700] {
+            assert!(!sound(mode), "{mode:o}");
+        }
+        assert!(sound(0o2750));
+        assert!(!shared_inbox_sound(&inbox, owner.wrapping_add(1), group));
+        assert!(!shared_inbox_sound(&inbox, owner, None));
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&inbox, &link).expect("link");
+        assert!(!shared_inbox_sound(&link, owner, group));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
 }
