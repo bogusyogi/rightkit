@@ -1,0 +1,12 @@
+{
+  "app": "rightapp",
+  "provider": "r2-rightapps",
+  "mac": {
+    "installer": "RightApp_aarch64.dmg",
+    "updater": "RightApp.app.tar.gz"
+  },
+  "windows": {
+    "installer": "RightApp_x64-setup.exe",
+    "project": "."
+  }
+}

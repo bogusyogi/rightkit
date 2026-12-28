@@ -10,6 +10,7 @@ import (
 	"runtime"
 
 	"github.com/bogusyogi/rightkit/r2-upload/msix"
+	"github.com/bogusyogi/rightkit/r2-upload/notices"
 	"github.com/bogusyogi/rightkit/r2-upload/pack"
 	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
@@ -20,17 +21,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "right-package sign|notarize PROGRAM...    programs that are in no app; notarize only on a Mac")
 		fmt.Fprintln(os.Stderr, "right-package msix --from FOLDER --out FOLDER [--unsigned] right-msix.json    a Windows package that Tauri does not make")
 		fmt.Fprintln(os.Stderr, "right-package msix --repair-guard FILE    the script that finishes an interrupted update, for the app to carry")
+		fmt.Fprintln(os.Stderr, "right-package notices [--check] right-notices.json    the app's page of Rust licences")
 		flag.PrintDefaults()
 	}
 	app := flag.String("app", "", "the built app; it is copied, never changed")
 	commit := flag.String("commit", "", "the commit it was built from")
 	out := flag.String("out", "", "the sealed folder to make; it must not exist yet")
 	check := flag.Bool("check", false, "only say whether packaging could start: sign nothing of the app, send nothing to Apple")
-	if len(os.Args) > 1 && os.Args[1] == "msix" {
-		if err := onMSIX(os.Args[2:]); err != nil {
-			fail(err)
+	for name, run := range map[string]func([]string) error{"msix": onMSIX, "notices": notices.Command} {
+		if len(os.Args) > 1 && os.Args[1] == name {
+			if err := run(os.Args[2:]); err != nil {
+				fail(err)
+			}
+			return
 		}
-		return
 	}
 	flag.Parse()
 	if files := flag.Args(); len(files) > 1 && (files[0] == "sign" || files[0] == "notarize") {

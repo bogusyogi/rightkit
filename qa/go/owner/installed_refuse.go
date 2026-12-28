@@ -8,7 +8,7 @@ import (
 // Installed-QA refusal (installed.rs refuse_installed): QA never launches an installed app unless
 // installed-QA mode is on.
 
-// StageEnv is the variable `right-release qa --stage <stage>` sets for the QA runner;
+// StageEnv is the variable that tells the QA runner its stage;
 // StageInstalled is its value for installed-QA mode.
 const (
 	StageEnv       = "RIGHT_RELEASE_QA_STAGE"
@@ -32,7 +32,7 @@ func decideInstalled(kind osKind, what, candidate string, roots []string, instal
 		return nil
 	}
 	return errf("QA refuses %s %s: it is inside the installed-apps location %s. QA drives dev or QA builds, never an installed app. "+
-		"To run against an installed app on purpose, use installed-QA mode: run `right-release qa --stage installed`, which sets %s=%s; nothing was launched",
+		"To run against an installed app on purpose, use installed-QA mode: set %s=%s; nothing was launched",
 		what, candidate, root, StageEnv, StageInstalled)
 }
 

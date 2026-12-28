@@ -129,7 +129,7 @@ reads = ["swift/contracts", "swift/RightKitSwift/Tests/RightKitLicenseTests/Cont
 [[check]]
 id = "infrastructure-contracts"
 kind = "node"
-cmd = "node --test infrastructure/branded-installs/bootstrap-contract.test.mjs infrastructure/branded-installs/repin.test.mjs infrastructure/branded-installs/worker.test.mjs infrastructure/release-preflight/preflight.test.mjs infrastructure/server-scripts/server-scripts.test.mjs"
+cmd = "node --test infrastructure/branded-installs/bootstrap-contract.test.mjs infrastructure/branded-installs/repin.test.mjs infrastructure/branded-installs/worker.test.mjs infrastructure/server-scripts/server-scripts.test.mjs"
 reads = ["infrastructure"]
 
 [[check]]
