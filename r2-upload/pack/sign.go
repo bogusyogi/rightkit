@@ -3,6 +3,7 @@ package pack
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"debug/macho"
 	"encoding/json"
 	"errors"
@@ -136,11 +137,10 @@ func isMachO(path string) bool {
 		return true
 	}
 	thin, err := macho.Open(path)
-	if err != nil {
-		return false
+	if err == nil {
+		thin.Close()
 	}
-	thin.Close()
-	return true
+	return err == nil
 }
 
 // signApp signs everything in the app and then reads back what customers will get.
@@ -153,6 +153,9 @@ func (s signer) signApp(app string, mac *Mac) error {
 		return err
 	}
 	for _, p := range programs {
+		if p == "." { // last, and its signature covers the lists
+			err = hashLists(app, mac.HashLists, true)
+		}
 		args := []string{"--options", "runtime"}
 		if plist := mac.Entitlements[p]; plist != "" {
 			args = append(args, "--entitlements", plist)
@@ -160,7 +163,7 @@ func (s signer) signApp(app string, mac *Mac) error {
 		if name := mac.Identifiers[p]; name != "" {
 			args = append(args, "--identifier", name)
 		}
-		if err := s.sign(filepath.Join(app, p), args...); err != nil {
+		if err = errors.Join(err, s.sign(filepath.Join(app, p), args...)); err != nil {
 			return err
 		}
 	}
@@ -194,6 +197,34 @@ func checkSigningSettings(app string, mac *Mac, programs []string) error {
 		}
 		if len(has) > 0 {
 			return fmt.Errorf("%s was built with entitlements, and mac.entitlements does not name it: it would lose them", p)
+		}
+	}
+	return hashLists(app, mac.HashLists, false)
+}
+
+// hashLists refuses a file that is not what its list says or, once signing has changed the libraries, writes what they are now.
+func hashLists(app string, lists []string, write bool) error {
+	for _, path := range lists {
+		var list map[string]any
+		text, err := os.ReadFile(filepath.Join(app, path))
+		err = errors.Join(err, json.Unmarshal(text, &list))
+		files, _ := list["files"].([]any)
+		for _, one := range files {
+			file, _ := one.(map[string]any)
+			name, _ := file["path"].(string)
+			content, problem := os.ReadFile(filepath.Join(app, filepath.Dir(path), name))
+			sum := fmt.Sprintf("%x", sha256.Sum256(content))
+			if problem != nil || !filepath.IsLocal(name) || !write && file["sha256"] != sum {
+				return fmt.Errorf("mac.hashLists: %q is not the file that %s lists", name, path)
+			}
+			file["sha256"], file["bytes"] = sum, len(content)
+		}
+		if write && err == nil {
+			text, _ = json.MarshalIndent(list, "", "  ")
+			err = os.WriteFile(filepath.Join(app, path), text, 0o644)
+		}
+		if err != nil || len(files) == 0 {
+			return fmt.Errorf("mac.hashLists: %s lists no files: %v", path, err)
 		}
 	}
 	return nil
@@ -259,10 +290,8 @@ func entitlementsOf(path string) (map[string]any, error) {
 		return nil, err
 	}
 	defer os.Remove(file.Name())
-	if _, err := file.WriteString(strings.Trim(text, "\x00")); err != nil {
-		return nil, err
-	}
-	if err := file.Close(); err != nil {
+	_, err = file.WriteString(strings.Trim(text, "\x00"))
+	if err = errors.Join(err, file.Close()); err != nil {
 		return nil, err
 	}
 	return readPlist(file.Name())

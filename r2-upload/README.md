@@ -60,7 +60,8 @@ The version, name, processor types and updater key are read from the app. `right
     "updater": "HeardRight_aarch64.app.tar.gz",
     "background": "src-tauri/dmg/background.tiff",
     "entitlements": { ".": "src-tauri/entitlements.plist" },
-    "identifiers": { "Contents/MacOS/heardright-engine": "app.heardright.engine" }
+    "identifiers": { "Contents/MacOS/heardright-engine": "app.heardright.engine" },
+    "hashLists": ["Contents/Resources/resources/runtime/manifest.json"]
   },
   "windows": {
     "installer": "HeardRight_x64-setup.exe",
@@ -68,6 +69,9 @@ The version, name, processor types and updater key are read from the app. `right
   }
 }
 ```
+
+`hashLists` are files in which the app looks up the hashes of its own libraries. Signing changes a library, so each list is checked before
+signing and written again after it.
 
 The Windows installer template and its shared hooks are inside the tool (`pack/templates`). An app sets no `template`, and its own hooks file
 includes the shared ones as `!include "$%RIGHT_PACKAGE_TEMPLATES%\nsis-app-hooks.nsh"`.
