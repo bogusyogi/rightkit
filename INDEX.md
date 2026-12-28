@@ -340,7 +340,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/html-editor` | npm | 0.3.8 | 0.3.6 | not yet published |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
 | `@rightkit/i18n` | npm | 0.2.2 | 0.2.1 | not yet published |  | localization | Shared locale catalog and React provider for Right Suite apps. |
 | `@rightkit/issues-tracker` | npm | 0.1.0 | 0.1.0 | ok | right-issues | issues-tracker | Writes issues.html at a repository root from its GitHub issues: grouped by feature, status chips from labels, offline, light and dark. |
-| `@rightkit/legal` | npm | 0.6.6 | 0.6.4 | not yet published | legal-snapshot, generate-npm-license-appendix, rightkit-legal | legal-assent | Legal manifest, assent receipt, and release-contract primitives for proprietary Right Suite desktop apps. |
+| `@rightkit/legal` | npm | 0.6.7 | 0.6.4 | not yet published | legal-snapshot, generate-npm-license-appendix, rightkit-legal | legal-assent | Legal manifest, assent receipt, and release-contract primitives for proprietary Right Suite desktop apps. |
 | `@rightkit/legal-ui` | npm | 0.5.0 | 0.4.2 | not yet published |  | legal-ui | The one first-run / re-acceptance legal gate screen for Right Suite desktop apps. |
 | `@rightkit/library-ui` | npm | 0.4.0 | 0.3.0 | not yet published |  | library-ui | The logic of a library list and reader over a host-supplied LibrarySource (no IPC, no screens); the logic of a download queue on ./queue. |
 | `@rightkit/license` | npm | 0.3.8 | 0.3.6 | not yet published |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |

@@ -93,6 +93,28 @@ right-package notarize PROGRAM...    on a Mac: one request to Apple for all of t
 
 Apple's answer cannot be stapled to a program that is in no app: a Mac asks Apple when it opens one.
 
+## Rust licence notices
+
+```
+right-package notices [--check] right-notices.json    writes the app's page of Rust licences; --check only compares it
+```
+
+It runs `cargo-about` offline on the locked crates, so run `gate fetch` first when a crate is new. Afterwards run `legal-snapshot`, which
+puts the page's hash in the manifest. The settings file sits beside `right-package.json`:
+
+```json
+{
+  "product": "ViewRight",
+  "output": "legal/THIRD_PARTY_RUST_LICENSES.html",
+  "template": "legal/rust-licenses.hbs",
+  "config": "about.toml",
+  "manifests": [{ "path": "src-tauri/Cargo.toml" }]
+}
+```
+
+With more than one manifest each needs a `label`, the heading of its part, and may name its own `config`. `features` or `allFeatures` say
+which features the app is built with.
+
 ## Windows packages (MSIX)
 
 For an app that Tauri does not package, such as a Swift one. On Windows:

@@ -1,8 +1,7 @@
 # @rightkit/legal npm consumer (draft, npm.@rightkit/legal)
 
 Packed-archive consumer for `@rightkit/legal` 0.6.3 (workspace version). The unit is installed only from the sealed
-`file:` archive; the reviewed closure has no registry dependencies. the package declares no dependency on
-`@rightkit/release` (its `rust-licenses` command finds the app's own copy when it runs).
+`file:` archive; the reviewed closure has no registry dependencies.
 
 Surface (exact `exports` keys): `.`, `./browser`, `./tooling`.
 
