@@ -19,11 +19,12 @@ use crate::auth::{
     Scope, DEVICE_SESSION_TTL_S,
 };
 use crate::blobs::{
-    validate_blob_key, BlobEntry, BlobStore, NoopBlobStore, PutBlobResult,
-    DEFAULT_FILE_STORAGE_CAP_BYTES, MAX_FILES, MAX_FILE_BYTES,
+    validate_blob_key, BlobStore, NoopBlobStore, PutBlobResult, DEFAULT_FILE_STORAGE_CAP_BYTES,
+    MAX_FILES, MAX_FILE_BYTES,
 };
 use crate::crypto::{check_strict_ed25519_pubkey, DalekVerifier, Ed25519Verifier};
 use crate::error::{Result, ServerError, WireErrorBody, WireErrorInner};
+use crate::ledger::{FileCaps, LedgerFile};
 use crate::store::{
     encode_stored_op_meta, AppendRosterResult, AppendRowResult, CallerDeviceState, CallerGuard,
     ClaimOwnerResult, CompleteRecoveryEnrollInput, EraseReport, LogHead, LogSnapshot, NewLogRow,
@@ -105,6 +106,26 @@ mod hex_32 {
     }
 }
 
+const DEFAULT_FILE_CAP_COUNT: u64 = 100_000;
+const RESERVATION_TTL_MS: i64 = 3_600_000;
+const RECONCILE_BATCH: usize = 16;
+
+/// `FILE_CLASS_TTL_DAYS`, for example `run=30,temp=1`.
+fn parse_class_ttls(raw: Option<&str>) -> Result<BTreeMap<String, i64>> {
+    let bad = || ServerError::Encoding("FILE_CLASS_TTL_DAYS must be class=days,...".to_owned());
+    raw.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|pair| {
+            let (class, days) = pair.split_once('=').ok_or_else(bad)?;
+            let days: i64 = days.trim().parse().map_err(|_| bad())?;
+            let ttl = days.checked_mul(86_400_000).filter(|&n| n > 0);
+            Ok((class.trim().to_owned(), ttl.ok_or_else(bad)?))
+        })
+        .collect()
+}
+
 /// Configuration for [`SyncService`].
 #[derive(Clone, Debug)]
 pub struct ServiceConfig {
@@ -115,6 +136,9 @@ pub struct ServiceConfig {
     pub max_push_ops: usize,
     pub storage_cap_bytes: u64,
     pub file_cap_bytes: u64,
+    pub file_cap_count: u64,
+    /// Lifetime of files uploaded with `?class=name`; other files never expire.
+    pub file_class_ttl_ms: BTreeMap<String, i64>,
     pub blob_spill_bytes: usize,
     pub single_owner: bool,
     pub owner_account_id: Option<String>,
@@ -133,6 +157,8 @@ impl ServiceConfig {
             max_push_ops: DEFAULT_MAX_PUSH_OPS,
             storage_cap_bytes: DEFAULT_STORAGE_CAP_BYTES,
             file_cap_bytes: DEFAULT_FILE_STORAGE_CAP_BYTES,
+            file_cap_count: DEFAULT_FILE_CAP_COUNT,
+            file_class_ttl_ms: BTreeMap::new(),
             blob_spill_bytes: DEFAULT_BLOB_SPILL_BYTES,
             single_owner: false,
             owner_account_id: None,
@@ -181,6 +207,11 @@ impl ServiceConfig {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|&n| n >= 1)
             .unwrap_or(DEFAULT_FILE_STORAGE_CAP_BYTES);
+        let file_cap_count = get("FILE_STORAGE_CAP_COUNT")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(DEFAULT_FILE_CAP_COUNT);
+        let file_class_ttl_ms = parse_class_ttls(get("FILE_CLASS_TTL_DAYS").as_deref())?;
         let blob_spill_bytes = get("BLOB_SPILL_BYTES")
             .and_then(|v| v.trim().parse::<usize>().ok())
             .filter(|&n| n >= 1)
@@ -206,6 +237,8 @@ impl ServiceConfig {
             max_push_ops,
             storage_cap_bytes,
             file_cap_bytes,
+            file_cap_count,
+            file_class_ttl_ms,
             blob_spill_bytes,
             single_owner,
             owner_account_id,
@@ -603,12 +636,16 @@ pub struct StoredFileSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FileListResponse {
     pub files: Vec<StoredFileSummary>,
+    /// Pass back as `cursor` to read the next page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
 }
 
 /// The bytes of one `POST /v2/files/{id}` and what the client says they are.
 struct FileUpload<S> {
     declared_size: u64,
     sha256: [u8; 32],
+    ttl_ms: Option<i64>,
     source: S,
 }
 
@@ -914,11 +951,12 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             .await
     }
 
-    /// Run scheduled housekeeping (`prune_housekeeping`).
+    /// Run scheduled housekeeping: file reconciliation, then `prune_housekeeping`.
     ///
     /// Tombstone compaction is intentionally omitted: per `HTTP-PROTOCOL.md`, every tombstone
     /// must keep its sealed `enc` body so offline devices can verify and apply deletions on replay.
     pub async fn run_scheduled(&self, now_ms: i64) -> Result<PruneReport> {
+        self.reconcile_files(now_ms).await?;
         self.prune_housekeeping(now_ms).await
     }
 
@@ -3411,27 +3449,157 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         Ok(&self.blobs)
     }
 
-    async fn list_files_vec(&self, scope: &Scope) -> Result<Vec<StoredFileSummary>> {
+    /// Add files stored before the ledger existed, once per account.
+    async fn ensure_backfilled(&self, scope: &Scope) -> Result<()> {
+        let ledger = self.store.file_ledger();
+        if ledger.is_backfilled(scope).await? {
+            return Ok(());
+        }
         let blobs = self.require_blobs()?;
         let prefix = format!("{}/{}/v2-files/", scope.app(), scope.account());
-        let page = blobs.list_prefix(&prefix, MAX_FILES, None).await?;
-        let mut out = Vec::with_capacity(page.objects.len());
-        for obj in page.objects {
-            let id = obj.key.strip_prefix(&prefix).unwrap_or(&obj.key).to_owned();
-            out.push(StoredFileSummary {
-                id,
-                size: obj.size,
-                uploaded: obj.uploaded_ms,
-            });
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = blobs
+                .list_prefix(&prefix, MAX_FILES, cursor.as_deref())
+                .await?;
+            let files: Vec<LedgerFile> = page
+                .objects
+                .iter()
+                .map(|o| LedgerFile {
+                    app: scope.app().to_owned(),
+                    account: scope.account().to_owned(),
+                    id: o.key.strip_prefix(&prefix).unwrap_or(&o.key).to_owned(),
+                    size: o.size,
+                    sha256: None,
+                    committed: true,
+                    at: o.uploaded_ms,
+                    expires_at: None,
+                })
+                .collect();
+            ledger.backfill(scope, &files, !page.truncated).await?;
+            if !page.truncated {
+                return Ok(());
+            }
+            let Some(next) = page.cursor else {
+                return Err(ServerError::Storage(
+                    "blob listing truncated without continuation cursor".to_owned(),
+                ));
+            };
+            cursor = Some(next);
         }
-        Ok(out)
     }
 
-    /// `GET /v2/files`.
-    async fn list_files(&self, scope: &Scope) -> Result<FileListResponse> {
-        Ok(FileListResponse {
-            files: self.list_files_vec(scope).await?,
-        })
+    /// `GET /v2/files`. With `limit` or `cursor` in the query this answers one page and the
+    /// cursor of the next; without either it answers every file, as older clients expect.
+    async fn list_files(
+        &self,
+        scope: &Scope,
+        query: Option<&str>,
+        now_ms: i64,
+    ) -> Result<FileListResponse> {
+        self.require_blobs()?;
+        self.ensure_backfilled(scope).await?;
+        let params = parse_query(query)?;
+        let paged = params.contains_key("limit") || params.contains_key("cursor");
+        let limit = match params.get("limit") {
+            None => MAX_FILES,
+            Some(raw) => raw
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=MAX_FILES).contains(n))
+                .ok_or_else(|| ServerError::refused(400, "bad_query", "limit must be 1 to 1000"))?,
+        };
+        let mut after = params.get("cursor").cloned().unwrap_or_default();
+        let mut files = Vec::new();
+        loop {
+            let mut rows = self
+                .store
+                .file_ledger()
+                .page(scope, &after, now_ms, limit.saturating_add(1))
+                .await?;
+            let more = rows.len() > limit;
+            rows.truncate(limit);
+            if let Some(last) = rows.last() {
+                after.clone_from(&last.id);
+            }
+            files.extend(rows.into_iter().map(|r| StoredFileSummary {
+                id: r.id,
+                size: r.size,
+                uploaded: r.at,
+            }));
+            if paged || !more {
+                return Ok(FileListResponse {
+                    files,
+                    cursor: (paged && more).then_some(after),
+                });
+            }
+        }
+    }
+
+    /// Refuse a download of an expired file.
+    pub async fn check_file_live(&self, scope: &Scope, id: &str, now_ms: i64) -> Result<()> {
+        if self.config.file_class_ttl_ms.is_empty() {
+            return Ok(());
+        }
+        let row = self.store.file_ledger().find(scope, id).await?;
+        if row
+            .and_then(|r| r.expires_at)
+            .is_some_and(|at| at <= now_ms)
+        {
+            return Err(ServerError::refused(404, "file_missing", "no such file"));
+        }
+        Ok(())
+    }
+
+    /// Delete expired files and settle reservations older than an hour: keep the ones whose
+    /// bytes arrived, free the rest. A few rows per run stay inside D1's statement budget.
+    async fn reconcile_files(&self, now_ms: i64) -> Result<()> {
+        if !self.blobs.is_available() {
+            return Ok(());
+        }
+        let ledger = self.store.file_ledger();
+        let stale = now_ms.saturating_sub(RESERVATION_TTL_MS);
+        for mut row in ledger.due(stale, now_ms, RECONCILE_BATCH).await? {
+            let scope = Scope::for_authenticated_principal(&row.app, &row.account)?;
+            let key = Self::file_key(&scope, &row.id);
+            let expired = row.expires_at.is_some_and(|at| at <= now_ms);
+            let head = if expired {
+                None
+            } else {
+                self.blobs.head(&key).await?
+            };
+            match head {
+                Some(head) => {
+                    row.size = head.size;
+                    row.sha256 = head.sha256.map(|h| hex_lower(&h));
+                    row.at = head.uploaded_ms;
+                    ledger.commit(&row).await?;
+                }
+                None => {
+                    if expired {
+                        self.blobs.delete_keys(&[key]).await?;
+                    }
+                    ledger.remove(&scope, &[row.id]).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The log position every active device has confirmed with a checkpoint: `0` while any has
+    /// confirmed nothing. Nothing is removed up to it yet: clients verify the log from its first
+    /// entry, so compaction waits until they can verify a signed snapshot entry instead.
+    pub async fn log_safe_point(&self, scope: &Scope) -> Result<u64> {
+        let Some(roster) = self.store.load_roster(scope).await? else {
+            return Ok(0);
+        };
+        let floors = self.store.load_floors(scope).await?;
+        Ok(roster
+            .active_ids()
+            .iter()
+            .map(|id| floors.get(id).copied().unwrap_or(0))
+            .min()
+            .unwrap_or(0))
     }
 
     /// `GET /v2/files/{id}`.
@@ -3457,67 +3625,50 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         })
     }
 
-    async fn list_all_account_files(&self, prefix: &str) -> Result<Vec<BlobEntry>> {
-        let blobs = self.require_blobs()?;
-        let mut all = Vec::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let page = blobs
-                .list_prefix(prefix, MAX_FILES, cursor.as_deref())
-                .await?;
-            all.extend(page.objects);
-            if !page.truncated {
-                return Ok(all);
-            }
-            let Some(next) = page.cursor else {
-                return Err(ServerError::Storage(
-                    "blob listing truncated without continuation cursor".to_owned(),
-                ));
-            };
-            cursor = Some(next);
+    fn file_caps(&self) -> FileCaps {
+        FileCaps {
+            bytes: self.config.file_cap_bytes,
+            files: self.config.file_cap_count,
         }
     }
 
-    /// Post-put and retry verification for a committed blob:
-    /// 1. Primary re-read of erase state (`erased_at >= erase_cutoff_ms` or `erase_pending`) ->
-    ///    delete the blob and refuse.
-    /// 2. Deterministic oldest-first quota rank across all account files -> if outside
-    ///    `MAX_FILES` or `file_cap_bytes`, delete ONLY this blob and refuse `413 quota_exceeded`.
-    ///    Errors from `load_erase_state` or `list_prefix` propagate (`500`) without deleting the
-    ///    file, so a client retry of the same `file_id` re-runs this check and answers accurately.
-    async fn verify_committed_file(
+    /// Commit a stored blob, unless the account was erased while it was uploading (then the blob
+    /// is deleted). Storage errors keep the blob, so a retry of the same id answers accurately.
+    async fn commit_file(
         &self,
         scope: &Scope,
         erase_cutoff_ms: i64,
-        prefix: &str,
         key: &str,
+        file: &LedgerFile,
     ) -> Result<FileStoreResponse> {
         let erase_state = self.store.load_erase_state(scope).await?;
-        if erase_state.erased_at.is_some_and(|t| t >= erase_cutoff_ms) {
-            let _ = self.blobs.delete_keys(&[key.to_owned()]).await;
-            return Err(ServerError::refused(
+        let refusal = if erase_state.erased_at.is_some_and(|t| t >= erase_cutoff_ms) {
+            Some(ServerError::refused(
                 401,
                 "token_revoked",
                 "account was erased; sign in again",
-            ));
-        }
-        if erase_state.erase_pending {
-            let _ = self.blobs.delete_keys(&[key.to_owned()]).await;
-            return Err(ServerError::refused(
+            ))
+        } else if erase_state.erase_pending {
+            Some(ServerError::refused(
                 409,
                 "erase_in_progress",
                 "account erase did not finish; retry DELETE /v1/sync/account",
-            ));
-        }
-
-        let all_files = self.list_all_account_files(prefix).await?;
-        if !is_within_quota_rank(&all_files, key, MAX_FILES, self.config.file_cap_bytes) {
+            ))
+        } else {
+            None
+        };
+        let ledger = self.store.file_ledger();
+        if let Some(refusal) = refusal {
             let _ = self.blobs.delete_keys(&[key.to_owned()]).await;
-            return Err(ServerError::refused(
-                413,
-                "quota_exceeded",
-                "the account has no room for this file",
-            ));
+            ledger.remove(scope, std::slice::from_ref(&file.id)).await?;
+            return Err(refusal);
+        }
+        if !ledger.commit(file).await? {
+            if !ledger.reserve(file, self.file_caps()).await? {
+                let _ = self.blobs.delete_keys(&[key.to_owned()]).await;
+                return Err(no_room());
+            }
+            ledger.commit(file).await?;
         }
         Ok(FileStoreResponse { stored: true })
     }
@@ -3534,71 +3685,63 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         let FileUpload {
             declared_size,
             sha256,
+            ttl_ms,
             source,
         } = upload;
         let blobs = self.require_blobs()?;
-        let prefix = format!("{}/{}/v2-files/", scope.app(), scope.account());
+        self.ensure_backfilled(scope).await?;
+        let ledger = self.store.file_ledger();
         let key = Self::file_key(scope, id);
+        let file = LedgerFile {
+            app: scope.app().to_owned(),
+            account: scope.account().to_owned(),
+            id: id.to_owned(),
+            size: declared_size,
+            sha256: Some(hex_lower(&sha256)),
+            committed: true,
+            at: now_ms,
+            expires_at: ttl_ms.map(|ttl| now_ms.saturating_add(ttl)),
+        };
+        let other_bytes =
+            || ServerError::refused(409, "file_exists", "other bytes are stored under that id");
         if let Some(existing) = blobs.head(&key).await? {
             let same = existing
                 .sha256
                 .as_ref()
                 .is_some_and(|stored| constant_time_eq_32(stored, &sha256));
             if !same {
-                return Err(ServerError::refused(
-                    409,
-                    "file_exists",
-                    "other bytes are stored under that id",
-                ));
+                return Err(other_bytes());
             }
-            return self
-                .verify_committed_file(scope, erase_cutoff_ms, &prefix, &key)
-                .await;
+            return self.commit_file(scope, erase_cutoff_ms, &key, &file).await;
         }
 
-        // Fast-fail quota check before streaming up to 50 MiB.
-        let before = blobs.list_prefix(&prefix, MAX_FILES, None).await?;
-        let used_before = before
-            .objects
-            .iter()
-            .fold(0u64, |acc, f| acc.saturating_add(f.size));
-        if before.truncated
-            || before.objects.len() >= MAX_FILES
-            || used_before.saturating_add(declared_size) > self.config.file_cap_bytes
-        {
-            return Err(ServerError::refused(
-                413,
-                "quota_exceeded",
-                "the account has no room for this file",
-            ));
+        if !ledger.reserve(&file, self.file_caps()).await? {
+            return Err(no_room());
         }
 
         // Conditional put-if-absent: never overwrites an existing object on concurrent upload.
-        match blobs
+        let put = blobs
             .put_if_absent(&key, source, declared_size, &sha256, now_ms)
-            .await?
-        {
-            PutBlobResult::AlreadyExists => {
+            .await;
+        match put {
+            Err(err) => {
+                ledger.release(&file).await?;
+                return Err(err);
+            }
+            Ok(PutBlobResult::AlreadyExists) => {
                 let same = blobs
                     .head(&key)
                     .await?
                     .and_then(|h| h.sha256)
                     .is_some_and(|stored| constant_time_eq_32(&stored, &sha256));
                 if !same {
-                    return Err(ServerError::refused(
-                        409,
-                        "file_exists",
-                        "other bytes are stored under that id",
-                    ));
+                    ledger.release(&file).await?;
+                    return Err(other_bytes());
                 }
-                self.verify_committed_file(scope, erase_cutoff_ms, &prefix, &key)
-                    .await
             }
-            PutBlobResult::Stored => {
-                self.verify_committed_file(scope, erase_cutoff_ms, &prefix, &key)
-                    .await
-            }
+            Ok(PutBlobResult::Stored) => {}
         }
+        self.commit_file(scope, erase_cutoff_ms, &key, &file).await
     }
 
     /// `POST /v2/files/delete` `{ ids: [...] }`.
@@ -3625,6 +3768,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         }
         let prefix = format!("{}/{}/v2-files/", scope.app(), scope.account());
         let mut keys = Vec::with_capacity(ids_val.len());
+        let mut ids = Vec::with_capacity(ids_val.len());
         for item in ids_val {
             let Some(id) = item
                 .as_str()
@@ -3637,9 +3781,11 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 ));
             };
             keys.push(format!("{prefix}{id}"));
+            ids.push(id.to_owned());
         }
         let blobs = self.require_blobs()?;
         let _ = blobs.delete_keys(&keys).await?;
+        self.store.file_ledger().remove(scope, &ids).await?;
         Ok(FileDeleteResponse {
             deleted: keys.len(),
         })
@@ -4875,10 +5021,13 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 Ok(HttpResponse::json(201, &res, &[]))
             }
             AdmittedRoute::ListFiles { scope } => {
-                let res = self.list_files(&scope).await?;
+                let res = self.list_files(&scope, query, now_ms).await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
-            AdmittedRoute::GetFile { scope, id } => self.get_file(&scope, &id).await,
+            AdmittedRoute::GetFile { scope, id } => {
+                self.check_file_live(&scope, &id, now_ms).await?;
+                self.get_file(&scope, &id).await
+            }
             AdmittedRoute::PutFile {
                 scope,
                 erase_cutoff_ms,
@@ -4901,6 +5050,9 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                         FileUpload {
                             declared_size,
                             sha256,
+                            ttl_ms: parse_query(query)?
+                                .get("class")
+                                .and_then(|c| self.config.file_class_ttl_ms.get(c).copied()),
                             source,
                         },
                         now_ms,
@@ -5048,32 +5200,16 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore<PutSource = Vec<u8>>> SyncSe
     }
 }
 
-/// Deterministic oldest-first quota rank check for a stored file key.
-/// Orders all files in the account by `(uploaded_ms, key)` ascending and returns `true` iff `key`
-/// is present and the cumulative count and byte total up to and including `key` stay within
-/// `max_files` and `file_cap_bytes`.
-pub fn is_within_quota_rank(
-    files: &[BlobEntry],
-    key: &str,
-    max_files: usize,
-    file_cap_bytes: u64,
-) -> bool {
-    let mut ordered: Vec<&BlobEntry> = files.iter().collect();
-    ordered.sort_by(|a, b| {
-        a.uploaded_ms
-            .cmp(&b.uploaded_ms)
-            .then_with(|| a.key.cmp(&b.key))
-    });
-    let mut count = 0usize;
-    let mut bytes = 0u64;
-    for entry in ordered {
-        count = count.saturating_add(1);
-        bytes = bytes.saturating_add(entry.size);
-        if entry.key == key {
-            return count <= max_files && bytes <= file_cap_bytes;
-        }
-    }
-    false
+fn no_room() -> ServerError {
+    ServerError::refused(
+        413,
+        "quota_exceeded",
+        "the account has no room for this file",
+    )
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Evaluate strict exact-origin CORS headers from a pre-parsed `WEB_ORIGINS` allowlist.
@@ -9454,6 +9590,9 @@ mod tests {
 
     #[async_trait(?Send)]
     impl SyncStore for StaleCheckpointStore {
+        fn file_ledger(&self) -> &dyn crate::ledger::FileLedger {
+            self.0.file_ledger()
+        }
         async fn load_roster(&self, scope: &Scope) -> Result<Option<rightkit_vault_sync::Roster>> {
             self.0.load_roster(scope).await
         }
@@ -10546,7 +10685,11 @@ mod tests {
         apps2.insert("ward".to_owned());
         let svc_many = SyncService::with_verifier_and_blobs(
             store_many,
-            ServiceConfig::new(SECRET, apps2),
+            {
+                let mut cfg = ServiceConfig::new(SECRET, apps2);
+                cfg.file_cap_count = u64::try_from(MAX_FILES)?;
+                cfg
+            },
             DalekVerifier,
             blobs_many,
         );
@@ -11186,6 +11329,9 @@ mod tests {
 
         #[async_trait(?Send)]
         impl SyncStore for SharedMemoryStore {
+            fn file_ledger(&self) -> &dyn crate::ledger::FileLedger {
+                self.0.file_ledger()
+            }
             async fn load_roster(
                 &self,
                 scope: &Scope,
@@ -11688,215 +11834,6 @@ mod tests {
     }
 
     #[test]
-    fn parallel_uploads_racing_quota_and_max_files_never_exceed_cap(
-    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-        use crate::blobs::{BlobHead, BlobListPage, MemoryBlobStore};
-        use std::sync::{Arc, Barrier};
-
-        /// Synchronizes two concurrent uploaders right AFTER both pre-put checks pass and both
-        /// blobs have been written, forcing the post-put re-list race guard to trigger.
-        struct BarrierBlobStore {
-            inner: Arc<MemoryBlobStore>,
-            before_put: Arc<Barrier>,
-            after_put: Arc<Barrier>,
-        }
-
-        #[async_trait(?Send)]
-        impl BlobStore for BarrierBlobStore {
-            type PutSource = Vec<u8>;
-            async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
-                self.inner.head(key).await
-            }
-            async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-                self.inner.get(key).await
-            }
-            async fn put_if_absent(
-                &self,
-                key: &str,
-                source: Vec<u8>,
-                declared_size: u64,
-                sha256: &[u8; 32],
-                now_ms: i64,
-            ) -> Result<PutBlobResult> {
-                self.before_put.wait();
-                let res = self
-                    .inner
-                    .put_if_absent(key, source, declared_size, sha256, now_ms)
-                    .await?;
-                self.after_put.wait();
-                Ok(res)
-            }
-            async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
-                self.inner.delete_keys(keys).await
-            }
-            async fn list_prefix(
-                &self,
-                prefix: &str,
-                limit: usize,
-                cursor: Option<&str>,
-            ) -> Result<BlobListPage> {
-                self.inner.list_prefix(prefix, limit, cursor).await
-            }
-        }
-
-        let scope = Scope::for_authenticated_principal("ward", "alice")?;
-        let d1 = DeviceKeys::generate()?;
-        let root = RosterEntry::bootstrap("alice", &d1);
-        let auth = bearer("alice", "ward", Some(d1.id()))?;
-
-        // 1. Byte-quota race: cap = 100 bytes; two 60-byte files individually fit, together = 120 > 100.
-        let shared_blobs = Arc::new(MemoryBlobStore::new());
-        let before_b = Arc::new(Barrier::new(2));
-        let after_b = Arc::new(Barrier::new(2));
-        let make_svc = |cap: u64,
-                        blobs: Arc<MemoryBlobStore>,
-                        b1: Arc<Barrier>,
-                        b2: Arc<Barrier>|
-         -> Result<_> {
-            let store = MemorySyncStore::new();
-            store.seed_roster_entry(&scope, root.clone())?;
-            let mut apps = BTreeSet::new();
-            apps.insert("ward".to_owned());
-            let mut cfg = ServiceConfig::new(SECRET, apps);
-            cfg.file_cap_bytes = cap;
-            Ok(SyncService::with_verifier_and_blobs(
-                store,
-                cfg,
-                DalekVerifier,
-                BarrierBlobStore {
-                    inner: blobs,
-                    before_put: b1,
-                    after_put: b2,
-                },
-            ))
-        };
-        let svc1 = make_svc(
-            100,
-            Arc::clone(&shared_blobs),
-            Arc::clone(&before_b),
-            Arc::clone(&after_b),
-        )?;
-        let svc2 = make_svc(
-            100,
-            Arc::clone(&shared_blobs),
-            Arc::clone(&before_b),
-            Arc::clone(&after_b),
-        )?;
-        let body1 = vec![0x11u8; 60];
-        let body2 = vec![0x22u8; 60];
-        let sha1 = HEXLOWER.encode(Sha256::digest(&body1).as_slice());
-        let sha2 = HEXLOWER.encode(Sha256::digest(&body2).as_slice());
-        let (r1, r2) = std::thread::scope(|s| {
-            let a1 = auth.clone();
-            let t1 = s.spawn(move || {
-                block_on(svc1.handle_request(HttpRequest {
-                    method: "POST".to_owned(),
-                    path: "/v2/files/00000000000000000000000000000001".to_owned(),
-                    authorization: Some(a1),
-                    content_length: Some("60".to_owned()),
-                    x_rightkit_sha256: Some(sha1),
-                    body: body1,
-                    now_ms: NOW_MS,
-                    ..HttpRequest::default()
-                }))
-            });
-            let a2 = auth.clone();
-            let t2 = s.spawn(move || {
-                block_on(svc2.handle_request(HttpRequest {
-                    method: "POST".to_owned(),
-                    path: "/v2/files/00000000000000000000000000000002".to_owned(),
-                    authorization: Some(a2),
-                    content_length: Some("60".to_owned()),
-                    x_rightkit_sha256: Some(sha2),
-                    body: body2,
-                    now_ms: NOW_MS,
-                    ..HttpRequest::default()
-                }))
-            });
-            (t1.join(), t2.join())
-        });
-        let resp1 = r1.map_err(|_| "quota thread 1 panicked")?;
-        let resp2 = r2.map_err(|_| "quota thread 2 panicked")?;
-        let mut statuses = [resp1.status, resp2.status];
-        statuses.sort_unstable();
-        assert_eq!(statuses, [200, 413]);
-        assert_eq!(resp1.status, 200);
-        assert_eq!(resp2.status, 413);
-        let stored_page =
-            block_on(shared_blobs.list_prefix("ward/alice/v2-files/", MAX_FILES, None))?;
-        let stored_bytes = stored_page
-            .objects
-            .iter()
-            .fold(0u64, |acc, o| acc.saturating_add(o.size));
-        assert_eq!(stored_bytes, 60);
-
-        // 2. MAX_FILES race: 999 files already stored; two 1-byte concurrent uploads push count to 1001 > 1000.
-        let many_blobs = Arc::new(MemoryBlobStore::new());
-        let tiny_sha: [u8; 32] = Sha256::digest(b"x").into();
-        for i in 0..(MAX_FILES - 1) {
-            let key = format!("ward/alice/v2-files/{i:032x}");
-            let _ = block_on(many_blobs.put_if_absent(&key, b"x".to_vec(), 1, &tiny_sha, NOW_MS))?;
-        }
-        let before_m = Arc::new(Barrier::new(2));
-        let after_m = Arc::new(Barrier::new(2));
-        let m1 = make_svc(
-            DEFAULT_FILE_STORAGE_CAP_BYTES,
-            Arc::clone(&many_blobs),
-            Arc::clone(&before_m),
-            Arc::clone(&after_m),
-        )?;
-        let m2 = make_svc(
-            DEFAULT_FILE_STORAGE_CAP_BYTES,
-            Arc::clone(&many_blobs),
-            Arc::clone(&before_m),
-            Arc::clone(&after_m),
-        )?;
-        let tiny_hex = HEXLOWER.encode(tiny_sha.as_slice());
-        let (mr1, mr2) = std::thread::scope(|s| {
-            let a1 = auth.clone();
-            let h1 = tiny_hex.clone();
-            let t1 = s.spawn(move || {
-                block_on(m1.handle_request(HttpRequest {
-                    method: "POST".to_owned(),
-                    path: "/v2/files/fffffffffffffffffffffffffffffffe".to_owned(),
-                    authorization: Some(a1),
-                    content_length: Some("1".to_owned()),
-                    x_rightkit_sha256: Some(h1),
-                    body: b"x".to_vec(),
-                    now_ms: NOW_MS,
-                    ..HttpRequest::default()
-                }))
-            });
-            let a2 = auth.clone();
-            let h2 = tiny_hex;
-            let t2 = s.spawn(move || {
-                block_on(m2.handle_request(HttpRequest {
-                    method: "POST".to_owned(),
-                    path: "/v2/files/ffffffffffffffffffffffffffffffff".to_owned(),
-                    authorization: Some(a2),
-                    content_length: Some("1".to_owned()),
-                    x_rightkit_sha256: Some(h2),
-                    body: b"x".to_vec(),
-                    now_ms: NOW_MS,
-                    ..HttpRequest::default()
-                }))
-            });
-            (t1.join(), t2.join())
-        });
-        let mresp1 = mr1.map_err(|_| "max_files thread 1 panicked")?;
-        let mresp2 = mr2.map_err(|_| "max_files thread 2 panicked")?;
-        let mut mstatuses = [mresp1.status, mresp2.status];
-        mstatuses.sort_unstable();
-        assert_eq!(mstatuses, [200, 413]);
-        assert_eq!(mresp1.status, 200);
-        assert_eq!(mresp2.status, 413);
-        let final_many =
-            block_on(many_blobs.list_prefix("ward/alice/v2-files/", MAX_FILES + 5, None))?;
-        assert_eq!(final_many.objects.len(), MAX_FILES);
-        Ok(())
-    }
-
-    #[test]
     fn half_done_erase_blocks_new_tokens_until_retry_completes(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         use crate::blobs::MemoryBlobStore;
@@ -12306,229 +12243,6 @@ mod tests {
     }
 
     #[test]
-    fn rank_based_quota_preserves_acknowledged_file_on_abc_retry_sequence(
-    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-        use crate::blobs::{BlobHead, BlobListPage, MemoryBlobStore};
-        use std::sync::{Arc, Mutex};
-
-        /// Controls exact interleaving:
-        /// 1. Request A writes K (uploaded_ms = NOW_MS + 100), then pauses before post-put list.
-        /// 2. Request C writes M (uploaded_ms = NOW_MS + 200), pushing total to 120 > 100.
-        /// 3. Retry B calls POST /v2/files/K -> gets 200 { stored: true } (K is rank 1!).
-        /// 4. Request A resumes -> K is rank 1 -> gets 200 { stored: true }, K is NOT deleted!
-        /// 5. Request C runs post-put check -> M is rank 2 (120 > 100) -> M is deleted & 413!
-        struct HookedQuotaBlobs {
-            inner: Arc<MemoryBlobStore>,
-            on_after_put: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-        }
-
-        #[async_trait(?Send)]
-        impl BlobStore for HookedQuotaBlobs {
-            type PutSource = Vec<u8>;
-            async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
-                self.inner.head(key).await
-            }
-            async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-                self.inner.get(key).await
-            }
-            async fn put_if_absent(
-                &self,
-                key: &str,
-                source: Vec<u8>,
-                declared_size: u64,
-                sha256: &[u8; 32],
-                now_ms: i64,
-            ) -> Result<PutBlobResult> {
-                let res = self
-                    .inner
-                    .put_if_absent(key, source, declared_size, sha256, now_ms)
-                    .await?;
-                let hook = self
-                    .on_after_put
-                    .lock()
-                    .map_err(|_| ServerError::Storage("lock poisoned".to_owned()))?
-                    .take();
-                if let Some(f) = hook {
-                    f();
-                }
-                Ok(res)
-            }
-            async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
-                self.inner.delete_keys(keys).await
-            }
-            async fn list_prefix(
-                &self,
-                prefix: &str,
-                limit: usize,
-                cursor: Option<&str>,
-            ) -> Result<BlobListPage> {
-                self.inner.list_prefix(prefix, limit, cursor).await
-            }
-        }
-
-        let scope = Scope::for_authenticated_principal("ward", "alice")?;
-        let d1 = DeviceKeys::generate()?;
-        let root = RosterEntry::bootstrap("alice", &d1);
-        let auth = bearer("alice", "ward", Some(d1.id()))?;
-        let shared_blobs = Arc::new(MemoryBlobStore::new());
-
-        let key_k = "000000000000000000000000000000aa";
-        let key_m = "000000000000000000000000000000bb";
-        let body_k = vec![0xAAu8; 60];
-        let body_m = vec![0xBBu8; 60];
-        let sha_k_arr: [u8; 32] = Sha256::digest(&body_k).into();
-        let sha_m_arr: [u8; 32] = Sha256::digest(&body_m).into();
-        let sha_k_hex = HEXLOWER.encode(sha_k_arr.as_slice());
-        let sha_m_hex = HEXLOWER.encode(sha_m_arr.as_slice());
-
-        // Helper to build a service over shared_blobs with cap = 100.
-        let make_plain_svc = |blobs: Arc<MemoryBlobStore>| -> Result<_> {
-            let store = MemorySyncStore::new();
-            store.seed_roster_entry(&scope, root.clone())?;
-            let mut apps = BTreeSet::new();
-            apps.insert("ward".to_owned());
-            let mut cfg = ServiceConfig::new(SECRET, apps);
-            cfg.file_cap_bytes = 100;
-            Ok(SyncService::with_verifier_and_blobs(
-                store,
-                cfg,
-                DalekVerifier,
-                HookedQuotaBlobs {
-                    inner: blobs,
-                    on_after_put: Mutex::new(None),
-                },
-            ))
-        };
-
-        let retry_b_status = Arc::new(Mutex::new(0u16));
-        let retry_m_status = Arc::new(Mutex::new(0u16));
-        let blobs_for_hook = Arc::clone(&shared_blobs);
-        let auth_for_hook = auth.clone();
-        let body_k_for_hook = body_k.clone();
-        let sha_k_for_hook = sha_k_hex.clone();
-        let body_m_for_hook = body_m.clone();
-        let sha_m_for_hook = sha_m_hex.clone();
-        let retry_b_out = Arc::clone(&retry_b_status);
-        let retry_m_out = Arc::clone(&retry_m_status);
-        let root_for_hook = root.clone();
-        let scope_for_hook = scope.clone();
-
-        let store_a = MemorySyncStore::new();
-        store_a.seed_roster_entry(&scope, root.clone())?;
-        let mut apps_a = BTreeSet::new();
-        apps_a.insert("ward".to_owned());
-        let mut cfg_a = ServiceConfig::new(SECRET, apps_a);
-        cfg_a.file_cap_bytes = 100;
-        let svc_a = SyncService::with_verifier_and_blobs(
-            store_a,
-            cfg_a,
-            DalekVerifier,
-            HookedQuotaBlobs {
-                inner: Arc::clone(&shared_blobs),
-                on_after_put: Mutex::new(Some(Box::new(move || {
-                    // Step C: concurrent uploader lands M at NOW_MS + 200 (after K at NOW_MS + 100),
-                    // pushing total to 120 > 100 BEFORE A runs its post-put check.
-                    let full_m = format!("ward/alice/v2-files/{key_m}");
-                    let _ = block_on(blobs_for_hook.put_if_absent(
-                        &full_m,
-                        body_m_for_hook.clone(),
-                        60,
-                        &sha_m_arr,
-                        NOW_MS + 200,
-                    ));
-
-                    // Step B: retry of K arrives while BOTH K and M exist -> K is rank 1 -> 200!
-                    let store_b = MemorySyncStore::new();
-                    let _ = store_b.seed_roster_entry(&scope_for_hook, root_for_hook);
-                    let mut apps_b = BTreeSet::new();
-                    apps_b.insert("ward".to_owned());
-                    let mut cfg_b = ServiceConfig::new(SECRET, apps_b);
-                    cfg_b.file_cap_bytes = 100;
-                    let svc_b = SyncService::with_verifier_and_blobs(
-                        store_b,
-                        cfg_b,
-                        DalekVerifier,
-                        HookedQuotaBlobs {
-                            inner: Arc::clone(&blobs_for_hook),
-                            on_after_put: Mutex::new(None),
-                        },
-                    );
-                    let b_resp = block_on(svc_b.handle_request(HttpRequest {
-                        method: "POST".to_owned(),
-                        path: format!("/v2/files/{key_k}"),
-                        authorization: Some(auth_for_hook.clone()),
-                        content_length: Some("60".to_owned()),
-                        x_rightkit_sha256: Some(sha_k_for_hook),
-                        body: body_k_for_hook,
-                        now_ms: NOW_MS + 250,
-                        ..HttpRequest::default()
-                    }));
-                    if let Ok(mut slot) = retry_b_out.lock() {
-                        *slot = b_resp.status;
-                    }
-
-                    // Meanwhile, retrying out-of-rank M MUST NOT acknowledge 200; it deletes M and returns 413!
-                    let m_resp = block_on(svc_b.handle_request(HttpRequest {
-                        method: "POST".to_owned(),
-                        path: format!("/v2/files/{key_m}"),
-                        authorization: Some(auth_for_hook),
-                        content_length: Some("60".to_owned()),
-                        x_rightkit_sha256: Some(sha_m_for_hook),
-                        body: body_m_for_hook,
-                        now_ms: NOW_MS + 260,
-                        ..HttpRequest::default()
-                    }));
-                    if let Ok(mut slot) = retry_m_out.lock() {
-                        *slot = m_resp.status;
-                    }
-                }))),
-            },
-        );
-
-        // Request A runs and resumes after B & C.
-        let resp_a = block_on(svc_a.handle_request(HttpRequest {
-            method: "POST".to_owned(),
-            path: format!("/v2/files/{key_k}"),
-            authorization: Some(auth.clone()),
-            content_length: Some("60".to_owned()),
-            x_rightkit_sha256: Some(sha_k_hex),
-            body: body_k.clone(),
-            now_ms: NOW_MS + 100,
-            ..HttpRequest::default()
-        }));
-        assert_eq!(resp_a.status, 200);
-        let b_code = *retry_b_status
-            .lock()
-            .map_err(|_| "retry_b_status lock poisoned")?;
-        let m_code = *retry_m_status
-            .lock()
-            .map_err(|_| "retry_m_status lock poisoned")?;
-        assert_eq!(b_code, 200);
-        assert_eq!(m_code, 413);
-
-        // Verify K is still readable (200) and M was deleted (404)!
-        let svc_check = make_plain_svc(Arc::clone(&shared_blobs))?;
-        let get_k = block_on(svc_check.handle_request(HttpRequest {
-            method: "GET".to_owned(),
-            path: format!("/v2/files/{key_k}"),
-            authorization: Some(auth.clone()),
-            now_ms: NOW_MS + 300,
-            ..HttpRequest::default()
-        }));
-        assert_eq!(get_k.status, 200);
-        assert_eq!(get_k.body, body_k);
-        let get_m = block_on(svc_check.handle_request(HttpRequest {
-            method: "GET".to_owned(),
-            path: format!("/v2/files/{key_m}"),
-            authorization: Some(auth),
-            now_ms: NOW_MS + 300,
-            ..HttpRequest::default()
-        }));
-        assert_eq!(get_m.status, 404);
-        Ok(())
-    }
-
-    #[test]
     fn external_deviceless_token_enforces_clock_skew_margin_across_all_erase_guards(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         use crate::blobs::MemoryBlobStore;
@@ -12767,20 +12481,16 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
 
-        struct FailSecondListBlobs {
-            inner: Arc<MemoryBlobStore>,
-            fail_next_after_put: AtomicBool,
-            did_put: AtomicBool,
-        }
+        struct SharedBlobs(Arc<MemoryBlobStore>);
 
         #[async_trait(?Send)]
-        impl BlobStore for FailSecondListBlobs {
+        impl BlobStore for SharedBlobs {
             type PutSource = Vec<u8>;
             async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
-                self.inner.head(key).await
+                self.0.head(key).await
             }
             async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-                self.inner.get(key).await
+                self.0.get(key).await
             }
             async fn put_if_absent(
                 &self,
@@ -12790,15 +12500,12 @@ mod tests {
                 sha256: &[u8; 32],
                 now_ms: i64,
             ) -> Result<PutBlobResult> {
-                let res = self
-                    .inner
+                self.0
                     .put_if_absent(key, source, declared_size, sha256, now_ms)
-                    .await?;
-                self.did_put.store(true, Ordering::SeqCst);
-                Ok(res)
+                    .await
             }
             async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
-                self.inner.delete_keys(keys).await
+                self.0.delete_keys(keys).await
             }
             async fn list_prefix(
                 &self,
@@ -12806,14 +12513,7 @@ mod tests {
                 limit: usize,
                 cursor: Option<&str>,
             ) -> Result<BlobListPage> {
-                if self.did_put.load(Ordering::SeqCst)
-                    && self.fail_next_after_put.swap(false, Ordering::SeqCst)
-                {
-                    return Err(ServerError::Storage(
-                        "transient post-put list error".to_owned(),
-                    ));
-                }
-                self.inner.list_prefix(prefix, limit, cursor).await
+                self.0.list_prefix(prefix, limit, cursor).await
             }
         }
 
@@ -12824,6 +12524,9 @@ mod tests {
 
         #[async_trait(?Send)]
         impl SyncStore for FailOnceEraseStateStore {
+            fn file_ledger(&self) -> &dyn crate::ledger::FileLedger {
+                self.inner.file_ledger()
+            }
             async fn load_roster(
                 &self,
                 scope: &Scope,
@@ -13253,51 +12956,6 @@ mod tests {
         shared_store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
         let auth = bearer("alice", "ward", Some(d1.id()))?;
 
-        // 1. One-shot post-put `list_prefix` error -> 500 with blob kept -> retry returns 200 { stored: true }.
-        let mut apps1 = BTreeSet::new();
-        apps1.insert("ward".to_owned());
-        let svc_list_err = SyncService::with_verifier_and_blobs(
-            FailOnceEraseStateStore {
-                inner: Arc::clone(&shared_store),
-                fail_erase_read: AtomicBool::new(false),
-            },
-            ServiceConfig::new(SECRET, apps1),
-            DalekVerifier,
-            FailSecondListBlobs {
-                inner: Arc::clone(&shared_blobs),
-                fail_next_after_put: AtomicBool::new(true),
-                did_put: AtomicBool::new(false),
-            },
-        );
-        let id1 = "11111111111111111111111111111111";
-        let body1 = b"keep-on-list-500".to_vec();
-        let sha1 = HEXLOWER.encode(Sha256::digest(&body1).as_slice());
-        let first1 = block_on(svc_list_err.handle_request(HttpRequest {
-            method: "POST".to_owned(),
-            path: format!("/v2/files/{id1}"),
-            authorization: Some(auth.clone()),
-            content_length: Some(body1.len().to_string()),
-            x_rightkit_sha256: Some(sha1.clone()),
-            body: body1.clone(),
-            now_ms: NOW_MS,
-            ..HttpRequest::default()
-        }));
-        assert_eq!(first1.status, 500);
-        // Blob was NOT deleted on transient 500.
-        assert!(block_on(shared_blobs.head(&format!("ward/alice/v2-files/{id1}")))?.is_some());
-        // Retry succeeds with 200 { stored: true }.
-        let retry1 = block_on(svc_list_err.handle_request(HttpRequest {
-            method: "POST".to_owned(),
-            path: format!("/v2/files/{id1}"),
-            authorization: Some(auth.clone()),
-            content_length: Some(body1.len().to_string()),
-            x_rightkit_sha256: Some(sha1),
-            body: body1,
-            now_ms: NOW_MS + 10,
-            ..HttpRequest::default()
-        }));
-        assert_eq!(retry1.status, 200);
-
         // 2. One-shot post-put `load_erase_state` error -> 500 with blob kept -> erase happens -> retry returns 401 and deletes blob!
         let mut apps2 = BTreeSet::new();
         apps2.insert("ward".to_owned());
@@ -13308,11 +12966,7 @@ mod tests {
             },
             ServiceConfig::new(SECRET, apps2),
             DalekVerifier,
-            FailSecondListBlobs {
-                inner: Arc::clone(&shared_blobs),
-                fail_next_after_put: AtomicBool::new(false),
-                did_put: AtomicBool::new(false),
-            },
+            SharedBlobs(Arc::clone(&shared_blobs)),
         );
         let id2 = "22222222222222222222222222222222";
         let body2 = b"keep-on-erase-500".to_vec();
@@ -13360,6 +13014,64 @@ mod tests {
             })
         ));
         assert!(block_on(shared_blobs.head(&format!("ward/alice/v2-files/{id2}")))?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn file_listing_pages_past_a_thousand_files_stored_before_the_ledger(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::blobs::MemoryBlobStore;
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let store = MemorySyncStore::new();
+        store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+        let blobs = MemoryBlobStore::new();
+        let sha: [u8; 32] = Sha256::digest(b"x").into();
+        for i in 0..1500 {
+            let key = format!("ward/alice/v2-files/{i:032x}");
+            block_on(blobs.put_if_absent(&key, b"x".to_vec(), 1, &sha, NOW_MS))?;
+        }
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let svc = SyncService::with_verifier_and_blobs(
+            store,
+            ServiceConfig::new(SECRET, apps),
+            DalekVerifier,
+            blobs,
+        );
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+        let list =
+            |query: Option<String>| -> core::result::Result<serde_json::Value, serde_json::Error> {
+                let answer = block_on(svc.handle_request(HttpRequest {
+                    method: "GET".to_owned(),
+                    path: "/v2/files".to_owned(),
+                    query,
+                    authorization: Some(auth.clone()),
+                    now_ms: NOW_MS,
+                    ..HttpRequest::default()
+                }));
+                serde_json::from_slice(&answer.body)
+            };
+        let count = |v: &serde_json::Value| {
+            v.get("files")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len)
+        };
+
+        let whole = list(None)?;
+        assert_eq!(count(&whole), 1500);
+        assert!(whole.get("cursor").is_none());
+
+        let first = list(Some("limit=1000".to_owned()))?;
+        assert_eq!(count(&first), 1000);
+        let cursor = first
+            .get("cursor")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("no cursor")?;
+        let rest = list(Some(format!("cursor={cursor}")))?;
+        assert_eq!(count(&rest), 500);
+        assert!(rest.get("cursor").is_none());
         Ok(())
     }
 

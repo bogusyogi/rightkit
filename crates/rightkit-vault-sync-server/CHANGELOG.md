@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- File uploads reserve space in a durable ledger (schema 6) instead of listing every blob; `GET /v2/files` takes `limit`/`cursor` and has no 1,000-file cap (`FILE_STORAGE_CAP_COUNT`, default 100,000); `FILE_CLASS_TTL_DAYS` expires files uploaded with `?class=`; `log_safe_point` reports the position every active device confirmed (nothing is removed yet). `is_within_quota_rank` is removed.
+
 - Retire legacy TypeScript `packages/sync-worker` (including its Node/SQLite self-host `backup.ts` export/restore CLI); native self-host deployments are backed up and restored by stopping `rightkit-vault-sync-server` and copying `${SELFHOST_DATA_DIR}` (`shard-0.sqlite` + `blobs/`).
 - Remove `DEFAULT_RECOVERY_APP = "rightpass"`: `ServiceConfig.recovery_app` is now `Option<String>` and fails closed (`403 app_not_allowed`) when `RECOVERY_APP` is unset or empty; `POST /v2/owner/claim` returns `503 auth_not_configured` when `SYNC_JWT_SECRET` is empty before checking `ENROLMENT_CLAIM_SECRET`.
 - Port full `rightkit-sync-http/1` zones & records routes (`POST /v1/sync/zones/{zone}`, `GET /v1/sync/zones/{zone}/changes`, `GET /v1/sync/zones/{zone}/records/{name}`, `POST /v1/sync/zones/{zone}/save`) across `MemorySyncStore`, `SqliteSyncStore`, and `D1SyncStore`, including CAS `if_server_unchanged` / `overwrite`, per-record rate-limit accounting, large-body `BlobStore` spill (`BLOB_SPILL_BYTES`) with unique 128-bit random keys and erase-safe rollback, and `zones.floor_seq` `410 token_expired` enforcement (tombstones always retain their sealed `enc` body).

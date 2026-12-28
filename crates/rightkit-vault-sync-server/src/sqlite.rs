@@ -6,6 +6,12 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
+
+use crate::ledger::{
+    FileCaps, FileLedger, LedgerFile, BACKFILL_SQL, COMMIT_SQL, DUE_SQL, FIND_SQL,
+    IS_BACKFILLED_SQL, LEDGER_SCHEMA_SQL, MARK_BACKFILLED_SQL, PAGE_SQL, RELEASE_SQL, REMOVE_SQL,
+    RESERVE_SQL,
+};
 use rightkit_db::{
     rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior},
     DbOptions, DurabilityProfile,
@@ -226,8 +232,8 @@ fn ensure_v1_compat_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// SQLite `PRAGMA user_version` for the `0001`..`0005` schema supported by this binary.
-pub const SQLITE_SCHEMA_VERSION: i32 = 5;
+/// SQLite `PRAGMA user_version` for the `0001`..`0006` schema supported by this binary.
+pub const SQLITE_SCHEMA_VERSION: i32 = 6;
 
 /// SQLite-backed [`SyncStore`] for the native self-host carrier.
 pub struct SqliteSyncStore {
@@ -246,6 +252,8 @@ fn initialize_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA_V2_LOG_SQL)
         .map_err(|e| ServerError::Storage(e.to_string()))?;
     ensure_v1_compat_columns(conn)?;
+    conn.execute_batch(LEDGER_SCHEMA_SQL)
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
     if user_version < SQLITE_SCHEMA_VERSION {
         conn.execute_batch(&format!("PRAGMA user_version = {SQLITE_SCHEMA_VERSION};"))
             .map_err(|e| ServerError::Storage(e.to_string()))?;
@@ -602,8 +610,153 @@ fn from_sql_u64(v: i64) -> Result<u64> {
     u64::try_from(v).map_err(|_| ServerError::Corrupt)
 }
 
+fn ledger_row(row: &Row<'_>) -> rightkit_db::rusqlite::Result<LedgerFile> {
+    Ok(LedgerFile {
+        app: row.get(0)?,
+        account: row.get(1)?,
+        id: row.get(2)?,
+        size: u64::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
+        sha256: row.get(4)?,
+        committed: row.get::<_, i64>(5)? != 0,
+        at: row.get(6)?,
+        expires_at: row.get(7)?,
+    })
+}
+
+fn cap(v: u64) -> i64 {
+    i64::try_from(v).unwrap_or(i64::MAX)
+}
+
+fn db_err(e: rightkit_db::rusqlite::Error) -> ServerError {
+    ServerError::Storage(e.to_string())
+}
+
+impl SqliteSyncStore {
+    fn ledger_rows(
+        &self,
+        sql: &str,
+        args: impl rightkit_db::rusqlite::Params,
+    ) -> Result<Vec<LedgerFile>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(sql).map_err(db_err)?;
+        let rows = stmt.query_map(args, ledger_row).map_err(db_err)?;
+        rows.collect::<rightkit_db::rusqlite::Result<_>>()
+            .map_err(db_err)
+    }
+
+    fn ledger_write(&self, sql: &str, args: impl rightkit_db::rusqlite::Params) -> Result<usize> {
+        self.lock_conn()?.execute(sql, args).map_err(db_err)
+    }
+}
+
+#[async_trait(?Send)]
+impl FileLedger for SqliteSyncStore {
+    async fn is_backfilled(&self, scope: &Scope) -> Result<bool> {
+        let found = self
+            .lock_conn()?
+            .query_row(
+                IS_BACKFILLED_SQL,
+                params![scope.app(), scope.account()],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        Ok(found == Some(1))
+    }
+
+    async fn backfill(&self, scope: &Scope, files: &[LedgerFile], done: bool) -> Result<()> {
+        let rows: Vec<(&str, u64, i64)> = files
+            .iter()
+            .map(|f| (f.id.as_str(), f.size, f.at))
+            .collect();
+        let json = serde_json::to_string(&rows).map_err(|_| ServerError::Corrupt)?;
+        self.ledger_write(BACKFILL_SQL, params![scope.app(), scope.account(), json])?;
+        if done {
+            self.ledger_write(MARK_BACKFILLED_SQL, params![scope.app(), scope.account()])?;
+        }
+        Ok(())
+    }
+
+    async fn reserve(&self, file: &LedgerFile, caps: FileCaps) -> Result<bool> {
+        let changed = self.ledger_write(
+            RESERVE_SQL,
+            params![
+                file.app,
+                file.account,
+                file.id,
+                cap(file.size),
+                file.sha256,
+                file.at,
+                cap(caps.bytes),
+                cap(caps.files)
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    async fn commit(&self, file: &LedgerFile) -> Result<bool> {
+        self.ledger_write(
+            COMMIT_SQL,
+            params![
+                file.app,
+                file.account,
+                file.id,
+                cap(file.size),
+                file.sha256,
+                file.at,
+                file.expires_at
+            ],
+        )?;
+        let found = self.ledger_rows(FIND_SQL, params![file.app, file.account, file.id])?;
+        Ok(!found.is_empty())
+    }
+
+    async fn release(&self, file: &LedgerFile) -> Result<()> {
+        self.ledger_write(
+            RELEASE_SQL,
+            params![file.app, file.account, file.id, file.sha256],
+        )?;
+        Ok(())
+    }
+
+    async fn remove(&self, scope: &Scope, ids: &[String]) -> Result<()> {
+        let json = serde_json::to_string(ids).map_err(|_| ServerError::Corrupt)?;
+        self.ledger_write(REMOVE_SQL, params![scope.app(), scope.account(), json])?;
+        Ok(())
+    }
+
+    async fn find(&self, scope: &Scope, id: &str) -> Result<Option<LedgerFile>> {
+        Ok(self
+            .ledger_rows(FIND_SQL, params![scope.app(), scope.account(), id])?
+            .pop())
+    }
+
+    async fn page(
+        &self,
+        scope: &Scope,
+        after: &str,
+        now_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<LedgerFile>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.ledger_rows(
+            PAGE_SQL,
+            params![scope.app(), scope.account(), after, now_ms, limit],
+        )
+    }
+
+    async fn due(&self, stale_before: i64, now_ms: i64, limit: usize) -> Result<Vec<LedgerFile>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.ledger_rows(DUE_SQL, params![stale_before, now_ms, limit])
+    }
+}
+
 #[async_trait(?Send)]
 impl SyncStore for SqliteSyncStore {
+    fn file_ledger(&self) -> &dyn FileLedger {
+        self
+    }
+
     async fn load_roster(&self, scope: &Scope) -> Result<Option<Roster>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn
@@ -2721,6 +2874,13 @@ impl SyncStore for SqliteSyncStore {
             params![scope.app(), scope.account()],
         )
         .map_err(|e| ServerError::Storage(e.to_string()))?;
+        for sql in [
+            "DELETE FROM v2_files WHERE app = ?1 AND account_id = ?2",
+            "DELETE FROM v2_file_usage WHERE app = ?1 AND account_id = ?2",
+        ] {
+            tx.execute(sql, params![scope.app(), scope.account()])
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+        }
         let log_ops = tx
             .execute(
                 "DELETE FROM v2_log WHERE app = ?1 AND account_id = ?2",
@@ -6166,6 +6326,126 @@ mod tests {
             4
         );
         svc.store().flush()?;
+        Ok(())
+    }
+
+    #[test]
+    fn log_safe_point_waits_for_every_active_device(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = SqliteSyncStore::open_in_memory()?;
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let keys = DeviceKeys::generate()?;
+        store.seed_roster_entry(&scope, &RosterEntry::bootstrap("alice", &keys), 0)?;
+        let svc = SyncService::new(store, ServiceConfig::new("s", BTreeSet::new()));
+        assert_eq!(block_on(svc.log_safe_point(&scope))?, 0);
+        svc.store().seed_floor(&scope, keys.id(), 7)?;
+        assert_eq!(block_on(svc.log_safe_point(&scope))?, 7);
+        Ok(())
+    }
+
+    #[test]
+    fn file_reservations_cap_commit_once_and_free_what_nobody_finished(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = SqliteSyncStore::open_in_memory()?;
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let ledger = store.file_ledger();
+        let caps = FileCaps {
+            bytes: 100,
+            files: 10,
+        };
+        let file = |id: &str| LedgerFile {
+            app: "ward".to_owned(),
+            account: "alice".to_owned(),
+            id: id.to_owned(),
+            size: 60,
+            sha256: Some(id.to_owned()),
+            committed: true,
+            at: 1_000,
+            expires_at: None,
+        };
+        assert!(block_on(ledger.reserve(&file("a"), caps))?);
+        assert!(block_on(ledger.reserve(&file("a"), caps))?);
+        assert!(!block_on(ledger.reserve(&file("b"), caps))?);
+        assert!(block_on(ledger.page(&scope, "", 2_000, 10))?.is_empty());
+
+        assert_eq!(block_on(ledger.due(2_000, 2_000, 10))?.len(), 1);
+        block_on(ledger.remove(&scope, &["a".to_owned()]))?;
+        assert!(block_on(ledger.reserve(&file("b"), caps))?);
+
+        let expiring = LedgerFile {
+            expires_at: Some(5_000),
+            ..file("b")
+        };
+        assert!(block_on(ledger.commit(&expiring))?);
+        assert!(block_on(ledger.commit(&file("b")))?);
+        assert_eq!(block_on(ledger.page(&scope, "", 4_000, 10))?.len(), 1);
+        assert!(block_on(ledger.page(&scope, "", 5_000, 10))?.is_empty());
+        assert_eq!(block_on(ledger.due(0, 5_000, 10))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_log_of_100_000_records_reopens_and_reads_in_bounded_pages(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        const RECORDS: u64 = 100_000;
+        const PAGE: usize = 500;
+        let temp = TempDbDir::new("large-log")?;
+        let path = temp.db_path();
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let keys = DeviceKeys::generate()?;
+        {
+            let store = SqliteSyncStore::open(path.clone())?;
+            store.seed_roster_entry(&scope, &RosterEntry::bootstrap("alice", &keys), 0)?;
+            let op = SignedOp::create(
+                &keys,
+                OpDraft {
+                    account: "alice",
+                    counter: 1,
+                    collection: "c",
+                    item: "i",
+                    parents: Vec::new(),
+                    kind: OpKind::Put,
+                    key_epoch: 1,
+                    roster_seq: 1,
+                    ciphertext: vec![7; 512],
+                },
+            )?;
+            let mut meta = serde_json::to_value(&op)?;
+            if let Some(fields) = meta.as_object_mut() {
+                fields.remove("ciphertext");
+            }
+            let meta = meta.to_string();
+            let mut conn = store.lock_conn()?;
+            let tx = conn.transaction()?;
+            {
+                let mut insert = tx.prepare(
+                    "INSERT INTO v2_log (app, account_id, seq, op_id, link, prev_link, device, size_bytes, bytes_cum, op, ciphertext, created_at)
+                     VALUES ('ward', 'alice', ?1, ?2, ?3, ?3, ?4, 512, ?1 * 512, ?5, ?6, 0)",
+                )?;
+                for seq in 1..=RECORDS {
+                    insert.execute(params![
+                        i64::try_from(seq)?,
+                        format!("op-{seq}"),
+                        "0".repeat(64),
+                        keys.id().as_str(),
+                        meta,
+                        op.ciphertext
+                    ])?;
+                }
+            }
+            tx.commit()?;
+        }
+        let store = SqliteSyncStore::open(path)?;
+        assert_eq!(block_on(store.load_log_head(&scope))?.seq, RECORDS);
+        let mut after = 0;
+        loop {
+            let page = block_on(store.read_log_page(&scope, after, PAGE))?;
+            assert!(page.len() <= PAGE);
+            let Some(last) = page.last() else { break };
+            after = last.seq;
+        }
+        assert_eq!(after, RECORDS);
+        assert_eq!(block_on(store.load_log_head(&scope))?.seq, RECORDS);
         Ok(())
     }
 
