@@ -9,9 +9,9 @@ import { missingApps, recordedPresentApps } from "../generate-index.mjs";
 function fixture({ adoption = true, matrix = true } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "gen-index-"));
   const root = path.join(base, "rightkit"); const workspace = path.join(base, "ws");
-  fs.mkdirSync(path.join(root, "docs"), { recursive: true }); fs.mkdirSync(path.join(root, "packages/release"), { recursive: true });
+  fs.mkdirSync(path.join(root, "docs"), { recursive: true }); fs.mkdirSync(path.join(root, "scripts/ownership"), { recursive: true });
   fs.mkdirSync(workspace);
-  fs.writeFileSync(path.join(root, "packages/release/ownership-mandatory-set.json"), JSON.stringify({ defaultApps: ["alpha", "beta"], migrationExclusions: { gamma: "excluded" } }));
+  fs.writeFileSync(path.join(root, "scripts/ownership/mandatory-set.json"), JSON.stringify({ defaultApps: ["alpha", "beta"], migrationExclusions: { gamma: "excluded" } }));
   if (adoption) fs.writeFileSync(path.join(root, "docs/ADOPTION.md"), [
     "## Scan scope", "", "| App | Present | Manifests read | Parse errors | RightKit pins matched |", "|---|---|---|---|---|",
     "| alpha | yes | 3 | 0 | 12 |", "| delta | **missing** | 0 | 0 | 0 |", "| beta | yes | 1 | 0 | 4 |", "",

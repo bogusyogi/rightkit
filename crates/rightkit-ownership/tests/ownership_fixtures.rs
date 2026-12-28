@@ -1,6 +1,6 @@
 //! Shared-fixture conformance for `rightkit-ownership`.
 //!
-//! Runs every case under `packages/release/fixtures/ownership/cases` in place (no vendored
+//! Runs every case under `crates/rightkit-ownership/tests/fixtures/ownership/cases` in place (no vendored
 //! copy), grouped by `kind`: verdict, cache-key, identity, admission, transport and scan.
 //! Each group is one `#[test]` that runs all of its cases, reports `passed/total`, and
 //! fails listing every failing case.
@@ -59,10 +59,7 @@ where
 
 fn cases_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("packages")
-        .join("release")
+        .join("tests")
         .join("fixtures")
         .join("ownership")
         .join("cases")

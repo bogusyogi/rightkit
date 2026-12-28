@@ -77,7 +77,7 @@ jobs:
     runs-on: ubuntu-24.04
     # G16 (orthic#36 item 138 (2)): a gate start's critical path is the guard, then plan, then hygiene, then the shards,
     # then summary. Their limits on a gate start are 1 + 4 + 24 + 26 + 5 = 60 minutes; ownership (45)
-    # and publish-route (20) run beside hygiene and the shards and end inside their 50. GitHub has no limit for a whole
+    # and scans (20) run beside hygiene and the shards and end inside their 50. GitHub has no limit for a whole
     # run, and time spent waiting for a runner is not counted by any of these. plan took 30 to 47 seconds in the runs
     # measured, so 4 minutes is five times its longest.
     timeout-minutes: 4
@@ -119,9 +119,9 @@ jobs:
           version: 12.29.0
           package_json_file: package.json
           run_install: false
-      # The release closure only: preflight's early checks parse TOML through @rightkit/release's smol-toml dependency.
-      - name: Install the RightKit release closure without lifecycle scripts
-        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
+      # The root package only: preflight parses TOML with its smol-toml.
+      - name: Install the root package without lifecycle scripts
+        run: pnpm install --filter rightkit-shared --frozen-lockfile --ignore-scripts
       # Gate starts verify HEAD^..HEAD. On main, the default merge base would be HEAD itself.
       - name: Preflight (committed files only)
         run: RK_PUSH_BEFORE="$(git rev-parse HEAD^)" node scripts/preflight.mjs
@@ -192,22 +192,15 @@ jobs:
       - uses: ./.github/actions/rk-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          # gate build's preflight runs the repository's node checks, which import packages/release's dependencies.
+          # gate build's preflight runs the repository's node checks, which parse TOML with the root package's smol-toml.
           install-dependencies: "true"
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
-      # @rightkit/release's template-contract test runs a real class A check, which runs cargo-deny & cargo-audit only from an
-      # enrolled executable; a shard that tests packages/release needs the pinned ones (hygiene pins the same versions).
-      - name: Install the pinned Cargo scan tools for the release template contract
-        if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1, 7-Zip when Windows has no unzip
-        with:
-          tool: cargo-deny@0.20.2,cargo-audit@0.22.2
       # rightkit-tts-qwen-sys builds ggml with Vulkan on Windows (ci/gate.config.json feature set "vulkan"): it needs
-      # vulkan-1.lib and glslc, which the hosted runner lacks. The same pinned LunarG SDK as publish.yml (rk#2371).
+      # vulkan-1.lib and glslc, which the hosted runner lacks. A pinned LunarG SDK (rk#2371).
       - name: Provision the pinned Vulkan SDK (rightkit-tts, rightkit-tts-qwen-sys, rightkit-tts-qwen)
         if: ${{ contains(matrix.tokens, 'rust:rightkit-tts') }}
         shell: bash
@@ -396,7 +389,7 @@ jobs:
       - uses: ./.github/actions/rk-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          # gate build's preflight runs the repository's node checks, which import packages/release's dependencies.
+          # gate build's preflight runs the repository's node checks, which parse TOML with the root package's smol-toml.
           install-dependencies: "true"
           rust: ${{ matrix.rust }}
           cache-key: ${{ matrix.cacheKey }}
@@ -404,11 +397,6 @@ jobs:
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
-      - name: Install the pinned Cargo scan tools for the release template contract
-        if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
-        with:
-          tool: cargo-deny@0.20.2,cargo-audit@0.22.2
       # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
       # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
       # earns its own verdict here, and an unsigned record from a cache could otherwise stand in for one. The folders are listed
@@ -571,45 +559,13 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           rust: "true"
-          install-filter: --filter @rightkit/release...
+          install-filter: --filter rightkit-shared
           ignore-install-scripts: "true"
           cache-key: rk-ubuntu-hygiene
           rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
           restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
-      - name: Install the pinned Cargo scan tools
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
-        with:
-          tool: cargo-deny@0.20.2,cargo-audit@0.22.2
-      - name: Install the pinned workflow linter
-        env:
-          ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl --fail --silent --show-error --location --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/actionlint-bin"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint-bin" actionlint
-          echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
-      # Class A accepts one ShellCheck (PINNED_SCAN_TOOLS); the runner image's own build fails the scans with TOOL_VERSION.
-      - name: Install the pinned ShellCheck analyzer
-        env:
-          SHELLCHECK_VERSION: "0.11.0"
-          SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/shellcheck.tar.xz"
-          curl --fail --silent --show-error --location --output "$archive" "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
-          echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/shellcheck-bin"
-          tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck-bin" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          chmod +x "$RUNNER_TEMP/shellcheck-bin/shellcheck"
-          "$RUNNER_TEMP/shellcheck-bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"
-          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
-      # Shard and closure jobs need this job and receive its result (RK_SCANS_JOB_RESULT). Class A is not run here: it ran in
-      # the gate's local run before dispatch.
+      # Shard and closure jobs need this job and receive its result (RK_SCANS_JOB_RESULT).
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           version: 12.29.0
@@ -634,9 +590,8 @@ jobs:
           RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
           RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
         run: node scripts/ci/ci-plan.mjs --verify-admission
-      # No Class A in a hosted job (orthic G17): Class A runs in the gate's own local run before this workflow is dispatched,
-      # and CI is reached only after it. This job keeps the source identity checks above, Cargo.lock and rustfmt, the secret
-      # scan and the import check below.
+      # Preflight runs in the gate's own local run before this workflow is dispatched. This job keeps the source identity checks
+      # above, Cargo.lock and rustfmt, the secret scan and the import check below.
       - name: Cargo.lock and rustfmt (selected crates)
         if: ${{ !cancelled() && steps.ci_admission.outcome == 'success' && needs.plan.outputs.hygiene_tokens != '' }}
         shell: bash
@@ -659,11 +614,11 @@ jobs:
           pnpm_config_ignore_scripts: "true"
           pnpm_config_ignore_pnpmfile: "true"
         run: pnpm fetch
-      - name: Exported modules import without side effects (after class A)
+      - name: Exported modules import without side effects
         run: node scripts/ci/exports-import-effects.mjs --report "$RUNNER_TEMP/import-effects/report.json"
-      # ci.yml has no sealed-byte stage: the dist/ exports the probe leaves INCOMPLETE are closed only by publish.yml's verify.
+      # The probe reads source: the dist/ exports it leaves INCOMPLETE are not imported here.
       # The report is kept so the run never reads as a full green on exports it did not import.
-      - name: Keep the import-effects report (INCOMPLETE exports; closed only by publish verify)
+      - name: Keep the import-effects report (INCOMPLETE exports)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: import-effects-hygiene-${{ github.run_attempt }}
@@ -694,18 +649,18 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           rust: "false"
           ignore-install-scripts: "true"
-      - name: RightKit ownership (protected registry roots)
+      - name: RightKit ownership catalog matches its declarations
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "${{ github.sha }}" && pnpm exec right-release ownership --app .
+        run: test "$(git rev-parse HEAD)" = "${{ github.sha }}" && node scripts/ownership/catalog.mjs --check
       - name: Owner dependency graphs (best effort)
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           bash scripts/ci/owner-dep-graphs.sh || echo "owner-dep-graphs: warning: skipped"
 
-  # The publish route's own contract (scripts/ci/publish-preflight.mjs), exactly as publish.yml's plan job runs it: a merge that
-  # would leave every publication red is red here first.
-  publish-route:
+  # Known vulnerabilities, licences, workflows and shell scripts. It reads committed files and starts beside hygiene, so a new advisory
+  # does not stop the compile evidence; the summary needs it.
+  scans:
     needs: [plan]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -716,11 +671,59 @@ jobs:
       - uses: ./.github/actions/rk-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          rust: "false"
-          install-filter: --filter rightkit-shared --filter @rightkit/release...
+          rust: "true"
+          install-filter: --filter rightkit-shared
           ignore-install-scripts: "true"
-      - name: Publish route contract
-        run: node scripts/ci/publish-preflight.mjs
+          save-cache: "false"
+          restore-cache: "false"
+      - name: Install the pinned Cargo scan tools
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-deny@0.20.2
+      - name: Install the pinned workflow linter
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/actionlint-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint-bin" actionlint
+          echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
+      - name: Install the pinned ShellCheck analyzer
+        env:
+          SHELLCHECK_VERSION: "0.11.0"
+          SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl --fail --silent --show-error --location --output "$archive" "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/shellcheck-bin"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck-bin" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          chmod +x "$RUNNER_TEMP/shellcheck-bin/shellcheck"
+          "$RUNNER_TEMP/shellcheck-bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"
+          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
+      # The four accepted advisories are in deny.toml, each with its reason. Every Cargo workspace that ships a crate is read.
+      - name: Rust advisories, licences and sources
+        run: |
+          status=0
+          for manifest in Cargo.toml crates/rightkit-mesh-ffi/Cargo.toml; do
+            cargo-deny --manifest-path "$manifest" --config deny.toml --locked check || status=1
+          done
+          exit "$status"
+      - name: npm advisories
+        if: ${{ !cancelled() }}
+        run: pnpm audit
+      - name: Workflows
+        if: ${{ !cancelled() }}
+        run: actionlint
+      # SC2016 is a note about quotes that keep a dollar sign on purpose. spikes holds zsh scripts, docs/audits kept evidence.
+      - name: Shell scripts
+        if: ${{ !cancelled() }}
+        run: git ls-files -z -- '*.sh' ':!spikes' ':!docs/audits' | xargs -0 shellcheck --format=gcc --external-sources --exclude=SC2016
 
   # Compile baselines prove this OS's exact shard/closure reports plus shared admission.
   # Known-red failures & missing reports block markers. Ownership still blocks overall summary.
@@ -749,18 +752,15 @@ jobs:
       windows_green: ${{ steps.verdict.outputs.windows_green }}
       macos_green: ${{ steps.verdict.outputs.macos_green }}
     if: ${{ always() }}
-    needs: [private-repo-guard, plan, hygiene, ownership, publish-route, shards-windows, shards-macos]
+    needs: [private-repo-guard, plan, hygiene, ownership, scans, shards-windows, shards-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # ci-summary.mjs imports shards.mjs, which imports packages/release: with scripts/ci alone every dispatch's
-          # Verdict step ended in ERR_MODULE_NOT_FOUND (run 48827660232).
           sparse-checkout: |
             scripts/ci
-            packages/release
           sparse-checkout-cone-mode: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: ${{ github.event_name == 'workflow_dispatch' }}

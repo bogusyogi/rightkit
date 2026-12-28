@@ -6,7 +6,7 @@ import path from "node:path";
 import { LAND_MODES, POLICIES, PLATFORMS, SCHEMA_VERSION, type Policy, type Source, type UpdateManifest } from "./types.js";
 
 export const MANIFEST_RELATIVE_PATH = ".rightkit/update.json";
-export const RIGHTKIT_VERSIONS_DEFAULT = "packages/release/rightkit-versions.json";
+export const RIGHTKIT_VERSIONS_DEFAULT = "ci/published-versions.json";
 
 const SOURCE_KINDS = ["cargo", "pnpm", "swiftpm", "rightkit", "tool", "native", "toolchain"] as const;
 const UPSTREAM_TYPES = ["github-release", "url"] as const;

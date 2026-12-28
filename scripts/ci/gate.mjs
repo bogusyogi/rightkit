@@ -39,11 +39,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
-import { crossCompileEnv, crossTargetsFor, oneOutput } from "../../packages/release/cross-targets.mjs";
-import { crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
-import { checkArgs, clippyArgs } from "../../packages/release/deterministic-scans.mjs";
-import { scanGatePassed } from "./scan-receipt.mjs";
+import { crateWorkspaces, pathDependencies, reverseDependents } from "./crate-workspaces.mjs";
+import { crossCompileEnv, crossTargetsFor, oneOutput } from "./cross-targets.mjs";
+import { crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets } from "./feature-sets.mjs";
+import { checkArgs, clippyArgs } from "./cargo-args.mjs";
 import { scanRustUnits } from "./crate-scan-workspaces.mjs";
 import { judgeUnit, mergeCounts, ResultScanner, TEST_COMMAND } from "./test-results.mjs";
 import { dependentClosureEvidence } from "./gate-evidence.mjs";
@@ -97,7 +96,7 @@ function resolveBase() {
   return git("merge-base", "--is-ancestor", marker, "HEAD").status === 0 ? marker : null;
 }
 
-// One Cargo workspace per crate (packages/release/crate-workspaces.mjs): { name, dir: "crates/<x>", manifest, lock }.
+// One Cargo workspace per crate (crate-workspaces.mjs): { name, dir: "crates/<x>", manifest, lock }.
 let WORKSPACES;
 const workspaces = () => (WORKSPACES ??= crateWorkspaces(ROOT));
 function workspaceOf(name) {
@@ -348,7 +347,7 @@ async function ortEnvFor(name) {
   return ortEnv;
 }
 
-// ---- consumer rows (mirrored from packages/release/local-publish.mjs: consumerRows, consumerRowInvocations, assertConsumerFiles) ----
+// ---- consumer rows ----
 // A crate's ci/gate.config.json entry may carry `consumerRows`: each checks the crate through a SEPARATE Cargo
 // workspace (its own Cargo.lock) as `cargo check --manifest-path <manifestPath> --locked [--target <t>] <args>`.
 // Keep the validation identical to local-publish.mjs so the CI gate and the local gate refuse the same rows. The one
@@ -546,12 +545,12 @@ async function rustGate(selection, config, consumers = new Map()) {
     let env = assetEnv(selection, name);
     const preflightStart = results.length;
     // Keep every tested feature set linted, matching local publication & the frozen shard command plan.
-    // The clippy and check command lines come from the one scan module (packages/release/deterministic-scans.mjs).
+    // The clippy and check command lines come from cargo-args.mjs.
     const cwd = crateCwd(name);
     let crossTargets;
     try { crossTargets = crossTargetsFor(entry, process.platform); } catch (error) { console.error(`gate: ${error.message}`); process.exit(1); }
     for (const features of featureSets) await run(`rust:${name}`, "cargo", clippyArgs(name, { features }), { cwd, timeoutMinutes });
-    // The other two OS targets, every tested feature set (packages/release/cross-targets.mjs; Adrian 2026-11-02), with the zig C toolchain
+    // The other two OS targets, every tested feature set (cross-targets.mjs; Adrian 2026-11-02), with the zig C toolchain
     // scripts/ci/provision-zig.mjs provisioned (RIGHTKIT_CROSS_CC_DIR).
     for (const target of crossTargets) {
       const crossEnv = crossCompileEnv(target);
@@ -559,7 +558,7 @@ async function rustGate(selection, config, consumers = new Map()) {
       if (!crossEnv) { results.push({ unit: `rust:${name}`, command: `cargo clippy --target ${target} (RK_CROSS_CC_UNPROVISIONED: run node scripts/ci/provision-zig.mjs)`, ok: false, code: 1, seconds: 0 }); continue; }
       for (const features of crossSets) await run(`rust:${name}`, "cargo", clippyArgs(name, { features, target }), { cwd, timeoutMinutes, env: { ...env, ...crossEnv } });
     }
-    // Features the tests do not enable must still compile; keep in step with packages/release/local-publish.mjs.
+    // Features the tests do not enable must still compile.
     const checkSets = featureSets.some((features) => features.includes("--all-features")) ? [] : (hostFeatureSets(entry, process.platform, "checkFeatureSets", name) ?? defaultCheckFeatureSets(entry, name));
     for (const features of checkSets) await run(`rust:${name}`, "cargo", checkArgs(name, { features }), { cwd, timeoutMinutes });
     // Keep rustdoc qualification when only static checks ran. Use configured rows
@@ -626,10 +625,9 @@ function scanPaths(selection) {
  * `cargo`. Class B (clippy, check, tests, tsc) stays with the compile and test steps below, which run only when this
  * step passed: a failed scan stops them.
  */
-// R2.2 step 3b (#2118): Class A runs in the RustRight gate (rightkit-gate --to check in the hygiene job); this script no
-// longer runs the scan runner (T68).
+// The scans run in ci.yml's scans job, never here.
 async function scansGate() {
-  results.push({ unit: "scans", command: "class A runs in the RustRight gate: rightkit-gate --to check (ci.yml hygiene)", ok: false, code: 2, seconds: 0 });
+  results.push({ unit: "scans", command: "the scans run in ci.yml's scans job, not in this script", ok: false, code: 2, seconds: 0 });
   return false;
 }
 
@@ -750,7 +748,7 @@ function report(selection) {
     "",
     rows.some((r) => r.skipped) ? `Unproven on this runner (tests skipped for a missing asset or precondition; skipped is not passed${UNIT_MODE ? " unless the unit is named in allow_missing_assets" : ""}): ${rows.filter((r) => r.skipped).map((r) => `${r.id} (${r.skipped})`).join(", ")}` : "",
     nowGreen.length ? `Now green, remove from ci/known-red.json (${HOST}): ${nowGreen.map((r) => r.id).join(", ")}` : "",
-    "Not covered by this gate: swift/ios-app-template, spikes. desktop-app-template is its own locked Cargo workspace and npm project; rightkit-gate discovers and scans it (deny, audit, compile, test), this runner-side gate does not build it.",
+    "Not covered by this gate: swift/ios-app-template, spikes. desktop-app-template is its own locked Cargo workspace and npm project; the Go gate compiles and tests it, this runner-side gate does not build it.",
   ].join("\n");
   fs.mkdirSync(EVIDENCE, { recursive: true });
   fs.writeFileSync(path.join(EVIDENCE, "summary.md"), lines);

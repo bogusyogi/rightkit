@@ -1,5 +1,5 @@
 {
-  "$comment": "What an app generated from this template must still replace or wire before it can ship. Shared capabilities are never placeholders: each one is an exact published pin. packages/release/template-contract.test.mjs fails when a listed marker is gone from its file, when the template carries a placeholder marker that is not listed, and when a declaredOnly owner is wired in source but still listed.",
+  "$comment": "What an app generated from this template must still replace or wire before it can ship. Shared capabilities are never placeholders: each one is an exact published pin. Take a marker off this list in the commit that replaces it.",
   "replace": [
     {
       "file": "src-tauri/tauri.conf.json",

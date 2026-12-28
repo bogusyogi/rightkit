@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { CLIENT_PATH_CONST, CONTRACT_PATH, MJS_PATH, RUST_PATH, SWIFT_PATH, TS_PATH, minisignPublicKeyId, notAfterUnix, parseContract, renderProjections, suiteApiProblems } from "./gen-suite-api.mjs";
+import { CLIENT_PATH_CONST, CONTRACT_PATH, RUST_PATH, SWIFT_PATH, TS_PATH, minisignPublicKeyId, notAfterUnix, parseContract, renderProjections, suiteApiProblems } from "./gen-suite-api.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "scripts", "gen-suite-api.mjs");
 const HOST = "api.orthiclabs.com";
 const LEGACY = "api.spoares.com";
-const PROJECTIONS = [RUST_PATH, TS_PATH, MJS_PATH, SWIFT_PATH];
+const PROJECTIONS = [RUST_PATH, TS_PATH, SWIFT_PATH];
 // The generator stopped writing this copy in 8811af2d2; rightkit-license's suite_api test still include_str!s it.
 const TEST_VECTOR_PATH = "crates/rightkit-license/test-vectors/right-suite-api.v1.json";
 const real = (rel) => readFileSync(path.join(ROOT, rel), "utf8");
@@ -91,7 +91,6 @@ test("the generated Rust and TS mention the legacy host only in the LEGACY_HOSTS
   const lines = (p) => real(p).split("\n").filter((line) => line.includes(LEGACY));
   assert.deepEqual(lines(RUST_PATH), [`pub const LEGACY_HOSTS: &[&str] = &[${JSON.stringify(LEGACY)}];`]);
   assert.deepEqual(lines(TS_PATH), [`export const RIGHT_SUITE_LEGACY_HOSTS = [${JSON.stringify(LEGACY)}] as const;`]);
-  assert.deepEqual(lines(MJS_PATH), [`export const RIGHT_SUITE_LEGACY_HOSTS = [${JSON.stringify(LEGACY)}];`]);
 });
 
 test("the test-vector copy is byte-identical to the contract", () => {
@@ -103,10 +102,10 @@ test("suiteApiProblems reports a missing projection and passes a complete set", 
   files.set(CONTRACT_PATH, real(CONTRACT_PATH));
   const readFrom = (map) => (rel) => { if (!map.has(rel)) throw new Error(`ENOENT ${rel}`); return map.get(rel); };
   assert.deepEqual(suiteApiProblems(readFrom(files)), []);
-  files.delete(MJS_PATH);
+  files.delete(TS_PATH);
   const problems = suiteApiProblems(readFrom(files));
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /suite-api\.generated\.mjs: missing/);
+  assert.match(problems[0], /suite-api\.generated\.ts: missing/);
 });
 
 test("parseContract refuses a legacy host equal to the host, a foreign schema and an unknown artifact set", () => {
@@ -183,7 +182,7 @@ test("an app may leave out artifactHosts or licenseHost, and then no projection 
   assert.ok(bare.length > 0, "the registry lists at least one app that has not declared a licence host");
   const files = renderProjections(real(CONTRACT_PATH));
   for (const app of bare) {
-    assert.ok(!files.get(MJS_PATH).includes(`"${app}": "`), `${app} has no licence host in the ESM projection`);
+    assert.ok(!files.get(TS_PATH).includes(`"${app}": "`), `${app} has no licence host in the TS projection`);
     assert.ok(!files.get(SWIFT_PATH).includes(`"${app}": "`), `${app} has no licence host in the Swift projection`);
   }
   const noArtifacts = Object.keys(c.apps).filter((key) => c.apps[key].artifactHosts === undefined);
@@ -201,7 +200,7 @@ test("every projection carries the licence key, the signing key id and the key l
     assert.ok(text.includes(file === SWIFT_PATH ? base64url : c.licensePublicKeyHex), `${file} carries the licence key`);
   }
   assert.match(files.get(RUST_PATH), /pub const UPDATER_PUBLIC_KEYS: &\[\(&str, &str, Option<i64>\)\] = &\[\n    \("29395F9FF466261D", "[A-Za-z0-9+/=]+", None\),\n\];/);
-  assert.match(files.get(MJS_PATH), /"notAfter": null,\n    "notAfterUnix": null/);
+  assert.match(files.get(TS_PATH), /"notAfter": null,\n    "notAfterUnix": null/);
 });
 
 test("a rotation contract (two keys, the old one expiring) projects the same key list to every language", () => {
@@ -209,7 +208,7 @@ test("a rotation contract (two keys, the old one expiring) projects the same key
   const files = renderProjections(text);
   const unix = Date.UTC(2027, 5, 30) / 1000 + 86400;
   assert.match(files.get(RUST_PATH), new RegExp(`\\("${ROTATED_KID}", "[A-Za-z0-9+/=]+", Some\\(${unix}\\)\\),`));
-  assert.match(files.get(MJS_PATH), new RegExp(`"kid": "${ROTATED_KID}",\\n    "publicKey": "[A-Za-z0-9+/=]+",\\n    "notAfter": "2027-06-30",\\n    "notAfterUnix": ${unix}`));
+  assert.match(files.get(TS_PATH), new RegExp(`"kid": "${ROTATED_KID}",\\n    "publicKey": "[A-Za-z0-9+/=]+",\\n    "notAfter": "2027-06-30",\\n    "notAfterUnix": ${unix}`));
   assert.match(files.get(TS_PATH), /RIGHT_SUITE_UPDATER_PUBLIC_KEYS = \[[\s\S]*\] as const;/);
   assert.match(files.get(SWIFT_PATH), new RegExp(`RightSuiteUpdaterPublicKey\\(keyId: "${ROTATED_KID}", publicKey: "[A-Za-z0-9+/=]+", notAfterUnix: ${unix}\\)`));
 });
@@ -231,7 +230,7 @@ test("the generated Rust is what rustfmt writes, for the contract and for a rota
 });
 
 test("the registry lists every suite app of the mandatory set, and only Ember (its own updater key) is outside it", () => {
-  const mandatory = JSON.parse(real("packages/release/ownership-mandatory-set.json"));
+  const mandatory = JSON.parse(real("scripts/ownership/mandatory-set.json"));
   const outsideSuite = ["ember"];
   const expected = mandatory.defaultApps.filter((app) => !outsideSuite.includes(app)).sort();
   assert.deepEqual(Object.keys(JSON.parse(real(CONTRACT_PATH)).apps).sort(), expected);

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -176,25 +178,65 @@ func TestAnInstallerOfAnUnknownKindIsRefused(t *testing.T) {
 	refused(t, err, "not an installer that can be opened")
 }
 
-func TestQAListMatchesThePackagingTool(t *testing.T) {
-	text, err := os.ReadFile("../packages/release/qa-control-scan.mjs")
-	if err != nil {
-		t.Fatal(err)
+// The marks are written by RightKit's own QA code. One that is renamed there and not here would let QA code through.
+func TestQAMarksAreTheOnesRightKitWrites(t *testing.T) {
+	sources := map[string]string{
+		"RIGHTKIT-QA-CONTROL-SERVER-PRESENT":  "../crates/rightkit-qa/src/embedded/mod.rs",
+		"RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT":  "../crates/rightkit-control/src/service/session.rs",
+		"RIGHTKIT-SHELL-DEV-INSPECT-COMPILED": "../crates/rightkit-tauri-shell/src/devtools.rs",
 	}
 	for _, kind := range qaCode {
 		for _, mark := range kind.text {
+			source, ours := sources[mark]
+			if !ours {
+				continue // the WebDriver plugin's own names
+			}
+			delete(sources, mark)
+			text, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !bytes.Contains(text, []byte(`"`+mark+`"`)) {
-				t.Errorf("packages/release/qa-control-scan.mjs no longer has %q", mark)
+				t.Errorf("%s no longer has %q", source, mark)
 			}
 		}
+	}
+	for mark := range sources {
+		t.Errorf("qaCode does not look for %q", mark)
+	}
+}
+
+// Every development key in rightkit-control must be one the check looks for.
+func TestLinuxDevelopmentKeysAreTheOnesRightKitTrusts(t *testing.T) {
+	text, err := os.ReadFile("../crates/rightkit-control/src/pass/verify.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, found := strings.Cut(string(text), "LINUX_DEVELOPMENT_KEYS: &[[u8; 65]] = &[")
+	list, _, ended := strings.Cut(list, "];")
+	if !found || !ended {
+		t.Fatal("verify.rs has no LINUX_DEVELOPMENT_KEYS list")
+	}
+	var keys []byte
+	for _, hex := range regexp.MustCompile(`0x([0-9a-f]{2})`).FindAllStringSubmatch(list, -1) {
+		b, err := strconv.ParseUint(hex[1], 16, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, byte(b))
+	}
+	if string(keys) != linuxDevelopmentKey {
+		t.Errorf("qa.go looks for %x; verify.rs trusts %x", linuxDevelopmentKey, keys)
 	}
 }
 
 // The tool these replace started at 303 lines and reached 97,000. Each of these has one job and room for that job only.
 func TestStaysSmall(t *testing.T) {
-	for job, folders := range map[string][]string{"right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"}} {
-		// right-upload has two destinations, R2 and GitHub Releases; right-package has a Mac half and a Windows half.
-		most := map[string]int{"right-upload": 1700, "right-package": 1800}[job]
+	for job, folders := range map[string][]string{"right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"}, "msix": {"msix"},
+		"signing": {"sign"}, "right-direct": {"direct", "cmd/right-direct"}} {
+		// right-upload has two destinations, R2 and GitHub Releases; right-package has a Mac half and a Windows half. Signing was part of
+		// right-package, at 1800, until right-direct needed it too.
+		most := map[string]int{"right-upload": 1700, "right-package": 1600, "msix": 550, "signing": 400, "right-direct": 1000}[job]
 		lines := 0
 		for _, folder := range folders {
 			files, _ := filepath.Glob(folder + "/*.go")
@@ -222,7 +264,7 @@ func TestStaysSmall(t *testing.T) {
 			t.Errorf("%q: the only dependency is Go's own cryptography", line)
 		}
 	}
-	if commands, _ := filepath.Glob("cmd/*"); len(commands) != 2 {
-		t.Errorf("there are two commands, not %v", commands)
+	if commands, _ := filepath.Glob("cmd/*"); len(commands) != 3 {
+		t.Errorf("there are three commands, not %v", commands)
 	}
 }

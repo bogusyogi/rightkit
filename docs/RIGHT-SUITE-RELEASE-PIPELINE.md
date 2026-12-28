@@ -3,8 +3,8 @@
 Read [desktop release decisions](DESKTOP-RELEASE-DECISIONS.md) before changing qualification or reuse.
 
 
-This file holds the bounded target contract that rightkit#397 ("dev hot-reload loop" and "linux target") needed. The command surface is in
-`packages/release/README.md`; the gate is in `docs/GATE-CONTRACT.md`; the pipeline stages are in `docs/PIPELINE-ARCHITECTURE.md`. Read them for
+This file holds the bounded target contract that rightkit#397 ("dev hot-reload loop" and "linux target") needed. The commands are in the
+READMEs of the Go tools (`right-stage`, `r2-upload`, `right-linux`, `right-publish`); the gate is in `docs/GATE-CONTRACT.md`; the pipeline stages are in `docs/PIPELINE-ARCHITECTURE.md`. Read them for
 everything else.
 
 ## Targets
@@ -28,15 +28,5 @@ run after the build." Since 2026-12-04 (GC-A07 as updated by Step 1C; ADR-0005 r
 package, no `qa-native` build exists, and QA runs outside the gate against the installed sealed package through the owner door of `rightkit-control`,
 never a dev server. So the release tooling does not start a Vite dev server, does not hand a `TAURI_CONFIG` to `build.rs`, and does not watch files; an
 app's own `pnpm dev` is the app's, outside the gate, and proves nothing about a build, QA or a release.
-
-The two checks below are the dev lane's, from before 2026-12-04. With no dev copy they have nothing to run on. The code that implements them is
-still in `packages/release` (the `devFeatures` list of `stage-sidecar.mjs`, the dev self-check) and is the release lane's to
-delete or reduce (ADR-0005, "Contract and rule changes"). What the dev lane proved about itself after the install (rightkit#397, #1480; see
-`packages/release/README.md`, "Release switch scan"):
-
-1. the installed dev binary carries the QA control marker (and any `releaseSwitches.devSelfCheck.expectPresent` name), so the release scan's deny
-   strings are proven visible (`dev-expect-absent`);
-2. the web bundle and the native binary agree about the QA surface: `__RIGHTKIT_QA__` (true only when `RIGHTKIT_BUILD_MODE=dev`) and `qa-native`
-   are built together (`web-qa-missing`, `web-qa-unpaired`).
 
 The release lane refuses both halves: no QA control marker, no `RIGHTKIT-QA-WEB-COMPILED`, no `__RIGHTKIT_QA__`, no retired per-app QA flag.

@@ -77,12 +77,6 @@ pub struct PeerWords {
     pub quit_wait: &'static str,
 }
 
-/// A program the host's job family runs from an installed Node package of the checkout.
-pub struct NodePackage {
-    pub package: &'static [&'static str],
-    pub bin: &'static str,
-}
-
 /// A command run before the job; the job does not start unless it succeeds.
 pub struct Preparation {
     pub program: &'static str,
@@ -96,12 +90,11 @@ pub struct Preparation {
 pub struct Plan {
     /// What a refusal to start calls the job.
     pub label: &'static str,
-    /// Found in the fixed PATH, or `node` when `package` names the script.
+    /// Found in the fixed PATH.
     pub program: &'static str,
     pub args: Vec<String>,
     /// Runs in a copy of this program, outside the application.
     pub detached: bool,
-    pub package: Option<NodePackage>,
     pub before: Option<Preparation>,
 }
 
@@ -109,6 +102,7 @@ pub struct Plan {
 pub struct JobSite<'a> {
     pub cwd: &'a Path,
     pub repo: &'a str,
+    pub commit: &'a str,
 }
 
 /// What only the application can answer. Every grant decision and the job family are the host's.
@@ -400,37 +394,6 @@ fn find_program(name: &str, path: &[PathBuf]) -> Option<PathBuf> {
     path.iter()
         .map(|dir| dir.join(&file))
         .find(|candidate| candidate.is_file())
-}
-
-fn package_cli(cwd: &Path, root: &Path, wanted: &NodePackage) -> Option<PathBuf> {
-    let mut dir = Some(cwd);
-    while let Some(here) = dir {
-        let mut package = here.join("node_modules");
-        for part in wanted.package {
-            package.push(part);
-        }
-        if let Ok(text) = std::fs::read_to_string(package.join("package.json")) {
-            let bin = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| v["bin"][wanted.bin].as_str().map(str::to_string));
-            if let Some(bin) = bin {
-                // Only a program of the package itself: `bin` is text the package wrote.
-                let cli = package.join(bin);
-                let own = std::fs::canonicalize(&package)
-                    .ok()
-                    .zip(std::fs::canonicalize(&cli).ok())
-                    .is_some_and(|(package, cli)| cli.starts_with(package));
-                if own && cli.is_file() {
-                    return Some(cli);
-                }
-            }
-        }
-        if here == root {
-            break;
-        }
-        dir = here.parent();
-    }
-    None
 }
 
 fn string_param(params: &Value, key: &str) -> Option<String> {
@@ -1076,7 +1039,7 @@ impl PeerRuns {
         Ok(())
     }
 
-    fn program_for(&self, job: &Job, plan: &Plan) -> Result<(PathBuf, Vec<String>), Phase> {
+    fn program_for(&self, plan: &Plan) -> Result<(PathBuf, Vec<String>), Phase> {
         let (path, _) = self.environment();
         let env_file = self.host.words().env_file;
         let missing = |name: &str| {
@@ -1088,21 +1051,7 @@ impl PeerRuns {
             )
         };
         let program = find_program(plan.program, &path).ok_or_else(|| missing(plan.program))?;
-        let Some(wanted) = &plan.package else {
-            return Ok((program, plan.args.clone()));
-        };
-        let cli = package_cli(&job.cwd, &job.root, wanted).ok_or_else(|| {
-            failed(
-                "program_not_found",
-                format!(
-                    "{} is not installed in this checkout (run pnpm install there)",
-                    wanted.package.join("/")
-                ),
-            )
-        })?;
-        let mut args = vec![cli.to_string_lossy().into_owned()];
-        args.extend(plan.args.iter().cloned());
-        Ok((program, args))
+        Ok((program, plan.args.clone()))
     }
 
     fn run(&self, job: &Arc<Job>) -> Phase {
@@ -1116,12 +1065,13 @@ impl PeerRuns {
         let site = JobSite {
             cwd: &job.cwd,
             repo: &job.slug,
+            commit: &job.commit,
         };
         let plan = match host.plan(&job.argv, &job.root, Some(site)) {
             Ok(plan) => plan,
             Err((code, message)) => return failed(&code, message),
         };
-        let (program, args) = match self.program_for(job, &plan) {
+        let (program, args) = match self.program_for(&plan) {
             Ok(found) => found,
             Err(phase) => return phase,
         };
@@ -1696,25 +1646,18 @@ impl PeerRuns {
     }
 }
 
-const ARTIFACT_FLAGS: [&str; 3] = ["--dmg", "--installer", "--payload-manifest"];
-const NEVER: [&str; 4] = ["upload", "publish", "publish-update", "github"];
-const DETACHED: [&str; 3] = ["install-app", "qa", "ship"];
-
 /// The host's values for [`release_plan`].
-pub struct ReleasePolicy<'a> {
+pub struct ReleasePolicy {
     pub args_max: usize,
     pub arg_bytes_max: usize,
-    /// Run before `gate build` and `right-release ship`.
+    /// Run before `gate build`.
     pub build_intent: fn() -> Preparation,
-    /// Repositories whose job may name `--dest installed`.
-    pub own_repos: &'a [&'a str],
-    /// The running application's install and executable.
-    pub own_app: fn() -> Option<(PathBuf, PathBuf)>,
     pub canonical: fn(&Path) -> Option<PathBuf>,
 }
 
-/// The release job family: `gate preflight` and `gate build`, and the `right-release` subcommands
-/// that never upload or publish, with paths confined to the checkout.
+/// The release job family: `gate preflight`, `gate build` (with `--to package`) and `right-package`, which signs and packs
+/// a built app and sends nothing to customers. Its paths stay in the checkout and its commit is the job's. The tools that
+/// upload or publish (`right-upload`, `right-publish`, `right-testflight`) are not in the family.
 pub fn release_plan(
     argv: &[String],
     root: &Path,
@@ -1724,7 +1667,7 @@ pub fn release_plan(
     let refused = |why: &str| {
         (
             "job_refused".to_string(),
-            format!("{why}; peer run takes gate preflight|build and right-release doctor|check|package|install-app|qa, or ship --no-upload"),
+            format!("{why}; peer run takes gate preflight|build and right-package --app APP --out FOLDER [--check] right-package.json"),
         )
     };
     if argv.len() < 2 || argv.len() > policy.args_max {
@@ -1759,98 +1702,91 @@ pub fn release_plan(
                 program: "gate",
                 args: argv[1..].to_vec(),
                 detached: false,
-                package: None,
                 before: (argv[1] == "build").then(policy.build_intent),
             })
         }
-        ("right-release", sub) => {
-            if NEVER.contains(&sub) || argv.iter().any(|a| NEVER.contains(&a.as_str())) {
-                return Err(refused(&format!(
-                    "{sub}: uploading or publishing is never run this way"
-                )));
-            }
-            let allowed = matches!(
-                sub,
-                "doctor" | "check" | "package" | "install-app" | "qa" | "ship"
-            );
-            if !allowed {
-                return Err(refused(&format!(
-                    "right-release {sub} is not in the family"
-                )));
-            }
-            if sub == "ship" && !argv.iter().any(|a| a == "--no-upload") {
-                return Err(refused("right-release ship runs only with --no-upload"));
-            }
-            let mut args = Vec::with_capacity(argv.len());
-            args.push(sub.to_string());
-            let mut rest = argv[2..].iter();
+        ("right-package", _) => {
+            // Without a site only the words are checked: the checkout does not exist yet.
+            let inside = |value: &str, made: bool| -> Result<String, Refusal> {
+                let Some(job) = &site else {
+                    return Ok(value.to_string());
+                };
+                let path = job.cwd.join(value);
+                // The folder to make is not there yet, so the folder it goes in is the one that is resolved.
+                let found = match (made, path.parent(), path.file_name()) {
+                    (false, ..) => (policy.canonical)(&path),
+                    (true, Some(parent), Some(name)) if !path.exists() => {
+                        (policy.canonical)(parent).map(|parent| parent.join(name))
+                    }
+                    _ => None,
+                };
+                found
+                    .filter(|p| p.starts_with(root) && p != root)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .ok_or_else(|| {
+                        refused(&format!(
+                            "{value} must be {} inside the checkout",
+                            if made { "a new folder" } else { "there," }
+                        ))
+                    })
+            };
+            let (mut app, mut out, mut settings, mut check) = (None, None, None, false);
+            let mut rest = argv[1..].iter();
             while let Some(arg) = rest.next() {
-                match arg.as_str() {
-                    "--dry-run" | "--help" | "--json" | "--list" | "--no-upload" => {
-                        args.push(arg.clone());
+                let slot = match arg.as_str() {
+                    "--check" => {
+                        check = true;
                         continue;
                     }
-                    "--platform"
-                    | "--tier"
-                    | "--stage"
-                    | "--release"
-                    | "--resume-from"
-                    | "--only"
-                    | "--app-name"
-                    | "--bundle-id"
-                    | "--exe"
-                    | "--payload"
-                    | "--dest"
-                    | "--config"
-                    | "--qualification-plan" => {}
-                    flag if ARTIFACT_FLAGS.contains(&flag) => {}
-                    _ => return Err(refused(&format!("{arg} is not a peer release flag"))),
-                }
+                    "--app" => &mut app,
+                    "--out" => &mut out,
+                    file if file.ends_with(".json") && !file.starts_with('-') => {
+                        if settings.replace(inside(file, false)?).is_some() {
+                            return Err(refused("right-package takes one settings file"));
+                        }
+                        continue;
+                    }
+                    other => {
+                        return Err(refused(&format!(
+                            "right-package does not take {other} here (the commit is the job's)"
+                        )))
+                    }
+                };
                 let value = rest
                     .next()
                     .filter(|v| !v.starts_with('-'))
                     .ok_or_else(|| refused(&format!("{arg} needs a value")))?;
-                args.push(arg.clone());
-                if arg == "--dest" && (sub != "install-app" || value != "installed") {
-                    return Err(refused(
-                        "the only explicit install destination is installed",
-                    ));
+                if slot.replace(inside(value, arg == "--out")?).is_some() {
+                    return Err(refused(&format!("{arg} is given twice")));
                 }
-                let Some(job) = &site else {
-                    args.push(value.clone());
-                    continue;
-                };
-                let path = if ARTIFACT_FLAGS.contains(&arg.as_str()) {
-                    root.join(value)
-                } else if arg == "--config" || arg == "--qualification-plan" {
-                    job.cwd.join(value)
-                } else if arg == "--dest" {
-                    let Some((installed, _)) = (policy.own_app)()
-                        .filter(|_| cfg!(windows) && policy.own_repos.contains(&job.repo))
-                    else {
-                        return Err(refused("installed requires the Windows app's own repo"));
-                    };
-                    args.push(installed.to_string_lossy().into_owned());
-                    continue;
-                } else {
-                    args.push(value.clone());
-                    continue;
-                };
-                let path = (policy.canonical)(&path)
-                    .filter(|p| p.starts_with(root) && p.is_file())
-                    .ok_or_else(|| refused(&format!("{arg} needs a file inside the checkout")))?;
-                args.push(path.to_string_lossy().into_owned());
             }
+            let (Some(app), Some(out), Some(settings)) = (app, out, settings) else {
+                return Err(refused(
+                    "right-package needs --app, --out and its settings file",
+                ));
+            };
+            let commit = site.as_ref().map_or("", |job| job.commit);
+            let mut args: Vec<String> = [
+                "--app",
+                app.as_str(),
+                "--out",
+                out.as_str(),
+                "--commit",
+                commit,
+            ]
+            .map(str::to_string)
+            .to_vec();
+            if check {
+                args.push("--check".to_string());
+            }
+            args.push(settings);
             Ok(Plan {
-                label: "right-release",
-                program: "node",
+                label: "right-package",
+                program: "right-package",
                 args,
-                detached: DETACHED.contains(&sub),
-                package: Some(NodePackage {
-                    package: &["@rightkit", "release"],
-                    bin: "right-release",
-                }),
-                before: (sub == "ship").then(policy.build_intent),
+                // Apple's notarization can outlast the application.
+                detached: !check,
+                before: None,
             })
         }
         _ => Err(refused(&format!(
@@ -1948,6 +1884,129 @@ pub fn targets_app(argv: &[String], root: &Path, names: &[&str], package: &str) 
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .is_some_and(|v| v["name"] == package);
     named || packaged
+}
+
+#[cfg(test)]
+mod release_plan_tests {
+    use super::{release_plan, JobSite, Plan, Preparation, Refusal, ReleasePolicy};
+    use std::path::{Path, PathBuf};
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn plan(line: &str, site: Option<&Path>) -> Result<Plan, Refusal> {
+        let argv: Vec<String> = line.split(' ').map(str::to_string).collect();
+        let policy = ReleasePolicy {
+            args_max: 16,
+            arg_bytes_max: 200,
+            build_intent: || Preparation {
+                program: "gate",
+                args: &[],
+                env: &[],
+                refused_code: "",
+                refused_prefix: "",
+            },
+            canonical: |path| std::fs::canonicalize(path).ok(),
+        };
+        let site = site.map(|cwd| JobSite {
+            cwd,
+            repo: "owner/app",
+            commit: COMMIT,
+        });
+        let root = site.as_ref().map_or(Path::new("."), |job| job.cwd);
+        release_plan(&argv, root, site, &policy)
+    }
+
+    fn checkout(case: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rk-peer-plan-{}-{case}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("built")).expect("folder");
+        std::fs::write(dir.join("built/app.exe"), "x").expect("app");
+        std::fs::write(dir.join("right-package.json"), "{}").expect("settings");
+        std::fs::canonicalize(&dir).expect("real folder")
+    }
+
+    #[test]
+    fn nothing_that_uploads_publishes_or_is_unknown_is_a_job() {
+        for line in [
+            "right-upload --tier patch sealed",
+            "right-upload --tier patch --plan sealed",
+            "right-publish crates --commit abc rightkit-fs",
+            "right-publish npm --check @rightkit/logs",
+            "right-testflight --apply folder",
+            "right-release ship --no-upload",
+            "gate ci --workspace app",
+            "gate remote --workspace app",
+            "node script.mjs",
+            "right-package sign app.exe",
+            "right-package --app a --out b --commit abc right-package.json",
+            "right-package --app a --out b --upload right-package.json",
+            "right-package --app a --app c --out b right-package.json",
+            "right-package --app a right-package.json",
+            "right-package --app ../a --out b right-package.json",
+            "right-package --app /a --out b right-package.json",
+        ] {
+            let (code, _) = plan(line, None)
+                .err()
+                .unwrap_or_else(|| panic!("{line} was taken"));
+            assert_eq!(code, "job_refused", "{line}");
+        }
+    }
+
+    #[test]
+    fn a_package_job_stays_in_the_checkout_and_names_the_jobs_commit() {
+        let root = checkout("paths");
+        let line = "right-package --app built/app.exe --out sealed right-package.json";
+        assert!(plan(line, None).is_ok());
+        let job = plan(line, Some(&root)).expect("a job");
+        let at = |name: &str| root.join(name).to_string_lossy().into_owned();
+        assert_eq!(
+            job.args,
+            [
+                "--app".to_string(),
+                std::fs::canonicalize(root.join("built/app.exe"))
+                    .expect("app")
+                    .to_string_lossy()
+                    .into_owned(),
+                "--out".into(),
+                at("sealed"),
+                "--commit".into(),
+                COMMIT.into(),
+                at("right-package.json"),
+            ]
+        );
+        assert!(job.detached && job.program == "right-package");
+        for line in [
+            "right-package --app missing.exe --out sealed right-package.json",
+            "right-package --app built/app.exe --out built right-package.json",
+            "right-package --app built/app.exe --out sealed other.json",
+        ] {
+            assert!(plan(line, Some(&root)).is_err(), "{line} was taken");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(std::env::temp_dir(), root.join("away")).expect("link");
+            let line = "right-package --app built/app.exe --out away/sealed right-package.json";
+            assert!(
+                plan(line, Some(&root)).is_err(),
+                "a link led out of the checkout"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gate_still_checks_builds_and_packages() {
+        for line in [
+            "gate preflight . --workspace app",
+            "gate build . --workspace app --to package",
+        ] {
+            assert_eq!(
+                plan(line, None).ok().map(|p| p.program),
+                Some("gate"),
+                "{line}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2142,7 +2201,6 @@ mod background_child_tests {
                 program: "sh",
                 args: vec!["-c".into(), "sleep 30 & echo started".into()],
                 detached: false,
-                package: None,
                 before: None,
             })
         }

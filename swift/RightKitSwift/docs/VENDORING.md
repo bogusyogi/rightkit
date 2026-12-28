@@ -6,7 +6,7 @@ Evidence for the choice: the six products an open-source RightPass needs have no
 
 ## Procedure
 
-1. Pick the exact tag the suite ships (`swift` in `packages/release/rightkit-versions.json`; `stagedSwift` until it is tagged). Never vendor an untagged commit.
+1. Pick the exact tag the suite ships (`swift` in `ci/published-versions.json`; `stagedSwift` until it is tagged). Never vendor an untagged commit.
 2. In the consumer repository create `Vendor/RightKitSwift/` and copy, from the tag's tree:
    - `swift/RightKitSwift/Sources/<Target>/` for each product needed (`RightKitAppleCredentials`, `RightKitCredentials`, `RightKitStore`, `RightKitFS`, `RightKitDiagnostics`, `RightKitOverlay`);
    - `swift/RightKitSwift/LICENSE-NOTE.txt` and the MIT and Apache-2.0 texts the sibling packages ship (`crates/rightkit-tauri-shell/LICENSE-MIT` and `LICENSE-APACHE`), unchanged, into `Vendor/RightKitSwift/` (the Swift package itself has no licence text files, only the note: when a tag adds them, copy those instead);

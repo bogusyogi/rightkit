@@ -10,8 +10,6 @@ import { fileURLToPath } from "node:url";
 import { checkJob, GATE_DISPATCH_LANES, GATE_ON_RUNNER_STEP_NAME, RUSTRIGHT_GATE, validateManifest } from "./manifest.mjs";
 import { renderLanes } from "./sync.mjs";
 import { decideSupersede } from "./supersede.mjs";
-import { runNameCarries } from "../release/gate/go-door.mjs";
-import { GATE_COMMIT } from "../release/gate/gate-pin.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GATE_INPUTS = ["request_id", "expected_sha", "expected_tree"];
@@ -287,14 +285,16 @@ function jobsOf(content) {
   return heads.map((head, at) => [head[1], body.slice(head.index, at + 1 < heads.length ? heads[at + 1].index : undefined)]);
 }
 const stepsOf = (job) => job.split(/\n(?= {6}- )/).slice(1).map((step) => `${step.replace(/\n+$/, "")}\n`);
+/** The gate finds its run by the request id in the run's name: the whole id, never part of a longer one. */
+const runNameCarries = (title, id) => title.split(/[^A-Za-z0-9._-]+/).includes(id);
 const callsDoor = (step) => /^ {6}(?:- | {2})run: [^\n]*rightkit-gate\b/m.test(step);
 
 test("the gate the door runs and the gate the runners build are one commit (bogusyogi/orthic#36 RK-01)", () => {
+  const GATE_COMMIT = RUSTRIGHT_GATE.commit;
   assert.match(GATE_COMMIT, /^[0-9a-f]{40}$/);
-  assert.equal(GATE_COMMIT, RUSTRIGHT_GATE.commit, "packages/release/gate/gate-pin.mjs and RUSTRIGHT_GATE.commit move together");
   const { gate } = JSON.parse(readFileSync(path.resolve(here, "../../infrastructure/rightkit-cli/internal/policy/policy.json"), "utf8"));
   assert.equal(gate.repository, RUSTRIGHT_GATE.repository);
-  assert.equal(gate.commit, GATE_COMMIT, "the CLI workflow generator must pin the same gate as the door");
+  assert.equal(gate.commit, GATE_COMMIT, "the CLI workflow generator must pin the same gate");
   // The CLI's reference applications are generated from that policy. A pin moved without regenerating them left
   // two of them fetching an older gate. Only the CLI's own Go test compared them, and no job ran it (14 December 2026).
   const apps = path.resolve(here, "../../infrastructure/rightkit-cli/testdata/apps");

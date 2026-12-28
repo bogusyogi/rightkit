@@ -2,27 +2,39 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
+	"github.com/bogusyogi/rightkit/r2-upload/msix"
 	"github.com/bogusyogi/rightkit/r2-upload/pack"
+	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
 
 func main() {
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "right-package --app BUILT.app|BUILT.exe --commit SHA --out FOLDER [--check] right-package.json")
+		fmt.Fprintln(os.Stderr, "right-package sign|notarize PROGRAM...    programs that are in no app; notarize only on a Mac")
+		fmt.Fprintln(os.Stderr, "right-package msix --from FOLDER --out FOLDER [--unsigned] right-msix.json    a Windows package that Tauri does not make")
+		fmt.Fprintln(os.Stderr, "right-package msix --repair-guard FILE    the script that finishes an interrupted update, for the app to carry")
 		flag.PrintDefaults()
 	}
 	app := flag.String("app", "", "the built app; it is copied, never changed")
 	commit := flag.String("commit", "", "the commit it was built from")
 	out := flag.String("out", "", "the sealed folder to make; it must not exist yet")
 	check := flag.Bool("check", false, "only say whether packaging could start: sign nothing of the app, send nothing to Apple")
+	if len(os.Args) > 1 && os.Args[1] == "msix" {
+		if err := onMSIX(os.Args[2:]); err != nil {
+			fail(err)
+		}
+		return
+	}
 	flag.Parse()
-	if flag.NArg() == 2 && flag.Arg(0) == "sign" {
-		// How Tauri has each part of a Windows installer signed.
-		if err := pack.SignWindowsFile(flag.Arg(1)); err != nil {
+	if files := flag.Args(); len(files) > 1 && (files[0] == "sign" || files[0] == "notarize") {
+		if err := onPrograms(files[0], files[1:]); err != nil {
 			fail(err)
 		}
 		return
@@ -34,6 +46,53 @@ func main() {
 	if err := run(flag.Arg(0), *app, *commit, *out, *check); err != nil {
 		fail(err)
 	}
+}
+
+func onMSIX(args []string) error {
+	flags := flag.NewFlagSet("msix", flag.ExitOnError)
+	from := flags.String("from", "", "the folder with the built program; it is copied, never changed")
+	out := flags.String("out", "", "the folder to make; it must not exist yet")
+	guard := flags.String("repair-guard", "", "only write the script that finishes an interrupted update to this file")
+	unsigned := flags.Bool("unsigned", false, "make it without a signature, to be signed later")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *guard != "" {
+		return os.WriteFile(*guard, msix.RepairGuard, 0o644)
+	}
+	if flags.NArg() != 1 || *from == "" || *out == "" {
+		return errors.New("msix needs --from, --out and the settings file")
+	}
+	settings, err := msix.Read(flags.Arg(0))
+	if err != nil {
+		return err
+	}
+	if err := settings.Pack(*from, *out, !*unsigned, func(line string) { fmt.Fprintln(os.Stderr, line) }); err != nil {
+		return err
+	}
+	fmt.Println(*out)
+	return nil
+}
+
+func onPrograms(what string, files []string) error {
+	switch {
+	case what == "notarize" && runtime.GOOS != "darwin":
+		return errors.New("programs are notarized on a Mac")
+	case what == "notarize":
+		err := sign.NotarizePrograms(files)
+		if err == nil {
+			fmt.Println("Apple accepted. Its answer cannot be put in a program that is in no app, so a Mac asks Apple when it opens one.")
+		}
+		return err
+	case runtime.GOOS == "darwin":
+		return sign.MacPrograms(files)
+	}
+	for _, file := range files { // also how Tauri has each part of a Windows installer signed
+		if err := pack.SignWindowsFile(file); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func fail(err error) {

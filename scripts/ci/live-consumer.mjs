@@ -2,8 +2,8 @@
 // The check after each batch: the crates and npm packages just published, taken from the public registries the way a consumer takes
 // them, and proved to build and to import. Nothing is published, nothing is built from the checkout, and no key is read.
 //   CRATES="name@version ..." PACKAGES="name@version ..." SYSTEM=linux|macos|windows  node scripts/ci/live-consumer.mjs
-// Reuses: consume.mjs (declaredEntries, skipImportList, npmCliCommand: what a package.json promises and how to run npm),
-// packages/release/feature-sets.mjs (the feature rows of ci/gate.config.json, as linux-feature-rows.mjs reads them) and
+// Reuses: npm-manifest.mjs (declaredEntries, skipImportList, npmCliCommand: what a package.json promises and how to run npm),
+// feature-sets.mjs (the feature rows of ci/gate.config.json) and
 // check-systems.mjs (hostOf).
 // Crates: an empty cargo project in the scratch folder, each crate pinned exactly (=version) from crates.io; never a path or a [patch].
 //   All together first. When that fails each crate is checked alone, so the guilty one is named; a missing native library is named as
@@ -17,9 +17,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { registerHooks } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { declaredEntries, npmCliCommand, skipImportList } from "./consume.mjs";
+import { declaredEntries, npmCliCommand, skipImportList } from "./npm-manifest.mjs";
 import { hostOf } from "./check-systems.mjs";
-import { defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
+import { defaultCheckFeatureSets, hostFeatureSets } from "./feature-sets.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const FIVE_MINUTES = 5 * 60_000;
@@ -89,7 +89,7 @@ export function featureRow(args, available = []) {
   return out;
 }
 
-/** The feature rows a crate gets in the check: the test rows and the check rows of ci/gate.config.json, as linux-feature-rows.mjs reads them. */
+/** The feature rows a crate gets in the check: the test rows and the check rows of ci/gate.config.json. */
 export function featureSetsOf(crate, host, config) {
   const entry = config?.rust?.[crate] ?? {};
   const tests = hostFeatureSets(entry, host, "featureSets", crate) ?? [[]];

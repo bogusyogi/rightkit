@@ -160,8 +160,15 @@ describe("rightkit source", () => {
     expect(workflows).toMatchObject({ status: "outdated", kind: "rightkit" });
   });
 
+  it("reads registry.npm of the default versions file", async () => {
+    const repo = mkRepo({ "ci/published-versions.json": { schema: 3, registry: { npm: { "@rightkit/ci": "0.2.0" }, cargo: {} } } });
+    const { fetch } = mockFetch({ "https://registry.npmjs.org/%40rightkit%2Fci/latest": { version: "0.2.0" } });
+    const entries = await checkSources(repo, manifest([{ kind: "rightkit" }]) as never, { fetch });
+    expect(entries.map((e) => [e.name, e.status])).toEqual([["@rightkit/ci", "current"]]);
+  });
+
   it("reports a missing registry section as a source error", async () => {
-    const repo = mkRepo({ "packages/release/rightkit-versions.json": { schema: 2 } });
+    const repo = mkRepo({ "ci/published-versions.json": { schema: 3 } });
     const entries = await checkSources(repo, manifest([{ kind: "rightkit" }]) as never, { fetch: mockFetch({}).fetch });
     expect(entries[0].error).toMatch(/no npm registry section/);
   });

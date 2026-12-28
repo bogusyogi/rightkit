@@ -36,7 +36,6 @@
 # Legacy CRLF and mixed blobs: their committed bytes are kept as they are (a renormalisation would rewrite audit evidence and plans, a
 # patch whose hunks carry CRLF, and sources nobody has touched since). Git converts nothing here on any host. The list only shrinks:
 # renormalise a file in its own commit and delete its line, and never add one for a new file (eol-policy G04 refuses a new CRLF blob).
-/ci/linux-required.json -text
 /crates/rightkit-crash/Cargo.toml -text
 /crates/rightkit-crash/src/report.rs -text
 /crates/rightkit-daemon/benches/budget.rs -text
@@ -70,9 +69,10 @@
 /swift/RightKitSwift/Sources/RightKitCloudSync/CloudKitSyncTransport.swift -text
 # Shell scripts run under bash on every runner, including Windows: always LF.
 *.sh text eol=lf
+# A published file with both kinds of line ending: it stays as it is.
+r2-upload/direct/templates/install.ps1 -text
 # CI contracts & workflow bytes must match native checkouts & hosted runners.
 /scripts/ci/*.mjs text eol=lf
-/packages/release/local-publish.mjs text eol=lf
 /.github/workflows/*.yml text eol=lf
 # Reviewed registry-consumer recipes are pinned by raw file hash.
 /ci/consumers/** -text
@@ -85,17 +85,14 @@ crates/rightkit-tts-qwen-sys/vendor/** -text
 ax/internal/plugin/schemas/*.json -text
 # Golden files are compared byte for byte with what right-ax writes (LF).
 ax/internal/**/testdata/** -text
-# The ownership fixtures are compared byte for byte with what generate.mjs writes (LF): never convert them.
-packages/release/fixtures/ownership/** -text
+# The ownership fixtures are compared byte for byte (LF): never convert them.
+crates/rightkit-ownership/tests/fixtures/ownership/** -text
 # The EmbeddingGemma 2 export scripts are listed with SHA-256 in their FILES.txt: never convert their line endings.
 scripts/embed-export/** -text
-# The MSIX repair guard is pinned by sha256 in consumers (SwiftRightBridge): always LF, never converted.
-packages/release/msix-repair-guard.ps1 text eol=lf
 # Vendored tauri-runtime-wry (docs/design/tauri-runtime-wry-windows-rc.md): keep upstream bytes, never convert line endings.
 vendor/tauri-runtime-wry/** -text
 # Named npm consumer evidence binds source & recipe bytes across both native hosts.
 /ci/consumers/npm-logs/** text eol=lf
-/ci/consumer-recipes.json text eol=lf
 /ci/approved-artifacts.json text eol=lf
 /ci/consumers/npm/** text eol=lf
 /packages/onboarding/package.json text eol=lf
@@ -108,29 +105,20 @@ vendor/tauri-runtime-wry/** -text
 /packages/tauri-shell/package.json text eol=lf
 /package.json text eol=lf
 /packages/logs/package.json text eol=lf
-/packages/release/package.json text eol=lf
 /packages/logs/README.md text eol=lf
 /packages/logs/src/index.ts text eol=lf
 /packages/logs/src/crash.ts text eol=lf
 /packages/logs/src/recorder.ts text eol=lf
 /crates/rightkit-logs/tests/scrub-parity.v1.json text eol=lf
 /crates/rightkit-logs/benches/workloads.json text eol=lf
-# The npm recipe consumer compares these on-disk bytes with the committed blob on every host (scripts/ci/npm-recipe-consumer.mjs
-# sourceFiles): a CRLF checkout on windows-2025 refused issues-tracker and legal (runs 39893910596, 39893927025).
+# Package manifests check out LF on every host.
 /package.json text eol=lf
 /packages/*/package.json text eol=lf
-/ci/consumer-recipes.json text eol=lf
 /ci/approved-artifacts*.json text eol=lf
-# packages/release ships lock-graph.mjs as a byte-identical copy of scripts/ci/select.mjs (rightkit-gate.test.mjs compares their
-# function sources); a CRLF checkout on windows-2025 made them differ (run 39898066947). Pin the package's sources LF like scripts/ci.
-/packages/release/*.mjs text eol=lf
-# packages/release ships byte-identical copies into packages/build-control-policy/src (rightkit-sync.mjs; the
-# "checked-in consumer copies match" test compares them as text). Both sides must check out LF on every host: pinning
-# only the release side made the Windows copy CRLF and the comparison fail (run 39900606184).
-/packages/release/*.json text eol=lf
+# scripts/ownership/catalog.mjs writes byte copies of the catalog and the published versions into packages/build-control-policy/src.
 /packages/build-control-policy/src/*.mjs text eol=lf
 /packages/build-control-policy/src/*.json text eol=lf
-# Byte-compared with packages/release/rightkit-ownership.json (LF) by rightkit-ownership tests::embedded_catalog_matches_canonical_source.
+# The embedded ownership catalog, written by scripts/ownership/catalog.mjs (LF).
 /crates/rightkit-ownership/catalog/*.json text eol=lf
 # The Right Suite API contract and its projections are compared byte for byte with what scripts/gen-suite-api.mjs
 # writes (LF; deterministic-scans suite-api): never convert them on a Windows checkout.
@@ -138,9 +126,7 @@ vendor/tauri-runtime-wry/** -text
 /crates/rightkit-license/src/suite_api_generated.rs text eol=lf
 /crates/rightkit-license/test-vectors/right-suite-api.v1.json text eol=lf
 /packages/app-update/src/suite-api.generated.ts text eol=lf
-/packages/release/suite-api.generated.mjs text eol=lf
 /swift/RightKitSwift/Sources/RightKitLicense/RightSuiteAPI.generated.swift text eol=lf
 # The shared updater signature vectors and the crate's copy are held byte-identical by a test.
 /contracts/updater-signature-vectors.v1.json text eol=lf
 /crates/rightkit-license/test-vectors/updater-signature-vectors.v1.json text eol=lf
-packages/release/bin/darwin/rightkit-swap binary

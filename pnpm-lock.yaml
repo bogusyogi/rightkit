@@ -192,12 +192,12 @@ importers:
       '@rightkit/ci':
         specifier: workspace:*
         version: link:packages/ci
-      '@rightkit/release':
-        specifier: workspace:*
-        version: link:packages/release
       es-module-lexer:
         specifier: 3.0.4
         version: 3.0.4
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
 
   packages/agent-rpc-client: {}
 
@@ -1614,15 +1614,6 @@ importers:
       vite:
         specifier: ^8.3.4
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
-
-  packages/release:
-    dependencies:
-      '@rightkit/outdated':
-        specifier: workspace:*
-        version: link:../outdated
-      smol-toml:
-        specifier: 1.9.1
-        version: 1.9.1
 
   packages/send-ui:
     devDependencies:

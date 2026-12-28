@@ -49,40 +49,39 @@ reads = [
   ".rightkit-local-build.json", ".rightkit-test-env.json", ".gate.toml", "Cargo.lock",
   "Cargo.toml", "INDEX.md", "Package.swift", "README.md", "characterization", "ci",
   "contracts", "crates", "deny.toml", "desktop-app-template", "docs", "e2e-app",
-  "infrastructure", "legal", "native-artifacts", "owner-fixes", "ownership-approval",
+  "infrastructure", "legal", "native-artifacts", "owner-fixes",
   "package.json", "packages", "pnpm-lock.yaml", "pnpm-workspace.yaml", "release-evidence",
   "rust-toolchain.toml", "scripts", "spikes", "swift", "tasks", "vendor",
 ]
 
 [[check]]
-id = "manifests-and-gate-syntax"
+id = "manifests"
 kind = "node"
-cmd = "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\" && node --check packages/release/gate/go-door.mjs && node --check packages/build-control-policy/src/host-gate.mjs"
-reads = ["package.json", "packages/release/gate/go-door.mjs", "packages/build-control-policy/src/host-gate.mjs"]
+cmd = "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\""
+reads = ["package.json"]
 
 [[check]]
 id = "ci-workflow-contracts"
 kind = "node"
 cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/release-app-workflow.test.mjs"
-reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
+reads = ["scripts", ".github/workflows", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
 
 # The tests of the CI scripts run on what they read (traced): a '!' entry leaves one file out of a folder above it,
 # so a version raise, which changes the feed, the package's version and its changelog, does not run them.
 [[check]]
 id = "ci-script-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/fixture-repo.test.mjs scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-npm-proof.test.mjs scripts/ci/check-live-consumer-contract.test.mjs scripts/ci/test-count.test.mjs scripts/ci/run-rows.test.mjs scripts/ci/asset-consent.test.mjs scripts/ci/packed-consumer.test.mjs scripts/ci/owner-counts-contract.test.mjs scripts/ci/github-read.test.mjs scripts/ci/pack-npm.test.mjs scripts/ci/npm-unit.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/check-systems.test.mjs scripts/ci/linux-feature-rows.test.mjs scripts/ci/check-pack.test.mjs scripts/ci/chrome-linux-sandbox.test.mjs scripts/ci/owner-upload.test.mjs scripts/ci/publish-proof.test.mjs scripts/ci/publish-batch.test.mjs scripts/ci/workflow-job-limits.test.mjs scripts/ci/start-checks.test.mjs scripts/ci/publish-npm-batch.test.mjs scripts/ci/ci-script-contracts.test.mjs scripts/ci/provision-chrome.test.mjs scripts/ci/measure-build.test.mjs scripts/ci/measure-build-workflow.test.mjs scripts/ci/publish-proof-lines.test.mjs"
-reads = ["scripts/ci", ".github/workflows", "packages/release/workflow-yaml.mjs"]
+cmd = "node --test scripts/ci/fixture-repo.test.mjs scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/check-live-consumer-contract.test.mjs scripts/ci/check-systems.test.mjs scripts/ci/chrome-linux-sandbox.test.mjs scripts/ci/workflow-job-limits.test.mjs scripts/ci/ci-script-contracts.test.mjs scripts/ci/provision-chrome.test.mjs scripts/ci/measure-build.test.mjs scripts/ci/measure-build-workflow.test.mjs"
+reads = ["scripts/ci", ".github/workflows", "package.json"]
 
 [[check]]
 id = "ci-release-route-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/push-range.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs"
+cmd = "node --test scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/push-range.test.mjs"
 reads = [
-  "scripts", ".github/workflows", "packages/release", "packages/ci",
+  "scripts", ".github/workflows", "packages/ci",
   "crates/rightkit-chat-bridge/Cargo.toml", "crates/rightkit-hooks/Cargo.toml",
   "crates/rightkit-mesh-ffi/Cargo.toml", "crates/rightkit-web-session/Cargo.toml",
-  "!packages/release/rightkit-versions.json", "!packages/release/package.json", "!packages/release/CHANGELOG.md",
 ]
 
 # The planted-key case: the secret scan refuses a made-up key, and the preflight step really calls it and stops. It has its own
@@ -93,7 +92,7 @@ kind = "node"
 cmd = "node --test scripts/ci/planted-key.test.mjs"
 reads = [
   "scripts/ci/planted-key.test.mjs", "scripts/ci/gate-preflight.mjs", "scripts/ci/secret-scan.mjs",
-  "packages/release/secret-scan.mjs", "scripts/preflight.mjs",
+  "scripts/preflight.mjs", "package.json",
 ]
 
 # What the daily Chrome update may write, restore and commit.
@@ -106,26 +105,20 @@ reads = ["scripts/ci/chrome-update-stage.test.mjs", "scripts/ci/chrome-update.mj
 id = "ci-gate-start"
 kind = "node"
 cmd = "node --test scripts/ci/ci-gate-start.test.mjs"
-reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "ci/shards.json", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
+reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "ci/shards.json"]
 
 # The tests of the CI scripts and of preflight itself that no step started (27 December 2026). They run a file at a time side by side, so a slow file holds up the whole check: split it.
 [[check]]
 id = "repository-script-contracts"
 kind = "node"
-cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test scripts/ci/growth-guards.test.mjs scripts/ci/archive-secret-scan.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/candidate-pins.test.mjs scripts/ci/candidate-source.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/class-a-coverage.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/consume-incomplete.test.mjs scripts/ci/consume.test.mjs scripts/ci/consumer-copies.test.mjs scripts/ci/consumer-recipes.test.mjs scripts/ci/crate-lock-binding.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/fs-native-fixtures.test.mjs scripts/ci/gate-archive-export.test.mjs scripts/ci/gate-plan-selection.test.mjs scripts/ci/gate-qualified-source.test.mjs scripts/ci/gate-ssot-cases.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/hosted/gate-host-e2e.test.mjs scripts/ci/hosted/gate-ssot-diagnostics-e2e.test.mjs scripts/ci/hosted/gate-ssot-native-a-e2e.test.mjs scripts/ci/hosted/gate-ssot-outside-e2e.test.mjs scripts/ci/last-green.test.mjs scripts/ci/license-engine-docs.test.mjs scripts/ci/local-admission.test.mjs scripts/ci/no-live-versions.test.mjs scripts/ci/npm-consumer.test.mjs scripts/ci/npm-recipe-consumer.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/publication-obligations-workspace.test.mjs scripts/ci/publication-obligations.test.mjs scripts/ci/publication-record.test.mjs scripts/ci/publish-admission.test.mjs scripts/ci/publish-pins.test.mjs scripts/ci/publish-route-contract.test.mjs scripts/ci/publish-route.test.mjs scripts/ci/publish-swift.test.mjs scripts/ci/publish.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/qualify-existing-swift.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/registry-consumer.test.mjs scripts/ci/registry-spec.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/release-version-pins.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/reviewed-candidate-local.test.mjs scripts/ci/reviewed-candidate-proof-zip.test.mjs scripts/ci/reviewed-candidate.test.mjs scripts/ci/reviewed-registry-readback.test.mjs scripts/ci/rk-attestation-compat.test.mjs scripts/ci/rk-consumer-stage.test.mjs scripts/ci/rk-npm-admission.test.mjs scripts/ci/rk-npm-preflight.test.mjs scripts/ci/rk-pipeline.test.mjs scripts/ci/rk-preflight-tools.test.mjs scripts/ci/rk-preflight.test.mjs scripts/ci/rk-release-canary-leg.test.mjs scripts/ci/rk-release-canary-leg-run.test.mjs scripts/ci/rk-release-canary-leg-probes.test.mjs scripts/ci/rk-release-canary.test.mjs scripts/ci/rk-routing-integration.test.mjs scripts/ci/rk-routing.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/run-deterministic-scans.test.mjs scripts/ci/scan-receipt.test.mjs scripts/ci/semantic-admission.test.mjs scripts/ci/setup-contract.test.mjs scripts/ci/shards.test.mjs scripts/ci/supplemental-proof.test.mjs scripts/ci/upload-gate-package.test.mjs scripts/ci/upload-npm-digests.test.mjs scripts/ci/watch-checks.test.mjs scripts/ci/workflow-contract-portability.test.mjs scripts/ci/workflow-contract.test.mjs scripts/gen-suite-api.test.mjs scripts/generate-index.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/preflight-offline.test.mjs scripts/swift-root-manifest.test.mjs"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/gate-plan-selection.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/license-engine-docs.test.mjs scripts/ci/no-live-versions.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/publish-swift.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/ci/shards.test.mjs scripts/gen-suite-api.test.mjs scripts/generate-index.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/preflight-offline.test.mjs scripts/swift-root-manifest.test.mjs"
 reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
 
 [[check]]
 id = "build-control-policy-contracts"
 kind = "node"
-cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test packages/build-control-policy/src/*.test.mjs crates/rightkit-agent-server/src/web/client_core.test.mjs"
-reads = ["packages/build-control-policy", "packages/release", "crates/rightkit-agent-server/src/web"]
-
-[[check]]
-id = "gate-admission-stored"
-kind = "node"
-cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
-reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test packages/build-control-policy/src/*.test.mjs crates/rightkit-agent-server/src/web/client_core.test.mjs"
+reads = ["packages/build-control-policy", "scripts/test-support", "ci/published-versions.json", "crates/rightkit-agent-server/src/web"]
 
 [[check]]
 id = "license-vector-contract"
@@ -134,15 +127,9 @@ cmd = "node --test swift/contracts/contracts.test.mjs"
 reads = ["swift/contracts", "swift/RightKitSwift/Tests/RightKitLicenseTests/Contracts", "crates/rightkit-license/test-vectors", "packages/license/test-vectors"]
 
 [[check]]
-id = "ownership-approval-contracts"
-kind = "node"
-cmd = "node --test ownership-approval/adapters/package-manifest.test.mjs ownership-approval/adapters/runtime-environment.test.mjs ownership-approval/adapters/receipt.test.mjs ownership-approval/adapters/public-check-producer.test.mjs ownership-approval/adapters/windows-acl.test.mjs ownership-approval/install-trust.test.mjs ownership-approval/prepare-enrollment.test.mjs"
-reads = ["ownership-approval", "packages/release"]
-
-[[check]]
 id = "infrastructure-contracts"
 kind = "node"
-cmd = "node --test infrastructure/branded-installs/bootstrap-contract.test.mjs infrastructure/branded-installs/repin.test.mjs infrastructure/branded-installs/worker.test.mjs infrastructure/release-preflight/preflight.test.mjs"
+cmd = "node --test infrastructure/branded-installs/bootstrap-contract.test.mjs infrastructure/branded-installs/repin.test.mjs infrastructure/branded-installs/worker.test.mjs infrastructure/release-preflight/preflight.test.mjs infrastructure/server-scripts/server-scripts.test.mjs"
 reads = ["infrastructure"]
 
 [[check]]
@@ -614,10 +601,10 @@ tests = ["go vet ./...", "go test ./..."]
 dir = "r2-upload"
 kind = "go"
 toolchain = "go1.27.5"
-extra_reads = ["packages/release/qa-control-scan.mjs"]
+extra_reads = ["crates/rightkit-qa/src/embedded/mod.rs", "crates/rightkit-control/src/service/session.rs", "crates/rightkit-control/src/pass/verify.rs", "crates/rightkit-tauri-shell/src/devtools.rs"]
 build = [
-  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}"] },
-  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}"] },
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}"] },
 ]
 tests = ["go vet ./...", "go test ./..."]
 
@@ -923,7 +910,7 @@ package = [
 [workspace.platform-ui]
 dir = "packages/platform-ui"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/release/qa-control-scan.mjs", "packages/release/background-process.mjs", "packages/release/release-switch-registry.json"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck", "pnpm run test"]
@@ -1239,17 +1226,6 @@ extra_build = [
 ]
 setup = [{ cmd = "pnpm --dir crates/rightkit-relay-worker install --frozen-lockfile --ignore-scripts --offline", reads = ["crates/rightkit-relay-worker/package.json", "crates/rightkit-relay-worker/pnpm-lock.yaml", "crates/rightkit-relay-worker/pnpm-workspace.yaml"] }]
 
-[workspace.release-package]
-dir = "packages/release"
-kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ci"]
-b = ["node --check bin/rightkit-gate.mjs"]
-tests = ["pnpm run test"]
-package = [
-  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
-  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
-]
-
 [workspace.issues-tracker]
 dir = "packages/issues-tracker"
 kind = "node"
@@ -1417,4 +1393,3 @@ features = "engine-commands"
 
 [workspace.rightkit-shorts]
 features = "engine-commands"
-

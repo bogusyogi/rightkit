@@ -46,8 +46,8 @@ export function sessionDrift(cwd) {
 export function ownershipSessionDecision(input = {}) {
   const cli = fileURLToPath(new URL('./ownership-session-hook-cli.mjs', import.meta.url));
   const additionalContext = [
-    `Look up RightKit ownership with node "${cli}" --lookup release-tooling`,
-    `Replace release-tooling with any capability or package. Use --catalog for all ${catalog.capabilities.length} capabilities.`,
+    `Look up RightKit ownership with node "${cli}" --lookup structured-logging`,
+    `Replace structured-logging with any capability or package. Use --catalog for all ${catalog.capabilities.length} capabilities.`,
     'Check availability before use. Staged versions need verification & declarations alone do not prove integration.',
     sessionDrift(input?.cwd),
   ].filter(Boolean).join('\n');

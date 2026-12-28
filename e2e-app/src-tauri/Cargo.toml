@@ -28,7 +28,7 @@ tauri-plugin-process = "=2.4.0"
 tauri-plugin-updater = "=2.14.1"
 
 # RightKit shared crates: exact registry pins only (no path/git/vendored copies), equal to
-# packages/release/rightkit-versions.json `registry` (the published set). The mandatory owners (ownership-mandatory-set.json,
+# ci/published-versions.json `registry` (the published set). The mandatory owners (scripts/ownership/mandatory-set.json,
 # profile desktop) are all declared in this workspace and wired by the shell, see README "Foundation owners".
 # M1 window host: rightkit-tauri-shell hosts the window (hardened webview, window state, single instance, watchdog). `logs`
 # registers the renderer log commands @rightkit/logs invokes (M15); `license` (with `host-services`) registers the settings,
@@ -59,7 +59,7 @@ rightkit-qa = { path = "../../crates/rightkit-qa", default-features = false, opt
 [features]
 default = []
 # QA and dev only, never in `default`: registers rightkit-qa's control server (launched hidden by `rightkit-qa journeys run`)
-# `right-release` fails any release or update build whose graph or binary carries it.
+# `right-package` refuses a program that carries it.
 # rightkit-qa/wv2-0_39 selects the WebView2 generation of Tauri 2.12 (Windows); macOS ignores it.
 qa-native = ["dep:rightkit-qa", "rightkit-qa/control", "rightkit-qa/wv2-0_39"]
 # Tauri's embedded-frontend mode (`tauri build` selects it). A QA UI build names it too: a hidden run has no dev server.

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-remote-run"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest, output paging and the approved-run engines over a host trait."

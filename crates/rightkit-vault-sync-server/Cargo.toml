@@ -40,8 +40,7 @@ thiserror = "2"
 # wasm32 delegates WebAuthn/HTTP to Cloudflare Workers and pulls zero native runtime crates.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
-rsa = { version = "0.9", default-features = false, features = ["std", "pem", "sha2"] }
-sha2-rsa = { package = "sha2", version = "0.10", features = ["oid"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "io-util"] }
 axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "tokio"] }
 http = { version = "1", optional = true }

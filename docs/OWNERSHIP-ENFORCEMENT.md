@@ -1,6 +1,6 @@
 # RightKit ownership reporting & lookup
 
-`packages/release/rightkit-ownership.json` is the canonical capability catalog.
+`crates/rightkit-ownership/catalog/ownership-catalog.json` is the canonical capability catalog.
 `rightkit-versions.json` supplies registry pins. A value in `npm`, `cargo`, or
 `swift` is reported as registry-pinned by the manifest; staged values are
 reported as staged-unverified. This catalog alone does not independently
@@ -15,7 +15,7 @@ integration must inject this output as context. This lookup reports ownership
 and availability. A declared dependency alone does not establish integration.
 
 The local cross-app report derives core app roots from
-`packages/release/standalone-clone-verify.mjs` and adds configured migration
+the app list of the published `@rightkit/release` and adds configured migration
 roots for CutRight, GenRight, RightSites, & VoiceRight. CodeRight is scanned at
 repository scope to include engine source; Membrane is a separate scan scope at
 `coderight/context/apps/membrane-hub` inside that same Git repository. Report
@@ -83,10 +83,8 @@ agents may edit the file directly.
   `warnings` entry. Every real gate stays: an unexcepted block-tier finding, a malformed exception entry, incomplete
   coverage, a scanner or catalog floor downgrade, an unregistered repository when a protected registry exists, and the
   `trust.json` write guard. With no trust registry on the host at all, the registry and floor checks are skipped with a warning.
-- `right-release ownership-approval` (draft, sign, verify, import) is a retired
-  no-op that prints this pointer. `verifyException` and the native signing path
-  are gone; the approval keys and key log remain only for the unrelated trust
-  machinery below.
+- Signed approvals are gone, with the tools that drafted, signed and enrolled them. The protected trust file and
+  the key log remain only for the trust checks below.
 
 The local scan describes the checkout on the host that produced it. It does
 not establish coverage on another host; run the report on each required host
@@ -151,12 +149,10 @@ dialog; an unattended agent session cannot pass it.
 
 ## Default-deny dependency allowlist
 
-`packages/release/ownership-dependency-allowlist.json` lists approved direct dependencies as
+`packages/build-control-policy/src/ownership-dependency-allowlist.json` lists approved direct dependencies as
 `<ecosystem>:<name>[#git|#path]` (registry is the default kind), per canonical repository identity, plus a small
 `global` list. Seeded from each registered repository's current direct dependencies (all manifest sections of
-`Cargo.toml`, `package.json`, `Package.swift`) with
-`node packages/release/ownership-dependency-allowlist-seed.mjs --workspace <dir> [--write]`; the seed only adds
-approvals and never records block-tier catalog dependencies or RightKit packages.
+`Cargo.toml`, `package.json`, `Package.swift`) by the Node release tool; additions are now made by hand, and never record block-tier catalog dependencies or RightKit packages.
 
 In a guarded repository a new direct dependency is allowed only if it is a RightKit package, a first-party local
 `path`/`workspace` dependency, in that repository's baseline, or in the global list. Known block-tier capability

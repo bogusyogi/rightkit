@@ -11,8 +11,8 @@ npm provenance is off for owned packages (rightkit#1472). This replaces the CI-o
 
 | Registry | Credential | Where it lives | Created by | Used by |
 |---|---|---|---|---|
-| npm (`@rightkit/*`) | Granular access token, `@rightkit` scope, publish rights, 2FA bypass | macOS Keychain, generic password `npm-rightkit-publish` (login keychain, account `adrdsouza`) | Adrian | `right-release publish-local npm` |
-| npm (`@rightkit/*`), Dell | The account's own npm sign-in (`npm login`; `npm whoami` answers `adrdsouza`) | `C:\Users\adrds\.npmrc` (the account's profile folder, found with `os.userInfo()`, not `$HOME`) | Adrian | `right-release publish-local npm` on Windows (gate 0.6.80 or later, rightkit#1714) |
+| npm (`@rightkit/*`) | Granular access token, `@rightkit` scope, publish rights, 2FA bypass | macOS Keychain, generic password `npm-rightkit-publish` (login keychain, account `adrdsouza`) | Adrian | `right-publish npm` |
+| npm (`@rightkit/*`), Dell | The account's own npm sign-in (`npm login`; `npm whoami` answers `adrdsouza`) | `C:\Users\adrds\.npmrc` (the account's profile folder, found with `os.userInfo()`, not `$HOME`) | Adrian | `right-publish npm` |
 | crates.io | Registry token | macOS Keychain, through cargo's credential provider (`~/.cargo/config.toml`: `global-credential-providers = ["cargo:macos-keychain"]`; service `cargo-registry:https://github.com/rust-lang/crates.io-index`) | Adrian (`cargo login`) | `cargo publish` on the Mac |
 
 Neither token is ever printed, passed on a command line or written to a file. On the Mac the publisher reads the npm token inside its own
@@ -21,45 +21,30 @@ never reads a token: npm reads the account's own sign-in file, passed as `--user
 a token with 2FA bypass, npm asks for a one-time code and the publish stops there; then store the granular `@rightkit` publish token in
 that file once (`npm config set //registry.npmjs.org/:_authToken <token> --location user`, typed by Adrian).
 
-### The gate package
-
-`@rightkit/release` is published only as the archive its acceptance run admitted (GATE-CONTRACT NN31), so its route is:
-1. Mac: packaging runs through `right-release` (the door has no `--to package` or `--unit`; it takes `--to check`, `compile` or `ci`); it packs it with its Developer-ID-signed `bin/darwin/rightkit-swap`.
-2. Dell: `rustright-install trusted-gate --version <v> --from-archive <tgz> ...` stages that file as a candidate; the acceptance run
-   (`app-acceptance-run.mjs` on HeardRight, CodeRight and Pulse, which writes `app-verdict.json`) tests it.
-3. Mac: `right-release publish-local npm --package @rightkit/release --commit <sha> --archive <tgz>` with `RK_GATE_CONTRACT_RECEIPT`
-   naming the acceptance result; the guard refuses any other file before a credential is used.
-`--from-archive` is RustRight's (branch `gate/trusted-gate-from-archive`, landing with the next RustRight release); until it lands the
-Dell stages from a CI run (`--from-run`).
-
 ### Who does what
 
 - **Adrian** has given standing approval for RightKit publishing and is not asked per release. He types nothing in a terminal; the npm
   token's 2FA bypass is what makes that possible. A plain `npm publish` under his own npm login needs his one-time code (his account
   requires 2FA for writes), so it is not the route.
-- **The agent** builds the release commit, runs preflight and Class A on it, pushes with `[skip ci]`, runs the publisher, and reports
+- **The agent** builds the release commit, builds it through `gate`, pushes with `[skip ci]`, runs the publisher, and reports
   package, version and commit afterwards.
 
 ### npm, step by step
 
 ```bash
-node packages/release/cli/right-release.mjs publish-local npm --package @rightkit/<name> --commit <sha>
+right-publish npm --commit <sha> --check @rightkit/<name>
+right-publish npm --commit <sha> @rightkit/<name>
 ```
 
-It refuses unless the commit is on `origin/main`, runs the gate's Class A for the package on that exact commit, and refuses a version
-already on npm. It then exports the package folder from the commit, packs it, publishes with `--provenance=false`, and fails unless the
-registry's shasum equals the packed tarball's. Check that the token still works, without publishing (prints the username and a count):
-
-```bash
-node packages/release/cli/right-release.mjs publish npm --check-auth
-```
+What it checks is in [its README](../right-publish/README.md). `--check` publishes nothing.
 
 ### Crates
 
-The crates.io token is in place, and the local cargo route comes next (`publish-local cargo`, same steps: pushed commit, gate on that
-commit, then `cargo publish` in dependency order, then a registry read-back), on either local host. On the Mac it reads the token from
-the Keychain itself; on the Dell cargo's `wincred` provider must hold it (not verified, rightkit#1559). The standing approval above
-covers it.
+```bash
+right-publish crates --commit <sha> rightkit-<name>
+```
+
+On the Mac the token comes from the Keychain; on the Dell from the account's own `cargo login` (not verified, rightkit#1559). The standing approval above covers it.
 
 ## The CI route (not in use since 2026-11-03)
 

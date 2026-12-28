@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Refreshes packages/release/rightkit-versions.json `registry` (and its byte copy in build-control-policy) from the registries
+// Refreshes ci/published-versions.json `registry` (and its byte copy in build-control-policy) from the registries
 // themselves: npm for `registry.npm`, crates.io for `registry.cargo`. The record had been edited by hand in release commits, so
 // it fell behind (it said @rightkit/release 0.6.104 while npm had 0.6.118). Run after a publish; commit the result.
 //   node scripts/refresh-registry-record.mjs [--check] [--only <name>]...
@@ -8,10 +8,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { cargoIndexLatest } from "../packages/release/cargo-registry-readback.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const RECORD = path.join(root, "packages/release/rightkit-versions.json");
+export const RECORD = path.join(root, "ci/published-versions.json");
 export const COPY = path.join(root, "packages/build-control-policy/src/ownership-session-versions.json");
 
 const semver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -20,6 +19,23 @@ export function npmLatest(name, run = spawnSync) {
   if (r.status !== 0) return { error: String(r.stderr || r.stdout || `pnpm view exited ${r.status}`).trim().split("\n").pop() };
   const v = JSON.parse(String(r.stdout));
   return semver.test(v) ? { version: v } : { error: `pnpm view returned ${JSON.stringify(v)}` };
+}
+/** The highest stable, unyanked version in a crate's index file; null when it has none. */
+export function newestStable(indexText) {
+  const stable = indexText.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line))
+    .filter((record) => !record.yanked && /^\d+\.\d+\.\d+(\+|$)/.test(record.vers)).map((record) => record.vers);
+  const parts = (version) => version.split("+")[0].split(".").map(Number);
+  return stable.sort((a, b) => { const [x, y] = [parts(a), parts(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; }).at(-1) ?? null;
+}
+/** Reads the index CDN, not crates.io/api: the API answers 429 when every crate is asked in one run. */
+async function cargoIndexLatest(name, get) {
+  if (!/^[a-z0-9_-]{4,}$/i.test(name)) throw new Error(`invalid crate name: ${name}`);
+  const lower = name.toLowerCase();
+  const url = `https://index.crates.io/${lower.slice(0, 2)}/${lower.slice(2, 4)}/${lower}`;
+  const response = await get(url, { headers: { accept: "text/plain", "user-agent": "refresh-registry-record" }, signal: AbortSignal.timeout(15_000) });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  return newestStable(await response.text());
 }
 export async function cratesLatest(name, get = fetch) {
   try {

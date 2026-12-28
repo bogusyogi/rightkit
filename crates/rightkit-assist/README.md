@@ -6,7 +6,7 @@ Not published (0.1.0, unreleased). Written, not yet compiled.
 
 ## The name
 
-`rightkit-assist` is a proposal; the final name is Adrian's. The name is in one place: `Cargo.toml` (`name`, and `[lib] name` beside it) and the directory. No source file spells it (`rightkit_assist::NAME` reads it back). To rename: the directory, those two manifest lines, the entries in `packages/release/rightkit-versions.json` and `Cargo.lock`, then regenerate `INDEX.md`.
+`rightkit-assist` is a proposal; the final name is Adrian's. The name is in one place: `Cargo.toml` (`name`, and `[lib] name` beside it) and the directory. No source file spells it (`rightkit_assist::NAME` reads it back). To rename: the directory, those two manifest lines, the entries in `ci/published-versions.json` and `Cargo.lock`, then regenerate `INDEX.md`.
 
 ## Modules
 

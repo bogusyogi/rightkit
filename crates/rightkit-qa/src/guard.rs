@@ -73,7 +73,7 @@ pub struct ContractInput<'a> {
 const QA_NATIVE_GATES: [&str; 1] = [r#"#[cfg(feature="qa-native")]"#];
 
 /// Feature items that switch on rightkit-tauri-shell developer inspection. None may be reachable from
-/// `default`: a release build must never contain it (`packages/release` refuses it as well).
+/// `default`: a release build must never contain it (right-upload refuses it as well).
 const DEV_INSPECT_FEATURES: [&str; 6] = [
     "dev-inspect",
     "rightkit-tauri-shell/dev-inspect",
@@ -526,7 +526,7 @@ pub struct AppContract<'a> {
 }
 
 /// Selector classes of `switches.json` that a release build must not contain
-/// (`packages/release/release-switch-scan.mjs`: S1 test activation, S2 authority or identity,
+/// (S1 test activation, S2 authority or identity,
 /// S3 executable, library or model, S4 state or data root). The release binary scan proves a
 /// name of these classes absent from shipped binaries; S5 and S6 names are allowed to ship.
 const RELEASE_FORBIDDEN_CLASSES: [&str; 4] = ["S1", "S2", "S3", "S4"];

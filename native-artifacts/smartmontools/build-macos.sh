@@ -6,7 +6,7 @@
 #   build-macos.sh build --source <smartmontools-7.5.tar.gz> --work <empty dir> --out <dir>
 #       Verify the pinned source sha256, configure minimally, build smartctl only, strip, and
 #       write <out>/smartctl (UNSIGNED) plus <out>/smartctl.evidence.json. Signing is separate:
-#       node packages/release/sign-macos.mjs --receipt <receipt.json> <out>/smartctl
+#       codesign --force --options runtime --timestamp --sign "Developer ID Application" <out>/smartctl
 #
 # Pin: smartmontools 7.5, https://github.com/smartmontools/smartmontools/releases/download/RELEASE_7_5/smartmontools-7.5.tar.gz
 # Observed sha256 equals nothing upstream publishes directly; upstream publishes md5 + OpenPGP .asc,

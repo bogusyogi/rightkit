@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { resolveManagedRoots } from '../../release/managed-roots.mjs';
+import { resolveManagedRoots } from './managed-roots.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';

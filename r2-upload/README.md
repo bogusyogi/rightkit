@@ -76,13 +76,58 @@ signing and written again after it.
 The Windows installer template and its shared hooks are inside the tool (`pack/templates`). An app sets no `template`, and its own hooks file
 includes the shared ones as `!include "$%RIGHT_PACKAGE_TEMPLATES%\nsis-app-hooks.nsh"`.
 
-On Windows, Tauri makes the installer in `project`, the folder with `src-tauri` in it, which must be at the commit the program was built
+On Windows, Tauri makes the installer in `project`, the folder that holds `tauri.conf.json` or `src-tauri/tauri.conf.json`, which must be at the commit the program was built
 from. Tauri has the program, its sidecars, the uninstaller and the installer signed by `right-package sign FILE`. A sidecar that is not signed
 yet is signed where it is. The tool then checks that the uninstaller was signed, and that the program inside the installer is ours. The
 Azure signing account comes from the `AZURE_*` variables. The updater key is in the Credential Manager, which Windows does not open over SSH.
 
 On a Mac the certificate, Apple sign-in (`apple-dev-notary`) and updater key come from the keychain. A CI job adds the certificate to a
 keychain and sets `APPLE_API_KEY_PATH`, `APPLE_API_KEY`, `APPLE_API_ISSUER` and `TAURI_SIGNING_PRIVATE_KEY` from secrets.
+
+## Programs that are in no app
+
+```
+right-package sign PROGRAM...        on a Mac: Developer ID, hardened runtime, timestamp; on Windows: Azure. Signs in place and reads it back
+right-package notarize PROGRAM...    on a Mac: one request to Apple for all of them, and waits for the answer
+```
+
+Apple's answer cannot be stapled to a program that is in no app: a Mac asks Apple when it opens one.
+
+## Windows packages (MSIX)
+
+For an app that Tauri does not package, such as a Swift one. On Windows:
+
+```
+right-package msix --from FOLDER --out FOLDER right-msix.json               signs, packs and signs the package
+right-package msix --unsigned --from FOLDER --out FOLDER right-msix.json    makes it to be signed later; Windows does not install it
+right-package msix --repair-guard FILE                                      the script that finishes an interrupted update
+```
+
+It takes the files in `--from`, adds the libraries they need from `searchDirs`, and refuses a library it finds nowhere, a program for another
+processor, a console program and QA code. `--out` then holds the `.msix`, the `.appinstaller` through which Windows updates the app, and
+`msix-seal.json` with the hash of every file. `settings` in `msix/msix_test.go` shows the settings.
+
+# right-direct
+
+Makes a release that people install from GitHub with one command, such as Gate's. It uploads nothing.
+
+```
+right-direct make --commit SHA --version X.Y.Z --native FOLDER --out FOLDER right-direct.json    on Windows
+right-direct sign --key-stdin --out FOLDER right-direct.json                                     on a Mac
+```
+
+1. Sign the Mac programs with `right-package sign`, and `gate.exe` on Windows. `notarize` can run beside the next steps.
+2. `make` reads `FOLDER/<target>/`, where a target is such as `macos-arm64`. It refuses a missing, unsigned or QA program, then writes the
+   archives, `checksums.json`, `release-manifest.json`, its signed Windows catalog, `install.sh` and `install.ps1`.
+3. `sign` checks every file against the manifest, and the Mac programs with `codesign`. Then it writes `release-manifest.sig`. The private
+   key comes in on standard input and goes nowhere else.
+4. Wait for Apple's yes, then upload every file in the folder.
+
+`testdata/right-direct.json` in `direct` shows the settings; all are required.
+
+The manifest and the installers are the ones published with Gate 0.6.39, to the byte: saved installers read them, so a test compares them.
+`install.ps1` accepts only the certificate that signed its own release, so it is made anew each time. Each archive has a provenance and an SBOM
+file because the installers stop without them. They name the archive, its hash and the commit; they do not list the modules inside.
 
 # In CI
 

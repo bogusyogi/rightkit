@@ -131,11 +131,11 @@ GENRIGHT_QA = "1"
 - **Doctests.** `cargo test --no-run` builds none and cannot run them. Run `cargo test --doc` in the broker (short) or not at all.
 - **`cargo run` binaries** (CodeRight's `coderight-qa` runner). This command runs test executables. Those E2E binaries go to `rightkit-qa journeys run` (ADR-0001) or need a `--bin` mode that does not exist yet.
 - **Windows and macOS.** The Windows Job Object, the macOS watchdog and file-redirected stdio on Windows come from `rightkit-child-process` and were not exercised on this cloud (Linux) host. The integration tests in `tests/run_tests.rs` run on every host and are the check; the Unix-only ones are marked.
-- **Wiring `right-release test`.** A `cargo` suite kind in `packages/release/test-command.mjs` that calls this command is a follow-up (A-13 fix text).
+- **Wiring `right-release test`.** A `cargo` suite kind in `right-release test` that calls this command is a follow-up (A-13 fix text).
 
 ## Check rule G22 (`e2e-under-cargo-test`)
 
-For the integrator, to add to `packages/release/app-check.mjs` (which `scripts/preflight.mjs` calls). The rule text, the detection heuristic and the fixtures below were run as a throwaway prototype over the nine app checkouts (see "Measured").
+For the integrator, to add to `scripts/ci/source-rules.mjs` (which `scripts/preflight.mjs` calls). The rule text, the detection heuristic and the fixtures below were run as a throwaway prototype over the nine app checkouts (see "Measured").
 
 C4-13 calls this rule G24; the plan and A-13 number it G22, and G23 (mandatory set) and G24 (exception ledger) are taken. Use G22.
 

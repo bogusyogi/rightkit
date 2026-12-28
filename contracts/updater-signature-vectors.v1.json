@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared by rightkit-license (suite_api::signature_key_id), @rightkit/app-update (updaterKeyIdOfSignature) and @rightkit/release (updaterSignatureKeyId). Every signature is the base64 of a four-line minisign .sig file as a Tauri latest.json carries it; keyId is the 16 upper-case hex digits it must name, or null when all three readers must refuse it. The key bytes are not real signatures: only the format and the key id are read. A copy lives under crates/rightkit-license/test-vectors/ and a test holds the two byte-identical.",
+  "_comment": "Shared by rightkit-license (suite_api::signature_key_id) and @rightkit/app-update (updaterKeyIdOfSignature). Every signature is the base64 of a four-line minisign .sig file as a Tauri latest.json carries it; keyId is the 16 upper-case hex digits it must name, or null when both readers must refuse it. The key bytes are not real signatures: only the format and the key id are read. A copy lives under crates/rightkit-license/test-vectors/ and a test holds the two byte-identical.",
   "schema": "updater-signature-key-id.v1",
   "cases": [
     {

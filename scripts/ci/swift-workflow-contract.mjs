@@ -60,7 +60,7 @@ export function assertSwiftDoc(doc) {
   // Order in verify: checkout, node, pnpm, install (preflight loads smol-toml; no lifecycle scripts), preflight (P1: before anything compiles), contract, guards, qualify (the compile), describe.
   assert.deepEqual(verify.steps[2], PNPM_STEP);
   keys(verify.steps[3], ["name", "run"]);
-  assert.equal(verify.steps[3].run, "pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts", "the install runs no lifecycle script");
+  assert.equal(verify.steps[3].run, "pnpm install --filter rightkit-shared --frozen-lockfile --ignore-scripts", "the install runs no lifecycle script");
   keys(verify.steps[4], ["name", "run"]);
   assert.equal(verify.steps[4].run, 'node scripts/preflight.mjs --commit "$GITHUB_SHA"', "preflight runs first, on exactly the checked-out commit");
   assert.deepEqual(verify.steps[5], { name: "Check this workflow's own contract", run: "node scripts/ci/swift-workflow-contract.mjs" });

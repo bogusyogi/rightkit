@@ -197,7 +197,7 @@ export function reach(lock, name, memo = new Map()) {
  * compiles all live under its directory: a change there is a change to that crate.
  * `test`: a file under the crate's directory (or one of its `paths`, or a listed shared input) changed, or its gate config changed.
  * `check`: `dependents(test)` names it: it path-depends on a `test` crate, transitively, and must still compile. `dependents` comes from
- * packages/release/crate-workspaces.mjs reverseDependents over the manifests' path dependencies (injected: this file reads nothing).
+ * scripts/ci/crate-workspaces.mjs reverseDependents over the manifests' path dependencies (injected: this file reads nothing).
  */
 export function selectRust({ changedPaths, members, dependents = () => new Set(), configChanged = new Set(), all = false }) {
   const names = members.map((m) => m.name).sort();
@@ -240,9 +240,6 @@ export function selectNpm({ changedPaths, packages, all = false, lockImporters =
   const covered = new Set([lockCovered && "pnpm-lock.yaml", workspaceCovered && "pnpm-workspace.yaml"]);
   refuseGlobalExpansion(changedPaths.filter((p) => !covered.has(p)), NPM_GLOBAL, "npm");
   const selected = new Set(packages.filter((pkg) => changedPaths.some((p) => !inert(p) && under(p, pkg.dir)) || (lockCovered && lockImporters.dirs.has(pkg.dir))).map((p) => p.name));
-  if (changesCiHarness(changedPaths) && packages.some((p) => p.name === "@rightkit/release")) {
-    selected.add("@rightkit/release");
-  }
   for (let grew = true; grew;) {
     grew = false;
     for (const pkg of packages) {
@@ -334,7 +331,7 @@ const BUILD_NAME = /^(?:@[a-z0-9][a-z0-9._-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,63}$
  * selects the package and its workspace dependency closure), in dependency order, one at a time. Nothing
  * outside that closure is built, so an unrelated package that does not build cannot block a publish.
  *
- * `--if-present` lets a selected package without a `build` script pass (a plain-JS unit such as @rightkit/release,
+ * `--if-present` lets a selected package without a `build` script pass (a plain-JS unit such as @rightkit/ci,
  * whose closure may hold no `build` script at all, otherwise fails with ERR_PNPM_RECURSIVE_RUN_NO_SCRIPT and
  * nothing can be packed); a `build` script that exists and fails still fails the run. It goes before `run`:
  * pnpm forwards options placed after the script name to the script itself.

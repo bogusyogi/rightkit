@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.12
+
+- The embedded catalog no longer lists the Node release tool, which left the repository; `scripts/ownership/catalog.mjs` writes the catalog in this crate directly. (bogusyogi/rightkit#2960)
+- Security: `rsa` 0.10, which fixes RUSTSEC-2023-0071. This crate only verifies signatures, so it was not exposed. Fixed PSS and PKCS#1 v1.5 signatures from OpenSSL are now a test.
+
 ## 0.4.11
 
 - The embedded catalog has an owner for `rightkit-relay-worker`.

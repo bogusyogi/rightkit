@@ -137,7 +137,7 @@ Iframes: inspection of an iframe alone cannot be granted. On both platforms the 
 - Every app: nothing to call. Do not enable Tauri's `devtools` feature, do not use `Devtools::*` (removed), do not create webviews with `.devtools(true)`.
 - An app that created webviews itself: they pass through `on_webview_ready` like any other and are denied.
 - Release-authorized hosts only: enable `content-devtools`, `devtools_policy(ContentOnly)`, register each content webview, declare an application ACL manifest in `build.rs`, scope its capabilities with `webviews` (not `windows`) and set `"devtools": "content-only"` in its `right-release` config.
-- `right-release` refuses `devtools` in a release or update build for any app that is not allow-listed (`packages/release/devtools-policy.json`).
+- Only an app Adrian has allow-listed may ship `devtools`.
 
 ### Development builds
 
@@ -546,7 +546,7 @@ let cold = rightkit_tauri_shell::open_url::current_urls(); // arrived before any
 
 ## Runtime budget
 
-Generated from `runtime-budget.json`; edit that file, then run `node packages/release/runtime-budgets.mjs sync <crate-dir>`.
+Generated from `runtime-budget.json`; change both together.
 
 - Resident memory ceiling: 119.0 MiB.
 - CPU ceiling (idle, steady state): 1%.

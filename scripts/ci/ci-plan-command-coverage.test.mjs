@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { evidenceVerdict, requiredShardCommands } from "./shards.mjs";
 import { TEST_COMMAND } from "./test-results.mjs";
-import { hostTarget, oneOutput } from "../../packages/release/cross-targets.mjs";
+import { hostTarget, oneOutput } from "./cross-targets.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SHA = "a".repeat(40);
