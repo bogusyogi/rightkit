@@ -12,6 +12,8 @@ import { parseWranglerToml, WORKER_SOURCES } from '../scripts/build-dist.mjs';
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const PKG_DIR = resolve(TEST_DIR, '..');
 const REPO_ROOT = resolve(PKG_DIR, '..', '..');
+// A registry crate's source under any Cargo home but the /cargo that the build writes, or a home folder.
+const LOCAL_PATH = /(?<!\/cargo)\/registry\/src\/|\/(?:Users|home|Volumes)\/[\w.-]+\//;
 
 function walkFilesSorted(dir, prefix = '') {
   const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -84,6 +86,7 @@ test('packed tarball unpacks current dist/ and matches manifest.json hashes and 
         const actualSha = createHash('sha256').update(data).digest('hex');
         assert.equal(actualSha, file.sha256, `sha256 mismatch for ${source.key}/${file.path}`);
         listed.set(file.path, file.sha256);
+        assert.doesNotMatch(data.toString('latin1'), LOCAL_PATH, `a folder of the building machine is in ${source.key}/${file.path}`);
       }
 
       for (const req of ['index.js', 'index_bg.js', 'index_bg.wasm']) {
