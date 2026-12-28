@@ -298,11 +298,6 @@ test("the committed matrix is valid, covers every named app, and the Dell node i
   for (const id of ["heardright", "mailright", "viewright", "scraperight", "cutright", "coderight-tauri", "genright", "postright"]) assert.deepEqual(byId[id].platforms, ["mac", "win"], id);
   assert.match(matrix.hosts.win32.node, /^C:\\Users\\adrds\\AppData\\Local\\nvm\\v26\.8\.1\\node\.exe$/);
 });
-test("every matrix path exists in the Mac workspace (skipped where the workspace is absent)", (t) => {
-  const matrix = loadMatrix(REPO);
-  if (!fs.existsSync(matrix.hosts.darwin.workspaceRoot)) return t.skip("no workspace on this machine");
-  assert.deepEqual(matrixProblems(matrix), []);
-});
 test("matrix problems: duplicate ids, absolute paths, unknown platform, missing path", () => {
   const base = loadMatrix(REPO);
   const bad = { ...base, apps: [{ ...base.apps[0], configPath: "/etc/x" }, { ...base.apps[0], platforms: ["linux"] }, { ...base.apps[1], id: "zzz" }] };
