@@ -4844,7 +4844,10 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 self.throttle_ip("owner_claim", client_ip, CLAIM_IP_PER_MIN, now_ms)
                     .await?;
                 if self.config.enrolment_claim_secret.is_some() {
-                    verify_claim_secret(authorization, self.config.enrolment_claim_secret.as_deref())?;
+                    verify_claim_secret(
+                        authorization,
+                        self.config.enrolment_claim_secret.as_deref(),
+                    )?;
                 } else if self.config.owner_root_sign_key.is_none() {
                     verify_claim_secret(authorization, None)?;
                 }
@@ -13985,7 +13988,10 @@ mod tests {
         }));
         assert_eq!(h_before.status, 200);
         let h_before_json: serde_json::Value = serde_json::from_slice(&h_before.body)?;
-        assert_eq!(h_before_json.get("claimed"), Some(&serde_json::json!(false)));
+        assert_eq!(
+            h_before_json.get("claimed"),
+            Some(&serde_json::json!(false))
+        );
 
         // 2. Stranger with valid Ed25519 self-signed root entry is refused with 403 owner_key_mismatch.
         let stranger_root = RosterEntry::bootstrap("mallory", &stranger);
@@ -14022,7 +14028,10 @@ mod tests {
         assert_eq!(ok_res.status, 201);
         let ok_json: serde_json::Value = serde_json::from_slice(&ok_res.body)?;
         assert_eq!(ok_json.get("outcome"), Some(&serde_json::json!("claimed")));
-        assert!(ok_json.get("token").and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty()));
+        assert!(ok_json
+            .get("token")
+            .and_then(|v| v.as_str())
+            .is_some_and(|t| !t.is_empty()));
 
         // 4. After claim, GET /v2/sync/health reports claimed: true.
         let h_after = block_on(svc.handle_request(HttpRequest {

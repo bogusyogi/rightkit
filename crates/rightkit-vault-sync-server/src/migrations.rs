@@ -210,14 +210,22 @@ mod tests {
         ";
         let stmts = split_sql_statements(sql);
         assert_eq!(stmts.len(), 3);
-        assert!(stmts.first().is_some_and(|s| s.starts_with("CREATE TABLE foo")));
-        assert!(stmts.get(1).is_some_and(|s| s.starts_with("CREATE INDEX idx_foo")));
-        assert!(stmts.get(2).is_some_and(|s| s.starts_with("CREATE TRIGGER trg_foo") && s.contains("END")));
+        assert!(stmts
+            .first()
+            .is_some_and(|s| s.starts_with("CREATE TABLE foo")));
+        assert!(stmts
+            .get(1)
+            .is_some_and(|s| s.starts_with("CREATE INDEX idx_foo")));
+        assert!(stmts
+            .get(2)
+            .is_some_and(|s| s.starts_with("CREATE TRIGGER trg_foo") && s.contains("END")));
     }
 
     #[test]
     fn detects_unique_constraint_errors() {
-        assert!(is_unique_constraint_error("UNIQUE constraint failed: _rk_migrations.id"));
+        assert!(is_unique_constraint_error(
+            "UNIQUE constraint failed: _rk_migrations.id"
+        ));
         assert!(!is_unique_constraint_error("no such table: zones"));
     }
 }

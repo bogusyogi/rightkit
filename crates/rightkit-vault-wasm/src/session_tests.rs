@@ -629,12 +629,27 @@ fn prepare_owner_claim_uses_rust_root_key_and_is_idempotent_across_retries() -> 
         .ok_or("missing deviceKeys")?
         .to_string();
 
-    ensure(sign_key.len() == 64, "ownerRootSignKey must be 64 hex chars")?;
+    ensure(
+        sign_key.len() == 64,
+        "ownerRootSignKey must be 64 hex chars",
+    )?;
     let entry: Value = serde_json::from_str(entry_json)?;
-    ensure(entry.get("seq") == Some(&json!(1)), "root entry seq must be 1")?;
-    ensure(entry.get("account") == Some(&json!(account)), "entry account mismatch")?;
-    ensure(entry.get("device") == Some(&json!(device_id)), "entry device mismatch")?;
-    ensure(entry.get("sign_key") == Some(&json!(sign_key)), "entry sign_key mismatch")?;
+    ensure(
+        entry.get("seq") == Some(&json!(1)),
+        "root entry seq must be 1",
+    )?;
+    ensure(
+        entry.get("account") == Some(&json!(account)),
+        "entry account mismatch",
+    )?;
+    ensure(
+        entry.get("device") == Some(&json!(device_id)),
+        "entry device mismatch",
+    )?;
+    ensure(
+        entry.get("sign_key") == Some(&json!(sign_key)),
+        "entry sign_key mismatch",
+    )?;
 
     // Re-running with the stored sealed deviceKeys MUST reuse the exact same root signing key.
     let second_json = s
@@ -656,7 +671,10 @@ fn prepare_owner_claim_uses_rust_root_key_and_is_idempotent_across_retries() -> 
 
     // Half-pair arguments MUST be refused rather than silently minting fresh keys.
     ensure(
-        s.core.prepare_owner_claim(Some(device_id), None).err().map(|e| e.code())
+        s.core
+            .prepare_owner_claim(Some(device_id), None)
+            .err()
+            .map(|e| e.code())
             == Some(Code::Invalid),
         "deviceId without deviceKeys was not refused",
     )?;
@@ -669,7 +687,10 @@ fn prepare_owner_claim_uses_rust_root_key_and_is_idempotent_across_retries() -> 
         "deviceKeys without deviceId was not refused",
     )?;
     ensure(
-        s.core.prepare_owner_claim(Some(""), Some("")).err().map(|e| e.code())
+        s.core
+            .prepare_owner_claim(Some(""), Some(""))
+            .err()
+            .map(|e| e.code())
             == Some(Code::Invalid),
         "empty strings were not refused",
     )

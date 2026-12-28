@@ -6637,10 +6637,12 @@ mod tests {
             "0007_deployment_secrets.sql",
         ]
         .iter()
-        .map(|name| -> core::result::Result<(String, String), Box<dyn std::error::Error>> {
-            let sql = std::fs::read_to_string(migrations_dir.join(name))?;
-            Ok(((*name).to_owned(), sql))
-        })
+        .map(
+            |name| -> core::result::Result<(String, String), Box<dyn std::error::Error>> {
+                let sql = std::fs::read_to_string(migrations_dir.join(name))?;
+                Ok(((*name).to_owned(), sql))
+            },
+        )
         .collect::<core::result::Result<_, _>>()?;
 
         let temp = TempDbDir::new("simultaneous-first-requests")?;
@@ -6663,10 +6665,8 @@ mod tests {
                 let exec = SqliteBatchExecutor {
                     conn: Mutex::new(conn),
                 };
-                let pairs: Vec<(&str, &str)> = migs
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_str()))
-                    .collect();
+                let pairs: Vec<(&str, &str)> =
+                    migs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
 
                 // Synchronize both threads right before their first-start migration + secret bootstrap.
                 b.wait();
@@ -6711,7 +6711,9 @@ mod tests {
             verify_conn.query_row("SELECT COUNT(*) FROM _rk_migrations", [], |r| r.get(0))?;
         assert_eq!(mig_count, 7);
         let secret_count: i64 =
-            verify_conn.query_row("SELECT COUNT(*) FROM v2_deployment_secrets", [], |r| r.get(0))?;
+            verify_conn.query_row("SELECT COUNT(*) FROM v2_deployment_secrets", [], |r| {
+                r.get(0)
+            })?;
         assert_eq!(secret_count, 1);
 
         // Verify Wrangler `d1_migrations` takeover adopts existing IDs and only runs remaining ones.
@@ -6724,7 +6726,10 @@ mod tests {
             )?;
             for (name, sql) in migration_files.iter().take(6) {
                 conn.execute_batch(sql)?;
-                conn.execute("INSERT INTO d1_migrations (name) VALUES (?1)", params![name])?;
+                conn.execute(
+                    "INSERT INTO d1_migrations (name) VALUES (?1)",
+                    params![name],
+                )?;
             }
             let exec = SqliteBatchExecutor {
                 conn: Mutex::new(conn),
@@ -6734,7 +6739,10 @@ mod tests {
                 .map(|(k, v)| (k.as_str(), v.as_str()))
                 .collect();
             let newly_applied = block_on(run_migrations_once(&exec, &pairs, 1_700_000_000_010))?;
-            assert_eq!(newly_applied, 1, "only 0007_deployment_secrets.sql should run after wrangler takeover");
+            assert_eq!(
+                newly_applied, 1,
+                "only 0007_deployment_secrets.sql should run after wrangler takeover"
+            );
         }
 
         let store = SqliteSyncStore::open(&db_path)?;

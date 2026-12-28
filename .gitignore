@@ -38,3 +38,5 @@ Switzer*.woff2
 Switzer*.[ot]tf
 GeneralSans*.woff2
 GeneralSans*.[ot]tf
+# One person's Claude Code settings; Linux git on the Dell has no global rule for it.
+.claude/settings.local.json

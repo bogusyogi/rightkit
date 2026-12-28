@@ -775,9 +775,10 @@ impl Core {
                     .map_err(|_| CoreError::format("The stored device keys are not readable."))?;
                 let plain = open_device_keys(root.expose(), &account, dev_id, &envelope)
                     .ok_or_else(|| CoreError::format("The stored device keys do not open."))?;
-                let seeds = Zeroizing::new(<[u8; 64]>::try_from(plain.as_slice()).map_err(|_| {
-                    CoreError::format("The stored device keys are not well formed.")
-                })?);
+                let seeds =
+                    Zeroizing::new(<[u8; 64]>::try_from(plain.as_slice()).map_err(|_| {
+                        CoreError::format("The stored device keys are not well formed.")
+                    })?);
                 let (sign_seed, enc_seed) = seeds_of(&seeds)?;
                 let keys = DeviceKeys::from_seeds(sign_seed, enc_seed)
                     .map_err(|_| CoreError::internal())?;

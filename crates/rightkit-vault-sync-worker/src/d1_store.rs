@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::migrations::EMBEDDED_MIGRATIONS;
 use async_trait::async_trait;
 use js_sys::Uint8Array;
 use rightkit_vault_sync::{
@@ -26,7 +27,6 @@ use rightkit_vault_sync_server::{
     ZoneSavePolicy, ZoneSavePrefetch, ZoneWriteOutcome, CREATE_MIGRATIONS_TABLE_SQL,
     MAX_ROSTER_ENTRIES, MAX_SEQUENCE,
 };
-use crate::migrations::EMBEDDED_MIGRATIONS;
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
@@ -1951,9 +1951,9 @@ impl SyncStore for D1SyncStore {
             .first(None)
             .await
             .map_err(d1_err)?;
-        winner
-            .map(|r| r.jwt_secret)
-            .ok_or_else(|| ServerError::Storage("failed to persist deployment JWT secret".to_owned()))
+        winner.map(|r| r.jwt_secret).ok_or_else(|| {
+            ServerError::Storage("failed to persist deployment JWT secret".to_owned())
+        })
     }
 
     async fn load_checkpoint_prefetch(

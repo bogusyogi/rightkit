@@ -49,7 +49,10 @@ mod tests {
                     .iter()
                     .filter(|s| s.to_ascii_uppercase().starts_with("CREATE TRIGGER"))
                     .count();
-                assert_eq!(trigger_count, 3, "0006_file_ledger.sql must yield 3 intact triggers");
+                assert_eq!(
+                    trigger_count, 3,
+                    "0006_file_ledger.sql must yield 3 intact triggers"
+                );
             }
         }
     }
