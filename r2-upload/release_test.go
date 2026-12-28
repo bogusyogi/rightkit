@@ -232,11 +232,11 @@ func TestLinuxDevelopmentKeysAreTheOnesRightKitTrusts(t *testing.T) {
 
 // The tool these replace started at 303 lines and reached 97,000. Each of these has one job and room for that job only.
 func TestStaysSmall(t *testing.T) {
-	for job, folders := range map[string][]string{"right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"},
+	for job, folders := range map[string][]string{"right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"}, "msix": {"msix"},
 		"signing": {"sign"}, "right-direct": {"direct", "cmd/right-direct"}} {
 		// right-upload has two destinations, R2 and GitHub Releases; right-package has a Mac half and a Windows half. Signing was part of
 		// right-package, at 1800, until right-direct needed it too.
-		most := map[string]int{"right-upload": 1700, "right-package": 1600, "signing": 400, "right-direct": 1000}[job]
+		most := map[string]int{"right-upload": 1700, "right-package": 1600, "msix": 550, "signing": 400, "right-direct": 1000}[job]
 		lines := 0
 		for _, folder := range folders {
 			files, _ := filepath.Glob(folder + "/*.go")

@@ -93,6 +93,20 @@ right-package notarize PROGRAM...    on a Mac: one request to Apple for all of t
 
 Apple's answer cannot be stapled to a program that is in no app: a Mac asks Apple when it opens one.
 
+## Windows packages (MSIX)
+
+For an app that Tauri does not package, such as a Swift one. On Windows:
+
+```
+right-package msix --from FOLDER --out FOLDER right-msix.json               signs, packs and signs the package
+right-package msix --unsigned --from FOLDER --out FOLDER right-msix.json    makes it to be signed later; Windows does not install it
+right-package msix --repair-guard FILE                                      the script that finishes an interrupted update
+```
+
+It takes the files in `--from`, adds the libraries they need from `searchDirs`, and refuses a library it finds nowhere, a program for another
+processor, a console program and QA code. `--out` then holds the `.msix`, the `.appinstaller` through which Windows updates the app, and
+`msix-seal.json` with the hash of every file. `settings` in `msix/msix_test.go` shows the settings.
+
 # right-direct
 
 Makes a release that people install from GitHub with one command, such as Gate's. It uploads nothing.
