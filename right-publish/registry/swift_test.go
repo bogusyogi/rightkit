@@ -344,3 +344,28 @@ func TestOnlyThePushGetsTheToken(t *testing.T) {
 		t.Fatalf("%v, %d signed pushes", err, pushes)
 	}
 }
+
+func TestTheRepositorysAddressIsReadInEveryForm(t *testing.T) {
+	for address, want := range map[string]string{
+		"https://github.com/bogusyogi/rightkit": swiftRepository, "https://github.com/bogusyogi/rightkit.git/": swiftRepository,
+		"git@github.com:bogusyogi/rightkit.git": swiftRepository, "https://x-access-token:abc@github.com/bogusyogi/rightkit.git": swiftRepository,
+		"https://github.com/Orthic-Labs/rightkit.git": "Orthic-Labs/rightkit", "/tmp/origin.git": "",
+	} {
+		got := ""
+		if found := githubRemote.FindStringSubmatch(address); found != nil {
+			got = found[1]
+		}
+		if got != want {
+			t.Errorf("%s is read as %q, want %q", address, got, want)
+		}
+	}
+}
+
+func TestAMissingChangelogIsRefused(t *testing.T) {
+	b := newSwiftBench(t)
+	if err := os.Remove(filepath.Join(b.Repo, "swift", "RightKitSwift", "CHANGELOG.md")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := b.swiftDate("0.9.0")
+	refused(t, err, "CHANGELOG.md")
+}
