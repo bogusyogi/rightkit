@@ -22,8 +22,8 @@ use rightkit_sync::runtime::{
     family_word, outcome_word, spawn_pass_thread, ConsentError, KeyedAuth, SharedStatus,
 };
 use rightkit_sync::{
-    Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, RawRecord, SyncConfig,
-    SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
+    AuthProvider, Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, RawRecord,
+    SyncConfig, SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
 };
 use serde_json::{json, Value};
 
@@ -37,6 +37,7 @@ pub type Failure = (&'static str, String);
 
 const TOKEN_KEEP: Duration = Duration::from_secs(45 * 60);
 const SIGN_IN_AGAIN: &str = "google_sign_in_again";
+const NO_ACCOUNT: &str = "the sync server did not say which account this computer is signed in to";
 const DIRECT_REQUIRED: &str = "direct_required";
 const DIRECT_REQUIRED_TEXT: &str = "the sync key is handed over only while both computers are on the same network; connect them to the same Wi-Fi or wired network and try again";
 
@@ -327,6 +328,18 @@ impl Remote {
         }
     }
 
+    /// The journal's cursor file. It says what was sent and read, so each hosted account has its own. `None` while the server has
+    /// not named the account.
+    fn journal_cursor(&self) -> Option<String> {
+        match self {
+            Remote::Drive(..) => Some("journal.carrier.json".into()),
+            Remote::Hosted(_) => self.account().map(|account| {
+                let name = rightkit_fs::digest::sha256_bytes(account.as_bytes());
+                format!("journal.carrier.{name}.json")
+            }),
+        }
+    }
+
     fn auth(
         &self,
         key_scope: impl Fn() -> Option<String> + Send + Sync + 'static,
@@ -339,7 +352,7 @@ impl Remote {
                 KeyedAuth::new(DriveAuth::new(tokens.clone()), key_scope, account, switch)
             }
             Remote::Hosted(store) => KeyedAuth::new(
-                HttpAuth::new(store.tokens.clone()),
+                NamedAccount(HttpAuth::new(store.tokens.clone())),
                 key_scope,
                 account,
                 switch,
@@ -352,7 +365,10 @@ impl Remote {
         match self {
             Remote::Drive(..) => host.access_token().map(|_| ()),
             Remote::Hosted(store) => match store.tokens.bearer() {
-                Ok(Some(token)) if !token.is_empty() => Ok(()),
+                Ok(Some(token)) if !token.is_empty() => match store.tokens.account_scope() {
+                    Some(_) => Ok(()),
+                    None => Err(fail("sync_account_unknown", NO_ACCOUNT)),
+                },
                 Ok(_) => Err(fail(
                     "sync_sign_in_again",
                     "this computer is not signed in to the sync server",
@@ -370,12 +386,44 @@ impl Remote {
     }
 }
 
+/// The sign-in of a hosted store, which is no sign-in until it names its account: the engine binds a ledger to the account, and
+/// without a name it would use the last store's cursor on this one.
+struct NamedAccount(HttpAuth);
+
+impl AuthProvider for NamedAccount {
+    fn enabled(&self) -> bool {
+        self.0.enabled()
+    }
+
+    fn availability(&self) -> SyncResult<()> {
+        self.0.availability()?;
+        match self.0.account_scope() {
+            Some(_) => Ok(()),
+            None => Err(SyncError::Unavailable(NO_ACCOUNT.into())),
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        self.0.generation()
+    }
+
+    fn account_scope(&self) -> Option<String> {
+        self.0.account_scope()
+    }
+
+    fn bearer(&self) -> SyncResult<Option<String>> {
+        self.0.bearer()
+    }
+}
+
 struct Running {
+    remote: Remote,
     engines: Vec<(Family, SyncEngine<FamilyMapper>)>,
     device: String,
     revoked: Arc<dyn Backend>,
     journal_zone: Arc<dyn Backend>,
-    carrier: Option<Box<dyn JournalCarrier>>,
+    /// The carrier and the cursor file it was made with.
+    carrier: Option<(PathBuf, Box<dyn JournalCarrier>)>,
 }
 
 /// Zone keys that seal under one held version instead of the current one: a revoked computer can read only what is sealed with the
@@ -619,6 +667,7 @@ impl SyncRuntime {
             .sealed_zone(&remote, &manager, REVOKED_ZONE)
             .map_err(|e| fail("sync_setup_failed", e))?;
         Ok(Running {
+            remote,
             engines,
             device,
             revoked,
@@ -679,14 +728,27 @@ impl SyncRuntime {
             }
             families.push((family_word(*family), outcome_word(&report.outcome)));
         }
-        if run.carrier.is_none() {
-            run.carrier = self.host.journal_carrier(
-                run.journal_zone.clone(),
-                &run.device,
-                self.host.state_dir().join("journal.carrier.json"),
-            );
+        // Under a new account the journal waits for the owner's consent, as the families do.
+        let held = !consent.is_empty() && matches!(run.remote, Remote::Hosted(_));
+        match run.remote.journal_cursor() {
+            _ if held => {}
+            None => {
+                run.carrier = None;
+                last_error = Some("journal_unavailable".into());
+            }
+            Some(name) => {
+                let cursor = self.host.state_dir().join(name);
+                if run.carrier.as_ref().is_none_or(|(made, _)| *made != cursor) {
+                    let zone = run.journal_zone.clone();
+                    run.carrier = self
+                        .host
+                        .journal_carrier(zone, &run.device, cursor.clone())
+                        .map(|carrier| (cursor, carrier));
+                }
+            }
         }
-        if let Some(carrier) = run.carrier.as_mut() {
+        let carrier = run.carrier.as_mut().filter(|_| !held);
+        if let Some((_, carrier)) = carrier {
             match carrier.round() {
                 Ok(report) => {
                     reached |= report.reached;
@@ -803,6 +865,9 @@ impl SyncRuntime {
     }
 
     fn learned_of_revocation(&self, run: &Running) -> Revocation {
+        if matches!(run.remote, Remote::Hosted(_)) && run.remote.account().is_none() {
+            return Revocation::Unreached;
+        }
         let Ok(manager) = self.keys().manager() else {
             return Revocation::Unreached;
         };
