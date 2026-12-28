@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Changed: the block that quotes the user's own words (only with `stampUserWords` on) has a one-line label and shows at most 200 bytes of each turn, with `…` where it was cut. `chat said` still gives the full words.
+- Fixed: a report another agent sent to a busy Claude chat was quoted as words the user typed. A queued message that opens with a tag is no longer taken for the user's; the user's own such text is read from the record that names its origin.
+
 - New: notify-only messages. `chat send --notify` (and `notify` in `serve::ChatSendRequest`, sent with `chat_send_request`) marks a message that expects no reply: the receiving chat's header says so, the inbox marks it, and `chat reply` to it is refused on the receiving computer before anything is sent, also after a restart. A Claude chat is not given the sender's own socket for it, and a native answer is not relayed. A linked computer whose chat listing does not say `notifyOnly` (an older build, or never listed) gets `unsupported` and nothing is sent. Default messages are byte-identical. Not with `--file`, `--self` or `--proof`. Public structs `Envelope`, `envelope::Origin`, `ReplyRoute` and `RemoteListing` gain a field.
 - Fixed: a new model chat or agent call that got no answer in time, or was cut by a restart, kept its target and its message taken for 24 hours although nothing could answer it. It is now final at once; only a call to an existing chat keeps its target taken. Additive: `CallRecord::is_final`.
 - Fixed: `calls.json` and `updates.json` grew without limit. `chat_call_updates` now lands each finished call once its card is kept, so the oldest beyond 500 are dropped, and a dropped call's card goes once a later `after` acknowledges it. A call to an existing chat with no reply is final when its return address has expired, 7 days after the call. A late result that changes a landed call lands again.

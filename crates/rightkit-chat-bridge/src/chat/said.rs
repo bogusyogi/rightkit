@@ -440,11 +440,20 @@ pub(super) fn has(line: &[u8], needle: &[u8]) -> bool {
 }
 
 /// Everything one Claude transcript line says about the user.
+/// Whether `text` opens with a tag such as `<agent-message`: a queue line does not say who
+/// wrote it, and programs wrap what they queue in one.
+fn opens_with_tag(text: &str) -> bool {
+    text.trim_start()
+        .strip_prefix('<')
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
 pub(super) fn claude_line(line: &[u8]) -> Parsed {
     let mut out = Parsed::default();
     // Most lines are assistant output or tool results; skip them without parsing.
     let queued = has(line, b"\"queue-operation\"");
-    if !queued && !has(line, b"\"user\"") {
+    let taken = has(line, b"\"queued_command\"");
+    if !queued && !taken && !has(line, b"\"user\"") {
         return out;
     }
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
@@ -457,10 +466,30 @@ pub(super) fn claude_line(line: &[u8]) -> Parsed {
     if value["type"] == "queue-operation" {
         if value["operation"] == "enqueue"
             && let Some(text) = value["content"].as_str()
+            && !opens_with_tag(text)
         {
             out.queued = true;
             out.messages
                 .extend(said_from(&value, text, claude_injected));
+        }
+        return out;
+    }
+    // The chat took a waiting message in mid-turn. Unlike the queue line, this one names its
+    // origin, so the user's own text that opens with a tag is still found here.
+    let attachment = &value["attachment"];
+    if value["type"] == "attachment" && attachment["type"] == "queued_command" {
+        if attachment["origin"]["kind"] == "human" {
+            let text = match &attachment["prompt"] {
+                Value::String(text) => text.clone(),
+                Value::Array(parts) => parts
+                    .iter()
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => return out,
+            };
+            out.messages
+                .extend(said_from(&value, &text, claude_injected));
         }
         return out;
     }
@@ -1175,5 +1204,33 @@ mod tests {
             .is_empty()
         );
         assert!(antigravity_transcript("../outside").is_none());
+    }
+
+    #[test]
+    fn a_message_that_waited_is_the_users_only_when_the_record_says_so() {
+        let queued = |text: &str| {
+            let line = json!({"type": "queue-operation", "operation": "enqueue", "content": text,
+                              "timestamp": "2026-01-01T00:00:00.358Z"});
+            claude_line(line.to_string().as_bytes()).messages
+        };
+        for program in [
+            "<agent-message from=\"a1\">\n[Subagent hand-back] done",
+            "<a-wrapper-of-a-later-version>\ntext",
+        ] {
+            assert!(queued(program).is_empty(), "{program}");
+        }
+        assert_eq!(queued("go on")[0].text, "go on");
+        assert_eq!(queued("<3 this, go on").len(), 1);
+
+        let taken = |kind: &str, prompt: Value| {
+            let line = json!({"type": "attachment", "timestamp": "2026-01-01T00:00:01.000Z",
+                "attachment": {"type": "queued_command", "origin": {"kind": kind}, "prompt": prompt}});
+            claude_line(line.to_string().as_bytes()).messages
+        };
+        let typed = "<b> shows as text, fix it";
+        assert_eq!(taken("human", json!(typed))[0].text, typed);
+        let parts = json!([{"type": "text", "text": typed}, {"type": "image"}]);
+        assert_eq!(taken("human", parts)[0].text, typed);
+        assert!(taken("peer", json!("go on")).is_empty());
     }
 }
