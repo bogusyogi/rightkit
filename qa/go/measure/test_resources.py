@@ -28,6 +28,13 @@ class ResourceTests(unittest.TestCase):
         rows[30][1][1]["memory"] += 500*MIB
         self.assertEqual(check(rows)["status"], "pass")
 
+    def test_load_plateau_requires_warm_repeat(self):
+        rows = trace()
+        for t, group in rows:
+            if t > 300:
+                group[2]["memory"] += 100*MIB
+        self.assertEqual(check(rows)["status"], "blocked")
+
     def test_resource_leaks(self):
         for key in ("handles", "threads", "gdi", "user"):
             rows = trace()

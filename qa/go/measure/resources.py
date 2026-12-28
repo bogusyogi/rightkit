@@ -5,7 +5,6 @@ import ctypes as c
 import datetime
 import json
 import math
-import os
 from pathlib import Path
 import statistics
 import subprocess
@@ -32,6 +31,11 @@ def config(path):
             n = data["limits"][role][key]
             if type(n) not in (int, float) or not math.isfinite(n) or n <= 0:
                 raise ValueError(f"invalid {role}.{key}")
+    if not data.get("phases"):
+        raise ValueError("missing phases")
+    for phase, required in data["phases"].items():
+        if not phase or not isinstance(required, list) or "shell" not in required or set(required) - {*data["roles"], "webview"}:
+            raise ValueError("invalid required roles")
     return data
 
 
@@ -93,7 +97,11 @@ def mac_metrics(pid, _, lib, unused):
     size = lib.proc_pidinfo(pid, 1, 0, buf, len(buf))
     if size <= 0 or size == len(buf):
         raise OSError("incomplete descriptor list")
-    return dict(start=r[10], cpu=(r[2] + r[3]) / 1e9, memory=r[9], rss=r[8],
+    # rusage CPU counters are Mach absolute-time ticks on Apple Silicon.
+    scale = (c.c_uint32 * 2)()
+    if lib.mach_timebase_info(c.byref(scale)) or not scale[1]:
+        raise OSError("mach_timebase_info")
+    return dict(start=r[10], cpu=(r[2] + r[3]) * scale[0] / scale[1] / 1e9, memory=r[9], rss=r[8],
                 writes=r[19], handles=size // 8, threads=task[21])
 
 
@@ -160,10 +168,16 @@ def verdict(samples, policy, required, idle):
         width = max(1, len(mem)//4)
         growth = (statistics.median(mem[-width:])-statistics.median(mem[:width])) / MIB
         elapsed = statistics.mean(t for t, _ in samples[-width:])-statistics.mean(t for t, _ in samples[:width])
-        if elapsed > 0:
+        if elapsed > 0 and len(mem) >= 3:
             info["growth_mib_min"] = 60 * growth/elapsed
             if growth > limits["growth_mib"] and info["growth_mib_min"] > limits["growth_mib_min"]:
-                issues.append(role + ": sustained memory growth")
+                # Separate a single load followed by a plateau from ongoing growth.
+                middle = statistics.median(mem[width:-width])
+                if min(middle - statistics.median(mem[:width]),
+                       statistics.median(mem[-width:]) - middle) > growth * MIB * .1:
+                    issues.append(role + ": sustained memory growth")
+                else:
+                    blocked.append(role + ": step change, repeat after warm-up")
         for key in ("handles", "threads", "gdi", "user"):
             if key in series[0][0]:
                 seq = values(key)
