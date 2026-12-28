@@ -704,6 +704,15 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
         async fn load_deployment_owner(&self) -> ServerResult<Option<(String, String)>> {
             self.inner.load_deployment_owner().await
         }
+        async fn load_or_create_jwt_secret(
+            &self,
+            candidate: &str,
+            now_ms: i64,
+        ) -> ServerResult<String> {
+            self.inner
+                .load_or_create_jwt_secret(candidate, now_ms)
+                .await
+        }
         async fn load_checkpoint_prefetch(
             &self,
             scope: &Scope,

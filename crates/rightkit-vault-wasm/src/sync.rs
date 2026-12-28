@@ -380,6 +380,31 @@ impl WebSync {
 /// The route that takes a code's sign-in from a device of the account.
 const REGISTER_PATH: &str = "/v2/recovery/register";
 
+/// Prove that this vault's stored device is enrolled on `origin` by completing a real
+/// `/v2/device/challenge` -> `/v2/device/session` Ed25519 sign-in handshake inside Rust core.
+pub fn verify_device_ownership(
+    core: &Core,
+    meta_json: &str,
+    device_keys_json: &str,
+    origin: &str,
+    fetch: Fetch<'_>,
+) -> Result<bool> {
+    core.check_open()?;
+    if !origin.starts_with("https://") || origin.ends_with('/') {
+        return Err(CoreError::invalid("The sync server address is not valid."));
+    }
+    let unreadable = |_| CoreError::format("The stored device record is not readable.");
+    let meta: MetaWire = serde_json::from_str(meta_json).map_err(unreadable)?;
+    let sealed: EnvelopeWire = serde_json::from_str(device_keys_json).map_err(unreadable)?;
+    let account = core.account().to_string();
+    if meta.vault_id != account {
+        return Err(CoreError::format("The device record is for another vault."));
+    }
+    let root = core.root_key()?;
+    let keys = open_keys(root.expose(), &account, &meta.device_id, &sealed)?;
+    Ok(signed_in(fetch, origin, &account, &keys).is_some())
+}
+
 fn signed_in(
     fetch: Fetch<'_>,
     origin: &str,

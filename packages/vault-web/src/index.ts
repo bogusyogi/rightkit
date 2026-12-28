@@ -22,6 +22,8 @@ export * from "./draft.js";
 export * from "./item-form.js";
 export * from "./item-pane.js";
 export * from "./ui-adapters.js";
+export * from "./cloudflare-setup-relay.js";
+export * from "./cloudflare-setup.js";
 
 // Enrollment: pairing a browser as a new device, recovery sign-in, the roster pin, the passkey (PRF) record. Named
 // exports, because the enrollment modules share some names with the vault's (`LIMITS`).

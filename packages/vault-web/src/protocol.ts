@@ -49,6 +49,20 @@ export interface CommandMap {
    */
   "sync.pass": { params: Record<string, never>; result: { status: SyncStatus; serverRefused: boolean; roster: string | null } };
   /**
+   * Prepare the vault's root signing key and signed root RosterEntry inside Rust core for single-owner claim.
+   * Persists the sealed device keys and pin in IndexedDB and returns only public claim data.
+   */
+  "sync.prepare_owner_claim": {
+    params: Record<string, never>;
+    result: { account: string; deviceId: string; ownerRootSignKey: string; entryJson: string };
+  };
+  /** Prove this vault's stored device is enrolled on `origin` via `/v2/device/challenge` + `/v2/device/session`. */
+  "sync.verify_ownership": { params: { origin: string }; result: { verified: boolean } };
+  /** Pin this browser's sync server origin (bare https origin) in storage for runtime exact-origin enforcement. */
+  "sync.set_origin": { params: { origin: string }; result: { origin: string } };
+  /** Read the pinned sync server origin, or null if none is configured. */
+  "sync.get_origin": { params: Record<string, never>; result: { origin: string | null } };
+  /**
    * Recovery into a browser that holds no vault. Stores the record, the header, the device keys and the pin, and only
    * then returns the entry to send. The new recovery code is not returned here: `recovery.finish` returns it.
    */

@@ -1,10 +1,12 @@
 //! Cloudflare Workers `#[event(fetch)]` and `#[event(scheduled)]` glue over
 //! [`rightkit_vault_sync_server::SyncService`].
 
+use std::cell::RefCell;
+
 use futures_util::StreamExt;
 use rightkit_vault_sync_server::{
-    apply_cors_headers, eval_cors_plan, parse_web_origins, AdmittedRoute, CorsPlan, HttpResponse,
-    RouteHeaders, ServerError, ServiceConfig, SyncService,
+    apply_cors_headers, encode_hash_hex, eval_cors_plan, parse_web_origins, AdmittedRoute,
+    CorsPlan, HttpResponse, RouteHeaders, ServerError, ServiceConfig, SyncService, SyncStore,
 };
 #[cfg(feature = "crypto-selftest")]
 use rightkit_vault_sync_server::{
@@ -41,6 +43,41 @@ fn build_config(env: &Env) -> rightkit_vault_sync_server::Result<ServiceConfig> 
         }
         _ => env.var(key).ok().map(|v| v.to_string()),
     })
+}
+
+thread_local! {
+    static CACHED_JWT_SECRET: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// For single-owner deployments: ensure D1 migrations have run once on this isolate and, when
+/// `SYNC_JWT_SECRET` is not set as an env secret, generate/load and cache the signing secret for
+/// the life of the isolate. Multi-tenant deployments keep their own migration workflow untouched.
+async fn bootstrap_store_and_config(
+    store: &D1SyncStore,
+    config: &mut ServiceConfig,
+    now_ms: i64,
+) -> rightkit_vault_sync_server::Result<()> {
+    if !config.single_owner {
+        return Ok(());
+    }
+    store.ensure_migrated(now_ms).await?;
+    if config.jwt_secret.is_empty() {
+        if let Some(cached) = CACHED_JWT_SECRET.with(|cell| cell.borrow().clone()) {
+            config.jwt_secret = cached;
+            return Ok(());
+        }
+        let mut entropy = [0u8; 32];
+        getrandom::fill(&mut entropy).map_err(|_| {
+            ServerError::Storage("failed to generate deployment signing secret".to_owned())
+        })?;
+        let candidate = encode_hash_hex(&entropy);
+        let secret = store.load_or_create_jwt_secret(&candidate, now_ms).await?;
+        CACHED_JWT_SECRET.with(|cell| {
+            *cell.borrow_mut() = Some(secret.clone());
+        });
+        config.jwt_secret = secret;
+    }
+    Ok(())
 }
 
 /// Evaluate CORS headers directly from `env` before `build_config` so config errors on `/v2/`
@@ -211,7 +248,7 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
         return run_ed25519_selftest().await;
     }
 
-    let config = match build_config(&env) {
+    let mut config = match build_config(&env) {
         Ok(cfg) => cfg,
         Err(err) => {
             let fallback_cors = cors_plan_from_env(&env, &path, &origin, origin_header.as_deref());
@@ -222,6 +259,13 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     };
     let db = env.d1("DB_0")?;
     let store = D1SyncStore::new(db);
+    let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
+    if let Err(err) = bootstrap_store_and_config(&store, &mut config, now_ms).await {
+        let fallback_cors = cors_plan_from_env(&env, &path, &origin, origin_header.as_deref());
+        let mut resp = HttpResponse::from_error(&err);
+        apply_cors_headers(&mut resp, &fallback_cors);
+        return into_worker_response(resp);
+    }
     let blobs = R2BlobStore::new(env.bucket("BLOBS").ok());
     let service =
         SyncService::with_verifier_and_blobs(store, config, WebCryptoEd25519Verifier::new(), blobs);
@@ -236,7 +280,6 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
     let x_rightkit_confirm = req.headers().get("x-rightkit-confirm").ok().flatten();
     let x_rightkit_sha256 = req.headers().get("x-rightkit-sha256").ok().flatten();
     let content_length = req.headers().get("content-length").ok().flatten();
-    let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
 
     // Authenticate, validate headers, throttle, and admit BEFORE reading any request body.
     let admitted = match service
@@ -362,7 +405,7 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response
 
 #[event(scheduled)]
 pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
-    let config = match build_config(&env) {
+    let mut config = match build_config(&env) {
         Ok(cfg) => cfg,
         Err(err) => {
             console_error!(
@@ -382,10 +425,17 @@ pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) 
         }
     };
     let store = D1SyncStore::new(db);
+    let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
+    if let Err(err) = bootstrap_store_and_config(&store, &mut config, now_ms).await {
+        console_error!(
+            "rightkit-vault-sync-worker scheduled housekeeping skipped: bootstrap_error ({})",
+            err.log_class()
+        );
+        return;
+    }
     let blobs = R2BlobStore::new(env.bucket("BLOBS").ok());
     let service =
         SyncService::with_verifier_and_blobs(store, config, WebCryptoEd25519Verifier::new(), blobs);
-    let now_ms = i64::try_from(Date::now().as_millis()).unwrap_or(0);
     if let Err(err) = service.run_scheduled(now_ms).await {
         console_error!(
             "rightkit-vault-sync-worker scheduled housekeeping failed: {}",

@@ -87,6 +87,11 @@ CREATE TABLE IF NOT EXISTS v2_deployment_owner (
   root_device TEXT    NOT NULL,
   claimed_at  INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS v2_deployment_secrets (
+  singleton  INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1),
+  jwt_secret TEXT    NOT NULL,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS v2_roster (
   app        TEXT    NOT NULL,
   account_id TEXT    NOT NULL,
@@ -232,8 +237,8 @@ fn ensure_v1_compat_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// SQLite `PRAGMA user_version` for the `0001`..`0006` schema supported by this binary.
-pub const SQLITE_SCHEMA_VERSION: i32 = 6;
+/// SQLite `PRAGMA user_version` for the `0001`..`0007` schema supported by this binary.
+pub const SQLITE_SCHEMA_VERSION: i32 = 7;
 
 /// SQLite-backed [`SyncStore`] for the native self-host carrier.
 pub struct SqliteSyncStore {
@@ -1861,6 +1866,39 @@ impl SyncStore for SqliteSyncStore {
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()
+        .map_err(|e| ServerError::Storage(e.to_string()))
+    }
+
+    async fn load_or_create_jwt_secret(&self, candidate: &str, now_ms: i64) -> Result<String> {
+        if candidate.len() < 32 {
+            return Err(ServerError::Encoding(
+                "candidate SYNC_JWT_SECRET must be at least 32 characters".to_owned(),
+            ));
+        }
+        let conn = self.lock_conn()?;
+        if let Some(existing) = conn
+            .query_row(
+                "SELECT jwt_secret FROM v2_deployment_secrets WHERE singleton = 1",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))?
+        {
+            return Ok(existing);
+        }
+        conn.execute(
+            "INSERT INTO v2_deployment_secrets (singleton, jwt_secret, created_at)
+             VALUES (1, ?1, ?2)
+             ON CONFLICT (singleton) DO NOTHING",
+            params![candidate, now_ms],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+        conn.query_row(
+            "SELECT jwt_secret FROM v2_deployment_secrets WHERE singleton = 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
         .map_err(|e| ServerError::Storage(e.to_string()))
     }
 
@@ -6482,6 +6520,237 @@ mod tests {
         assert_eq!(bytes_before, bytes_after);
         assert!(!db_path.with_extension("sqlite-wal").exists());
         assert!(!db_path.with_extension("sqlite-shm").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_first_requests_migrate_once_and_share_one_jwt_secret(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::migrations::{
+            is_unique_constraint_error, run_migrations_once, MigrationBatchExecutor,
+            CREATE_MIGRATIONS_TABLE_SQL,
+        };
+        use std::collections::BTreeSet;
+        use std::sync::{Arc, Barrier};
+
+        struct SqliteBatchExecutor {
+            conn: Mutex<Connection>,
+        }
+
+        #[async_trait(?Send)]
+        impl MigrationBatchExecutor for SqliteBatchExecutor {
+            async fn ensure_tracking_table(&self) -> Result<()> {
+                let conn = self
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Storage("lock poisoned".to_owned()))?;
+                conn.execute_batch(CREATE_MIGRATIONS_TABLE_SQL)
+                    .map_err(|e| ServerError::Storage(e.to_string()))
+            }
+
+            async fn adopt_wrangler_migrations(&self, now_ms: i64) -> Result<()> {
+                let conn = self
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Storage("lock poisoned".to_owned()))?;
+                let has_wrangler: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| ServerError::Storage(e.to_string()))?;
+                if has_wrangler > 0 {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO _rk_migrations (id, applied_at)
+                         SELECT name, ?1 FROM d1_migrations",
+                        params![now_ms],
+                    )
+                    .map_err(|e| ServerError::Storage(e.to_string()))?;
+                }
+                Ok(())
+            }
+
+            async fn applied_migrations(&self) -> Result<BTreeSet<String>> {
+                let conn = self
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Storage("lock poisoned".to_owned()))?;
+                let mut stmt = conn
+                    .prepare("SELECT id FROM _rk_migrations")
+                    .map_err(|e| ServerError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))
+                    .map_err(|e| ServerError::Storage(e.to_string()))?;
+                let mut out = BTreeSet::new();
+                for r in rows {
+                    out.insert(r.map_err(|e| ServerError::Storage(e.to_string()))?);
+                }
+                Ok(out)
+            }
+
+            async fn apply_migration_batch(
+                &self,
+                id: &str,
+                statements: &[String],
+                now_ms: i64,
+            ) -> Result<bool> {
+                let mut conn = self
+                    .conn
+                    .lock()
+                    .map_err(|_| ServerError::Storage("lock poisoned".to_owned()))?;
+                let tx = conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|e| ServerError::Storage(e.to_string()))?;
+                if let Err(err) = tx.execute(
+                    "INSERT INTO _rk_migrations (id, applied_at) VALUES (?1, ?2)",
+                    params![id, now_ms],
+                ) {
+                    let msg = err.to_string();
+                    let _ = tx.rollback();
+                    if is_unique_constraint_error(&msg) {
+                        return Ok(false);
+                    }
+                    return Err(ServerError::Storage(msg));
+                }
+                for stmt in statements {
+                    if let Err(err) = tx.execute_batch(stmt) {
+                        let _ = tx.rollback();
+                        return Err(ServerError::Storage(format!("migration {id}: {err}")));
+                    }
+                }
+                tx.commit()
+                    .map_err(|e| ServerError::Storage(e.to_string()))?;
+                Ok(true)
+            }
+        }
+
+        let migrations_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rightkit-vault-sync-worker/migrations");
+        let migration_files: Vec<(String, String)> = [
+            "0001_init.sql",
+            "0002_erase_and_compaction.sql",
+            "0003_account_log.sql",
+            "0004_pair_and_recovery.sql",
+            "0005_single_owner_claim.sql",
+            "0006_file_ledger.sql",
+            "0007_deployment_secrets.sql",
+        ]
+        .iter()
+        .map(
+            |name| -> core::result::Result<(String, String), Box<dyn std::error::Error>> {
+                let sql = std::fs::read_to_string(migrations_dir.join(name))?;
+                Ok(((*name).to_owned(), sql))
+            },
+        )
+        .collect::<core::result::Result<_, _>>()?;
+
+        let temp = TempDbDir::new("simultaneous-first-requests")?;
+        let db_path = temp.db_path();
+        {
+            let conn = Connection::open(&db_path)?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))?;
+            conn.execute_batch("PRAGMA journal_mode = WAL;")?;
+        }
+
+        let barrier = Arc::new(Barrier::new(2));
+        let run_first_request = |candidate: String, now_ms: i64| {
+            let path = db_path.clone();
+            let migs = migration_files.clone();
+            let b = Arc::clone(&barrier);
+            std::thread::spawn(move || -> core::result::Result<(usize, String), String> {
+                let conn = Connection::open(&path).map_err(|e| e.to_string())?;
+                conn.busy_timeout(std::time::Duration::from_secs(5))
+                    .map_err(|e| e.to_string())?;
+                let exec = SqliteBatchExecutor {
+                    conn: Mutex::new(conn),
+                };
+                let pairs: Vec<(&str, &str)> =
+                    migs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+
+                // Synchronize both threads right before their first-start migration + secret bootstrap.
+                b.wait();
+                let applied_by_me = block_on(run_migrations_once(&exec, &pairs, now_ms))
+                    .map_err(|e| e.to_string())?;
+
+                let conn = exec.conn.lock().map_err(|_| "lock poisoned".to_owned())?;
+                conn.execute(
+                    "INSERT INTO v2_deployment_secrets (singleton, jwt_secret, created_at)
+                     VALUES (1, ?1, ?2)
+                     ON CONFLICT (singleton) DO NOTHING",
+                    params![candidate, now_ms],
+                )
+                .map_err(|e| e.to_string())?;
+                let secret: String = conn
+                    .query_row(
+                        "SELECT jwt_secret FROM v2_deployment_secrets WHERE singleton = 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok((applied_by_me, secret))
+            })
+        };
+
+        let cand_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned();
+        let cand_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned();
+        let t1 = run_first_request(cand_a.clone(), 1_700_000_000_001);
+        let t2 = run_first_request(cand_b.clone(), 1_700_000_000_002);
+
+        let (applied_a, sec_a) = t1.join().map_err(|_| "thread 1 panicked")??;
+        let (applied_b, sec_b) = t2.join().map_err(|_| "thread 2 panicked")??;
+
+        // Across both simultaneous first requests, each of the 7 migrations ran strictly ONCE.
+        assert_eq!(applied_a + applied_b, 7);
+        // Both simultaneous first requests converged on the exact same single winning secret.
+        assert_eq!(sec_a, sec_b);
+        assert!(sec_a == cand_a || sec_a == cand_b);
+
+        let verify_conn = Connection::open(&db_path)?;
+        let mig_count: i64 =
+            verify_conn.query_row("SELECT COUNT(*) FROM _rk_migrations", [], |r| r.get(0))?;
+        assert_eq!(mig_count, 7);
+        let secret_count: i64 =
+            verify_conn.query_row("SELECT COUNT(*) FROM v2_deployment_secrets", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(secret_count, 1);
+
+        // Verify Wrangler `d1_migrations` takeover adopts existing IDs and only runs remaining ones.
+        let wrangler_temp = TempDbDir::new("wrangler-takeover")?;
+        let wrangler_path = wrangler_temp.db_path();
+        {
+            let conn = Connection::open(&wrangler_path)?;
+            conn.execute_batch(
+                "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);",
+            )?;
+            for (name, sql) in migration_files.iter().take(6) {
+                conn.execute_batch(sql)?;
+                conn.execute(
+                    "INSERT INTO d1_migrations (name) VALUES (?1)",
+                    params![name],
+                )?;
+            }
+            let exec = SqliteBatchExecutor {
+                conn: Mutex::new(conn),
+            };
+            let pairs: Vec<(&str, &str)> = migration_files
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let newly_applied = block_on(run_migrations_once(&exec, &pairs, 1_700_000_000_010))?;
+            assert_eq!(
+                newly_applied, 1,
+                "only 0007_deployment_secrets.sql should run after wrangler takeover"
+            );
+        }
+
+        let store = SqliteSyncStore::open(&db_path)?;
+        let loaded = block_on(store.load_or_create_jwt_secret(
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            1_700_000_000_003,
+        ))?;
+        assert_eq!(loaded, sec_a);
         Ok(())
     }
 }
