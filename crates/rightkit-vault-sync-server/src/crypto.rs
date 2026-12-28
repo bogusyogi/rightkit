@@ -156,10 +156,9 @@ impl Ed25519Verifier for DalekVerifier {
     #[cfg(not(target_arch = "wasm32"))]
     async fn webauthn_spki_importable(&self, alg: WebAuthnAlg, spki: &[u8]) -> Result<bool> {
         use p256::pkcs8::DecodePublicKey as _;
-        use rsa::pkcs8::DecodePublicKey as _;
         Ok(match alg {
             WebAuthnAlg::Es256 => p256::PublicKey::from_public_key_der(spki).is_ok(),
-            WebAuthnAlg::Rs256 => rsa::RsaPublicKey::from_public_key_der(spki).is_ok(),
+            WebAuthnAlg::Rs256 => rsa::PublicKey::from_public_key_der(spki).is_ok(),
         })
     }
 
@@ -173,8 +172,7 @@ impl Ed25519Verifier for DalekVerifier {
     ) -> Result<bool> {
         use p256::ecdsa::signature::Verifier as _;
         use p256::pkcs8::DecodePublicKey as _;
-        use rsa::pkcs8::DecodePublicKey as _;
-        use sha2_rsa::{Digest as _, Sha256 as Sha256Rsa};
+        use sha2::{Digest as _, Sha256};
 
         match alg {
             WebAuthnAlg::Es256 => {
@@ -191,12 +189,12 @@ impl Ed25519Verifier for DalekVerifier {
                 Ok(vk.verify(msg, &parsed_sig).is_ok())
             }
             WebAuthnAlg::Rs256 => {
-                let Ok(key) = rsa::RsaPublicKey::from_public_key_der(spki) else {
+                let Ok(key) = rsa::PublicKey::from_public_key_der(spki) else {
                     return Ok(false);
                 };
-                let digest = Sha256Rsa::digest(msg);
+                let digest = Sha256::digest(msg);
                 Ok(key
-                    .verify(rsa::Pkcs1v15Sign::new::<Sha256Rsa>(), &digest, sig)
+                    .verify(rsa::Pkcs1v15Sign::new::<Sha256>(), &digest, sig)
                     .is_ok())
             }
         }
@@ -436,6 +434,56 @@ mod tests {
                 v.name
             );
         }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rs256_vector {
+    use super::*;
+    use crate::service::block_on;
+
+    // Made with OpenSSL and a key that no longer exists; no private half is kept.
+    const SPKI: &str = concat!(
+        "30820122300d06092a864886f70d01010105000382010f003082010a02820101009c468a086ab95fe06943c0d3f60a97",
+        "f4f2d4e2dcdd3f9cfee3a81b174b35d27d7a8da3a374b9e99f2c98f5def3940cb82b3174b987f095306923a9d2df8322",
+        "6115c1147e9de52185ea234f4a13a3e1e3e50ca064eea7eb1fb71456ea35c27e32214283a2673f9dc5283cb46bb999ee",
+        "73ffb35483d9f07e83f466df33e743bcc36234776bd9e2bca6c2b0f81df66fca0ffaeb78612519ecbd7e25f7ec768b2a",
+        "824269658c79af7bdd63514bc7b63e5b9cafde7a851bdbddeee1d13e681fe75f9b9eb443b08b42efa2b220c237662018",
+        "33425421ae89b49ab3fafa73300882de1b47e44741f54919b2f5b89eb25eaced9128939c53f9a522cde793b7087582e7",
+        "ab0203010001",
+    );
+    const SIGNATURE: &str = concat!(
+        "652161b6e57f064c9f33a36fe0a318cdd63dfdb1b04e504d6d84d61113cef78afb9e8e9696bf62cbf61d029e68de7fd6",
+        "caad895a4c09a271681cb44e470134061cfa87e8ea6ab33c87e56d9252a60eaef43d12150c031b5630f85443837f06a7",
+        "75331f80de2d324a918df3c25624a405f5df064cc31233602694da2f9f65c3c322b9658244a0d99bb13f2a83fc2ae220",
+        "f3983fa6ef757084f6d86f123361f960857e6c06d5dd463e0f5f1c1cc88ace2d347c18530fd45265a9543980f7f93657",
+        "ea7aaa0b286a12605cdb8e8a4a5b8d599a4e9ac50a5fc9f76f521cd09e615135cefe80e3414c12b5f2a9d25343cd07d1",
+        "12f15b3c0db180b162e01948f64a6227",
+    );
+
+    #[test]
+    fn an_openssl_signature_verifies_and_a_changed_one_does_not(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let hex = data_encoding::HEXLOWER;
+        let spki = hex.decode(SPKI.as_bytes())?;
+        let mut signature = hex.decode(SIGNATURE.as_bytes())?;
+        let message = b"rightkit rsa vector";
+        let accepts = |message: &[u8], signature: &[u8]| {
+            block_on(DalekVerifier.verify_webauthn_spki(
+                WebAuthnAlg::Rs256,
+                &spki,
+                message,
+                signature,
+            ))
+        };
+        assert!(block_on(
+            DalekVerifier.webauthn_spki_importable(WebAuthnAlg::Rs256, &spki)
+        )?);
+        assert!(accepts(message, &signature)?);
+        assert!(!accepts(b"another message", &signature)?);
+        signature.reverse();
+        assert!(!accepts(message, &signature)?);
         Ok(())
     }
 }

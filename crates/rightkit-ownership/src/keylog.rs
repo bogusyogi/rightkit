@@ -8,13 +8,10 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use p256::ecdsa::signature::Verifier;
 use p256::pkcs8::DecodePublicKey as _;
-use rsa::pkcs8::DecodePublicKey as _;
 use rsa::pkcs8::EncodePublicKey as _;
 use rsa::traits::PublicKeyParts;
 use serde_json::Value;
-// rsa 0.9 hashes with digest 0.10, so RSA verification uses the sha2 0.10 alias (see Cargo.toml).
-use sha2_rsa::{Digest, Sha256};
-use spki::EncodePublicKey as _;
+use sha2::{Digest, Sha256};
 
 use crate::json::{canonical_json, field, is_hex64, items, safe_ordinal, sha256_hex, str_of};
 
@@ -22,7 +19,7 @@ const DOMAIN: &str = "rightkit.ownership-key-log.v1";
 
 pub enum PublicKey {
     Ec(p256::PublicKey),
-    Rsa(rsa::RsaPublicKey),
+    Rsa(rsa::PublicKey),
 }
 
 /// Parses an SPKI PEM public key.
@@ -30,7 +27,7 @@ pub fn parse_public_key(pem: &str) -> Option<PublicKey> {
     if let Ok(key) = p256::PublicKey::from_public_key_pem(pem) {
         return Some(PublicKey::Ec(key));
     }
-    rsa::RsaPublicKey::from_public_key_pem(pem)
+    rsa::PublicKey::from_public_key_pem(pem)
         .ok()
         .map(PublicKey::Rsa)
 }
@@ -54,7 +51,7 @@ pub fn key_fingerprint(pem: &str) -> Result<String, String> {
     const MESSAGE: &str = "key must be P-256 ECDSA or RSA-2048 with exponent 65537";
     let key = parse_public_key(pem).ok_or_else(|| MESSAGE.to_string())?;
     if let PublicKey::Rsa(rsa) = &key {
-        if rsa.size() * 8 != 2048 || rsa.e() != &rsa::BigUint::from(65537u32) {
+        if rsa.size() * 8 != 2048 || rsa.e() != &rsa::BoxedUint::from(65537u32) {
             return Err(MESSAGE.into());
         }
     }
@@ -80,7 +77,7 @@ pub fn verify_ownership_signature(public_key_pem: &str, payload: &[u8], signatur
                 return false;
             }
             let hashed = Sha256::digest(payload);
-            rsa.verify(rsa::Pss::new_with_salt::<Sha256>(32), &hashed, signature)
+            rsa.verify(rsa::Pss::<Sha256>::new_with_salt(32), &hashed, signature)
                 .is_ok()
                 || rsa
                     .verify(rsa::Pkcs1v15Sign::new::<Sha256>(), &hashed, signature)
@@ -461,5 +458,53 @@ pub fn verify_key_log(
         revoked_key_ids: revoked,
         checkpoint: Some(current),
         root_fingerprint: pin,
+    }
+}
+
+#[cfg(test)]
+mod rsa_vectors {
+    use super::verify_ownership_signature;
+
+    // Made with OpenSSL and a key that no longer exists; no private half is kept.
+    const PEM: &str = "-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnEaKCGq5X+BpQ8DT9gqX
+9PLU4tzdP5z+46gbF0s10n16jaOjdLnpnyyY9d7zlAy4KzF0uYfwlTBpI6nS34Mi
+YRXBFH6d5SGF6iNPShOj4ePlDKBk7qfrH7cUVuo1wn4yIUKDomc/ncUoPLRruZnu
+c/+zVIPZ8H6D9GbfM+dDvMNiNHdr2eK8psKw+B32b8oP+ut4YSUZ7L1+Jffsdosq
+gkJpZYx5r3vdY1FLx7Y+W5yv3nqFG9vd7uHRPmgf51+bnrRDsItC76KyIMI3ZiAY
+M0JUIa6JtJqz+vpzMAiC3htH5EdB9UkZsvW4nrJerO2RKJOcU/mlIs3nk7cIdYLn
+qwIDAQAB
+-----END PUBLIC KEY-----\n";
+    const PSS: &str = concat!(
+        "3d8b32a0ba0920bb4a2b369fa570508c3d2fa66325807a91d5e7216ec00f31ae4488f5a067815036bc2982117b1a9382",
+        "9c65a89d98edbccfb3277e924285b68956c2d3cf0c9cc88977aeb2e5616c3a069fdfd1e88ff64363e6c6b1a901cba4f6",
+        "e39202adce4cf955dd68cb13c15185c36274f831de362b30b41a0a723768eb4240f91e21e50bd7bfdb6be8e09d5af175",
+        "0be52a3212197a0ef6194b31bca4df16f1d5e02dad2637218752f67455869dd8c3f3ebe7ae4b6ce2e69973d0b018e2d4",
+        "1213b7100263625b713a8398eee3c0591613af1fc461700daaa260d0898eab05ca202520c778c2843b95b2649f4071ea",
+        "267c59f677c0304fed21964c387640b2",
+    );
+    const PKCS1: &str = concat!(
+        "652161b6e57f064c9f33a36fe0a318cdd63dfdb1b04e504d6d84d61113cef78afb9e8e9696bf62cbf61d029e68de7fd6",
+        "caad895a4c09a271681cb44e470134061cfa87e8ea6ab33c87e56d9252a60eaef43d12150c031b5630f85443837f06a7",
+        "75331f80de2d324a918df3c25624a405f5df064cc31233602694da2f9f65c3c322b9658244a0d99bb13f2a83fc2ae220",
+        "f3983fa6ef757084f6d86f123361f960857e6c06d5dd463e0f5f1c1cc88ace2d347c18530fd45265a9543980f7f93657",
+        "ea7aaa0b286a12605cdb8e8a4a5b8d599a4e9ac50a5fc9f76f521cd09e615135cefe80e3414c12b5f2a9d25343cd07d1",
+        "12f15b3c0db180b162e01948f64a6227",
+    );
+
+    #[test]
+    fn an_openssl_signature_verifies_and_a_changed_one_does_not() {
+        let message = b"rightkit rsa vector";
+        for hex in [PSS, PKCS1] {
+            let mut signature = hex::decode(hex).unwrap();
+            assert!(verify_ownership_signature(PEM, message, &signature));
+            assert!(!verify_ownership_signature(
+                PEM,
+                b"another message",
+                &signature
+            ));
+            signature[200] ^= 1;
+            assert!(!verify_ownership_signature(PEM, message, &signature));
+        }
     }
 }

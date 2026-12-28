@@ -4,16 +4,16 @@
 all-features = true
 
 [advisories]
-# Generated from .rightkit/advisory-exceptions.json when the workspace has one; keep the two lists the same.
+# Generated from .rightkit/advisory-exceptions.json when the workspace has one; keep the two lists the same:
+# right-publish refuses crates when they differ, or when an entry is incomplete or overdue (advisoriesReviewed).
 # Do not add an ignore here without an entry there (owner, evidence, absolute reviewBy date).
 version = 2
 db-urls = ["https://github.com/rustsec/advisory-db"]
 unmaintained = "workspace"
 yanked = "deny"
 ignore = [
-  { id = "RUSTSEC-2023-0071", reason = "Marvin timing attack applies to RSA private-key operations; rightkit-ownership only parses and exports public keys and verifies signatures, and no RustCrypto RSA private-key operation exists in the workspace." },
-  { id = "RUSTSEC-2024-0429", reason = "glib arrives only through tauri's Linux/BSD-gated GTK dependency; RightKit release targets are Windows and macOS only. Invalidated the moment any GTK (Linux or BSD) target ships." },
-  { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained (a maintenance notice, no vulnerability). It is a direct dependency of rightkit-pdf and also arrives through the typst and font stack (fontdb, lopdf, pixglyph, rustybuzz, typst-layout, typst-library, typst-render, typst-svg, usvg); the dependents set is pinned. Migration to skrifa is tracked in rightkit#890." },
+  { id = "RUSTSEC-2024-0429", reason = "VariantStrIter in glib before 0.20 can crash. glib arrives only on Linux and BSD, through gtk 0.18, which the locked tauri 2.12 asks for; tauri 2.13 moves to gtk 0.19 and a fixed glib, and that upgrade ends this entry. Until then nothing in the graph calls VariantStrIter: only glib itself names it, and no RightKit crate uses glib." },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained (a notice, not a known vulnerability) and has no fixed version. rightkit-pdf reads font files with it directly, and typst, lopdf, usvg and fontdb bring it in. The maintained replacement is skrifa. No migration is planned." },
   { id = "RUSTSEC-2026-0235", reason = "Scope is the mitex DEFAULT_SPEC path only: the typeset wrapper passes None, so mitex deserializes its embedded include_bytes data and user LaTeX never becomes archive bytes." },
 ]
 
