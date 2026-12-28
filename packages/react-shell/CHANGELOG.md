@@ -1,5 +1,7 @@
 # Changelog
-## Unreleased
+## 0.9.6
+
+- Needs `@rightkit/theme` ^0.4.0 (was ^0.3.6). This package never used what 0.4.0 removed (`wordmark.css`, `fonts/`); an app that imports either must draw its wordmark itself.
 - `useHashTarget` runs `watchHashTarget` (module level, same behaviour), now tested. Not run.
 - `cssVar(name, fallback)`: a CSS custom property's value on the document root. `showStartFailure` is exported from the root entry. Additive. Written, not compiled.
 - `useHashTarget(hash, run)` (`./headless`): runs on mount while the hash matches and on each change to it. `isThemeChoice(value)`: a stored value is a theme choice. Rules moved from a host app; additive. Written, not compiled.
