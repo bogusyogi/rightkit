@@ -12,7 +12,7 @@ use worker::{
 };
 
 use crate::access::{self, Change};
-use crate::budget::Bucket;
+use crate::budget::{self, Bucket};
 use crate::protocol::{self as wire, unhex, KEY_BYTES};
 
 const MAX_SOCKETS: usize = 256;
@@ -20,7 +20,6 @@ const MAX_WAITING: usize = 32;
 const SIGN_IN_MS: i64 = 10_000;
 const CHECK_MS: i64 = 60_000;
 const SAVE_BYTES: i64 = 16 * 1024 * 1024;
-const FORGET_MS: i64 = 30 * 86_400_000;
 const OPEN: u16 = 1;
 const CLOSE_POLICY: u16 = 1008;
 
@@ -106,7 +105,7 @@ impl DurableObject for Relay {
     fn new(state: State, env: Env) -> Self {
         let var = |name| env.var(name).map(|v| v.to_string()).unwrap_or_default();
         let owners = access::owners(&var("OWNERS"));
-        let monthly_bytes = (var("MONTHLY_GB").parse::<f64>().unwrap_or(0.0) * 1e9) as i64;
+        let monthly_bytes = budget::monthly_bytes(&var("MONTHLY_GB")).unwrap_or(0);
         let relay = Relay {
             state,
             owners,
@@ -154,10 +153,6 @@ impl DurableObject for Relay {
     async fn alarm(&self) -> Result<Response> {
         let now = now();
         self.save()?;
-        self.run(
-            "DELETE FROM access WHERE until IS NOT NULL AND until < ?",
-            vec![(now - FORGET_MS).into()],
-        )?;
         let mut next = None;
         for socket in self.state.get_websockets() {
             if self.close_if_refused(&socket, now)? {
@@ -343,6 +338,7 @@ impl Relay {
     }
 
     /// The latest change to a device wins, and a refusal wins a tie, so an old one changes nothing.
+    /// No entry is ever deleted: without it, an older grant would count as new.
     fn apply(&self, one: &Change) -> Result<()> {
         self.run(
             "INSERT INTO access (id, at, until, allowed) VALUES (?1, ?2, ?3, ?4)
