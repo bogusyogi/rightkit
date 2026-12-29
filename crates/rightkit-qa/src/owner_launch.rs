@@ -911,7 +911,7 @@ impl RunningApp {
             crate::snapshot::require_armed()?;
             require_installed(&spec.binary, &spec.product_dirs)?;
         }
-        require_pass(&spec.app)?;
+        require_pass()?;
         if !spec.run_dir.is_absolute() {
             return err(format!(
                 "the run directory must be absolute: {}",
@@ -1098,7 +1098,7 @@ impl RunningApp {
                 self.token_file.display()
             ));
         }
-        require_pass(&self.spec.app)?;
+        require_pass()?;
         let started = RunningApp::start(
             &self.spec,
             &self.tracker,
