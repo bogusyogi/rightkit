@@ -19,6 +19,7 @@ import { createStore, type Observable } from "./observable.js";
 
 const CF_AUTHORIZE_URL = "https://dash.cloudflare.com/oauth2/auth";
 const CF_TOKEN_URL = "https://dash.cloudflare.com/oauth2/token";
+const CF_REVOKE_URL = "https://dash.cloudflare.com/oauth2/revoke";
 const CF_TOKEN_TEMPLATE_BASE = "https://dash.cloudflare.com/profile/api-tokens";
 const PKCE_STORAGE_KEY = "rk.cf_setup.pkce.v1";
 const HEX_64_RE = /^[0-9a-f]{64}$/;
@@ -46,6 +47,8 @@ export interface CloudflareAccountChoice {
   readonly name: string;
 }
 
+export type CloudflareAuthMethod = "oauth" | "token";
+
 export interface CloudflareSetupState {
   readonly step: CloudflareSetupStep;
   readonly busy: boolean;
@@ -55,6 +58,8 @@ export interface CloudflareSetupState {
   readonly accounts: readonly CloudflareAccountChoice[];
   /** Selected Cloudflare account label once `step === "connected"` (never holds credentials). */
   readonly selectedAccountName: string;
+  /** Which sign-in path is active or completed (`"oauth"` or `"token"`), or `null` when idle. */
+  readonly authMethod: CloudflareAuthMethod | null;
 }
 
 export interface CloudflareWorkerModulePart {
@@ -297,11 +302,30 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     signInAddress: "",
     accounts: [],
     selectedAccountName: "",
+    authMethod: null,
   });
 
   // Held in closure memory ONLY between connect/selectAccount and provisionAndClaim; never persisted.
   let pendingToken: string | null = null;
+  let pendingAuthMethod: CloudflareAuthMethod | null = null;
   let selectedAccount: CloudflareAccountChoice | null = null;
+
+  async function revokeOAuthToken(token: string | null, method: CloudflareAuthMethod | null): Promise<void> {
+    if (!token || method !== "oauth" || !options.oauthClientId.trim()) return;
+    try {
+      await fetchImpl(CF_REVOKE_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          token,
+          client_id: options.oauthClientId,
+        }).toString(),
+        redirect: "error",
+      });
+    } catch {
+      // Best-effort revocation: never fail an already-finished setup or leak token details.
+    }
+  }
 
   async function relayJson<T>(
     token: string,
@@ -548,10 +572,15 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
 
   async function provisionAccount(
     token: string,
+    method: CloudflareAuthMethod,
     account: CloudflareAccountChoice,
     ownerClaim: CloudflareOwnerClaimInput,
   ): Promise<string> {
     if (!HEX_64_RE.test(ownerClaim.ownerRootSignKey)) {
+      pendingToken = null;
+      pendingAuthMethod = null;
+      selectedAccount = null;
+      await revokeOAuthToken(token, method);
       throw new Error("Owner root signing key must be 64 lower-case hex characters.");
     }
     state.set({
@@ -561,6 +590,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       signInAddress: "",
       accounts: [],
       selectedAccountName: account.name,
+      authMethod: method,
     });
     try {
       // 1. Resolve workers.dev subdomain first so we can inspect any existing Worker's live health.
@@ -588,8 +618,6 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           throw new Error("This sync service has already been claimed by another vault.");
         }
         await options.onClaimed?.(signInAddress);
-        pendingToken = null;
-        selectedAccount = null;
         state.set({
           step: "done",
           busy: false,
@@ -597,6 +625,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress,
           accounts: [],
           selectedAccountName: account.name,
+          authMethod: method,
         });
         return signInAddress;
       }
@@ -636,8 +665,6 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       }
       await options.onClaimed?.(signInAddress);
 
-      pendingToken = null;
-      selectedAccount = null;
       state.set({
         step: "done",
         busy: false,
@@ -645,11 +672,10 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         signInAddress,
         accounts: [],
         selectedAccountName: account.name,
+        authMethod: method,
       });
       return signInAddress;
     } catch (err) {
-      pendingToken = null;
-      selectedAccount = null;
       const message = err instanceof Error ? err.message : "Cloudflare setup failed.";
       state.set({
         step: "failed",
@@ -658,17 +684,31 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         signInAddress: "",
         accounts: [],
         selectedAccountName: "",
+        authMethod: method,
       });
       throw err instanceof Error ? err : new Error(message);
+    } finally {
+      pendingToken = null;
+      pendingAuthMethod = null;
+      selectedAccount = null;
+      await revokeOAuthToken(token, method);
     }
   }
 
-  async function finalizeAccountSelection(token: string, account: CloudflareAccountChoice): Promise<void> {
+  async function finalizeAccountSelection(
+    token: string,
+    method: CloudflareAuthMethod,
+    account: CloudflareAccountChoice,
+  ): Promise<void> {
     if (options.prepareOwnerClaim) {
       try {
         const ownerClaim = await options.prepareOwnerClaim();
-        await provisionAccount(token, account, ownerClaim);
+        await provisionAccount(token, method, account, ownerClaim);
       } catch (err) {
+        pendingToken = null;
+        pendingAuthMethod = null;
+        selectedAccount = null;
+        await revokeOAuthToken(token, method);
         if (state.getState().step !== "failed") {
           state.set({
             step: "failed",
@@ -677,12 +717,14 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
             signInAddress: "",
             accounts: [],
             selectedAccountName: "",
+            authMethod: method,
           });
         }
       }
       return;
     }
     pendingToken = token;
+    pendingAuthMethod = method;
     selectedAccount = account;
     state.set({
       step: "connected",
@@ -691,12 +733,18 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       signInAddress: "",
       accounts: [],
       selectedAccountName: account.name,
+      authMethod: method,
     });
   }
 
   async function startWithToken(token: string, verifyUserToken: boolean): Promise<void> {
+    const method: CloudflareAuthMethod = verifyUserToken ? "token" : "oauth";
+    const priorToken = pendingToken;
+    const priorMethod = pendingAuthMethod;
     pendingToken = null;
+    pendingAuthMethod = null;
     selectedAccount = null;
+    if (priorToken) void revokeOAuthToken(priorToken, priorMethod);
     state.set({
       step: "authorizing",
       busy: true,
@@ -704,6 +752,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
       signInAddress: "",
       accounts: [],
       selectedAccountName: "",
+      authMethod: method,
     });
     try {
       if (verifyUserToken) {
@@ -729,6 +778,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
 
       if (choices.length > 1) {
         pendingToken = token;
+        pendingAuthMethod = method;
         state.set({
           step: "choosing_account",
           busy: false,
@@ -736,14 +786,17 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: choices,
           selectedAccountName: "",
+          authMethod: method,
         });
         return;
       }
 
-      await finalizeAccountSelection(token, choices[0]!);
+      await finalizeAccountSelection(token, method, choices[0]!);
     } catch (err) {
       pendingToken = null;
+      pendingAuthMethod = null;
       selectedAccount = null;
+      await revokeOAuthToken(token, method);
       state.set({
         step: "failed",
         busy: false,
@@ -751,6 +804,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         signInAddress: "",
         accounts: [],
         selectedAccountName: "",
+        authMethod: method,
       });
     }
   }
@@ -770,8 +824,12 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     },
 
     reset(): void {
+      const tok = pendingToken;
+      const method = pendingAuthMethod;
       pendingToken = null;
+      pendingAuthMethod = null;
       selectedAccount = null;
+      if (tok) void revokeOAuthToken(tok, method);
       state.set({
         step: "idle",
         busy: false,
@@ -779,12 +837,17 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         signInAddress: "",
         accounts: [],
         selectedAccountName: "",
+        authMethod: null,
       });
     },
 
     async connect(): Promise<void> {
+      const priorToken = pendingToken;
+      const priorMethod = pendingAuthMethod;
       pendingToken = null;
+      pendingAuthMethod = null;
       selectedAccount = null;
+      if (priorToken) void revokeOAuthToken(priorToken, priorMethod);
       if (!options.oauthClientId.trim()) {
         state.set({
           step: "failed",
@@ -793,6 +856,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: "oauth",
         });
         return;
       }
@@ -803,6 +867,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         signInAddress: "",
         accounts: [],
         selectedAccountName: "",
+        authMethod: "oauth",
       });
       try {
         const { verifier, challenge, state: csrf } = await generatePkcePair();
@@ -825,12 +890,14 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: "oauth",
         });
       }
     },
 
     async selectAccount(accountId: string): Promise<void> {
       const token = pendingToken;
+      const method = pendingAuthMethod ?? "oauth";
       const current = state.getState();
       if (!token || current.step !== "choosing_account") {
         state.set({
@@ -840,11 +907,15 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: method,
         });
         return;
       }
       const chosen = current.accounts.find((a) => a.id === accountId);
       if (!chosen) {
+        pendingToken = null;
+        pendingAuthMethod = null;
+        await revokeOAuthToken(token, method);
         state.set({
           step: "failed",
           busy: false,
@@ -852,16 +923,18 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: method,
         });
-        pendingToken = null;
         return;
       }
       pendingToken = null;
-      await finalizeAccountSelection(token, chosen);
+      pendingAuthMethod = null;
+      await finalizeAccountSelection(token, method, chosen);
     },
 
     async provisionAndClaim(ownerClaim: CloudflareOwnerClaimInput): Promise<string> {
       const token = pendingToken;
+      const method = pendingAuthMethod ?? "oauth";
       const account = selectedAccount;
       if (!token || !account || state.getState().step !== "connected") {
         const msg = "Cloudflare connection expired. Connect Cloudflare again.";
@@ -872,10 +945,11 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: null,
         });
         throw new Error(msg);
       }
-      return provisionAccount(token, account, ownerClaim);
+      return provisionAccount(token, method, account, ownerClaim);
     },
 
     async finishCallback(callbackUrl: string): Promise<boolean> {
@@ -897,6 +971,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: "oauth",
         });
         return true;
       }
@@ -909,6 +984,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: "oauth",
         });
         return true;
       }
@@ -924,6 +1000,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: "oauth",
         });
         return true;
       }
@@ -936,6 +1013,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: "oauth",
         });
         return true;
       }
@@ -947,6 +1025,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
         signInAddress: "",
         accounts: [],
         selectedAccountName: "",
+        authMethod: "oauth",
       });
       let accessToken: string;
       try {
@@ -972,6 +1051,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
             signInAddress: "",
             accounts: [],
             selectedAccountName: "",
+            authMethod: "oauth",
           });
           return true;
         }
@@ -984,6 +1064,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: "oauth",
         });
         return true;
       }
@@ -1002,6 +1083,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           signInAddress: "",
           accounts: [],
           selectedAccountName: "",
+          authMethod: "token",
         });
         return;
       }
