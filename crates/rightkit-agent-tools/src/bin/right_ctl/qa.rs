@@ -579,7 +579,13 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     // A failure to list them must not keep the app running and its data away; it is reported after the restore.
     let listed = session.note_helpers(&dir);
     session.stop()?;
-    let output = Command::new(&session.exe)
+    let mut restore = Command::new(&session.exe);
+    // A value left in the caller's shell must not make a shared session answer as an isolated one.
+    restore.env_remove("RIGHTKIT_SUITE_ROOT");
+    if let Some(root) = private_suite(suite)? {
+        restore.env("RIGHTKIT_SUITE_ROOT", root);
+    }
+    let output = restore
         .arg(RESTORE_FLAG)
         .env_remove(TOKEN_ENV)
         .stdin(Stdio::null())

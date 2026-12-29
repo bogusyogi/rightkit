@@ -3,6 +3,7 @@
 ## 0.4.1
 
 - Fixed: an admitted private session hosts its doors under the suite folder its launch file names. It used the user's own folder and met the installed app. Pair with right-ctl from rightkit-agent-tools 0.5.2. A shipped app, and any session without such a folder, still uses the user's own.
+- New: `session_suite()` is that folder. Hand it to the app's engine and its clients; `isolated_engine` refuses an admitted session without one, so such a session never runs and never reports itself isolated.
 
 ## 0.4.0
 
