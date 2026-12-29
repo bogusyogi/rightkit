@@ -1,6 +1,6 @@
 package owner
 
-// The steps every journey on an installed app takes through the owner door.
+// Readback helpers for existing data and engine probes.
 
 import (
 	"os"
@@ -10,42 +10,6 @@ import (
 
 	"github.com/bogusyogi/rightkit/qa/go/internal/manifesttoml"
 )
-
-// LaunchHidden launches the installed app of config hidden and muted on the owner's data, once ready is on the page, and
-// returns it with the call that quits it and checks that its process is gone and its endpoint closed. The caller defers
-// stop, so a failed journey checks it too; a second call does nothing.
-func LaunchHidden(t testing.TB, config QaConfig, sc *Scenario, ready Locator) (app *App, stop func()) {
-	t.Helper()
-	binary, err := InstalledBinary(config)
-	if err != nil {
-		t.Fatalf("launch the app: resolve the installed app: %v", err)
-	}
-	spec := LaunchFromConfig(config, binary, sc.Scratch("run")).
-		WithHidden(true).
-		WithMute(true).
-		WithFreshStart(false).
-		WithReady(ready)
-	app, err = Launch(spec, sc.Tracker(), DefaultGuards())
-	if err != nil {
-		t.Fatalf("launch the app: %v", err)
-	}
-	stopped := false
-	return app, func() {
-		if stopped {
-			return
-		}
-		stopped = true
-		report, err := app.Quit()
-		if err != nil {
-			t.Errorf("stop the app: %v", err)
-			return
-		}
-		if !report.ProcessGone || !report.EndpointClosed {
-			t.Errorf("app pid %d not fully stopped (process_gone=%t, endpoint_closed=%t)",
-				report.PID, report.ProcessGone, report.EndpointClosed)
-		}
-	}
-}
 
 // RequireHealth ends the test unless app's owner door answers in an owner session, for name.
 func RequireHealth(t testing.TB, app *App, name string) {

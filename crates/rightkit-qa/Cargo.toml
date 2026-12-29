@@ -1,4 +1,5 @@
 [package]
+autobins = false
 name = "rightkit-qa"
 version = "0.12.0"
 edition = "2021"
@@ -75,8 +76,8 @@ name = "rightkit_qa"
 path = "src/lib.rs"
 
 [[bin]]
-name = "rightkit-qa"
-path = "src/bin/rightkit-qa.rs"
+name = "rightkit-recover-journal"
+path = "src/bin/rightkit-recover-journal.rs"
 
 [dev-dependencies]
 

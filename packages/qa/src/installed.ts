@@ -2,24 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/**
- * QA never launches an installed app. The only way to run against one is installed-QA mode, which
- * `right-release qa --stage installed` already signals to the runner it starts: it sets
- * `RIGHT_RELEASE_QA_STAGE=installed`. This package reads that variable and defines no second switch.
- */
-export const INSTALLED_QA_STAGE_ENV = 'RIGHT_RELEASE_QA_STAGE';
-export const INSTALLED_QA_STAGE_VALUE = 'installed';
-
 export type InstalledPlatform = 'darwin' | 'win32' | 'linux';
 
 export class InstalledAppRefused extends Error {
   readonly path: string;
   readonly root: string;
   constructor(appPath: string, root: string, what: string) {
-    super(
-      `QA refuses ${what} ${appPath}: it is inside the installed-apps location ${root}. QA drives dev or QA builds, never an installed app. `
-      + `To run against an installed app on purpose, use installed-QA mode: run \`right-release qa --stage installed\`, which sets ${INSTALLED_QA_STAGE_ENV}=${INSTALLED_QA_STAGE_VALUE}; nothing was launched`,
-    );
+    super(`QA refuses ${what} ${appPath} inside ${root}. Use the private dev entry.`);
     this.name = 'InstalledAppRefused';
     this.path = appPath;
     this.root = root;
@@ -27,11 +16,6 @@ export class InstalledAppRefused extends Error {
 }
 
 export type EnvLike = Record<string, string | undefined>;
-
-/** True when installed-QA mode is on (the stage signal `right-release qa --stage installed` sets). */
-export function isInstalledQaMode(env: EnvLike = process.env): boolean {
-  return env[INSTALLED_QA_STAGE_ENV]?.trim().toLowerCase() === INSTALLED_QA_STAGE_VALUE;
-}
 
 /**
  * The installed-app locations of one OS, from the environment (as rightkit-fs AppDirs resolves the
@@ -102,14 +86,13 @@ export interface InstalledCheckOptions {
 
 /**
  * Throws {@link InstalledAppRefused} when `appPath` (symlinks and `..` resolved) is under an installed-apps
- * location and installed-QA mode is off. Returns the resolved path otherwise.
+ * location. Returns the resolved path otherwise.
  */
 export function assertNotInstalledApp(appPath: string, options: InstalledCheckOptions = {}): string {
   const env = options.env ?? process.env;
   const platform = options.platform ?? (process.platform as InstalledPlatform);
   const canonicalize = options.canonicalize ?? canonicalForInstalledCheck;
   const resolved = canonicalize(appPath);
-  if (isInstalledQaMode(env)) return resolved;
   const roots = options.roots ?? installedRoots(platform, env, options.home ?? os.homedir()).map(canonicalize);
   const hit = installedRootOf(resolved, roots, platform);
   if (hit) throw new InstalledAppRefused(resolved, hit, options.what ?? 'app');

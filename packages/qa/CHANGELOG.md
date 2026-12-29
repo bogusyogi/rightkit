@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.8.0 — unpublished
+## 0.9.0
+
+- Remove the journey binary, runner export and installed-app override. Use the external Go runner and the private dev entry for desktop journeys.
+- Keep browser observation and UI checks independent of desktop admission.
+
+## 0.8.0
 - **Breaking:** every `ui-checks` helper refuses, by name, what it cannot check: an empty list, a source pattern matching no file, a missing stylesheet, palette file or blocking prompt, a contrast pair no theme defines, an orphan entry or baseline name that is no tracked module, and a markup surface or check with nothing to find. Leaving `blockingPrompts` or `baseline` out still means none.
 - Removed: the iPhone device and screenshot evidence checks (`parseIosDevices`, `iosDeviceReadiness`, `findIosDevice`, `selectOneIosDevice`, `checkScreenshotEvidence`) moved to the Go kit, `qa/go/ios`.
 - Added: `test/page-probe.test.mjs`, run by the package test script: the control door's page probe in a real Chrome, with the names of masked fields.

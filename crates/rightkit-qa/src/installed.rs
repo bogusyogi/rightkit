@@ -1,5 +1,5 @@
 //! QA never launches an installed app. [`refuse_installed`] refuses any app bundle or executable
-//! under an installed-apps location unless installed-QA mode is on.
+//! under an installed-apps location.
 //!
 //! Locations: `/Applications` and `~/Applications` (macOS); `ProgramFiles`, `ProgramFiles(x86)`,
 //! `ProgramW6432`, `%LOCALAPPDATA%\Programs` and `%LOCALAPPDATA%\<Product>` (Windows), read from
@@ -14,17 +14,10 @@
 //! own launcher sets it). A name that is not a single folder name ([`product_dir_name_ok`]) is
 //! ignored, so no value can widen a root to `%LOCALAPPDATA%` or leave it.
 //!
-//! Installed-QA mode is the signal `right-release qa --stage installed` already sets for the runner
-//! it starts: `RIGHT_RELEASE_QA_STAGE=installed` ([`STAGE_ENV`]). There is no second switch.
-
 use crate::util::{canonical_plain, err, Result};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// The environment variable `right-release qa --stage <stage>` sets for the QA runner.
-pub const STAGE_ENV: &str = "RIGHT_RELEASE_QA_STAGE";
-/// The `STAGE_ENV` value that is installed-QA mode.
-pub const STAGE_INSTALLED: &str = "installed";
 /// A `;`-separated list of product folder names under `%LOCALAPPDATA%` that each hold an installed
 /// app (Windows only). `right-release` and an app's own launcher may set it; QA reads it next to
 /// the names given to [`declare_product_dirs`].
@@ -48,16 +41,6 @@ impl Os {
             Os::Other
         }
     }
-}
-
-/// True when `lookup(STAGE_ENV)` is `installed` (any case, trimmed).
-pub fn installed_mode_with(lookup: &dyn Fn(&str) -> Option<String>) -> bool {
-    lookup(STAGE_ENV).is_some_and(|v| v.trim().eq_ignore_ascii_case(STAGE_INSTALLED))
-}
-
-/// Installed-QA mode in the process environment.
-pub fn installed_mode() -> bool {
-    installed_mode_with(&|k| std::env::var(k).ok())
 }
 
 fn absolute_text(os: Os, text: &str) -> bool {
@@ -225,23 +208,12 @@ pub fn installed_root_of<'a>(os: Os, candidate: &str, roots: &'a [String]) -> Op
     })
 }
 
-/// Refusal decision with everything injected: `Err` when `candidate` is under a root and
-/// installed-QA mode is off. The message names the path and the way to opt in.
-pub fn decide(
-    os: Os,
-    what: &str,
-    candidate: &str,
-    roots: &[String],
-    installed_qa: bool,
-) -> Result<()> {
-    if installed_qa {
-        return Ok(());
-    }
+/// Reject applications inside installed roots.
+pub fn decide(os: Os, what: &str, candidate: &str, roots: &[String]) -> Result<()> {
     match installed_root_of(os, candidate, roots) {
         None => Ok(()),
         Some(root) => err(format!(
-            "QA refuses {what} {candidate}: it is inside the installed-apps location {root}. QA drives dev or QA builds, never an installed app. \
-             To run against an installed app on purpose, use installed-QA mode: run `right-release qa --stage installed`, which sets {STAGE_ENV}={STAGE_INSTALLED}; nothing was launched"
+            "QA refuses {what} {candidate} inside {root}. Use the private dev entry."
         )),
     }
 }
@@ -272,11 +244,8 @@ fn canonical_text(path: &Path) -> String {
 }
 
 /// Refuse `path` (a bundle or executable about to be launched) when it is under an installed-apps
-/// location and installed-QA mode is off. `what` names the thing in the message.
+/// location. `what` names the thing in the message.
 pub fn refuse_installed(path: &Path, what: &str) -> Result<()> {
-    if installed_mode() {
-        return Ok(());
-    }
     let os = Os::current();
     let home = std::env::var("HOME")
         .ok()
@@ -291,12 +260,11 @@ pub fn refuse_installed(path: &Path, what: &str) -> Result<()> {
     .into_iter()
     .map(|r| canonical_text(Path::new(&r)))
     .collect();
-    decide(os, what, &canonical_text(path), &roots, false)
+    decide(os, what, &canonical_text(path), &roots)
 }
 
 /// Whether `path` is inside an installed-apps location, `%LOCALAPPDATA%\<product>` included, for a
-/// suite that must never drive an installed app: unlike [`refuse_installed`], installed-QA mode is
-/// not consulted. On Windows the local app data folder is also taken from the account database, so
+/// suite that must never drive an installed app. On Windows the local app data folder is also taken from the account database, so
 /// a launch environment that redirects `LOCALAPPDATA` cannot hide the install; an account that
 /// cannot be resolved is an error.
 pub fn is_installed_product(path: &Path, product: &str) -> Result<bool> {
@@ -338,7 +306,23 @@ pub fn is_installed_product(path: &Path, product: &str) -> Result<bool> {
 
 #[cfg(test)]
 mod product_tests {
-    use super::is_installed_product;
+    use super::{decide, is_installed_product, Os};
+
+    #[test]
+    fn installed_roots_are_never_valid_test_targets() {
+        for (os, root, path) in [
+            (Os::Mac, "/Applications", "/Applications/Demo.app"),
+            (
+                Os::Windows,
+                r"C:\Program Files",
+                r"C:\Program Files\Demo\Demo.exe",
+            ),
+        ] {
+            let roots = [root.to_owned()];
+            assert!(decide(os, "app", path, &roots).is_err());
+            assert!(decide(os, "app", &format!("{root}-scratch/demo-dev"), &roots).is_ok());
+        }
+    }
 
     #[test]
     fn an_installed_product_is_recognised_and_a_build_output_is_not() {

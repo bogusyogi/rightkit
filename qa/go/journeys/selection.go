@@ -36,7 +36,7 @@ func (j *Journey) readPolicy(table map[string]any) error {
 		switch key {
 		case "id", "title", "platforms", "go", "state":
 		case "surface":
-			j.Surface, err = listed(value, key, "dev", "installed", "engine", "native", "mobile", "web", "package", "sdk")
+			j.Surface, err = listed(value, key, "dev", "engine", "native", "mobile", "web", "package", "sdk")
 		case "tier":
 			j.Tier, err = listed(value, key, "fast", "full", "slow")
 		case "class":
@@ -76,6 +76,11 @@ func (j *Journey) readPolicy(table map[string]any) error {
 		if err != nil {
 			return err
 		}
+	}
+	// A single desktop case needs the same supervision and cleanup proof
+	// as a shared batch. No implicit unmanaged launch is permitted.
+	if j.Surface == "dev" && !j.Declared && j.Reset == "" {
+		return fmt.Errorf("a desktop journey requires a managed batch with a verified reset or restart")
 	}
 	if (j.Batch == "") != (j.Reset == "") {
 		return fmt.Errorf("a batch must name its reset policy")

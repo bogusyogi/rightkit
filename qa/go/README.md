@@ -2,9 +2,7 @@
 
 Use `gate build . --workspace qa-owner-go` for the library & runner. A build alone never proves an app journey. Start a desktop journey from the app’s qualified private dev entry through `right-ctl qa`. Use disposable accounts & scratch data until qualification. Keep screenshots, expectations & verdicts with the tester. See [Suite QA architecture](../../docs/design/SUITE-QA-ARCHITECTURE.md).
 
-Some consumers still use the installed owner client tracked in #2320. Keep those existing routes isolated until their replacements prove parity. Never mint a new owner pass or use an installed production binary as a substitute for a missing dev entry. Report an unavailable prerequisite as blocked.
-
-On macOS the owner's private token file check reads the file's ACL with `fgetattrlist` through the Go standard library, so the module needs no cgo and builds under gate's `CGO_ENABLED=0`. The check refuses any ACL entry that is not a deny entry, an invalid reply and any unexpected error.
+Follow the [managed journey procedure](../../docs/RUNNING-JOURNEYS.md). An unavailable private entry leaves the case blocked. Restore any pending journal before starting another session.
 
 `ios` and the command `cmd/rightkit-qa-ios` hold the iOS device readiness and screenshot evidence checks, the trace summary, the real-Shortcut run and the Shortcut build; the app's values come from a JSON config, and only `shortcut-e2e --device` touches a device.
 
@@ -22,7 +20,6 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `clipboard` reads and writes the clipboard's text on macOS and Windows and restores it after a journey. A failed read is an error, not an empty text. It refuses to start (BLOCKED) when the clipboard holds a picture, a file or anything else that is not text; a text's formatting is not kept.
 
-`stepplugin` is the plugin side of the step protocol that `rightkit-qa`'s runner drives over stdio: `Serve` answers the runner, a `Product` names the installed app, and a `Plugin` adds the app's own step kinds. It carries the shared steps `ClipboardText`, `MCP`, `OSRead`, `ObjectsStep` and `ScreenStep`. Nothing is removed on its own at the end: a scenario calls the `remove`, `restore` and `close` steps, and removals touch only what the test made. A journey that calls those steps without a runner uses `HostedLink`, which starts the programs itself.
 
 `owner.UIDom` is the `ui_dom` step over an `*OwnerApp` or another `PageReader`; `Pick`, `NativeHits` and `NativeTarget` point other steps at the same elements.
 
