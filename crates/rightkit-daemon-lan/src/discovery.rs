@@ -315,7 +315,7 @@ fn default_macos_roots() -> Vec<PathBuf> {
 /// Discover the built-in Right Suite apps. Deprecated: use [`discover_apps_in`].
 #[deprecated(since = "0.1.2", note = "use discover_apps_in with your own registry")]
 pub fn discover_apps() -> Vec<InstalledApp> {
-    discover_apps_in(KNOWN_APPS)
+    discover_apps_in(SUITE_APPS)
 }
 
 /// Scan roots in order; first complete bundle wins per app.

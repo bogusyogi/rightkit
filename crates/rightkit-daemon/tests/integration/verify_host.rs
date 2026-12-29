@@ -3,9 +3,6 @@
 //! Windows tests host in the test process itself.
 
 #[cfg(unix)]
-use crate::support;
-
-#[cfg(unix)]
 mod unix_tests {
     use crate::support::program;
     use rightkit_daemon::*;
