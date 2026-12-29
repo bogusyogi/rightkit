@@ -50,7 +50,7 @@ reads = [
   "Cargo.toml", "INDEX.md", "Package.swift", "README.md", "characterization", "ci",
   "contracts", "crates", "deny.toml", "desktop-app-template", "docs", "e2e-app",
   "infrastructure", "legal", "native-artifacts", "owner-fixes",
-  "package.json", "packages", "pnpm-lock.yaml", "pnpm-workspace.yaml", "release-evidence",
+  "package.json", "packages", "pnpm-lock.yaml", "pnpm-workspace.yaml", "regressions.json", "release-evidence",
   "rust-toolchain.toml", "scripts", "spikes", "swift", "tasks", "vendor",
 ]
 
@@ -132,7 +132,7 @@ reads = [".gitattributes", "contracts", "crates/rightkit-credentials", "crates/r
 id = "preflight-offline"
 kind = "node"
 cmd = "node --test scripts/preflight-offline.test.mjs"
-reads = ["scripts", "ci", ".gate.toml", "package.json", "pnpm-lock.yaml"]
+reads = ["scripts", "ci", ".gate.toml", "package.json", "pnpm-lock.yaml", "regressions.json"]
 [[check]]
 id = "build-control-policy-contracts"
 kind = "node"
