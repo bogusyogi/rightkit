@@ -21,7 +21,7 @@ helper = ["rightkit-sync-core/helper"]
 # test: a default test build holds no test that can only be skipped. Adds no code to the library.
 cloudkit-live = []
 # `SyncStatus::process` and its `rightkit-child-process` dependency. Off for Android builds.
-process-usage = ["rightkit-sync-core/process-usage"]
+process-usage = ["dep:rightkit-child-process", "rightkit-sync-core/process-usage"]
 # `cipher` module: `RecordCipher` and `EncryptingBackend`, end-to-end encryption of record
 # payloads (ChaCha20-Poly1305 and HKDF-SHA256 from `ring`).
 cipher = ["dep:ring", "dep:zeroize"]
