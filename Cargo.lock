@@ -15579,11 +15579,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-tauri-daemon-bridge"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-license",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tokio",
+]
+
+[[package]]
+name = "rightkit-tauri-domain-bridges"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "rightkit-agents",
+ "rightkit-daemon",
+ "rightkit-http",
+ "serde",
+ "serde_json",
+ "tauri",
+ "url",
+]
+
+[[package]]
 name = "rightkit-tauri-shell"
 version = "0.10.1"
 dependencies = [
  "block2",
- "futures-util",
  "image",
  "libc 0.2.191",
  "objc2",
@@ -15591,7 +15620,6 @@ dependencies = [
  "objc2-foundation",
  "rcgen",
  "reqwest",
- "rightkit-agents",
  "rightkit-app-settings",
  "rightkit-app-update",
  "rightkit-automation",
@@ -15621,6 +15649,9 @@ dependencies = [
  "rightkit-signal",
  "rightkit-speech-client",
  "rightkit-sys",
+ "rightkit-tauri-daemon-bridge",
+ "rightkit-tauri-domain-bridges",
+ "rightkit-tauri-updater",
  "rightkit-wait",
  "rustls",
  "serde",
@@ -15636,6 +15667,17 @@ dependencies = [
  "webview2-com 0.39.1",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-tauri-updater"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-updater",
+ "tokio",
 ]
 
 [[package]]

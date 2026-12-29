@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-tauri-updater",
+  "capabilities": [
+    {
+      "capability": "tauri-background-update",
+      "summary": "Background update checks for Tauri apps: native scheduling around tauri-plugin-updater.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

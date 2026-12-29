@@ -5421,6 +5421,26 @@
       ]
     },
     {
+      "package": "rightkit-tauri-daemon-bridge",
+      "capability": "tauri-daemon-bridge",
+      "summary": "The Tauri side of a loopback daemon or resident engine: command policy, typed daemon calls, event forwarding, attach and companion tie.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-tauri-domain-bridges",
+      "capability": "tauri-domain-bridges",
+      "summary": "Optional Tauri commands for one product domain each: Agent Room and vendor CLI accounts.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-tauri-shell",
       "capability": "desktop-shell",
       "summary": "Tauri shell: tray, autostart, deep links, single instance, window state, notifications",
@@ -5520,6 +5540,16 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-tauri-updater",
+      "capability": "tauri-background-update",
+      "summary": "Background update checks for Tauri apps: native scheduling around tauri-plugin-updater.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {

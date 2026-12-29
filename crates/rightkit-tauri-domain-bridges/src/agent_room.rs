@@ -282,3 +282,16 @@ pub async fn agent_room_say<R: Runtime>(app: AppHandle<R>, body: String) -> Resu
     }
     response.json().map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{normalized_loopback_url, validated_join_link};
+
+    #[test]
+    fn only_plain_http_on_the_loopback_address_is_accepted() {
+        assert!(normalized_loopback_url("http://127.0.0.1:4100/").is_ok());
+        assert!(normalized_loopback_url("https://127.0.0.1:4100/").is_err());
+        assert!(normalized_loopback_url("http://example.com:4100/").is_err());
+        assert!(validated_join_link("http://example.com:4100/").is_err());
+    }
+}

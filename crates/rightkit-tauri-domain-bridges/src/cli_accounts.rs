@@ -57,3 +57,24 @@ pub async fn login_cli_provider(provider: String, label: String) -> Result<Login
     .await
     .map_err(|error| format!("native login task failed: {error}"))?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_view_names_its_auth_mode() {
+        let view = CliAccountProfileView::from(CliAccountProfile {
+            provider_id: CliProviderId::from("claude".to_string()),
+            id: "work".into(),
+            label: "Work".to_string(),
+            managed_home: std::path::PathBuf::new(),
+            signed_in: true,
+            auth_mode: CliAuthMode::NativeCliAccount,
+            account_fingerprint: None,
+            last_verified_at: None,
+        });
+        assert_eq!(view.auth_mode, "native_cli_account");
+        assert_eq!(view.profile_id, "work");
+    }
+}

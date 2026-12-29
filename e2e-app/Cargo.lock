@@ -6863,6 +6863,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-tauri-daemon-bridge"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-license",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tokio",
+]
+
+[[package]]
 name = "rightkit-tauri-shell"
 version = "0.10.1"
 dependencies = [
@@ -6887,6 +6902,7 @@ dependencies = [
  "rightkit-notifications",
  "rightkit-presence",
  "rightkit-signal",
+ "rightkit-tauri-daemon-bridge",
  "serde",
  "serde_json",
  "sha2 0.11.1",

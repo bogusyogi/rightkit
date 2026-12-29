@@ -92,7 +92,7 @@ pub fn connect_stream_transport(
 }
 
 /// Define, in the calling module, the `stream_transport_connect` command over the app's
-/// [`DaemonHost`](crate::daemon_host::DaemonHost) `host` (feature `daemon-host`): it connects to the
+/// `DaemonHost` (in `rightkit-tauri-shell`) `host` (feature `daemon-host`): it connects to the
 /// daemon that host started or adopted.
 #[macro_export]
 macro_rules! stream_transport_connect_command {

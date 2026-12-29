@@ -2,7 +2,8 @@
 
 ## 0.10.1
 
-- Requires `rightkit-pdf` 0.5.0. Not compiled.
+- Requires `rightkit-pdf` 0.5.0.
+- Background update checks, the daemon bridge modules and the Agent Room and CLI account commands moved to `rightkit-tauri-updater`, `rightkit-tauri-daemon-bridge` and `rightkit-tauri-domain-bridges`. Every path, macro and feature name is re-exported here; apps change nothing.
 
 ## 0.10.0
 

@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-tauri-daemon-bridge",
+  "capabilities": [
+    {
+      "capability": "tauri-daemon-bridge",
+      "summary": "The Tauri side of a loopback daemon or resident engine: command policy, typed daemon calls, event forwarding, attach and companion tie.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

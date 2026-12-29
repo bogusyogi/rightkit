@@ -1,0 +1,26 @@
+[package]
+name = "rightkit-tauri-domain-bridges"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Optional Tauri commands for one product domain each: Agent Room and vendor CLI accounts."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+include = ["build.rs", "src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+# `agent_room`: pair with or join a loopback review room and forward its event stream.
+agent-room = ["dep:rightkit-daemon", "rightkit-daemon/app-client", "dep:rightkit-http", "dep:futures-util", "dep:url", "dep:serde_json"]
+# `cli_accounts`: commands over the driver host's vendor CLI account profiles and sign-in.
+cli-accounts = ["dep:rightkit-agents"]
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "image-ico"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", optional = true }
+rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon", optional = true }
+rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
+rightkit-agents = { version = "0.4.0", path = "../rightkit-agents", default-features = false, features = ["driver_host"], optional = true }
+futures-util = { version = "0.3", optional = true }
+url = { version = "2", optional = true }
