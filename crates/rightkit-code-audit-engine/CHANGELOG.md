@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Split every source file over 2,500 lines into submodules and moved large inline modules to their own files. Grouped integration tests into three test binaries. No public API or behavior change.
+
 ## 0.2.3
 
 - Fixed `SourceCache` to track live per-lease entries in memory instead of writing per-object `.pinned` metadata on disk, and to clear any stale `.pinned` file on writable open under the exclusive writer lease so crashed audits never leave permanent cache reservations or trigger quadratic `.pinned` rewrites.
