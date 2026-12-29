@@ -393,7 +393,7 @@ fn mac_developer_id_requirement(team_id: &str, identifier: &str) -> Option<Strin
 }
 
 /// Exact, case-sensitive signer common-name match. An empty name never matches.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub(crate) fn signer_matches(found: &str, expected: &str) -> bool {
     !found.is_empty() && found == expected
 }
