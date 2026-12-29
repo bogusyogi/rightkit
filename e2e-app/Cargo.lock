@@ -5992,7 +5992,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "half",
  "hound",
@@ -6609,43 +6609,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-qa"
-version = "0.12.0"
-dependencies = [
- "getrandom 0.4.3",
- "libc",
- "png",
- "rightkit-automation",
- "rightkit-child-process",
- "rightkit-credentials",
- "rightkit-daemon",
- "rightkit-ffmpeg",
- "rightkit-fs",
- "rightkit-qa-host",
- "rightkit-roots",
- "rightkit-sidecar",
- "serde",
- "serde_json",
- "tauri",
- "toml 1.1.8+spec-1.1.0",
- "webview2-com",
- "windows 0.61.3",
- "windows 0.62.2",
- "windows-sys 0.61.2",
- "x11rb",
-]
-
-[[package]]
 name = "rightkit-qa-host"
 version = "0.4.1"
 dependencies = [
  "blake3",
+ "cairo-rs",
+ "gdk-sys",
+ "gtk",
+ "gtk-sys",
+ "javascriptcore-rs-sys",
  "libc",
+ "rightkit-agent-tools",
+ "rightkit-automation",
  "rightkit-child-process",
+ "rightkit-daemon",
  "rightkit-fs",
+ "rightkit-roots",
  "serde",
  "serde_json",
+ "tauri",
+ "webkit2gtk",
+ "webkit2gtk-sys",
+ "webview2-com",
  "windows 0.61.3",
+ "windows 0.62.2",
  "windows-registry",
 ]
 
@@ -6968,7 +6955,6 @@ dependencies = [
  "rightkit-job-queue",
  "rightkit-license",
  "rightkit-logs",
- "rightkit-qa",
  "rightkit-tauri-shell",
  "rke2e-protocol",
  "serde_json",
@@ -6977,6 +6963,19 @@ dependencies = [
  "tauri-plugin-os",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+]
+
+[[package]]
+name = "rke2e-dev"
+version = "0.1.0"
+dependencies = [
+ "rightkit-credentials",
+ "rightkit-qa-host",
+ "rightkit-roots",
+ "rightkit-tauri-shell",
+ "rke2e",
+ "rke2e-protocol",
+ "tauri",
 ]
 
 [[package]]
@@ -7029,7 +7028,6 @@ dependencies = [
  "rightkit-pdf",
  "rightkit-platform-rules",
  "rightkit-playback",
- "rightkit-qa",
  "rightkit-record",
  "rightkit-review",
  "rightkit-sandbox",
@@ -7060,9 +7058,9 @@ dependencies = [
 name = "rke2e-protocol"
 version = "0.1.0"
 dependencies = [
- "rightkit-daemon",
  "rightkit-fs",
  "rightkit-job-queue",
+ "rightkit-roots",
 ]
 
 [[package]]
@@ -10737,23 +10735,6 @@ dependencies = [
  "once_cell",
  "pkg-config",
 ]
-
-[[package]]
-name = "x11rb"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
-dependencies = [
- "gethostname",
- "rustix",
- "x11rb-protocol",
-]
-
-[[package]]
-name = "x11rb-protocol"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "x25519-dalek"

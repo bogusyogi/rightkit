@@ -1,102 +1,41 @@
-# The proof of this app is its declared user journeys, run against the installed app on the owner's real data under a snapshot and
-# restore (docs/E2E-TESTING-STANDARD.md in RightKit). There is one build (ADR-0005, GATE-CONTRACT GC-A07): QA builds no copy of the app.
-# `rightkit-qa journeys check` validates this file; `rightkit-qa journeys run` builds the qa-e2e test targets through the broker, runs
-# them outside it against the installed app through the owner door of its rightkit-control service, and writes a receipt.
-#
-# The release receipt must hold every release-critical journey of the platform, and one run builds one adapter, so J-002 and J-003 run
-# as one adapter over one target (qa-e2e/tests/release.rs, which includes both test files). Each stays declared on its own, not
-# release-critical, for running one alone. A skipped test makes the journey `skipped`, which is never a pass.
 version = 1
 app = "rightapp"
 
-# Every test in the app is tagged (`// rk-test: pure` or `contract`); the count of untagged tests may only fall.
 [tests]
 untagged_baseline = 0
 
 [[journey]]
 id = "J-001"
-title = "The engine answers its command table on the owner's real data under a snapshot and restore, as a sidecar and as a CLI"
+title = "The engine answers its command table as a sidecar and a CLI"
 platforms = ["macos", "windows"]
 surface = "engine"
-runner = "scenario"
-entry = "tests/scenarios/engine-blackbox.scenario.toml"
 tier = "fast"
+class = "core"
 release_critical = true
-
-# -- Release: J-002 and J-003 together --------------------------------------------------------------------------------------
-
-[[adapter]]
-name = "rightapp-release"
-build = ["rustright", "cargo", "test", "--locked", "--manifest-path", "qa-e2e/Cargo.toml", "--test", "release", "--no-run", "--message-format=json"]
-executable = { role = "adapter", cargo_target = "release" }
-sources = ["qa-e2e/src/**", "qa-e2e/Cargo.toml", "qa-e2e/Cargo.lock", "qa-e2e/tests/release.rs", "qa-e2e/tests/app_launch.rs", "qa-e2e/tests/first_run.rs"]
-
-[[bridge]]
-app = "rightapp-release"
-binary = "release"
-sources = ["qa-e2e/tests/release.rs", "qa-e2e/tests/app_launch.rs", "qa-e2e/tests/first_run.rs"]
-removal_date = "2027-03-04"
-
-[[journey]]
-id = "J-release"
-title = "Release journeys J-002 and J-003 on the installed app"
-platforms = ["macos", "windows"]
-surface = "installed"
-runner = "adapter"
-adapter = "rightapp-release"
-entry = "qa-e2e/tests/release.rs"
-tier = "fast"
-release_critical = true
-tokens = ["gui-session"]
-
-# -- J-002 alone ------------------------------------------------------------------------------------------------------------
-
-[[adapter]]
-name = "rightapp-app-launch"
-build = ["rustright", "cargo", "test", "--locked", "--manifest-path", "qa-e2e/Cargo.toml", "--test", "app_launch", "--no-run", "--message-format=json"]
-executable = { role = "adapter", cargo_target = "app_launch" }
-sources = ["qa-e2e/src/**", "qa-e2e/Cargo.toml", "qa-e2e/Cargo.lock", "qa-e2e/tests/app_launch.rs"]
-
-[[bridge]]
-app = "rightapp-app-launch"
-binary = "app_launch"
-sources = ["qa-e2e/tests/app_launch.rs"]
-removal_date = "2027-03-04"
+go = { output = "qa-go/qa-engine", dir = "qa/go/engine", test = "TestEngine" }
 
 [[journey]]
 id = "J-002"
-title = "The installed app launches hidden on the owner's real data under a snapshot and restore, passes the first-run agreement, supervises its engine and answers the doctor call from the window"
+batch = "launch"
+reset = "restart"
+title = "The app launches hidden, reaches the main view, supervises its engine and answers the doctor call"
 platforms = ["macos", "windows"]
-surface = "installed"
-runner = "adapter"
-adapter = "rightapp-app-launch"
-entry = "qa-e2e/tests/app_launch.rs"
+surface = "dev"
 tier = "fast"
-release_critical = false
+class = "core"
 tokens = ["gui-session"]
-
-# -- J-003 alone ------------------------------------------------------------------------------------------------------------
-
-[[adapter]]
-name = "rightapp-first-run"
-build = ["rustright", "cargo", "test", "--locked", "--manifest-path", "qa-e2e/Cargo.toml", "--test", "first_run", "--no-run", "--message-format=json"]
-executable = { role = "adapter", cargo_target = "first_run" }
-sources = ["qa-e2e/src/**", "qa-e2e/Cargo.toml", "qa-e2e/Cargo.lock", "qa-e2e/tests/first_run.rs"]
-
-[[bridge]]
-app = "rightapp-first-run"
-binary = "first_run"
-sources = ["qa-e2e/tests/first_run.rs"]
-removal_date = "2027-03-04"
+release_critical = true
+go = { output = "qa-go/qa-desktop", dir = "qa/go/desktop", test = "TestLaunch" }
 
 [[journey]]
 id = "J-003"
-title = "First run records the legal acceptance in the native receipt, keeps the setup progress in the settings document, and is not shown again on relaunch"
+batch = "first-run"
+reset = "restart"
+title = "First run records the legal agreement and onboarding progress and does not show the agreement on restart"
 platforms = ["macos", "windows"]
-surface = "installed"
-runner = "adapter"
-adapter = "rightapp-first-run"
-entry = "qa-e2e/tests/first_run.rs"
+surface = "dev"
 tier = "fast"
-release_critical = false
+class = "core"
 tokens = ["gui-session"]
+release_critical = true
+go = { output = "qa-go/qa-desktop", dir = "qa/go/desktop", test = "TestFirstRun" }
