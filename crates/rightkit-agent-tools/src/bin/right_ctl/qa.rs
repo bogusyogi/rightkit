@@ -880,7 +880,8 @@ mod tests {
         let suite = Suite::at(root.clone()).unwrap();
         let exe = root.join("dev-app");
         let open = args(&format!("open --app heardright --exe {}", exe.display()));
-        write_script(&exe, "#!/bin/sh\nkill -9 $$\n");
+        // It lives long enough to be identified first.
+        write_script(&exe, "#!/bin/sh\nsleep 0.3\nkill -9 $$\n");
         let refused = run(&suite, &open, || None).unwrap_err();
         assert!(
             refused.message.contains("cannot run"),
