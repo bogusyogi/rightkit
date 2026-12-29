@@ -208,7 +208,7 @@ fn stdio_spec(cwd: Option<std::path::PathBuf>) -> ServerSpec {
             .into_owned(),
         args: vec![
             "--exact".into(),
-            "stdio_fixture".into(),
+            "client_features::stdio_fixture".into(),
             "--nocapture".into(),
         ],
         env: BTreeMap::from([
