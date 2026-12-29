@@ -155,16 +155,6 @@ fn trusted_root(root: &Path) -> Result<PathBuf> {
     Ok(fs::canonicalize(root)?)
 }
 
-pub(crate) fn prepare_app_root(root: &Path, app: &str) -> Result<PathBuf> {
-    let root = trusted_root(&managed_root(Some(root)))?;
-    let app = safe_key(app, "app")?;
-    ensure_dir(&root)?;
-    ensure_dir(&root.join("runs"))?;
-    let app_root = root.join("runs").join(app);
-    ensure_dir(&app_root)?;
-    Ok(app_root)
-}
-
 pub fn create(
     root: Option<&Path>,
     app: &str,
