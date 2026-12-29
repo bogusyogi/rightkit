@@ -11,19 +11,37 @@
 //! sweep could take minutes. While the first sweep runs, listing, reading and sending refuse with
 //! the `scanning` answer (`listed`) rather than act on an empty list.
 
-use super::call_adapters::{self, Adapter, CallSetup, CardUpdate, Catalog};
-use super::calls::{
-    Authority, CallError, CallIntent, CallReport, CallState, CallTarget, Calls, Origin, Outcome,
-    Requester, Target as CallTo,
-};
+use super as chat;
+use super::Peer;
+use super::brand::brand;
+use super::call_adapters;
+use super::call_adapters::Adapter;
+use super::call_adapters::CallSetup;
+use super::call_adapters::CardUpdate;
+use super::call_adapters::Catalog;
+use super::calls::Authority;
+use super::calls::CallError;
+use super::calls::CallIntent;
+use super::calls::CallReport;
+use super::calls::CallState;
+use super::calls::CallTarget;
+use super::calls::Calls;
+use super::calls::Origin;
+use super::calls::Outcome;
+use super::calls::Requester;
+use super::calls::Target as CallTo;
 use super::envelope::now_ms;
-use super::links::{self, Link};
+use super::identify;
+use super::links;
+use super::links::Link;
 use super::receipts::Update;
 use super::roster::LocalSession;
+use super::sendlog;
 use super::store::Store;
-use super::{self as chat, Peer, brand::brand, identify, sendlog};
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use serde::Deserialize;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread::JoinHandle;

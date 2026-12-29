@@ -1,8 +1,6 @@
-pub(crate) use rightkit_agent_engine_api_platform::readiness::{
-    ReadinessRow, ReadinessSnapshot, ReadinessVerdict,
-};
+use super::*;
 
-async fn with_readiness_timeout(
+pub(super) async fn with_readiness_timeout(
     id: &'static str,
     label: &'static str,
     f: impl std::future::Future<Output = ReadinessRow>,
@@ -13,7 +11,7 @@ async fn with_readiness_timeout(
     }
 }
 
-fn row_provider_key(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_provider_key(state: &DaemonState) -> ReadinessRow {
     if let Some(cfg) = &state.engine_cfg {
         if !cfg.api_key.is_empty() {
             return ReadinessRow::ready(
@@ -46,7 +44,7 @@ fn row_provider_key(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-fn row_default_model(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_default_model(state: &DaemonState) -> ReadinessRow {
     if let Some(cfg) = &state.engine_cfg {
         if !cfg.model_id.is_empty() {
             return ReadinessRow::ready(
@@ -69,7 +67,7 @@ fn row_default_model(state: &DaemonState) -> ReadinessRow {
     )
 }
 
-fn row_local_backend(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_local_backend(state: &DaemonState) -> ReadinessRow {
     let registry = lock_recover(&state.execution_backends, "state.execution_backends");
     match registry.backends.iter().find(|b| b.id == "local") {
         Some(b) if b.enabled => ReadinessRow::ready(
@@ -91,7 +89,7 @@ fn row_local_backend(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-fn row_telegram_remote(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_telegram_remote(state: &DaemonState) -> ReadinessRow {
     if state.telegram_status.token_configured {
         ReadinessRow::ready("telegram-remote", "Telegram remote", "bot token configured")
     } else {
@@ -103,7 +101,7 @@ fn row_telegram_remote(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-fn row_schedules(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_schedules(state: &DaemonState) -> ReadinessRow {
     if state.has_license_feature("schedules") {
         ReadinessRow::ready("schedules", "Schedules", "schedule execution enabled")
     } else {
@@ -111,7 +109,7 @@ fn row_schedules(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-fn row_mcp(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_mcp(state: &DaemonState) -> ReadinessRow {
     match crate::api_mcp::read_mcp_config_file(&state.mcp_user_config_path) {
         Ok(cfg) if !cfg.mcp_servers.is_empty() => {
             let n = cfg.mcp_servers.len();
@@ -128,7 +126,7 @@ fn row_mcp(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-fn row_license(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_license(state: &DaemonState) -> ReadinessRow {
     if !state.license_enforced {
         return ReadinessRow::ready(
             "license",
@@ -157,7 +155,7 @@ fn row_license(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-fn row_permission_rules(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_permission_rules(state: &DaemonState) -> ReadinessRow {
     match crate::api_stores::refresh_permission_rule_store(
         &state.permission_rule_store_path,
         &state.permission_rule_store,
@@ -176,7 +174,7 @@ fn row_permission_rules(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-fn row_updater() -> ReadinessRow {
+pub(super) fn row_updater() -> ReadinessRow {
     // The Tauri app embeds the updater pubkey at build time (tauri.conf.json); the
     // daemon doesn't have direct access to it but can trust it is present in packaged builds.
     ReadinessRow::ready("updater", "Auto-update", "pubkey configured at build time")
@@ -221,6 +219,6 @@ pub(crate) async fn readiness_snapshot(state: &DaemonState) -> ReadinessSnapshot
     ReadinessSnapshot { verdict, rows }
 }
 
-async fn health_readiness(State(state): State<DaemonState>) -> Json<ReadinessSnapshot> {
+pub(super) async fn health_readiness(State(state): State<DaemonState>) -> Json<ReadinessSnapshot> {
     Json(readiness_snapshot(&state).await)
 }

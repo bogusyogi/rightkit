@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Requires `rightkit-vault-agent` 0.3.0: an agent starts with its capability token in `RIGHTKIT_VAULT_MCP_TOKEN` as well as its id.
+- **Breaking:** new `Event::AgentToken`, reported once when the broker pairs an agent. The host must show it to the operator and must not log it. A broker upgraded over an existing state directory reports one for each agent on its first start.
+
 ## 0.1.2
 
 - Requires `rightkit-vault-sync` 0.2.0.

@@ -1,0 +1,33 @@
+[package]
+name = "rightkit-repo-graph-analysis"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Read side of the repository code graph: queries, traversal, ranking, architecture views and findings."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_repo_graph_analysis"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-repo-graph-types = { version = "0.1.0", path = "../rightkit-repo-graph-types" }
+rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse", default-features = false }
+rightkit-repo-graph-store = { version = "0.1.0", path = "../rightkit-repo-graph-store" }
+rightkit-fs = { version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+regex = { version = "1" }
+ignore = { version = "=0.4.33" }
+unicode-normalization = { version = "0.1" }
+rightkit-embed = { version = "0.7.0", path = "../rightkit-embed" }
+rightkit-onnx = { version = "0.3.0", path = "../rightkit-onnx" }
+rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
+rightkit-context-core = { version = "0.4.0", path = "../rightkit-context-core" }
+rightkit-context-protocol = { version = "0.4.0", path = "../rightkit-context-protocol" }
+
+[dev-dependencies]
+rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse", features = ["grammars-all"] }

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-context-runtime"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service."
@@ -25,9 +25,9 @@ rightkit-search = { version = "0.4.6", path = "../rightkit-search", default-feat
 rightkit-memory-store = { version = "0.4.0", path = "../rightkit-memory-store" }
 rightkit-memory-core = { version = "0.4.0", path = "../rightkit-memory-core", features = ["embed"] }
 rightkit-context-protocol = { version = "0.4.0", path = "../rightkit-context-protocol" }
-rightkit-repo-graph = { version = "0.6.0", path = "../rightkit-repo-graph" }
+rightkit-repo-graph = { version = "0.7.0", path = "../rightkit-repo-graph" }
 rightkit-context-core = { version = "0.4.0", path = "../rightkit-context-core" }
-rightkit-context-federation = { version = "0.4.0", path = "../rightkit-context-federation" }
+rightkit-context-federation = { version = "0.5.0", path = "../rightkit-context-federation" }
 rightkit-context-provider-sdk = { version = "0.3.0", path = "../rightkit-context-provider-sdk" }
 rightkit-adapt = { version = "0.2.2", path = "../rightkit-adapt" }
 rightkit-agent-transcript = { version = "0.2.0", path = "../rightkit-agent-transcript" }

@@ -18,11 +18,13 @@
 // Codex / Claude Code CLI behavior. Bumping the draft is a single call-site
 // change once the recipes crate picks a canonical draft.
 
+use super::*;
+
 #[derive(Debug)]
 pub(crate) struct OutputSchema {
-    compiled: jsonschema::Validator,
-    raw: serde_json::Value,
-    source_path: String,
+    pub(super) compiled: jsonschema::Validator,
+    pub(super) raw: serde_json::Value,
+    pub(super) source_path: String,
 }
 
 impl OutputSchema {
@@ -31,7 +33,7 @@ impl OutputSchema {
     }
 }
 
-fn load_output_schema(path: &str) -> Result<OutputSchema, String> {
+pub(super) fn load_output_schema(path: &str) -> Result<OutputSchema, String> {
     let contents = std::fs::read_to_string(path)
         .map_err(|err| format!("[run] cannot read --output-schema file at {path}: {err}"))?;
     let raw: serde_json::Value = serde_json::from_str(&contents)
@@ -48,13 +50,13 @@ fn load_output_schema(path: &str) -> Result<OutputSchema, String> {
 
 /// The schema's JSON for the session-create body, so the daemon can send it to the provider
 /// as native structured output. The file was already loaded and validated before this point.
-fn output_schema_value(path: Option<&str>) -> Option<serde_json::Value> {
+pub(super) fn output_schema_value(path: Option<&str>) -> Option<serde_json::Value> {
     let contents = std::fs::read_to_string(path?).ok()?;
     serde_json::from_str(&contents).ok()
 }
 
 /// The text inside one surrounding Markdown code fence, else the input trimmed.
-fn strip_code_fence(response: &str) -> &str {
+pub(super) fn strip_code_fence(response: &str) -> &str {
     let trimmed = response.trim();
     if let Some(rest) = trimmed.strip_prefix("```") {
         if let Some(body) = rest.strip_suffix("```") {
@@ -71,7 +73,7 @@ fn strip_code_fence(response: &str) -> &str {
 /// Keeping parsing, validation, & canonical rendering on one path prevents a
 /// response that validates only after lossy text manipulation from reaching
 /// stdout.
-fn parse_validated_output(
+pub(super) fn parse_validated_output(
     schema: &OutputSchema,
     response: &str,
 ) -> Result<serde_json::Value, String> {
@@ -102,7 +104,10 @@ fn parse_validated_output(
 /// Return one canonical JSON document for stdout after schema validation.
 /// Whitespace, indentation, & key order from model output are intentionally
 /// not part of this machine contract.
-fn normalize_output_response(schema: &OutputSchema, response: &str) -> Result<String, String> {
+pub(super) fn normalize_output_response(
+    schema: &OutputSchema,
+    response: &str,
+) -> Result<String, String> {
     let instance = parse_validated_output(schema, response)?;
     serde_json::to_string(&instance)
         .map_err(|error| format!("[run] cannot serialize schema-constrained output: {error}"))
@@ -111,7 +116,9 @@ fn normalize_output_response(schema: &OutputSchema, response: &str) -> Result<St
 /// Extract final assistant text from a daemon protocol event. Only assistant
 /// transcript content is eligible for schema validation; tool summaries,
 /// reasoning, & control payloads must never be mistaken for final output.
-fn assistant_message_text(event: &rightkit_agent_engine_protocol::ProtocolEvent) -> Option<&str> {
+pub(super) fn assistant_message_text(
+    event: &rightkit_agent_engine_protocol::ProtocolEvent,
+) -> Option<&str> {
     match event {
         rightkit_agent_engine_protocol::ProtocolEvent::AssistantMessageCompleted {
             message: rightkit_agent_engine_protocol::TranscriptMessage::Assistant { content, .. },
@@ -121,7 +128,7 @@ fn assistant_message_text(event: &rightkit_agent_engine_protocol::ProtocolEvent)
     }
 }
 
-fn schema_steering_append(schema: &OutputSchema) -> String {
+pub(super) fn schema_steering_append(schema: &OutputSchema) -> String {
     let serialized =
         serde_json::to_string_pretty(&schema.raw).unwrap_or_else(|_| schema.raw.to_string());
     format!(
@@ -135,7 +142,7 @@ Schema source: {path}\n\n\
     )
 }
 
-fn prepare_output_schema(
+pub(super) fn prepare_output_schema(
     output_schema: Option<String>,
     append_system_prompt: Option<String>,
 ) -> Result<(Option<String>, Option<OutputSchema>), (i32, String)> {

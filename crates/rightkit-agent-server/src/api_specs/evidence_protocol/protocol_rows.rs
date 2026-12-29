@@ -1,4 +1,6 @@
-fn protocol_provenance_evidence_row(
+use super::*;
+
+pub(in super::super) fn protocol_provenance_evidence_row(
     session: &crate::api::LiveSession,
     event: ProtocolEvent,
 ) -> Option<ProtocolProvenanceEvidence> {

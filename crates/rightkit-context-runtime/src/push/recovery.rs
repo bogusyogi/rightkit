@@ -214,10 +214,12 @@ pub fn read_text_bounded(path: &Path) -> Result<String, RecoveryError> {
     String::from_utf8(read_file_bounded(path)?).map_err(|_| RecoveryError::Corrupt)
 }
 
+/// Under the state root, never in the workspace: a file written there becomes part of the repository
+/// being read, and its graph is stale the moment the pull ends.
 pub fn default_directory() -> PathBuf {
     crate::qa_env::anchor_dir()
         .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root().join("tools/.cache/runc"))
+        .unwrap_or_else(|| crate::paths::state_root().join("tools/.cache/runc"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

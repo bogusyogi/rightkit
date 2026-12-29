@@ -1,4 +1,6 @@
-async fn approve_learning_proposal(
+use super::*;
+
+pub(super) async fn approve_learning_proposal(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -48,12 +50,12 @@ async fn approve_learning_proposal(
 }
 
 /// A proposal minted by the daily analyzer: its text only names the failed session and reason.
-fn is_generated_failure_text(proposal: &rightkit_agent_learning::Proposal) -> bool {
+pub(super) fn is_generated_failure_text(proposal: &rightkit_agent_learning::Proposal) -> bool {
     proposal.id.starts_with("daily-analyzer-") && proposal.summary.starts_with("[daily-analyzer]")
 }
 
 /// The approved instructions injected into session prompts, and how many the size cap cuts off.
-async fn get_instincts(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_instincts(State(state): State<DaemonState>) -> Json<serde_json::Value> {
     let rules = state.active_instinct_rules();
     let rule_refs = rules.iter().map(String::as_str).collect::<Vec<_>>();
     let included = crate::api::instinct_rules_within_cap(&rule_refs);
@@ -86,7 +88,7 @@ async fn get_instincts(State(state): State<DaemonState>) -> Json<serde_json::Val
     }))
 }
 
-fn write_approved_proposal_instinct(
+pub(super) fn write_approved_proposal_instinct(
     state: &DaemonState,
     proposal: &rightkit_agent_learning::Proposal,
     edited_rule: Option<&str>,
@@ -110,7 +112,7 @@ fn write_approved_proposal_instinct(
     Ok(true)
 }
 
-fn proposal_to_instinct(
+pub(super) fn proposal_to_instinct(
     proposal: &rightkit_agent_learning::Proposal,
 ) -> Option<rightkit_agent_learning::Instinct> {
     if !matches!(
@@ -133,7 +135,7 @@ fn proposal_to_instinct(
     })
 }
 
-fn sanitize_instinct_id(value: &str) -> String {
+pub(super) fn sanitize_instinct_id(value: &str) -> String {
     let mut out = value
         .chars()
         .map(|ch| {
@@ -155,7 +157,7 @@ fn sanitize_instinct_id(value: &str) -> String {
     }
 }
 
-fn persist_instinct_store(
+pub(super) fn persist_instinct_store(
     store: &rightkit_agent_learning::InstinctStore,
     path: &FsPath,
 ) -> Result<(), String> {
@@ -166,7 +168,7 @@ fn persist_instinct_store(
     crate::store_write::write_store_file(path, payload.as_bytes()).map_err(|e| e.to_string())
 }
 
-async fn reject_learning_proposal(
+pub(super) async fn reject_learning_proposal(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -182,22 +184,22 @@ async fn reject_learning_proposal(
     }
 }
 
-async fn get_metrics(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_metrics(State(state): State<DaemonState>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.learning.metrics_json()))
 }
 
-async fn get_taste(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_taste(State(state): State<DaemonState>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.observations.taste_json()))
 }
 
-async fn get_proposals(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_proposals(State(state): State<DaemonState>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.observations.proposals_json()))
 }
 
-async fn get_rollouts(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_rollouts(State(state): State<DaemonState>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.rollouts.json()))
 }
 
-async fn get_finetuning(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_finetuning(State(state): State<DaemonState>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.observations.finetuning_json()))
 }

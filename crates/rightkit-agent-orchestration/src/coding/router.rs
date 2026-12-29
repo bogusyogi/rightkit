@@ -137,9 +137,9 @@ impl RolePackV1 {
 
 pub fn builtin_role_pack(role: &str) -> Result<RolePackV1, RolePackError> {
     let raw = match role {
-        "orchestrator" => include_str!("../../data/coding/role-packs/orchestrator.v1.toml"),
-        "coder" => include_str!("../../data/coding/role-packs/coder.v1.toml"),
-        "verifier" => include_str!("../../data/coding/role-packs/verifier.v1.toml"),
+        "orchestrator" => crate::coding::personas::ORCHESTRATOR_ROLE_PACK,
+        "coder" => crate::coding::personas::CODER_ROLE_PACK,
+        "verifier" => crate::coding::personas::VERIFIER_ROLE_PACK,
         _ => return Err(RolePackError::InvalidField("role")),
     };
     RolePackV1::parse_toml(raw)

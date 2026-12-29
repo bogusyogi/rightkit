@@ -28,6 +28,7 @@ type Service struct {
 	GH         func(args ...string) ([]byte, error)
 	Token      func(name string) (string, error)
 	Wait       func(time.Duration)
+	Verify     func(*Plan) error // nil is VerifySignedRelease
 }
 
 func NewService() *Service {
@@ -62,6 +63,13 @@ type live struct {
 // safe: what is already right is skipped, and a customer sees the new version only after registration.
 func (s *Service) Publish(plan *Plan, apply bool) (*Result, error) {
 	if err := CheckNoQACode(plan); err != nil {
+		return nil, fmt.Errorf("not uploaded: %w", err)
+	}
+	verify := s.Verify
+	if verify == nil {
+		verify = VerifySignedRelease
+	}
+	if err := verify(plan); err != nil {
 		return nil, fmt.Errorf("not uploaded: %w", err)
 	}
 	if plan.Repository != "" {

@@ -1,0 +1,1963 @@
+use super::*;
+
+impl DaemonState {
+    pub(crate) fn spawn_with_failure_kind(
+        &self,
+        role: &str,
+        task: &str,
+        parent_session_id: &str,
+        options: rightkit_agent_coding_tools::SubagentSpawnOptions,
+        failure_kind_slot: SubagentFailureKindSlot,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> {
+        let state = self.clone();
+        let role = role.to_string();
+        let task_text = task.to_string();
+        let parent_id = parent_session_id.to_string();
+        Box::pin(async move {
+            // PR 5 dispatch: when the caller asks for an authenticated
+            // CLI runtime, route the spawn through the CLI helper
+            // instead of the legacy native path. The helper honours
+            // the session's `CliDelegationPolicy`, claims an
+            // idempotency key in `driver_event_inbox`, persists the
+            // child `driver_bindings` row with `parent_agent_id` set,
+            // and returns the structured `AgentResult` projected onto
+            // its `final_text`.
+            if let Some(rightkit_agent_coding_tools::SpawnRuntimeKind::AuthenticatedCli {
+                ..
+            }) = &options.runtime
+            {
+                // A CLI child is still a sub-agent: the depth backstop, the
+                // tier ceiling and the run budget apply exactly as for a
+                // native spawn (audit 2026-11-05 orchestration M1).
+                let parent = state
+                    .get_session(&parent_id)
+                    .ok_or_else(|| format!("parent session not found: {parent_id}"))?;
+                check_subagent_depth(&state, &parent_id)?;
+                // A vendor-CLI child builds its own context outside this daemon's session
+                // loader, so a zero-context request cannot be honoured: refuse it visibly.
+                if options.bare {
+                    return Err(
+                        "spawn_subagent: 'bare' is not supported with runtime 'authenticated_cli' (the vendor CLI loads its own context); omit 'bare' or use the native runtime"
+                            .to_string(),
+                    );
+                }
+                let cli_slot_id = format!("cli-{}", next_subagent_id());
+                check_subagent_tier(&state, &parent, &role, &cli_slot_id, &task_text, &options)?;
+                check_spawnable_roles(&parent, &role)?;
+                // An exit before dispatch (no executor) rolls the admission
+                // back through the slot's `Drop`.
+                let mut budget_slot = admit_subagent_budget(
+                    &state,
+                    &parent,
+                    &parent_id,
+                    &role,
+                    options.queue_when_full,
+                )
+                .await?;
+                if state.cli_executor.is_none() {
+                    return Err(
+                        "authenticated CLI runtime is unavailable; refusing legacy-provider fallback"
+                            .to_string(),
+                    );
+                }
+                // The admission is spent once dispatch starts (it may launch a
+                // vendor process before failing), so the cumulative count
+                // holds; completion or a dropped future frees the concurrent slot.
+                budget_slot.registered(&cli_slot_id, None);
+                // Round 2 M6: the dispatch runs as its own task that owns the
+                // slot. A caller that drops this future (a shorter timeout)
+                // no longer cancels the dispatch mid-way, which skipped
+                // `cleanup_child_runtime` and freed the slot while the vendor
+                // child could still be running; the slot is released only
+                // when the dispatch itself has finished and cleaned up.
+                let dispatch = tokio::spawn(async move {
+                    let result = crate::cli_delegation::dispatch_cli_spawn(
+                        state, role, task_text, parent_id, options,
+                    )
+                    .await;
+                    budget_slot.complete().await;
+                    result
+                });
+                return dispatch.await.unwrap_or_else(|error| {
+                    Err(format!("CLI sub-agent dispatch stopped: {error}"))
+                });
+            }
+            let parent_session = state.get_session(&parent_id);
+            if parent_session.is_none() {
+                return Err(format!("parent session not found: {parent_id}"));
+            }
+            // Codex's continuation form re-attaches to an existing child
+            // instead of creating a second transcript. Validate ownership
+            // before enqueueing so a parent cannot steer a foreign child.
+            if let Some(rightkit_agent_coding_tools::SubagentContinuity::ContinueAgent {
+                continue_agent_id,
+            }) = &options.continuity
+            {
+                let child = state
+                    .get_session(continue_agent_id)
+                    .ok_or_else(|| format!("continuation child not found: {continue_agent_id}"))?;
+                if child.parent_session_id.as_deref() != Some(parent_id.as_str()) {
+                    return Err(format!(
+                        "continuation child {continue_agent_id} is not owned by parent {parent_id}"
+                    ));
+                }
+                if child.msg_tx.is_none() {
+                    return Err(format!(
+                        "continuation child {continue_agent_id} is not accepting input"
+                    ));
+                }
+                child.send_route_bound_text(task_text).await.map_err(|_| {
+                    format!("continuation child {continue_agent_id} rejected follow-up")
+                })?;
+                return Ok(format!("continued sub-agent {continue_agent_id}"));
+            }
+            // A caller that must know the child's identity up front (a
+            // `visible` spawn, whose watch window attaches to the child's
+            // session) allocates the id itself; otherwise mint one.
+            let sub_id = options
+                .child_session_id
+                .clone()
+                .unwrap_or_else(next_subagent_id);
+            // The spawning call's id rides on the child's lifecycle events (`toolCallId`).
+            let spawn_tool_call_id = options.tool_call_id.clone();
+            // Depth backstop: refuse to spawn deeper than MAX_SUBAGENT_DEPTH so a
+            // sub-agent that re-spawns itself can't build an unbounded chain. The
+            // per-agent wall-clock ceiling bounds runtime; this bounds nesting.
+            check_subagent_depth(&state, &parent_id)?;
+            // FM-088/FM-104/S:F8: resolve the role's built-in role pack
+            // against the live model catalog BEFORE any admission or
+            // workspace work, so an invalid pack (unknown/unqualified model,
+            // malformed TOML) fails the spawn visibly with no partial
+            // admission and no worktree ever created. A role with no
+            // built-in pack (anything other than coder/orchestrator/
+            // verifier) is unaffected — `resolved_role_pack` stays `None`
+            // and the legacy per-agent-TOML/inherited-model
+            // resolution below runs exactly as before.
+            // In single-model mode (the default) every role, including a
+            // role-pack role such as `coder`, runs on the one model the parent
+            // session uses, and a pack model missing from the live catalog does
+            // not refuse the spawn (orchestration rules 1 and 42, D3, D31). In
+            // split mode the pack's own model assignment drives the spawn.
+            let parent_root = parent_session
+                .as_ref()
+                .map(|parent| parent.workspace_root.as_str())
+                .unwrap_or_default();
+            // Per-role models need the split entitlement unless the host opens them to everyone
+            // (`host_options::role_model_split_open_to_all`, applied inside `model_policy`).
+            let split_available =
+                crate::model_policy::split_entitled(|feature| state.has_license_feature(feature));
+            // D1: a sub-agent of a `trustWorkspace` session reads the workspace layer whole too
+            // (its route must resolve); policy trust is not inherited.
+            let parent_config_granted = parent_session
+                .as_ref()
+                .is_some_and(|parent| session_config_granted(&parent.id));
+            let pre_workspace_config = rightkit_agent_config::ConfigLoader::new()
+                .load_files_for_workspace_granted(
+                    std::path::Path::new(parent_root),
+                    parent_config_granted,
+                );
+            // Per-agent TOML scoping (`.{app}/agents/<role>.toml`): role,
+            // optional model override, and agent-scoped MCP servers. Loaded
+            // once, before pack resolution, so the same file drives the
+            // split-mode route and the fork's model override. A malformed
+            // file refuses the spawn.
+            let agent_toml = if parent_root.is_empty() {
+                None
+            } else {
+                rightkit_agent_config::AgentMcpConfig::load_or_err(
+                    &rightkit_agent_config::find_agents_dir_granted(
+                        std::path::Path::new(parent_root),
+                        parent_config_granted,
+                    ),
+                    &role,
+                )
+                .map_err(|error| {
+                    format!("agent TOML config failed for role '{role}': {error}; refusing spawn")
+                })?
+            };
+            // Split mode only: the one model + provider this role runs on.
+            // Model precedence: per-spawn native route > `.{app}/agents/<role>.toml`
+            // model > `[orchestration.agents.<role>]` > role-pack default.
+            // Provider precedence: explicit provider-id > route declaring the model > slug.
+            let split_parent_provider: Option<String> =
+                parent_session.as_ref().and_then(|parent| {
+                    lock_recover(&parent.provider_id, "session.provider_id").clone()
+                });
+            let split_route: Option<(String, String)> =
+                if crate::model_policy::uses_single_role_model(
+                    &pre_workspace_config,
+                    split_available,
+                ) {
+                    None
+                } else {
+                    let entry = pre_workspace_config.orchestration.agents.get(&role);
+                    let entry_model = entry.map(|e| e.model_id.trim()).unwrap_or_default();
+                    let entry_provider = entry.map(|e| e.provider_id.trim()).unwrap_or_default();
+                    let toml_model = agent_toml
+                        .as_ref()
+                        .and_then(|cfg| cfg.model.as_deref())
+                        .map(str::trim)
+                        .filter(|model| !model.is_empty());
+                    if let Some((provider, model)) = native_spawn_route(&options) {
+                        // A bare per-spawn model finds its route like any other split model;
+                        // only an explicit provider/model pair keeps its own provider.
+                        let explicit = options
+                            .runtime
+                            .as_ref()
+                            .and_then(|runtime| runtime.native_provider_model())
+                            .is_some();
+                        let provider = if explicit {
+                            provider
+                        } else {
+                            split_provider_for_model(
+                                &pre_workspace_config,
+                                &model,
+                                split_parent_provider.as_deref(),
+                            )?
+                        };
+                        Some((model, provider))
+                    } else if let Some(model) = toml_model {
+                        let provider = if !entry_provider.is_empty()
+                            && entry_model.eq_ignore_ascii_case(model)
+                        {
+                            entry_provider.to_string()
+                        } else {
+                            split_provider_for_model(
+                                &pre_workspace_config,
+                                model,
+                                split_parent_provider.as_deref(),
+                            )?
+                        };
+                        Some((model.to_string(), provider))
+                    } else if entry_model.is_empty() && entry_provider.is_empty() {
+                        None
+                    } else {
+                        let routes = &pre_workspace_config.provider_routes;
+                        let model = if entry_model.is_empty() {
+                            routes
+                                .get(entry_provider)
+                                .map(|route| route.model.trim())
+                                .unwrap_or_default()
+                        } else {
+                            entry_model
+                        };
+                        if !entry_provider.is_empty() {
+                            if !routes.contains_key(entry_provider)
+                                && rightkit_llm::agent_providers::find_provider(entry_provider)
+                                    .is_none()
+                            {
+                                return Err(format!(
+                                    "[orchestration.agents.{role}] provider-id '{entry_provider}' names no \
+                                     [provider-routes.{entry_provider}] and no catalog provider — refusing to spawn"
+                                ));
+                            }
+                            if model.is_empty() {
+                                return Err(format!(
+                                    "[orchestration.agents.{role}] sets provider-id '{entry_provider}' but no model-id, \
+                                     and no [provider-routes.{entry_provider}] declares a model for it; set model-id — refusing to spawn"
+                                ));
+                            }
+                        }
+                        let provider = if entry_provider.is_empty() {
+                            split_provider_for_model(
+                                &pre_workspace_config,
+                                model,
+                                split_parent_provider.as_deref(),
+                            )?
+                        } else {
+                            entry_provider.to_string()
+                        };
+                        Some((model.to_string(), provider))
+                    }
+                };
+            let resolved_role_pack = if crate::model_policy::uses_single_role_model(
+                &pre_workspace_config,
+                split_available,
+            ) {
+                let single_model = parent_session
+                    .as_ref()
+                    .map(|parent| lock_recover(&parent.model, "session.model").clone())
+                    .filter(|model| !model.trim().is_empty());
+                match single_model {
+                    Some(model) => {
+                        match crate::orchestrator::resolve_builtin_role_pack_for_single_model_spawn(
+                            &role, &model,
+                        ) {
+                            Ok(resolved) => resolved,
+                            Err(error) => {
+                                return Err(format!(
+                                "role pack resolution failed for role '{role}': {error} — refusing to spawn"
+                            ));
+                            }
+                        }
+                    }
+                    None => None,
+                }
+            } else if let Some((override_model, _)) = split_route.as_ref() {
+                // The split-mode route (per-spawn native route > agent TOML model >
+                // `[orchestration.agents.<role>]`) is the user's own choice of model for this role and
+                // outranks the pack's built-in default: the pack keeps its budgets, toolset and persona
+                // but runs on the user's model and route, instead of on a pack model the user has no
+                // route for ("no engine for sub-agent", D31).
+                match crate::orchestrator::resolve_builtin_role_pack_for_single_model_spawn(
+                    &role,
+                    override_model,
+                ) {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        return Err(format!(
+                            "role pack resolution failed for role '{role}' on its configured model \
+                             '{override_model}': {error} — refusing to spawn"
+                        ));
+                    }
+                }
+            } else {
+                let role_pack_catalog = crate::orchestrator::live_role_pack_catalog();
+                match crate::orchestrator::resolve_builtin_role_pack_for_spawn(
+                    &role,
+                    &role_pack_catalog,
+                ) {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        return Err(format!(
+                            "role pack resolution failed for role '{role}': {error} — refusing to spawn"
+                        ));
+                    }
+                }
+            };
+            if crate::model_policy::uses_single_role_model(&pre_workspace_config, split_available) {
+                if let (Some((_, native_model)), Some(resolved)) =
+                    (native_spawn_route(&options), resolved_role_pack.as_ref())
+                {
+                    tracing::warn!(
+                        role = %role,
+                        ignored_model = %native_model,
+                        single_model = %resolved.primary.id,
+                        "single-model mode: per-spawn model ignored for role-pack role"
+                    );
+                }
+            }
+            // R13 (CR-42/43): tier-ceiling enforcement on the LIVE spawn path.
+            //
+            // `spawn_with_capabilities` (orchestration::spawn) checks a
+            // requested tier against `Profile::max_tier_ceiling` via
+            // `resolve_invocation`, but it is only ever called by its own
+            // test — this daemon fork is the actual production spawn and
+            // never consulted it, so the ceiling was open in production.
+            //
+            // This is a role-routed spawn, not a capability search, so we
+            // call `resolve_invocation` directly (the one enforcement
+            // primitive both callers share) rather than going through
+            // `spawn_with_capabilities`'s capability-matching wrapper, which
+            // has nothing to match here — the role is already fixed.
+            //
+            // The requesting agent's OWN registered escalation tier is its
+            // ceiling: a bounded worker must not be able to spawn a child
+            // registered at a higher tier than itself. A parent with no
+            // role (a root/human-driven session) or a custom role absent
+            // from the registry is not itself a bounded subagent, so it is
+            // not tier-restricted here — there is no ceiling to check it
+            // against.
+            // Once the parent is known to be a bounded subagent, every spawn it
+            // makes is checked -- including one naming a role the registry does
+            // not know. An unknown child role has no tier to compare, and a
+            // security boundary that skips the case it cannot evaluate is open
+            // by exactly the input an attacker controls: the role string. Fail
+            // closed instead.
+            if let Some(parent) = parent_session.as_ref() {
+                check_subagent_tier(&state, parent, &role, &sub_id, &task_text, &options)?;
+                check_spawnable_roles(parent, &role)?;
+            }
+            let mut budget_slot = admit_subagent_budget(
+                &state,
+                parent_session
+                    .as_ref()
+                    .expect("parent session existence checked above"),
+                &parent_id,
+                &role,
+                options.queue_when_full,
+            )
+            .await?;
+            // Inherit the parent's workspace so the worker operates on the same
+            // project the conductor was given, not an empty root.
+            let parent_workspace = parent_session
+                .as_ref()
+                .map(|p| p.workspace_root.clone())
+                .unwrap_or_default();
+            let parent_execution_backend = parent_session
+                .as_ref()
+                .and_then(|p| p.execution_backend.clone());
+            let parent_execution_workspace_id = parent_session
+                .as_ref()
+                .and_then(|p| p.execution_workspace_id.clone());
+            let parent_execution_network_profile = parent_session
+                .as_ref()
+                .and_then(|p| p.execution_network_profile.clone());
+            let parent_mcp_channel = parent_session
+                .as_ref()
+                .map(|p| p.mcp_channel.clone())
+                .unwrap_or_else(|| "desktop".to_string());
+            let subagent_start_span_id = record_subagent_runtime_span(
+                &state,
+                SubagentSpanSubject {
+                    parent_session_id: &parent_id,
+                    sub_session_id: &sub_id,
+                    role: &role,
+                    task: &task_text,
+                    workspace: &parent_workspace,
+                },
+                SubagentSpanExecution {
+                    execution_backend: parent_execution_backend.as_deref(),
+                    execution_workspace_id: parent_execution_workspace_id.as_deref(),
+                    execution_network_profile: parent_execution_network_profile.as_deref(),
+                    mcp_channel: Some(&parent_mcp_channel),
+                },
+                SubagentSpan {
+                    phase: MiddlewarePhase::SubagentStart,
+                    status: "started",
+                    parent_span_id: None,
+                    message: None,
+                    extra: serde_json::json!({
+                        "worktreeRequested": options.worktree.is_some(),
+                        "maxIterations": options.max_iterations,
+                    }),
+                },
+            );
+            // ORCH-07: a child that may write and runs beside another child of the same parent
+            // gets its own worktree by default. Cleanup stays off: the worktree holds the
+            // child's work and is reported in the result trailer.
+            let mut options = options;
+            let mut shared_because = None;
+            // Set for a child that works in the parent's workspace and started alone: how many
+            // children the parent had started by then.
+            let mut alone_since = None;
+            let mut own_worktree = None;
+            if options.worktree.is_none()
+                && subagent_may_write(
+                    &role,
+                    &options,
+                    &pre_workspace_config,
+                    resolved_role_pack
+                        .as_ref()
+                        .and_then(|resolved| resolved.pack.toolset.first().cloned()),
+                )
+            {
+                let (in_flight, started) = match parent_session.as_ref() {
+                    Some(parent) => {
+                        let ledger = parent.run_budget.lock().await;
+                        (ledger.concurrent_in_flight(), ledger.started())
+                    }
+                    None => (0, 0),
+                };
+                match default_subagent_worktree(&parent_workspace, &role, &sub_id, in_flight).await
+                {
+                    Ok(None) => alone_since = Some(started),
+                    Ok(made) => {
+                        options.worktree = Some(Default::default());
+                        own_worktree = made;
+                    }
+                    Err(reason) => {
+                        tracing::info!(%reason, "sub-agent shares its parent's workspace");
+                        shared_because = Some(reason);
+                    }
+                }
+            }
+            let prepared = match own_worktree {
+                Some(path) => Ok((path, None)),
+                None => {
+                    prepare_subagent_workspace(&parent_workspace, &role, &sub_id, &options).await
+                }
+            };
+            let (workspace, cleanup_worktree) = match prepared {
+                Ok(prepared) => prepared,
+                Err(e) => {
+                    if let Some(parent) = parent_session.as_ref() {
+                        let mut ledger = parent.run_budget.lock().await;
+                        ledger.rollback_after_admit();
+                        budget_slot.disarm();
+                        SUBAGENT_SLOT_FREED.notify_waiters();
+                        if let Some(storage) = state.storage.as_ref() {
+                            storage
+                                    .lock()
+                                    .await
+                                    .upsert_run_budget(&parent_id, ledger.cumulative_used())
+                                    .map_err(|error| {
+                                        format!(
+                                            "{e}; additionally failed to persist budget rollback: {error}"
+                                        )
+                                    })?;
+                        }
+                    }
+                    record_subagent_runtime_span(
+                        &state,
+                        SubagentSpanSubject {
+                            parent_session_id: &parent_id,
+                            sub_session_id: &sub_id,
+                            role: &role,
+                            task: &task_text,
+                            workspace: &parent_workspace,
+                        },
+                        SubagentSpanExecution {
+                            execution_backend: parent_execution_backend.as_deref(),
+                            execution_workspace_id: parent_execution_workspace_id.as_deref(),
+                            execution_network_profile: parent_execution_network_profile.as_deref(),
+                            mcp_channel: Some(&parent_mcp_channel),
+                        },
+                        SubagentSpan {
+                            phase: MiddlewarePhase::SubagentStop,
+                            status: "failed",
+                            parent_span_id: subagent_start_span_id.as_deref(),
+                            message: Some(&e),
+                            extra: serde_json::json!({ "failureStage": "prepareWorkspace" }),
+                        },
+                    );
+                    return Err(e);
+                }
+            };
+            // The sub-agent's file changes are offered to the chat that started it (review:
+            // `proposal` on each change, kept or discarded there).
+            crate::api_run_changes::register_subagent_parent(
+                &sub_id,
+                &parent_id,
+                &role,
+                &parent_workspace,
+            );
+            let fork_workspace_config = rightkit_agent_config::ConfigLoader::new()
+                .load_files_for_workspace_granted(
+                    std::path::Path::new(&workspace),
+                    parent_config_granted,
+                );
+            // The per-agent TOML (`.{app}/agents/<role>.toml`) was loaded once
+            // above; its model wins over the inherited model when present.
+            let agent_model_override = agent_toml
+                .and_then(|cfg| cfg.model)
+                .filter(|m| !m.trim().is_empty());
+            let inherited_model = if crate::model_policy::uses_single_role_model(
+                &fork_workspace_config,
+                split_available,
+            ) {
+                parent_session
+                    .as_ref()
+                    .map(|parent| lock_recover(&parent.model, "session.model").clone())
+            } else {
+                None
+            };
+            // Single resolution order: per-spawn native route > per-agent TOML
+            // model > `[orchestration.agents.<role>]` > role-pack default
+            // (S:F8: "coder.v1.toml drives role→model assignment through live
+            // spawn"). In split mode `split_route` (applied below via
+            // `use_route`) already carries the first three and wins; the pack
+            // default only applies when no split route exists.
+            let inherited_model = agent_model_override.or(inherited_model);
+            let inherited_model = resolved_role_pack
+                .as_ref()
+                .map(|resolved| resolved.primary.id.clone())
+                .or(inherited_model);
+            let mut fork = build_subagent_fork(
+                SubagentIdentity {
+                    sub_session_id: sub_id.clone(),
+                    parent_session_id: parent_id.clone(),
+                    role: role.clone(),
+                    task: task_text.clone(),
+                    workspace_root: workspace.clone(),
+                },
+                parent_session.as_ref(),
+                &options,
+                fork_workspace_config.prompt.brief_default(),
+                inherited_model,
+            );
+            if let Some(resolved) = resolved_role_pack.as_ref() {
+                if let Err(error) = fork.apply_resolved_role_pack(resolved) {
+                    if let Some(parent) = parent_session.as_ref() {
+                        let mut ledger = parent.run_budget.lock().await;
+                        ledger.rollback_after_admit();
+                        budget_slot.disarm();
+                        SUBAGENT_SLOT_FREED.notify_waiters();
+                        if let Some(storage) = state.storage.as_ref() {
+                            storage
+                                .lock()
+                                .await
+                                .upsert_run_budget(&parent_id, ledger.cumulative_used())
+                                .map_err(|storage_error| format!(
+                                    "{error}; additionally failed to persist budget rollback: {storage_error}"
+                                ))?;
+                        }
+                    }
+                    if let Some(path) = cleanup_worktree.as_deref() {
+                        cleanup_subagent_worktree(&parent_workspace, path).await;
+                    }
+                    return Err(format!(
+                        "role pack binding failed for role '{role}': {error} — refusing to spawn"
+                    ));
+                }
+            }
+            // Pack binding and fork construction re-derive the model and provider from the model
+            // slug; the split-mode route (per-spawn native route > agent TOML model >
+            // `[orchestration.agents.<role>]`; provider: explicit > route declaring the model > slug)
+            // is the one the child must use, for pack and non-pack roles alike.
+            if let Some((model, provider)) = split_route.as_ref() {
+                fork.use_route(model, provider);
+            }
+            // Single-model mode means every role runs on the orchestrator's model, and that has
+            // to include its route. A role with a built-in descriptor re-derived the provider
+            // from the model's name, so a parent on a custom-named route (say `anthropic-direct`)
+            // got a child bound to a provider with no route or key: "no engine for sub-agent".
+            if split_route.is_none()
+                && crate::model_policy::uses_single_role_model(
+                    &fork_workspace_config,
+                    split_available,
+                )
+            {
+                if let Some(parent) = parent_session.as_ref() {
+                    let parent_model = lock_recover(&parent.model, "session.model").clone();
+                    // A parent created without a route runs on the daemon's own engine; its
+                    // children take that engine's route, not a provider guessed from the model's
+                    // name (an executed bakeoff's workers were sent to OpenRouter, #68).
+                    let parent_provider = lock_recover(&parent.provider_id, "session.provider_id")
+                        .clone()
+                        .filter(|p| !p.trim().is_empty())
+                        .or_else(|| state.engine_route_provider_for(&parent_model));
+                    if let Some(provider) = parent_provider {
+                        if !parent_model.trim().is_empty() {
+                            fork.use_route(&parent_model, &provider);
+                        }
+                    }
+                }
+            }
+            // Parent cancellation has begun: admit no new children (CR2).
+            let parent_cancelling = state.session_cancelling(&parent_id);
+            if state.get_session(&parent_id).is_none() || parent_cancelling {
+                if let Some(parent) = parent_session.as_ref() {
+                    let mut ledger = parent.run_budget.lock().await;
+                    ledger.rollback_after_admit();
+                    budget_slot.disarm();
+                    SUBAGENT_SLOT_FREED.notify_waiters();
+                    if let Some(storage) = state.storage.as_ref() {
+                        storage
+                            .lock()
+                            .await
+                            .upsert_run_budget(&parent_id, ledger.cumulative_used())
+                            .map_err(|error| {
+                                format!(
+                                    "failed to persist budget rollback for {parent_id}: {error}"
+                                )
+                            })?;
+                    }
+                }
+                if let Some(path) = cleanup_worktree.as_deref() {
+                    cleanup_subagent_worktree(&parent_workspace, path).await;
+                }
+                if parent_cancelling {
+                    return Err(format!(
+                        "parent session is cancelling; no new sub-agents: {parent_id}"
+                    ));
+                }
+                return Err(format!(
+                    "parent session was deleted before worker start: {parent_id}"
+                ));
+            }
+            // The owner edge (`parent_session_id`) and the child's interrupt
+            // channel are registered here, and the completion observation is
+            // subscribed below, all BEFORE the task is dispatched (CR2).
+            let live = state.create_session_with_options(
+                &fork.sub_session_id,
+                Some(&role),
+                &fork.workspace_root,
+                &format!("{role} subtask"),
+                Some(&parent_id),
+                fork.runtime_options(),
+            );
+            let mut sub = live.conduit.subscribe();
+            // The child exists now: a drop from here on releases its slot once
+            // and interrupts it (the `!sent` branch and a caller's timeout).
+            budget_slot.registered(&sub_id, live.interrupt_tx.clone());
+            // Close the race with a cancel that landed after the check above.
+            if state.session_cancelling(&parent_id) {
+                if let Some(tx) = &live.interrupt_tx {
+                    let _ = tx.send(true);
+                }
+            }
+
+            // The rest runs as its own task that owns the budget slot, as the CLI dispatch
+            // does: a caller that drops this future (a shorter timeout) stops the child
+            // without skipping its completion, its slot release and its cleanup.
+            let mut stop_on_drop = InterruptOnDrop(live.interrupt_tx.clone());
+            let child_run = tokio::spawn(async move {
+                // Notify parent: sub-agent spawned.
+                if let Some(parent) = state.get_session(&parent_id) {
+                    let seq = parent.conduit.next_seq();
+                    parent.conduit.publish(ProtocolEvent::SubAgentSpawned {
+                        session_id: parent_id.clone(),
+                        seq,
+                        created_at: now_iso(),
+                        sub_session_id: sub_id.clone(),
+                        role: role.clone(),
+                        task_title: handoff_task_title(&task_text),
+                        tool_call_id: spawn_tool_call_id.clone(),
+                    });
+                    // Carry the child's resolved model onto the rail so the user can
+                    // see which model each agent ran on — the difference Pro's
+                    // multi-model routing actually buys.
+                    let child_model = lock_recover(&live.model, "session.model").clone();
+                    let child_provider =
+                        lock_recover(&live.provider_id, "session.provider_id").clone();
+                    ensure_parent_agent_roster(
+                        &parent,
+                        &sub_id,
+                        &role,
+                        &child_model,
+                        child_provider.as_deref(),
+                    );
+                    publish_agent_roster(&parent);
+                    mirror_to_ancestor_rosters(&state, &parent_id, |roster| {
+                        roster.ensure_under(
+                            &sub_id,
+                            &parent_id,
+                            &role,
+                            &child_model,
+                            child_provider.as_deref(),
+                        );
+                    });
+                }
+
+                // A delegated task is admitted input too: keep its original text
+                // in the canonical child transcript before execution can publish
+                // later facts. Direct channel delivery alone made live child chat
+                // empty until an assistant response completed.
+                let accepting = live.accept_prompt();
+                lock_recover(&live.transcript, "session.transcript").push(
+                    rightkit_agent_engine_protocol::TranscriptMessage::User {
+                        id: format!("user-{}", now_millis()),
+                        created_at: now_iso(),
+                        content: task_text.clone(),
+                        trust: None,
+                        pinned: false,
+                        attachments: Vec::new(),
+                    },
+                );
+                let seq = live.conduit.next_seq();
+                live.conduit.publish(ProtocolEvent::UserMessageSubmitted {
+                    session_id: live.id.clone(),
+                    seq,
+                    created_at: now_iso(),
+                    text: task_text.clone(),
+                    nonce: None,
+                    trust: None,
+                    attachments: Vec::new(),
+                });
+                // Tools rule 58 `SubagentStart`: the child session exists and is about
+                // to receive its task. Observing only; a failing hook never blocks it.
+                run_subagent_start_hooks(&live.hook_bus, &sub_id, &role).await;
+                let reminder = dynamic_user_turn_reminder(&[]);
+                let briefing = decorate_user_payload_with_system_reminder(&task_text, &reminder);
+                // A224: siblings that share a prompt prefix start one after the other, so the later
+                // ones read the cache the first wrote. The first starts now; the others wait for its
+                // first streamed byte or `[orchestration] sibling-start-hold-ms` (0 = off).
+                let sibling_hold_ms = pre_workspace_config.orchestration.sibling_start_hold_ms();
+                let mut sibling_leader = None;
+                if sibling_hold_ms > 0 {
+                    let prefix = format!(
+                        "{role}|{:?}",
+                        (
+                            options.bare,
+                            options.fork,
+                            options.handoff_summary,
+                            options.worktree.is_some(),
+                            &options.runtime,
+                            &options.allowed_tools,
+                            &options.disallowed_tools,
+                            options.permission_mode,
+                        )
+                    );
+                    match rightkit_agent_orchestration::coding::sibling_hold::claim(&parent_id, &prefix)
+                {
+                    rightkit_agent_orchestration::coding::sibling_hold::SiblingStart::Leader(
+                        guard,
+                    ) => {
+                        sibling_leader = Some(guard);
+                    }
+                    rightkit_agent_orchestration::coding::sibling_hold::SiblingStart::Follower(
+                        wait,
+                    ) => {
+                        wait.wait(std::time::Duration::from_millis(sibling_hold_ms))
+                            .await;
+                    }
+                }
+                }
+                // Send the task.
+                let sent = if live.msg_tx.is_some() {
+                    live.send_route_bound_text(briefing).await.is_ok()
+                } else {
+                    false
+                };
+                drop(accepting);
+                if !sent {
+                    if let Some(path) = cleanup_worktree.as_deref() {
+                        cleanup_subagent_worktree(&parent_workspace, path).await;
+                    }
+                    record_subagent_runtime_span(
+                        &state,
+                        SubagentSpanSubject {
+                            parent_session_id: &parent_id,
+                            sub_session_id: &sub_id,
+                            role: &role,
+                            task: &task_text,
+                            workspace: &workspace,
+                        },
+                        SubagentSpanExecution {
+                            execution_backend: parent_execution_backend.as_deref(),
+                            execution_workspace_id: parent_execution_workspace_id.as_deref(),
+                            execution_network_profile: parent_execution_network_profile.as_deref(),
+                            mcp_channel: Some(&parent_mcp_channel),
+                        },
+                        SubagentSpan {
+                            phase: MiddlewarePhase::SubagentStop,
+                            status: "failed",
+                            parent_span_id: subagent_start_span_id.as_deref(),
+                            message: Some("no engine for sub-agent"),
+                            extra: serde_json::json!({ "failureStage": "sendTask" }),
+                        },
+                    );
+                    record_subagent_transcript_artifact(&state, &fork, false);
+                    return Err::<String, String>(
+                        live.isolation_refusal
+                            .clone()
+                            .unwrap_or_else(|| "no engine for sub-agent".into()),
+                    );
+                }
+
+                // Wait for the sub-agent to complete by listening to its conduit.
+                // Bounded by a wall-clock ceiling so the conductor can never deadlock
+                // on a wedged worker (defense in depth alongside the engine's
+                // terminal-event guarantees and the provider request timeout).
+                // (`sub` was subscribed before dispatch so an immediately-finishing
+                // child cannot be missed.) Only the typed terminal turn event
+                // settles the child; interim assistant messages just update the
+                // latest content.
+                // Round 2 M5: set when the wait ends without a terminal event (the
+                // conduit lagged or closed), so the child may still be running.
+                let mut child_may_still_run = false;
+                // Kept outside the wait so a stop or timeout does not lose the text
+                // the child had already produced.
+                let mut last_content = String::new();
+                // Text streamed since the last completed message: a reply that carries tool calls is never
+                // "completed" as a message, so its text is only seen as deltas.
+                let mut streamed_text = String::new();
+                // For the typed result trailer: files the child's writing tools named, and the last
+                // known cost it reported.
+                let mut touched_files = std::collections::BTreeSet::<String>::new();
+                let mut child_cost_usd: Option<f64> = None;
+                let wait = async {
+                    loop {
+                        match sub.recv().await {
+                            ConduitReceive::Event(
+                                event @ (ProtocolEvent::AssistantMessageCompleted { .. }
+                                | ProtocolEvent::OrchestrationObservationRecorded { .. }
+                                | ProtocolEvent::SessionTurnFinished { .. }),
+                            ) => {
+                                if matches!(event, ProtocolEvent::AssistantMessageCompleted { .. })
+                                {
+                                    streamed_text.clear();
+                                }
+                                if let Some(settled) =
+                                    settle_subagent_event(&event, &mut last_content)
+                                {
+                                    break settled;
+                                }
+                            }
+                            ConduitReceive::Event(ProtocolEvent::RunFailed {
+                                error, kind, ..
+                            }) => {
+                                // Carry the typed failure kind to the outcome
+                                // classifier; text matching is only the fallback.
+                                if !kind.trim().is_empty() {
+                                    *lock_recover(&failure_kind_slot, "failure_kind_slot") =
+                                        Some(kind);
+                                }
+                                if error.starts_with(crate::orchestrator::SUBAGENT_PANIC_PREFIX) {
+                                    if let Some(storage) = state.storage.as_ref() {
+                                        persist_session_failed(storage, &sub_id).await;
+                                    }
+                                }
+                                break Err(error);
+                            }
+                            ConduitReceive::Event(ProtocolEvent::RunInterrupted { .. }) => {
+                                break Err("sub-agent interrupted".to_string())
+                            }
+                            ConduitReceive::Event(ProtocolEvent::BudgetExceeded {
+                                current_usd,
+                                ceiling_usd,
+                                ..
+                            }) => {
+                                break Err(format!(
+                                "session budget exceeded (${current_usd:.4} / ${ceiling_usd:.4})"
+                            ))
+                            }
+                            ConduitReceive::Lagged { missed } => {
+                                child_may_still_run = true;
+                                break Err(format!(
+                                "sub-agent conduit lagged ({missed} events missed); resync required"
+                            ));
+                            }
+                            ConduitReceive::Closed => {
+                                child_may_still_run = true;
+                                break Err("sub-agent conduit closed".to_string());
+                            }
+                            ConduitReceive::Event(other) => {
+                                // The first streamed byte (text, reasoning, a tool call or usage)
+                                // releases the siblings held behind this child (A224).
+                                if let Some(leader) = sibling_leader.as_ref() {
+                                    if matches!(
+                                        other,
+                                        ProtocolEvent::AssistantDelta { .. }
+                                            | ProtocolEvent::ToolCallStarted { .. }
+                                            | ProtocolEvent::UsageUpdated { .. }
+                                    ) {
+                                        leader.first_byte();
+                                    }
+                                }
+                                // Accumulate per-agent metrics for the parent's agent rail (F1).
+                                // The child's usage/tool events flow on its own conduit, which
+                                // this loop is subscribed to.
+                                // What the child says and does goes to the parent's stream too,
+                                // tagged with the call that spawned it (a display event only).
+                                if let Some(parent) = state.get_session(&parent_id) {
+                                    let forwarded = match &other {
+                                    ProtocolEvent::AssistantDelta {
+                                        text,
+                                        is_reasoning: false,
+                                        ..
+                                    } if !text.is_empty() => {
+                                        Some(("text", text.clone(), None, None))
+                                    }
+                                    ProtocolEvent::ToolCallStarted { call, .. } => Some((
+                                        "toolCall",
+                                        String::new(),
+                                        Some(call.name.clone()),
+                                        Some(call.id.clone()),
+                                    )),
+                                    ProtocolEvent::ToolResultAdded {
+                                        result:
+                                            rightkit_agent_engine_protocol::TranscriptMessage::Tool {
+                                                tool_call_id,
+                                                ..
+                                            },
+                                        ..
+                                    } => Some((
+                                        "toolResult",
+                                        String::new(),
+                                        None,
+                                        Some(tool_call_id.clone()),
+                                    )),
+                                    _ => None,
+                                };
+                                    if let Some((output_kind, text, tool_name, child_call_id)) =
+                                        forwarded
+                                    {
+                                        let seq = parent.conduit.next_seq();
+                                        parent.conduit.publish(ProtocolEvent::SubAgentOutput {
+                                            session_id: parent_id.clone(),
+                                            seq,
+                                            created_at: now_iso(),
+                                            sub_session_id: sub_id.clone(),
+                                            role: role.clone(),
+                                            tool_call_id: spawn_tool_call_id.clone(),
+                                            output_kind: output_kind.to_string(),
+                                            text,
+                                            tool_name,
+                                            child_call_id,
+                                        });
+                                    }
+                                }
+                                let changed = match &other {
+                                    ProtocolEvent::AssistantDelta {
+                                        text,
+                                        is_reasoning: false,
+                                        ..
+                                    } => {
+                                        streamed_text.push_str(text);
+                                        false
+                                    }
+                                    ProtocolEvent::UsageUpdated {
+                                        prompt_tokens,
+                                        completion_tokens,
+                                        cache_read_tokens,
+                                        cost_usd,
+                                        cost_known,
+                                        ..
+                                    } => {
+                                        if let Some(parent) = state.get_session(&parent_id) {
+                                            record_parent_agent_usage(
+                                                &parent,
+                                                &sub_id,
+                                                *prompt_tokens,
+                                                *completion_tokens,
+                                                *cache_read_tokens,
+                                                cost_known.then_some(*cost_usd),
+                                            );
+                                        }
+                                        let mirrored_cost = cost_known.then_some(*cost_usd);
+                                        mirror_to_ancestor_rosters(&state, &parent_id, |roster| {
+                                            roster.record_usage(
+                                                &sub_id,
+                                                (*prompt_tokens).max(0) as u64,
+                                                (*completion_tokens).max(0) as u64,
+                                                (*cache_read_tokens).max(0) as u64,
+                                                mirrored_cost,
+                                            );
+                                        });
+                                        if *cost_known {
+                                            child_cost_usd = Some(*cost_usd);
+                                        }
+                                        true
+                                    }
+                                    ProtocolEvent::ToolCallStarted { call, .. } => {
+                                        collect_subagent_touched_paths(
+                                            &call.name,
+                                            &call.arguments_json,
+                                            &mut touched_files,
+                                        );
+                                        if let Some(parent) = state.get_session(&parent_id) {
+                                            record_parent_agent_tool(&parent, &sub_id, &call.name);
+                                        }
+                                        mirror_to_ancestor_rosters(&state, &parent_id, |roster| {
+                                            roster.record_tool(&sub_id, &call.name);
+                                        });
+                                        true
+                                    }
+                                    _ => false,
+                                };
+                                if changed {
+                                    if let Some(parent) = state.get_session(&parent_id) {
+                                        publish_agent_roster(&parent);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                // The limit is the configured `max-wall-clock-minutes` and nothing
+                // else (orchestration rule 43): one number, the one the settings
+                // screen shows. Unit tests shorten it so a hung worker test ends.
+                let ceiling = subagent_wall_clock_ceiling(&state);
+                let waited = tokio::time::timeout(ceiling, wait).await;
+                let result: Result<String, String> = match waited {
+                    Ok(r) => r,
+                    Err(_) => {
+                        // Stop the wedged worker and report a clean failure.
+                        child_may_still_run = true;
+                        Err(format!(
+                            "sub-agent exceeded the {}-minute wall-clock ceiling",
+                            ceiling.as_secs() / 60
+                        ))
+                    }
+                };
+                // Round 2 M5: a child whose stream lagged, closed or timed out may
+                // still be executing. Interrupt it and wait (bounded) for its turn
+                // to end before the budget slot below is released, so the
+                // conductor cannot schedule a replacement alongside it.
+                if child_may_still_run
+                    && !interrupt_and_await_idle(
+                        live.interrupt_tx.as_ref(),
+                        &live.live_turn_handle,
+                        SUBAGENT_STOP_GRACE.min(ceiling),
+                    )
+                    .await
+                {
+                    tracing::warn!(sub_session_id = %sub_id, "sub-agent did not stop within the grace period after an interrupt; releasing its budget slot");
+                }
+
+                // Notify parent: sub-agent completed. `outcome`/`outcome_detail`
+                // carry the sub-agent's TRUE completion state (parity P-2): a
+                // rate-limit/wall-clock/budget cutoff is `partial_with_limit`
+                // (never masqueraded as plain success/failure), and an
+                // unrecovered provider/API error is `api_error` — reusing the
+                // same classification the conductor's `WorkerResult::outcome`
+                // uses, so the UI and the conductor agree on one taxonomy.
+                let typed_failure_kind: Option<String> =
+                    lock_recover(&failure_kind_slot, "failure_kind_slot").clone();
+                let (outcome_label, outcome_detail) = match &result {
+                    Ok(text) if text.starts_with(SUBAGENT_TURN_LIMIT_NOTE) => {
+                        ("partial_with_limit".to_string(), "max_turns".to_string())
+                    }
+                    Ok(_) => ("complete".to_string(), String::new()),
+                    Err(e) => match crate::orchestrator::subagent_error_kind_typed(
+                        typed_failure_kind.as_deref(),
+                        e,
+                    ) {
+                        crate::orchestrator::SubagentErrorKind::ResourceLimit(limit_kind) => {
+                            ("partial_with_limit".to_string(), limit_kind)
+                        }
+                        crate::orchestrator::SubagentErrorKind::ApiError => {
+                            ("api_error".to_string(), e.clone())
+                        }
+                    },
+                };
+                if let (Some(then), Some(parent)) = (alone_since, parent_session.as_ref()) {
+                    let now = parent.run_budget.lock().await.started();
+                    shared_because = shared_with_a_later_child(&parent_workspace, then, now).await;
+                }
+                let result_trailer = subagent_result_trailer(serde_json::json!({
+                    "status": outcome_label,
+                    "outcomeDetail": outcome_detail,
+                    "exhausted": outcome_label == "partial_with_limit",
+                    "touchedFiles": touched_files.iter().take(100).collect::<Vec<_>>(),
+                    "costUsd": child_cost_usd,
+                    "worktree": options.worktree.is_some().then(|| workspace.clone()),
+                    "sharedWorkspace": shared_because.as_deref().map(shared_workspace_note),
+                }));
+                if let Some(parent) = state.get_session(&parent_id) {
+                    let seq = parent.conduit.next_seq();
+                    parent.conduit.publish(ProtocolEvent::SubAgentCompleted {
+                        session_id: parent_id.clone(),
+                        seq,
+                        created_at: now_iso(),
+                        sub_session_id: sub_id.clone(),
+                        role: role.clone(),
+                        success: result.is_ok(),
+                        summary: result
+                            .as_deref()
+                            .unwrap_or("task failed")
+                            .chars()
+                            .take(200)
+                            .collect(),
+                        outcome: outcome_label,
+                        outcome_detail,
+                        tool_call_id: spawn_tool_call_id.clone(),
+                    });
+                    set_parent_agent_status(
+                        &parent,
+                        &sub_id,
+                        if result.is_ok() { "done" } else { "failed" },
+                    );
+                    publish_agent_roster(&parent);
+                }
+                let finished_status = if result.is_ok() { "done" } else { "failed" };
+                mirror_to_ancestor_rosters(&state, &parent_id, |roster| {
+                    roster.set_status(&sub_id, finished_status);
+                });
+                // Lane C3 (task 2): the concurrent count drops and the cumulative
+                // count holds, for Ok and Err outcomes alike. Release the slot exactly once per child, even if cancel and
+                // completion both reach this point. The slot holds the parent it
+                // was admitted on, so it releases even when the parent session was
+                // removed from the live map meanwhile.
+                budget_slot.complete().await;
+
+                // Fire SubagentStop hook on the sub-agent's own bus.
+                if let Some(sub_live) = state.get_session(&sub_id) {
+                    sub_live.hook_bus.publish(
+                        rightkit_hooks::agent_hooks::HookEvent::SubagentStop {
+                            session_id: sub_id.clone(),
+                            role: role.clone(),
+                            success: result.is_ok(),
+                        },
+                    );
+                }
+
+                record_subagent_transcript_artifact(&state, &fork, result.is_ok());
+
+                // The sub-agent ran: its checkout is removed only when that loses nothing.
+                let worktree_kept = match cleanup_worktree.as_deref() {
+                    Some(path) => {
+                        crate::api::cleanup_finished_subagent_worktree(&parent_workspace, path)
+                            .await
+                    }
+                    None => None,
+                };
+                // Nobody may be left to read the result, so the note is logged too.
+                if let Some(note) = worktree_kept.as_deref() {
+                    tracing::info!(sub_session_id = %sub_id, %note, "sub-agent worktree kept");
+                }
+
+                record_subagent_runtime_span(
+                    &state,
+                    SubagentSpanSubject {
+                        parent_session_id: &parent_id,
+                        sub_session_id: &sub_id,
+                        role: &role,
+                        task: &task_text,
+                        workspace: &workspace,
+                    },
+                    SubagentSpanExecution {
+                        execution_backend: parent_execution_backend.as_deref(),
+                        execution_workspace_id: parent_execution_workspace_id.as_deref(),
+                        execution_network_profile: parent_execution_network_profile.as_deref(),
+                        mcp_channel: Some(&parent_mcp_channel),
+                    },
+                    SubagentSpan {
+                        phase: MiddlewarePhase::SubagentStop,
+                        status: if result.is_ok() {
+                            "completed"
+                        } else {
+                            "failed"
+                        },
+                        parent_span_id: subagent_start_span_id.as_deref(),
+                        message: result.as_ref().err().map(String::as_str),
+                        extra: serde_json::json!({ "success": result.is_ok() }),
+                    },
+                );
+
+                // A failed child hands back what it had already written.
+                match result {
+                    Err(error) => {
+                        let partial = if streamed_text.trim().is_empty() {
+                            last_content
+                        } else {
+                            streamed_text
+                        };
+                        let kept = worktree_kept
+                            .map(|note| format!("\n\n{note}"))
+                            .unwrap_or_default();
+                        if partial.trim().is_empty() {
+                            Err(format!("{error}{kept}{result_trailer}"))
+                        } else {
+                            Err(format!(
+                            "{error}\n\nPartial output from the sub-agent before it stopped:\n{partial}{kept}{result_trailer}"
+                        ))
+                        }
+                    }
+                    Ok(text) => Ok(match worktree_kept {
+                        Some(note) => format!("{text}\n\n{note}{result_trailer}"),
+                        None => format!("{text}{result_trailer}"),
+                    }),
+                }
+            });
+            let outcome = child_run
+                .await
+                .unwrap_or_else(|error| Err(format!("sub-agent run stopped: {error}")));
+            // The child has settled and may take a follow-up: leave it uninterrupted.
+            stop_on_drop.0 = None;
+            outcome
+        })
+    }
+}
+
+/// Interrupts a sub-agent whose caller stopped waiting while it was still running.
+pub(super) struct InterruptOnDrop(pub(super) Option<tokio::sync::watch::Sender<bool>>);
+
+impl Drop for InterruptOnDrop {
+    fn drop(&mut self) {
+        if let Some(interrupt) = &self.0 {
+            let _ = interrupt.send(true);
+        }
+    }
+}
+
+/// True when `peer` shares the sender's workspace or sits in its parent chain or its subtree.
+pub(super) fn sessions_are_related(
+    state: &DaemonState,
+    sender: &std::sync::Arc<LiveSession>,
+    peer: &std::sync::Arc<LiveSession>,
+) -> bool {
+    if sender.workspace_root == peer.workspace_root {
+        return true;
+    }
+    let is_ancestor = |descendant: &std::sync::Arc<LiveSession>, ancestor_id: &str| {
+        let mut next = descendant.parent_session_id.clone();
+        let mut hops = 0;
+        while let Some(id) = next {
+            if id == ancestor_id || hops > 16 {
+                return id == ancestor_id;
+            }
+            next = state
+                .get_session(&id)
+                .and_then(|s| s.parent_session_id.clone());
+            hops += 1;
+        }
+        false
+    };
+    is_ancestor(sender, &peer.id) || is_ancestor(peer, &sender.id)
+}
+
+impl rightkit_agent_coding_tools::MessageDispatcher for DaemonState {
+    fn dispatch(
+        &self,
+        message: rightkit_agent_coding_tools::MessageDispatch,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> {
+        let state = self.clone();
+        Box::pin(async move {
+            let body = format!(
+                "[Message from {} via {}]\n{}",
+                message.from_session_id, message.channel, message.message
+            );
+            if let Some(target) = message.target_session_id.clone() {
+                // `followup_task` carries a canonical AgentPath, unlike
+                // ordinary send_message which addresses a raw session id.
+                // Resolve it against sender lineage before touching the live
+                // session, preserving exact subtree targeting for nested and
+                // foreign-harness roots.
+                let target = if message.channel == "followup_task" {
+                    DaemonSubagentSupervisor::new(state.clone())
+                        .resolve_path(&message.from_session_id, &target)
+                        .await?
+                } else {
+                    target
+                };
+                // A model's message reaches only sessions of its own workspace or lineage; a
+                // schedule delivery is not a model and names its own target.
+                if message.channel != "schedule" && message.channel != "followup_task" {
+                    let sender = state.get_session(&message.from_session_id);
+                    if let (Some(sender), Some(peer)) =
+                        (sender.as_ref(), state.get_session(&target))
+                    {
+                        if !sessions_are_related(&state, sender, &peer) {
+                            let error = format!(
+                                "session '{target}' is in another workspace; a message reaches only sessions of this workspace or its own lineage"
+                            );
+                            let _ = state.record_message_history(
+                                message,
+                                "failed",
+                                Vec::new(),
+                                Some(error.clone()),
+                            );
+                            return Err(error);
+                        }
+                    }
+                }
+                match state.submit_relayed_message(&target, &body).await {
+                    Ok(_) => {
+                        crate::async_inbox_feed::feed_session_message(
+                            &target,
+                            &message.from_session_id,
+                            &message.channel,
+                            &message.message,
+                        );
+                        let _ = state.record_message_history(
+                            message,
+                            "delivered",
+                            vec![target.clone()],
+                            None,
+                        );
+                    }
+                    Err(e) => {
+                        let _ = state.record_message_history(
+                            message,
+                            "failed",
+                            Vec::new(),
+                            Some(e.clone()),
+                        );
+                        return Err(e);
+                    }
+                }
+                return Ok(format!("delivered to {target}"));
+            }
+
+            // A broadcast from a model reaches only its own live children; a schedule's explicit
+            // broadcast keeps reaching every live session.
+            let sessions = if message.channel == "schedule" {
+                state.list_sessions()
+            } else {
+                state
+                    .list_sessions()
+                    .into_iter()
+                    .filter(|peer| {
+                        peer.parent_session_id.as_deref() == Some(message.from_session_id.as_str())
+                    })
+                    .collect()
+            };
+            if sessions.is_empty() {
+                let error = "no live sessions available for broadcast".to_string();
+                let _ = state.record_message_history(
+                    message,
+                    "failed",
+                    Vec::new(),
+                    Some(error.clone()),
+                );
+                return Err(error);
+            }
+            let mut delivered = Vec::new();
+            for session in sessions {
+                if let Err(e) = state.submit_relayed_message(&session.id, &body).await {
+                    let _ =
+                        state.record_message_history(message, "failed", delivered, Some(e.clone()));
+                    return Err(e);
+                }
+                crate::async_inbox_feed::feed_session_message(
+                    &session.id,
+                    &message.from_session_id,
+                    &message.channel,
+                    &message.message,
+                );
+                delivered.push(session.id.clone());
+            }
+            let delivered_count = delivered.len();
+            let delivered_list = delivered.join(", ");
+            let _ = state.record_message_history(message, "broadcast", delivered, None);
+            Ok(format!(
+                "broadcast to {} session(s): {}",
+                delivered_count, delivered_list
+            ))
+        })
+    }
+}
+
+impl rightkit_agent_coding_tools::TeamDirectory for DaemonState {
+    fn create_team(
+        &self,
+        team: rightkit_agent_coding_tools::TeamDefinition,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> {
+        let teams = self.live_teams.clone();
+        let store_path = self.team_store_path.clone();
+        Box::pin(async move {
+            if team.name.trim().is_empty() {
+                return Err("team name cannot be empty".to_string());
+            }
+            if team.members.is_empty() {
+                return Err("team must include at least one member".to_string());
+            }
+            let name = team.name.clone();
+            let member_count = team.members.len();
+            // Several processes share the file: this one team is added to the map on disk under
+            // the cross-process lock, and the map as written becomes the held one.
+            let written = update_team_store(&store_path, &teams, |on_disk| {
+                on_disk.insert(name.clone(), team.clone());
+                true
+            });
+            if let Err(error) = written {
+                // Not written: the team is still registered in this process, as before.
+                lock_recover(&teams, "live_teams").insert(name.clone(), team);
+                return Err(error);
+            }
+            Ok(format!("{name} registered with {member_count} member(s)"))
+        })
+    }
+
+    fn delete_team(
+        &self,
+        name: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> {
+        let teams = self.live_teams.clone();
+        let store_path = self.team_store_path.clone();
+        Box::pin(async move {
+            // Several processes share the file: this one team is removed from the map on disk
+            // under the cross-process lock, and the map as written becomes the held one. A team
+            // only this process holds (an earlier save failed) is removed here all the same.
+            let held_here = lock_recover(&teams, "live_teams").contains_key(&name);
+            let mut on_disk_too = false;
+            let written = update_team_store(&store_path, &teams, |on_disk| {
+                on_disk_too = on_disk.remove(&name).is_some();
+                on_disk_too
+            });
+            if let Err(error) = written {
+                // Not written: the team is still removed in this process, as before.
+                if lock_recover(&teams, "live_teams").remove(&name).is_none() {
+                    return Err(format!("team not found: {name}"));
+                }
+                return Err(error);
+            }
+            if !held_here && !on_disk_too {
+                return Err(format!("team not found: {name}"));
+            }
+            Ok(format!("{name} removed from live directory"))
+        })
+    }
+}
+
+#[cfg(test)]
+mod budget_slot_tests {
+    //! Audit 2026-11-05 orchestration H1: an admitted slot must come back on
+    //! every exit path, including a caller's timeout dropping the spawn future.
+    use super::*;
+    use std::sync::Arc;
+
+    /// Round 2 M5: a child whose stream was lost is interrupted, and the
+    /// caller waits for its turn to end before the slot is released.
+    #[tokio::test]
+    async fn lost_child_is_interrupted_and_awaited_before_release() {
+        let turn = rightkit_agent_daemon::LiveTurnHandle::default();
+        let guard = turn.begin();
+        let (tx, mut rx) = tokio::sync::watch::channel(false);
+        let child = tokio::spawn(async move {
+            // The child stops only once it sees the interrupt.
+            rx.wait_for(|interrupted| *interrupted).await.unwrap();
+            drop(guard);
+        });
+        assert!(
+            interrupt_and_await_idle(Some(&tx), &turn, std::time::Duration::from_secs(10)).await
+        );
+        assert!(*tx.borrow(), "the interrupt was not sent");
+        assert!(!turn.is_active());
+        child.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_child_ignoring_the_interrupt_is_given_up_on_after_the_grace() {
+        let turn = rightkit_agent_daemon::LiveTurnHandle::default();
+        let _guard = turn.begin();
+        let (tx, _rx) = tokio::sync::watch::channel(false);
+        assert!(
+            !interrupt_and_await_idle(Some(&tx), &turn, std::time::Duration::from_millis(120))
+                .await
+        );
+        assert!(*tx.borrow());
+    }
+
+    fn ledger(concurrent: u32) -> Arc<tokio::sync::Mutex<RunBudgetLedger>> {
+        Arc::new(tokio::sync::Mutex::new(RunBudgetLedger::new(
+            RunSubagentBudget {
+                concurrent_max: concurrent,
+                cumulative_max: 100,
+            },
+        )))
+    }
+
+    type Owner = tokio::sync::Mutex<RunBudgetLedger>;
+
+    async fn admit(owner: &Arc<Owner>) -> SubagentBudgetSlot<Owner> {
+        assert_eq!(owner.lock().await.try_admit(), BudgetDecision::Admit);
+        SubagentBudgetSlot::admitted(owner.clone())
+    }
+
+    #[tokio::test]
+    async fn drop_before_registration_rolls_back_both_counters() {
+        let owner = ledger(1);
+        drop(admit(&owner).await);
+        let ledger = owner.lock().await;
+        assert_eq!(ledger.concurrent_in_flight(), 0);
+        assert_eq!(ledger.cumulative_used(), 0);
+    }
+
+    #[tokio::test]
+    async fn drop_after_registration_releases_slot_and_interrupts_child() {
+        let owner = ledger(1);
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let mut slot = admit(&owner).await;
+        slot.registered("sub-1", Some(tx));
+        drop(slot);
+        assert!(*rx.borrow(), "dropped spawn must interrupt its child");
+        let mut ledger = owner.lock().await;
+        assert_eq!(ledger.concurrent_in_flight(), 0);
+        assert_eq!(
+            ledger.cumulative_used(),
+            1,
+            "cumulative holds after a spawn"
+        );
+        assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+    }
+
+    #[tokio::test]
+    async fn complete_releases_once_without_interrupt() {
+        let owner = ledger(2);
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let mut slot = admit(&owner).await;
+        slot.registered("sub-1", Some(tx));
+        slot.complete().await;
+        drop(slot);
+        assert!(!*rx.borrow(), "a settled child is not interrupted");
+        assert_eq!(owner.lock().await.concurrent_in_flight(), 0);
+    }
+
+    #[tokio::test]
+    async fn disarmed_slot_does_not_release_twice() {
+        let owner = ledger(2);
+        let _other = admit(&owner).await;
+        let mut slot = admit(&owner).await;
+        owner.lock().await.rollback_after_admit();
+        slot.disarm();
+        drop(slot);
+        assert_eq!(owner.lock().await.concurrent_in_flight(), 1);
+    }
+
+    #[tokio::test]
+    async fn drop_while_ledger_locked_releases_after_unlock() {
+        let owner = ledger(1);
+        let mut slot = admit(&owner).await;
+        slot.registered("sub-1", None);
+        {
+            let _held = owner.lock().await;
+            drop(slot);
+        }
+        // The deferred release runs on the runtime once the lock is free.
+        for _ in 0..100 {
+            if owner.lock().await.concurrent_in_flight() == 0 {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("deferred release never ran");
+    }
+
+    fn recording_persist() -> (RunBudgetPersist, Arc<std::sync::Mutex<Vec<u32>>>) {
+        let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = writes.clone();
+        let persist: RunBudgetPersist = Arc::new(move |cumulative| {
+            let sink = sink.clone();
+            Box::pin(async move {
+                sink.lock().unwrap().push(cumulative);
+            })
+        });
+        (persist, writes)
+    }
+
+    async fn wait_for_writes(writes: &Arc<std::sync::Mutex<Vec<u32>>>, len: usize) {
+        for _ in 0..100 {
+            if writes.lock().unwrap().len() >= len {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("persisted rollback never ran");
+    }
+
+    #[tokio::test]
+    async fn drop_rollback_persists_cumulative_count() {
+        // PR 459 follow-up: a drop-path rollback must also rewrite the
+        // persisted `run_budget` row, or a restart restores the phantom spawn.
+        let owner = ledger(2);
+        let _earlier = admit(&owner).await;
+        let (persist, writes) = recording_persist();
+        let slot = admit(&owner).await.with_persistence(persist);
+        drop(slot);
+        wait_for_writes(&writes, 1).await;
+        assert_eq!(*writes.lock().unwrap(), vec![1]);
+        assert_eq!(owner.lock().await.cumulative_used(), 1);
+    }
+
+    #[tokio::test]
+    async fn timed_out_admission_persists_rollback() {
+        let owner = ledger(1);
+        let (persist, writes) = recording_persist();
+        let fut = {
+            let owner = owner.clone();
+            async move {
+                let _slot = admit(&owner).await.with_persistence(persist);
+                std::future::pending::<()>().await;
+            }
+        };
+        let timed = tokio::time::timeout(std::time::Duration::from_millis(10), fut).await;
+        assert!(timed.is_err());
+        wait_for_writes(&writes, 1).await;
+        assert_eq!(*writes.lock().unwrap(), vec![0]);
+    }
+
+    #[tokio::test]
+    async fn registered_release_and_disarm_do_not_persist() {
+        let owner = ledger(2);
+        let (persist, writes) = recording_persist();
+        let mut slot = admit(&owner).await.with_persistence(persist.clone());
+        slot.registered("sub-1", None);
+        drop(slot);
+        let mut disarmed = admit(&owner).await.with_persistence(persist);
+        owner.lock().await.rollback_after_admit();
+        disarmed.disarm();
+        drop(disarmed);
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(writes.lock().unwrap().is_empty());
+        assert_eq!(owner.lock().await.cumulative_used(), 1);
+    }
+
+    fn cli_options() -> rightkit_agent_coding_tools::SubagentSpawnOptions {
+        rightkit_agent_coding_tools::SubagentSpawnOptions {
+            runtime: Some(
+                rightkit_agent_coding_tools::SpawnRuntimeKind::AuthenticatedCli {
+                    provider_id: "claude".to_string(),
+                    model_id: None,
+                    account_profile_id: "claude/default".to_string(),
+                },
+            ),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn cli_spawn_respects_the_depth_backstop() {
+        // Audit 2026-11-05 orchestration M1: an authenticated-CLI spawn used
+        // to skip the depth, tier and budget checks.
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = std::env::temp_dir().to_string_lossy().to_string();
+        let mut parent: Option<String> = None;
+        for level in 0..MAX_SUBAGENT_DEPTH {
+            let id = format!("m1-depth-{level}");
+            state.create_session(&id, None, &workspace, "depth", parent.as_deref());
+            parent = Some(id);
+        }
+        let error = state
+            .spawn_with_failure_kind(
+                "coder",
+                "task",
+                parent.as_deref().unwrap(),
+                cli_options(),
+                SubagentFailureKindSlot::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains("nesting limit"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn cli_spawn_respects_the_run_budget_and_rolls_back() {
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = std::env::temp_dir().to_string_lossy().to_string();
+        let parent = state.create_session("m1-budget", None, &workspace, "budget", None);
+        // No CLI executor is wired: an admitted spawn fails after admission
+        // and must hand both counters back.
+        let error = state
+            .spawn_with_failure_kind(
+                "coder",
+                "task",
+                "m1-budget",
+                cli_options(),
+                SubagentFailureKindSlot::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains("unavailable"), "{error}");
+        {
+            let ledger = parent.run_budget.lock().await;
+            assert_eq!(ledger.concurrent_in_flight(), 0);
+            assert_eq!(ledger.cumulative_used(), 0);
+        }
+        // Fill the concurrent limit; the next CLI spawn is refused by budget.
+        {
+            let budget = effective_run_budget(&state, "m1-budget");
+            let mut ledger = parent.run_budget.lock().await;
+            ledger.configure(budget, None);
+            while ledger.try_admit() == BudgetDecision::Admit {}
+        }
+        let error = state
+            .spawn_with_failure_kind(
+                "coder",
+                "task",
+                "m1-budget",
+                cli_options(),
+                SubagentFailureKindSlot::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains("budget exhausted"), "{error}");
+    }
+
+    #[test]
+    fn drop_outside_runtime_still_persists_rollback() {
+        let owner = ledger(1);
+        let (persist, writes) = recording_persist();
+        assert_eq!(owner.blocking_lock().try_admit(), BudgetDecision::Admit);
+        drop(SubagentBudgetSlot::admitted(owner.clone()).with_persistence(persist));
+        assert_eq!(*writes.lock().unwrap(), vec![0]);
+        assert_eq!(owner.blocking_lock().concurrent_in_flight(), 0);
+    }
+
+    #[tokio::test]
+    async fn timed_out_spawn_future_frees_its_slot() {
+        // Mirrors `tokio::time::timeout(short, spawn(..))` in the conductor:
+        // the future is dropped mid-wait and the slot must still come back.
+        let owner = ledger(1);
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let fut = {
+            let owner = owner.clone();
+            async move {
+                let mut slot = admit(&owner).await;
+                slot.registered("sub-1", Some(tx));
+                std::future::pending::<()>().await;
+                slot.complete().await;
+            }
+        };
+        let timed = tokio::time::timeout(std::time::Duration::from_millis(10), fut).await;
+        assert!(timed.is_err());
+        assert!(*rx.borrow());
+        assert_eq!(owner.lock().await.try_admit(), BudgetDecision::Admit);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_caller_that_stops_waiting_still_gets_its_child_settled() {
+        // Audit viewright 009-2: a victory-gate timeout dropped the spawn future, so the
+        // child was never reported completed.
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
+        // A model endpoint that is connected to and never answers.
+        let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let state = crate::scratch_state::scratch_daemon().with_engine(
+            rightkit_agent_daemon::EngineConfig {
+                api_key: "made-up-key".to_string(),
+                model_id: "some/model".to_string(),
+                base_url: format!("http://{}/v1", provider.local_addr().unwrap()),
+                fallback_models: Vec::new(),
+            },
+        );
+        let workspace = tempfile::tempdir().unwrap();
+        let parent = state.create_session(
+            "v009-2-parent",
+            None,
+            &workspace.path().to_string_lossy(),
+            "timeout",
+            None,
+        );
+        let mut events = parent.conduit.subscribe();
+        let mut spawn = state.spawn_with_failure_kind(
+            "helper",
+            "task",
+            "v009-2-parent",
+            Default::default(),
+            SubagentFailureKindSlot::default(),
+        );
+        let spawned = async {
+            loop {
+                if let ConduitReceive::Event(ProtocolEvent::SubAgentSpawned { .. }) =
+                    events.recv().await
+                {
+                    break;
+                }
+            }
+        };
+        tokio::select! {
+            result = &mut spawn => panic!("nothing answers the child: {result:?}"),
+            () = spawned => {}
+        }
+        drop(spawn);
+
+        let success = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                if let ConduitReceive::Event(ProtocolEvent::SubAgentCompleted { success, .. }) =
+                    events.recv().await
+                {
+                    break success;
+                }
+            }
+        })
+        .await
+        .expect("the dropped child is still reported completed");
+        assert!(!success);
+    }
+}
+
+#[cfg(test)]
+mod run_tree_budget_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn parents(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(child, parent)| (child.to_string(), parent.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn tree_root_walks_to_the_top_ancestor() {
+        let map = parents(&[("c", "b"), ("b", "a")]);
+        let parent_of = |id: &str| map.get(id).cloned();
+        assert_eq!(subagent_tree_root_with("c", parent_of), "a");
+        assert_eq!(subagent_tree_root_with("a", parent_of), "a");
+    }
+
+    #[test]
+    fn tree_root_terminates_on_a_parent_cycle() {
+        let map = parents(&[("a", "b"), ("b", "a")]);
+        let root = subagent_tree_root_with("a", |id: &str| map.get(id).cloned());
+        assert!(root == "a" || root == "b");
+    }
+
+    #[test]
+    fn run_tree_cap_is_linear_in_depth() {
+        assert_eq!(run_tree_concurrent_cap(4), 4 * MAX_SUBAGENT_DEPTH as u32);
+        assert_eq!(run_tree_concurrent_cap(u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn run_tree_verdict_refuses_at_the_cap() {
+        let cap = run_tree_concurrent_cap(4);
+        assert!(run_tree_capacity_verdict(cap - 1, cap, "root", "auditor", "p").is_ok());
+        let error = run_tree_capacity_verdict(cap, cap, "root", "auditor", "p").unwrap_err();
+        assert!(
+            error.contains("run-tree concurrent budget exhausted"),
+            "{error}"
+        );
+        assert!(error.contains("auditor"), "{error}");
+    }
+}
+
+/// What precedes the JSON outcome a sub-agent's output ends with (`status`, `costUsd`,
+/// `touchedFiles`, ...), for the parent to read. It is not part of the agent's own answer.
+pub(crate) const SUBAGENT_RESULT_TRAILER: &str = "\n\n[sub-agent result] ";
+
+/// A sub-agent's answer without the trailing `[sub-agent result]` outcome.
+#[cfg(feature = "benchmarks")]
+pub(crate) fn without_subagent_result_trailer(output: &str) -> &str {
+    output
+        .rfind(SUBAGENT_RESULT_TRAILER)
+        .map_or(output, |at| &output[..at])
+}
+
+pub(crate) fn subagent_result_trailer(outcome: serde_json::Value) -> String {
+    format!("{SUBAGENT_RESULT_TRAILER}{outcome}")
+}
+
+/// Tells the parent that a sub-agent got no worktree of its own although others were running.
+pub(crate) fn shared_workspace_note(reason: &str) -> String {
+    format!("This sub-agent worked in the parent's workspace while another one was running, so both may have changed the same files. It got no worktree of its own: {reason}")
+}
+
+/// Why a sub-agent nobody asked to isolate gets no worktree in this workspace, or `None`.
+pub(super) async fn default_worktree_refusal(parent_workspace: &str) -> Option<String> {
+    let place =
+        std::path::Path::new(parent_workspace).join(rightkit_agent_config::state_dir_name());
+    if let Some(reason) = plain_worktree_refusal(parent_workspace, &place) {
+        return Some(reason);
+    }
+    // A worktree is cut from the parent's HEAD.
+    if !workspace_has_head_commit(parent_workspace).await {
+        return Some("git found no commit in the workspace to make one from".into());
+    }
+    None
+}
+
+/// Makes the worktree of a sub-agent that may write and whose caller asked for none, when others are
+/// running (its slot is already admitted, so `in_flight` counts it). `Err` is why it shares the
+/// workspace all the same: the default must not fail a child nobody asked to isolate.
+pub(crate) async fn default_subagent_worktree(
+    parent_workspace: &str,
+    role: &str,
+    sub_id: &str,
+    in_flight: u32,
+) -> Result<Option<String>, String> {
+    if in_flight <= 1 {
+        return Ok(None);
+    }
+    if let Some(reason) = default_worktree_refusal(parent_workspace).await {
+        return Err(reason);
+    }
+    let options = rightkit_agent_coding_tools::SubagentSpawnOptions {
+        worktree: Some(Default::default()),
+        ..Default::default()
+    };
+    let (path, _) = prepare_subagent_workspace(parent_workspace, role, sub_id, &options).await?;
+    Ok(Some(path))
+}
+
+/// Why a child that started alone in the parent's workspace shared it all the same: the parent
+/// started more children while it ran (`then` and `now` count them), and they get no worktree here.
+pub(crate) async fn shared_with_a_later_child(
+    parent_workspace: &str,
+    then: u32,
+    now: u32,
+) -> Option<String> {
+    if now <= then {
+        return None;
+    }
+    default_worktree_refusal(parent_workspace).await
+}
+
+/// True when `workspace` is a git checkout whose HEAD names a commit, so a worktree can be cut
+/// from it.
+pub(super) async fn workspace_has_head_commit(workspace: &str) -> bool {
+    if workspace.trim().is_empty() {
+        return false;
+    }
+    crate::api_environments::run_managed_process_with_timeout(
+        "git",
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        workspace,
+        std::time::Duration::from_secs(10),
+    )
+    .await
+    .is_ok_and(|output| output.success)
+}

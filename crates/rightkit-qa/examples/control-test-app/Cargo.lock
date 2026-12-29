@@ -2696,10 +2696,18 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
+ "rightkit-automation-core",
  "rightkit-wait",
  "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-automation-core"
+version = "0.1.0"
+dependencies = [
  "url",
  "windows 0.62.2",
 ]
@@ -2739,18 +2747,32 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.15"
+version = "0.9.16"
 dependencies = [
- "core-foundation",
- "getrandom 0.4.3",
  "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
+ "rightkit-daemon-lan",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
  "rightkit-sys",
  "rightkit-wait",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-daemon-lan"
+version = "0.1.0"
+dependencies = [
+ "core-foundation",
+ "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-roots",
+ "rightkit-sidecar",
  "security-framework",
  "serde",
  "serde_json",

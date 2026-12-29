@@ -1,4 +1,6 @@
-async fn run_skill_proposal_benchmark_handler(
+use super::*;
+
+pub(super) async fn run_skill_proposal_benchmark_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,

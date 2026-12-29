@@ -1,73 +1,77 @@
+use super::*;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UpdateScheduleTimeZoneRequest {
-    time_zone: String,
+pub(super) struct UpdateScheduleTimeZoneRequest {
+    pub(super) time_zone: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateScheduleRequest {
+pub(super) struct CreateScheduleRequest {
     #[serde(default)]
-    id: Option<String>,
-    cron_expr: String,
-    prompt: String,
+    pub(super) id: Option<String>,
+    pub(super) cron_expr: String,
+    pub(super) prompt: String,
     #[serde(default)]
-    time_zone: Option<String>,
+    pub(super) time_zone: Option<String>,
     #[serde(default)]
-    skills: Vec<String>,
+    pub(super) skills: Vec<String>,
     #[serde(default)]
-    workdir: Option<String>,
+    pub(super) workdir: Option<String>,
     #[serde(default)]
-    toolset: Option<String>,
+    pub(super) toolset: Option<String>,
     #[serde(default)]
-    execution_backend: Option<String>,
+    pub(super) execution_backend: Option<String>,
     #[serde(default)]
-    delivery: Vec<DeliveryTarget>,
+    pub(super) delivery: Vec<DeliveryTarget>,
     #[serde(default)]
-    script_allowlist: Vec<String>,
+    pub(super) script_allowlist: Vec<String>,
     #[serde(default)]
-    mode: Option<String>,
+    pub(super) mode: Option<String>,
     #[serde(default)]
-    paused: bool,
+    pub(super) paused: bool,
     #[serde(default)]
-    max_runtime_seconds: Option<u64>,
+    pub(super) max_runtime_seconds: Option<u64>,
     #[serde(default)]
-    trigger: Option<serde_json::Value>,
+    pub(super) trigger: Option<serde_json::Value>,
     #[serde(default)]
-    lifecycle: Option<ScheduleLifecycleState>,
+    pub(super) lifecycle: Option<ScheduleLifecycleState>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PatchScheduleRequest {
+pub(super) struct PatchScheduleRequest {
     #[serde(default)]
-    cron_expr: Option<String>,
+    pub(super) cron_expr: Option<String>,
     #[serde(default)]
-    prompt: Option<String>,
+    pub(super) prompt: Option<String>,
     #[serde(default)]
-    time_zone: Option<String>,
+    pub(super) time_zone: Option<String>,
     #[serde(default)]
-    skills: Option<Vec<String>>,
+    pub(super) skills: Option<Vec<String>>,
     #[serde(default)]
-    workdir: Option<Option<String>>,
+    pub(super) workdir: Option<Option<String>>,
     #[serde(default)]
-    toolset: Option<Option<String>>,
+    pub(super) toolset: Option<Option<String>>,
     #[serde(default)]
-    execution_backend: Option<Option<String>>,
+    pub(super) execution_backend: Option<Option<String>>,
     #[serde(default)]
-    delivery: Option<Vec<DeliveryTarget>>,
+    pub(super) delivery: Option<Vec<DeliveryTarget>>,
     #[serde(default)]
-    script_allowlist: Option<Vec<String>>,
+    pub(super) script_allowlist: Option<Vec<String>>,
     #[serde(default)]
-    mode: Option<String>,
+    pub(super) mode: Option<String>,
     #[serde(default)]
-    paused: Option<bool>,
+    pub(super) paused: Option<bool>,
     #[serde(default)]
-    max_runtime_seconds: Option<Option<u64>>,
+    pub(super) max_runtime_seconds: Option<Option<u64>>,
 }
 
 /// R42 (D35): an unknown `overlap` or `misfire` string is refused on create, with a message.
-fn validate_lifecycle_policies(lifecycle: &ScheduleLifecycleState) -> Result<(), String> {
+pub(super) fn validate_lifecycle_policies(
+    lifecycle: &ScheduleLifecycleState,
+) -> Result<(), String> {
     let overlap = lifecycle.overlap.trim();
     if !overlap.is_empty() && !matches!(overlap, "skip" | "queue-one" | "bounded-parallel") {
         return Err(format!(
@@ -84,7 +88,7 @@ fn validate_lifecycle_policies(lifecycle: &ScheduleLifecycleState) -> Result<(),
 }
 
 /// Every refusal carries a message body, never a bare status.
-async fn create_schedule_handler(
+pub(super) async fn create_schedule_handler(
     state: State<DaemonState>,
     headers: HeaderMap,
     q: Query<ScheduleWorkspaceQuery>,
@@ -116,7 +120,7 @@ async fn create_schedule_handler(
         })
 }
 
-async fn create_schedule(
+pub(super) async fn create_schedule(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -262,7 +266,7 @@ async fn create_schedule(
     ))
 }
 
-async fn patch_schedule_handler(
+pub(super) async fn patch_schedule_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,

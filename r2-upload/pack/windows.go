@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -235,13 +236,7 @@ func (j *Job) runTauri(scratch, target, triple, list string) error {
 	if err := WriteTemplates(templates); err != nil {
 		return err
 	}
-	settings, err := json.Marshal(map[string]any{"bundle": map[string]any{
-		"createUpdaterArtifacts": false,
-		"windows": map[string]any{
-			"signCommand": map[string]any{"cmd": own, "args": []string{"sign", "%1"}},
-			"nsis":        map[string]any{"template": filepath.Join(templates, "nsis-in-place-upgrade.nsi")},
-		},
-	}})
+	settings, err := tauriSettings(own, templates)
 	if err != nil {
 		return err
 	}
@@ -258,8 +253,71 @@ func (j *Job) runTauri(scratch, target, triple, list string) error {
 			return err
 		}
 	}
-	_, err = sign.RunIn(j.Config.Windows.Project, 20*time.Minute, "pnpm", "exec", "tauri", "bundle", "--bundles", "nsis", "--target", triple, "--config", file)
+	name, args, err := tauriCommand(j.Config.Windows.Project)
+	if err != nil {
+		return err
+	}
+	args = append(args, "bundle", "--bundles", "nsis", "--target", triple, "--config", file)
+	_, err = sign.RunEnv(j.Config.Windows.Project, bundlerEnv(os.Environ()), 20*time.Minute, name, args...)
 	return err
+}
+
+// tauriSettings lays the signing and installer template over the app's Tauri settings, and takes away the shell
+// commands those settings could have the bundler run.
+func tauriSettings(own, templates string) ([]byte, error) {
+	return json.Marshal(map[string]any{
+		"build": map[string]any{"beforeBundleCommand": "", "beforeBuildCommand": ""},
+		"bundle": map[string]any{
+			"createUpdaterArtifacts": false,
+			"windows": map[string]any{
+				"signCommand": map[string]any{"cmd": own, "args": []string{"sign", "%1"}},
+				"nsis":        map[string]any{"template": filepath.Join(templates, "nsis-in-place-upgrade.nsi")},
+			},
+		},
+	})
+}
+
+// tauriBin names a Tauri CLI that does not come from the app. CI must set it; a person's own machine may use the
+// project's.
+const tauriBin = "RIGHT_PACKAGE_TAURI_BIN"
+
+func tauriCommand(project string) (string, []string, error) {
+	bin := os.Getenv(tauriBin)
+	if bin == "" {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			return "", nil, errors.New("in CI, " + tauriBin + " must name the Tauri CLI")
+		}
+		return "pnpm", []string{"exec", "tauri"}, nil
+	}
+	info, err := os.Lstat(bin)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("%s is not a plain file: %s", tauriBin, bin)
+	}
+	real, err1 := filepath.EvalSymlinks(bin)
+	inside, err2 := filepath.EvalSymlinks(project)
+	if err := errors.Join(err1, err2); err != nil {
+		return "", nil, err
+	}
+	if real, err = filepath.Abs(real); err != nil {
+		return "", nil, err
+	}
+	if inside, err = filepath.Abs(inside); err != nil {
+		return "", nil, err
+	}
+	if rel, err := filepath.Rel(inside, real); err == nil && filepath.IsLocal(rel) {
+		return "", nil, fmt.Errorf("%s is inside the app's project: %s", tauriBin, bin)
+	}
+	return real, nil, nil
+}
+
+// bundlerEnv is environ without the keys and tokens the bundler has no use for.
+func bundlerEnv(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		name = strings.ToUpper(name)
+		return strings.HasPrefix(name, "APPLE_") || slices.Contains([]string{"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
+			"CLOUDFLARE_API_TOKEN", "RIGHTAPPS_RELEASE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"}, name)
+	})
 }
 
 // checkSignedList makes sure the installer and its uninstaller were both signed: an unsigned uninstaller has reached customers before.

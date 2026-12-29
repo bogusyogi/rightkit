@@ -18,7 +18,7 @@ import (
 )
 
 // Schema names the form of result.json.
-const Schema = "rightkit.journeys.go/2"
+const Schema = "rightkit.journeys.go/3"
 
 // The states of a journey and of a test. Only Passed is a pass. A journey has the first state of this list that one of its tests has.
 const (
@@ -47,19 +47,24 @@ type Outcome struct {
 	StartedAt     time.Time     `json:"started_at"`
 	DurationMS    int64         `json:"duration_ms"`
 	Tests         []TestOutcome `json:"tests,omitempty"`
+	// AppBuild is matched when a managed session proved that Gate's app ran, different when another did, and not-checked otherwise.
+	AppBuild string `json:"app_build,omitempty"`
 }
 
 // TestOutcome is what one test of a journey did.
 type TestOutcome struct {
-	Test      string `json:"test"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
-	Log       string `json:"log,omitempty"`
-	LogSHA256 string `json:"log_sha256,omitempty"`
+	Test       string `json:"test"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+	Log        string `json:"log,omitempty"`
+	LogSHA256  string `json:"log_sha256,omitempty"`
 }
 
 // Result is result.json. Commit is the commit the gate built the programs from.
 type Result struct {
+	RunID          string      `json:"run_id"`
+	Host           Host        `json:"host"`
 	Tree           string      `json:"tree"`
 	BuildDigest    string      `json:"build_digest,omitempty"`
 	TestDigest     string      `json:"test_digest,omitempty"`
@@ -80,10 +85,12 @@ type Result struct {
 
 const usage = `usage:
   qa-journeys check [--root DIR]
-  qa-journeys run   [--root DIR] --commit SHA --stored FILE --out NEWDIR [--id ID]...
+  qa-journeys run   [--root DIR] --commit SHA --stored FILE... --out NEWDIR [--id ID]... [--show-output]
 
-FILE is the reply of "gate stored --commit SHA --to build" for SHA ("-" reads standard input). Set the app's own switch
-for journeys in the environment: without it they skip themselves, and a skipped journey is not a pass.`
+FILE is the reply of "gate stored --commit SHA --to build --workspace ID" ("-" reads standard input). Give the test program's first,
+then "--stored FILE" again for the app and for right-ctl, whose record may be of another repository or commit. Set the app's own switch
+for journeys in the environment: without it they skip themselves, and a skipped journey is not a pass.
+--show-output prints what a program that did not pass said. It can hold private text: it goes to standard error, never into NEWDIR.`
 
 type idList []string
 
@@ -100,12 +107,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprintln(stderr, usage) }
 	root := flags.String("root", ".", "")
-	var commit, stored, out string
-	var ids idList
+	var commit, out string
+	var showOutput bool
+	var ids, stored idList
 	if args[0] == "run" {
 		flags.StringVar(&commit, "commit", "", "")
-		flags.StringVar(&stored, "stored", "", "")
+		flags.Var(&stored, "stored", "")
 		flags.StringVar(&out, "out", "", "")
+		flags.BoolVar(&showOutput, "show-output", false, "")
 		flags.Var(&ids, "id", "")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
@@ -138,18 +147,29 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%d journeys: %d in Go, %d only declared, %d groups\n", len(m.Journeys), inGo, declared, groups)
 		return 0
 	}
-	if commit == "" || stored == "" || out == "" {
+	if commit == "" || len(stored) == 0 || out == "" {
 		return refuse(errors.New("run needs --commit, --stored and --out"))
 	}
 	picked, err := m.Select(ids, Platform())
 	if err != nil {
 		return refuse(err)
 	}
-	record, err := readRecord(stored, stdin)
-	if err != nil {
-		return refuse(err)
+	var records []gateoutput.Record
+	for i, file := range stored {
+		if file == "-" && slices.Contains(stored[:i], file) {
+			return refuse(errors.New("standard input holds one record"))
+		}
+		record, err := readRecord(file, stdin)
+		if err != nil {
+			return refuse(err)
+		}
+		records = append(records, record)
 	}
-	return execute(*root, stored, out, text, commit, record, m, picked, stdout, stderr)
+	var show io.Writer
+	if showOutput {
+		show = stderr
+	}
+	return execute(*root, stored, out, text, commit, records, m, picked, stdout, stderr, show)
 }
 
 func readRecord(file string, stdin io.Reader) (gateoutput.Record, error) {

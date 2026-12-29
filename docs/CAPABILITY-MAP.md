@@ -95,6 +95,7 @@ Capabilities: 371 (56 with fingerprints, 315 declaration-only). Internal owners 
 | clipboard | `rightkit-clipboard` | none | declaration-only | 0 | rightkit-clipboard: published 0.1.3 (crates.io) |
 | clipboard-history | `rightkit-clipboard-history` | none | declaration-only | 0 | rightkit-clipboard-history: published 0.5.1 (crates.io) |
 | cloud-sync | `rightkit-sync` | none | declaration-only | 0 | rightkit-sync: published 0.4.9 (crates.io) |
+| cloud-sync-engine | `rightkit-sync-core` | none | declaration-only | 0 | rightkit-sync-core: none recorded |
 | cloudflare-worker-bundles | `@rightkit/cloudflare-workers` | none | declaration-only | 0 | @rightkit/cloudflare-workers: published 0.1.0 (npm) |
 | cloudflare-worker-setup | `rightkit-cloudflare-setup` | none | declaration-only | 0 | rightkit-cloudflare-setup: published 0.1.1 (crates.io) |
 | code-audit-commands | `rightkit-code-audit-commands` | none | declaration-only | 0 | rightkit-code-audit-commands: published 0.4.0 (crates.io) |
@@ -329,6 +330,9 @@ Capabilities: 371 (56 with fingerprints, 315 declaration-only). Internal owners 
 | sysmem | `rightkit-sysmem` | none | declaration-only | 0 | rightkit-sysmem: published 0.1.1 (crates.io) |
 | system-monitor | `rightkit-system-monitor` | none | declaration-only | 0 | rightkit-system-monitor: published 0.3.7 (crates.io) |
 | system-ui | `@rightkit/system-ui` | none | declaration-only | 0 | @rightkit/system-ui: published 0.4.0 (npm) |
+| tauri-background-update | `rightkit-tauri-updater` | none | declaration-only | 0 | rightkit-tauri-updater: none recorded |
+| tauri-daemon-bridge | `rightkit-tauri-daemon-bridge` | none | declaration-only | 0 | rightkit-tauri-daemon-bridge: none recorded |
+| tauri-domain-bridges | `rightkit-tauri-domain-bridges` | none | declaration-only | 0 | rightkit-tauri-domain-bridges: none recorded |
 | tauri-host-adapters | `@rightkit/tauri`, `rightkit-device` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/tauri: published 0.4.10 (npm); rightkit-device: published 0.5.4 (crates.io) |
 | terminal-ui | `rightkit-terminal-ui` | none | declaration-only | 0 | rightkit-terminal-ui: published 0.3.0 (crates.io) |
 | terminal-ui-components | `@rightkit/terminal-ui` | none | declaration-only | 0 | @rightkit/terminal-ui: published 0.2.0 (npm) |
@@ -340,6 +344,7 @@ Capabilities: 371 (56 with fingerprints, 315 declaration-only). Internal owners 
 | time-civil | `rightkit-time` | none | declaration-only | 0 | rightkit-time: published 0.1.6 (crates.io) |
 | timed-transcripts | `rightkit-transcript` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-transcript: published 0.4.3 (crates.io) |
 | transcript-library | `rightkit-transcript-library` | none | declaration-only | 0 | rightkit-transcript-library: published 0.1.12 (crates.io) |
+| transcript-sync | `rightkit-sync-transcripts` | none | declaration-only | 0 | rightkit-sync-transcripts: none recorded |
 | typeset | `rightkit-typeset` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-typeset: published 0.1.2 (crates.io) |
 | update-boot-probation | `rightkit-app-update` | none | declaration-only | 0 | rightkit-app-update: published 0.2.2 (crates.io) |
 | update-policy | `@rightkit/app-update` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/app-update: published 0.4.14 (npm) |

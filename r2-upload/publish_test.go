@@ -36,7 +36,8 @@ func newWorld(t *testing.T) (*world, *Service) {
 	w.Server = httptest.NewServer(w)
 	t.Cleanup(w.Close)
 	return w, &Service{Client: w.Client(), R2: w.URL + "/r2", Cloudflare: w.URL + "/cf", API: w.URL + "/api", Public: w.URL + "/public",
-		Token: func(name string) (string, error) { return name + "-token", nil }, Wait: func(time.Duration) {}}
+		Token: func(name string) (string, error) { return name + "-token", nil }, Wait: func(time.Duration) {},
+		Verify: func(*Plan) error { return nil }} // the fixtures are not signed; verify_test.go checks that part
 }
 
 func (w *world) ServeHTTP(out http.ResponseWriter, r *http.Request) {

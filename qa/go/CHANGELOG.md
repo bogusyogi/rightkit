@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `journeys`: `result.json` is `rightkit.journeys.go/3`. New: `run_id`, `host` (system version, login session, over SSH), `duration_ms` of each test, and in `session` the `profile`, `restarts`, `phases`, `restore` and `reopen` beside `close`.
+- `journeys`: a program that is stopped or dies keeps the outcomes of the tests that had ended. Before, all of its tests became failed.
+- `rightctl.Suite`: a skipped journey stays skipped, and the session record is written after a failed close too. Add `rightctl.Config.Reopen`.
+- `rightctl.Suite`: after a managed session closed, its batch ends. A second session used to replace a failed restore with its own good one.
+- `journeys`: a native journey may use a managed session. A session's programs beside the app, such as its engine, must be Gate's where Gate stored that name. `app_build` and the verdict line say when no session proved the app. `--show-output` prints what a program that did not pass said.
+- Breaking: a manifest with `dev` journeys needs `[programs]` with `app` & `controller`. The runner compares the session's app & `right-ctl` with the files Gate stored; a session of any other file does not qualify. A Mac app signed after the build does: it is compared without its signature. `--stored` is given once for each Gate record, the test program's first.
+- Fixed: a failed close or clean-up replaced every test's outcome with a failure. The tests keep what they reported & the program & the verdict fail.
+
 - Bind isolated controller calls, session lookup & cleanup to the same private suite directory. Reject a missing or conflicting root before launching.
 
 - Run exact selections with bounded workers, explicit reset policies, checked Gate outputs and redacted v2 evidence. Reject a missing account pool. Require independent isolation or a verified snapshot at session close.

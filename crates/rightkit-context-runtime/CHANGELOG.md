@@ -1,7 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-repo-graph` 0.7 and `rightkit-context-federation` 0.5, and types of at least one of them are in the public API.
+
 ## 0.3.1
 
+- Fixed: a context pull kept its recovery store (`push-artifacts.sqlite`) in the repository it read, so the repository graph was stale right after the pull. The store is now under the state root. A handle from the old place is not found after the update; pull again.
 - Fixed: on a computer where the state folder did not exist yet, Windows kept the memory store's key under the plain path and looked for it under the canonical one at the next start, so the encrypted store could not be opened. The folder is made before the key is named, and a key kept under the plain path is still found.
 - Fixed: include `tests/llmlingua_golden.json` in the packaged crate so library tests compiled from the unpacked package (including `--features llmlingua-onnx`) find the embedded golden reference file.
 

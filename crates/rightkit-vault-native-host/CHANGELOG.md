@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- `run_host` requires the parent process to be a browser of the family the command line claims before it reads anything, and otherwise exits 2 with `parent_refused`: a browser's signing identity on macOS, its vendor's Authenticode signature on Windows (also behind the system `cmd.exe` Chromium starts hosts through), a system-owned installed path on Linux.
+- On Windows the parent's image is held against writing and renaming while it is checked, and its signed version resource must name the browser too, so another program of the vendor under a browser's file name is refused.
+- **Compatibility:** needs a vendor-signed browser (Chrome, Edge, Brave, Arc, Vivaldi, Opera, Firefox). Unsigned or self-built Chromium, Flatpak browsers, portable Linux installs and anything that starts the host from a script or test runner are now refused.
+
 ## 0.2.0
 
 - **Breaking:** removed the hardcoded `HOST_NAME`, `BROKER_APP`, `CHROMIUM_MANIFEST_FILE` and `FIREFOX_MANIFEST_FILE` constants; no product name or legacy fallback remains in the crate.

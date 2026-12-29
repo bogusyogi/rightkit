@@ -38,6 +38,12 @@ pub fn run() -> anyhow::Result<()> {
     configure_ort_dylib().map_err(anyhow::Error::msg)?;
     #[cfg(target_os = "windows")]
     rightkit_dictation_inference::init_windows_ort()?;
+    // Before any model loads: keyword spotting builds the first session on macOS, and the speech
+    // detector cannot set up the runtime after that. Dictation still runs without the detector.
+    #[cfg(target_os = "macos")]
+    if let Err(error) = rightkit_dictation_inference::vad::initialize_ort() {
+        tracing::error!(reason = %error, "speech detector runtime setup failed");
+    }
 
     // Raw arguments, so a non-UTF-8 one cannot panic; only the role name is read as text.
     let mut args = std::env::args_os();

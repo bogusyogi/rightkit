@@ -6,6 +6,8 @@
 // then parses it so clap owns validation: the four permission flags are
 // mutually exclusive, `--model` / `-p` need a value.
 
+use super::*;
+
 /// `{app} [--plain] [--reduced-motion] [--ask|--accept-edits|--auto|--yolo]
 /// [--model ROUTE] [--provider ID] [--effort LEVEL] [--workspace PATH] [PROMPT]`.
 #[derive(Parser, Debug, Clone, PartialEq, Eq, Default)]
@@ -200,7 +202,7 @@ pub struct LaunchCli {
 
 /// `--max-budget-usd` on the launch line: must parse as a number; the
 /// original text is forwarded to `run` unchanged.
-fn parse_launch_budget_usd(value: &str) -> Result<String, String> {
+pub(super) fn parse_launch_budget_usd(value: &str) -> Result<String, String> {
     value
         .parse::<f64>()
         .map(|_| value.to_string())

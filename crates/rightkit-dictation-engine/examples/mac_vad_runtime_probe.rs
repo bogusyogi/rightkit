@@ -30,7 +30,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use rightkit_dictation_engine::vad::{initialize_ort_for_probe, SpeechVad};
+    use rightkit_dictation_engine::vad::{initialize_ort, SpeechVad};
     use serde_json::json;
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -205,7 +205,7 @@ mod macos {
         let audio = read_wav(Path::new(&audio_path))?;
         let startup_ms = if startup == "preinit" {
             let started = Instant::now();
-            initialize_ort_for_probe()?;
+            initialize_ort()?;
             Some(started.elapsed().as_secs_f64() * 1_000.0)
         } else {
             None

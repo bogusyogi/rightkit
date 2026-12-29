@@ -875,7 +875,7 @@ fn resident_build_request(root: &str) -> BlueprintRequest {
 }
 
 fn preserved_deferral(error: &rightkit_repo_graph::BlueprintError) -> Option<&serde_json::Value> {
-    error.details.as_ref().filter(|details| {
+    error.details.as_deref().filter(|details| {
         error.code == RESIDENT_REFRESH_DEFERRED
             && details
                 .get("preservedGeneration")

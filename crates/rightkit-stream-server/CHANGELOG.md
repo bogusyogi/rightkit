@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Trackers are held to the public-web address policy before a torrent is added: a tracker URL whose host is not a public address, or whose name resolves to any non-public address or does not resolve, is left out. A `udp://` tracker must write its port.
+- Only `udp://` trackers are used. `http://` and `https://` trackers are left out, because the torrent library requests them with a client that follows redirects and takes no address policy.
+
 ## 0.1.1
 
 - Additive: the feature `server` holds the sidecar itself (`server::main`, `ServerLimits`), from the Stream app. Off by default.

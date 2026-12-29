@@ -1,6 +1,10 @@
 version = 1
 app = "rightapp"
 
+[programs]
+app = "rightapp-dev/release/rightapp-dev"
+controller = "rightkit-agent-tools/release/right-ctl"
+
 [tests]
 untagged_baseline = 0
 

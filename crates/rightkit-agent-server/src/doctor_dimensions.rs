@@ -1,9 +1,7 @@
 // Dimension types + dispatcher. Included from `doctor.rs`. The five probes
 // themselves live in `doctor_dimension_probes.rs` (another include! sibling).
 
-use std::collections::BTreeMap;
-
-pub use rightkit_doctor::verdict::{Dimension, Evidence};
+use super::*;
 
 pub(crate) fn dim(status: &'static str, detail: impl Into<String>) -> Dimension {
     Dimension::new(status, detail)

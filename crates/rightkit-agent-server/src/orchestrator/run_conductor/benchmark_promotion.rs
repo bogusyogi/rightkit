@@ -1,3 +1,5 @@
+use super::*;
+
 impl DaemonState {
     /// Benchmark a role under a specific model: run the agent on `goal`
     /// `repeats` times and score each run with an independent verification.
@@ -151,7 +153,7 @@ impl DaemonState {
 
     /// Construct an [`LlmClient`] for a given agent role, resolving its model and
     /// provider key (falling back to the global engine config).
-    fn build_llm_for_role_in_workspace(
+    pub(super) fn build_llm_for_role_in_workspace(
         &self,
         role: &str,
         workspace_config: &rightkit_agent_config::HostConfig,

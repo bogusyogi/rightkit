@@ -1,9 +1,12 @@
 package rightctl
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
 )
@@ -29,7 +32,8 @@ type Suite struct {
 func NewSuite(config Config) *Suite { return &Suite{config: config} }
 
 // Session is the suite's session for the journey t, with its own evidence folder and its own part of the logs. fresh
-// says that the app was started for it, by the first journey, after a failed one or after one that closed the session.
+// says that the app was started for it, by the first journey, or without the runner after a failed one or one that closed the session. Under the runner a batch has
+// one session: Restart gives a fresh app, and a close ends the batch.
 func (u *Suite) Session(t testing.TB, journey string) (s *Session, fresh bool) {
 	t.Helper()
 	if u.blocked {
@@ -41,23 +45,32 @@ func (u *Suite) Session(t testing.TB, journey string) (s *Session, fresh bool) {
 	t.Cleanup(func() {
 		if u.observation != nil && !u.baseline {
 			u.blocked = true
-			t.Errorf("the journey did not verify its baseline")
+			// A skip or a failure is already the outcome. Only a pass would claim the baseline that nobody checked.
+			if !t.Failed() && !t.Skipped() {
+				t.Errorf("the journey did not verify its baseline")
+			}
 		}
 		u.spoiled = u.spoiled || t.Failed() || t.Skipped()
 	})
+	// One managed session for a batch. A second would put its own close in the place of the first one's, which may have failed.
+	if u.observation != nil && u.observation.AppPID != 0 && !u.last.open {
+		u.blocked = true
+		t.Fatal("BLOCKED: the session closed before the end of its batch")
+	}
 	if u.last == nil || !u.last.open {
 		u.last, u.spoiled = s, false
-		if err := s.launch(); err != nil {
+		began := time.Now()
+		err := s.launch()
+		if u.observation != nil {
+			u.observation.Phases.OpenMS += time.Since(began).Milliseconds()
+		}
+		if err != nil {
 			if s.open {
 				s.Close()
 			}
 			t.Fatal(err)
 		}
 		if u.observation != nil {
-			if u.observation.AppPID != 0 {
-				u.blocked = true
-				t.Fatal("session closed before the end of its batch")
-			}
 			u.observation.AppPID = s.pid
 		}
 		s.closeBeforeDeadline()
@@ -75,7 +88,7 @@ func (u *Suite) Session(t testing.TB, journey string) (s *Session, fresh bool) {
 	s.closeBeforeDeadline()
 	if u.spoiled || u.observation != nil && u.observation.Reset == "restart" {
 		u.spoiled = false
-		if _, err := qa(s.config, "restart", nil, nil); err != nil {
+		if err := s.restart(); err != nil {
 			u.blocked = true
 			s.Close()
 			t.Fatalf("start the app again after a failed journey: %v", err)
@@ -94,6 +107,29 @@ func (u *Suite) Close() error {
 	return err
 }
 
+// reopen has the caller start the normal product on its restored data, once a close verified the restore.
+func (u *Suite) reopen() error {
+	switch {
+	case u.config.Isolation != nil:
+		u.observation.Reopen = observation.NotRequired
+		return nil
+	case u.config.Reopen == nil:
+		u.observation.Reopen = observation.NotChecked
+		return nil
+	}
+	began := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	err := u.config.Reopen(ctx)
+	u.observation.Phases.ReopenMS = time.Since(began).Milliseconds()
+	u.observation.Reopen = observation.Opened
+	if err != nil {
+		u.observation.Reopen = observation.Unsuccessful
+		return errors.New("the normal product did not reopen its data")
+	}
+	return nil
+}
+
 // Run runs the tests, closes the suite and returns the exit code: a failed close fails the run.
 func (u *Suite) Run(m interface{ Run() int }) int {
 	file := os.Getenv(observation.FileEnv)
@@ -104,15 +140,14 @@ func (u *Suite) Run(m interface{ Run() int }) int {
 		}
 	}
 	code := m.Run()
-	if err := u.Close(); err != nil {
+	err := u.Close()
+	if u.observation != nil {
+		// The record is written after a failed close too: it is what says that the restore failed and the tests did not.
+		err = errors.Join(err, u.complete(file))
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return max(code, 1)
-	}
-	if u.observation != nil {
-		if err := u.complete(file); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return max(code, 1)
-		}
 	}
 	return code
 }

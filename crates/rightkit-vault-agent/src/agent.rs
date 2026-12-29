@@ -14,7 +14,7 @@
 //!
 //! | Method | Params | Answer |
 //! | --- | --- | --- |
-//! | `vault.agent.hello` | `{principal_id, harness?, client?}` | `{principal_id, display_name, status}` |
+//! | `vault.agent.hello` | `{principal_id, principal_token, harness?, client?}` | `{principal_id, display_name, status}` |
 //! | `vault.agent.services` | `{filter?}` | `{services: [{alias, connector, actions[], expires_at?}]}` |
 //! | `vault.agent.call` | `{service, action, args?, task_id, idempotency_key?}` | `{status, request_id?, result?: {value, truncated, http_status}, receipt_id?, error_code?, expires_at?}` |
 //! | `vault.agent.request` | `{service, operation, target?, task_id, reason, duration_seconds?}` (an agent-sent `plan` is ignored) | `{status, request_id?, receipt_id?, error_code?, expires_at?}` |
@@ -31,7 +31,7 @@
 //! | `vault.agent.approvals` | | `{approvals: [{request_id, plan_hash, principal, service, connector, action, host, method, path, exact, once: {query, body, complete} or null, ...}]}`; an `ssh_sign` has `action` `login`, `signature` or `unknown_data` and `host` the verified host or the namespace |
 //! | `vault.agent.decide` | `{request_id, decision: "approve"\|"deny", plan_hash (required to approve), duration_seconds?, uses?}` | `{request_id, status, expires_at?, uses?}` |
 //! | `vault.agent.principals` | | `{principals: [...]}` |
-//! | `vault.agent.pair` | `{display_name, harness, peer: {executable, user?}, aliases?: [{alias, connector, item_id, secret_field?}], ssh_keys?: [item_id], principal_id?}` | `{principal_id, status}` |
+//! | `vault.agent.pair` | `{display_name, harness, peer: {executable, user?}, aliases?: [{alias, connector, item_id, secret_field?}], ssh_keys?: [item_id], principal_id?, rotate_token?}` | `{principal_id, status, principal_token?}` |
 //! | `vault.agent.revoke` | `{principal_id}` | `{principal_id, status, grants_removed}` |
 //! | `vault.agent.receipts` | `{principal_id?, limit?}` | `{receipts: [...]}` |
 //! | `vault.agent.grants` | | `{grants: [{principal_id, display_name, service, host, methods, paths, uses_left, expires_at, last_used_at, active}], halted}` (no grant ID, no secret) |
@@ -273,6 +273,41 @@ fn sha_hex(parts: &[&str]) -> String {
     let digest = hasher.finalize();
     let bytes: &[u8] = digest.as_ref();
     hex(bytes)
+}
+
+fn token_digest(token: &str) -> String {
+    sha_hex(&["rightpass-agent-token/1", token])
+}
+
+/// Whether `token` is the one `digest` was made from, in time that does not depend on where they differ.
+fn token_matches(token: &str, digest: &str) -> bool {
+    let found = token_digest(token);
+    found.len() == digest.len()
+        && found
+            .bytes()
+            .zip(digest.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+/// The token part of `hello`: the pairing's stored digest against what the caller sent.
+fn check_token(digest: Option<&str>, token: Option<&str>) -> JobResult<()> {
+    let Some(digest) = digest else {
+        return Err(refuse(
+            "re_pair_required",
+            "this pairing has no capability token: pair it again",
+        ));
+    };
+    let Some(token) = token else {
+        return Err(refuse(
+            "token_required",
+            "hello needs the capability token the pairing issued",
+        ));
+    };
+    if !token_matches(token, digest) {
+        return Err(denied());
+    }
+    Ok(())
 }
 
 fn is_ident(text: &str, max: usize) -> bool {
@@ -546,6 +581,10 @@ struct PrincipalRecord {
     paired_at: u64,
     #[serde(default)]
     revoked_at: Option<u64>,
+    /// SHA-256 of the capability token `pair` issued; the token itself is never stored. A record written before
+    /// tokens has none and cannot say hello until it is paired again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1447,6 +1486,14 @@ fn authenticate(inner: &mut Inner, caller: &Caller<'_>) -> JobResult<PrincipalRe
     }
 }
 
+fn bind(inner: &mut Inner, conn: u64, principal_id: &str) -> JobResult<()> {
+    if !inner.bindings.contains_key(&conn) && inner.bindings.len() >= MAX_BINDINGS {
+        return Err(denied());
+    }
+    inner.bindings.insert(conn, principal_id.to_string());
+    Ok(())
+}
+
 fn light_limit(inner: &mut Inner, rec: &PrincipalRecord, now: u64) -> JobResult<()> {
     if rate_take(inner, format!("{}:light", rec.id), now, LIGHT_PER_WINDOW) {
         Ok(())
@@ -2121,6 +2168,7 @@ impl AgentEngine {
         params: &Value,
     ) -> JobResult<Value> {
         let id = ident(params, "principal_id", 128)?.to_string();
+        let token = text(params, "principal_token");
         self.write(access, |_vault, inner, _now| {
             if inner.data.halted {
                 return Err(halted());
@@ -2140,15 +2188,39 @@ impl AgentEngine {
             {
                 return Err(denied());
             }
-            if !inner.bindings.contains_key(&caller.conn) && inner.bindings.len() >= MAX_BINDINGS {
-                return Err(denied());
-            }
-            inner.bindings.insert(caller.conn, rec.id.clone());
+            // The program and the OS user are shared by every agent of this user, so the token is what says which
+            // principal this is. Checked after them: a wrong program learns nothing about the pairing.
+            check_token(rec.token_sha256.as_deref(), token)?;
+            bind(inner, caller.conn, &rec.id)?;
             Ok(json!({
                 "principal_id": rec.id,
                 "display_name": rec.display_name,
                 "status": "active",
             }))
+        })
+    }
+
+    /// Bind `conn` to a principal for a host that runs this engine in its own process and paired the principal
+    /// itself (the workload broker renewing standing grants). No wire method reaches this, so no token is asked.
+    pub fn bind_in_process(
+        &self,
+        access: &VaultAccess<'_>,
+        conn: u64,
+        principal_id: &str,
+    ) -> JobResult<()> {
+        self.write(access, |_vault, inner, _now| {
+            if inner.data.halted {
+                return Err(halted());
+            }
+            if !inner
+                .data
+                .principals
+                .iter()
+                .any(|p| p.id == principal_id && p.status == PrincipalStatus::Active)
+            {
+                return Err(denied());
+            }
+            bind(inner, conn, principal_id)
         })
     }
 
@@ -3296,6 +3368,7 @@ impl AgentEngine {
                         })).collect::<Vec<_>>(),
                         "ssh_keys": r.ssh_keys,
                         "paired_at": r.paired_at,
+                        "re_pair_required": r.status == PrincipalStatus::Active && r.token_sha256.is_none(),
                         "revoked_at": r.revoked_at,
                         "connected": inner.bindings.values().any(|id| id == &r.id),
                         "grants": grants,
@@ -3342,6 +3415,11 @@ impl AgentEngine {
         let aliases = parse_aliases(params.get("aliases"))?;
         let ssh_keys = parse_ssh_keys(params.get("ssh_keys"))?;
         let existing = opt_ident(params, "principal_id", 128)?;
+        let rotate = match params.get("rotate_token") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(rotate)) => *rotate,
+            Some(_) => return Err(invalid()),
+        };
         self.window(access, caller, move |vault, inner, now| {
             // Only an `SshKey` item that has a seed and a public key this agent can sign for. Whether the key is
             // exposable is not checked here: it is checked at every list and every signature.
@@ -3380,6 +3458,10 @@ impl AgentEngine {
                 executable,
                 user: Some(user),
             };
+            // Made before the record is touched, so a failure to make one changes nothing. Kept only when it is
+            // issued: a new pairing, a record without one, or `rotate_token`.
+            let token = Zeroizing::new(random_hex("at_", 32)?);
+            let mut issued = true;
             let id = match existing {
                 Some(id) => {
                     let rec = inner
@@ -3396,6 +3478,10 @@ impl AgentEngine {
                     }
                     if let Some(ids) = ssh_keys {
                         rec.ssh_keys = ids;
+                    }
+                    issued = rotate || rec.token_sha256.is_none();
+                    if issued {
+                        rec.token_sha256 = Some(token_digest(&token));
                     }
                     // A changed pairing is a new identity check: every connection says hello again.
                     inner.bindings.retain(|_, p| p != &id);
@@ -3416,12 +3502,18 @@ impl AgentEngine {
                         ssh_keys: ssh_keys.unwrap_or_default(),
                         paired_at: now,
                         revoked_at: None,
+                        token_sha256: Some(token_digest(&token)),
                     });
                     id
                 }
             };
             inner.dirty_state = true;
-            Ok(json!({ "principal_id": id, "status": "active" }))
+            let mut answer = json!({ "principal_id": id, "status": "active" });
+            if issued {
+                // The only time the token leaves: the state keeps its digest.
+                answer["principal_token"] = json!(token.as_str());
+            }
+            Ok(answer)
         })
     }
 
@@ -3679,5 +3771,45 @@ mod tests {
         let kept: usize = data.pruned_keys.values().map(String::len).sum();
         assert_eq!(kept, TOMB_CAP * TOMB_CHARS);
         assert!(kept < 300 * 1024);
+    }
+
+    #[test]
+    fn a_record_from_before_tokens_loads_and_has_no_digest() -> Result<(), serde_json::Error> {
+        let old: PrincipalRecord = serde_json::from_value(json!({
+            "id": "ag_1",
+            "display_name": "agent",
+            "harness": "h",
+            "peer": { "executable": "/bin/mcp", "user": "501" },
+            "status": "active",
+            "aliases": [],
+            "paired_at": 1,
+        }))?;
+        assert_eq!(old.token_sha256, None);
+        assert!(serde_json::to_value(&old)?.get("token_sha256").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn hello_refuses_a_missing_or_wrong_token_and_a_pairing_without_one() {
+        let digest = token_digest("at_right");
+        let code = |digest: Option<&str>, token| check_token(digest, token).map_err(|e| e.code);
+        assert_eq!(code(Some(&digest), None), Err("token_required".to_string()));
+        assert_eq!(
+            code(Some(&digest), Some("at_wrong")),
+            Err("denied".to_string())
+        );
+        for token in [None, Some("at_right")] {
+            assert_eq!(code(None, token), Err("re_pair_required".to_string()));
+        }
+        assert_eq!(code(Some(&digest), Some("at_right")), Ok(()));
+    }
+
+    #[test]
+    fn a_token_matches_only_its_own_digest() {
+        let digest = token_digest("at_aaaa");
+        assert!(token_matches("at_aaaa", &digest));
+        assert!(!token_matches("at_aaab", &digest));
+        assert!(!token_matches("", &digest));
+        assert!(!token_matches("at_aaaa", ""));
     }
 }

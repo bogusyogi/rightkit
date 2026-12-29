@@ -8,12 +8,18 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/bogusyogi/rightkit/r2-upload/sign"
@@ -285,7 +291,113 @@ func TestMicrosoftsPackerTakesThePackage(t *testing.T) {
 
 // Apps carry this script and compare its hash, and it was these bytes that finished interrupted updates in the Windows tests.
 func TestTheRepairScriptIsTheOneAppsCarry(t *testing.T) {
-	if got := fmt.Sprintf("%x", sha256.Sum256(RepairGuard)); got != "8d9a9959880fa2c9ed6099501dc9cf46a307513024efe022f6727c70b0ca1920" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(RepairGuard)); got != "64a0cc2ace4e17ccc95b927ca4a1d4bb16176f3079fbd5e830d17f4d19c2474f" {
 		t.Errorf("it is %s: test an interrupted update on Windows with it, raise $GuardVersion, and have SwiftRight take it", got)
+	}
+}
+
+// guard runs script after loading the repair guard's functions and limits, without running the guard itself.
+func guard(t *testing.T, script string, args ...string) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("the repair guard runs on Windows")
+	}
+	dir := t.TempDir()
+	load := `$ErrorActionPreference = 'Stop'
+$ast = [Management.Automation.Language.Parser]::ParseFile($env:GUARD, [ref]$null, [ref]$null)
+foreach ($s in $ast.EndBlock.Statements) {
+    if ($s -is [Management.Automation.Language.FunctionDefinitionAst] -or $s.Extent.Text.StartsWith('$Max')) { . ([scriptblock]::Create($s.Extent.Text)) }
+}
+`
+	command := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", write(t, filepath.Join(dir, "run.ps1"), load+script))
+	command.Env = append(os.Environ(), append(args, "GUARD="+write(t, filepath.Join(dir, "guard.ps1"), string(RepairGuard)))...)
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestTheRepairGuardTakesOnlyPublicHTTPSAddresses(t *testing.T) {
+	got := guard(t, `
+foreach ($a in '8.8.8.8', '1.1.1.1', '2606:4700::1111', '64:ff9b::8.8.8.8') { if (-not (Test-PublicIpAddress $a)) { "refused public $a" } }
+foreach ($a in '0.1.2.3', '10.0.0.1', '100.64.0.1', '127.0.0.1', '169.254.169.254', '172.16.0.1', '192.168.1.1', '224.0.0.1', '255.255.255.255', '::', '::1', 'fe80::1', 'fd00::1', 'ff02::1', '::ffff:10.0.0.1', '::ffff:127.0.0.1', '64:ff9b::10.0.0.1') { if (Test-PublicIpAddress $a) { "took private $a" } }
+foreach ($u in 'https://127.0.0.1/a', 'https://10.0.0.1/a', 'https://[::1]/a', 'https://localhost/a', 'https://printer.local/a', 'http://example.com/a') { if (Test-AllowedUri $u) { "took $u" } }
+if (-not (Test-AllowedUri 'http://127.0.0.1/a')) { 'refused loopback http' }
+if (Test-MsixUri 'http://127.0.0.1/a.msix' 'https://example.com/a') { 'an https feed led to http' }
+`)
+	if got != "" {
+		t.Error(got)
+	}
+}
+
+// Nothing connects to an address that is refused, whether it was configured or a redirect named it.
+func TestTheRepairGuardChecksAnAddressBeforeItConnects(t *testing.T) {
+	private, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var connected atomic.Int32
+	go func() {
+		for {
+			c, err := private.Accept()
+			if err != nil {
+				return
+			}
+			connected.Add(1)
+			c.Close()
+		}
+	}()
+	t.Cleanup(func() { private.Close() })
+	refused := "https://" + private.Addr().String() + "/a"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, refused, http.StatusFound)
+		case "/near":
+			http.Redirect(w, r, "/feed", http.StatusFound)
+		default:
+			io.WriteString(w, `<AppInstaller><MainPackage Name="n" Publisher="p" Version="1" Uri="u"/></AppInstaller>`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	got := guard(t, `
+foreach ($u in $env:REFUSED, ($env:SERVER + '/away')) { try { [void](Get-FeedInfo $u); "took $u" } catch { if ([string]$_ -notmatch 'disallowed uri') { "$_" } } }
+(Get-FeedInfo ($env:SERVER + '/near')).name
+$MaxMsixBytes = 10
+$dest = $env:GUARD + '.msix'
+try { Save-Msix ($env:SERVER + '/feed') $dest; 'took an oversized download' } catch { }
+if (Test-Path -LiteralPath $dest) { 'kept a partial download' }
+`, "REFUSED="+refused, "SERVER="+server.URL)
+	if got != "n" || connected.Load() != 0 {
+		t.Errorf("%q, %d connections to the refused address", got, connected.Load())
+	}
+}
+
+func TestTheRepairGuardBoundsTheManifestItReads(t *testing.T) {
+	dir := t.TempDir()
+	pack := func(name, manifest string, method uint16) string {
+		var out bytes.Buffer
+		z := zip.NewWriter(&out)
+		w, err := z.CreateHeader(&zip.FileHeader{Name: "AppxManifest.xml", Method: method})
+		if err == nil {
+			_, err = io.WriteString(w, manifest)
+		}
+		if err = errors.Join(err, z.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return write(t, filepath.Join(dir, name), out.String())
+	}
+	const identity = `<Package><Identity Name="n" Publisher="p" Version="1"/></Package>`
+	got := guard(t, `
+(Get-MsixIdentity (Join-Path $env:PACKS 'good')).name
+foreach ($p in 'large', 'dense', 'dtd') { try { [void](Get-MsixIdentity (Join-Path $env:PACKS $p)); "took $p" } catch { } }
+`, "PACKS="+dir,
+		"A="+pack("good", identity, zip.Deflate),
+		"B="+pack("large", identity+"<!--"+strings.Repeat("x", 4<<20)+"-->", zip.Store),
+		"C="+pack("dense", identity+"<!--"+strings.Repeat("x", 1<<20)+"-->", zip.Deflate),
+		"D="+pack("dtd", `<!DOCTYPE Package []>`+identity, zip.Store))
+	if got != "n" {
+		t.Error(got)
 	}
 }

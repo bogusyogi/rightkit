@@ -18,7 +18,9 @@ pub(crate) struct ApiEndpoint {
     pub summary: &'static str,
 }
 
-include!("api_contract/endpoints.rs");
+#[path = "api_contract/endpoints.rs"]
+mod endpoints;
+pub(crate) use endpoints::*;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,22 +44,40 @@ async fn get_openapi_handler(State(state): State<DaemonState>) -> Json<Value> {
     ))))
 }
 
-include!("api_contract/components.rs");
+#[path = "api_contract/components.rs"]
+mod components;
+use components::*;
 
-include!("api_contract/run_changes_components.rs");
+#[path = "api_contract/run_changes_components.rs"]
+mod run_changes_components;
+pub(crate) use run_changes_components::*;
 
-include!("api_contract/document.rs");
+#[path = "api_contract/document.rs"]
+mod document;
+pub(crate) use document::*;
 
-include!("api_contract/operation.rs");
+#[path = "api_contract/operation.rs"]
+mod operation;
+use operation::*;
 
-include!("api_contract/request_schemas.rs");
+#[path = "api_contract/request_schemas.rs"]
+mod request_schemas;
+use request_schemas::*;
 
-include!("api_contract/response_schemas.rs");
+#[path = "api_contract/response_schemas.rs"]
+mod response_schemas;
+use response_schemas::*;
 
-include!("api_contract/path_helpers.rs");
+#[path = "api_contract/path_helpers.rs"]
+mod path_helpers;
+pub(crate) use path_helpers::*;
 
-include!("api_contract/served_schemas.rs");
-include!("api_contract/cli_provider_schemas.rs");
+#[path = "api_contract/served_schemas.rs"]
+mod served_schemas;
+use served_schemas::*;
+#[path = "api_contract/cli_provider_schemas.rs"]
+mod cli_provider_schemas;
+use cli_provider_schemas::*;
 
 #[cfg(test)]
 #[path = "api_contract/served_routes_check.rs"]

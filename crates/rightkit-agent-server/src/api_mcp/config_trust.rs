@@ -1,17 +1,4 @@
-use axum::{
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::Json,
-    routing::{delete, get, post},
-    Router,
-};
-use serde::Deserialize;
-use serde_json::{json, Map, Value};
-use std::path::{Path as FsPath, PathBuf};
-use std::sync::Arc;
-
-use crate::api::DaemonState;
-use crate::api_permissions::enforce_trusted_source_authority;
+use super::*;
 
 pub(crate) fn default_mcp_user_config_path() -> PathBuf {
     std::env::var_os(rightkit_agent_config::env_name("MCP_CONFIG"))
@@ -94,7 +81,7 @@ pub(crate) fn mcp_transport_label(
 
 /// Clone of `config` for display: an Http `Authorization` header value is replaced
 /// with "[redacted]" unless it is exactly `Bearer ${NAME}` (an env reference, no secret).
-fn redact_http_authorization(
+pub(super) fn redact_http_authorization(
     config: &rightkit_mcp::agent_mcp::McpServerConfig,
 ) -> rightkit_mcp::agent_mcp::McpServerConfig {
     let mut view = config.clone();
@@ -108,7 +95,7 @@ fn redact_http_authorization(
     view
 }
 
-fn is_bearer_env_reference(value: &str) -> bool {
+pub(super) fn is_bearer_env_reference(value: &str) -> bool {
     value
         .strip_prefix("Bearer ${")
         .and_then(|rest| rest.strip_suffix('}'))
@@ -152,7 +139,7 @@ pub(crate) fn mcp_server_json(
     })
 }
 
-fn mcp_policy_diagnostics(
+pub(super) fn mcp_policy_diagnostics(
     config: &rightkit_mcp::agent_mcp::McpServerConfig,
     trust: &rightkit_mcp::agent_mcp::McpTrustPolicy,
     channel_permissions: Option<&rightkit_mcp::agent_mcp::McpChannelPermissions>,
@@ -204,7 +191,7 @@ fn mcp_policy_diagnostics(
     diagnostics
 }
 
-fn inferred_mcp_trust(
+pub(super) fn inferred_mcp_trust(
     config: &rightkit_mcp::agent_mcp::McpServerConfig,
 ) -> rightkit_mcp::agent_mcp::McpTrustPolicy {
     let preset = match config {
@@ -224,7 +211,7 @@ fn inferred_mcp_trust(
 }
 
 /// A saved `local_dev` entry for an HTTP or SSE server whose URL is not loopback.
-fn is_stale_local_dev(
+pub(super) fn is_stale_local_dev(
     saved: &rightkit_mcp::agent_mcp::McpTrustPolicy,
     config: &rightkit_mcp::agent_mcp::McpServerConfig,
 ) -> bool {
@@ -236,7 +223,7 @@ fn is_stale_local_dev(
     saved.preset.trim().eq_ignore_ascii_case("local_dev") && !is_local_mcp_url(url)
 }
 
-fn is_local_mcp_url(url: &str) -> bool {
+pub(super) fn is_local_mcp_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")
             && url.username().is_empty()
@@ -245,31 +232,7 @@ fn is_local_mcp_url(url: &str) -> bool {
     })
 }
 
-#[cfg(test)]
-mod local_url_tests {
-    use super::is_local_mcp_url;
-
-    #[test]
-    fn only_a_loopback_host_is_local() {
-        for url in [
-            "http://localhost:8000/mcp",
-            "https://127.0.0.1",
-            "http://[::1]:1/",
-        ] {
-            assert!(is_local_mcp_url(url), "{url}");
-        }
-        for url in [
-            "https://localhost.evil.example/mcp",
-            "http://127.0.0.1.evil.example",
-            "http://localhost:80@evil.example/",
-            "ftp://localhost/",
-        ] {
-            assert!(!is_local_mcp_url(url), "{url}");
-        }
-    }
-}
-
-fn normalize_mcp_trust_preset(preset: &str) -> Option<String> {
+pub(super) fn normalize_mcp_trust_preset(preset: &str) -> Option<String> {
     match preset.trim().to_ascii_lowercase().as_str() {
         "local" | "local_dev" | "local-dev" => Some("local_dev".to_string()),
         "stdio" | "local_process" | "local-process" => Some("local_process".to_string()),
@@ -284,7 +247,7 @@ fn normalize_mcp_trust_preset(preset: &str) -> Option<String> {
     }
 }
 
-fn mcp_trust_presets_json() -> serde_json::Value {
+pub(super) fn mcp_trust_presets_json() -> serde_json::Value {
     serde_json::json!([
         {
             "id": "local_dev",
@@ -316,7 +279,7 @@ fn mcp_trust_presets_json() -> serde_json::Value {
 
 /// Home directory used to locate the persisted MCP trust-approval store,
 /// mirroring `rightkit_mcp::agent_mcp::config::home_dir` (crates/mcp/src/config.rs).
-fn mcp_trust_store_home_dir() -> Option<PathBuf> {
+pub(super) fn mcp_trust_store_home_dir() -> Option<PathBuf> {
     // Test seam: `dirs::home_dir` ignores HOME/USERPROFILE on Windows, so tests that
     // redirect the trust store through HOME would otherwise read the real profile.
     rightkit_agent_config::os_home_dir()
@@ -456,6 +419,30 @@ pub(crate) async fn mcp_transport_from_config(
                 }
             };
             Arc::new(transport)
+        }
+    }
+}
+
+#[cfg(test)]
+mod local_url_tests {
+    use super::is_local_mcp_url;
+
+    #[test]
+    fn only_a_loopback_host_is_local() {
+        for url in [
+            "http://localhost:8000/mcp",
+            "https://127.0.0.1",
+            "http://[::1]:1/",
+        ] {
+            assert!(is_local_mcp_url(url), "{url}");
+        }
+        for url in [
+            "https://localhost.evil.example/mcp",
+            "http://127.0.0.1.evil.example",
+            "http://localhost:80@evil.example/",
+            "ftp://localhost/",
+        ] {
+            assert!(!is_local_mcp_url(url), "{url}");
         }
     }
 }

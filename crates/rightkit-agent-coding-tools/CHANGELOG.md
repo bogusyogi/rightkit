@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.3.4
+## 0.4.0
+
+- Breaking: BrowserStore holds type-erased sessions.
+- Requires `rightkit-pdf` 0.5.0.
 
 - Internal restructure, same public API: `include!` fragments are real modules and no source file exceeds 2,500 lines.
 

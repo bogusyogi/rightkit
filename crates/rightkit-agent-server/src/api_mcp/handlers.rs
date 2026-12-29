@@ -1,10 +1,12 @@
+use super::*;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct McpManagementQuery {
+pub(super) struct McpManagementQuery {
     #[serde(default)]
-    workspace_root: String,
+    pub(super) workspace_root: String,
     #[serde(default)]
-    scope: Option<String>,
+    pub(super) scope: Option<String>,
     /// Opt-in browser launch for the OAuth login route. Defaults to false:
     /// this route is reachable from agent-driven MCP connects, and spawning
     /// a browser (via `cmd` on Windows) from a background agent flashes
@@ -13,26 +15,26 @@ struct McpManagementQuery {
     /// `?openBrowser=true`; everyone else gets the authorizationUrl in the
     /// response to open deliberately.
     #[serde(default)]
-    open_browser: Option<bool>,
+    pub(super) open_browser: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SaveMcpServer {
-    scope: String,
+pub(super) struct SaveMcpServer {
+    pub(super) scope: String,
     #[serde(default)]
-    workspace_root: String,
-    name: String,
-    config: rightkit_mcp::agent_mcp::McpServerConfig,
+    pub(super) workspace_root: String,
+    pub(super) name: String,
+    pub(super) config: rightkit_mcp::agent_mcp::McpServerConfig,
     #[serde(default)]
-    trust_preset: Option<String>,
+    pub(super) trust_preset: Option<String>,
     #[serde(default)]
-    approved_by: Option<String>,
+    pub(super) approved_by: Option<String>,
     #[serde(default)]
-    channel_permissions: Option<rightkit_mcp::agent_mcp::McpChannelPermissions>,
+    pub(super) channel_permissions: Option<rightkit_mcp::agent_mcp::McpChannelPermissions>,
 }
 
-async fn list_mcp_handler(
+pub(super) async fn list_mcp_handler(
     State(state): State<DaemonState>,
     Query(query): Query<McpManagementQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -93,7 +95,7 @@ async fn list_mcp_handler(
     })))
 }
 
-async fn mcp_server_status_handler() -> Json<serde_json::Value> {
+pub(super) async fn mcp_server_status_handler() -> Json<serde_json::Value> {
     let mut read_only_tools = Vec::new();
     let mut mutating_tools = Vec::new();
     for capability in rightkit_agent_coding_tools::default_tool_capabilities() {
@@ -120,7 +122,7 @@ async fn mcp_server_status_handler() -> Json<serde_json::Value> {
     }))
 }
 
-async fn save_mcp_server_handler(
+pub(super) async fn save_mcp_server_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<SaveMcpServer>,
@@ -169,7 +171,7 @@ async fn save_mcp_server_handler(
     })))
 }
 
-async fn delete_mcp_server_handler(
+pub(super) async fn delete_mcp_server_handler(
     State(state): State<DaemonState>,
     Path(name): Path<String>,
     Query(query): Query<McpManagementQuery>,
@@ -211,7 +213,7 @@ async fn delete_mcp_server_handler(
 
 /// MCP configuration is host state. Publish its replacement at the provider
 /// boundary so in-flight requests retain their immutable contract.
-async fn publish_mcp_lifecycle(state: &DaemonState, server: &str, action: &str) {
+pub(super) async fn publish_mcp_lifecycle(state: &DaemonState, server: &str, action: &str) {
     let sessions = state
         .sessions
         .lock()
@@ -285,7 +287,7 @@ async fn publish_mcp_lifecycle(state: &DaemonState, server: &str, action: &str) 
 }
 
 /// POST /mcp/servers/{name}/login — trigger OAuth login for a named server.
-async fn login_mcp_server_handler(
+pub(super) async fn login_mcp_server_handler(
     State(state): State<DaemonState>,
     Path(name): Path<String>,
     Query(query): Query<McpManagementQuery>,
@@ -364,7 +366,7 @@ async fn login_mcp_server_handler(
 
 /// The stdio servers a trusted workspace declares, merged the way the loader merges them
 /// (`.mcp.json`, then `<state folder>/mcp.json`; later files win by name).
-fn workspace_stdio_servers(
+pub(super) fn workspace_stdio_servers(
     workspace_root: &str,
 ) -> Result<std::collections::HashMap<String, rightkit_mcp::agent_mcp::StdioConfig>, StatusCode> {
     let root = std::path::PathBuf::from(workspace_root.trim());
@@ -395,14 +397,14 @@ fn workspace_stdio_servers(
     Ok(servers)
 }
 
-fn mcp_trust_store_path() -> std::path::PathBuf {
+pub(super) fn mcp_trust_store_path() -> std::path::PathBuf {
     rightkit_mcp::agent_mcp::default_trust_store_path(
         rightkit_agent_config::os_home_dir().as_deref(),
     )
 }
 
 /// GET /mcp/approvals — workspace stdio servers waiting for the user's approval (contract R3).
-async fn list_mcp_approvals_handler(
+pub(super) async fn list_mcp_approvals_handler(
     Query(query): Query<McpManagementQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     if !rightkit_agent_config::is_workspace_trusted(std::path::Path::new(
@@ -435,7 +437,7 @@ async fn list_mcp_approvals_handler(
 
 /// POST /mcp/servers/{name}/approve — approve a workspace stdio server, bound to exactly its
 /// command, args and environment (contract R3). An untrusted workspace cannot be approved.
-async fn approve_mcp_server_handler(
+pub(super) async fn approve_mcp_server_handler(
     State(state): State<DaemonState>,
     Path(name): Path<String>,
     Query(query): Query<McpManagementQuery>,

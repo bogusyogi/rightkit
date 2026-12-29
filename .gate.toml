@@ -227,6 +227,12 @@ features = "client"
 features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+[workspace.rightkit-agent-llm-providers]
+features = "agent_providers,agent_providers-host-env"
+
+[workspace.rightkit-agent-llm-router]
+features = "agent_providers-os-keyring,agent_router"
+
 [workspace.rightkit-stream-server]
 features = "server"
 
@@ -235,10 +241,15 @@ features = "runtime,report,membership"
 
 [workspace.rightkit-mcp]
 features = "agent_mcp,advanced-http,agent_mcp-host-env"
+[workspace.rightkit-mcp-core]
+features = "advanced-http"
+
+[workspace.rightkit-agent-mcp]
+features = "advanced-http,agent_mcp-host-env"
 # The keyring set replaces the loader the trust-gate tests use, so its sign-in tests run by themselves.
 # A test step compiles nothing: each extra test has its own compile step (extra_b), here and below.
-extra_b = ["cargo test -p rightkit-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib --no-run"]
-extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib agent_mcp::oauth::"]
+extra_b = ["cargo test -p rightkit-agent-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-agent-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib oauth::"]
 
 [workspace.rightkit-agent-coding-tools]
 features = "host"
@@ -277,6 +288,9 @@ extra_tests = [
   { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 -run ^TestDefault ./programs/rightctl -args \"$GATE_TARGET_DIR\"" },
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 -run TestDefault ./programs/rightctl -args \"%GATE_TARGET_DIR%\"" },
 ]
+
+[workspace.rightkit-agent-coding-orchestrator]
+features = "coding-repo-graph"
 
 [workspace.rightkit-agent-orchestration]
 features = "coding,spend"
@@ -411,6 +425,9 @@ features = "motion"
 [workspace.rightkit-pdf]
 features = "extract,forms,host,optimize,raster,redact"
 
+[workspace.rightkit-pdf-core]
+features = "forms,optimize,redact"
+
 [workspace.rightkit-vault-engine]
 features = "assembly,record-store,rightkit-password-vault/record-store-libtomcrypt"
 
@@ -443,6 +460,9 @@ features = "execution"
 [workspace.rightkit-daemon]
 features = "app-client,engine-cli,lan-discovery,remote-loopback"
 
+[workspace.rightkit-daemon-lan]
+features = "app-client,lan-discovery,remote-loopback"
+
 # The retriever and the benchmark reports, with their tests, are behind features that are off by default.
 
 [workspace.rightkit-memory-core]
@@ -471,6 +491,12 @@ features = "commands"
 
 [workspace.rightkit-job-queue]
 features = "contract,crash,doctor,ffi,input-file,serve,service,store,supervisor"
+
+[workspace.rightkit-job-supervisor]
+features = "app-cli,crash,daemon,doctor,ffi,input-file,protocol,serve,store,supervisor"
+
+[workspace.rightkit-kws]
+features = "kws-ffi"
 
 [workspace.rightkit-llm]
 features = "agent_providers,agent_providers-host-env,agent_router-os-keyring,cli"
@@ -523,6 +549,9 @@ features = "broker"
 [workspace.rightkit-scheduler]
 features = "sync,jobs"
 
+[workspace.rightkit-sync-transcripts]
+# history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
+features = "history-recovery,transcript-host,transcript-history,rightkit-db/sqlcipher-libtomcrypt"
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
 features = "archive,cipher,drive,http,memory-rows,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
@@ -541,6 +570,9 @@ features = "circle-keys,devicelink"
 
 [workspace.rightkit-remote-gateway]
 features = "agent-run,engine-door,mcp-server,profile"
+
+[workspace.rightkit-remote-gateway-tools]
+features = "profile"
 
 [workspace.rightkit-spend]
 features = "project-budgets"
@@ -562,6 +594,10 @@ features = "engine-commands"
 
 [workspace.rightkit-tauri-shell]
 features = "app-lock,background-update,companion,crash,daemon-host,dictation,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-free,update-license,workspace-tools"
+[workspace.rightkit-tauri-daemon-bridge]
+features = "companion,daemon-host,daemon-stream,license,resident-attach"
+[workspace.rightkit-tauri-domain-bridges]
+features = "agent-room,cli-accounts"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 
@@ -738,6 +774,7 @@ extra_reads = [
   "crates/rightkit-signal-worker",
   "crates/rightkit-vault-sync-worker",
   "crates/rightkit-vault-sync-server",
+  "crates/rightkit-vault-sync-server-core",
   "crates/rightkit-vault-sync",
 ]
 build = [
@@ -787,7 +824,28 @@ package = [
 dir = "packages/agent-ui-core"
 kind = "node"
 # Its tests compare the daemon client, events and sandbox switches with these sources outside the package.
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "crates/rightkit-agent-server", "crates/rightkit-agent-engine-protocol", "crates/rightkit-agent-coding-tools", "crates/rightkit-agent-tools-fs-exec", "crates/rightkit-agent-tools-runtime-ext", "packages/agent-ui-web/src"]
+extra_reads = [
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "crates/rightkit-agent-server/data/option-gated-routes.json",
+  "crates/rightkit-agent-server/src/api_contract.rs",
+  "crates/rightkit-agent-server/src/api_contract",
+  "crates/rightkit-agent-server/src/api_session_config_messages_title.rs",
+  "crates/rightkit-agent-server/src/api_sessions/lifecycle.rs",
+  "crates/rightkit-agent-engine-protocol/src/event/protocol_event.rs",
+  "crates/rightkit-agent-coding-tools/src/background_shell.rs",
+  "crates/rightkit-agent-coding-tools/src/background_shell",
+  "crates/rightkit-agent-coding-tools/src/repl_tool.rs",
+  "crates/rightkit-agent-coding-tools/src/repl_tool",
+  "crates/rightkit-agent-coding-tools/src/shell.rs",
+  "crates/rightkit-agent-coding-tools/src/shell",
+  "packages/agent-ui-web/src/contexts/sessionEventFormat.ts",
+  "crates/rightkit-agent-tools-fs-exec",
+  "crates/rightkit-agent-tools-runtime-ext",
+  "crates/rightkit-agent-tool-spi/src/shell_model.rs",
+  "crates/rightkit-agent-tool-spi/src/shell_options.rs",
+]
 setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
   # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
@@ -1289,7 +1347,7 @@ package = [
 dir = "."
 kind = "node"
 systems = ["macos"]
-extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "crates/rightkit-remote-gateway/src/settings.rs", "crates/rightkit-remote-gateway/src/owner_settings.rs"]
+extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "crates/rightkit-remote-gateway-tools/src/settings.rs", "crates/rightkit-remote-gateway-tools/src/owner_settings.rs"]
 timeout_s = 3600
 # The link probe one folder down takes RightKitSwift by path: it must still build against it (its own run-probe.sh reads the binary).
 tests = ["swift build", "swift build --scratch-path .build/offscreen-qa --target RightKitDictationPill -Xswiftc -DRIGHTKIT_OFFSCREEN_QA", "swift test", "node scripts/mesh-ffi-header.mjs", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=iOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=watchOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]

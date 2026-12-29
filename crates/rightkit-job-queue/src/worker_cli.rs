@@ -8,16 +8,6 @@ use rightkit_app_cli::paths::resolve_path;
 use serde_json::{json, Value};
 
 use crate::read_worker::{self, Limits, Operations, ReadWorker, Reply, WorkerNames};
-use crate::JobError;
-
-impl From<JobError> for CliFailure {
-    fn from(error: JobError) -> Self {
-        Self {
-            body: Some(json!({"error": error.message, "code": error.code})),
-            exit: 2,
-        }
-    }
-}
 
 /// Takes the scan limit options out of the arguments and answers the depth and entry limits.
 type ScanLimits<'a> = &'a dyn Fn(&mut Vec<String>) -> Result<(usize, usize), String>;

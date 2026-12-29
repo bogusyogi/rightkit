@@ -1,25 +1,27 @@
+use super::*;
+
 #[derive(Debug)]
-struct RecipeApiError {
-    status: StatusCode,
-    body: serde_json::Value,
+pub(super) struct RecipeApiError {
+    pub(super) status: StatusCode,
+    pub(super) body: serde_json::Value,
 }
 
 impl RecipeApiError {
-    fn bad_request(body: serde_json::Value) -> Self {
+    pub(super) fn bad_request(body: serde_json::Value) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
             body,
         }
     }
 
-    fn not_found(message: impl Into<String>) -> Self {
+    pub(super) fn not_found(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::NOT_FOUND,
             body: serde_json::json!({ "error": message.into() }),
         }
     }
 
-    fn server_error(body: serde_json::Value) -> Self {
+    pub(super) fn server_error(body: serde_json::Value) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             body,
@@ -27,7 +29,7 @@ impl RecipeApiError {
     }
 }
 
-fn enforce_recipe_trusted_source(headers: &HeaderMap) -> Result<(), RecipeApiError> {
+pub(super) fn enforce_recipe_trusted_source(headers: &HeaderMap) -> Result<(), RecipeApiError> {
     enforce_trusted_source_authority(headers).map_err(|status| RecipeApiError {
         status,
         body: serde_json::json!({

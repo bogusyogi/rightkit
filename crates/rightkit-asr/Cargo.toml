@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-asr"
-version = "0.6.2"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.98.0"
 publish = true
@@ -33,13 +33,10 @@ half = "2"
 hound = "3.5"
 ndarray = "0.17"
 realfft = "3"
-# KWS `portable_math`: pure-Rust exp/log/cos/pow so the filterbank and joiner softmax compute
-# the same bits on every OS. No dependencies; `default-features = false` drops its
-# arch-specific (equally exact) intrinsics.
-libm = { version = "0.2.16", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 unicode-normalization = "0.1"
+rightkit-kws = { version = "0.1.0", path = "../rightkit-kws" }
 rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.4", features = ["ndarray", "half"] }
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript" }
 rightkit-vad = { version = "0.2.1", path = "../rightkit-vad", default-features = false }
@@ -66,7 +63,7 @@ objc2-foundation = "0.3"
 default = ["cpu", "ort-defaults", "whisper-tokenizers"]
 cpu = []
 # C ABI over the always-available kws module for native hosts.
-kws-ffi = []
+kws-ffi = ["rightkit-kws/kws-ffi"]
 # `onnx_tdt`: ONNX Runtime execution for Parakeet TDT (mel, encoder, decoder-joint sessions with
 # per-stage threading, DirectML adapter choice and batched decoder runs).
 onnx-tdt = ["dep:tracing", "dep:windows-sys"]
@@ -164,47 +161,3 @@ file = "src/transducer.rs"
 holds = ["memory", "thread"]
 scale = "the TransducerModel sessions (encoder and decoder-joint) plus an optional mel_nemo.onnx preprocessor session pinned to the CPU provider, with vocabulary and decoder tables; fixed per Transducer, independent of audio length"
 release = "Drop"
-
-[[package.metadata.rightkit.resources]]
-api = "kws::KeywordSpotter::new"
-file = "src/kws/mod.rs"
-holds = ["memory", "thread"]
-scale = "three ONNX sessions (streaming Zipformer2 encoder, decoder, joiner) on the CPU provider with the configured intra-op threads, plus the token table, keyword graph and fbank tables; fixed per spotter, independent of audio length"
-release = "Drop"
-
-[[package.metadata.rightkit.resources]]
-api = "kws::KwsModel::load"
-file = "src/kws/mod.rs"
-holds = ["memory", "thread"]
-scale = "three ONNX sessions (streaming Zipformer2 encoder, decoder, joiner) on the CPU provider with the configured intra-op threads, shared by every KeywordSpotter::with_model on it; with decoder_cache, at most 2048 cached decoder rows (2.6 MB for the 320-dim decoder); fixed per model, independent of audio length and of the number of spotters"
-release = "Drop of the last Arc (the spotters hold clones)"
-
-[[package.metadata.rightkit.resources]]
-api = "kws::KeywordSpotter::create_stream"
-file = "src/kws/mod.rs"
-holds = ["memory"]
-scale = "one stream: the encoder cache tensors (fixed by the model), the beam (at most max_active_paths hypotheses whose token lists are cleared at every keyword root) and buffered fbank frames, which decode releases chunk by chunk; with KeywordSpotterConfig::onset set, also a ring of at most OnsetConfig::encoder_history encoder frames (320 floats each by default, 80 KB) and OnsetConfig::feature_history energy pairs (2.5 KB); bounded while the caller keeps decoding"
-release = "Drop"
-
-# One Cargo workspace and lock per crate (rightkit#1285).
-
-[[package.metadata.rightkit.resources]]
-api = "kws_ffi::rightkit_asr_kws_spotter_create"
-file = "src/kws_ffi.rs"
-holds = ["memory", "thread"]
-scale = "one caller-owned opaque handle holding a KeywordSpotter: three ONNX sessions, one CPU thread per session, token table, keyword graph and fbank tables; fixed per spotter"
-release = "rightkit_asr_kws_spotter_destroy, after its streams are destroyed"
-
-[[package.metadata.rightkit.resources]]
-api = "kws_ffi::rightkit_asr_kws_stream_create"
-file = "src/kws_ffi.rs"
-holds = ["memory"]
-scale = "one caller-owned opaque KeywordStream handle: model-sized encoder cache, max_active_paths beam and buffered fbank frames drained by decode; bounded while caller keeps decoding"
-release = "rightkit_asr_kws_stream_destroy"
-
-[[package.metadata.rightkit.resources]]
-api = "kws_ffi::rightkit_asr_kws_stream_result_json"
-file = "src/kws_ffi.rs"
-holds = ["memory"]
-scale = "one allocated C string per result call or error_out message; caller must release every non-null returned string"
-release = "rightkit_asr_string_free"

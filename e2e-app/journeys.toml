@@ -1,6 +1,10 @@
 version = 1
 app = "rke2e"
 
+[programs]
+app = "e2e-app/release/rke2e-dev"
+controller = "rightkit-agent-tools/release/right-ctl"
+
 [tests]
 untagged_baseline = 0
 

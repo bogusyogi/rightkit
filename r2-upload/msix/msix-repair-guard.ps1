@@ -2,7 +2,7 @@
 param([switch]$Install, [string]$Pfn = '', [string]$Feed = '', [string]$EventRecordID = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$GuardVersion = 2
+$GuardVersion = 3
 $Dir = Split-Path -Parent $PSCommandPath
 $LogPath = Join-Path $Dir 'repair.log'
 $ConfigPath = Join-Path $Dir 'guard.json'
@@ -13,6 +13,11 @@ $Mode = $(if ($Install) { 'install' } else { 'repair' })
 $RetryDelaysMinutes = @(2, 5, 15, 60)
 $RetryWindowHours = 24
 $DailyWindowHours = 24
+$MaxFeedBytes = 1MB
+$MaxMsixBytes = 2GB
+$MaxManifestBytes = 4MB
+$MaxManifestRatio = 100
+$MaxRedirects = 3
 $script:Launched = $false
 $script:LaunchFailure = ''
 $PfnPattern = '^[A-Za-z0-9][A-Za-z0-9.\-]*_[a-z0-9]{13}$'
@@ -159,14 +164,100 @@ function Test-Healthy([string]$family) {
     $p = @(Get-Family $family)
     return ($p.Count -gt 0 -and @($p | Where-Object { [string]$_.Status -ne 'Ok' }).Count -eq 0)
 }
+function Test-PublicIpAddress($address) {
+    $ip = $null
+    if (-not [Net.IPAddress]::TryParse([string]$address, [ref]$ip)) { return $false }
+    if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+    $b = $ip.GetAddressBytes()
+    if ($b.Length -eq 16) {
+        # NAT64 (64:ff9b::/96) is the IPv4 address it carries; otherwise only global unicast, without 6to4.
+        if ((($b[0..11] | ForEach-Object { $_.ToString('x2') }) -join '') -eq '0064ff9b0000000000000000') { $b = $b[12..15] }
+        else { return ((($b[0] -band 0xE0) -eq 0x20) -and -not ($b[0] -eq 0x20 -and $b[1] -eq 0x02)) }
+    }
+    if ($b[0] -eq 0 -or $b[0] -eq 10 -or $b[0] -eq 127 -or $b[0] -ge 224) { return $false }
+    if ($b[0] -eq 100 -and $b[1] -ge 64 -and $b[1] -le 127) { return $false }
+    if ($b[0] -eq 169 -and $b[1] -eq 254) { return $false }
+    if ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) { return $false }
+    if ($b[0] -eq 192 -and ($b[1] -eq 168 -or ($b[1] -eq 0 -and $b[2] -eq 0))) { return $false }
+    if ($b[0] -eq 198 -and ($b[1] -eq 18 -or $b[1] -eq 19)) { return $false }
+    return $true
+}
+# What the address itself says; Assert-Hop also checks where its name leads, before every request.
 function Test-AllowedUri([string]$uri) {
     try {
         $u = [Uri]$uri
         if (-not $u.IsAbsoluteUri -or $u.UserInfo) { return $false }
-        if ($u.Scheme -eq 'https') { return $true }
-        if ($u.Scheme -eq 'http' -and $u.IsLoopback) { return $true }
+        if ($u.Scheme -eq 'http') { return [bool]$u.IsLoopback }
+        if ($u.Scheme -ne 'https') { return $false }
+        $name = $u.DnsSafeHost.TrimEnd('.')
+        if ($name -eq 'localhost' -or $name -like '*.localhost' -or $name -like '*.local') { return $false }
+        $ip = $null
+        if ([Net.IPAddress]::TryParse($name, [ref]$ip)) { return (Test-PublicIpAddress $ip) }
+        return $true
     } catch { }
     return $false
+}
+# An https feed never leads to a plain http package.
+function Test-MsixUri([string]$uri, [string]$feedUri) {
+    if (-not (Test-AllowedUri $uri)) { return $false }
+    return -not ($feedUri -and ([Uri]$feedUri).Scheme -eq 'https' -and ([Uri]$uri).Scheme -ne 'https')
+}
+function Assert-Hop([Uri]$u, [bool]$plainAllowed) {
+    if (-not (Test-AllowedUri $u.AbsoluteUri)) { throw ('disallowed uri ' + $u.AbsoluteUri) }
+    if ($u.Scheme -eq 'http') {
+        if (-not $plainAllowed) { throw ('disallowed uri (plain http after https) ' + $u.AbsoluteUri) }
+        return
+    }
+    $all = @([Net.Dns]::GetHostAddresses($u.DnsSafeHost))
+    if ($all.Count -eq 0 -or @($all | Where-Object { -not (Test-PublicIpAddress $_) }).Count -gt 0) { throw ('disallowed uri (not a public address) ' + $u.AbsoluteUri) }
+}
+# GET with redirects followed by hand, so each address is checked before anything connects to it.
+function Open-Guarded([string]$uri, [int]$timeoutSec) {
+    $u = [Uri]$uri
+    $plain = ($u.Scheme -eq 'http')
+    for ($hop = 0; $hop -le $MaxRedirects; $hop++) {
+        Assert-Hop $u $plain
+        if ($u.Scheme -eq 'https') { $plain = $false }
+        $req = [Net.WebRequest]::Create($u)
+        $req.AllowAutoRedirect = $false
+        $req.Timeout = $timeoutSec * 1000
+        $req.ReadWriteTimeout = 60000
+        try { $res = $req.GetResponse() }
+        catch [Net.WebException] {
+            $res = $_.Exception.Response
+            if (-not $res) { throw }
+        }
+        $code = [int]$res.StatusCode
+        if ($code -eq 200) { return $res }
+        $location = [string]$res.Headers['Location']
+        $res.Close()
+        if (@(301, 302, 303, 307, 308) -notcontains $code -or -not $location) { throw ('server answered ' + $code + ' for ' + $u.AbsoluteUri) }
+        $u = New-Object Uri($u, $location)
+    }
+    throw ('too many redirects from ' + $uri)
+}
+function Copy-Capped($from, $to, [long]$cap, [int]$timeoutSec) {
+    $buffer = New-Object byte[] 81920
+    $total = [long]0
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (($n = $from.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $total += $n
+        if ($total -gt $cap) { throw ('more than ' + $cap + ' bytes') }
+        if ($clock.Elapsed.TotalSeconds -gt $timeoutSec) { throw ('not finished after ' + $timeoutSec + ' s') }
+        $to.Write($buffer, 0, $n)
+    }
+}
+function Read-Xml($stream) {
+    $settings = New-Object Xml.XmlReaderSettings
+    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $reader = [Xml.XmlReader]::Create($stream, $settings)
+    try {
+        $x = New-Object Xml.XmlDocument
+        $x.XmlResolver = $null
+        $x.Load($reader)
+        return $x
+    } finally { $reader.Dispose() }
 }
 function Same-Text([string]$a, [string]$b) { return ([string]::Equals($a.Trim(), $b.Trim(), [StringComparison]::OrdinalIgnoreCase)) }
 function Test-Identity($expected, [string]$name, [string]$publisher) {
@@ -176,19 +267,27 @@ function Test-Identity($expected, [string]$name, [string]$publisher) {
     return ''
 }
 function Get-FeedInfo([string]$feedUri) {
-    $r = Invoke-WebRequest -Uri $feedUri -UseBasicParsing -TimeoutSec 20 -MaximumRedirection 3
-    if (-not (Test-AllowedUri ([string]$r.BaseResponse.ResponseUri))) { throw ('feed redirected to a disallowed uri ' + $r.BaseResponse.ResponseUri) }
-    $text = $r.Content
-    if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }
-    $x = [xml]($text.TrimStart([char]0xFEFF))
+    $body = New-Object IO.MemoryStream
+    $res = Open-Guarded $feedUri 20
+    try { Copy-Capped $res.GetResponseStream() $body $MaxFeedBytes 20 } finally { $res.Close() }
+    $body.Position = 0
+    $x = Read-Xml $body
     $n = $x.GetElementsByTagName('MainPackage') | Select-Object -First 1
     if (-not $n) { $n = $x.GetElementsByTagName('MainBundle') | Select-Object -First 1 }
     if (-not $n) { throw 'feed has no MainPackage or MainBundle' }
     return [pscustomobject]@{ uri = [string]$n.Uri; name = [string]$n.Name; publisher = [string]$n.Publisher; version = [string]$n.Version }
 }
 function Save-Msix([string]$uri, [string]$dest) {
-    $r = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 900 -MaximumRedirection 3 -OutFile $dest -PassThru
-    if (-not (Test-AllowedUri ([string]$r.BaseResponse.ResponseUri))) { throw ('msix redirected to a disallowed uri ' + $r.BaseResponse.ResponseUri) }
+    $res = Open-Guarded $uri 900
+    try {
+        $out = [IO.File]::Create($dest)
+        $whole = $false
+        try { Copy-Capped $res.GetResponseStream() $out $MaxMsixBytes 900; $whole = $true }
+        finally {
+            $out.Dispose()
+            if (-not $whole) { Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue }
+        }
+    } finally { $res.Close() }
 }
 function Get-MsixIdentity([string]$file) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -198,8 +297,13 @@ function Get-MsixIdentity([string]$file) {
         $kind = 'Package'
         if (-not $entry) { $entry = $zip.GetEntry('AppxMetadata/AppxBundleManifest.xml'); $kind = 'Bundle' }
         if (-not $entry) { throw 'no AppxManifest.xml or AppxBundleManifest.xml in the archive' }
-        $sr = New-Object IO.StreamReader($entry.Open())
-        try { $x = [xml]($sr.ReadToEnd().TrimStart([char]0xFEFF)) } finally { $sr.Dispose() }
+        if ($entry.Length -gt $MaxManifestBytes) { throw ('manifest is larger than ' + $MaxManifestBytes + ' bytes') }
+        if ($entry.Length -gt $MaxManifestRatio * $entry.CompressedLength) { throw ('manifest expands more than ' + $MaxManifestRatio + ' times') }
+        $body = New-Object IO.MemoryStream
+        $in = $entry.Open()
+        try { Copy-Capped $in $body $MaxManifestBytes 60 } finally { $in.Dispose() }
+        $body.Position = 0
+        $x = Read-Xml $body
         $idn = $x.GetElementsByTagName('Identity') | Select-Object -First 1
         if (-not $idn) { throw 'manifest has no Identity' }
         return [pscustomobject]@{ name = [string]$idn.Name; publisher = [string]$idn.Publisher; version = [string]$idn.Version; kind = $kind }
@@ -226,10 +330,10 @@ if ($Install) {
     if ($feedUri) {
         try {
             $fi = Get-FeedInfo $feedUri
-            if ($fi.uri) { if (Test-AllowedUri $fi.uri) { $msix = $fi.uri } else { Log ('feed msix uri not recorded (not https): ' + $fi.uri) } }
+            if ($fi.uri) { if (Test-MsixUri $fi.uri $feedUri) { $msix = $fi.uri } else { Log ('feed msix uri not recorded (not https): ' + $fi.uri) } }
         } catch { Log ('feed not readable at install time (' + $feedUri + '): ' + $_.Exception.Message) }
     } else { Log 'no App Installer feed known: repair can only use a recorded msix uri' }
-    if ($msix -and -not (Test-AllowedUri $msix)) { Finish 'refused' 2 ('install refused: msix uri is not https (or http to loopback): ' + $msix) }
+    if ($msix -and -not (Test-MsixUri $msix $feedUri)) { Finish 'refused' 2 ('install refused: msix uri is not https (or http to loopback): ' + $msix) }
 
     $name = $(if ($prev -and $prev.name) { [string]$prev.name } else { '' })
     $publisher = $(if ($prev -and $prev.publisher) { [string]$prev.publisher } else { '' })
@@ -262,7 +366,7 @@ if ($family -notmatch $PfnPattern) { Finish 'refused' 2 ('guard.json pfn is not 
 if ([string]$cfg.task -ne ($family + '-Repair')) { Finish 'refused' 2 ('guard.json task ' + [string]$cfg.task + ' is not ' + $family + '-Repair') }
 if ((Split-Path -Leaf $Dir) -ne 'repair') { Finish 'refused' 2 ('script folder is not named repair: ' + $Dir) }
 if ($feedUri -and -not (Test-AllowedUri $feedUri)) { Finish 'refused' 2 ('guard.json feed uri is not https (or http to loopback): ' + $feedUri) }
-if ($msix -and -not (Test-AllowedUri $msix)) { Finish 'refused' 2 ('guard.json msix uri is not https (or http to loopback): ' + $msix) }
+if ($msix -and -not (Test-MsixUri $msix $feedUri)) { Finish 'refused' 2 ('guard.json msix uri is not https (or http to loopback): ' + $msix) }
 $script:Ctx = $family
 $foreign = Test-ForeignEvent $family $EventRecordID
 if ($foreign) { Log ('ignored: ' + $foreign); exit 0 }
@@ -308,7 +412,7 @@ try {
         try { $fi = Get-FeedInfo $feedUri } catch { Log ('feed unreachable, skipping -AppInstallerFile: ' + $feedUri + ' : ' + $_.Exception.Message); $why += ('feed unreachable: ' + $_.Exception.Message) }
         if ($fi) {
             $bad = Test-Identity $expect $fi.name $fi.publisher
-            if (-not $bad -and $fi.uri -and -not (Test-AllowedUri $fi.uri)) { $bad = 'feed msix uri is not https (or http to loopback): ' + $fi.uri }
+            if (-not $bad -and $fi.uri -and -not (Test-MsixUri $fi.uri $feedUri)) { $bad = 'feed msix uri is not https (or http to loopback): ' + $fi.uri }
             if ($bad) { Log ('REFUSED feed ' + $feedUri + ': ' + $bad); $why += ('feed refused: ' + $bad) }
             else {
                 $feedOk = $true

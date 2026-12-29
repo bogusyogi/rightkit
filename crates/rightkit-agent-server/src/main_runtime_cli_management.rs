@@ -1,4 +1,6 @@
-async fn cli_info(json: bool) -> i32 {
+use super::*;
+
+pub(super) async fn cli_info(json: bool) -> i32 {
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| ".".to_string());
@@ -63,7 +65,7 @@ async fn cli_info(json: bool) -> i32 {
 
 // ── Pure helpers (extracted for testability) ──────────────────────────────────
 
-fn mcp_test_probe_format(name: &str, value: &serde_json::Value) -> (String, i32) {
+pub(super) fn mcp_test_probe_format(name: &str, value: &serde_json::Value) -> (String, i32) {
     let ok = value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     let tool_count = value.get("toolCount").and_then(|v| v.as_i64()).unwrap_or(0);
     let latency = value.get("latencyMs").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -81,7 +83,7 @@ fn mcp_test_probe_format(name: &str, value: &serde_json::Value) -> (String, i32)
     }
 }
 
-fn mcp_login_result(value: &serde_json::Value) -> (String, i32) {
+pub(super) fn mcp_login_result(value: &serde_json::Value) -> (String, i32) {
     let ok = value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     let message = value.get("message").and_then(|v| v.as_str()).unwrap_or("");
     if ok {
@@ -95,14 +97,14 @@ fn mcp_login_result(value: &serde_json::Value) -> (String, i32) {
     }
 }
 
-async fn cli_app(command: AppCommand) -> i32 {
+pub(super) async fn cli_app(command: AppCommand) -> i32 {
     match command {
         AppCommand::Handoff { session_id } => daemon_handoff(&session_id).await,
         AppCommand::Open { session_id } => daemon_app_open(&session_id).await,
     }
 }
 
-async fn cli_mcp(command: McpCommand) -> i32 {
+pub(super) async fn cli_mcp(command: McpCommand) -> i32 {
     match command {
         McpCommand::List {
             workspace_root,
@@ -246,7 +248,7 @@ async fn cli_mcp(command: McpCommand) -> i32 {
 /// The refusal of a marketplace verb that was not confirmed: it installs or syncs code that runs
 /// on this machine, so the CLI sends the daemon the trust acceptance only when the user said
 /// `--yes`. Nothing is sent without it.
-fn marketplace_needs_yes(verb: &str) -> i32 {
+pub(super) fn marketplace_needs_yes(verb: &str) -> i32 {
     eprintln!(
         "error: `{}` installs code that runs on this machine and replaces the plugin catalog; read the plugin and the catalog first, then run it again with --yes to confirm you trust it",
         crate::host_identity::command(verb)
@@ -254,7 +256,7 @@ fn marketplace_needs_yes(verb: &str) -> i32 {
     2
 }
 
-async fn cli_plugin(command: PluginCommand, yes: bool) -> i32 {
+pub(super) async fn cli_plugin(command: PluginCommand, yes: bool) -> i32 {
     match command {
         PluginCommand::List { json: _json } => daemon_get_pretty_json("/plugins", "plugins").await,
         PluginCommand::Marketplace => {
@@ -373,7 +375,7 @@ async fn cli_plugin(command: PluginCommand, yes: bool) -> i32 {
 /// A git plugin source: `git:<url>`, `github:owner/repo`, `git@host:path`, or
 /// an `https://` / `ssh://` URL ending in `.git`, each with an optional
 /// `#ref` (branch or tag). Anything else is a local folder.
-fn plugin_git_source(spec: &str) -> Option<(String, Option<String>)> {
+pub(super) fn plugin_git_source(spec: &str) -> Option<(String, Option<String>)> {
     let (base, git_ref) = match spec.rsplit_once('#') {
         Some((base, git_ref)) if !git_ref.is_empty() => (base, Some(git_ref.to_string())),
         _ => (spec, None),
@@ -393,7 +395,7 @@ fn plugin_git_source(spec: &str) -> Option<(String, Option<String>)> {
 }
 
 /// A fresh scratch folder under `<state root>/plugin-sources/`.
-fn plugin_scratch_dir() -> Result<std::path::PathBuf, String> {
+pub(super) fn plugin_scratch_dir() -> Result<std::path::PathBuf, String> {
     let root = rightkit_agent_config::state_root()
         .ok_or_else(|| "no state root to fetch into".to_string())?
         .join("plugin-sources");
@@ -409,7 +411,9 @@ fn plugin_scratch_dir() -> Result<std::path::PathBuf, String> {
 /// Pack an npm plugin package (a registry name with an optional version, or
 /// any spec `npm pack` takes) without running its scripts, and unpack it.
 /// Returns (scratch folder to remove, plugin tree).
-fn fetch_plugin_npm_source(spec: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+pub(super) fn fetch_plugin_npm_source(
+    spec: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     if spec.is_empty() {
         return Err("npm: needs a package spec, for example npm:my-plugin@1.2.0".to_string());
     }
@@ -470,7 +474,7 @@ fn fetch_plugin_npm_source(spec: &str) -> Result<(std::path::PathBuf, std::path:
 
 /// A `#ref` that names a commit: 7 to 40 hexadecimal digits. A branch or tag
 /// that is spelled like that cannot be installed by name; pin its commit.
-fn is_commit_sha_ref(git_ref: &str) -> bool {
+pub(super) fn is_commit_sha_ref(git_ref: &str) -> bool {
     (7..=40).contains(&git_ref.len()) && git_ref.chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -478,7 +482,7 @@ fn is_commit_sha_ref(git_ref: &str) -> bool {
 /// branch, a tag or the default branch; a full clone checked out at the commit
 /// for a commit sha (`#<sha>`), after which HEAD is verified to be that commit.
 /// Returns (scratch folder to remove, plugin tree).
-fn clone_plugin_git_source(
+pub(super) fn clone_plugin_git_source(
     url: &str,
     git_ref: Option<&str>,
 ) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
@@ -550,13 +554,13 @@ fn clone_plugin_git_source(
 }
 
 /// Biggest MCP config file `mcp import` reads.
-const MCP_IMPORT_MAX_BYTES: u64 = 1024 * 1024;
+pub(super) const MCP_IMPORT_MAX_BYTES: u64 = 1024 * 1024;
 
 /// `{app} mcp import FILE [--scope S] [--workspace-root DIR]`: save each server of an
 /// `mcpServers` file through the daemon's save route (the one `mcp add-json` uses), so the
 /// trust gate sees an imported workspace server exactly as it sees a typed one. Only server
 /// names and kinds are printed; a server's env and headers can hold credentials.
-async fn cli_mcp_import(path: &str, scope: &str, workspace_root: Option<&str>) -> i32 {
+pub(super) async fn cli_mcp_import(path: &str, scope: &str, workspace_root: Option<&str>) -> i32 {
     if !matches!(scope, "user" | "workspace") {
         eprintln!("--scope is `user` or `workspace`");
         return 2;

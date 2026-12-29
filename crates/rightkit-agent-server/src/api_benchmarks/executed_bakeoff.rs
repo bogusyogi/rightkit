@@ -1,121 +1,101 @@
-use crate::refused::Refused;
-use async_trait::async_trait;
-use rightkit_agent_coding_tools::SubagentSpawner;
-use rightkit_agent_engine_protocol::TranscriptMessage;
-use rightkit_agent_orchestration::coding::{
-    evaluate_bakeoff, run_executed_bakeoff, to_membrane_comparison, ArtifactDigestVerifier,
-    ArtifactRequirement, BakeoffError, BakeoffExecutor, BakeoffGateConfig, BakeoffGateDecision,
-    BakeoffReport, Conductor, ConductorPlan, ContextClass, EvaluationTask, EvidencePolicy,
-    EvidenceSource, ExecutionArtifact, ExecutionObservability, ExecutionRecord, ExecutionRequest,
-    ExecutionTopology, ExecutorDescriptor, FailureKind, MembraneComparisonBindings, ReviewFinding,
-    TaskIdentity, ToolCallTrace, VerificationContract, Worker, WorkerOutcome, WorkerResult,
-    WorkerTask,
-};
-use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use super::*;
 
-use crate::api::{LiveSession, SessionRuntimeOptions};
+pub(super) const MAX_TASKS: usize = 32;
+pub(super) const MAX_PROMPT_BYTES_PER_TASK: usize = 64 * 1024;
+pub(super) const MAX_TOTAL_PROMPT_BYTES: usize = 512 * 1024;
+pub(super) const MAX_EXPECTED_OUTPUT_BYTES_PER_TASK: usize = 1024 * 1024;
+pub(super) const MAX_TOTAL_EXPECTED_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_EXECUTION_OUTPUT_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_SYNTHESIS_DRAFT_BYTES: usize = 256 * 1024;
+pub(super) const MAX_CONTEXT_TOKENS: u64 = 10_000_000;
+pub(super) const MAX_TIMEOUT_SECONDS: u64 = 3_600;
+pub(super) const DEFAULT_TIMEOUT_SECONDS: u64 = 900;
+pub(super) const MAX_COST_LIMIT_USD: f64 = 100.0;
+pub(super) const MAX_VERIFIER_ARGS: usize = 32;
+pub(super) const MAX_VERIFIER_ARG_BYTES: usize = 4 * 1024;
+pub(super) const VERIFIER_TIMEOUT_SECONDS: u64 = 120;
+pub(super) const RESPONSE_ARTIFACT_NAME: &str = "response";
+pub(super) const VERIFIER_COMMAND_ARTIFACT: &str = "verifier-command";
+pub(super) const RESPONSE_DEFECT_ID: &str = "response_mismatch";
 
-const MAX_TASKS: usize = 32;
-const MAX_PROMPT_BYTES_PER_TASK: usize = 64 * 1024;
-const MAX_TOTAL_PROMPT_BYTES: usize = 512 * 1024;
-const MAX_EXPECTED_OUTPUT_BYTES_PER_TASK: usize = 1024 * 1024;
-const MAX_TOTAL_EXPECTED_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
-const MAX_EXECUTION_OUTPUT_BYTES: usize = 1024 * 1024;
-const MAX_SYNTHESIS_DRAFT_BYTES: usize = 256 * 1024;
-const MAX_CONTEXT_TOKENS: u64 = 10_000_000;
-const MAX_TIMEOUT_SECONDS: u64 = 3_600;
-const DEFAULT_TIMEOUT_SECONDS: u64 = 900;
-const MAX_COST_LIMIT_USD: f64 = 100.0;
-const MAX_VERIFIER_ARGS: usize = 32;
-const MAX_VERIFIER_ARG_BYTES: usize = 4 * 1024;
-const VERIFIER_TIMEOUT_SECONDS: u64 = 120;
-const RESPONSE_ARTIFACT_NAME: &str = "response";
-const VERIFIER_COMMAND_ARTIFACT: &str = "verifier-command";
-const RESPONSE_DEFECT_ID: &str = "response_mismatch";
-
-static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+pub(super) static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ExecutedBakeoffBody {
-    suite_namespace: String,
-    workspace_root: String,
-    candidate_roles: Vec<String>,
-    baseline_role: String,
-    tasks: Vec<ExecutedBakeoffTaskBody>,
+    pub(super) suite_namespace: String,
+    pub(super) workspace_root: String,
+    pub(super) candidate_roles: Vec<String>,
+    pub(super) baseline_role: String,
+    pub(super) tasks: Vec<ExecutedBakeoffTaskBody>,
     #[serde(default)]
-    gate: ExecutedBakeoffGateBody,
+    pub(super) gate: ExecutedBakeoffGateBody,
     /// Optional exact host/corpus bindings for ADP-076 projection. No
     /// defaults are synthesized: absent bindings remain a typed refusal.
     #[serde(default)]
-    membrane_comparison: Option<MembraneComparisonBindings>,
+    pub(super) membrane_comparison: Option<MembraneComparisonBindings>,
     #[serde(default = "default_timeout_seconds")]
-    timeout_seconds: u64,
+    pub(super) timeout_seconds: u64,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ExecutedBakeoffTaskBody {
-    case_nonce: String,
-    prompt: String,
+pub(super) struct ExecutedBakeoffTaskBody {
+    pub(super) case_nonce: String,
+    pub(super) prompt: String,
     #[serde(default)]
-    expected_output: Option<String>,
+    pub(super) expected_output: Option<String>,
     #[serde(default)]
-    coding_verifier: Option<ExecutedCodingVerifierBody>,
+    pub(super) coding_verifier: Option<ExecutedCodingVerifierBody>,
     #[serde(default)]
-    workspace_root: Option<String>,
+    pub(super) workspace_root: Option<String>,
     #[serde(default)]
-    context_tokens: u64,
+    pub(super) context_tokens: u64,
     #[serde(default = "default_context_class")]
-    context_class: ContextClass,
+    pub(super) context_class: ContextClass,
     #[serde(default)]
-    context_cohort: Option<String>,
+    pub(super) context_cohort: Option<String>,
     #[serde(default)]
-    candidate_cost_limit_usd: Option<f64>,
+    pub(super) candidate_cost_limit_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ExecutedCodingVerifierBody {
-    command: Vec<String>,
+pub(super) struct ExecutedCodingVerifierBody {
+    pub(super) command: Vec<String>,
     #[serde(default)]
-    required_artifacts: Vec<ExecutedRequiredArtifactBody>,
+    pub(super) required_artifacts: Vec<ExecutedRequiredArtifactBody>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ExecutedRequiredArtifactBody {
-    name: String,
-    path: String,
-    expected_output: String,
+pub(super) struct ExecutedRequiredArtifactBody {
+    pub(super) name: String,
+    pub(super) path: String,
+    pub(super) expected_output: String,
 }
 
 #[derive(Debug, Clone)]
-struct RuntimeCodingVerifier {
-    command: Vec<String>,
-    required_artifacts: Vec<(String, String)>,
+pub(super) struct RuntimeCodingVerifier {
+    pub(super) command: Vec<String>,
+    pub(super) required_artifacts: Vec<(String, String)>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ExecutedBakeoffGateBody {
+pub(super) struct ExecutedBakeoffGateBody {
     #[serde(default)]
-    minimum_verified_completion_rate: Option<f64>,
+    pub(super) minimum_verified_completion_rate: Option<f64>,
     #[serde(default)]
-    minimum_completion_rate_delta_vs_baseline: Option<f64>,
+    pub(super) minimum_completion_rate_delta_vs_baseline: Option<f64>,
     #[serde(default)]
-    maximum_escalation_rate: Option<f64>,
+    pub(super) maximum_escalation_rate: Option<f64>,
     #[serde(default)]
-    minimum_tool_call_efficiency: Option<f64>,
+    pub(super) minimum_tool_call_efficiency: Option<f64>,
     #[serde(default)]
-    maximum_review_false_positive_rate: Option<f64>,
+    pub(super) maximum_review_false_positive_rate: Option<f64>,
     #[serde(default)]
-    maximum_long_context_degradation_rate: Option<f64>,
+    pub(super) maximum_long_context_degradation_rate: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -150,25 +130,26 @@ pub(crate) struct ExecutedBakeoffRuntimeConfig {
     /// `ExecutedBakeoffResponse.runs`. Keyed by (case nonce, role). `ExecutionRecord` belongs to
     /// the orchestration crate and carries none of this, and the config is the one value both
     /// executors share.
-    run_artifacts: Arc<std::sync::Mutex<BTreeMap<(String, String), ExecutedRunArtifact>>>,
-    task_case_nonces: BTreeMap<String, String>,
-    run_directory_id: String,
-    workspace_root: String,
-    task_workspace_roots: BTreeMap<String, String>,
-    coding_verifiers: BTreeMap<String, RuntimeCodingVerifier>,
-    candidate_roles: Vec<String>,
-    baseline_role: String,
+    pub(super) run_artifacts:
+        Arc<std::sync::Mutex<BTreeMap<(String, String), ExecutedRunArtifact>>>,
+    pub(super) task_case_nonces: BTreeMap<String, String>,
+    pub(super) run_directory_id: String,
+    pub(super) workspace_root: String,
+    pub(super) task_workspace_roots: BTreeMap<String, String>,
+    pub(super) coding_verifiers: BTreeMap<String, RuntimeCodingVerifier>,
+    pub(super) candidate_roles: Vec<String>,
+    pub(super) baseline_role: String,
 }
 
 impl ExecutedBakeoffRuntimeConfig {
-    fn workspace_root_for(&self, task_id: &str) -> &str {
+    pub(super) fn workspace_root_for(&self, task_id: &str) -> &str {
         self.task_workspace_roots
             .get(task_id)
             .map(String::as_str)
             .unwrap_or(&self.workspace_root)
     }
 
-    fn coding_verifier_for(&self, task_id: &str) -> Option<&RuntimeCodingVerifier> {
+    pub(super) fn coding_verifier_for(&self, task_id: &str) -> Option<&RuntimeCodingVerifier> {
         self.coding_verifiers.get(task_id)
     }
 }
@@ -187,15 +168,15 @@ pub(crate) trait ExecutedBakeoffRuntime: Send + Sync {
 pub(crate) struct DaemonExecutedBakeoffRuntime;
 
 #[derive(Clone)]
-struct RuntimeBakeoffExecutor {
-    state: DaemonState,
-    runtime: Arc<dyn ExecutedBakeoffRuntime>,
-    config: ExecutedBakeoffRuntimeConfig,
-    descriptor: ExecutorDescriptor,
+pub(super) struct RuntimeBakeoffExecutor {
+    pub(super) state: DaemonState,
+    pub(super) runtime: Arc<dyn ExecutedBakeoffRuntime>,
+    pub(super) config: ExecutedBakeoffRuntimeConfig,
+    pub(super) descriptor: ExecutorDescriptor,
 }
 
 impl RuntimeBakeoffExecutor {
-    fn new(
+    pub(super) fn new(
         state: DaemonState,
         runtime: Arc<dyn ExecutedBakeoffRuntime>,
         config: ExecutedBakeoffRuntimeConfig,
@@ -233,7 +214,7 @@ impl BakeoffExecutor for RuntimeBakeoffExecutor {
     }
 }
 
-async fn run_executed_bakeoff_handler(
+pub(super) async fn run_executed_bakeoff_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<ExecutedBakeoffBody>,
@@ -424,7 +405,7 @@ pub(crate) async fn run_live_executed_bakeoff(
     })
 }
 
-fn validate_bakeoff_body(
+pub(super) fn validate_bakeoff_body(
     state: &DaemonState,
     body: &ExecutedBakeoffBody,
 ) -> Result<(), StatusCode> {
@@ -533,7 +514,7 @@ fn validate_bakeoff_body(
     Ok(())
 }
 
-fn valid_task_verifier(task: &ExecutedBakeoffTaskBody) -> bool {
+pub(super) fn valid_task_verifier(task: &ExecutedBakeoffTaskBody) -> bool {
     match (&task.expected_output, &task.coding_verifier) {
         (Some(_), None) => true,
         (None, Some(verifier)) => {
@@ -555,7 +536,7 @@ fn valid_task_verifier(task: &ExecutedBakeoffTaskBody) -> bool {
     }
 }
 
-fn valid_workspace_relative_path(raw: &str) -> bool {
+pub(super) fn valid_workspace_relative_path(raw: &str) -> bool {
     let path = Path::new(raw.trim());
     !raw.trim().is_empty()
         && !path.is_absolute()
@@ -567,7 +548,7 @@ fn valid_workspace_relative_path(raw: &str) -> bool {
         })
 }
 
-fn canonical_bakeoff_workspace(raw: &str) -> Result<String, StatusCode> {
+pub(super) fn canonical_bakeoff_workspace(raw: &str) -> Result<String, StatusCode> {
     let path = Path::new(raw.trim());
     if raw.trim().is_empty() || crate::api_stores::is_unknown_network_root(raw) || !path.is_dir() {
         return Err(StatusCode::BAD_REQUEST);
@@ -577,11 +558,14 @@ fn canonical_bakeoff_workspace(raw: &str) -> Result<String, StatusCode> {
         .map_err(|_| StatusCode::BAD_REQUEST)
 }
 
-fn valid_cost_limit(value: Option<f64>) -> bool {
+pub(super) fn valid_cost_limit(value: Option<f64>) -> bool {
     value.is_none_or(|value| value.is_finite() && value > 0.0 && value <= MAX_COST_LIMIT_USD)
 }
 
-fn effective_candidate_limit(requested: Option<f64>, operator_limit: f64) -> Option<f64> {
+pub(super) fn effective_candidate_limit(
+    requested: Option<f64>,
+    operator_limit: f64,
+) -> Option<f64> {
     let operator_limit =
         (operator_limit.is_finite() && operator_limit > 0.0).then_some(operator_limit);
     match (requested, operator_limit) {
@@ -591,7 +575,7 @@ fn effective_candidate_limit(requested: Option<f64>, operator_limit: f64) -> Opt
     }
 }
 
-fn private_corpus_secret(token: &str, suite_namespace: &str) -> [u8; 32] {
+pub(super) fn private_corpus_secret(token: &str, suite_namespace: &str) -> [u8; 32] {
     let mut digest = rightkit_fs::digest::Sha256Hasher::new();
     digest.update(
         format!(
@@ -606,7 +590,7 @@ fn private_corpus_secret(token: &str, suite_namespace: &str) -> [u8; 32] {
     digest.finalize_bytes()
 }
 
-fn map_bakeoff_error(error: &BakeoffError) -> StatusCode {
+pub(super) fn map_bakeoff_error(error: &BakeoffError) -> StatusCode {
     match error {
         BakeoffError::WeakCorpusSecret
         | BakeoffError::InvalidTaskIdentity
@@ -621,19 +605,19 @@ fn map_bakeoff_error(error: &BakeoffError) -> StatusCode {
     }
 }
 
-fn default_timeout_seconds() -> u64 {
+pub(super) fn default_timeout_seconds() -> u64 {
     DEFAULT_TIMEOUT_SECONDS
 }
 
-fn default_context_class() -> ContextClass {
+pub(super) fn default_context_class() -> ContextClass {
     ContextClass::Standard
 }
 
 #[derive(Clone)]
-struct DaemonSpawnWorker {
-    state: DaemonState,
-    parent_session_id: String,
-    spawn_options: rightkit_agent_coding_tools::SubagentSpawnOptions,
+pub(super) struct DaemonSpawnWorker {
+    pub(super) state: DaemonState,
+    pub(super) parent_session_id: String,
+    pub(super) spawn_options: rightkit_agent_coding_tools::SubagentSpawnOptions,
 }
 
 #[async_trait]
@@ -676,7 +660,11 @@ impl Worker for DaemonSpawnWorker {
     }
 }
 
-fn failed_worker_result(task: &WorkerTask, kind: FailureKind, message: &str) -> WorkerResult {
+pub(super) fn failed_worker_result(
+    task: &WorkerTask,
+    kind: FailureKind,
+    message: &str,
+) -> WorkerResult {
     WorkerResult {
         task_id: task.task_id.clone(),
         agent: task.agent.clone(),
@@ -715,7 +703,7 @@ impl ExecutedBakeoffRuntime for DaemonExecutedBakeoffRuntime {
     }
 }
 
-async fn execute_routed_candidate(
+pub(super) async fn execute_routed_candidate(
     state: &DaemonState,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
@@ -753,7 +741,7 @@ async fn execute_routed_candidate(
     result
 }
 
-async fn execute_routed_candidate_body(
+pub(super) async fn execute_routed_candidate_body(
     state: &DaemonState,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
@@ -916,12 +904,12 @@ async fn execute_routed_candidate_body(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CandidateScaffold {
+pub(super) enum CandidateScaffold {
     ProductionConductor,
     FixedResponseSynthesis,
 }
 
-fn candidate_scaffold(verifier: Option<&RuntimeCodingVerifier>) -> CandidateScaffold {
+pub(super) fn candidate_scaffold(verifier: Option<&RuntimeCodingVerifier>) -> CandidateScaffold {
     if verifier.is_some() {
         CandidateScaffold::ProductionConductor
     } else {
@@ -929,7 +917,7 @@ fn candidate_scaffold(verifier: Option<&RuntimeCodingVerifier>) -> CandidateScaf
     }
 }
 
-async fn execute_single_agent(
+pub(super) async fn execute_single_agent(
     state: &DaemonState,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
@@ -967,7 +955,7 @@ async fn execute_single_agent(
     result
 }
 
-async fn execute_single_agent_body(
+pub(super) async fn execute_single_agent_body(
     state: &DaemonState,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
@@ -1030,7 +1018,7 @@ async fn execute_single_agent_body(
 /// events and a raw event trace file under `<state root>/bakeoff-runs/<run id>/`. A write failure
 /// leaves `trace_path` `None` and is logged; it never fails the run. Runs before the session guard
 /// drops, while the stored events still exist.
-async fn record_run_artifact(
+pub(super) async fn record_run_artifact(
     state: &DaemonState,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
@@ -1095,7 +1083,7 @@ async fn record_run_artifact(
 }
 
 /// False when the run's coding verifier command reported a failure; a run without one passes.
-fn coding_verifier_passed(record: &ExecutionRecord) -> bool {
+pub(super) fn coding_verifier_passed(record: &ExecutionRecord) -> bool {
     !record
         .artifacts
         .iter()
@@ -1104,13 +1092,13 @@ fn coding_verifier_passed(record: &ExecutionRecord) -> bool {
 
 /// Streams one run's raw events into its trace file as they are read. The file is created new
 /// (never overwritten) and, on Unix, readable only by its owner.
-struct RunTraceWriter {
-    path: Option<PathBuf>,
-    file: Option<std::io::BufWriter<std::fs::File>>,
+pub(super) struct RunTraceWriter {
+    pub(super) path: Option<PathBuf>,
+    pub(super) file: Option<std::io::BufWriter<std::fs::File>>,
 }
 
 impl RunTraceWriter {
-    fn open(
+    pub(super) fn open(
         state: &DaemonState,
         config: &ExecutedBakeoffRuntimeConfig,
         case_nonce: &str,
@@ -1135,7 +1123,7 @@ impl RunTraceWriter {
         }
     }
 
-    fn write_line(&mut self, line: &str) {
+    pub(super) fn write_line(&mut self, line: &str) {
         use std::io::Write;
         let (Some(file), Some(path)) = (self.file.as_mut(), self.path.as_ref()) else {
             return;
@@ -1146,7 +1134,7 @@ impl RunTraceWriter {
         }
     }
 
-    fn finish(self) -> Option<String> {
+    pub(super) fn finish(self) -> Option<String> {
         use std::io::Write;
         let mut file = self.file?;
         let path = self.path?;
@@ -1160,7 +1148,7 @@ impl RunTraceWriter {
     }
 }
 
-fn run_trace_path(
+pub(super) fn run_trace_path(
     state: &DaemonState,
     config: &ExecutedBakeoffRuntimeConfig,
     case_nonce: &str,
@@ -1192,7 +1180,7 @@ fn run_trace_path(
     )
 }
 
-fn create_trace_file(path: &Path) -> std::io::Result<std::fs::File> {
+pub(super) fn create_trace_file(path: &Path) -> std::io::Result<std::fs::File> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1203,15 +1191,15 @@ fn create_trace_file(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 #[cfg(unix)]
-fn private_file_options(options: &mut std::fs::OpenOptions) {
+pub(super) fn private_file_options(options: &mut std::fs::OpenOptions) {
     use std::os::unix::fs::OpenOptionsExt;
     options.mode(0o600);
 }
 
 #[cfg(not(unix))]
-fn private_file_options(_options: &mut std::fs::OpenOptions) {}
+pub(super) fn private_file_options(_options: &mut std::fs::OpenOptions) {}
 
-fn create_bakeoff_parent(
+pub(super) fn create_bakeoff_parent(
     state: &DaemonState,
     workspace_root: &str,
     strategy: &str,
@@ -1242,7 +1230,7 @@ fn create_bakeoff_parent(
     id
 }
 
-fn bakeoff_tools(mutable: bool) -> Vec<String> {
+pub(super) fn bakeoff_tools(mutable: bool) -> Vec<String> {
     let mut tools = vec![
         "read_file",
         "list_files",
@@ -1264,7 +1252,7 @@ fn bakeoff_tools(mutable: bool) -> Vec<String> {
     tools.into_iter().map(str::to_string).collect()
 }
 
-fn bakeoff_spawn_options(
+pub(super) fn bakeoff_spawn_options(
     cost_limit_usd: Option<f64>,
     mutable: bool,
 ) -> rightkit_agent_coding_tools::SubagentSpawnOptions {
@@ -1282,26 +1270,27 @@ fn bakeoff_spawn_options(
     }
 }
 
-struct BakeoffWorktree {
-    repository_root: PathBuf,
-    path: PathBuf,
-    task_path: PathBuf,
+pub(super) struct BakeoffWorktree {
+    pub(super) repository_root: PathBuf,
+    pub(super) path: PathBuf,
+    pub(super) task_path: PathBuf,
 }
 
 impl BakeoffWorktree {
-    async fn create(
+    pub(super) async fn create(
         workspace_root: &str,
         strategy: &str,
         request: &ExecutionRequest,
     ) -> Result<Self, String> {
-        let (root_status, root_stdout) = super::run_managed_command(super::ManagedCommandSpec {
-            program: "git".into(),
-            argv: vec!["rev-parse".into(), "--show-toplevel".into()],
-            cwd: PathBuf::from(workspace_root),
-            env: Vec::new(),
-        })
-        .await
-        .map_err(|error| format!("failed to inspect bakeoff git workspace: {error}"))?;
+        let (root_status, root_stdout) =
+            super::super::run_managed_command(super::super::ManagedCommandSpec {
+                program: "git".into(),
+                argv: vec!["rev-parse".into(), "--show-toplevel".into()],
+                cwd: PathBuf::from(workspace_root),
+                env: Vec::new(),
+            })
+            .await
+            .map_err(|error| format!("failed to inspect bakeoff git workspace: {error}"))?;
         if root_status != 0 {
             return Err(format!(
                 "executed bakeoff requires a Git workspace for disposable isolation: {}",
@@ -1351,20 +1340,21 @@ impl BakeoffWorktree {
             task_path: path.join(&workspace_relative),
             path,
         };
-        let (status, output) = super::run_managed_command(super::ManagedCommandSpec {
-            program: "git".into(),
-            argv: vec![
-                "worktree".into(),
-                "add".into(),
-                "--detach".into(),
-                worktree.path.display().to_string(),
-                "HEAD".into(),
-            ],
-            cwd: worktree.repository_root.clone(),
-            env: Vec::new(),
-        })
-        .await
-        .map_err(|error| format!("failed to create bakeoff worktree: {error}"))?;
+        let (status, output) =
+            super::super::run_managed_command(super::super::ManagedCommandSpec {
+                program: "git".into(),
+                argv: vec![
+                    "worktree".into(),
+                    "add".into(),
+                    "--detach".into(),
+                    worktree.path.display().to_string(),
+                    "HEAD".into(),
+                ],
+                cwd: worktree.repository_root.clone(),
+                env: Vec::new(),
+            })
+            .await
+            .map_err(|error| format!("failed to create bakeoff worktree: {error}"))?;
         if status != 0 {
             return Err(format!(
                 "failed to create bakeoff worktree: {}",
@@ -1374,16 +1364,16 @@ impl BakeoffWorktree {
         Ok(worktree)
     }
 
-    fn path_str(&self) -> &str {
+    pub(super) fn path_str(&self) -> &str {
         self.task_path.to_str().unwrap_or("")
     }
 
-    fn task_path(&self) -> &Path {
+    pub(super) fn task_path(&self) -> &Path {
         &self.task_path
     }
 
-    async fn cleanup(&self) {
-        let _ = super::run_managed_command(super::ManagedCommandSpec {
+    pub(super) async fn cleanup(&self) {
+        let _ = super::super::run_managed_command(super::super::ManagedCommandSpec {
             program: "git".into(),
             argv: vec![
                 "worktree".into(),
@@ -1416,7 +1406,7 @@ impl Drop for BakeoffWorktree {
     }
 }
 
-async fn execution_artifacts(
+pub(super) async fn execution_artifacts(
     workspace: &Path,
     response: String,
     verifier: Option<&RuntimeCodingVerifier>,
@@ -1432,8 +1422,8 @@ async fn execution_artifacts(
         .command
         .split_first()
         .ok_or_else(|| "coding verifier command is empty".to_string())?;
-    let passed = match super::run_managed_command_bounded(
-        super::ManagedCommandSpec {
+    let passed = match super::super::run_managed_command_bounded(
+        super::super::ManagedCommandSpec {
             program: program.to_string(),
             argv: args.iter().map(|arg| (*arg).to_string()).collect(),
             cwd: workspace.to_path_buf(),
@@ -1473,7 +1463,7 @@ async fn execution_artifacts(
     Ok(artifacts)
 }
 
-fn read_bounded_verifier_artifact(path: &Path) -> Result<String, String> {
+pub(super) fn read_bounded_verifier_artifact(path: &Path) -> Result<String, String> {
     let metadata = std::fs::metadata(path)
         .map_err(|error| format!("verifier artifact metadata failed: {error}"))?;
     if !metadata.is_file() || metadata.len() > MAX_EXPECTED_OUTPUT_BYTES_PER_TASK as u64 {
@@ -1483,13 +1473,13 @@ fn read_bounded_verifier_artifact(path: &Path) -> Result<String, String> {
         .map_err(|error| format!("verifier artifact must be UTF-8: {error}"))
 }
 
-struct BakeoffSessionGuard {
-    state: DaemonState,
-    parent_id: String,
+pub(super) struct BakeoffSessionGuard {
+    pub(super) state: DaemonState,
+    pub(super) parent_id: String,
 }
 
 impl BakeoffSessionGuard {
-    fn new(state: DaemonState, parent_id: String) -> Self {
+    pub(super) fn new(state: DaemonState, parent_id: String) -> Self {
         Self { state, parent_id }
     }
 }
@@ -1524,7 +1514,7 @@ impl Drop for BakeoffSessionGuard {
     }
 }
 
-fn descendant_session_ids(state: &DaemonState, parent_id: &str) -> HashSet<String> {
+pub(super) fn descendant_session_ids(state: &DaemonState, parent_id: &str) -> HashSet<String> {
     let sessions = lock_recover(&state.sessions, "sessions");
     let mut ids = HashSet::from([parent_id.to_string()]);
     loop {
@@ -1544,7 +1534,7 @@ fn descendant_session_ids(state: &DaemonState, parent_id: &str) -> HashSet<Strin
     }
 }
 
-fn failed_execution_record(
+pub(super) fn failed_execution_record(
     cost: f64,
     tool_calls: Vec<ToolCallTrace>,
     kind: FailureKind,
@@ -1560,7 +1550,7 @@ fn failed_execution_record(
     }
 }
 
-async fn collect_live_evidence(
+pub(super) async fn collect_live_evidence(
     state: &DaemonState,
     parent_id: &str,
 ) -> Result<(f64, Vec<ToolCallTrace>), String> {
@@ -1611,7 +1601,7 @@ async fn collect_live_evidence(
     ))
 }
 
-fn descendant_sessions(state: &DaemonState, parent_id: &str) -> Vec<Arc<LiveSession>> {
+pub(super) fn descendant_sessions(state: &DaemonState, parent_id: &str) -> Vec<Arc<LiveSession>> {
     let sessions = lock_recover(&state.sessions, "sessions");
     let mut ids = BTreeSet::from([parent_id.to_string()]);
     loop {
@@ -1636,7 +1626,7 @@ fn descendant_sessions(state: &DaemonState, parent_id: &str) -> Vec<Arc<LiveSess
         .collect()
 }
 
-fn collect_tool_calls(sessions: &[Arc<LiveSession>]) -> Vec<ToolCallTrace> {
+pub(super) fn collect_tool_calls(sessions: &[Arc<LiveSession>]) -> Vec<ToolCallTrace> {
     let mut seen = BTreeSet::new();
     let mut calls = Vec::new();
     for session in sessions {

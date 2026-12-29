@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-daemon-remote"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Remote side of a Right Suite daemon: the daemon-api v1 HTTPS host for enrolled devices, the blocking rk-link/1 device client and the rk-relay/1 blind relay protocol."
@@ -71,6 +71,8 @@ harness = false
 required-features = ["remote"]
 
 [dev-dependencies]
+# Per-run TLS certificate for the listener tests.
+rcgen = "0.14"
 tempfile = "3"
 
 [package.metadata.rightkit]

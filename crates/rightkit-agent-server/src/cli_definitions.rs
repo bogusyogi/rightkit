@@ -2,13 +2,28 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 
-include!("cli_definitions_command.rs");
-include!("cli_definitions_launch.rs");
-include!("cli_definitions_mcp_plugins.rs");
-include!("cli_definitions_execution_session.rs");
-include!("cli_definitions_remote_recipe.rs");
-include!("cli_definitions_schedule_spec.rs");
-include!("cli_definitions_skills_learning_diag.rs");
+pub use rightkit_agent_engine_cli::schedule_spec::{ScheduleCommand, SpecCommand};
+
+#[path = "cli_definitions_command.rs"]
+mod cli_definitions_command;
+pub use cli_definitions_command::*;
+#[path = "cli_definitions_launch.rs"]
+mod cli_definitions_launch;
+pub use cli_definitions_launch::*;
+#[path = "cli_definitions_mcp_plugins.rs"]
+mod cli_definitions_mcp_plugins;
+pub use cli_definitions_mcp_plugins::*;
+#[path = "cli_definitions_execution_session.rs"]
+mod cli_definitions_execution_session;
+pub use cli_definitions_execution_session::*;
+#[path = "cli_definitions_remote_recipe.rs"]
+mod cli_definitions_remote_recipe;
+pub use cli_definitions_remote_recipe::*;
+#[path = "cli_definitions_schedule_spec.rs"]
+mod cli_definitions_schedule_spec;
+#[path = "cli_definitions_skills_learning_diag.rs"]
+mod cli_definitions_skills_learning_diag;
+pub use cli_definitions_skills_learning_diag::*;
 
 #[path = "command_registry.rs"]
 pub mod command_registry;

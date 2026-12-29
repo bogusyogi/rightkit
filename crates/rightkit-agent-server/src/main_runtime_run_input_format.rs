@@ -1,6 +1,4 @@
-use clap::ValueEnum;
-use rightkit_agent_engine_protocol::TrustEnvelope;
-use serde::{Deserialize, Serialize};
+use super::*;
 
 /// CLI flag selector for the prompt input channel used by `{app} run`.
 /// `text` (default) keeps the existing positional-prompt behavior untouched;
@@ -156,7 +154,10 @@ where
 
 /// Read one physical line without allowing its allocation to exceed protocol
 /// bound, while preserving normal line semantics for existing parser.
-fn read_bounded_line<R: BufRead>(reader: &mut R, output: &mut String) -> Result<usize, String> {
+pub(super) fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    output: &mut String,
+) -> Result<usize, String> {
     let mut total = 0usize;
     let mut bytes = Vec::new();
     loop {

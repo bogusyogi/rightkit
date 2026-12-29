@@ -118,3 +118,28 @@ func TestTheInstallerTemplatesAreComplete(t *testing.T) {
 		t.Error("the main template does not sign the uninstaller:", err)
 	}
 }
+
+// The bundler gets no release key or token, runs none of the app's shell commands, and in CI is never the app's own.
+func TestTheBundlerIsKeptApartFromTheApp(t *testing.T) {
+	got := bundlerEnv([]string{"PATH=p", "AZURE_CLIENT_ID=a", "TAURI_SIGNING_PRIVATE_KEY=k", "Tauri_Signing_Private_Key_Password=k", "CLOUDFLARE_API_TOKEN=c",
+		"RIGHTAPPS_RELEASE_TOKEN=r", "GH_TOKEN=g", "GITHUB_TOKEN=g", "APPLE_API_KEY=x"})
+	if strings.Join(got, " ") != "PATH=p AZURE_CLIENT_ID=a" {
+		t.Errorf("the bundler gets %q", got)
+	}
+	settings, err := tauriSettings("own", "templates")
+	if err != nil || !strings.Contains(string(settings), `"build":{"beforeBuildCommand":"","beforeBundleCommand":""}`) {
+		t.Errorf("%s, %v", settings, err)
+	}
+	project := t.TempDir()
+	t.Setenv("GITHUB_ACTIONS", "true")
+	for _, bad := range []string{"", write(t, filepath.Join(project, "node_modules", "tauri.exe"), "MZ"), t.TempDir()} {
+		t.Setenv(tauriBin, bad)
+		if name, _, err := tauriCommand(project); err == nil {
+			t.Errorf("%q: would run %s", bad, name)
+		}
+	}
+	t.Setenv(tauriBin, write(t, filepath.Join(t.TempDir(), "cargo-tauri.exe"), "MZ"))
+	if name, args, err := tauriCommand(project); err != nil || len(args) != 0 || filepath.Base(name) != "cargo-tauri.exe" {
+		t.Errorf("%s %v: %v", name, args, err)
+	}
+}

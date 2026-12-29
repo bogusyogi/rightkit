@@ -36,40 +36,26 @@
 //! are waited children (a strict zero-child profile should not call `launch`).
 
 pub mod admission;
-pub mod capture_safety;
-pub mod clipboard;
 pub mod control;
 pub mod delivery;
+pub use rightkit_automation_core::{
+    capture_safety, clipboard, events, foreign, json, keys, marker, media_keys, model, platform,
+    png, policy, proof, redact, screen, secret, text_select, uia_text,
+};
 #[cfg(feature = "desktop-context")]
-pub mod desktop;
+pub use rightkit_automation_desktop as desktop;
 pub mod engine;
-pub mod events;
 pub mod focus;
-pub mod foreign;
 pub mod hands;
 pub mod in_app;
 pub mod input_watch;
-pub mod json;
-pub mod keys;
 pub mod lease;
-pub mod marker;
-pub mod media_keys;
-pub mod model;
 pub mod offscreen;
 pub mod owner_view;
 #[cfg(feature = "paths")]
 pub mod paths;
-pub mod platform;
-pub mod png;
-pub mod policy;
-pub mod proof;
-pub mod redact;
-pub mod screen;
 pub mod screen_methods;
-pub mod secret;
 pub mod sensitive;
-pub mod text_select;
-pub mod uia_text;
 pub mod verify;
 
 #[cfg(target_os = "macos")]

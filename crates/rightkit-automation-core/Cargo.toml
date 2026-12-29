@@ -1,0 +1,31 @@
+[package]
+name = "rightkit-automation-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "OS backends and shared types of rightkit-automation: macOS AX and Windows UIA primitives, safety policy, capture and redaction."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["automation", "accessibility", "uia", "desktop", "input"]
+categories = ["os", "accessibility"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = []
+# Windows only: `win::console_helper`, which runs `win::console_tab` in a helper process.
+console-helper = ["dep:rightkit-child-process"]
+# The private per-worker UI Automation instance and checked reads `rightkit-automation-desktop` uses.
+desktop-context = []
+
+[dependencies]
+# The origin a secret may be typed into (`secret::origin_of_url`).
+url = "2.5"
+
+[target.'cfg(windows)'.dependencies]
+rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process", optional = true }
+windows = { workspace = true }
+
+[package.metadata.rightkit]
+continuous = "held-resource"
+continuous_reason = "sleep: fixed settle and key-delay pauses inside one automation action (macos/events.rs, macos/appkit.rs, win/sys.rs); clipboard.rs / win/clip.rs: ClipboardWatcher owns one message-only listener window and its thread, stopped and joined by Drop (a macOS watcher is one polling thread of 100 ms NSPasteboard changeCount reads, stopped and joined by Drop), so none outlives its handle; no other listener, timer or watcher"

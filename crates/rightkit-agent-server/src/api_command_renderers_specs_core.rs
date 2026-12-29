@@ -1,4 +1,6 @@
-fn command_spec_new(
+use super::*;
+
+pub(super) fn command_spec_new(
     state: &DaemonState,
     args: &[String],
     active_session_id: Option<&str>,
@@ -40,7 +42,7 @@ fn command_spec_new(
     ))
 }
 
-fn command_spec_status(state: &DaemonState, spec_id: &str) -> CommandResult {
+pub(super) fn command_spec_status(state: &DaemonState, spec_id: &str) -> CommandResult {
     let store = lock_recover(&state.specs, "state.specs");
     let Some(spec) = store.spec(spec_id) else {
         return command_err(format!("Spec not found: `{spec_id}`"));
@@ -70,7 +72,7 @@ fn command_spec_status(state: &DaemonState, spec_id: &str) -> CommandResult {
     command_ok(output)
 }
 
-fn command_spec_analyze(state: &DaemonState, spec_id: &str) -> CommandResult {
+pub(super) fn command_spec_analyze(state: &DaemonState, spec_id: &str) -> CommandResult {
     let (run, persist_result) = {
         let mut store = lock_recover(&state.specs, "state.specs");
         let Some(spec) = store.spec(spec_id) else {
@@ -118,7 +120,7 @@ fn command_spec_analyze(state: &DaemonState, spec_id: &str) -> CommandResult {
     command_ok(output)
 }
 
-fn command_spec_trace(state: &DaemonState, spec_id: &str) -> CommandResult {
+pub(super) fn command_spec_trace(state: &DaemonState, spec_id: &str) -> CommandResult {
     let store = lock_recover(&state.specs, "state.specs");
     let Some(spec) = store.spec(spec_id) else {
         return command_err(format!("Spec not found: `{spec_id}`"));
@@ -148,7 +150,7 @@ fn command_spec_trace(state: &DaemonState, spec_id: &str) -> CommandResult {
     command_ok(output)
 }
 
-fn command_spec_clarify(state: &DaemonState, spec_id: &str) -> CommandResult {
+pub(super) fn command_spec_clarify(state: &DaemonState, spec_id: &str) -> CommandResult {
     let store = lock_recover(&state.specs, "state.specs");
     let Some(spec) = store.spec(spec_id) else {
         return command_err(format!("Spec not found: `{spec_id}`"));

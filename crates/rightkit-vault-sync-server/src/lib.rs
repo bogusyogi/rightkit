@@ -13,19 +13,13 @@
     clippy::indexing_slicing
 )]
 
-pub mod auth;
-pub mod blobs;
-pub mod crypto;
-pub mod error;
-pub mod ledger;
-pub mod migrations;
+pub use rightkit_vault_sync_server_core::{
+    auth, blobs, crypto, error, ledger, migrations, service, store, webauthn,
+};
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub mod selfhost;
-pub mod service;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
-pub mod store;
-pub mod webauthn;
 
 pub use auth::{
     address_key, authenticate, mint_device_token, valid_name, verify_claim_secret, Principal,
