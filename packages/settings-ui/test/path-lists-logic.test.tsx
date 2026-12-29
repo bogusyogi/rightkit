@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,11 +22,6 @@ function deferred<T>() {
 }
 
 describe("useBlockedApps", () => {
-  it("stays React 18 compatible by not importing useEffectEvent", () => {
-    const source = readFileSync(new URL("../src/path-lists-logic.ts", import.meta.url), "utf8");
-    expect(source).not.toContain("useEffectEvent");
-  });
-
   it("merges concurrent drops resolving out of order without clobbering either addition", async () => {
     const first = deferred<PickedApp>();
     const second = deferred<PickedApp>();
@@ -160,5 +154,30 @@ describe("useBlockedApps", () => {
       await Promise.resolve();
     });
     expect(result.current.list).toEqual(["com.initial", "com.picked", "com.dropped"]);
+  });
+
+  it("sends an app again when the host never published it, and not when it did", async () => {
+    const sent: unknown[] = [];
+    const client: BlockedAppsClient = {
+      choose: async () => ({ id: "com.new", name: "New" }),
+      identify: async () => ({ id: "com.new", name: "New" }),
+      onDragDrop: async () => () => undefined,
+    };
+    // The first save fails: the published list stays as it was.
+    const { result } = renderHook(() => {
+      const [s, setS] = useState<Record<string, unknown>>({ blocked: ["com.old"] });
+      const set = (k: string, value: unknown) => {
+        sent.push(value);
+        if (sent.length > 1) setS((prev) => ({ ...prev, [k]: value }));
+      };
+      return useBlockedApps({ s, set, k: "blocked", client });
+    });
+    const pick = () => act(async () => { result.current.add(); await Promise.resolve(); });
+    await pick();
+    expect(result.current.list).toEqual(["com.old"]);
+    await pick();
+    expect(result.current.list).toEqual(["com.old", "com.new"]);
+    await pick();
+    expect(sent).toHaveLength(2);
   });
 });

@@ -61,10 +61,12 @@ export function useBlockedApps({ s, set, k, client }: {
 
   const commitList = (mutate: (current: readonly string[]) => string[] | null) => {
     const current = workingListRef.current;
-    const next = mutate(current);
+    const { set: write, k: key, published: shape } = latestRef.current;
+    // Nothing to change, but the host never published the last write: send it again, or a failed save could not be retried.
+    const unsaved = current.join("\n") !== asSettingList(shape).join("\n");
+    const next = mutate(current) ?? (unsaved ? [...current] : null);
     if (!next) return;
     workingListRef.current = next;
-    const { set: write, k: key, published: shape } = latestRef.current;
     write(key, listInShapeOf(shape, next));
   };
 

@@ -375,6 +375,20 @@ try {
     assert.equal(document.documentElement.dir, 'rtl');
     clean();
 
+    // A stored language whose catalog cannot load is reported, and the initial one stays.
+    const badRestore = createI18n({ language: { label: 'Language' } }, {
+      persistence: { load: async () => 'ar', save: async () => undefined },
+      loaders: { fr: () => ({ language: { label: 'Langue' } }), ar: async () => { throw new Error('catalog missing'); } },
+      rtlLocales: ['ar'],
+    });
+    const BadRestore = () => {
+      const value = badRestore.useI18n();
+      return h('output', { 'data-testid': 'bad-restore' }, `${value.locale}:${value.error?.message ?? ''}`);
+    };
+    render(h(badRestore.Provider, { initialLocale: 'fr' }, h(BadRestore)));
+    await waitFor(() => assert.equal(screen.getByTestId('bad-restore').textContent, 'fr:catalog missing'));
+    clean();
+
     // Reverse startup order: initialLocale resolves BEFORE restored choice, then restored choice wins.
     const fastInitial = gate();
     const slowRestore = gate();

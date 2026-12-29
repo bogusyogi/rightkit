@@ -237,6 +237,9 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
           if (!hasPersistedSave.current) persistedLocale.current = target;
           if (selection.current !== startGen) return;
           if (target !== initialLocale || !needsInitialLoad) {
+            // Loaded first: a stored language that cannot load is reported and leaves the initial one in place.
+            await load(target);
+            if (!live || selection.current !== startGen) return;
             restoredWins = true;
             const restoreGen = selection.current + 1;
             selection.current = restoreGen;

@@ -87,12 +87,10 @@ pub(crate) fn cron_occurrence_at_minute(
             .try_fold(false, |hit, local| {
                 cron_matches_local_minute(expr, local).map(|m| hit || m)
             })
-    } else if (every_hour || !is_second_occurrence(zone, u, cur_offset)?)
-        && cron_matches_local_minute(expr, u + i64::from(cur_offset))?
-    {
-        Ok(true)
     } else {
-        Ok(false)
+        // The match first: it is the cheap half, and a preview may search a year of minutes.
+        Ok(cron_matches_local_minute(expr, u + i64::from(cur_offset))?
+            && (every_hour || !is_second_occurrence(zone, u, cur_offset)?))
     }
 }
 

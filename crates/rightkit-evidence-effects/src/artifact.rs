@@ -112,6 +112,10 @@ fn publish_no_replace(temp: &Path, target: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
 
+    // The raw call has no long-path handling; the canonical parent carries the `\\?\` prefix.
+    let parent = fs::canonicalize(temp.parent().unwrap_or(temp))?;
+    let temp = parent.join(temp.file_name().unwrap_or_default());
+    let target = parent.join(target.file_name().unwrap_or_default());
     let mut wide_from: Vec<u16> = temp.as_os_str().encode_wide().collect();
     wide_from.push(0);
     let mut wide_to: Vec<u16> = target.as_os_str().encode_wide().collect();
@@ -126,9 +130,29 @@ fn publish_no_replace(temp: &Path, target: &Path) -> io::Result<()> {
 
 #[cfg(not(windows))]
 fn publish_no_replace(temp: &Path, target: &Path) -> io::Result<()> {
-    fs::hard_link(temp, target)?;
-    let _ = fs::remove_file(temp);
-    Ok(())
+    match fs::hard_link(temp, target) {
+        Ok(()) => {
+            let _ = fs::remove_file(temp);
+            Ok(())
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+        Err(_) => reserve_and_rename(temp, target),
+    }
+}
+
+/// For a volume without hard links (exFAT, some network shares): the exclusive create claims the
+/// name, so the rename replaces only the empty file made here.
+#[cfg(not(windows))]
+fn reserve_and_rename(temp: &Path, target: &Path) -> io::Result<()> {
+    drop(
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)?,
+    );
+    fs::rename(temp, target).inspect_err(|_| {
+        let _ = fs::remove_file(target);
+    })
 }
 
 fn validate_path(path: &str) -> Result<(), EffectError> {
@@ -223,6 +247,19 @@ mod tests {
         assert!(record.immutable);
         assert_eq!(fs::read(dir.0.join("req-1/stdout")).unwrap(), payload);
         assert_eq!(fs::read_dir(dir.0.join("req-1")).unwrap().count(), 1);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_volume_without_hard_links_still_publishes_and_never_replaces() {
+        let dir = TestDir::new("no-links");
+        let (temp, target) = (dir.0.join("t"), dir.0.join("out"));
+        fs::write(&temp, b"first").unwrap();
+        reserve_and_rename(&temp, &target).unwrap();
+        fs::write(&temp, b"second").unwrap();
+        let err = reserve_and_rename(&temp, &target).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&target).unwrap(), b"first");
     }
 
     #[test]
