@@ -34,9 +34,7 @@ pub mod raster;
 #[cfg(feature = "redact")]
 pub mod redact;
 #[cfg(test)]
-#[allow(dead_code)] // the core crate's fixtures; this crate uses some of them
-#[path = "../../rightkit-pdf-core/tests/support/fixtures.rs"]
-mod test_fixtures;
+use rightkit_pdf_core::test_fixtures;
 
 // The platform-neutral engine lives in `rightkit-pdf-core`; every path keeps its old name here.
 #[cfg(feature = "edit")]

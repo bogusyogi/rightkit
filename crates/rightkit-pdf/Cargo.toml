@@ -69,6 +69,7 @@ block2 = { version = "0.6.2", optional = true }
 # Test-only: the JSON wire-shape tests in model, inspect and compose (the optional normal
 # dependency of the same name exists only with `edit`).
 [dev-dependencies]
+rightkit-pdf-core = { version = "0.1.0", path = "../rightkit-pdf-core", default-features = false, features = ["test-fixtures"] }
 # The macOS render tests decode PNGs on feature rows where `image` is otherwise off.
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1.0.154"

@@ -23,6 +23,8 @@ forms = []
 optimize = []
 # The font and character-map readers that rightkit-pdf's redaction calls.
 redact = []
+# Hand-built PDF fixtures for the tests of rightkit-pdf.
+test-fixtures = []
 
 [dependencies]
 lopdf = { version = "0.47", default-features = false, features = ["rayon"] }

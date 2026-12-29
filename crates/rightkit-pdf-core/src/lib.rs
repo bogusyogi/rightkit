@@ -36,9 +36,9 @@ pub mod organize;
 #[cfg(feature = "edit")]
 pub mod save;
 pub mod scan;
-#[cfg(test)]
-#[path = "../tests/support/fixtures.rs"]
-mod test_fixtures;
+#[cfg(any(test, feature = "test-fixtures"))]
+#[doc(hidden)]
+pub mod test_fixtures;
 pub mod write;
 
 /// A file with only an owner password opens without one, and every entry that would read it out or

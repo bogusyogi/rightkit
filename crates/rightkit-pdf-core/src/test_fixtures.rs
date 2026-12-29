@@ -8,18 +8,18 @@
 use lopdf::{dictionary, Document, Object, Stream};
 
 #[cfg(feature = "fonts")]
-pub(crate) fn be16(v: u16) -> [u8; 2] {
+pub fn be16(v: u16) -> [u8; 2] {
     v.to_be_bytes()
 }
 #[cfg(feature = "fonts")]
-pub(crate) fn be32(v: u32) -> [u8; 4] {
+pub fn be32(v: u32) -> [u8; 4] {
     v.to_be_bytes()
 }
 
 /// Everything a one-page-PDF fixture needs. `Default` is the common shape: a single base-14
 /// Helvetica `/F1` resource (WinAnsiEncoding, no embedded program), an empty content stream, and
 /// a 612×792 letter `MediaBox` on the page.
-pub(crate) struct PageFixture {
+pub struct PageFixture {
     /// The page's `/Contents` stream object.
     pub content: Stream,
     /// Whether `/Resources /Font` contains the `/F1` Helvetica entry. Tests exercising missing-font
@@ -36,7 +36,7 @@ pub(crate) struct PageFixture {
 
 impl PageFixture {
     /// The common case: `content_ops` as the raw content stream with the standard font and box.
-    pub(crate) fn for_content(content_ops: &[u8]) -> Self {
+    pub fn for_content(content_ops: &[u8]) -> Self {
         Self {
             content: Stream::new(dictionary! {}, content_ops.to_vec()),
             helvetica_f1: true,
@@ -48,7 +48,7 @@ impl PageFixture {
 }
 
 /// Assemble a minimal one-page `Document` from a [`PageFixture`].
-pub(crate) fn one_page_pdf(fx: PageFixture) -> Document {
+pub fn one_page_pdf(fx: PageFixture) -> Document {
     let mut doc = Document::with_version("1.7");
     let pages_id = doc.new_object_id();
 
@@ -118,7 +118,7 @@ pub(crate) fn one_page_pdf(fx: PageFixture) -> Document {
 /// With `indirect_array` the page's `/Contents` is an *indirect reference to an array* of the
 /// streams (the shape `uscis-i9.pdf` uses); otherwise it is a direct array (or a single stream
 /// reference for one stream).
-pub(crate) fn custom_page_pdf(
+pub fn custom_page_pdf(
     fonts: impl FnOnce(&mut Document) -> Vec<(&'static str, lopdf::ObjectId)>,
     streams: &[&[u8]],
     indirect_array: bool,
@@ -168,7 +168,7 @@ pub(crate) fn custom_page_pdf(
 }
 
 /// Non-embedded Helvetica with WinAnsiEncoding (widths come from the Standard-14 table).
-pub(crate) fn helvetica_font(doc: &mut Document) -> lopdf::ObjectId {
+pub fn helvetica_font(doc: &mut Document) -> lopdf::ObjectId {
     doc.add_object(dictionary! {
         "Type" => "Font",
         "Subtype" => "Type1",
@@ -180,7 +180,7 @@ pub(crate) fn helvetica_font(doc: &mut Document) -> lopdf::ObjectId {
 /// An embedded-subset-style simple Type1 font: `/FirstChar`, `/Widths`, a descriptor naming a
 /// `/FontFile` with a `/CharSet` of the letters, digits and space it holds, and the given `/Encoding`
 /// (omitted when `None`) and `ToUnicode` CMap source.
-pub(crate) fn subset_type1_font(
+pub fn subset_type1_font(
     doc: &mut Document,
     first_char: i64,
     widths: &[i64],
@@ -223,7 +223,7 @@ pub(crate) fn subset_type1_font(
 }
 
 /// `/Encoding` dictionary with `/Differences` and, optionally, `/BaseEncoding` and `/Type`.
-pub(crate) fn differences_encoding(
+pub fn differences_encoding(
     base: Option<&str>,
     typed: bool,
     differences: Vec<Object>,
@@ -239,7 +239,7 @@ pub(crate) fn differences_encoding(
 }
 
 /// A `ToUnicode` CMap mapping each `(code, char)` through `beginbfchar`, `width` bytes per code.
-pub(crate) fn to_unicode_cmap(width: usize, pairs: &[(u32, char)]) -> String {
+pub fn to_unicode_cmap(width: usize, pairs: &[(u32, char)]) -> String {
     let mut out = String::from(
         "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
          1 begincodespacerange <00> <FF> endcodespacerange\n",
@@ -260,7 +260,7 @@ pub(crate) fn to_unicode_cmap(width: usize, pairs: &[(u32, char)]) -> String {
 /// A standards-shaped single-byte `ToUnicode` CMap (CIDSystemInfo, CMapName, codespace, `bfchar`,
 /// `defineresource`): the form the PDF library's strict CMap parser accepts, which simple-font
 /// decoding goes through when a font has no `/Encoding`.
-pub(crate) fn strict_to_unicode_cmap(pairs: &[(u32, char)]) -> String {
+pub fn strict_to_unicode_cmap(pairs: &[(u32, char)]) -> String {
     let mut out = String::from(
         "/CIDInit /ProcSet findresource begin\n\
          12 dict begin\n\
@@ -283,7 +283,7 @@ pub(crate) fn strict_to_unicode_cmap(pairs: &[(u32, char)]) -> String {
 /// A Type0 `Identity-H` font with explicit `/W` widths (`(cid, width)`) and a `ToUnicode` CMap
 /// over `mapped`; the descendant carries no font program (inspection and composition read only
 /// the dictionaries).
-pub(crate) fn identity_h_font(
+pub fn identity_h_font(
     doc: &mut Document,
     widths: &[(u32, i64)],
     mapped: &[(u32, char)],
@@ -292,7 +292,7 @@ pub(crate) fn identity_h_font(
 }
 
 /// [`identity_h_font`] with a caller-written `ToUnicode` CMap source (for `bfrange` forms).
-pub(crate) fn identity_h_font_with_cmap(
+pub fn identity_h_font_with_cmap(
     doc: &mut Document,
     widths: &[(u32, i64)],
     cmap_source: String,
@@ -327,7 +327,7 @@ pub(crate) fn identity_h_font_with_cmap(
 }
 
 /// A `ToUnicode` CMap with the given raw body between its codespace range and `endcmap`.
-pub(crate) fn raw_to_unicode_cmap(body: &str) -> String {
+pub fn raw_to_unicode_cmap(body: &str) -> String {
     format!(
         "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
          1 begincodespacerange <0000> <FFFF> endcodespacerange\n{body}\nendcmap end end\n"
@@ -337,7 +337,7 @@ pub(crate) fn raw_to_unicode_cmap(body: &str) -> String {
 /// A TeX-style subset font: lowercase letters at their ASCII codes (width 500) and, when
 /// `space_glyph`, a real `space` glyph at code 32 (width 250). Without it the font has no space
 /// at all, so word gaps can only be `TJ` adjustments. Codes are defined by `/Differences` alone.
-pub(crate) fn tex_style_font(doc: &mut Document, space_glyph: bool) -> lopdf::ObjectId {
+pub fn tex_style_font(doc: &mut Document, space_glyph: bool) -> lopdf::ObjectId {
     let mut differences = Vec::new();
     if space_glyph {
         differences.push(Object::Integer(32));
@@ -360,7 +360,7 @@ pub(crate) fn tex_style_font(doc: &mut Document, space_glyph: bool) -> lopdf::Ob
 
 /// A subset font whose `/Differences` make **code 32 the letter `x`** (97 and 98 are `a` and `b`),
 /// every listed code 500 wide. Word spacing follows the code, so `Tw` applies to this "letter".
-pub(crate) fn code_32_letter_font(doc: &mut Document) -> lopdf::ObjectId {
+pub fn code_32_letter_font(doc: &mut Document) -> lopdf::ObjectId {
     let encoding = differences_encoding(
         None,
         true,
@@ -380,7 +380,7 @@ pub(crate) fn code_32_letter_font(doc: &mut Document) -> lopdf::ObjectId {
 
 /// A subset font with its **space at code 5** (250 wide), `a` and `b` at 97 and 98 (500 wide).
 /// Code 32 is not in the font, so `Tw` applies to no glyph of it.
-pub(crate) fn code_5_space_font(doc: &mut Document) -> lopdf::ObjectId {
+pub fn code_5_space_font(doc: &mut Document) -> lopdf::ObjectId {
     let encoding = differences_encoding(
         None,
         true,
@@ -404,7 +404,7 @@ pub(crate) fn code_5_space_font(doc: &mut Document) -> lopdf::ObjectId {
 
 /// A one-page document whose page has **no `/Resources`**: the `/Pages` node carries them
 /// (`/Font /F1` Helvetica and `/XObject /Im1`), and the page inherits them.
-pub(crate) fn inherited_resources_pdf(content: &[u8]) -> Document {
+pub fn inherited_resources_pdf(content: &[u8]) -> Document {
     let mut doc = Document::with_version("1.7");
     let pages_id = doc.new_object_id();
     let font = helvetica_font(&mut doc);
@@ -451,7 +451,7 @@ pub(crate) fn inherited_resources_pdf(content: &[u8]) -> Document {
 }
 
 /// One page set in the TeX-style font `/F1`; `content` is the raw content stream.
-pub(crate) fn tex_style_pdf(space_glyph: bool, content: &[u8]) -> Document {
+pub fn tex_style_pdf(space_glyph: bool, content: &[u8]) -> Document {
     custom_page_pdf(
         |d| vec![("F1", tex_style_font(d, space_glyph))],
         &[content],
@@ -460,19 +460,19 @@ pub(crate) fn tex_style_pdf(space_glyph: bool, content: &[u8]) -> Document {
 }
 
 /// The standard one-page fixture: `content_ops` content, `/F1` Helvetica, 612×792.
-pub(crate) fn build_one_page_pdf(content_ops: &[u8]) -> Document {
+pub fn build_one_page_pdf(content_ops: &[u8]) -> Document {
     one_page_pdf(PageFixture::for_content(content_ops))
 }
 
 /// Same fixture serialized to bytes (for save-path tests that need on-disk form).
 #[cfg(feature = "edit")]
-pub(crate) fn build_one_page_pdf_bytes(content_ops: &[u8]) -> Vec<u8> {
+pub fn build_one_page_pdf_bytes(content_ops: &[u8]) -> Vec<u8> {
     pdf_bytes(&build_one_page_pdf(content_ops))
 }
 
 /// Serialize a fixture document the way every caller previously inlined.
 #[cfg(feature = "edit")]
-pub(crate) fn pdf_bytes(doc: &Document) -> Vec<u8> {
+pub fn pdf_bytes(doc: &Document) -> Vec<u8> {
     let mut doc = doc.clone();
     let mut out = Vec::new();
     doc.save_to(&mut out).expect("fixture PDF must save");
@@ -484,7 +484,7 @@ pub(crate) fn pdf_bytes(doc: &Document) -> Vec<u8> {
 /// `ttf-parser`) silently miss an out-of-order table — this was the source of a real bug where
 /// `subsetter::subset` saw no `glyf`/`CFF`/`CFF2` table and returned `UnknownKind`.
 #[cfg(feature = "fonts")]
-pub(crate) fn build_sfnt(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
+pub fn build_sfnt(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     let mut tables = tables.to_vec();
     tables.sort_by_key(|(tag, _)| *tag);
     let tables = &tables[..];
@@ -531,7 +531,7 @@ pub(crate) fn build_sfnt(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
 /// honors the `fsType` restriction bits when `version >= 2`, and `Table::parse` requires
 /// `data.len() >= 96` — a shorter or v0 table silently reports everything allowed.
 #[cfg(feature = "fonts")]
-pub(crate) fn build_test_ttf(fs_type: u16, chars: &[(char, u16)], advance: u16) -> Vec<u8> {
+pub fn build_test_ttf(fs_type: u16, chars: &[(char, u16)], advance: u16) -> Vec<u8> {
     let num_glyphs = chars.iter().map(|(_, g)| *g).max().unwrap_or(0) + 1;
 
     // --- head (54 bytes) ---
@@ -728,7 +728,7 @@ pub(crate) fn build_test_ttf(fs_type: u16, chars: &[(char, u16)], advance: u16) 
 }
 
 /// One 72x72 pt page painting one image XObject over the whole page.
-pub(crate) fn scan_doc(
+pub fn scan_doc(
     content: &[u8],
     image: Stream,
     extras: Vec<(&'static str, Object)>,
@@ -761,7 +761,7 @@ pub(crate) fn scan_doc(
     doc
 }
 
-pub(crate) fn gray_2x2() -> Stream {
+pub fn gray_2x2() -> Stream {
     Stream::new(
         dictionary! {
             "Type" => "XObject",
