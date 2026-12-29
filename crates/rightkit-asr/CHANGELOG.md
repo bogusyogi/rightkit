@@ -7,6 +7,12 @@ version is `0.x`, a minor bump may carry breaking changes.
 
 - **Breaking**: `kws`, `kws_ffi` and `static_ort` moved to the new `rightkit-kws` crate and are re-exported under the same paths. Fallible `kws` calls now return `rightkit_kws::Error`; `?` into `rightkit_asr::Result` still works. Not compiled.
 
+## 0.6.2
+
+- Restored: Parakeet detokenisation drops `um` as well as `uh` again, as before faf28ba7d4. A caller that knows the speech is not English keeps it with the new `DetokPolicy::keep_um` field. Written without compiling.
+
+- A CoreML Parakeet bundle that declares a language other than English keeps `um` (`DetokPolicy::for_language`). A bundle with no declared language, and every caller that passes `canonical_rust()` without a language, removes it as in October. Written without compiling.
+
 ## 0.6.1
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.

@@ -458,9 +458,7 @@ pub(crate) fn estimate(
             model,
             history,
             firing,
-            posterior_start,
-            window_start,
-            window_end,
+            [posterior_start, window_start, window_end],
             batching,
             math,
         )?;
@@ -570,14 +568,11 @@ pub(crate) fn estimate(
 
 /// Joiner log-probabilities: context 0 over `[posterior_start, end)`, then each later
 /// context `k` (after `k` keyword tokens) over `[start, end)`, row-major `[rows, vocab]`.
-#[allow(clippy::too_many_arguments)] // one call site; the window bounds are its inputs
 fn joiner_window(
     model: &mut Zipformer2Transducer,
     history: &OnsetHistory,
     firing: &Firing<'_>,
-    posterior_start: i32,
-    start: i32,
-    end: i32,
+    [posterior_start, start, end]: [i32; 3],
     batching: JoinerBatching,
     math: Math,
 ) -> Result<Vec<f32>> {

@@ -156,7 +156,7 @@ fn watch<A: QaApp>(app: u32, recovery: &Recovery) -> Result<(), String> {
         wait_until_gone(&app)?;
     }
     guard_restarted_apps(recovery, NEXT_APP_WAIT, &live_app_runs::<A>)?;
-    if !recovery.pending() {
+    if !recovery.pending() || recovery.live_app_was_used() {
         return Ok(());
     }
     if live_app_runs::<A>()? {
@@ -180,7 +180,12 @@ fn guard_restarted_apps(
     live_app_runs: &dyn Fn() -> Result<bool, String>,
 ) -> Result<(), String> {
     let mut deadline = Instant::now() + wait;
-    while recovery.restart_asked() && Instant::now() < deadline && !live_app_runs()? {
+    while recovery.restart_asked() && Instant::now() < deadline {
+        if live_app_runs()? {
+            // The normal app might already be gone by the next check.
+            recovery.live_app_used()?;
+            break;
+        }
         let offered = recovery.offered_app().and_then(NonZeroU32::new);
         let next = match offered {
             Some(pid) => AdoptedIdentity::capture(pid).map_err(|error| error.to_string())?,
@@ -311,6 +316,25 @@ mod tests {
     static READY_CALLS: AtomicUsize = AtomicUsize::new(0);
     static HOLDS: AtomicUsize = AtomicUsize::new(0);
     static READY_REFUSES: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn normal_use_during_a_restart_blocks_restore_even_after_the_app_exits() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = super::Recovery::new(root.path().join("recovery"));
+        drop(recovery.guard_lock().unwrap());
+        let live = root.path().join("app");
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &|_| None)
+            .unwrap();
+        recovery.ask_restart().unwrap();
+        std::fs::create_dir(&live).unwrap();
+        std::fs::write(live.join("work"), b"normal").unwrap();
+        super::guard_restarted_apps(&recovery, super::NEXT_APP_WAIT, &|| Ok(true)).unwrap();
+        assert!(!recovery.restart_asked());
+        assert!(recovery.restore("k", false, &|_| None).is_err());
+        assert_eq!(std::fs::read(live.join("work")).unwrap(), b"normal");
+        assert!(recovery.pending());
+    }
 
     struct Probe;
 

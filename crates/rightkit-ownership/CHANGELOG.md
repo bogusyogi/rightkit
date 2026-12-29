@@ -3,6 +3,7 @@
 ## 0.4.13
 
 - Added `tests/fixtures/appkit-autorelease/**` to package `include` so packaged unit tests carry the fixtures embedded by `src/autorelease.rs`.
+- The embedded catalog no longer lists `@rightkit/ci`, which left the repository. (bogusyogi/rightkit#2960)
 
 ## 0.4.12
 

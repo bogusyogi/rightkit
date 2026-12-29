@@ -33,7 +33,7 @@
 //! ```
 //!
 //! ```text
-//! Options: --suite-root <abs path> (else RIGHTKIT_SUITE_ROOT / per-user default, fail-closed),
+//! Options: --suite-root <abs path> (else the per-user default, fail-closed; `qa open` passes it to the app),
 //!          --journal <file> (content-free JSONL of started/denied/settled).
 //! Exit: 0 ok, 1 tool error, 2 usage, 3 refused (exposure, allowlist, admission).
 //! ```

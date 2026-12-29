@@ -13,7 +13,7 @@ pub use service::live;
     feature = "service",
     any(windows, target_os = "macos", target_os = "linux")
 ))]
-pub use service::{admit_dev_entry, isolated_engine};
+pub use service::{admit_dev_entry, isolated_engine, session_suite};
 #[cfg(feature = "service")]
 pub use service::{builder, owner_session, CommandError, Control, OwnerSession};
 
