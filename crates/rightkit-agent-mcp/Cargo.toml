@@ -14,7 +14,7 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 [package.metadata.rightkit]
 
 [dependencies]
-rightkit-mcp-core = { version = "0.12.0", path = "../rightkit-mcp-core" }
+rightkit-mcp-core = { version = "0.11.3", path = "../rightkit-mcp-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 url = "2"

@@ -1,7 +1,7 @@
 # Changelog
 
-## 0.12.0
-- Split into `rightkit-mcp-core` 0.12.0 and `rightkit-agent-mcp` 0.1.0. This crate re-exports both, so paths and feature names are unchanged.
+## 0.11.3
+- Split into `rightkit-mcp-core` 0.11.3 and `rightkit-agent-mcp` 0.1.0. This crate re-exports both, so paths and feature names are unchanged.
 ## 0.11.2
 
 - Replace the `Notify` wakeup in `SharedMcpPool` with a retained `tokio::sync::watch` completion channel subscribed under the in-flight map lock, and release the flight via a drop guard if the leader is cancelled, preventing lost wakeups and hung followers during concurrent MCP startup.

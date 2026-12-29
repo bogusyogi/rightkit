@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mcp-core"
-version = "0.12.0"
+version = "0.11.3"
 edition = "2021"
 rust-version = "1.98.0"
 description = "MCP client (stdio and streamable HTTP, trust gate, pool, OAuth hook) and server host (stdio and loopback HTTP, per-tool admission). Apps use it through rightkit-mcp."
