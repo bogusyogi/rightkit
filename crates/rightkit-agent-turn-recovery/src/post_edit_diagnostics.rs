@@ -95,10 +95,7 @@ fn blank_jsonc_extras(text: &str) -> String {
 }
 
 /// Strict JSON parse of `text`, or a comment- and trailing-comma-tolerant one for the files that allow them.
-pub fn parse_json_text(
-    path: &Path,
-    text: &str,
-) -> Result<serde_json::Value, serde_json::Error> {
+pub fn parse_json_text(path: &Path, text: &str) -> Result<serde_json::Value, serde_json::Error> {
     if is_jsonc_path(path) {
         serde_json::from_str(&blank_jsonc_extras(text))
     } else {

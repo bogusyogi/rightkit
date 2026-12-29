@@ -476,9 +476,7 @@ fn resolve_in_workspace(workspace_root: &Path, path: &Path) -> PathBuf {
 /// ignored — findings are attributed to the queried path, exactly like the
 /// existing post-edit diagnostics seam.
 #[cfg(feature = "host")]
-pub fn parse_lsp_finding_line(
-    line: &str,
-) -> Option<(FindingRange, FindingSeverity, String)> {
+pub fn parse_lsp_finding_line(line: &str) -> Option<(FindingRange, FindingSeverity, String)> {
     let (head, tail) = line.split_once(" severity=")?;
     let (severity_token, message) = tail.split_once(char::is_whitespace).unwrap_or((tail, ""));
     let severity = FindingSeverity::from_lsp(severity_token.trim().parse().ok()?)?;

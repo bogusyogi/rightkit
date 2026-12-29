@@ -42,17 +42,17 @@ pub use context_fold::{
     FoldedTrajectory,
 };
 pub use default_compaction::CompactionModelRouteResolver;
+pub use default_compaction::CompactionModelRouteResolver;
 pub use image_eviction::{
     prepare_image_history, prepare_image_history_with_accounting, ImageAccountingBasis,
     ImageBudgetEvidence, ImageBudgetPolicy, ImageProviderProfile, ImageRequestAccounting,
     PreparedImageHistory, IMAGE_HISTORY_RECLAIM_TARGET_BYTES, IMAGE_HISTORY_TRIGGER_BYTES,
 };
 pub use llm::{CacheRetention, LlmClient, LlmRequestMetadata, LlmResponse, ScriptedLlm};
+pub use outcome::CompactionOutcome;
 pub use tool_result_store::{read_tool_result, ToolResultStore};
 pub use transcript::Transcript;
 pub use usage::{ModelPrices, UsageAccount};
-pub use default_compaction::CompactionModelRouteResolver;
-pub use outcome::CompactionOutcome;
 
 #[cfg(test)]
 mod tests {

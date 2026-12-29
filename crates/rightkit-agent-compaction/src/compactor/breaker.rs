@@ -9,7 +9,6 @@
 //
 // submodule.
 
-
 /// Typed failure taxonomy for durable compaction.  Only a summarizer that
 /// made no progress is evidence that the summarizer itself is unhealthy.
 use super::*;

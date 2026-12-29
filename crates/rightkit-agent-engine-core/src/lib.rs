@@ -16,50 +16,50 @@
 //! compaction, and emits events through the conduit. The LLM is abstracted behind the
 //! [`LlmClient`] trait so the loop is testable without a network.
 
-pub use rightkit_agent_turn_recovery::adapt_consumer;
-pub use rightkit_agent_turn_recovery::agents;
-pub(crate) use rightkit_agent_turn_recovery::approval_effects;
-pub use rightkit_agent_turn_recovery::assurance_broker;
-pub use rightkit_agent_turn_recovery::cache;
 pub use rightkit_agent_compaction::compaction_archive;
 pub use rightkit_agent_compaction::compaction_coordinator;
 pub use rightkit_agent_compaction::compaction_policy;
 pub use rightkit_agent_compaction::compaction_tuning;
 pub use rightkit_agent_compaction::compactor;
+pub use rightkit_agent_turn_recovery::adapt_consumer;
+pub use rightkit_agent_turn_recovery::agents;
+pub(crate) use rightkit_agent_turn_recovery::approval_effects;
+pub use rightkit_agent_turn_recovery::assurance_broker;
+pub use rightkit_agent_turn_recovery::cache;
 pub use rightkit_agent_turn_recovery::completion_gate;
 pub mod conduit;
-pub use rightkit_agent_compaction::context_fold;
-pub use rightkit_agent_turn_recovery::credential_request;
-pub(crate) use rightkit_agent_compaction::default_compaction;
 pub use default_compaction::CompactionModelRouteResolver;
+pub use rightkit_agent_compaction::context_fold;
+pub(crate) use rightkit_agent_compaction::default_compaction;
+pub use rightkit_agent_turn_recovery::credential_request;
 pub mod engine;
+pub use rightkit_agent_compaction::host_options;
+pub use rightkit_agent_compaction::image_eviction;
+pub use rightkit_agent_compaction::llm;
+pub use rightkit_agent_compaction::pinned_context;
+pub use rightkit_agent_compaction::prompt_cache_break;
+pub use rightkit_agent_compaction::provider_turn_boundary;
+pub use rightkit_agent_compaction::secret_redaction;
+pub use rightkit_agent_compaction::session_state_summary;
 pub use rightkit_agent_turn_recovery::failure;
 pub use rightkit_agent_turn_recovery::file_collision;
 pub(crate) use rightkit_agent_turn_recovery::goal_continuation;
 pub use rightkit_agent_turn_recovery::goal_state;
 pub use rightkit_agent_turn_recovery::guardian;
-pub use rightkit_agent_compaction::host_options;
-pub use rightkit_agent_compaction::image_eviction;
 pub use rightkit_agent_turn_recovery::kinds;
 pub use rightkit_agent_turn_recovery::lineage_budget;
-pub use rightkit_agent_compaction::llm;
 pub use rightkit_agent_turn_recovery::mop;
 pub use rightkit_agent_turn_recovery::mutation_diagnostics;
 pub use rightkit_agent_turn_recovery::overflow_recovery;
-pub use rightkit_agent_compaction::pinned_context;
 pub use rightkit_agent_turn_recovery::post_edit;
 pub(crate) use rightkit_agent_turn_recovery::post_edit_diagnostics;
 pub(crate) use rightkit_agent_turn_recovery::post_turn_gate;
-pub use rightkit_agent_compaction::prompt_cache_break;
-pub use rightkit_agent_compaction::provider_turn_boundary;
 pub use rightkit_agent_turn_recovery::read_cache;
 pub use rightkit_agent_turn_recovery::run_changes;
 pub use rightkit_agent_turn_recovery::run_origin;
 pub(crate) use rightkit_agent_turn_recovery::runtime_middleware_plumbing;
-pub use rightkit_agent_compaction::secret_redaction;
 pub use rightkit_agent_turn_recovery::self_review;
 pub use rightkit_agent_turn_recovery::sentinel_client;
-pub use rightkit_agent_compaction::session_state_summary;
 pub(crate) use rightkit_agent_turn_recovery::skill_plumbing;
 pub(crate) use rightkit_agent_turn_recovery::stall_strategy;
 pub use rightkit_agent_turn_recovery::tool_await;
@@ -88,11 +88,11 @@ pub mod admission_trace {
     }
 }
 pub mod tool_output_stream;
-pub(crate) use rightkit_agent_turn_recovery::tool_policy;
 pub use rightkit_agent_compaction::tool_result_store;
 pub use rightkit_agent_compaction::transcript;
-pub(crate) use rightkit_agent_turn_recovery::transcript_plumbing;
 pub use rightkit_agent_compaction::usage;
+pub(crate) use rightkit_agent_turn_recovery::tool_policy;
+pub(crate) use rightkit_agent_turn_recovery::transcript_plumbing;
 pub use rightkit_agent_turn_recovery::verify_fanout;
 
 /// How the goal reminder the engine appends to each request starts. A reader looking for the

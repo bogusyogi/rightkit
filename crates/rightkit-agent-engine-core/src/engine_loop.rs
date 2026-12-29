@@ -1665,7 +1665,6 @@ impl SessionEngine {
         self.attempt_budget_exhaustion_summary(&sid, session_span_id.as_deref())
             .await
     }
-
 }
 
 /// Bounded re-asks after a provider completion that carried no visible text and

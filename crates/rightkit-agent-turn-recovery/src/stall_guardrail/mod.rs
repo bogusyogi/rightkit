@@ -114,4 +114,3 @@ fn severity_for_count(count: u32) -> StallSeverity {
         StallSeverity::Allow
     }
 }
-

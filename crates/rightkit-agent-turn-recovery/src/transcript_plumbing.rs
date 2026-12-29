@@ -16,10 +16,7 @@ pub struct PendingViewImage {
 
 /// The images a tool handed over. Only the result's image field counts: its text can hold
 /// anything a page, a file or a program printed.
-pub fn extract_view_images(
-    tool_call_id: &str,
-    result: &ToolResult,
-) -> Vec<PendingViewImage> {
+pub fn extract_view_images(tool_call_id: &str, result: &ToolResult) -> Vec<PendingViewImage> {
     result
         .image_data_urls
         .iter()

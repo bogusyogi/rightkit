@@ -96,11 +96,11 @@ pub(crate) mod iteration_budget;
 pub(crate) use rightkit_agent_turn_recovery::loop_detector_config;
 #[path = "engine_session_controls.rs"]
 mod session_controls;
-use rightkit_agent_turn_recovery::tool_loop_idempotency;
 use config::normalize_mcp_channel;
 pub use config::SessionEngineConfig;
 pub use loop_detector_config::LoopDetectorConfig;
 pub use prompt_cache_plumbing::WarmStartPolicy;
+use rightkit_agent_turn_recovery::tool_loop_idempotency;
 pub use session_controls::retire_session_compaction_state;
 pub(crate) use tool_loop_idempotency::IdempotencyAxis;
 #[path = "engine_composition.rs"]

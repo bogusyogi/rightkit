@@ -311,10 +311,7 @@ pub fn find_python_project_root(file: &Path, workspace_root: &Path) -> PathBuf {
 /// everywhere), then the workspace root's, then a provisioned real
 /// `python`/`py` (Windows) or `python3`/`python` (POSIX) on the search path.
 /// No interpreter is ever installed or guessed.
-pub fn resolve_python_interpreter(
-    project_root: &Path,
-    workspace_root: &Path,
-) -> Option<PathBuf> {
+pub fn resolve_python_interpreter(project_root: &Path, workspace_root: &Path) -> Option<PathBuf> {
     let mut roots = vec![project_root.to_path_buf()];
     if workspace_root != project_root {
         roots.push(workspace_root.to_path_buf());

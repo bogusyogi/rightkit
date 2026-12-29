@@ -4,7 +4,6 @@
 // submodule: reduces the parent `compactor.rs` from ~393
 // lines to under 400 by moving the partition predicate helpers here.
 
-
 /// `true` for messages marked `pinned` -- always preserved verbatim.
 use super::*;
 
@@ -38,9 +37,7 @@ pub fn extract_prior_summary(transcript: &Transcript) -> Option<String> {
 /// masking or pruning can replace/elide their content.  The full message is
 /// retained because the structured id/content record alone is not enough to
 /// independently inject the obligation back into a rebuilt context.
-pub fn collect_open_obligation_messages(
-    messages: &[TranscriptMessage],
-) -> Vec<TranscriptMessage> {
+pub fn collect_open_obligation_messages(messages: &[TranscriptMessage]) -> Vec<TranscriptMessage> {
     messages
         .iter()
         .filter(|message| is_open_obligation_message(message))
@@ -322,10 +319,7 @@ pub fn preserved_tool_block_indices(
 
 /// Index of the latest user message before the `keep_from` boundary, so the
 /// compaction keeps at least one user anchor.
-pub fn latest_user_index_before(
-    messages: &[TranscriptMessage],
-    keep_from: usize,
-) -> Option<usize> {
+pub fn latest_user_index_before(messages: &[TranscriptMessage], keep_from: usize) -> Option<usize> {
     messages[..keep_from.min(messages.len())]
         .iter()
         .rposition(|message| {

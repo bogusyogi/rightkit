@@ -6,7 +6,6 @@
 // source was located there (#70); this remains implemented from the book's
 // prose description, not read from source.
 
-
 /// Failure-relevant state captured before summarization/federation/storage.
 use super::*;
 
@@ -171,7 +170,8 @@ pub struct PendingRetry {
     pub decision: Option<PendingCompactionDecisionV1>,
 }
 
-pub(super) fn retry_ledger() -> &'static std::sync::Mutex<std::collections::HashMap<String, PendingRetry>> {
+pub(super) fn retry_ledger(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, PendingRetry>> {
     static LEDGER: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, PendingRetry>>,
     > = std::sync::OnceLock::new();
@@ -187,10 +187,7 @@ pub fn pending_retry_exists(session_id: &str) -> bool {
         .is_some()
 }
 
-pub fn pending_retry_wake_eligible(
-    session_id: &str,
-    current: &CompactionSnapshotV1,
-) -> bool {
+pub fn pending_retry_wake_eligible(session_id: &str, current: &CompactionSnapshotV1) -> bool {
     retry_ledger()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

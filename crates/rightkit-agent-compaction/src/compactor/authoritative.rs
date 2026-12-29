@@ -50,7 +50,9 @@ pub struct PreparedAuthoritativeCompaction {
 /// in that prefix), and any message carrying an explicit open-obligation
 /// marker -- mirroring the `TagAwarePruner` doc contract in
 /// `compactor_cheap_prune.rs`.
-pub(super) fn collect_always_keep_ids(messages: &[TranscriptMessage]) -> std::collections::HashSet<String> {
+pub(super) fn collect_always_keep_ids(
+    messages: &[TranscriptMessage],
+) -> std::collections::HashSet<String> {
     let mut ids = std::collections::HashSet::new();
     let mut first_user: Option<&str> = None;
     let mut last_user: Option<&str> = None;
@@ -131,7 +133,10 @@ pub fn collect_open_obligations(messages: &[TranscriptMessage]) -> Vec<Obligatio
 /// exists for (the obligation silently vanished from the summary) without
 /// pretending to validate semantic equivalence the summarizer never
 /// promised.
-pub(super) fn summary_retains_all_obligations(summary: &str, obligations: &[ObligationRecord]) -> bool {
+pub(super) fn summary_retains_all_obligations(
+    summary: &str,
+    obligations: &[ObligationRecord],
+) -> bool {
     // `tool-1` is not named by `tool-10`, and an obligation without text is kept by its id alone.
     let names = |id: &str| {
         let part =

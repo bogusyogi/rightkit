@@ -27,11 +27,11 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use serde::Deserialize;
 use serde::Serialize;
 use std::cmp::Ordering;
-use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 use std::collections::HashSet;
-use serde::Deserialize;
+use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 
 mod format;
 pub use format::*;
