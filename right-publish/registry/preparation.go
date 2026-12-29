@@ -14,11 +14,18 @@ import (
 // uploads or include crates outside the requested set.
 func nextPackages(todo []Crate) []Crate {
 	pending := map[string]bool{}
+	// A dev link has no upload order and can point either way. Keep both
+	// endpoints out of the same package command, just as when packing singly.
+	devOfPending := map[string]bool{}
+	included := func(name string) bool { return pending[name] }
 	for i, c := range todo {
-		if slices.ContainsFunc(c.needs, func(name string) bool { return pending[name] }) {
+		if devOfPending[c.Name] || slices.ContainsFunc(c.needs, included) || slices.ContainsFunc(c.dev, included) {
 			return todo[:i]
 		}
 		pending[c.Name] = true
+		for _, dev := range c.dev {
+			devOfPending[dev] = true
+		}
 	}
 	return todo
 }
