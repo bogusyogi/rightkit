@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Check the original Windows editor when the clipboard receipt is missing. In platform mode, require attributable text before sending Enter. Preserve the existing paste-only receipt path for terminals without a readback channel.
+
 ## 0.4.4
 
 - With `use_platform_paste_confirmation()`, allow ordinary paste into a field macOS or Windows cannot confirm is not a password field when target checks pass. Keep positive secure-field refusals and strict send checks. Preserve native Windows focus proof when optional element identity is unavailable.
