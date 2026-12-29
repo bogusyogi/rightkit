@@ -151,7 +151,7 @@ fn c_string(text: &str) -> Result<CString, MpvError> {
     CString::new(text).map_err(|_| MpvError::Refused("text holds a NUL".into()))
 }
 
-/// The words of a command built by [`ipc`] or [`control_command`], as libmpv takes them.
+/// The words of a command built by [`ipc`] or [`control_commands`], as libmpv takes them.
 fn words(command: &Value) -> Result<Vec<String>, MpvError> {
     command
         .as_array()
@@ -567,8 +567,12 @@ mod tests {
 
     #[test]
     fn commands_become_words() {
-        let seek = control_command(Control::SeekRelative(-10.0)).expect("a finite seek");
-        assert_eq!(words(&seek).expect("words"), ["seek", "-10.0", "relative"]);
+        let seek = control_commands(Control::SeekRelative(-10.0)).expect("a finite seek");
+        assert_eq!(seek.len(), 1);
+        assert_eq!(
+            words(&seek[0]).expect("words"),
+            ["seek", "-10.0", "relative"]
+        );
         let pause = ipc::set_property("pause", json!(true));
         assert_eq!(
             words(&pause).expect("words"),
