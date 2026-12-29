@@ -2685,9 +2685,8 @@ mod copy_fallback_tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_stale_destination_leaves_the_transcript_on_the_clipboard() {
-        static POLICY: crate::evidence_gate::AppTargetPolicy = crate::app_targets::macos_app_policy(
-            crate::evidence_gate::UnclassifiedPaste::Allow,
-        );
+        static POLICY: crate::evidence_gate::AppTargetPolicy =
+            crate::app_targets::macos_app_policy(crate::evidence_gate::UnclassifiedPaste::Allow);
         let host: &'static DeliveryHost = Box::leak(Box::new(DeliveryHost {
             config: DeliveryConfig::standard(
                 &[],
