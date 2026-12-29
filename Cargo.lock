@@ -11515,7 +11515,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -11551,6 +11551,7 @@ dependencies = [
  "rightkit-agent-plugins",
  "rightkit-agent-policy",
  "rightkit-agent-recipes",
+ "rightkit-agent-server-contract",
  "rightkit-agent-skills",
  "rightkit-agent-telemetry",
  "rightkit-agent-tools",
@@ -11598,6 +11599,24 @@ dependencies = [
  "tracing",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-agent-server-contract"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-learning",
+ "rightkit-agent-orchestration",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-llm",
+ "rightkit-memory-client",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
