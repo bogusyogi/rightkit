@@ -108,12 +108,31 @@ cmd = "node --test scripts/ci/ci-gate-start.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "ci/shards.json"]
 
 # The tests of the CI scripts and of preflight itself that no step started (27 December 2026). They run a file at a time side by side, so a slow file holds up the whole check: split it.
+# Split by what each test reads (traced 29 December 2026), because an entry of `reads` is a file or folder, never a pattern: an edit of a
+# crate's source reruns only repository-manifest-contracts. The two scans of every crate in reported-failures.test.mjs run again when the
+# scripts or this file change; the crates a build names are scanned by repository-preflight each time.
 [[check]]
 id = "repository-script-contracts"
 kind = "node"
-cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/gate-plan-selection.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/license-engine-docs.test.mjs scripts/ci/no-live-versions.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/ci/shards.test.mjs scripts/gen-suite-api.test.mjs scripts/generate-index.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/preflight-offline.test.mjs scripts/swift-root-manifest.test.mjs"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/swift-root-manifest.test.mjs"
+reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates/rightkit-document-workspace", "crates/rightkit-ffmpeg/catalog", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
+[[check]]
+id = "repository-manifest-contracts"
+kind = "node"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/gate-plan-selection.test.mjs scripts/ci/no-live-versions.test.mjs scripts/ci/shards.test.mjs scripts/generate-index.test.mjs"
 reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
+[[check]]
+id = "license-contract-files"
+kind = "node"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/license-engine-docs.test.mjs scripts/gen-suite-api.test.mjs"
+reads = [".gitattributes", "contracts", "crates/rightkit-credentials", "crates/rightkit-license", "docs", "package.json", "packages", "pnpm-lock.yaml", "scripts", "swift", "rust-toolchain.toml"]
 
+# It runs the whole preflight and accepts any verdict on the crates, so only a change to preflight itself runs it again.
+[[check]]
+id = "preflight-offline"
+kind = "node"
+cmd = "node --test scripts/preflight-offline.test.mjs"
+reads = ["scripts", "ci", ".gate.toml", "package.json", "pnpm-lock.yaml"]
 [[check]]
 id = "build-control-policy-contracts"
 kind = "node"

@@ -156,6 +156,12 @@ export function manifestName(dir, file) {
   return /^\[package\][^\[]*?^name\s*=\s*"([^"]+)"/ms.exec(text)?.[1] ?? null;
 }
 
+/** The files of the crates and packages that hold `folders`, whole units only; every file when no folders are named. */
+export function filesOfUnits(files, folders) {
+  if (!folders) return files;
+  const units = new Set(folders.map((folder) => folder.split("/").slice(0, 2).join("/")));
+  return files.filter((file) => units.has(file.split("/").slice(0, 2).join("/")));
+}
 async function managed() {
   const { commit, parent, source } = managedInputs(root, process.env);
   process.env.RK_TOML_PACKAGE_ROOT = source;
@@ -164,13 +170,14 @@ async function managed() {
     throw new Error("repository-preflight must be bound to the selected commit");
   }
   const files = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", commit], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
-  const unlinked = checkForeignSymbols({ root, files });
-  const problems = [...unrunTests({ root, files, parseToml }), ...(unlinked.problems ?? [])];
+  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
+  const judged = filesOfUnits(files, folders);
+  const unlinked = checkForeignSymbols({ root, files: judged });
+  const problems = [...unrunTests({ root, files: judged, parseToml }), ...(unlinked.problems ?? [])];
   if (unlinked.notRun) console.log(`preflight: declared system functions not looked up: ${unlinked.notRun}`);
   for (const problem of problems) console.error(`preflight: ${problem}`);
   if (problems.length) return 1;
   console.log(`preflight: source rules on ${commit}, content base ${parent}; commit-history rules run on the committed CI/release path`);
-  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
   console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
   const code = await main(["--commit", commit], { snapshot: root, folders, sourceBase: parent });
   if (folders) {
