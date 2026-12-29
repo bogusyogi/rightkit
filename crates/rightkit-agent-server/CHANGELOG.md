@@ -3,7 +3,7 @@
 ## 0.6.1
 
 - Preserve untracked diffs and counts when an untracked file is edited again by checking Git index membership for `WorkspaceMutationKind::Modified` in `DaemonRunChangesSink::record_mutations`.
-- Prevent slice panics and zero-window loops in `/run-changes/diff-body` (`diff_body_checked` / `diff_body`): reject `window == 0` with `400 Bad Request`, bind cursors to `<rev>:<offset>` (signaling `409 Conflict` on revision change in checked mode and exhausting safely otherwise), clamp offsets, and use saturating addition.
+- Prevent slice panics and zero-window loops in `/run-changes/diff-body` (`diff_body_checked`, which replaces `diff_body`): reject `window == 0` with `400 Bad Request`, bind cursors to `<rev>:<offset>` (signaling `409 Conflict` on revision change), clamp offsets, and use saturating addition.
 - Truncate multi-byte UTF-8 diffs at valid character boundaries (`floor_char_boundary`) in `RunChangeStore::inventory` and at the common storage boundary.
 - Enforce `MAX_DIFF_BYTES` while streaming Git diff stdout and at the `RunChangeStore` persistence boundary while preserving full addition/deletion counts, and refuse single-hunk apply on truncated entries.
 - Store `"pending_review"` instead of `"hold"` for `GateOutcome::HoldForReview` workflow optimization proposals so `ProposalStore::list_pending_review` returns workflow-created holds.

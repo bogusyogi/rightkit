@@ -1922,24 +1922,11 @@ impl RunChangeStore {
         }
     }
 
-    pub fn diff_body(&self, request: DiffBodyRequest) -> DiffBodyResponse {
-        self.diff_body_inner(request, false)
-            .expect("unchecked diff_body never returns an error")
-    }
-
     pub fn diff_body_checked(
         &self,
         request: DiffBodyRequest,
     ) -> Result<DiffBodyResponse, (StatusCode, &'static str, String)> {
-        self.diff_body_inner(request, true)
-    }
-
-    fn diff_body_inner(
-        &self,
-        request: DiffBodyRequest,
-        strict: bool,
-    ) -> Result<DiffBodyResponse, (StatusCode, &'static str, String)> {
-        if strict && request.window == Some(0) {
+        if request.window == Some(0) {
             return Err((
                 StatusCode::BAD_REQUEST,
                 "invalid_diff_body_window",
@@ -1990,18 +1977,14 @@ impl RunChangeStore {
             0
         } else if let Some((cursor_rev, offset_str)) = cursor.split_once(':') {
             if cursor_rev != rev {
-                if strict {
-                    return Err((
-                        StatusCode::CONFLICT,
-                        "stale_diff_cursor",
-                        "diff changed since cursor was issued; restart paging from cursor null"
-                            .to_string(),
-                    ));
-                }
-                total
-            } else {
-                offset_str.parse::<usize>().unwrap_or(0).min(total)
+                return Err((
+                    StatusCode::CONFLICT,
+                    "stale_diff_cursor",
+                    "diff changed since cursor was issued; restart paging from cursor null"
+                        .to_string(),
+                ));
             }
+            offset_str.parse::<usize>().unwrap_or(0).min(total)
         } else {
             cursor.parse::<usize>().unwrap_or(0).min(total)
         };
@@ -3957,23 +3940,6 @@ mod audit_regression_tests {
         assert_eq!(err.0, StatusCode::BAD_REQUEST);
         assert_eq!(err.1, "invalid_diff_body_window");
 
-        // Unchecked diff_body still makes forward progress when given window 0.
-        let bounded = store.diff_body(DiffBodyRequest {
-            run_id: run_id.to_string(),
-            workspace_root: ws.clone(),
-            path: "f.txt".to_string(),
-            split: false,
-            cursor: None,
-            window: Some(0),
-            search: None,
-            mutation_id: None,
-        });
-        assert_eq!(bounded.rows.len(), 1);
-        assert!(bounded
-            .next_cursor
-            .as_deref()
-            .is_some_and(|c| c.ends_with(":1")));
-
         // Page halfway through the large diff.
         let page1 = store
             .diff_body_checked(DiffBodyRequest {
@@ -4021,20 +3987,6 @@ mod audit_regression_tests {
             .expect_err("stale cursor must signal restart");
         assert_eq!(stale_err.0, StatusCode::CONFLICT);
         assert_eq!(stale_err.1, "stale_diff_cursor");
-
-        // Unchecked path treats stale cursor as exhausted without panicking.
-        let exhausted = store.diff_body(DiffBodyRequest {
-            run_id: run_id.to_string(),
-            workspace_root: ws.clone(),
-            path: "f.txt".to_string(),
-            split: false,
-            cursor: Some(stale_cursor),
-            window: Some(6),
-            search: None,
-            mutation_id: None,
-        });
-        assert!(exhausted.rows.is_empty());
-        assert!(exhausted.next_cursor.is_none());
 
         // Legacy out-of-range numeric cursor and saturating overflow never panic.
         let out_of_range = store

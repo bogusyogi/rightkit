@@ -143,10 +143,8 @@ impl LocalDateTime {
         }
         let (sign, rest) = if let Some(rest) = zone.strip_prefix('+') {
             (1i64, rest)
-        } else if let Some(rest) = zone.strip_prefix('-') {
-            (-1i64, rest)
         } else {
-            return None;
+            (-1i64, zone.strip_prefix('-')?)
         };
         let (h, m) = rest.split_once(':')?;
         if h.len() != 2 || m.len() != 2 {

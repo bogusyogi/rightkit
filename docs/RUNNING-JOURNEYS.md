@@ -4,8 +4,11 @@ The one procedure for every app. An app's own docs link here and add only its jo
 
 ## Which path
 
-- **The app has a qualified `<app>-dev`:** use it. `right-ctl qa open --app <app>`, then `see`, `click`, `type` and `shot`, then `right-ctl qa close`. The rules are in [SUITE-QA-ARCHITECTURE.md](design/SUITE-QA-ARCHITECTURE.md), section 6.
-- **It does not yet, or the journey is about the installed package:** use the installed app, as below.
+- **A journey that drives the app:** only through the app's `<app>-dev`. `right-ctl qa open --app <app>`, then `see`, `click`, `type` and `shot`, then `right-ctl qa close`. The rules are in [SUITE-QA-ARCHITECTURE.md](design/SUITE-QA-ARCHITECTURE.md), section 6.
+- **The app has no `<app>-dev` yet:** its driven journeys are `not run`. Add the entry (`rightkit-qa-host`, `QaApp`); `heardright-dev`, `viewright-dev` and `stream-dev` are examples.
+- **A journey about the installed package that does not drive the app** (files, signature, version, command line): as below.
+
+The owner pass is dropped (Adrian, 21 and 27 December 2026). Mint none and ask for none. Old code in `qa/go` and `rightkit-control` still checks for one; a journey that stops there belongs on `<app>-dev`.
 
 ## Where to run
 
@@ -17,9 +20,8 @@ Run from the desktop session of the machine under test, never over plain SSH. A 
 ## Installed app, step by step
 
 1. Build the journeys: `gate build . --commit <sha> --workspace <the app's journey workspace>`, then `gate stored . --commit <sha> --to build --json > stored.json`.
-2. Mint the owner pass once per machine, naming **every** app you test there: `right-ctl-pass mint --app pulse heardright --days 7`. A new pass replaces the old one, so an app you leave out is refused with `AppNotListed`.
-3. Quit the app and its helpers in the normal way. The snapshot waits 10 seconds for them, then refuses; it stops nothing itself.
-4. Set the environment of the run:
+2. Quit the app and its helpers in the normal way. The snapshot waits 10 seconds for them, then refuses; it stops nothing itself.
+3. Set the environment of the run:
 
    | Variable | Value | Why |
    |---|---|---|
@@ -27,8 +29,8 @@ Run from the desktop session of the machine under test, never over plain SSH. A 
    | `RIGHTKIT_QA_TIER` | `all`, or the tiers you want, comma separated | the default is `fast`; other journeys report `tier full not selected` |
    | the app's own switch | see the app's docs | its journeys do nothing without it |
 
-5. Run: `qa-journeys run --commit <sha> --stored stored.json --out <new folder>`, with `--id` for a single journey.
-6. Read `result.json`. A blocked or skipped journey is not a pass.
+4. Run: `qa-journeys run --commit <sha> --stored stored.json --out <new folder>`, with `--id` for a single journey.
+5. Read `result.json`. A blocked or skipped journey is not a pass.
 
 `RIGHTKIT_QA_TIER` can also go in the app's `.cache/qa/settings.env`. `RIGHT_RELEASE_QA_STAGE` is read from the environment only.
 
@@ -45,7 +47,6 @@ Before the first journey the run copies the folders named in `[snapshot]` of `ri
 | Message | Do |
 |---|---|
 | `open exited exit status 1: ...` | You are not in the Mac's desktop session; see "Where to run". The text after the status is `open`'s own. |
-| `owner pass refused: AppNotListed` | Mint again with every app named (step 2). |
-| `owner pass refused: Expired` | Mint again. |
-| `tier ... not selected` | Set `RIGHTKIT_QA_TIER` (step 4). |
-| `<app> is running` | Quit it (step 3). |
+| `owner pass refused: ...` | The journey uses the dropped owner door. Move it to `<app>-dev`; mint no pass. |
+| `tier ... not selected` | Set `RIGHTKIT_QA_TIER` (step 3). |
+| `<app> is running` | Quit it (step 2). |
