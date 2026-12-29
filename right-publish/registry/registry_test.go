@@ -93,6 +93,9 @@ func (b *bench) run(c Command) (string, error) {
 	case "git":
 		return run(c)
 	case "gate":
+		if slices.Equal(args, []string{"version", "--json"}) {
+			return `{"kind":"gate-version","status":"complete","version":"0.6.41"}`, nil
+		}
 		b.calls = append(b.calls, "gate "+args[0]+" "+args[len(args)-1])
 		out, err := json.Marshal(b.stored(args[len(args)-1]))
 		return string(out), err
