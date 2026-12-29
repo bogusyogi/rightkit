@@ -42,6 +42,57 @@
       "evidence": "crates/rightkit-typeset/src/lib.rs:138; https://docs.rs/crate/mitex-spec-gen/0.2.4",
       "reviewBy": "2027-06-28",
       "approvedBy": "Astra 2026-10-22, D:/scratch/rk-888/astra-advisories-answer.md; MERGED into the one RightKit workspace lock 2026-11-04 (rightkit#1505, GATE-CONTRACT GC-T24): the same advisory, the same affected versions and the same rationale as the per-crate entries it replaces, dependents recomputed from Cargo.lock; Adrian approved the merged scope on 2026-11-04 in the chat that did the merge (answer to \"Approve the merged ledger\"); renewed 10 days to 2026-12-04 by Adrian 2026-11-24 (dependents re-checked against Cargo.lock, unchanged) Also renewed 2026-11-24 with the root .rightkit/advisory-exceptions.json entry for the same advisory id (re-checked there the same day against Cargo.lock and the crate source); this consumer adds no use of its own, per Adrian decision D1 of 2026-11-24 (cloud chat session_01YJCBvRKVyiM3dRdhYNfY3M). Renewed 10 days to 2026-12-15 by Adrian 2026-12-05 (\"yes go ahea. do all 4\", RK FE chat): re-checked by RK FE 2026-12-05 against origin/main Cargo.lock, locked versions and dependents unchanged; evidence sources unchanged since 2026-11-24 except rightkit-pdf Cargo.toml rightkit-fs 0.5 (already recorded); typeset mitex::convert_math(latex, None) now at lib.rs:138. Renewed to 2027-06-28 by Adrian 2026-12-28 (\"if ti's safe, just increase it to 1year or 6 months\", rightkit Claude B chat): re-checked the same day against Cargo.lock and the source; the affected versions are unchanged, VariantStrIter is not named in RightKit, and typeset still passes None at lib.rs:138."
+    },
+    {
+      "id": "RUSTSEC-2026-0293",
+      "crate": "ringbuf",
+      "affectedVersions": [
+        "0.4.8"
+      ],
+      "unaffectedVersions": [
+        "0.6.0"
+      ],
+      "dependents": [
+        "librqbit-utp 0.7.0"
+      ],
+      "path": "rightkit-stream-server -> librqbit 9.1.0 -> librqbit-utp 0.7.0 -> ringbuf 0.4.8",
+      "owner": "RightKit",
+      "rationale": "ringbuf before 0.5.2 frees an element twice when that element's Drop panics inside skip or clear. The only user of 0.4.8 is librqbit-utp, whose buffer holds bytes (u8), which have no Drop, so the fault cannot occur. librqbit-utp has no release that takes 0.5.2 or later. rightkit-audio uses 0.6.0, which is fixed.",
+      "evidence": "librqbit-utp 0.7.0 src/stream_tx.rs:129 (type RingBuf = SharedRb<Heap<u8>>) and :83 (its one call of skip); https://rustsec.org/advisories/RUSTSEC-2026-0293.html",
+      "reviewBy": "2027-06-28",
+      "approvedBy": "Repository owner, 2026-12-29: approved both advisories with this review date"
+    },
+    {
+      "id": "RUSTSEC-2026-0543",
+      "crate": "chrono",
+      "affectedVersions": [
+        "0.4.46"
+      ],
+      "dependents": [
+        "keepass 0.18.9",
+        "librqbit-dht 9.1.0",
+        "rightkit-autoedit 0.2.3",
+        "rightkit-dictation-command-host 0.4.4",
+        "rightkit-dictation-text-pipeline 0.3.2",
+        "rightkit-edit-plan 0.1.1",
+        "rightkit-feedback 0.1.0",
+        "rightkit-models 0.7.11",
+        "rightkit-motion 0.4.2",
+        "rightkit-reframe 0.3.1",
+        "rightkit-review 0.6.2",
+        "rightkit-shorts 0.3.0",
+        "rightkit-video-project 0.2.0",
+        "serde_with 3.24.0",
+        "trash 5.2.9",
+        "wmi 0.18.4",
+        "worker 0.10.0"
+      ],
+      "path": "rightkit-models -> chrono",
+      "owner": "RightKit",
+      "rationale": "chrono is unmaintained (a notice, not a known vulnerability) and has no fixed version. RightKit crates and their dependencies format and parse dates with it. The maintained replacements are jiff and time. No migration is planned.",
+      "evidence": "Cargo.lock; https://rustsec.org/advisories/RUSTSEC-2026-0543.html (informational: unmaintained)",
+      "reviewBy": "2027-06-28",
+      "approvedBy": "Repository owner, 2026-12-29: approved both advisories with this review date"
     }
   ]
 }

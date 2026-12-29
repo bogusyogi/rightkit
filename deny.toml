@@ -14,6 +14,8 @@ yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained (a notice, not a known vulnerability) and has no fixed version. rightkit-pdf reads font files with it directly, and typst, lopdf, usvg and fontdb bring it in. The maintained replacement is skrifa. No migration is planned." },
   { id = "RUSTSEC-2026-0235", reason = "Scope is the mitex DEFAULT_SPEC path only: the typeset wrapper passes None, so mitex deserializes its embedded include_bytes data and user LaTeX never becomes archive bytes." },
+  { id = "RUSTSEC-2026-0293", reason = "ringbuf before 0.5.2 frees an element twice when that element's Drop panics inside skip or clear. The only user of 0.4.8 is librqbit-utp, whose buffer holds bytes (u8), which have no Drop, so the fault cannot occur. librqbit-utp has no release that takes 0.5.2 or later. rightkit-audio uses 0.6.0, which is fixed." },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (a notice, not a known vulnerability) and has no fixed version. RightKit crates and their dependencies format and parse dates with it. The maintained replacements are jiff and time. No migration is planned." },
 ]
 
 [licenses]
@@ -38,6 +40,8 @@ allow = [
   "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.9
+# SQLite is public domain ("blessing") and LibTomCrypt is public domain or WTFPL. Both are in sqlcipher-src, and allowed there only.
+exceptions = [{ allow = ["blessing", "WTFPL"], crate = "sqlcipher-src" }]
 # Anything not allowed fails, including GPL, AGPL and LGPL crates. LGPL ffmpeg ships only as a separate sidecar process, never linked.
 unused-allowed-license = "allow"
 
