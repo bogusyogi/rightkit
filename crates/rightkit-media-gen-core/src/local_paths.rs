@@ -49,36 +49,6 @@ fn exe_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-const MODELS_LIST: [ModelInfo; 2] = [
-    ModelInfo {
-        provider: ID,
-        model: "wan2gp-t2v",
-        kind: Kind::Video,
-        label: "Wan2GP text-to-video (your install, free)",
-        est_usd: 0.0,
-        durations: Durations::range(1, 10, Some(5)),
-    },
-    ModelInfo {
-        provider: ID,
-        model: "wan2gp-i2v",
-        kind: Kind::Video,
-        label: "Wan2GP image-to-video (your install, free)",
-        est_usd: 0.0,
-        durations: Durations::range(1, 10, Some(5)),
-    },
-];
-const KNOWN_PARAMS: [&str; 6] = [
-    "duration",
-    "resolution",
-    "seed",
-    "steps",
-    "model_type",
-    "image_path",
-];
-/// Frames per second assumed for the duration to `video_length` conversion (Wan 2.1 family; unverified for other model types).
-const FRAMES_PER_SECOND: u32 = 16;
-const RUN_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
-const MONITOR_TICK: Duration = Duration::from_millis(100);
 /// Where per-job folders live: `<organisation root>/wan2gp-jobs`.
 pub fn wan2gp_jobs_dir() -> Option<PathBuf> {
     tools_root().map(|r| r.join("wan2gp-jobs"))
