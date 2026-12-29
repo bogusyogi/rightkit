@@ -317,11 +317,35 @@ rejects failed commands, including labelled failures, before advancing last-gree
 records a defect; a crate or package with an entry on either host cannot publish. When it passes,
 gate report names it under "Now green" for removal in next commit.
 
+## The compile loop
+
+Standard way to fix a RightKit crate until it compiles and its tests pass (Adrian, 30 December 2026: "i need this to be standard operating
+process for rk"). The author of the crate runs it; nobody waits for the Mac, the Dell or another chat.
+
+1. Push your branch, then start the loop on that commit:
+
+   ```bash
+   gh workflow run measure-build.yml -R bogusyogi/rightkit --ref main -f commit=<full sha> -f system=linux -f profile=dev -f parallel=10 -f crates="rightkit-a rightkit-b"
+   ```
+
+2. Read the errors with `gh run view <id> -R bogusyogi/rightkit --log-failed`, fix all of them, push, start again.
+
+Each crate gets its own machine and is built, linted and tested with the features `.gate.toml` names for it; the job prints them, and a
+crate whose table names none is built with its defaults, so add the features first or its gated code is not compiled. A failed job prints
+the compiler errors and the failed tests.
+
+- Name only the crates you changed. GitHub runs about 20 machines at once for the whole account.
+- Fix the crate the others depend on first; a crate whose dependency does not compile fails with the dependency's error.
+- Cancel your own run when you push a newer commit: `gh run cancel <id> -R bogusyogi/rightkit`.
+- Use `system=windows` or `system=macos` only for code that is specific to that system.
+- A green loop shows that the crate compiles and its tests pass. It is no Gate pass and no publish check: the merger runs `gate` once on
+  the finished batch.
+
 ## Working method
 
-1. Edit locally. Cargo, package test suites, installs & builds run locally through the gate.
+1. Edit locally. Fix crates with the compile loop above; package test suites, installs & the build before publish run locally through the gate.
 2. Preview selection with `node scripts/ci/gate.mjs --plan --base <sha>`.
-3. Run preflight on the exact commit, push your branch and merge its pull request. Dispatch CI only when Adrian requests it; independent requests use separate concurrency groups.
+3. Run preflight on the exact commit, push your branch and merge its pull request. Start the compile loop whenever you need it; dispatch `ci.yml` only when Adrian requests it; independent requests use separate concurrency groups.
 4. Apply `fmt.patch` and `Cargo.lock.patch` (each changed `crates/*/Cargo.lock`) from the evidence with `git apply`, then commit.
 
 ## Two hosts, one owner
