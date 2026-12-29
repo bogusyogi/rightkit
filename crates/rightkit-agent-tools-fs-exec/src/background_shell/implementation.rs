@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(windows))]
 use tokio::io::AsyncWrite;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+mod typed_line;
+pub use typed_line::*;
 mod spawn;
 pub use spawn::*;
 mod managed_channel;

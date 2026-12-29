@@ -6,7 +6,6 @@ pub struct ReadFileTool;
 /// single read can't flood the context window with a huge file.
 pub const DEFAULT_LINE_CAP: usize = 2000;
 pub const MAX_TEXT_OUTPUT_BYTES: usize = 128 * 1024;
-pub const MAX_TEXT_LINE_SCALARS: usize = 2_000;
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 pub const MAX_NOTEBOOK_BYTES: usize = 16 * 1024 * 1024;

@@ -35,7 +35,9 @@ use super::landlock;
 pub use async_adapter::resolve_program;
 mod config;
 pub use config::*;
+#[cfg(windows)]
 mod windows_appcontainer;
+#[cfg(windows)]
 pub use windows_appcontainer::*;
 // RIGHTKIT-SERIOUS: the `RIGHTKIT_SANDBOX_READ_ROOTS` env channel feeds the local AppContainer backend's `PinnedTable` (report T-3). The breadth and interpreter checks (`read_root_is_too_broad`) are RightKit's.
 // `shell_job()` is a thin adapter over `rightkit_child_process::WindowsJob`.

@@ -2,14 +2,13 @@
 
 use crate::lock_recover::lock_recover;
 use rightkit_agent_engine_runtime_resources::BoundedOutput;
-use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(not(windows))]
 use tokio::io::AsyncWrite;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 mod typed_line;
 pub use typed_line::*;
 
@@ -952,8 +951,23 @@ pub enum ManagedProcessControl {
     ),
 }
 
-#[derive(Default)]
+/// The destructive guard over typed text: what was typed before, the new input, whether it ends
+/// the input, and the workspace root. The rules live with the shell tool, above this crate.
+pub type TypedJudge = fn(&[u8], &[u8], bool, &Path) -> Option<String>;
+
+impl TypedInput {
+    pub fn new(judge: TypedJudge) -> Self {
+        Self {
+            gate: Default::default(),
+            workspace_root: Default::default(),
+            kept: Default::default(),
+            judge,
+        }
+    }
+}
+
 pub struct TypedInput {
+    pub judge: TypedJudge,
     /// Held by agent input from its judgement to its delivery (or queueing), and by the delivery
     /// of held input, so nothing is judged while other agent bytes are on the way.
     pub gate: tokio::sync::Mutex<()>,

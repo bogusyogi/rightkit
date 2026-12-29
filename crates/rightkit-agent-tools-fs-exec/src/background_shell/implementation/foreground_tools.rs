@@ -51,7 +51,7 @@ pub fn record_foreground_process(
             attached: true,
         }),
         human: Default::default(),
-        typed: Default::default(),
+        typed: TypedInput::new(call_refusal),
     });
     lock_recover(store, "background_shell.store").insert(row_id.clone(), shell);
     notify_shell_event();

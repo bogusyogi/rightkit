@@ -3,11 +3,7 @@
 // `read_file` — read a file from the workspace, with optional line offset/limit.
 
 use crate::context::ToolContext;
-use crate::tool_trait::{Tool, ToolResult};
-use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
-use rightkit_pdf::inspect::text::{PdfTextError, PdfTextReader};
-use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
 
 /// Lexically normalize a path, resolving `.` and `..` components without
@@ -288,6 +284,7 @@ pub mod symlink_escape_tests {
 
 #[cfg(test)]
 pub mod empty_root_tests {
+    use super::*;
     use tempfile::tempdir;
 
     #[test]
@@ -364,3 +361,5 @@ pub fn read_text_line(reader: &mut impl BufRead) -> std::io::Result<Option<(Stri
         truncated || scalar_count > MAX_TEXT_LINE_SCALARS,
     )))
 }
+
+pub const MAX_TEXT_LINE_SCALARS: usize = 2_000;
