@@ -14412,7 +14412,6 @@ dependencies = [
 name = "rightkit-pdf-core"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "fontdb 0.24.0",
  "getrandom 0.4.3",
  "lopdf 0.47.0",

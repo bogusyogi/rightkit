@@ -203,11 +203,17 @@ pub(super) fn glyph_spacing_key(source: &GlyphSourceAddress) -> SpacingKey {
     )
 }
 
+/// The fonts and the graphics states a content stream may name.
+pub(super) type WalkResources<'a> = (
+    &'a HashMap<Vec<u8>, Rc<BuiltFont>>,
+    &'a HashMap<Vec<u8>, bool>,
+);
+
 pub(super) fn walk_stream(
     stream: &PageStream,
     content: &Content,
     (page, document_sha256): (u32, &str),
-    (fonts, ext_gstates): (&HashMap<Vec<u8>, Rc<BuiltFont>>, &HashMap<Vec<u8>, bool>),
+    (fonts, ext_gstates): WalkResources<'_>,
     state: WalkState,
     (glyphs, painted_bounds): (&mut Vec<PositionedGlyph>, &mut Vec<PaintedBoundsEntry>),
     (rejections, spacing): (

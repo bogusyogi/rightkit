@@ -14,7 +14,7 @@ default = ["merge", "edit", "fonts"]
 # Font catalog (fontdb), parsing (ttf-parser), subsetting (subsetter) and WOFF2 (wuff).
 fonts = ["dep:fontdb", "dep:ttf-parser", "dep:subsetter", "dep:wuff"]
 # Compose, staged save and atomic commit. Add-text needs `fonts`.
-edit = ["fonts", "dep:getrandom", "dep:rightkit-fs", "dep:serde_json", "dep:base64"]
+edit = ["fonts", "dep:getrandom", "dep:rightkit-fs", "dep:serde_json"]
 # Page merge, selection and organisation.
 merge = []
 # AcroForm fields, values and appearances.
@@ -37,7 +37,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.11"
 getrandom = { version = "0.4", optional = true }
 serde_json = { version = "1", optional = true }
-base64 = { version = "0.23", optional = true }
 # The one writer behind a commit (temp sibling, flush, rename, directory sync).
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 
