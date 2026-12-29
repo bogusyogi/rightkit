@@ -56,9 +56,9 @@ fn claude_part() -> Result<Value, String> {
         ));
     }
     let approval = events.iter().find_map(|e| match e {
-        AgentEvent::ApprovalRequested { id, tool, input } => {
-            Some((id.clone(), tool.clone(), input.clone()))
-        }
+        AgentEvent::ApprovalRequested {
+            id, tool, input, ..
+        } => Some((id.clone(), tool.clone(), input.clone())),
         _ => None,
     });
     if approval
