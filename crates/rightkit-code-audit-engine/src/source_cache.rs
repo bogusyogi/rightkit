@@ -8,7 +8,7 @@ use rightkit_fs::{FileLock, LockOptions};
 use serde::{Deserialize, Serialize};
 use sha1::Digest as Sha1Digest;
 use sha2::Sha256;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -206,14 +206,15 @@ struct Envelope {
 
 /// A single writer lease covers RightKit's in-memory directory index. OS releases lease on exit;
 /// an abandoned LOCK file cannot permanently block later writers. Object storage stays separate
-/// from LOCK and durable `.audit/state` history. Live objects are pinned until this handle drops.
+/// from LOCK and durable `.audit/state` history. Live objects are tracked in memory per lease so
+/// they stay protected during the run without leaving durable pins on disk after a crash.
 pub struct SourceCache {
     cache: Option<DiskCache>,
     lease: Option<FileLock>,
     _root: Option<StateDir>,
     _objects: Option<StateDir>,
-    pins: HashSet<String>,
-    pinned_keys: Vec<Key>,
+    live_entries: HashMap<String, u64>,
+    live_bytes: u64,
     pub stats: SourceCacheStats,
 }
 impl SourceCache {
@@ -227,8 +228,8 @@ impl SourceCache {
                 lease: None,
                 _root: None,
                 _objects: None,
-                pins: HashSet::new(),
-                pinned_keys: Vec::new(),
+                live_entries: HashMap::new(),
+                live_bytes: 0,
                 stats: SourceCacheStats {
                     mode: "disabled-unavailable".into(),
                     unavailable_reason: Some(error.to_string()),
@@ -251,6 +252,13 @@ impl SourceCache {
                 // path-based owner-only cache must reopen this parent without those rights.
                 // StateDir::create performs that reopen with its own no-reparse identity check.
                 let objects = cache_child(&pinned_root, "objects").map_err(io::Error::other)?;
+                // Under the exclusive writer lease, clear any stale `.pinned` list left behind by
+                // an abruptly terminated earlier writer so obsolete objects remain evictable.
+                match std::fs::remove_file(objects.path().join(".pinned")) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
                 let cache = DiskCache::open(
                     objects.path(),
                     Config::new(max_bytes)
@@ -279,8 +287,8 @@ impl SourceCache {
             lease,
             _root: Some(pinned_root),
             _objects: objects,
-            pins: HashSet::new(),
-            pinned_keys: Vec::new(),
+            live_entries: HashMap::new(),
+            live_bytes: 0,
             stats: SourceCacheStats {
                 mode: mode.into(),
                 max_bytes,
@@ -302,15 +310,18 @@ impl SourceCache {
     fn key(kind: &str, identity: &str) -> Key {
         Key::new(&[CACHE_SCHEMA, kind, identity])
     }
-    fn pin(&mut self, key: &Key) {
-        if self.lease.is_some() && !self.pins.contains(key.hash()) {
-            if let Some(cache) = &self.cache {
-                if cache.pin(key).unwrap_or(false) {
-                    self.pins.insert(key.hash().to_owned());
-                    self.pinned_keys.push(key.clone());
-                }
-            }
+    fn mark_live(&mut self, key: &Key, byte_len: u64) {
+        if self.lease.is_none() {
+            return;
         }
+        let prev = self
+            .live_entries
+            .insert(key.hash().to_owned(), byte_len)
+            .unwrap_or(0);
+        self.live_bytes = self
+            .live_bytes
+            .saturating_sub(prev)
+            .saturating_add(byte_len);
     }
     fn read(&mut self, kind: &str, identity: &str) -> Option<Vec<u8>> {
         let key = Self::key(kind, identity);
@@ -329,7 +340,7 @@ impl SourceCache {
             self.stats.rejected_entries += 1;
             return None;
         }
-        self.pin(&key);
+        self.mark_live(&key, raw.len() as u64);
         self.refresh_metrics();
         Some(entry.bytes)
     }
@@ -349,12 +360,16 @@ impl SourceCache {
             content_digest: bytes_digest(bytes),
             bytes: bytes.to_vec(),
         };
-        match cache.put_pinned(&key, &serde_json::to_vec(&entry).map_err(io::Error::other)?) {
-            Ok(PutOutcome::Stored) => {
-                if self.pins.insert(key.hash().to_owned()) {
-                    self.pinned_keys.push(key);
-                }
-            }
+        let encoded = serde_json::to_vec(&entry).map_err(io::Error::other)?;
+        let len = encoded.len() as u64;
+        let own_live = self.live_entries.get(key.hash()).copied().unwrap_or(0);
+        if self.live_bytes.saturating_sub(own_live).saturating_add(len) > self.stats.max_bytes {
+            self.stats.skipped_writes += 1;
+            self.refresh_metrics();
+            return Ok(());
+        }
+        match cache.put(&key, &encoded) {
+            Ok(PutOutcome::Stored) => self.mark_live(&key, len),
             // Cache pressure must not change source availability or snapshot identity.
             Ok(PutOutcome::TooLarge) | Err(_) => self.stats.skipped_writes += 1,
         }
@@ -442,12 +457,7 @@ impl SourceCache {
 }
 impl Drop for SourceCache {
     fn drop(&mut self) {
-        if let Some(cache) = &self.cache {
-            for key in &self.pinned_keys {
-                let _ = cache.unpin(key);
-            }
-        }
-        // Keep lease alive until all RightKit operations, including unpin, have finished.
+        // Keep lease alive until all RightKit operations have finished.
         self.cache.take();
         self.lease.take();
     }
@@ -801,5 +811,69 @@ mod tests {
         std::os::unix::fs::symlink(&repo, &alias).unwrap();
         assert!(audit_cache_root_in(&repo, &alias.join("receipts")).is_err());
         assert_eq!(std::fs::read_dir(&repo).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn abrupt_termination_and_stale_pinned_file_leave_old_entries_evictable() {
+        let temp = Temp::new();
+        let pin_file = temp.0.join("objects").join(".pinned");
+
+        // 1. Abrupt writer termination (no Drop) leaves no durable pins blocking later audits.
+        let mut crashed = SourceCache::open(&temp.0, 500).unwrap();
+        let first = crashed.verified_source(&[1; 100]).unwrap();
+        assert_eq!(first, vec![1; 100]);
+        assert!(!pin_file.exists());
+        // Release OS handles (as the kernel does on crash) and skip SourceCache::drop.
+        crashed.cache.take();
+        crashed._objects.take();
+        crashed._root.take();
+        crashed.lease.take();
+        std::mem::forget(crashed);
+
+        let mut recovered = SourceCache::open(&temp.0, 500).unwrap();
+        assert_eq!(recovered.stats.mode, "writable");
+        let second = recovered.verified_source(&[2; 100]).unwrap();
+        assert_eq!(second, vec![2; 100]);
+        assert_eq!(recovered.stats.skipped_writes, 0);
+        assert!(recovered.stats.evictions >= 1);
+        assert_eq!(recovered.verified_source(&second).unwrap(), second);
+        assert_eq!(recovered.stats.content_hits, 1);
+
+        // 2. Legacy stale `.pinned` file from an older crashed writer is cleared on reopen.
+        let second_key = SourceCache::key("source", &bytes_digest(&second));
+        recovered.cache.as_ref().unwrap().pin(&second_key).unwrap();
+        assert!(pin_file.is_file());
+        recovered.cache.take();
+        recovered._objects.take();
+        recovered._root.take();
+        recovered.lease.take();
+        std::mem::forget(recovered);
+
+        let mut after_legacy_crash = SourceCache::open(&temp.0, 500).unwrap();
+        assert_eq!(after_legacy_crash.stats.mode, "writable");
+        assert!(!pin_file.exists());
+        let third = after_legacy_crash.verified_source(&[3; 100]).unwrap();
+        assert_eq!(third, vec![3; 100]);
+        assert_eq!(after_legacy_crash.stats.skipped_writes, 0);
+        assert!(after_legacy_crash.stats.evictions >= 1);
+        assert_eq!(after_legacy_crash.verified_source(&third).unwrap(), third);
+        assert_eq!(after_legacy_crash.stats.content_hits, 1);
+    }
+
+    #[test]
+    fn storing_many_distinct_objects_never_writes_pinned_metadata() {
+        let temp = Temp::new();
+        let pin_file = temp.0.join("objects").join(".pinned");
+        {
+            let mut cache = SourceCache::open(&temp.0, 1024 * 1024).unwrap();
+            for idx in 0u32..64 {
+                let payload = format!("distinct-source-object-{idx:04}").into_bytes();
+                assert_eq!(cache.verified_source(&payload).unwrap(), payload);
+                assert_eq!(cache.verified_source(&payload).unwrap(), payload);
+            }
+            assert_eq!(cache.stats.content_hits, 64);
+            assert!(!pin_file.exists());
+        }
+        assert!(!pin_file.exists());
     }
 }
