@@ -140,7 +140,6 @@ fn read_published_cursors(root: &Path) -> std::collections::BTreeMap<String, u64
 /// stream, or no event past the last announced seq) — the honest no-op. It
 /// returns `Err` only when real recorded activity exists but could not be
 /// published, so the caller can log a refusal instead of silently degrading.
-#[allow(clippy::too_many_arguments)]
 pub fn publish_observation_window(
     store: &MemoryStore,
     root: &Path,
@@ -163,7 +162,6 @@ pub fn publish_observation_window(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn publish_stream_window(
     store: &MemoryStore,
     root: &Path,

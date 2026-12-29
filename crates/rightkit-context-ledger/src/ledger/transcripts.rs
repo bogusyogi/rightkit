@@ -821,7 +821,6 @@ fn first_words(text: &str) -> String {
 
 // ---- Codex and Claude Code (one JSON object per line) ----
 
-#[allow(clippy::too_many_arguments)]
 fn ingest_codex(
     conn: &Connection,
     source: &Source,
@@ -1057,7 +1056,6 @@ fn each_array_element(
     result.map_err(|_| "ledger_transcript_export_unsupported_shape".to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ingest_chatgpt(
     conn: &Connection,
     source: &Source,

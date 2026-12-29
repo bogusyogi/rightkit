@@ -184,7 +184,6 @@ fn exact<T>(field: &ObservedFieldV1<T>) -> Option<&T> {
         .flatten()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn coverage(
     atom: &str,
     detector: &str,

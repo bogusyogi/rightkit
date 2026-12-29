@@ -7,7 +7,6 @@ use rightkit_db::rusqlite::{self, Transaction};
 use rightkit_fs::digest::sha256_bytes;
 use std::collections::BTreeSet;
 
-#[allow(clippy::too_many_arguments)]
 pub fn replace_node_aliases_tx(
     tx: &Transaction<'_>,
     doc_id: &str,

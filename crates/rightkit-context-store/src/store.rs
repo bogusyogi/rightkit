@@ -538,7 +538,6 @@ pub struct MemoryLifecycleReceiptV1 {
 }
 
 impl MemoryLifecycleEventV1 {
-    #[allow(clippy::too_many_arguments)]
     pub fn superseded(
         event_id: impl Into<String>,
         subject_id: impl Into<String>,
@@ -1549,7 +1548,6 @@ type MarkdownExportRow = (
 
 impl MemoryStore {
     /// Latest DreamStatus for the agent roster surface.
-    #[allow(dead_code)]
     pub fn dream_status(&self) -> DreamStatus {
         self.dream_status.lock().unwrap().clone()
     }
@@ -1561,7 +1559,6 @@ impl MemoryStore {
     /// `trace_id`/`client_visibility` are optional attribution fields — when None the DB
     /// backfills client='unknown' and the rest as NULL (so older CLI/test call sites still
     /// compile and produce useful 'unknown'-bucketed rows for the metric).
-    #[allow(clippy::too_many_arguments)]
     pub fn log_recall(
         &self,
         ts: &str,
@@ -1600,7 +1597,6 @@ impl MemoryStore {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn log_recall_with_replay(
         &self,
         ts: &str,
@@ -1643,7 +1639,6 @@ impl MemoryStore {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn log_recall_with_replay_to(
         &self,
         sink: crate::memdb::RecallLogSink,
@@ -1700,7 +1695,6 @@ impl MemoryStore {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn try_put_attributed_observed(
         &self,
         name: &str,
@@ -1730,7 +1724,6 @@ impl MemoryStore {
     /// Admit one rebuildable Ledger document projection into Cortex. The
     /// projection is searchable through Cortex but remains explicitly typed
     /// and source-bound; it is never treated as authored durable memory.
-    #[allow(clippy::too_many_arguments)]
     pub fn try_put_document_projection(
         &self,
         document_id: &str,

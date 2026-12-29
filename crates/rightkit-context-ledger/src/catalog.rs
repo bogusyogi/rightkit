@@ -636,7 +636,6 @@ impl GrantStatus {
 /// Issue a new scope grant. The caller provides the derived fields; the
 /// catalog stores the row and returns it. Issued grants start `active` and
 /// expire automatically on lookup if `expires_at_unix` has elapsed.
-#[allow(clippy::too_many_arguments)]
 pub fn issue_scope_grant(
     catalog: &ContextCatalog,
     id: &str,
@@ -831,7 +830,6 @@ pub fn revoke_scope_grant(catalog: &ContextCatalog, id: &str) -> rusqlite::Resul
 
 // ---- Events + receipts (append-only) -------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 pub fn record_retrieval_event(
     catalog: &ContextCatalog,
     trace_id: &str,
@@ -872,7 +870,6 @@ pub fn record_retrieval_event(
 /// Append-only receipt persistence. `bytes_sha256` is the SHA-256 of the
 /// serialised receipt payload (used for dedup + audit) — the raw JSON itself
 /// stays the caller's responsibility. Content-free by construction.
-#[allow(clippy::too_many_arguments)]
 pub fn record_receipt(
     catalog: &ContextCatalog,
     receipt_id: &str,

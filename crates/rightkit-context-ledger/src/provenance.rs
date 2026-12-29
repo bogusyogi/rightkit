@@ -353,7 +353,6 @@ pub fn observe(
 
 /// Same as [`observe`] but with an injected git shim. See
 /// [`capture_working_tree_with`] for the shim contract.
-#[allow(clippy::too_many_arguments)]
 pub fn observe_with<G>(
     operation: &str,
     client_id: Option<&str>,

@@ -799,7 +799,6 @@ impl BackgroundSemanticReviewProvider for DeterministicFirstPartySemanticReviewP
 
 /// Run one scheduler-admitted semantic attempt. Provider output is parsed and
 /// validated before admission; cursor advances only after sink success.
-#[allow(clippy::too_many_arguments)]
 pub fn execute_background_semantic_review(
     scheduler: &BackgroundReviewScheduler,
     job: &BackgroundReviewJobV1,
@@ -1226,7 +1225,6 @@ impl std::fmt::Debug for BackgroundReviewScheduler {
 }
 
 impl BackgroundReviewScheduler {
-    #[allow(clippy::too_many_arguments)]
     fn record_observation(
         &self,
         job_id: Option<String>,
@@ -1251,7 +1249,6 @@ impl BackgroundReviewScheduler {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn observe_locked(
         &self,
         state: &mut SchedulerState,
@@ -1281,7 +1278,6 @@ impl BackgroundReviewScheduler {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn observe_locked_with_turn_tokens(
         &self,
         state: &mut SchedulerState,

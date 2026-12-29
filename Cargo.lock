@@ -12279,7 +12279,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "rightkit-child-process",
@@ -12333,6 +12333,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-context-ledger"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "comrak",
+ "flate2",
+ "getrandom 0.4.3",
+ "ignore",
+ "rightkit-agent-transcript",
+ "rightkit-child-process",
+ "rightkit-context-federation",
+ "rightkit-context-protocol",
+ "rightkit-context-provider-sdk",
+ "rightkit-context-store",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-memory-client",
+ "rightkit-memory-core",
+ "rightkit-memory-store",
+ "rightkit-repo-graph",
+ "rightkit-search",
+ "rightkit-time",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokenizers",
+ "tokio",
+ "tokio-util",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "rightkit-context-pipeline"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "getrandom 0.4.3",
+ "rightkit-adapt",
+ "rightkit-context-core",
+ "rightkit-context-federation",
+ "rightkit-context-ledger",
+ "rightkit-context-protocol",
+ "rightkit-context-provider-sdk",
+ "rightkit-context-store",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-memory-core",
+ "rightkit-memory-store",
+ "rightkit-models",
+ "rightkit-onnx",
+ "rightkit-repo-graph",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokenizers",
+ "tokio",
+ "tokio-util",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
 name = "rightkit-context-protocol"
 version = "0.4.0"
 dependencies = [
@@ -12357,7 +12428,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "clap",
  "comrak",
@@ -12370,8 +12441,12 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-context-core",
  "rightkit-context-federation",
+ "rightkit-context-ledger",
+ "rightkit-context-pipeline",
  "rightkit-context-protocol",
  "rightkit-context-provider-sdk",
+ "rightkit-context-signals",
+ "rightkit-context-store",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-daemon",
@@ -12408,6 +12483,61 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-typescript",
  "unicode-normalization",
+]
+
+[[package]]
+name = "rightkit-context-signals"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "comrak",
+ "rightkit-adapt",
+ "rightkit-agent-transcript",
+ "rightkit-child-process",
+ "rightkit-context-ledger",
+ "rightkit-context-pipeline",
+ "rightkit-context-protocol",
+ "rightkit-context-store",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-memory-core",
+ "rightkit-memory-store",
+ "rightkit-repo-graph",
+ "rightkit-sandbox",
+ "rightkit-time",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rightkit-context-store"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-adapt",
+ "rightkit-app-cli",
+ "rightkit-child-process",
+ "rightkit-context-federation",
+ "rightkit-context-protocol",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-embed",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-memory-core",
+ "rightkit-memory-store",
+ "rightkit-models",
+ "rightkit-repo-graph",
+ "rightkit-roots",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio-util",
 ]
 
 [[package]]

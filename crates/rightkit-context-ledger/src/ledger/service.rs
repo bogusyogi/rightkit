@@ -450,7 +450,6 @@ impl LedgerService {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn search(
         &self,
         caller: &Caller,

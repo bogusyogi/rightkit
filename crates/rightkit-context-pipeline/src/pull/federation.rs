@@ -108,7 +108,6 @@ impl From<String> for NativeRouteError {
 }
 
 /// Run native federation end-to-end and emit its final planner envelope.
-#[allow(clippy::too_many_arguments)]
 pub fn run_federate(
     task: String,
     repo: PathBuf,

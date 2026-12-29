@@ -153,7 +153,6 @@ pub const EMPTY_DROPPED_BYTES_DIGEST: &str =
 /// ascending, non-overlapping order and within `source.len()`. Everything not
 /// covered by head/tail/protected spans is treated as dropped and its digest is
 /// computed here (over the exact dropped bytes, in source order).
-#[allow(clippy::too_many_arguments)]
 pub fn build_recovery_marker(
     source: &[u8],
     transform: &str,
@@ -657,7 +656,6 @@ fn compress_prose_line(line: &str, rate: f32) -> String {
     out
 }
 
-#[allow(clippy::manual_strip)]
 fn protected_span_at(line: &str, start: usize) -> Option<(usize, &str)> {
     let rest = &line[start..];
     if rest.starts_with('`') {

@@ -615,7 +615,6 @@ impl RecoveryStore {
             &CancellationToken::new(),
         )
     }
-    #[allow(clippy::too_many_arguments)]
     pub fn resolve_with_control(
         &self,
         scope: &RecoveryScope,
