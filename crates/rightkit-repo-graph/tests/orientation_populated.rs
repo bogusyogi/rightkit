@@ -100,7 +100,7 @@ fn architecture_orientation_populates_owner_component_config_and_claims() {
         "orientation-build",
         Operation::Build,
         root.to_string_lossy().into_owned(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
 
