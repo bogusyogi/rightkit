@@ -5,6 +5,7 @@
 use super::brand::{brand, branded};
 use super::codex_hook;
 use super::deliver_codex::{RunState, highest_db, list_threads, open_state, thread_run};
+use rightkit_db::rusqlite;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

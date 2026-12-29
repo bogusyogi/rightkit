@@ -197,7 +197,7 @@ fn the_stale_threshold_is_configurable_and_defaults_to_an_hour() {
 /// Hold an entry undeletable on the current platform until dropped, then release it.
 /// Returns `None` only on Unix when running with root privileges that bypass `0o500` directories.
 #[cfg(windows)]
-fn lock_against_delete(path: &Path) -> Option<impl Drop> {
+fn lock_against_delete(path: &Path) -> Option<fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_SHARE_READ: u32 = 0x0000_0001;
     let file = fs::OpenOptions::new()
