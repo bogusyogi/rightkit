@@ -65,7 +65,8 @@ pub const MAX_UNIX_SOCKET_PATH: usize = 103;
 const IN_SUITE_PATH_LIMIT: usize = 100;
 
 /// Message of the broken-pipe error a closed or refusing named pipe reports on Windows.
-pub(crate) const PIPE_CLOSED: &str = "pipe closed";
+#[doc(hidden)]
+pub const PIPE_CLOSED: &str = "pipe closed";
 
 /// The endpoint for a service cannot be named within the OS socket path limit, even at the
 /// short fallback location. Names the offending path, its length and the limit.
@@ -757,7 +758,8 @@ mod imp {
 }
 
 pub use imp::Listener;
-pub(crate) use imp::{connect, connect_expecting, current_uid};
+#[doc(hidden)]
+pub use imp::{connect, connect_expecting, current_uid};
 
 /// Is process `pid` alive? A dead pid marks a discovery record stale and a
 /// takeover request abandoned. Hardened from HeardRight's version: pid 0 and

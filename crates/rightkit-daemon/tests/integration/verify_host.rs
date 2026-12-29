@@ -3,7 +3,7 @@
 //! Windows tests host in the test process itself.
 
 #[cfg(unix)]
-mod support;
+use crate::support;
 
 #[cfg(unix)]
 mod unix_tests {

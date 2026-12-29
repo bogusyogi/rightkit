@@ -1,7 +1,7 @@
 //! End-to-end: real host and client processes over the current-user-only endpoint,
 //! discovery through service.json, and the spawn claim and takeover paths between processes.
 
-mod support;
+use crate::support;
 
 use rightkit_daemon::*;
 use serde_json::json;

@@ -46,24 +46,26 @@
 //! `hello`, `request{id,method,params}`, `event{id,event}`, `response{id,ok,result|error}`.
 
 mod attach;
-pub mod chunk;
+#[cfg(test)]
+mod replay_tests;
+pub use rightkit_daemon_lan::chunk;
 mod client;
 #[cfg(feature = "companion")]
 pub mod companion;
-pub mod contract;
+pub use rightkit_daemon_lan::contract;
 pub mod crash_latch;
-mod discovery;
+use rightkit_daemon_lan::discovery;
 #[cfg(feature = "engine-cli")]
 pub mod engine_cli;
-mod error;
+use rightkit_daemon_lan::error;
 pub mod event_follow;
-pub mod event_log;
-mod fail_limit;
+pub use rightkit_daemon_lan::event_log;
+use rightkit_daemon_lan::fail_limit;
 pub mod hang_dump;
 pub mod heartbeat;
 pub mod helper_status;
 mod host_call;
-mod host_identity;
+use rightkit_daemon_lan::host_identity;
 pub mod host_link;
 mod incumbent;
 pub mod inflight;
@@ -73,32 +75,32 @@ pub mod instance_mutex;
 /// LAN service discovery over multicast DNS: the machine's network address, announcing a service
 /// and browsing for one (`lan-discovery` feature).
 #[cfg(feature = "lan-discovery")]
-pub mod lan_discovery;
+pub use rightkit_daemon_lan::lan_discovery;
 mod license_snapshot;
 pub mod lifecycle;
 /// Loopback-only HTTP host with a bearer token (`remote-loopback` feature). The remote HTTPS host
 /// is the `rightkit-daemon-remote` crate.
 #[cfg(feature = "remote-loopback")]
-pub mod loopback;
-pub mod metrics;
+pub use rightkit_daemon_lan::loopback;
+pub use rightkit_daemon_lan::metrics;
 pub mod owner_pipe;
-mod peer;
-pub mod peer_image;
-mod peer_signature;
-pub mod private;
+use rightkit_daemon_lan::peer;
+pub use rightkit_daemon_lan::peer_image;
+use rightkit_daemon_lan::peer_signature;
+pub use rightkit_daemon_lan::private;
 pub mod probe_failure;
-mod record;
+use rightkit_daemon_lan::record;
 mod registration;
 pub mod reload;
-pub mod resident_events;
+pub use rightkit_daemon_lan::resident_events;
 pub mod resident_run;
 pub mod resident_supervisor;
-mod server;
+use rightkit_daemon_lan::server;
 mod service;
 mod shutdown;
 pub mod single_instance;
 pub mod start_spans;
-pub mod stop;
+pub use rightkit_daemon_lan::stop;
 pub mod subscription;
 mod suite_signer;
 pub mod supervised_probe;
@@ -107,12 +109,11 @@ pub mod supervisor;
 pub mod supervisor_record;
 /// Calls to a program's own sibling host behind an off switch.
 pub mod switched_host;
-mod takeover_watch;
 pub mod thread_window;
 pub mod ticker;
 pub mod tool_copies;
 pub mod tool_handover;
-mod transport;
+use rightkit_daemon_lan::transport;
 #[cfg(windows)]
 pub mod ui_records;
 #[cfg(windows)]
@@ -216,7 +217,7 @@ pub use transport::{
 pub use rightkit_roots::CutoverParticipant;
 pub use rightkit_roots::{Suite, SuiteError};
 // The buffer type of `Handler::call_secret`.
-pub use zeroize::Zeroizing;
+pub use rightkit_daemon_lan::Zeroizing;
 
 #[deprecated(since = "0.8.0", note = "use `rightkit_roots::mode`")]
 pub mod mode {

@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (308)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -114,7 +114,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-creator-acquisition` | crates.io | 0.1.0 | 0.1.0 | ok | creator-acquisition | Store-free creator acquisition rules: approved catalogue runs, counter provenance, media retention and reference-media refusal, grounded labels, correlation, playbook medians and the staged run model. Storage is a port the host implements. |
 | `rightkit-credentials` | crates.io | 0.5.18 | 0.5.18 | ok | os-credential-store | Per-app OS credential storage for Right Suite apps: Keychain / Credential Manager / Linux Secret Service / Android Keystore, passive presence checks, non-interactive mode, guards that deny, DB-key provisioning, and migration. |
 | `rightkit-crypto` | crates.io | 0.1.4 | 0.1.4 | ok | crypto-primitives | Neutral crypto primitives: SHA-256, HMAC, constant-time compare, base64/base64url, hex, BLAKE3, canonical JSON, approval tokens, Ed25519, ECDSA/RSA verify, AES-GCM and ChaCha20-Poly1305, HKDF, PBKDF2, TOTP, RNG and a wiped secret. |
-| `rightkit-daemon` | crates.io | 0.9.15 | 0.9.15 | ok | local-services | One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist. |
+| `rightkit-daemon` | crates.io | 0.9.16 | 0.9.15 | not yet published | local-services | One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist. |
+| `rightkit-daemon-lan` | crates.io | 0.1.0 | none recorded | never published |  | The host layer of rightkit-daemon: loopback HTTP host, LAN discovery, and the current-user-only local host, transport and peer checks. |
 | `rightkit-daemon-remote` | crates.io | 0.1.1 | 0.1.1 | ok | daemon-remote | Remote side of a Right Suite daemon: the daemon-api v1 HTTPS host for enrolled devices, the blocking rk-link/1 device client and the rk-relay/1 blind relay protocol. |
 | `rightkit-db` | crates.io | 0.5.16 | 0.5.16 | ok | sqlite-storage | Correct-by-default SQLite and SQLCipher connection bootstrap for Right Suite apps. |
 | `rightkit-decimal` | crates.io | 0.1.0 | 0.1.0 | ok | decimal-compare | Exact decimal owner: parse a decimal string, canonical form, total ordering and lt/le/eq/ge/gt comparison with no floats, bounded input, std only. |

@@ -184,7 +184,8 @@ impl std::error::Error for HostIdentityError {}
 
 /// Internal: why opening a host-verified connection failed.
 #[derive(Debug)]
-pub(crate) enum HostConnectError {
+#[doc(hidden)]
+pub enum HostConnectError {
     /// The connection itself failed, or the host left before it could be identified.
     Io(io::Error),
     /// The host answered and is not the expected one.

@@ -428,6 +428,9 @@ features = "execution"
 [workspace.rightkit-daemon]
 features = "app-client,engine-cli,lan-discovery,remote-loopback"
 
+[workspace.rightkit-daemon-lan]
+features = "app-client,lan-discovery,remote-loopback"
+
 # The retriever and the benchmark reports, with their tests, are behind features that are off by default.
 
 [workspace.rightkit-memory-core]

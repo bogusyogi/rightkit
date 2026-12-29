@@ -824,7 +824,8 @@ mod win {
             &self.attrs
         }
 
-        pub(crate) fn raw(&self) -> &SECURITY_ATTRIBUTES {
+        #[doc(hidden)]
+        pub fn raw(&self) -> &SECURITY_ATTRIBUTES {
             &self.attrs
         }
     }
