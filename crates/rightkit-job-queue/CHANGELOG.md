@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.9
+
+- Split: the database-free modules moved to `rightkit-job-supervisor` 0.1.0 and are re-exported under the same names and features; no API change for consumers. Not compiled.
+
 ## 0.6.8
 
 - Fix (Windows): a waiter in the cross-process line no longer fails with "Access is denied" while the waiter ahead of it deletes its ticket.

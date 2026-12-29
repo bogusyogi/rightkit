@@ -1,4 +1,4 @@
-#![cfg(any(feature = "supervisor", feature = "service"))]
+#![cfg(feature = "supervisor")]
 //! The programs under `tests/support`, which the unit tests start as real child processes.
 //!
 //! They are test targets without a harness, because `cargo test --tests` builds those and builds

@@ -20,7 +20,7 @@
   },
   "status": {
     "api": "EngineSupervisor::status()",
-    "file": "src/supervisor.rs",
+    "file": "../rightkit-job-supervisor/src/supervisor.rs",
     "exposes": [
       "residentMemoryBytes",
       "idleCpuPercent",

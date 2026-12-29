@@ -37,6 +37,38 @@
       ],
       "quietTests": true
     },
+    "rightkit-job-supervisor": {
+      "featureSets": [
+        [
+          "--all-features"
+        ],
+        [
+          "--no-default-features"
+        ],
+        [
+          "--no-default-features",
+          "--features",
+          "serve"
+        ],
+        [
+          "--no-default-features",
+          "--features",
+          "input-file"
+        ],
+        [
+          "--no-default-features",
+          "--features",
+          "supervisor"
+        ],
+        [
+          "--no-default-features",
+          "--features",
+          "store"
+        ]
+      ],
+      "alsoSerial": true,
+      "quietTests": true
+    },
     "rightkit-job-queue": {
       "featureSets": [
         [

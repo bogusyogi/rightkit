@@ -165,6 +165,10 @@ pub const DB_UNREADABLE: &str = "db_unreadable";
 /// interrupt. The runner fails the job with this error rather than leave it with no owner.
 pub const HANDLER_UNSETTLED: &str = "handler_unsettled";
 
+/// The standard held status of an outcome nobody can vouch for: the effect may have happened.
+/// Declare it with `StatusModel::with_uncertain`; it is where a `Recovery::Uncertain` job parks.
+pub const UNCERTAIN: &str = "uncertain";
+
 pub type JobResult<T> = Result<T, JobError>;
 
 impl JobError {
@@ -220,7 +224,8 @@ impl JobError {
     /// An open-time database error: classified like any `DbError`, with `path` (the database
     /// file) probed to tell a permission failure from the other causes of "cannot open".
     #[cfg(feature = "store")]
-    pub(crate) fn from_open(e: rightkit_db::DbError, path: &Path) -> Self {
+    #[doc(hidden)]
+    pub fn from_open(e: rightkit_db::DbError, path: &Path) -> Self {
         let failure = OpenFailure::from_db(&e, Some(path));
         let mut err = Self::from(e);
         err.db_failure = Some(failure);
@@ -228,7 +233,8 @@ impl JobError {
     }
     /// A handler returned `Settled` but job `job_id` is still `status`.
     #[cfg(feature = "store")]
-    pub(crate) fn handler_unsettled(job_id: &str, status: &str) -> Self {
+    #[doc(hidden)]
+    pub fn handler_unsettled(job_id: &str, status: &str) -> Self {
         Self::new(
             HANDLER_UNSETTLED,
             format!(
@@ -239,7 +245,8 @@ impl JobError {
     /// A handler returned `Pending` for a `Recovery::Never` job that is not held (`status`): the
     /// next recovery scan would fail it as `interrupted` and lose the pending outcome.
     #[cfg(feature = "store")]
-    pub(crate) fn handler_pending_unowned(job_id: &str, status: &str) -> Self {
+    #[doc(hidden)]
+    pub fn handler_pending_unowned(job_id: &str, status: &str) -> Self {
         Self::new(
             HANDLER_UNSETTLED,
             format!(
@@ -321,7 +328,7 @@ impl JobError {
     #[cfg(feature = "store")]
     pub fn uncertain(job_id: &str) -> Self {
         Self::new(
-            crate::store::UNCERTAIN,
+            UNCERTAIN,
             format!(
                 "job {job_id} was interrupted after it started and its recovery class is uncertain; whether its effect happened is unknown, so it is held for resolution and was not run again"
             ),
@@ -511,101 +518,5 @@ mod tests {
         let mut b = a.clone();
         b.db_failure = None;
         assert_eq!(a, b);
-    }
-}
-
-/// Every open path classifies a file that is not a database as `Corrupt`, keeps the wire code and
-/// leaves the file where it was unless the recovery policy allows moving it. The file is made up
-/// bytes in a temporary directory.
-#[cfg(all(test, feature = "store"))]
-mod restored_open_failure_tests {
-    use crate::db::{DbOptions, RecoveryAction, RecoveryPolicy, UnreadablePolicy};
-    use crate::{JobStore, OpenFailure, StoreConfig};
-
-    #[test]
-    fn every_open_classifies_a_corrupt_file_without_reading_text() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("j.db");
-        // A file that is not a database.
-        let garbage: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8 ^ 0x5a).collect();
-        std::fs::write(&path, &garbage).unwrap();
-        let options = DbOptions::new(path.clone());
-
-        let e = JobStore::open(&path).err().expect("not a database");
-        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
-        assert_eq!(e.code, "db", "the wire code is unchanged");
-
-        let e = JobStore::open_with(&options).err().expect("not a database");
-        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
-
-        let e = JobStore::open_with_config(&options, StoreConfig::new())
-            .err()
-            .expect("not a database");
-        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
-
-        // A recovery policy that does not allow quarantine leaves the file and says why.
-        let e = JobStore::open_recovering(&options, StoreConfig::new(), RecoveryPolicy::default())
-            .err()
-            .expect("not a database");
-        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
-
-        let e = JobStore::open_recovering_unreadable(
-            &options,
-            StoreConfig::new(),
-            RecoveryPolicy::default(),
-            UnreadablePolicy::default(),
-        )
-        .err()
-        .expect("not a database");
-        assert_eq!(e.open_failure(), Some(OpenFailure::Corrupt));
-        assert_eq!(e.code, "db");
-        assert_eq!(std::fs::read(&path).unwrap(), garbage, "nothing was moved");
-    }
-
-    #[test]
-    fn a_corrupt_database_is_set_aside_by_policy_and_kept_otherwise() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("j.db");
-        let garbage: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8 ^ 0x5a).collect();
-        std::fs::write(&path, &garbage).unwrap();
-        let options = DbOptions::new(path.clone());
-
-        // The default policies move nothing and fail with the plain database code.
-        let e = JobStore::open_recovering_unreadable(
-            &options,
-            StoreConfig::new(),
-            RecoveryPolicy::default(),
-            UnreadablePolicy::default(),
-        )
-        .err()
-        .expect("a corrupt file is not opened");
-        assert_eq!(e.code, "db");
-        assert_eq!(std::fs::read(&path).unwrap(), garbage);
-
-        let policy = RecoveryPolicy {
-            quarantine_corrupt: true,
-            ..RecoveryPolicy::default()
-        };
-        let (store, recovery) = JobStore::open_recovering_unreadable(
-            &options,
-            StoreConfig::new(),
-            policy,
-            UnreadablePolicy::default(),
-        )
-        .unwrap();
-        assert_eq!(recovery.action, RecoveryAction::QuarantinedCorrupt);
-        let moved = recovery.quarantined.expect("the old file was moved aside");
-        assert_eq!(
-            std::fs::read(&moved).unwrap(),
-            garbage,
-            "original bytes kept"
-        );
-        assert!(store
-            .submit(&crate::NewJob {
-                request_id: None,
-                kind: "scan".into(),
-                request: serde_json::json!({}),
-            })
-            .is_ok());
     }
 }

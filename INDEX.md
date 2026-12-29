@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (308)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -176,7 +176,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-ingest-protocol` | crates.io | 0.1.0 | 0.1.0 | ok | ingest-protocol | Wire types, paths, settings and host identity shared by the shell and the engine process of a desktop app that ingests web pages, social posts, documents, audio and video. |
 | `rightkit-ingest-tauri` | crates.io | 0.2.0 | 0.2.0 | ok | ingest-tauri | Tauri side of a desktop ingestion app over rightkit-ingest-protocol: the window shell, its commands, the engine supervisor, licence, agreement, sync and diagnostics, over a host-supplied identity. |
 | `rightkit-instance` | crates.io | 0.2.0 | 0.2.0 | ok | instance | Single instance and second-launch forwarding without Tauri over rightkit-daemon, with the legacy tauri-plugin-single-instance socket and window handoff. |
-| `rightkit-job-queue` | crates.io | 0.6.8 | 0.6.8 | ok | persistent-jobs | Persistent job store, runner, and stdio/CLI command contract for Right Suite engines. |
+| `rightkit-job-queue` | crates.io | 0.6.9 | 0.6.8 | not yet published | persistent-jobs | Persistent job store, runner, and stdio/CLI command contract for Right Suite engines. |
+| `rightkit-job-supervisor` | crates.io | 0.1.0 | none recorded | never published |  | Engine supervisor, client and stdio/CLI dispatcher of rightkit-job-queue, without a database. |
 | `rightkit-launcher` | crates.io | 0.2.6 | 0.2.6 | ok | command-launcher | Portable command launcher core: calculator and unit conversion that never hand typed text to an evaluator, user items and snippets, word lookup, currency rates, notes, custom commands and the file search. |
 | `rightkit-launcher-win` | crates.io | 0.3.0 | 0.3.0 | ok | launcher-win | Windows launcher services for Store apps, snippet expansion, type-ahead and launcher chat. |
 | `rightkit-ledger` | private | 0.1.1 | none recorded | private | finance-ledger | Typed finance records (account, transaction, bill, budget, liability, holding) in minor units with currency, with namespace, person, book, scope, source, evidence, interval, status, provenance, verification and retention, and the read side of the ledger port: a host-built authentication context, per-verb exposure and minimised facts for a model. No transfer or trade operation exists. Pure logic and plain values; no storage, no network, no clock. |
