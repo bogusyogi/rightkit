@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (312)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -53,7 +53,12 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-task-contract` | crates.io | 0.1.6 | 0.1.6 | ok | agent-contracts | The agent task contract: task envelope, its ten statuses and legal transitions, principals, intent provenance, effect classes and the effect record, device references and placement, claims and the owner computer, threads, human requests, responsibilities, artifact references, approval binding on the approvals core and the voice hand-off. |
 | `rightkit-agent-task-journal` | crates.io | 0.2.0 | 0.2.0 | ok | agent-task-journal | The durable agent task journal over the job store: owner epoch fencing, restart recovery, event outbox, device-link request replay and the lane workers, with the product behind host traits. |
 | `rightkit-agent-telemetry` | crates.io | 0.1.2 | 0.1.2 | ok | agent-telemetry | Agent runtime telemetry for an agent host: resource metrics, turn latency, round trips, prompt overhead, context ceiling, evidence and repair counters. |
+| `rightkit-agent-tool-spi` | crates.io | 0.1.0 | none recorded | never published | agent-tool-spi | The `Tool` trait, `ToolContext` and the state the coding tools share (workspace file service, sandbox, process records). |
 | `rightkit-agent-tools` | crates.io | 0.5.2 | 0.5.1 | not yet published | agent-tools | One typed tool interface for agents over rightkit-automation, rightkit-browser and each app's engine commands (via rightkit-daemon), plus the `right-ctl <app> <command>` CLI. |
+| `rightkit-agent-tools-fs-exec` | crates.io | 0.1.0 | none recorded | never published | agent-tools-fs-exec | The coding tools for reading, editing and patching files and for running processes (shell, background shells, PTY). |
+| `rightkit-agent-tools-runtime-ext` | crates.io | 0.1.0 | none recorded | never published | agent-tools-runtime-ext | The coding tools for MCP, LSP, notebooks, media, tasks, sub-agents and the other runtime extensions. |
+| `rightkit-agent-tools-vcs` | crates.io | 0.1.0 | none recorded | never published | agent-tools-vcs | The coding tools for git, GitHub, worktrees, workspace checkpoints and workspace search. |
+| `rightkit-agent-tools-web-cloud` | crates.io | 0.1.0 | none recorded | never published | agent-tools-web-cloud | The coding tools for the browser, web fetch and search, cloud providers and tunnels. |
 | `rightkit-agent-transcript` | crates.io | 0.2.0 | 0.2.0 | ok | agent-transcript | Deterministic agent transcript normalizer (TranscriptEventV1): Claude Code and Codex discovery, raw adapters, stable identities, source binding and provenance. |
 | `rightkit-agents` | crates.io | 0.4.1 | 0.4.1 | ok | agent-sessions | Supervised vendor agent sessions for Right Suite apps: shared agent event model, Claude Code stream-json and Codex app-server protocol clients, session lifecycle with approvals and tree teardown, recorded fixtures. No SDK, no HTTP, no MCP. |
 | `rightkit-ai-accounts` | crates.io | 0.1.9 | 0.1.9 | ok | ai-accounts | AI assistant account management for Claude: Desktop login slots and switching, chat sync and mirroring between accounts, command-line account folders, and account names. |

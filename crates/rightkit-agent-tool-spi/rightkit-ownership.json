@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-tool-spi",
+  "capabilities": [
+    {
+      "capability": "agent-tool-spi",
+      "summary": "The Tool trait, ToolContext and the state the coding tools share (workspace file service, sandbox, process records).; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    }
+  ]
+}

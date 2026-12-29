@@ -334,9 +334,9 @@ impl ToolRegistry {
 
         #[cfg(feature = "host")]
         fn media(kind: rightkit_ffmpeg::agent_media::MediaToolKind) -> Option<Box<dyn Tool>> {
-            Some(Box::new(
+            Some(Box::new(crate::media_tools::MediaTool(
                 rightkit_ffmpeg::agent_media::NativeMediaTool::new(kind),
-            ))
+            )))
         }
 
         let factories: Vec<(&'static str, fn() -> bool, fn() -> Option<Box<dyn Tool>>)> = vec![

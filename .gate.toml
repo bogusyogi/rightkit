@@ -243,6 +243,21 @@ extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_m
 [workspace.rightkit-agent-coding-tools]
 features = "host"
 
+[workspace.rightkit-agent-tool-spi]
+features = "host"
+
+[workspace.rightkit-agent-tools-fs-exec]
+features = "host"
+
+[workspace.rightkit-agent-tools-runtime-ext]
+features = "host"
+
+[workspace.rightkit-agent-tools-vcs]
+features = "host"
+
+[workspace.rightkit-agent-tools-web-cloud]
+features = "host"
+
 [workspace.rightkit-agent-skills]
 features = "skill-library"
 
@@ -772,7 +787,7 @@ package = [
 dir = "packages/agent-ui-core"
 kind = "node"
 # Its tests compare the daemon client, events and sandbox switches with these sources outside the package.
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "crates/rightkit-agent-server", "crates/rightkit-agent-engine-protocol", "crates/rightkit-agent-coding-tools", "packages/agent-ui-web/src"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "crates/rightkit-agent-server", "crates/rightkit-agent-engine-protocol", "crates/rightkit-agent-coding-tools", "crates/rightkit-agent-tools-fs-exec", "crates/rightkit-agent-tools-runtime-ext", "packages/agent-ui-web/src"]
 setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
   # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.

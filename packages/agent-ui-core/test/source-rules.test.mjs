@@ -195,12 +195,19 @@ const reachesTools = (module) => {
 };
 
 test("the host's sandbox switch reaches the shell, REPL and background tools", () => {
-  const crate = "../../crates/rightkit-agent-coding-tools/src";
+  const sources = {
+    shell: "rightkit-agent-tools-fs-exec",
+    background_shell: "rightkit-agent-tools-fs-exec",
+    repl_tool: "rightkit-agent-tools-runtime-ext",
+  };
   const module = (stem) => {
-    const dir = new URL(`../${crate}/${stem}/`, import.meta.url);
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(".rs")).sort() : [];
-    const own = new URL(`../${crate}/${stem}.rs`, import.meta.url);
-    return [...(fs.existsSync(own) ? [own] : []), ...files.map((name) => new URL(name, dir))]
+    const src = new URL(`../../../crates/${sources[stem]}/src/`, import.meta.url);
+    const own = new URL(`${stem}.rs`, src);
+    const dir = new URL(`${stem}/`, src);
+    const files = fs.existsSync(dir)
+      ? fs.readdirSync(dir, { recursive: true }).map(String).filter((name) => name.endsWith(".rs")).sort()
+      : [];
+    return [...(fs.existsSync(own) ? [own] : []), ...files.map((name) => new URL(name.replaceAll("\\", "/"), dir))]
       .map((file) => fs.readFileSync(file, "utf8"))
       .join("\n");
   };

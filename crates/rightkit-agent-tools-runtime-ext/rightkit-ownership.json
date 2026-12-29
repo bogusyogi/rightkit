@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-tools-runtime-ext",
+  "capabilities": [
+    {
+      "capability": "agent-tools-runtime-ext",
+      "summary": "The coding tools for MCP, LSP, notebooks, media, tasks, sub-agents and the other runtime extensions.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    }
+  ]
+}
