@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { managedInputs, planBase, selectedRange } from "./gate-preflight.mjs";
+import { filesOfUnits, managedInputs, planBase, selectedRange } from "./gate-preflight.mjs";
 import { checkForeignSymbols } from "./foreign-symbols.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { RULES, sourceRulesFor } from "../preflight.mjs";
@@ -203,6 +203,27 @@ test("the system function check reads the files it is given, one git does not kn
   fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
   fs.writeFileSync(path.join(dir, file), 'extern "C" {\n    fn zz_not_a_system_function();\n}\n');
   assert.match(checkForeignSymbols({ root: dir, files: [file, "README.md"] }).problems.join(), /zz_not_a_system_function/);
+});
+
+test("a build that names crates has only their files judged, whole crates, and one that names none has all", () => {
+  const files = ["crates/a/Cargo.toml", "crates/a/fuzz/Cargo.toml", "crates/ab/Cargo.toml", "packages/a/package.json", "README.md"];
+  assert.deepEqual(filesOfUnits(files, ["crates/a"]), files.slice(0, 2));
+  assert.deepEqual(filesOfUnits(files, ["crates/a/fuzz", "packages/a"]), [...files.slice(0, 2), files[3]]);
+  assert.equal(filesOfUnits(files, null), files);
+});
+
+test("the SDK's symbol lists are read only when a crate declares a system function", { skip: process.platform !== "darwin" }, (t) => {
+  const { dir } = history(t);
+  const [plain, asks] = ["crates/probe/src/plain.rs", "crates/probe/src/macos.rs"];
+  fs.mkdirSync(path.join(dir, "crates/probe/src"), { recursive: true });
+  fs.writeFileSync(path.join(dir, plain), "pub fn plain() {}\n");
+  fs.writeFileSync(path.join(dir, asks), 'extern "C" {\n    fn zz_not_a_system_function();\n}\n');
+  let reads = 0;
+  const symbols = () => { reads += 1; return new Set(); };
+  assert.deepEqual(checkForeignSymbols({ root: dir, files: [plain], symbols }).problems, []);
+  assert.equal(reads, 0);
+  assert.equal(checkForeignSymbols({ root: dir, files: [plain, asks], symbols }).problems.length, 1);
+  assert.equal(reads, 1);
 });
 
 test("the managed executable resolves the source parser and rejects a tree-only cache before running checks", (t) => {
