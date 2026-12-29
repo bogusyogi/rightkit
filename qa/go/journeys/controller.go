@@ -79,6 +79,9 @@ func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file,
 }
 
 func sessionPath(out string, index int, policy Journey) (string, error) {
+	if policy.Surface == "dev" && policy.Reset != "verified" && policy.Reset != "restart" {
+		return "", errors.New("a desktop journey requires a managed session")
+	}
 	if policy.Reset == "" || policy.Reset == "read-only" {
 		return "", nil
 	}

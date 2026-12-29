@@ -467,16 +467,20 @@ func TestCheckRefusesABadManifest(t *testing.T) {
 func TestRefuseAmbiguousAndStaleRoutesBeforeLaunch(t *testing.T) {
 	good := goEntry("J-001", "TestMadeUpPass")
 	for key, text := range map[string]string{
-		"stale selector":    good + "runner = \"scenario\"\n",
-		"unknown surface":   good + "surface = \"prod\"\n",
-		"unknown token":     good + "tokens = [\"anything\"]\n",
-		"unknown tier":      good + "tier = \"hidden\"\n",
-		"repeated host":     strings.Replace(good, "\"linux\"", "\"windows\"", 1),
-		"duplicate mapping": good + goEntry("J-002", "TestMadeUpPass"),
-		"empty group":       entry("J-release", "members = []"),
-		"unknown member":    good + entry("J-release", "members = [\"J-099\"]"),
-		"unbound selector":  good + entry("J-002", "surface = \"dev\""),
-		"unsafe batch":      good + "batch = \"same\"\n",
+		"stale selector":          good + "runner = \"scenario\"\n",
+		"retired installed route": good + "surface = \"installed\"\n",
+		"unmanaged desktop":       good + "surface = \"dev\"\n",
+		"desktop without reset":   good + "surface = \"dev\"\nbatch = \"hidden\"\n",
+		"desktop read only":       good + "surface = \"dev\"\nbatch = \"hidden\"\nreset = \"read-only\"\n",
+		"unknown surface":         good + "surface = \"prod\"\n",
+		"unknown token":           good + "tokens = [\"anything\"]\n",
+		"unknown tier":            good + "tier = \"hidden\"\n",
+		"repeated host":           strings.Replace(good, "\"linux\"", "\"windows\"", 1),
+		"duplicate mapping":       good + goEntry("J-002", "TestMadeUpPass"),
+		"empty group":             entry("J-release", "members = []"),
+		"unknown member":          good + entry("J-release", "members = [\"J-099\"]"),
+		"unbound selector":        good + entry("J-002", "surface = \"dev\""),
+		"unsafe batch":            good + "batch = \"same\"\n",
 	} {
 		t.Run(key, func(t *testing.T) {
 			f := app(t, head+text)

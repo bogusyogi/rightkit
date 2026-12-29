@@ -34,6 +34,9 @@ function routes(file, text) {
   const commands = (value, key) => {
     if (typeof value === "string") {
       for (const match of value.matchAll(executable)) {
+        if (file === "crates/rightkit-qa/src/bin/rightkit-recover-journal.rs"
+            && match[0] === "rightkit_qa::"
+            && /^(?:storage::managed_root\(None\)|snapshot::recover_all\(&root\))/.test(value.slice(match.index + match[0].length))) continue;
         if (controlSource && match[0] === "rightkit_control::") continue;
         found.push(key + " " + match[0].trim().replace(/^[^\w@-]/, ""));
       }

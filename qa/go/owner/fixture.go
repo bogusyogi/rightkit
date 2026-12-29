@@ -10,19 +10,11 @@ import (
 	"github.com/bogusyogi/rightkit/qa/go/gateoutput"
 )
 
-// Isolated fixture launch: the gate-stored build of a RightKit fixture app (for example the
-// `qa-native` build of e2e-app) is not an installed app, so Launch with DefaultGuards refuses it
-// outside Linux (RequireInstalledFile) and that refusal is never weakened. LaunchIsolatedFixture is
-// the separate door for exactly one such file: the executable gateoutput verified against the
-// gate's record. It runs every other guard of Launch, and a fixture launch is never installed
-// proof: App.Kind is LaunchKindIsolatedFixture and Harness.WithIsolatedFixture writes that kind
-// into every evidence bundle's identity.
-
 // Launch kinds recorded in evidence (Bundle identity "launch.kind").
 const (
 	// LaunchKindInstalled is Launch: the installed app, behind RequireInstalledFile.
 	LaunchKindInstalled = "installed"
-	// LaunchKindIsolatedFixture is LaunchIsolatedFixture: one gate-verified executable, never
+	// LaunchKindIsolatedFixture records one Gate-verified executable, never
 	// installed proof.
 	LaunchKindIsolatedFixture = "isolated-fixture"
 )
@@ -103,25 +95,7 @@ func (f IsolatedFixture) verify(binary string) error {
 
 // guards are DefaultGuards with the installed-location rule replaced by the exact-file check; the
 // armed snapshot, owner pass, fresh-start hold and focus watch are the same functions.
-func (f IsolatedFixture) guards() Guards {
-	g := DefaultGuards()
-	g.RequireInstalled = func(binary string, _ []string) error { return f.verify(binary) }
-	return g
-}
-
-// LaunchIsolatedFixture is Launch for one gate-verified fixture executable. spec.Binary must be
-// that executable. The file is re-hashed before the launch on every OS (Launch skips its
-// installed-location guard on Linux, so the check is made here first) and again on Restart; the
-// snapshot, owner-pass, running-process, fresh-start and data-isolation guards are Launch's own.
-// The returned App reports Kind() == LaunchKindIsolatedFixture.
-func LaunchIsolatedFixture(spec OwnerLaunch, tracker *Tracker, fx IsolatedFixture) (*App, error) {
-	if err := fx.verify(spec.Binary); err != nil {
-		return nil, err
-	}
-	return launch(spec, tracker, fx.guards(), &fx)
-}
-
-// Kind is LaunchKindIsolatedFixture for a LaunchIsolatedFixture launch, else LaunchKindInstalled.
+// Kind identifies the source of a historical launch record.
 func (a *App) Kind() string {
 	if a.fixture != nil {
 		return LaunchKindIsolatedFixture
