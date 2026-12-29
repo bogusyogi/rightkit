@@ -1066,14 +1066,14 @@ impl MemoryStore {
                     .ok_or_else(|| "replacement_id is required for supersede".to_string())?;
                 let event = MemoryLifecycleEventV1::superseded(crate::store::SupersededArgs {
                     event_id: format!("lifecycle:{}:{}", actor.trace_id, request.memory_id).into(),
-                    subject_id: &request.memory_id.into(),
+                    subject_id: (&request.memory_id).into(),
                     replacement_id: replacement.into(),
                     scope_id: scope.into(),
                     effective_at_ms: crate::time::now_millis() as i64,
-                    actor: &actor.actor.into(),
-                    authority: &actor.authority.into(),
-                    reason_ref: &request.reason_ref.into(),
-                    origin_event_uid: &actor.trace_id.into(),
+                    actor: (&actor.actor).into(),
+                    authority: (&actor.authority).into(),
+                    reason_ref: (&request.reason_ref).into(),
+                    origin_event_uid: (&actor.trace_id).into(),
                 });
                 self.apply_lifecycle_event(&event)
                     .map_err(|e| e.to_string())?;

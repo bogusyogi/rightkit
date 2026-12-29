@@ -1513,10 +1513,10 @@ impl MemoryStore {
         let event = MemoryLifecycleEventV1::superseded(crate::store::SupersededArgs {
             event_id: event_id.clone().into(),
             subject_id: subject_id.into(),
-            replacement_id: &replacement.id.into(),
-            scope_id: &replacement.scope_id.into(),
+            replacement_id: (&replacement.id).into(),
+            scope_id: (&replacement.scope_id).into(),
             effective_at_ms: effective_at,
-            actor: &context.surface.into(),
+            actor: (&context.surface).into(),
             authority: "A1".into(),
             reason_ref: "lifecycle_input".into(),
             origin_event_uid: "lifecycle_input".into(),
