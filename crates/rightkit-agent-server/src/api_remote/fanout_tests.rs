@@ -1,4 +1,7 @@
 #[cfg(test)]
+use super::*;
+
+#[cfg(test)]
 mod fanout_idempotency_tests {
     use super::*;
     use tower::ServiceExt as _;
