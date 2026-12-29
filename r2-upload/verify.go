@@ -30,7 +30,11 @@ func VerifySignedRelease(plan *Plan) error {
 	seen := map[string]map[[8]byte]ed25519.PublicKey{} // by SHA-256: the updater keys of the programs in the file
 	for _, object := range plan.Objects {
 		name := filepath.Base(object.file)
-		if _, done := seen[object.SHA256]; done || name == latestJSON || strings.HasSuffix(name, ".sig") {
+		// Every object here goes to customers as an installer or an update; the manifest and signatures are not among them.
+		if name == latestJSON || strings.HasSuffix(name, ".sig") {
+			return fmt.Errorf("%s: a metadata name cannot be an installer or an update", name)
+		}
+		if _, done := seen[object.SHA256]; done {
 			continue
 		}
 		wantKeys := plan.Body != nil && slices.ContainsFunc(plan.Body.Artifacts, func(a registered) bool { return a.SHA256 == object.SHA256 })
