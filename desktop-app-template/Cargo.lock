@@ -3762,19 +3762,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-tauri-daemon-bridge"
-version = "0.1.0"
-dependencies = [
- "rightkit-child-process",
- "rightkit-daemon",
- "rightkit-fs",
- "rightkit-license",
- "serde",
- "serde_json",
- "tauri",
-]
-
-[[package]]
 name = "rightkit-tauri-shell"
 version = "0.8.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3798,7 +3785,6 @@ dependencies = [
  "rightkit-notifications",
  "rightkit-presence",
  "rightkit-signal",
- "rightkit-tauri-daemon-bridge",
  "serde",
  "serde_json",
  "sha2",

@@ -14144,27 +14144,20 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
- "image",
- "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-compose",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-db",
- "rightkit-device",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-job-queue",
- "rightkit-local-gen",
  "rightkit-logs",
- "rightkit-models",
- "rightkit-onnx",
- "rightkit-roots",
- "rightkit-search",
- "rightkit-spend",
- "rightkit-tts",
+ "rightkit-media-gen-core",
+ "rightkit-media-gen-local",
+ "rightkit-media-gen-providers",
  "serde",
  "serde_json",
  "time",
@@ -14199,6 +14192,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-media-gen-core"
+version = "0.1.0"
+dependencies = [
+ "rightkit-app-settings",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-device",
+ "rightkit-ffmpeg",
+ "rightkit-fs",
+ "rightkit-job-queue",
+ "rightkit-local-gen",
+ "rightkit-logs",
+ "rightkit-models",
+ "rightkit-onnx",
+ "rightkit-roots",
+ "rightkit-search",
+ "rightkit-spend",
+ "rightkit-tts",
+ "serde",
+ "serde_json",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "rightkit-media-gen-local"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rightkit-child-process",
+ "rightkit-ffmpeg",
+ "rightkit-fs",
+ "rightkit-local-gen",
+ "rightkit-logs",
+ "rightkit-media-gen-core",
+ "rightkit-onnx",
+ "serde_json",
+ "time",
+ "uuid",
+]
+
+[[package]]
 name = "rightkit-media-gen-models"
 version = "0.2.0"
 dependencies = [
@@ -14207,6 +14244,18 @@ dependencies = [
  "rightkit-media-gen",
  "rightkit-models",
  "serde_json",
+]
+
+[[package]]
+name = "rightkit-media-gen-providers"
+version = "0.1.0"
+dependencies = [
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-media-gen-core",
+ "serde_json",
+ "time",
 ]
 
 [[package]]

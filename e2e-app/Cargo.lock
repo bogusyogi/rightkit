@@ -6869,7 +6869,6 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-credentials",
  "rightkit-daemon",
- "rightkit-fs",
  "rightkit-license",
  "serde",
  "serde_json",
