@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.4
+- Fix: `Orchestrator::recover_results` applies the open-request predicate (`!imported || holds`) for targeted `only = Some(rid)` recovery too, so an already-committed and acknowledged request is not replayed or handed to `commit` again.
+
 ## 0.1.3
 - Addition: `JournalData::find_asset`, an import by asset id or content hash. Not compiled.
 - Fix: an import its consumer has not committed is held (`JournalData::held`): `flush_acks` no longer acknowledges it, so the engine keeps the result until `ack_imports`. Not compiled.

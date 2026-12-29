@@ -311,8 +311,8 @@ mod tests {
     fn a_refused_request_stays_refused_in_a_dry_run() {
         let root = tempfile::tempdir().unwrap();
         let dir = project(root.path());
-        let entry = RequestEntry {
-            request_id: "r".into(),
+        let failed = |id: &str| RequestEntry {
+            request_id: id.into(),
             kind: MediaKind::Image,
             provider: "p".into(),
             model: "m".into(),
@@ -326,7 +326,8 @@ mod tests {
         };
         Journal::open(&dir)
             .update(|d| {
-                d.requests.insert("r".into(), entry.clone());
+                d.requests.insert("r".into(), failed("r"));
+                d.requests.insert("r2".into(), failed("r2"));
                 Ok(())
             })
             .unwrap();
@@ -337,8 +338,38 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(reply["would"]["open_requests"], json!([]));
+        let retry_ids: Vec<&str> = reply["would"]["retry_requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["request_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(retry_ids, vec!["r", "r2"]);
+
+        let single = json!({"dir": dir, "request_id": "r", "retry_failed": true});
+        let single_reply = call(&jobs, "engine.recover", single, true)
+            .0
+            .unwrap()
+            .unwrap();
+        assert_eq!(single_reply["would"]["open_requests"], json!([]));
+        let single_retry_ids: Vec<&str> = single_reply["would"]["retry_requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["request_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(single_retry_ids, vec!["r"]);
+
+        let no_retry = call(&jobs, "engine.recover", json!({"dir": dir}), true)
+            .0
+            .unwrap()
+            .unwrap();
+        assert_eq!(no_retry["would"]["open_requests"], json!([]));
+        assert_eq!(no_retry["would"]["retry_requests"], json!([]));
+
         let journal = Journal::open(&dir).read().unwrap();
         assert_eq!(journal.requests["r"].state, RequestState::Failed);
+        assert_eq!(journal.requests["r2"].state, RequestState::Failed);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rightkit_db::rusqlite::{Connection, OptionalExtension, params};
+use rightkit_db::rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use rightkit_db::{DbOptions, MigrateOptions, Migration, Step, migrate};
 use serde_json::{Map, Value, json};
 
@@ -361,8 +361,11 @@ impl Library {
                 "positionSec and durationSec must be non-negative",
             ));
         }
-        let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
-        let before: Option<(f64, f64)> = conn
+        let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_err)?;
+        let before: Option<(f64, f64)> = tx
             .query_row(
                 "SELECT position_sec, duration_sec FROM progress WHERE media_id = ?1 AND video_id = ?2",
                 params![media_id, video_id],
@@ -372,7 +375,7 @@ impl Library {
             .map_err(db_err)?;
         // Reaching the end counts once; the positions saved after it do not count again.
         if self.finished(position, duration) && !before.is_some_and(|(p, d)| self.finished(p, d)) {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO watched (media_id, video_id, type, name, poster, watched_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(media_id, video_id) DO UPDATE SET plays = plays + 1, watched_at = excluded.watched_at",
@@ -380,16 +383,16 @@ impl Library {
             )
             .map_err(db_err)?;
         }
-        conn.execute(
-                "INSERT INTO progress (media_id, video_id, type, name, poster, position_sec, duration_sec, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(media_id, video_id) DO UPDATE SET type = excluded.type, name = excluded.name,
-                   poster = COALESCE(excluded.poster, progress.poster), position_sec = excluded.position_sec,
-                   duration_sec = excluded.duration_sec, updated_at = excluded.updated_at",
-                params![media_id, video_id, kind, name, poster(input), position, duration, now_ms()],
-            )
-            .map_err(db_err)?;
-        Ok(())
+        tx.execute(
+            "INSERT INTO progress (media_id, video_id, type, name, poster, position_sec, duration_sec, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(media_id, video_id) DO UPDATE SET type = excluded.type, name = excluded.name,
+               poster = COALESCE(excluded.poster, progress.poster), position_sec = excluded.position_sec,
+               duration_sec = excluded.duration_sec, updated_at = excluded.updated_at",
+            params![media_id, video_id, kind, name, poster(input), position, duration, now_ms()],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)
     }
 
     /// Where to resume `media_id`/`video_id`, if it is worth resuming.
@@ -417,22 +420,39 @@ impl Library {
             .get("watched")
             .and_then(Value::as_bool)
             .ok_or_else(|| LibraryError::new("invalid_input", "watched must be true or false"))?;
-        let videos: Vec<String> = match input.get("videoIds").and_then(Value::as_array) {
-            Some(ids) => {
-                let named: Vec<&str> = ids.iter().filter_map(Value::as_str).collect();
-                if named.len() > self.limits.marked_videos
-                    || named
-                        .iter()
-                        .any(|id| id.chars().count() > self.limits.media_id_chars)
-                {
+        let videos: Vec<String> = match input.get("videoIds") {
+            None | Some(Value::Null) => vec![String::new()],
+            Some(Value::Array(ids)) => {
+                if ids.len() > self.limits.marked_videos {
                     return Err(LibraryError::new(
                         "invalid_input",
                         "videoIds are over the limit",
                     ));
                 }
-                named.into_iter().map(str::to_owned).collect()
+                let mut named = Vec::with_capacity(ids.len());
+                for item in ids {
+                    let Some(id) = item.as_str().filter(|s| !s.is_empty()) else {
+                        return Err(LibraryError::new(
+                            "invalid_input",
+                            "videoIds entries must be non-empty strings",
+                        ));
+                    };
+                    if id.chars().count() > self.limits.media_id_chars {
+                        return Err(LibraryError::new(
+                            "invalid_input",
+                            "videoIds are over the limit",
+                        ));
+                    }
+                    named.push(id.to_owned());
+                }
+                named
             }
-            None => vec![String::new()],
+            Some(_) => {
+                return Err(LibraryError::new(
+                    "invalid_input",
+                    "videoIds must be an array of non-empty strings",
+                ));
+            }
         };
         let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         let tx = conn.transaction().map_err(db_err)?;
@@ -893,6 +913,111 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_failed_progress_write_rolls_back_watched_so_retry_counts_once() {
+        let (_d, lib) = lib();
+        let unfinished = json!({
+            "mediaId": "tt1",
+            "type": "series",
+            "videoId": "tt1:1:1",
+            "name": "A",
+            "positionSec": 500.0,
+            "durationSec": 1000.0,
+        });
+        let finished = json!({
+            "mediaId": "tt1",
+            "type": "series",
+            "videoId": "tt1:1:1",
+            "name": "A",
+            "positionSec": 960.0,
+            "durationSec": 1000.0,
+        });
+        lib.save_progress(&unfinished).unwrap();
+        lib.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER fail_progress_update BEFORE UPDATE ON progress
+                 BEGIN SELECT RAISE(ABORT, 'injected progress failure'); END;",
+            )
+            .unwrap();
+        assert!(lib.save_progress(&finished).is_err());
+        assert!(
+            lib.watched(Some("tt1")).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        lib.conn
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_progress_update;")
+            .unwrap();
+        lib.save_progress(&finished).unwrap();
+        let items = lib.watched(Some("tt1")).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["plays"], 1);
+    }
+
+    // rk-test: pure
+    #[test]
+    fn invalid_video_ids_leave_watched_and_progress_unchanged() {
+        let (_d, lib) = lib();
+        lib.save_progress(&json!({
+            "mediaId": "tt1",
+            "type": "series",
+            "name": "A",
+            "positionSec": 300.0,
+            "durationSec": 1000.0,
+        }))
+        .unwrap();
+        lib.save_progress(&json!({
+            "mediaId": "tt1",
+            "type": "series",
+            "videoId": "tt1:1:1",
+            "name": "A",
+            "positionSec": 450.0,
+            "durationSec": 1000.0,
+        }))
+        .unwrap();
+
+        for bad in [
+            json!("tt1:1:1"),
+            json!(42),
+            json!({"id": "tt1:1:1"}),
+            json!(["tt1:1:1", 123]),
+            json!(["tt1:1:1", null]),
+            json!(["tt1:1:1", ""]),
+        ] {
+            let err = lib
+                .set_watched(&json!({
+                    "mediaId": "tt1",
+                    "type": "series",
+                    "name": "A",
+                    "videoIds": bad,
+                    "watched": true,
+                }))
+                .unwrap_err();
+            assert_eq!(err.code, "invalid_input");
+        }
+
+        assert!(
+            lib.watched(Some("tt1")).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(lib.resume_position("tt1", None).unwrap(), Some(300.0));
+        assert_eq!(
+            lib.resume_position("tt1", Some("tt1:1:1")).unwrap(),
+            Some(450.0)
         );
     }
 
