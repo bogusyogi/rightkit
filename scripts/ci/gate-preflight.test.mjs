@@ -284,6 +284,8 @@ test("preflight refuses new legacy QA routes in a selected tree, even behind an 
   };
   for (const [file, source] of [
     ["crates/rightkit-control-extra/tests/bypass.rs", "use rightkit_control::serve_commands;"],
+    ["crates/rightkit-qa/src/bin/other.rs", "rightkit_qa::snapshot::recover_all(&root);"],
+    ["crates/rightkit-qa/src/bin/rightkit-recover-journal.rs", "rightkit_qa::suite::run_suite();"],
     ["other/crates/rightkit-control/src/main.rs", "use rightkit_control::serve_commands;"],
     ["crates/rightkit-qa-host-extra/Cargo.toml", '[dependencies]\nnew = {package="rightkit-control",version="1"}'],
     ["crates/rightkit-control/tests/negative.rs", "use rightkit_qa::Session;"],
@@ -317,6 +319,7 @@ test("preflight refuses new legacy QA routes in a selected tree, even behind an 
     assert.throws(() => selectedRange(dir, selected), /retired QA/, file);
   }
   for (const [file, source] of [
+    ["crates/rightkit-qa/src/bin/rightkit-recover-journal.rs", "let root = rightkit_qa::storage::managed_root(None); rightkit_qa::snapshot::recover_all(&root);"],
     ["crates/rightkit-control/tests/service.rs", "use rightkit_control::serve_commands;"],
     ["crates/rightkit-qa-host/src/fixtures.rs", "use rightkit_control::Command;"],
     ["crates/rightkit-qa-host/Cargo.toml", '[dependencies]\nservice = {package="rightkit-control",version="1"}'],
