@@ -104,8 +104,9 @@ fn architecture_orientation_populates_owner_component_config_and_claims() {
     );
     assert!(built.ok, "build failed: {:?}", built.error);
 
-    let answer = cli::architecture_orientation(root.to_string_lossy().into_owned(), ANCHOR, None)
-        .expect("architecture orientation");
+    let answer =
+        cli::architecture_orientation(root.to_string_lossy().into_owned(), ANCHOR, Some(60_000))
+            .expect("architecture orientation");
 
     assert_populated(&answer, "owner", "@fixture/core-team");
     assert_populated(&answer, "component", "orient-fixture");

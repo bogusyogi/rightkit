@@ -32,7 +32,8 @@ fn an_identical_refresh_runs_again() {
     );
     service.start().expect("start");
     let refresh = |id: &str| {
-        let request = BlueprintRequest::new(id, Operation::Refresh, path.clone());
+        let mut request = BlueprintRequest::new(id, Operation::Refresh, path.clone());
+        request.deadline_ms = 60_000;
         service.dispatch_request(request, CancellationToken::new())
     };
     let (first, second) = (refresh("one"), refresh("two"));

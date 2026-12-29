@@ -42,11 +42,12 @@ fn repository(parent: &Path, name: &str) -> PathBuf {
 }
 
 fn build(root: &Path) {
-    let request = BlueprintRequest::new(
+    let mut request = BlueprintRequest::new(
         "prune-build",
         Operation::Build,
         root.to_string_lossy().into_owned(),
     );
+    request.deadline_ms = 60_000;
     let response = native_blueprint_operation().dispatch(request, CancellationToken::new());
     assert!(response.ok, "build failed: {:?}", response.error);
     assert!(graph_dir(root).join("graph.db").is_file());

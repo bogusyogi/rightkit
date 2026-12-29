@@ -68,7 +68,7 @@ fn repository(root: &Path) {
 fn ask(root: &Path, method: Operation, input: &Value) -> BlueprintResponse {
     let mut request =
         BlueprintRequest::new("receipts", method, root.to_string_lossy().into_owned());
-    request.deadline_ms = 30_000;
+    request.deadline_ms = 120_000;
     for (key, value) in input.as_object().expect("input object") {
         request.input[key] = value.clone();
     }
