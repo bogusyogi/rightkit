@@ -21,7 +21,7 @@ pub use resident_blueprint::{
 
 pub const RESIDENT_SUPERVISOR_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
-struct BackgroundCancellationEpoch {
+pub(crate) struct BackgroundCancellationEpoch {
     blueprint: CancellationToken,
     ledger: tokio_util::sync::CancellationToken,
 }
