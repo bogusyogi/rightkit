@@ -48,7 +48,7 @@ rightkit-logs = { version = "0.4.5", path = "../rightkit-logs", features = ["tra
 rightkit-agent-telemetry = { version = "0.1.1", path = "../rightkit-agent-telemetry" }
 rightkit-agent-coding-tools = { version = "0.3.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
-rightkit-agent-orchestration = { version = "0.3.0", path = "../rightkit-agent-orchestration" , features = ["coding", "coding-host"] }
+rightkit-agent-orchestration = { version = "0.4.0", path = "../rightkit-agent-orchestration" , features = ["coding", "coding-host"] }
 rightkit-agent-learning = { version = "0.2.0", path = "../rightkit-agent-learning" }
 rightkit-terminal-ui = { version = "0.4.0", path = "../rightkit-terminal-ui" }
 rightkit-agent-engine-tasks = { version = "0.4.0", path = "../rightkit-agent-engine-tasks" }
@@ -74,7 +74,7 @@ rightkit-http = { version = "0.4.1", path = "../rightkit-http", features = ["asy
 rightkit-credentials = { version = "0.5.10", path = "../rightkit-credentials" }
 rightkit-db = { version = "0.5.11", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
 rightkit-job-queue = { version = "0.6.8", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"] }
-rightkit-github = { version = "0.4.0", path = "../rightkit-github" }
+rightkit-github = { version = "0.4.1", path = "../rightkit-github" }
 rightkit-scheduler = { version = "0.4.0", path = "../rightkit-scheduler" }
 rightkit-context-protocol = { version = "0.4.0", path = "../rightkit-context-protocol" }
 rightkit-bot-messaging = { version = "0.4.0", path = "../rightkit-bot-messaging" }

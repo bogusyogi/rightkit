@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-repo-graph` 0.7 and `rightkit-context-federation` 0.5, and types of at least one of them are in the public API.
+
 ## 0.3.1
 
 - Fixed: a context pull kept its recovery store (`push-artifacts.sqlite`) in the repository it read, so the repository graph was stale right after the pull. The store is now under the state root. A handle from the old place is not found after the update; pull again.

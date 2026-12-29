@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-repo-graph` 0.7, and types of that crate are in the public API.
+
 ## 0.3.1
 
 - Internal split, same public paths, signatures and feature names: parts of `coding`, `l3_inventory`, `l4_platform`, `p5_core`, `p6_inventory` and `p7_host` now live in `rightkit-agent-coding-orchestrator` and `rightkit-agent-platform-assurance` and are re-exported here. Not compiled.

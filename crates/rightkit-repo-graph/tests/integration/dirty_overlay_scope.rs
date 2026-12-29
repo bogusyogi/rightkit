@@ -26,6 +26,12 @@ fn git(root: &Path, args: &[&str]) {
 
 #[test]
 fn excluded_files_stay_out_of_the_dirty_overlay() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::excluded_files_stay_out_of_the_dirty_overlay"
+    )) {
+        return;
+    }
     let root = std::env::temp_dir().join(format!("rk-overlay-scope-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).expect("scratch dir");

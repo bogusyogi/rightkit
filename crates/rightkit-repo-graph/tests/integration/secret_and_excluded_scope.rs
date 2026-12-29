@@ -77,6 +77,12 @@ fn holds(bytes: &[u8], needle: &str) -> bool {
 
 #[test]
 fn secret_and_excluded_files_are_not_stored_and_scope_reports_only_counts() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::secret_and_excluded_files_are_not_stored_and_scope_reports_only_counts"
+    )) {
+        return;
+    }
     let root = std::env::temp_dir().join(format!("rk-scope-build-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).expect("scratch dir");

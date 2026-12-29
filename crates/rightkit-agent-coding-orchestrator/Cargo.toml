@@ -25,7 +25,7 @@ rightkit-cache = { version = "0.2.3", path = "../rightkit-cache" }
 rightkit-agent-engine-tasks = { version = "0.4.0", path = "../rightkit-agent-engine-tasks" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers", "agent_router"] }
-rightkit-repo-graph = { version = "0.6.0", path = "../rightkit-repo-graph", optional = true }
+rightkit-repo-graph = { version = "0.7.0", path = "../rightkit-repo-graph", optional = true }
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
 rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
