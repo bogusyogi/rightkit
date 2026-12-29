@@ -3,7 +3,7 @@
 //! deterministic cases (fake backend: stale replies, restart budget, claim contention) are unit
 //! tests in `src/lifecycle.rs`.
 
-mod support;
+use crate::support;
 
 use rightkit_child_process::{
     AdoptedIdentity, AdoptedSignal, OwnedCommand, RestartMode, RestartPolicy,

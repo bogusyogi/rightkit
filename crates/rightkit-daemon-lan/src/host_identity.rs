@@ -152,6 +152,24 @@ pub struct HostIdentityError {
     pub reason: HostIdentityReason,
 }
 
+impl HostIdentityError {
+    /// For the refusals `rightkit-daemon` decides itself.
+    #[doc(hidden)]
+    pub fn new(
+        expected: Vec<PathBuf>,
+        found_pid: Option<u32>,
+        found_executable: Option<PathBuf>,
+        reason: HostIdentityReason,
+    ) -> Self {
+        Self {
+            expected,
+            found_pid,
+            found_executable,
+            reason,
+        }
+    }
+}
+
 impl fmt::Display for HostIdentityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -184,7 +202,8 @@ impl std::error::Error for HostIdentityError {}
 
 /// Internal: why opening a host-verified connection failed.
 #[derive(Debug)]
-pub(crate) enum HostConnectError {
+#[doc(hidden)]
+pub enum HostConnectError {
     /// The connection itself failed, or the host left before it could be identified.
     Io(io::Error),
     /// The host answered and is not the expected one.
@@ -852,28 +871,27 @@ mod unix_impl {
         /// `struct proc_bsdinfo` from `<sys/proc_info.h>`. Checked on macOS (Darwin 27): 136 bytes,
         /// `pbi_pid` at offset 12, `pbi_start_tvsec` at offset 120.
         #[repr(C)]
-        #[allow(dead_code)]
         struct ProcBsdInfo {
-            pbi_flags: u32,
-            pbi_status: u32,
-            pbi_xstatus: u32,
+            _pbi_flags: u32,
+            _pbi_status: u32,
+            _pbi_xstatus: u32,
             pbi_pid: u32,
-            pbi_ppid: u32,
-            pbi_uid: u32,
-            pbi_gid: u32,
-            pbi_ruid: u32,
-            pbi_rgid: u32,
-            pbi_svuid: u32,
-            pbi_svgid: u32,
-            rfu_1: u32,
-            pbi_comm: [u8; 16],
-            pbi_name: [u8; 32],
-            pbi_nfiles: u32,
-            pbi_pgid: u32,
-            pbi_pjobc: u32,
-            e_tdev: u32,
-            e_tpgid: u32,
-            pbi_nice: i32,
+            _pbi_ppid: u32,
+            _pbi_uid: u32,
+            _pbi_gid: u32,
+            _pbi_ruid: u32,
+            _pbi_rgid: u32,
+            _pbi_svuid: u32,
+            _pbi_svgid: u32,
+            _rfu_1: u32,
+            _pbi_comm: [u8; 16],
+            _pbi_name: [u8; 32],
+            _pbi_nfiles: u32,
+            _pbi_pgid: u32,
+            _pbi_pjobc: u32,
+            _e_tdev: u32,
+            _e_tpgid: u32,
+            _pbi_nice: i32,
             pbi_start_tvsec: u64,
             pbi_start_tvusec: u64,
         }
@@ -1196,7 +1214,6 @@ mod windows_impl {
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    #[allow(dead_code)]
     struct FileTime {
         low: u32,
         high: u32,
@@ -1205,16 +1222,15 @@ mod windows_impl {
     /// `BY_HANDLE_FILE_INFORMATION`.
     #[repr(C)]
     #[derive(Default)]
-    #[allow(dead_code)]
     struct ByHandleFileInformation {
-        attributes: u32,
-        creation: FileTime,
-        access: FileTime,
-        write: FileTime,
+        _attributes: u32,
+        _creation: FileTime,
+        _access: FileTime,
+        _write: FileTime,
         volume_serial: u32,
-        size_high: u32,
-        size_low: u32,
-        links: u32,
+        _size_high: u32,
+        _size_low: u32,
+        _links: u32,
         index_high: u32,
         index_low: u32,
     }

@@ -150,7 +150,11 @@ fn an_adopted_child_survives_the_transfer_and_stop_returns_it_once_without_a_res
     let mut command = OwnedCommand::new(std::env::current_exe().unwrap());
     command
         .command_mut()
-        .args(["--exact", "adopted_helper_process", "--nocapture"])
+        .args([
+            "--exact",
+            "supervisor::adopted_helper_process",
+            "--nocapture",
+        ])
         .env("RK_SUPERVISOR_HELPER", "1");
     let child = PrivateChild::spawn(command).unwrap();
     let pid = child.child().id();

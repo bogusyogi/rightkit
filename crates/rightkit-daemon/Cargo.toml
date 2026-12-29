@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-daemon"
-version = "0.9.15"
+version = "0.9.16"
 edition = "2021"
 rust-version = "1.98.0"
 description = "One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist."
@@ -10,6 +10,9 @@ readme = "README.md"
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
+# The host layer: loopback HTTP, LAN discovery, the local host, transport and peer checks,
+# re-exported under this crate's paths.
+rightkit-daemon-lan = { version = "0.1.0", path = "../rightkit-daemon-lan" }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -22,30 +25,13 @@ rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 # `host_call`: the unreachable, unknown or refused outcome of an engine call.
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
-# Private per-run child service (`private`): constant-time secret check and the secret itself.
-subtle = "2.6"
-zeroize = "1.9"
-getrandom = "0.4"
-# LAN service discovery (`lan-discovery`): multicast DNS announce and browse.
-mdns-sd = { version = "0.13", optional = true }
-# `app-client`.
-rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
-tokio = { workspace = true, optional = true }
-futures-util = { version = "0.3", default-features = false, optional = true }
-url = { version = "2", optional = true }
 sysinfo = { version = "0.40", optional = true }
 rightkit-system-monitor = { version = "0.3.7", path = "../rightkit-system-monitor", optional = true }
 rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false, optional = true }
 
-# Peer code-signature check (`peer_signature`, rightkit#1319): Security.framework on macOS,
-# WinVerifyTrust on Windows.
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework = { version = "3.7", default-features = false }
-core-foundation = { version = "0.10" }
 [target.'cfg(windows)'.dependencies]
 # Elevated-caller check and console release.
 rightkit-sys = { version = "0.1.1", path = "../rightkit-sys", features = ["windows-api"] }
-windows-sys = { workspace = true }
 # Windows named pipes with a current-user-only DACL. cfg(windows) only: this
 # backend compiles on the Windows host (see API.md for the exact command).
 windows = { workspace = true }
@@ -64,25 +50,24 @@ companion = ["dep:rightkit-logs", "dep:rightkit-system-monitor"]
 # owner, discovery record and client-presence routes. std threads only: no tokio, axum, hyper or
 # rustls, no device state. The remote HTTPS host, the device link client and the relay (the
 # `remote`, `link` and `relay` features until 0.7.0) are the `rightkit-daemon-remote` crate.
-remote-loopback = []
+remote-loopback = ["rightkit-daemon-lan/remote-loopback"]
 # Announce a service on the local network and browse for one over multicast DNS (`lan_discovery`):
 # the machine's network address, `advertise` and `browse`. Product-neutral: the host passes the
 # service type. Off by default; it brings in `mdns-sd`, which runs one background thread per
 # announcement.
-lan-discovery = ["dep:mdns-sd"]
+lan-discovery = ["rightkit-daemon-lan/lan-discovery"]
 # The desktop app's side of a loopback daemon (`loopback::app_client` and `loopback::session_stream`):
 # an async HTTP client, adopt-or-spawn, the presence lease and the reconnecting session event stream.
 # Off by default: it brings in tokio and `rightkit-http`'s async client.
-app-client = ["remote-loopback", "dep:rightkit-http", "dep:tokio", "dep:futures-util", "dep:url"]
+app-client = ["remote-loopback", "rightkit-daemon-lan/app-client"]
 
 [[bench]]
 name = "budget"
 harness = false
 
 [[test]]
-name = "loopback"
-path = "tests/loopback.rs"
-required-features = ["remote-loopback"]
+name = "integration"
+path = "tests/integration/main.rs"
 
 # The programs the tests start. Test targets, so that `--tests` builds them; run bare, each ends at once.
 [[test]]

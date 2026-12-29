@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.16
+
+- The loopback host, LAN discovery and the local host, transport and peer checks moved to `rightkit-daemon-lan` 0.1.0 (bogusyogi/rightkit#2960). Every path and feature name is unchanged: this crate re-exports them.
+
 ## 0.9.15
 
 - Fixed: `EventLog::poll` now advances a local scan cursor past inspected non-matching entries before waiting, preventing quadratic rescans and false `dropped` gaps when already-inspected unrelated events are evicted while still reporting gaps for unseen evictions.

@@ -493,12 +493,12 @@ impl HostBackend for LocalBackend {
         let identity_error = |found_pid: Option<u32>,
                               found_executable: Option<std::path::PathBuf>,
                               reason: HostIdentityReason| {
-            LifecycleError::HostIdentity(HostIdentityError {
-                expected: self.expect.executables().to_vec(),
+            LifecycleError::HostIdentity(HostIdentityError::new(
+                self.expect.executables().to_vec(),
                 found_pid,
                 found_executable,
                 reason,
-            })
+            ))
         };
         match client.verified_host() {
             Some(process) if process.pid == host.pid => {}
@@ -1418,12 +1418,12 @@ mod tests {
         fn connect(&self, host: &HostGeneration) -> Result<Box<dyn HostLink>, LifecycleError> {
             let state = lock(&self.state);
             if state.refuse_identity {
-                return Err(LifecycleError::HostIdentity(HostIdentityError {
-                    expected: Vec::new(),
-                    found_pid: Some(host.pid),
-                    found_executable: None,
-                    reason: HostIdentityReason::ExecutableMismatch,
-                }));
+                return Err(LifecycleError::HostIdentity(HostIdentityError::new(
+                    Vec::new(),
+                    Some(host.pid),
+                    None,
+                    HostIdentityReason::ExecutableMismatch,
+                )));
             }
             if state.host.as_ref() != Some(host) {
                 return Err(LifecycleError::Service(ServiceError::retryable(

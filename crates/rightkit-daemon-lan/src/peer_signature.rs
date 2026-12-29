@@ -365,7 +365,7 @@ pub fn verify_held_windows_pinned_publisher(
 
 /// The macOS code requirement for `team_id`, or `None` when it is not a ten-character
 /// upper-case alphanumeric team identifier.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn mac_requirement(team_id: &str) -> Option<String> {
     let valid = team_id.len() == 10
         && team_id
@@ -393,7 +393,7 @@ fn mac_developer_id_requirement(team_id: &str, identifier: &str) -> Option<Strin
 }
 
 /// Exact, case-sensitive signer common-name match. An empty name never matches.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 pub(crate) fn signer_matches(found: &str, expected: &str) -> bool {
     !found.is_empty() && found == expected
 }

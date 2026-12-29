@@ -260,7 +260,7 @@ impl AclEntry {
         Self::new(sid, ACCESS_GENERIC_ALL)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     fn valid(&self) -> bool {
         !self.sid.is_empty()
             && self.sid.len() <= 184
@@ -283,7 +283,7 @@ pub enum IntegrityLabel {
 }
 
 impl IntegrityLabel {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     fn sid(self) -> &'static str {
         match self {
             IntegrityLabel::Untrusted => "S-1-16-0",
@@ -296,7 +296,7 @@ impl IntegrityLabel {
 
 /// The SDDL for `entries` (a protected DACL, one ACE each) and an optional label with the
 /// no-write-up policy. `None` when `entries` is empty or an entry's SID is not plain.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 pub(crate) fn sddl_for_entries(
     entries: &[AclEntry],
     label: Option<IntegrityLabel>,
@@ -824,7 +824,8 @@ mod win {
             &self.attrs
         }
 
-        pub(crate) fn raw(&self) -> &SECURITY_ATTRIBUTES {
+        #[doc(hidden)]
+        pub fn raw(&self) -> &SECURITY_ATTRIBUTES {
             &self.attrs
         }
     }

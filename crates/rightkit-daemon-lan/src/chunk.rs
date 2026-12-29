@@ -59,7 +59,8 @@ pub(crate) fn chunk_bytes_for(frame_limit: usize) -> usize {
 
 /// End offsets of consecutive pieces of `text`, each about `chunk` bytes and cut only at
 /// character boundaries. Never empty: empty text is one empty piece.
-pub(crate) fn boundaries(text: &str, chunk: usize) -> Vec<usize> {
+#[doc(hidden)]
+pub fn boundaries(text: &str, chunk: usize) -> Vec<usize> {
     let chunk = chunk.max(4);
     let mut ends = Vec::new();
     let mut start = 0;
