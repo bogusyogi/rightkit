@@ -4,24 +4,31 @@
 
 use rightkit_db::{DbOptions, Zeroizing};
 use std::process::Command;
-use std::sync::{Arc, Barrier};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 const CHILD: &str = "RK_DB_FIRST_OPEN_CHILD";
 const TEST: &str = "a_key_is_accepted_while_another_thread_makes_the_first_open";
 
+// In memory, so that nothing but SQLite's own start stands between the threads: with files the refusal came in under
+// 2 of 100 processes on a Mac, in memory in 4 of 100.
+const ROUNDS: usize = if cfg!(windows) { 40 } else { 200 };
+
 fn first_opens() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let start = Arc::new(Barrier::new(8));
+    let waiting = Arc::new(AtomicUsize::new(8));
     let threads: Vec<_> = (0..8)
         .map(|n| {
-            let mut options = DbOptions::new(dir.path().join(format!("{n}.sqlite")));
+            let mut options = DbOptions::new("unused.sqlite");
             if n % 2 == 1 {
                 options.key = Some(Zeroizing::new("YWJjZA==".to_string()));
             }
-            let start = Arc::clone(&start);
+            let waiting = Arc::clone(&waiting);
             std::thread::spawn(move || {
-                start.wait();
-                options.open_writer().map(drop)
+                waiting.fetch_sub(1, Ordering::SeqCst);
+                while waiting.load(Ordering::SeqCst) > 0 {
+                    std::hint::spin_loop();
+                }
+                options.open_in_memory().map(drop)
             })
         })
         .collect();
@@ -36,7 +43,7 @@ fn a_key_is_accepted_while_another_thread_makes_the_first_open() {
         return first_opens();
     }
     let program = std::env::current_exe().expect("test program");
-    for round in 0..60 {
+    for round in 0..ROUNDS {
         let child = Command::new(&program)
             .args(["--exact", TEST])
             .env(CHILD, "1")
