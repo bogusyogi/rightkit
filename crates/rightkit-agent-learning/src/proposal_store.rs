@@ -18,27 +18,11 @@ impl ProposalStore {
     }
 
     pub fn upsert(&self, proposal: &Proposal) -> Result<()> {
-        let json = serde_json::to_string(proposal)?;
-        let status = proposal.gate_outcome.db_status();
-        self.storage.conn().execute(
-            "INSERT INTO learning_proposals (id, workflow_id, proposed_by, proposal_json, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(id) DO NOTHING",
-            params![proposal.id, proposal.workflow_id, proposal.proposed_by, json, status, proposal.created_at],
-        )?;
-        Ok(())
+        upsert(&self.storage, proposal)
     }
 
     pub fn list_pending_review(&self) -> Result<Vec<Proposal>> {
-        let mut statement = self.storage.conn().prepare(
-            "SELECT proposal_json FROM learning_proposals WHERE status IN ('pending_review', 'hold') ORDER BY created_at ASC",
-        )?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|row| {
-            let json = row?;
-            serde_json::from_str(&json).map_err(rightkit_agent_engine_storage::StorageError::from)
-        })
-        .collect()
+        list_pending_review(&self.storage)
     }
 
     pub fn mark_applied(&self, proposal_id: &str, applied_at: &str) -> Result<()> {
@@ -56,6 +40,30 @@ impl ProposalStore {
         )?;
         Ok(())
     }
+}
+
+fn upsert(storage: &Storage, proposal: &Proposal) -> Result<()> {
+    let json = serde_json::to_string(proposal)?;
+    let status = proposal.gate_outcome.db_status();
+    storage.conn().execute(
+        "INSERT INTO learning_proposals (id, workflow_id, proposed_by, proposal_json, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO NOTHING",
+        params![proposal.id, proposal.workflow_id, proposal.proposed_by, json, status, proposal.created_at],
+    )?;
+    Ok(())
+}
+
+fn list_pending_review(storage: &Storage) -> Result<Vec<Proposal>> {
+    let mut statement = storage.conn().prepare(
+        "SELECT proposal_json FROM learning_proposals WHERE status IN ('pending_review', 'hold') ORDER BY created_at ASC",
+    )?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    rows.map(|row| {
+        let json = row?;
+        serde_json::from_str(&json).map_err(rightkit_agent_engine_storage::StorageError::from)
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -103,10 +111,7 @@ mod tests {
 
     #[test]
     fn list_pending_review_returns_both_pending_review_and_legacy_hold_rows() {
-        // `ProposalStore` takes an `Arc`, though the SQLite connection stays on one thread.
-        #[allow(clippy::arc_with_non_send_sync)]
-        let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
-        let store = ProposalStore::new(Arc::clone(&storage));
+        let storage = Storage::open_in_memory().expect("in-memory storage");
 
         let legacy_hold = make_proposal("wf-hold", "2026-01-01T00:00:01Z", hold_evidence());
         assert!(matches!(
@@ -130,12 +135,12 @@ mod tests {
             .expect("insert legacy hold row");
 
         let pending = make_proposal("wf-pending", "2026-01-01T00:00:02Z", hold_evidence());
-        store.upsert(&pending).expect("upsert pending_review row");
+        upsert(&storage, &pending).expect("upsert pending_review row");
 
         let proceed = make_proposal("wf-proceed", "2026-01-01T00:00:03Z", proceed_evidence());
-        store.upsert(&proceed).expect("upsert proceed row");
+        upsert(&storage, &proceed).expect("upsert proceed row");
 
-        let listed = store.list_pending_review().expect("list pending review");
+        let listed = list_pending_review(&storage).expect("list pending review");
         let ids: Vec<&str> = listed.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec![legacy_hold.id.as_str(), pending.id.as_str()]);
     }
