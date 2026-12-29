@@ -179,7 +179,7 @@ pub fn policy_target_path(path: &Path, workspace_root: &Path) -> String {
 
     candidate
         .strip_prefix(&canonical_root)
-        .or_else(|_| candidate.strip_prefix(&normalize_lexical(workspace_root)))
+        .or_else(|_| candidate.strip_prefix(normalize_lexical(workspace_root)))
         .unwrap_or(&candidate)
         .to_string_lossy()
         .replace('\\', "/")
@@ -223,7 +223,7 @@ pub fn enforce_path_deny(ctx: &ToolContext, path: &Path, access: PathAccess) -> 
     for candidate in [&lexical, &canonical] {
         let rel = candidate
             .strip_prefix(&canonical_root)
-            .or_else(|_| candidate.strip_prefix(&normalize_lexical(root)))
+            .or_else(|_| candidate.strip_prefix(normalize_lexical(root)))
             .ok();
         match rel {
             Some(rel) => spellings.push(rel.to_string_lossy().replace('\\', "/")),

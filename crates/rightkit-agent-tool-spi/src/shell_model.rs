@@ -77,16 +77,11 @@ pub fn exit_status_for(
 }
 
 /// Execution target selected when a background shell was launched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProcessPersistence {
+    #[default]
     Inline,
     Service,
-}
-
-impl Default for ProcessPersistence {
-    fn default() -> Self {
-        Self::Inline
-    }
 }
 
 impl ProcessPersistence {

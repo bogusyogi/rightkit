@@ -399,17 +399,14 @@ pub struct SubagentSpawnOptions {
 }
 
 /// Continuity preference for a sub-agent spawn.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SubagentContinuity {
+    #[default]
     New,
-    ContinueAgent { continue_agent_id: String },
-}
-
-impl Default for SubagentContinuity {
-    fn default() -> Self {
-        SubagentContinuity::New
-    }
+    ContinueAgent {
+        continue_agent_id: String,
+    },
 }
 
 impl SubagentContinuity {

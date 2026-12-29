@@ -2,7 +2,7 @@
 use super::*;
 
 /// Configuration for process sandboxing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SandboxConfig {
     /// Filesystem paths the sandboxed process may read from. Reading does not grant execution.
     /// If every path list is empty, no Landlock path restriction is applied.
@@ -20,19 +20,6 @@ pub struct SandboxConfig {
     /// Whether to deny outbound network. Without `seccomp_enabled` this is the
     /// network-only seccomp filter on Linux.
     pub network_denied: bool,
-}
-
-impl Default for SandboxConfig {
-    fn default() -> Self {
-        Self {
-            allowed_read_paths: Vec::new(),
-            allowed_exec_paths: Vec::new(),
-            allowed_write_paths: Vec::new(),
-            withheld_read_paths: Vec::new(),
-            seccomp_enabled: false, // off by default; enabled by the `strict` tier
-            network_denied: false,
-        }
-    }
 }
 
 impl SandboxConfig {
@@ -323,6 +310,7 @@ pub fn confine_driver_command(
 #[cfg(test)]
 pub mod config_tests {
     use super::*;
+    use rightkit_agent_policy::SandboxTier;
     use rightkit_sandbox::{LandlockMode, NetworkPolicy, SeccompMode};
 
     #[cfg(target_os = "linux")]
