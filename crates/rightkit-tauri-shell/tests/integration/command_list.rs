@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 #[path = "../../src/command_list.rs"]
-mod command_list;
+mod published;
 
 #[test]
 fn the_published_list_is_the_registered_set() {
@@ -14,7 +14,7 @@ fn the_published_list_is_the_registered_set() {
         .filter(|path| !path.contains(['!', '[', ' ']))
         .filter_map(|path| path.rsplit("::").next())
         .collect();
-    let listed: BTreeSet<&str> = command_list::GROUPS
+    let listed: BTreeSet<&str> = published::GROUPS
         .iter()
         .flat_map(|(_, _, commands)| commands.iter().copied())
         .collect();

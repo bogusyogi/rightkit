@@ -66,8 +66,9 @@ mod tests {
     fn an_account_view_names_its_auth_mode() {
         let view = CliAccountProfileView::from(CliAccountProfile {
             provider_id: CliProviderId::from("claude".to_string()),
-            id: "work".to_string().into(),
+            id: "work".into(),
             label: "Work".to_string(),
+            managed_home: std::path::PathBuf::new(),
             signed_in: true,
             auth_mode: CliAuthMode::NativeCliAccount,
             account_fingerprint: None,
