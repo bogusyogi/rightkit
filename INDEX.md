@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (308)
+## Rust crates (310)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -73,7 +73,9 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-assist` | crates.io | 0.1.4 | 0.1.3 | not yet published | agent-noticing-loop | The noticing loop for an always-on assistant: signals, sorting in code, booking extraction, a tools-off triage contract, typed facts, checks, standing instructions and occurrences, over a storage trait. Pure logic, no network, no model calls. |
 | `rightkit-audio` | crates.io | 0.4.11 | 0.4.11 | ok | audio | Reusable audio primitives: typed FFmpeg filter graphs, loudness gates, room tone, ducking, WAV I/O, and cpal capture with resample/downmix/recovery. |
 | `rightkit-autoedit` | crates.io | 0.2.3 | 0.2.3 | ok | video-autoedit | Automatic editing for Right Suite video apps: transcript-driven cut engine (retakes, fillers, silences), editorial engine, named cut variants, and scoped editing rules with their resolution matrix. |
-| `rightkit-automation` | crates.io | 0.7.18 | 0.7.18 | ok | desktop-automation | Brand-neutral desktop automation: observe and act on any app (macOS AX, Windows UIA) through a four-tier input ladder with safety, focus guard, and evidence receipts. |
+| `rightkit-automation` | crates.io | 0.7.19 | 0.7.18 | not yet published | desktop-automation | Brand-neutral desktop automation: observe and act on any app (macOS AX, Windows UIA) through a four-tier input ladder with safety, focus guard, and evidence receipts. |
+| `rightkit-automation-core` | crates.io | 0.1.0 | none recorded | never published |  | OS backends and shared types of rightkit-automation: macOS AX and Windows UIA primitives, safety policy, capture and redaction. |
+| `rightkit-automation-desktop` | crates.io | 0.1.0 | none recorded | never published |  | Dictation-grade desktop context for rightkit-automation: focus continuity, clipboard staging, window text and native writes on macOS and Windows. |
 | `rightkit-autostart` | crates.io | 0.1.3 | 0.1.3 | ok | autostart | Launch at login without Tauri: LaunchAgent or SMAppService on macOS, HKCU Run on Windows, XDG autostart on Linux, with migration from tauri-plugin-autostart entries. |
 | `rightkit-bench` | crates.io | 0.3.0 | 0.3.0 | ok | benchmark-harness | Benchmark harness building blocks: warmup-and-percentile timing, concurrent load driver, read-only SQLite probes and EXPLAIN QUERY PLAN checks, and article-quality corpus scoring. |
 | `rightkit-bot-messaging` | crates.io | 0.4.1 | 0.4.0 | not yet published | bot-messaging | Bot messaging bridge: remote chat channels (Telegram, Slack, Discord style) relaying agent sessions with policy-checked commands |
@@ -222,7 +224,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-overlay` | crates.io | 0.2.5 | 0.2.5 | ok | desktop-overlay | Shared overlay state, hit testing, and placement policy for Right Suite apps |
 | `rightkit-overlay-win` | crates.io | 0.1.12 | 0.1.12 | ok | windows-native-overlay-renderer | Native Win32 layered-window overlays for Right Suite apps: software painter, DWM-paced animation, hover and hit regions, per-monitor DPI, no WebView. |
 | `rightkit-owner-approvals` | crates.io | 0.1.7 | 0.1.7 | ok | owner-approvals | Signed owner approvals for privileged and reserved actions: owner-check and approver keys, key bindings and the security audit trail. |
-| `rightkit-ownership` | crates.io | 0.4.13 | 0.4.13 | ok | appkit-autorelease-pool, ownership-scanner | RightKit ownership scanner, verdict and admission: the single Rust implementation the RustRight broker links. |
+| `rightkit-ownership` | crates.io | 0.4.14 | 0.4.13 | not yet published | appkit-autorelease-pool, ownership-scanner | RightKit ownership scanner, verdict and admission: the single Rust implementation the RustRight broker links. |
 | `rightkit-passkeys` | crates.io | 0.2.6 | 0.2.6 | ok | passkeys | Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record. The plugin module adds the codec, ceremonies, host rules, daemon connection and Windows COM glue of a platform passkey plugin. |
 | `rightkit-password-vault` | crates.io | 0.3.7 | 0.3.7 | ok | password-vault | Local encrypted credential vault for Right Suite apps: password plus device Secret Key unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator. |
 | `rightkit-pdf` | crates.io | 0.4.1 | 0.4.1 | ok | pdf, pdf-engine | Product-neutral PDF engine: inspect, compose (source-text replace / add text / OCR correction), font subsetting, staged atomic save, plus optional page merge/select and text extraction |
