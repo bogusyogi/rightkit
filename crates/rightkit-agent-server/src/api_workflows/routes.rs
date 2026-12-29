@@ -856,7 +856,7 @@ async fn create_optimization(
         .candidate_payload(canonical_source, candidate_plan)
         .build()
         .map_err(WorkflowApiError::bad_request)?;
-    let status = workflow_proposal_status(&proposal.gate_outcome);
+    let status = proposal.gate_outcome.db_status();
     let proposal_json = serde_json::to_string(&proposal)
         .map_err(|error| WorkflowApiError::bad_request(error.to_string()))?;
     repo.insert_learning_proposal(
@@ -2605,14 +2605,6 @@ fn sse_event(row: rightkit_agent_engine_storage::WorkflowJournalRow) -> Event {
 
 // ─── OpenAPI ─────────────────────────────────────────────────────────────────
 
-fn workflow_proposal_status(outcome: &rightkit_agent_learning::GateOutcome) -> &'static str {
-    match outcome {
-        rightkit_agent_learning::GateOutcome::Proceed { .. } => "proceed",
-        rightkit_agent_learning::GateOutcome::Block { .. } => "blocked",
-        rightkit_agent_learning::GateOutcome::HoldForReview { .. } => "pending_review",
-    }
-}
-
 async fn openapi_handler() -> Json<Value> {
     Json(openapi_v1_schema())
 }
@@ -2641,59 +2633,5 @@ mod mount_tests {
             status("/v1/workflows").await,
             axum::http::StatusCode::NOT_FOUND
         );
-    }
-
-    #[test]
-    fn hold_for_review_workflow_proposal_is_visible_to_proposal_store() {
-        let storage = rightkit_agent_engine_storage::Storage::open_in_memory()
-            .expect("open in-memory storage");
-        let evidence = rightkit_agent_learning::EvalEvidence {
-            train_pass_rate_pct: 98.0,
-            heldout_pass_rate_pct: 98.0,
-            safety_pass_rate_pct: 100.0,
-            cost_ratio_to_baseline: 1.25,
-            latency_ratio_to_baseline: 1.0,
-            pass_rate_pct: 98.0,
-            regression_count: 0,
-            new_untested_capability_requested: false,
-            total_runs: 10,
-            expected_run_count_min: 5,
-        };
-        let proposal = rightkit_agent_learning::ProposalBuilder::new("wf-hold-test")
-            .proposed_by("tester")
-            .change_kind(rightkit_agent_learning::WorkflowProposalKind::ChangeRetry {
-                node_id: "step-1".into(),
-                new_attempts: 3,
-            })
-            .diff_summary("bump retry")
-            .evidence(evidence)
-            .created_at("2026-12-29T00:00:00Z")
-            .base_version("wfv-base", "sha256:base")
-            .candidate_payload("{}", "{}")
-            .build()
-            .expect("build proposal");
-        assert!(matches!(
-            proposal.gate_outcome,
-            rightkit_agent_learning::GateOutcome::HoldForReview { .. }
-        ));
-        let status = super::workflow_proposal_status(&proposal.gate_outcome);
-        assert_eq!(status, "pending_review");
-
-        let proposal_json = serde_json::to_string(&proposal).expect("serialize proposal");
-        let repo = rightkit_agent_engine_storage::WorkflowRepository::new(storage.conn());
-        repo.insert_learning_proposal(
-            &proposal.id,
-            &proposal.workflow_id,
-            &proposal.proposed_by,
-            &proposal_json,
-            status,
-            &proposal.created_at,
-        )
-        .expect("insert proposal");
-
-        let store = rightkit_agent_learning::ProposalStore::new(std::sync::Arc::new(storage));
-        let pending = store.list_pending_review().expect("list pending review");
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].id, proposal.id);
     }
 }

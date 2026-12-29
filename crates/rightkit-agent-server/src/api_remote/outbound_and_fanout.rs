@@ -19,16 +19,6 @@ async fn post_remote_channel_outbound_handler(
             Json(json!({"ok": false, "error": "text is required"})),
         );
     }
-    let idempotency_key =
-        match resolve_fanout_idempotency_key(body.idempotency_key.as_deref(), &headers) {
-            Ok(key) => key,
-            Err(message) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({"ok": false, "error": message})),
-                )
-            }
-        };
     if body.targets.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
