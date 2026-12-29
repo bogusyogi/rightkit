@@ -9,7 +9,9 @@ use crate::daemon::{event_seq, DaemonClient, DaemonError};
 use rightkit_agent_engine_protocol::{AssistantMessagePhase, ProtocolEvent, TranscriptMessage};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Configuration for the Telegram adapter.
@@ -141,18 +143,56 @@ pub fn save_telegram_session_bindings(
     path: &Path,
     bindings: &TelegramSessionBindings,
 ) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| {
             format!(
                 "failed to create Telegram binding directory {}: {e}",
-                parent.display()
+                dir.display()
             )
         })?;
     }
     let raw = serde_json::to_string_pretty(bindings)
         .map_err(|e| format!("failed to encode Telegram bindings: {e}"))?;
-    std::fs::write(path, raw)
-        .map_err(|e| format!("failed to write Telegram bindings {}: {e}", path.display()))
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("telegram-bindings.json");
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .map_err(|e| {
+            format!(
+                "failed to create temporary Telegram bindings {}: {e}",
+                tmp_path.display()
+            )
+        })?;
+    let write_result = file
+        .write_all(raw.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!(
+            "failed to write Telegram bindings {}: {e}",
+            path.display()
+        ));
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!(
+            "failed to replace Telegram bindings {}: {e}",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 fn sessions_from_bindings(bindings: TelegramSessionBindings) -> HashMap<i64, String> {
@@ -172,10 +212,25 @@ fn bindings_from_sessions(sessions: &HashMap<i64, String>) -> TelegramSessionBin
     }
 }
 
+/// Derive a stable, secret-free identity for a Telegram bot from its token.
+/// Standard Telegram tokens start with `<numeric_bot_id>:<secret>`; the numeric bot ID is stable
+/// even across token secret rotation. Non-standard tokens (such as test tokens) fall back to a
+/// SHA-256 prefix so the raw token never leaves the client.
+pub fn telegram_bot_identity(bot_token: &str) -> String {
+    if let Some((prefix, _)) = bot_token.split_once(':') {
+        if !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) {
+            return format!("bot-{prefix}");
+        }
+    }
+    let digest = rightkit_crypto::hex_encode(&rightkit_crypto::sha256(bot_token.as_bytes()));
+    format!("tok-{}", &digest[..16])
+}
+
 /// The Telegram bot decision engine.
 pub struct TelegramBot<D: DaemonClient> {
     daemon: D,
     auth: AuthGate,
+    bot_id: String,
     session: String,
     chat_sessions: Mutex<HashMap<i64, String>>,
     binding_store_path: Option<PathBuf>,
@@ -207,10 +262,16 @@ impl<D: DaemonClient> TelegramBot<D> {
         Self {
             daemon,
             auth: AuthGate::new(config.allowed_users.clone()),
+            bot_id: telegram_bot_identity(&config.bot_token),
             session: config.default_session.clone(),
             chat_sessions: Mutex::new(sessions),
             binding_store_path,
         }
+    }
+
+    /// Stable per-update idempotency key (`telegram:<bot_id>:<update_id>`) for fanout requests.
+    pub fn update_idempotency_key(&self, update_id: u64) -> String {
+        format!("telegram:{}:{update_id}", self.bot_id)
     }
 
     pub fn session_for_chat(&self, chat_id: i64) -> String {
@@ -222,22 +283,38 @@ impl<D: DaemonClient> TelegramBot<D> {
             .unwrap_or_else(|| self.session.clone())
     }
 
-    fn bind_chat_session(&self, chat_id: i64, session_id: String) {
-        let snapshot = {
-            let mut sessions = self.chat_sessions.lock().unwrap();
-            sessions.insert(chat_id, session_id);
-            bindings_from_sessions(&sessions)
-        };
-
+    fn bind_chat_session(&self, chat_id: i64, session_id: String) -> Result<(), String> {
+        let mut sessions = self.chat_sessions.lock().unwrap();
         if let Some(path) = &self.binding_store_path {
-            if let Err(e) = save_telegram_session_bindings(path, &snapshot) {
-                eprintln!("[telegram] failed to persist session bindings: {e}");
-            }
+            let mut proposed = sessions.clone();
+            proposed.insert(chat_id, session_id.clone());
+            let snapshot = bindings_from_sessions(&proposed);
+            save_telegram_session_bindings(path, &snapshot)?;
         }
+        sessions.insert(chat_id, session_id);
+        Ok(())
     }
 
     /// Handle one inbound update, performing daemon calls and returning a reply.
     pub async fn handle(&self, update: TelegramUpdate) -> Result<TelegramReply, DaemonError> {
+        self.handle_inner(None, update).await
+    }
+
+    /// Handle one inbound update carrying its Telegram `update_id` so outbound daemon fanout
+    /// includes a stable per-update idempotency key (`telegram:<bot_id>:<update_id>`).
+    pub async fn handle_with_update_id(
+        &self,
+        update_id: u64,
+        update: TelegramUpdate,
+    ) -> Result<TelegramReply, DaemonError> {
+        self.handle_inner(Some(update_id), update).await
+    }
+
+    async fn handle_inner(
+        &self,
+        update_id: Option<u64>,
+        update: TelegramUpdate,
+    ) -> Result<TelegramReply, DaemonError> {
         match update {
             TelegramUpdate::Message {
                 user_id,
@@ -293,7 +370,13 @@ impl<D: DaemonClient> TelegramBot<D> {
                         //    The error is logged (eprintln) and can be surfaced
                         //    in the runtime diagnostics panel; a follow-up
                         //    reconciler can replay the JSON bindings into SQL.
-                        self.bind_chat_session(chat_id, session_id.clone());
+                        if let Err(e) = self.bind_chat_session(chat_id, session_id.clone()) {
+                            eprintln!("[telegram] failed to persist session bindings: {e}");
+                            return Ok(TelegramReply::text(
+                                chat_id,
+                                format!("⚠️ Could not save session binding `{session_id}`: {e}"),
+                            ));
+                        }
                         if let Err(e) = self
                             .daemon
                             .record_binding("telegram", &chat_id.to_string(), &session_id)
@@ -323,8 +406,15 @@ impl<D: DaemonClient> TelegramBot<D> {
                         {
                             eprintln!("[telegram] SQL binding dual-write failed: {e}");
                         }
+                        let idempotency_key = update_id.map(|id| self.update_idempotency_key(id));
                         self.daemon
-                            .submit_channel_message("telegram", &target_key, &session_id, &msg)
+                            .submit_channel_message_with_idempotency(
+                                "telegram",
+                                &target_key,
+                                &session_id,
+                                &msg,
+                                idempotency_key.as_deref(),
+                            )
                             .await?;
                         Ok(TelegramReply::text(chat_id, "📨 Sent."))
                     }
@@ -343,12 +433,13 @@ impl<D: DaemonClient> TelegramBot<D> {
         }
     }
 
-    /// Convert daemon events newer than `after_seq` into proactive Telegram replies.
-    pub async fn event_replies_after(
+    /// Convert daemon events newer than `after_seq` into proactive Telegram replies paired with
+    /// their originating event sequence numbers so delivery checkpoints can advance per reply.
+    pub async fn sequenced_event_replies_after(
         &self,
         chat_id: i64,
         after_seq: i64,
-    ) -> Result<(i64, Vec<TelegramReply>), DaemonError> {
+    ) -> Result<(i64, Vec<(i64, TelegramReply)>), DaemonError> {
         let session_id = self.session_for_chat(chat_id);
         let mut events = self.daemon.events_after(&session_id, after_seq).await?;
         events.sort_by_key(event_seq);
@@ -356,11 +447,12 @@ impl<D: DaemonClient> TelegramBot<D> {
         let mut next_seq = after_seq;
         let mut replies = Vec::new();
         for event in &events {
-            next_seq = next_seq.max(event_seq(event));
+            let seq = event_seq(event);
+            next_seq = next_seq.max(seq);
             match event {
                 ProtocolEvent::ToolApprovalRequested { .. } => {
                     if let Some(reply) = self.approval_prompt(chat_id, event) {
-                        replies.push(reply);
+                        replies.push((seq, reply));
                     }
                 }
                 ProtocolEvent::AssistantMessageCompleted {
@@ -377,16 +469,16 @@ impl<D: DaemonClient> TelegramBot<D> {
                     && (!crate::host::final_replies_only()
                         || *phase == AssistantMessagePhase::Final) =>
                 {
-                    replies.push(TelegramReply::text(chat_id, format!("✅ {content}")));
+                    replies.push((seq, TelegramReply::text(chat_id, format!("✅ {content}"))));
                 }
                 ProtocolEvent::RunInterrupted { reason, .. } => {
                     let detail = reason
                         .as_deref()
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or("requested");
-                    replies.push(TelegramReply::text(
-                        chat_id,
-                        format!("🛑 Run interrupted: {detail}"),
+                    replies.push((
+                        seq,
+                        TelegramReply::text(chat_id, format!("🛑 Run interrupted: {detail}")),
                     ));
                 }
                 ProtocolEvent::RunFailed { error, hint, .. } => {
@@ -395,13 +487,28 @@ impl<D: DaemonClient> TelegramBot<D> {
                         text.push('\n');
                         text.push_str(hint);
                     }
-                    replies.push(TelegramReply::text(chat_id, text));
+                    replies.push((seq, TelegramReply::text(chat_id, text)));
                 }
                 _ => {}
             }
         }
 
         Ok((next_seq, replies))
+    }
+
+    /// Convert daemon events newer than `after_seq` into proactive Telegram replies.
+    pub async fn event_replies_after(
+        &self,
+        chat_id: i64,
+        after_seq: i64,
+    ) -> Result<(i64, Vec<TelegramReply>), DaemonError> {
+        let (next_seq, replies) = self
+            .sequenced_event_replies_after(chat_id, after_seq)
+            .await?;
+        Ok((
+            next_seq,
+            replies.into_iter().map(|(_, reply)| reply).collect(),
+        ))
     }
 
     /// The sequence number of the session's last event, 0 when it has none.
@@ -1077,5 +1184,88 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn session_command_reports_error_and_preserves_prior_bindings_on_json_write_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.json");
+        let bot = TelegramBot::new_with_binding_store(
+            StubDaemon::new().with_session("s2").with_session("s3"),
+            &config(vec![1]),
+            path.clone(),
+        );
+
+        // First bind chat 10 -> s2 and chat 20 -> s2 successfully.
+        let ok = bot
+            .handle(TelegramUpdate::Message {
+                user_id: 1,
+                chat_id: 10,
+                text: "/session s2".into(),
+            })
+            .await
+            .unwrap();
+        assert!(ok.text.contains("Bound"));
+        assert_eq!(bot.session_for_chat(10), "s2");
+        let saved_before = load_telegram_session_bindings(&path).unwrap();
+        assert_eq!(saved_before.chats.get("10"), Some(&"s2".to_string()));
+
+        // Replace target path with a directory so atomic rename fails deterministically across OSes.
+        let backup = dir.path().join("bindings.backup.json");
+        std::fs::copy(&path, &backup).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+
+        let reply = bot
+            .handle(TelegramUpdate::Message {
+                user_id: 1,
+                chat_id: 10,
+                text: "/session s3".into(),
+            })
+            .await
+            .unwrap();
+        assert!(
+            reply.text.contains("Could not save session binding"),
+            "expected error reply on write failure, got: {}",
+            reply.text
+        );
+        // In-memory binding stays on prior session `s2`, not `s3`.
+        assert_eq!(bot.session_for_chat(10), "s2");
+        // Follow-up message still routes to prior session `s2`.
+        bot.handle(TelegramUpdate::Message {
+            user_id: 1,
+            chat_id: 10,
+            text: "still s2".into(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            bot.daemon.submitted.lock().unwrap().last().cloned(),
+            Some(("s2".into(), "still s2".into()))
+        );
+        // SQL dual-write was NOT recorded for the uncommitted `s3` binding.
+        let bindings = bot.daemon.bindings.lock().unwrap();
+        assert!(
+            !bindings.iter().any(|(_, _, s)| s == "s3"),
+            "failed JSON commit must not dual-write s3 to SQL: {bindings:?}"
+        );
+        // No leftover temp files in directory.
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files should be cleaned up: {leftovers:?}"
+        );
+
+        // Reloading the prior on-disk snapshot preserves `10 -> s2`.
+        let reloaded = TelegramBot::new_with_binding_store(
+            StubDaemon::new().with_session("s2"),
+            &config(vec![1]),
+            backup,
+        );
+        assert_eq!(reloaded.session_for_chat(10), "s2");
     }
 }

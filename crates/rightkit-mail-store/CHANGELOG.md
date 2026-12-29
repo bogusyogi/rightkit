@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Fixed `db_sync_apply::apply_sync_work` to propagate `apply_labels` and `set_history_id` errors inside the sync transaction instead of discarding them, ensuring full rollback on label or cursor write failures.
+
 ## 0.4.1
 
 - **Changed:** `db::fts_text::html_to_text` is now a re-export of `rightkit_search::html_text::html_to_text`, which had the same body. The path is deprecated and stays for hosts. Not compiled. (RightKit audit C11)

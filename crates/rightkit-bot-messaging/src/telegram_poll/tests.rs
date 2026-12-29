@@ -38,7 +38,10 @@ struct FakeTelegramState {
     polls: Arc<AtomicUsize>,
     non_ok_polls_remaining: Arc<AtomicUsize>,
     update_batches_remaining: Arc<AtomicUsize>,
+    scripted_update_batches: Arc<Mutex<std::collections::VecDeque<Value>>>,
     sent_messages: Arc<Mutex<Vec<Value>>>,
+    reject_send_on_substring: Arc<Mutex<Option<(String, usize)>>>,
+    rejected_sends: Arc<AtomicUsize>,
 }
 
 #[derive(Clone, Default)]
@@ -46,7 +49,22 @@ struct FakeDaemonState {
     created_sessions: Arc<Mutex<Vec<Value>>>,
     recorded_bindings: Arc<Mutex<Vec<Value>>>,
     fanout_messages: Arc<Mutex<Vec<Value>>>,
+    fanout_idempotency_headers: Arc<Mutex<Vec<Option<String>>>>,
     interrupts: Arc<AtomicUsize>,
+    proactive_events: Arc<Mutex<Vec<ProtocolEvent>>>,
+}
+
+async fn wait_for(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if condition() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 async fn spawn_router(router: Router) -> (u16, JoinHandle<()>) {
@@ -83,7 +101,10 @@ async fn fake_telegram_handler(
             }))
             .into_response();
         }
-        let result = if state
+        let scripted = state.scripted_update_batches.lock().unwrap().pop_front();
+        let result = if let Some(batch) = scripted {
+            batch
+        } else if state
             .update_batches_remaining
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
                 if remaining > 0 {
@@ -121,6 +142,32 @@ async fn fake_telegram_handler(
     if method == Method::POST && path.ends_with("/sendMessage") {
         let body = to_bytes(req.into_body(), 1024 * 1024).await.unwrap();
         let value: Value = serde_json::from_slice(&body).unwrap();
+        let text = value.get("text").and_then(Value::as_str).unwrap_or("");
+        let should_reject = {
+            let mut guard = state.reject_send_on_substring.lock().unwrap();
+            if let Some((needle, remaining)) = guard.as_mut() {
+                if *remaining > 0 && text.contains(needle.as_str()) {
+                    *remaining -= 1;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if should_reject {
+            state.rejected_sends.fetch_add(1, Ordering::SeqCst);
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error_code": 429,
+                    "description": "Too Many Requests"
+                })),
+            )
+                .into_response();
+        }
         state.sent_messages.lock().unwrap().push(value);
         return Json(serde_json::json!({
             "ok": true,
@@ -164,9 +211,19 @@ async fn fake_daemon_handler(State(state): State<FakeDaemonState>, req: Request<
     }
 
     if method == Method::POST && path == "/remote/channels/telegram/fanout" {
+        let idempotency_header = req
+            .headers()
+            .get("idempotency-key")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let body = to_bytes(req.into_body(), 1024 * 1024).await.unwrap();
         let value: Value = serde_json::from_slice(&body).unwrap();
         state.fanout_messages.lock().unwrap().push(value);
+        state
+            .fanout_idempotency_headers
+            .lock()
+            .unwrap()
+            .push(idempotency_header);
         return Json(serde_json::json!({
             "ok": true,
             "channelId": "telegram",
@@ -191,6 +248,21 @@ async fn fake_daemon_handler(State(state): State<FakeDaemonState>, req: Request<
     }
 
     if method == Method::GET && path == "/sessions/telegram-default/events/history" {
+        let query = req.uri().query().unwrap_or("");
+        if let Some(after) = query
+            .strip_prefix("after=")
+            .and_then(|v| v.parse::<i64>().ok())
+        {
+            let events: Vec<ProtocolEvent> = state
+                .proactive_events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|ev| crate::daemon::event_seq(ev) > after)
+                .cloned()
+                .collect();
+            return Json(events).into_response();
+        }
         return Json(Vec::<rightkit_agent_engine_protocol::ProtocolEvent>::new()).into_response();
     }
 
@@ -355,8 +427,302 @@ async fn a_chat_starts_following_at_the_end_of_the_history() {
         default_session: "s1".into(),
     };
     let bot = TelegramBot::new(crate::StubDaemon::new().with_events(vec![event]), &config);
-    let (mut sessions, mut cursors) = (HashMap::new(), HashMap::new());
-    follow_chat(&bot, 10, &mut sessions, &mut cursors).await;
+    let (mut sessions, mut cursors, mut pending_chunks) =
+        (HashMap::new(), HashMap::new(), HashMap::new());
+    follow_chat(&bot, 10, &mut sessions, &mut cursors, &mut pending_chunks).await;
     let (_, replies) = bot.event_replies_after(10, cursors[&10]).await.unwrap();
     assert!(replies.is_empty());
+}
+
+#[tokio::test]
+async fn proactive_reply_resumes_after_middle_chunk_rejection_without_skipping_buttons() {
+    use rightkit_agent_engine_protocol::{AssistantMessagePhase, ToolCall, TranscriptMessage};
+
+    let telegram = FakeTelegramState::default();
+    telegram.update_batches_remaining.store(1, Ordering::SeqCst);
+    // Reject the middle chunk 4 times (> SEND_REPLY_MAX_ATTEMPTS), forcing both inline retry
+    // exhaustion on poll 1 and cross-poll checkpoint resume on poll 2.
+    *telegram.reject_send_on_substring.lock().unwrap() = Some(("MIDCHUNK-".to_string(), 4));
+
+    let long_risk = format!(
+        "CHUNK0-{}\nMIDCHUNK-{}\nTAILCHUNK-{}",
+        "a".repeat(3800),
+        "b".repeat(3800),
+        "c".repeat(500)
+    );
+    let daemon = FakeDaemonState::default();
+    *daemon.proactive_events.lock().unwrap() = vec![
+        ProtocolEvent::ToolApprovalRequested {
+            session_id: "telegram-default".into(),
+            seq: 5,
+            created_at: "t".into(),
+            call: ToolCall {
+                id: "tc-chunk".into(),
+                name: "deploy".into(),
+                arguments_json: "{}".into(),
+            },
+            risk_label: long_risk,
+            proposed_change: None,
+            policy_source: None,
+            middleware_decisions: vec![],
+            effects: None,
+            details: None,
+        },
+        ProtocolEvent::AssistantMessageCompleted {
+            session_id: "telegram-default".into(),
+            seq: 6,
+            created_at: "t".into(),
+            message: TranscriptMessage::Assistant {
+                id: "a-follow".into(),
+                created_at: "t".into(),
+                content: "follow-up answer".into(),
+                reasoning_content: None,
+                tool_calls: vec![],
+                pinned: false,
+                origin: None,
+            },
+            phase: AssistantMessagePhase::Final,
+        },
+    ];
+
+    let (telegram_port, telegram_handle) = spawn_router(
+        Router::new()
+            .fallback(any(fake_telegram_handler))
+            .with_state(telegram.clone()),
+    )
+    .await;
+    let (daemon_port, daemon_handle) = spawn_router(
+        Router::new()
+            .fallback(any(fake_daemon_handler))
+            .with_state(daemon.clone()),
+    )
+    .await;
+
+    let bindings_dir = tempfile::tempdir().unwrap();
+    let runtime_status = new_telegram_runtime_status_store();
+    let bot_handle = tokio::spawn(run_telegram_bot_with_api_base(
+        "test-token".to_string(),
+        vec![42],
+        daemon_port,
+        "daemon-token".to_string(),
+        runtime_status.clone(),
+        bindings_dir.path().join("telegram-bindings.json"),
+        format!("http://127.0.0.1:{telegram_port}"),
+        0,
+        Duration::from_millis(1),
+    ));
+
+    assert!(
+        wait_for(Duration::from_secs(30), || {
+            runtime_status
+                .lock()
+                .unwrap()
+                .chat_cursors
+                .first()
+                .is_some_and(|c| c.last_pushed_seq >= 6)
+        })
+        .await,
+        "timed out waiting for proactive reply recovery and cursor advancement"
+    );
+
+    bot_handle.abort();
+    telegram_handle.abort();
+    daemon_handle.abort();
+
+    assert_eq!(
+        telegram.rejected_sends.load(Ordering::SeqCst),
+        4,
+        "expected all 4 transient middle-chunk rejections to be retried"
+    );
+
+    let sent = telegram.sent_messages.lock().unwrap().clone();
+    let chunk0: Vec<&Value> = sent
+        .iter()
+        .filter(|m| {
+            m.get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains("CHUNK0-"))
+        })
+        .collect();
+    let chunk1: Vec<&Value> = sent
+        .iter()
+        .filter(|m| {
+            m.get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains("MIDCHUNK-"))
+        })
+        .collect();
+    let chunk2: Vec<&Value> = sent
+        .iter()
+        .filter(|m| {
+            m.get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains("TAILCHUNK-"))
+        })
+        .collect();
+    let followup: Vec<&Value> = sent
+        .iter()
+        .filter(|m| {
+            m.get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains("follow-up answer"))
+        })
+        .collect();
+
+    assert_eq!(chunk0.len(), 1, "chunk 0 must be sent once, not duplicated");
+    assert_eq!(
+        chunk1.len(),
+        1,
+        "middle chunk must recover and be sent once"
+    );
+    assert_eq!(chunk2.len(), 1, "final chunk must not be skipped");
+    assert_eq!(
+        chunk2[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
+        "approve:tc-chunk"
+    );
+    assert_eq!(
+        chunk2[0]["reply_markup"]["inline_keyboard"][0][1]["callback_data"],
+        "deny:tc-chunk"
+    );
+    assert_eq!(
+        followup.len(),
+        1,
+        "subsequent event reply must be delivered after recovery"
+    );
+
+    let runtime = runtime_status.lock().unwrap().clone();
+    assert_eq!(runtime.chat_cursors.len(), 1);
+    assert_eq!(runtime.chat_cursors[0].last_pushed_seq, 6);
+}
+
+#[tokio::test]
+async fn redelivered_update_across_restart_reuses_idempotency_key_while_distinct_updates_differ() {
+    let telegram = FakeTelegramState::default();
+    let daemon = FakeDaemonState::default();
+
+    let (telegram_port, telegram_handle) = spawn_router(
+        Router::new()
+            .fallback(any(fake_telegram_handler))
+            .with_state(telegram.clone()),
+    )
+    .await;
+    let (daemon_port, daemon_handle) = spawn_router(
+        Router::new()
+            .fallback(any(fake_daemon_handler))
+            .with_state(daemon.clone()),
+    )
+    .await;
+
+    let bindings_dir = tempfile::tempdir().unwrap();
+    let binding_path = bindings_dir.path().join("telegram-bindings.json");
+    let bot_token = "987654321:secret-part-never-exposed".to_string();
+
+    // First poller instance receives update 500 and stops before Telegram acknowledges the offset.
+    telegram
+        .scripted_update_batches
+        .lock()
+        .unwrap()
+        .push_back(serde_json::json!([
+            {
+                "update_id": 500,
+                "message": {
+                    "from": { "id": 42 },
+                    "chat": { "id": 7001 },
+                    "text": "deploy now"
+                }
+            }
+        ]));
+
+    let first_handle = tokio::spawn(run_telegram_bot_with_api_base(
+        bot_token.clone(),
+        vec![42],
+        daemon_port,
+        "daemon-token".to_string(),
+        new_telegram_runtime_status_store(),
+        binding_path.clone(),
+        format!("http://127.0.0.1:{telegram_port}"),
+        0,
+        Duration::from_millis(1),
+    ));
+    assert!(
+        wait_for(Duration::from_secs(30), || {
+            daemon.fanout_messages.lock().unwrap().len() >= 1
+        })
+        .await,
+        "timed out waiting for first update fanout"
+    );
+    first_handle.abort();
+
+    // Fresh poller instance after restart receives update 500 redelivered AND a distinct legitimate
+    // update 501 with identical text.
+    telegram
+        .scripted_update_batches
+        .lock()
+        .unwrap()
+        .push_back(serde_json::json!([
+            {
+                "update_id": 500,
+                "message": {
+                    "from": { "id": 42 },
+                    "chat": { "id": 7001 },
+                    "text": "deploy now"
+                }
+            },
+            {
+                "update_id": 501,
+                "message": {
+                    "from": { "id": 42 },
+                    "chat": { "id": 7001 },
+                    "text": "deploy now"
+                }
+            }
+        ]));
+
+    let second_handle = tokio::spawn(run_telegram_bot_with_api_base(
+        bot_token,
+        vec![42],
+        daemon_port,
+        "daemon-token".to_string(),
+        new_telegram_runtime_status_store(),
+        binding_path,
+        format!("http://127.0.0.1:{telegram_port}"),
+        0,
+        Duration::from_millis(1),
+    ));
+    assert!(
+        wait_for(Duration::from_secs(30), || {
+            daemon.fanout_messages.lock().unwrap().len() >= 3
+        })
+        .await,
+        "timed out waiting for replayed and distinct updates"
+    );
+    second_handle.abort();
+    telegram_handle.abort();
+    daemon_handle.abort();
+
+    let fanout = daemon.fanout_messages.lock().unwrap().clone();
+    let headers = daemon.fanout_idempotency_headers.lock().unwrap().clone();
+    assert_eq!(fanout.len(), 3, "fanout: {fanout:?}");
+    assert_eq!(headers.len(), 3, "headers: {headers:?}");
+
+    let k0 = fanout[0]["idempotencyKey"].as_str().unwrap();
+    let k1 = fanout[1]["idempotencyKey"].as_str().unwrap();
+    let k2 = fanout[2]["idempotencyKey"].as_str().unwrap();
+    assert_eq!(k0, "telegram:bot-987654321:500");
+    assert_eq!(
+        k0, k1,
+        "redelivered update 500 across restart must reuse the exact same idempotencyKey"
+    );
+    assert_eq!(k2, "telegram:bot-987654321:501");
+    assert_ne!(
+        k1, k2,
+        "two legitimate updates with identical text and distinct update_ids must differ"
+    );
+    assert!(
+        !k0.contains("secret-part-never-exposed"),
+        "bot token secret must never appear in idempotencyKey: {k0}"
+    );
+    assert_eq!(headers[0].as_deref(), Some(k0));
+    assert_eq!(headers[1].as_deref(), Some(k1));
+    assert_eq!(headers[2].as_deref(), Some(k2));
 }

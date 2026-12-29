@@ -269,28 +269,46 @@ fn span_text(begin: i64, end: i64) -> String {
     text
 }
 
+/// Absolute UTC end instant in Unix seconds when the event carries a fixed UTC offset,
+/// falling back to local wall-clock seconds when no fixed offset is present.
+fn end_instant_secs(start: &LocalDateTime, end: &LocalDateTime, end_minute: i64) -> i64 {
+    if let Some(utc) = end.utc_unix_secs() {
+        return utc;
+    }
+    if end.zone.is_none() {
+        if let Some(offset) = start.utc_offset_secs() {
+            return end_minute * 60 - offset;
+        }
+    }
+    end_minute * 60
+}
+
 /// `calendar.conflict`: two timed entries, neither declined, in the same zone, that overlap in time. All-day
 /// entries and entries in different zones are not compared: a zone mismatch is unknown, not a conflict.
 pub fn calendar_conflict(input: &CheckInput) -> Vec<NewInboxItem> {
     let today = today_of(input.now);
-    let mut timed: Vec<(&Fact, &LocalDateTime, i64, i64)> = Vec::new();
-    for (fact, entry, _, last) in live_events(input.facts) {
-        if entry.all_day || last < today {
+    let mut timed: Vec<(&Fact, &LocalDateTime, i64, i64, i64)> = Vec::new();
+    for (fact, entry, _, _) in live_events(input.facts) {
+        if entry.all_day {
             continue;
         }
-        let (Some(begin), Some(end)) = (
-            minute_of(&entry.start),
-            entry.end.as_ref().and_then(minute_of),
-        ) else {
+        let Some(end_dt) = entry.end.as_ref() else {
             continue;
         };
+        let (Some(begin), Some(end)) = (minute_of(&entry.start), minute_of(end_dt)) else {
+            continue;
+        };
+        let end_secs = end_instant_secs(&entry.start, end_dt, end);
+        if today_of(end_secs) < today {
+            continue;
+        }
         if end > begin {
-            timed.push((fact, &entry.start, begin, end));
+            timed.push((fact, &entry.start, begin, end, end_secs));
         }
     }
     let mut items = Vec::new();
-    for (i, (a, a_start, a_begin, a_end)) in timed.iter().enumerate() {
-        for (b, b_start, b_begin, b_end) in timed.iter().skip(i + 1) {
+    for (i, (a, a_start, a_begin, a_end, a_end_secs)) in timed.iter().enumerate() {
+        for (b, b_start, b_begin, b_end, b_end_secs) in timed.iter().skip(i + 1) {
             if a_start.zone != b_start.zone || a_begin >= b_end || b_begin >= a_end {
                 continue;
             }
@@ -320,9 +338,175 @@ pub fn calendar_conflict(input: &CheckInput) -> Vec<NewInboxItem> {
                     "Whether one of them is a placeholder".to_string(),
                 ],
                 urgent: false,
-                expires_at: Some((*a_end.max(b_end) * 60).max(input.now)),
+                expires_at: Some((*a_end_secs).max(*b_end_secs).max(input.now)),
             });
         }
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar::{extract, new_signal, InboundEvent};
+    use crate::facts::{FactBody, Origin};
+    use crate::signal::Signal;
+    use rightkit_agent_engine_attention::inbox::{raise, InboxItem, InboxState, RaiseOutcome};
+
+    fn unix(rfc3339: &str) -> i64 {
+        rightkit_time::DateTime::parse_rfc3339(rfc3339)
+            .unwrap()
+            .unix_seconds()
+    }
+
+    fn event_fact(id: &str, start: &str, end: &str, now: i64) -> Fact {
+        let ev = InboundEvent {
+            id: id.into(),
+            calendar_id: "primary".into(),
+            summary: format!("Event {id}"),
+            location: String::new(),
+            start: start.into(),
+            end: end.into(),
+            all_day: false,
+            my_response: "accepted".into(),
+            cancelled: false,
+            organizer_is_self: true,
+        };
+        let signal = Signal::admit(&new_signal("primary", &ev, now));
+        let entry = extract(&ev).unwrap();
+        Fact::new(&signal, Origin::Code, FactBody::Event(entry), now)
+    }
+
+    #[test]
+    fn negative_offset_conflict_stays_open_until_true_utc_end_and_keeps_local_display() {
+        // At 13:00 UTC, 10:00..11:00 and 10:30..11:00 at UTC-05:00 are 15:00..16:00 UTC (future).
+        let now = unix("2026-06-15T13:00:00Z");
+        let facts = vec![
+            event_fact(
+                "a",
+                "2026-06-15T10:00:00-05:00",
+                "2026-06-15T11:00:00-05:00",
+                now,
+            ),
+            event_fact(
+                "b",
+                "2026-06-15T10:30:00-05:00",
+                "2026-06-15T11:00:00-05:00",
+                now,
+            ),
+        ];
+        let mut findings = calendar_conflict(&CheckInput { now, facts: &facts });
+        assert_eq!(findings.len(), 1);
+        let finding = findings.pop().unwrap();
+        assert_eq!(finding.expires_at, Some(unix("2026-06-15T16:00:00Z")));
+        assert!(
+            finding.finding.contains("2026-06-15 10:00 to 11:00")
+                && finding.finding.contains("2026-06-15 10:30 to 11:00"),
+            "display must keep local wall-clock time: {}",
+            finding.finding
+        );
+
+        let mut inbox: Vec<InboxItem> = Vec::new();
+        let outcome = raise(&mut inbox, finding, now).unwrap();
+        assert!(matches!(outcome, RaiseOutcome::Created { .. }));
+        assert_eq!(inbox[0].state, InboxState::Open);
+    }
+
+    #[test]
+    fn positive_offset_past_conflict_arrives_expired_instead_of_stale_open() {
+        // 10:00..11:00 and 10:30..11:00 at UTC+05:30 end at 05:30 UTC; at 06:00 UTC they are over.
+        let now = unix("2026-06-15T06:00:00Z");
+        let facts = vec![
+            event_fact(
+                "a",
+                "2026-06-15T10:00:00+05:30",
+                "2026-06-15T11:00:00+05:30",
+                now,
+            ),
+            event_fact(
+                "b",
+                "2026-06-15T10:30:00+05:30",
+                "2026-06-15T11:00:00+05:30",
+                now,
+            ),
+        ];
+        let mut findings = calendar_conflict(&CheckInput { now, facts: &facts });
+        assert_eq!(findings.len(), 1);
+        let finding = findings.pop().unwrap();
+        assert_eq!(finding.expires_at, Some(now));
+
+        let mut inbox: Vec<InboxItem> = Vec::new();
+        let outcome = raise(&mut inbox, finding, now).unwrap();
+        assert!(matches!(
+            outcome,
+            RaiseOutcome::Suppressed {
+                state: InboxState::Expired,
+                ..
+            }
+        ));
+        assert_eq!(inbox[0].state, InboxState::Expired);
+    }
+
+    #[test]
+    fn date_rollover_handles_both_negative_and_positive_offsets() {
+        // Negative offset rolling forward across UTC midnight:
+        // Local 2026-06-15 21:00..22:30 -05:00 = UTC 2026-06-16 02:00..03:30Z.
+        // At 2026-06-16 01:00Z, local date is "yesterday" but the events are still in the future!
+        let neg_now = unix("2026-06-16T01:00:00Z");
+        let neg_facts = vec![
+            event_fact(
+                "n1",
+                "2026-06-15T21:00:00-05:00",
+                "2026-06-15T22:00:00-05:00",
+                neg_now,
+            ),
+            event_fact(
+                "n2",
+                "2026-06-15T21:30:00-05:00",
+                "2026-06-15T22:30:00-05:00",
+                neg_now,
+            ),
+        ];
+        let mut neg_findings = calendar_conflict(&CheckInput {
+            now: neg_now,
+            facts: &neg_facts,
+        });
+        assert_eq!(neg_findings.len(), 1);
+        let neg_finding = neg_findings.pop().unwrap();
+        assert_eq!(neg_finding.expires_at, Some(unix("2026-06-16T03:30:00Z")));
+        assert!(neg_finding.finding.contains("2026-06-15 21:00 to 22:00"));
+        let mut neg_inbox = Vec::new();
+        raise(&mut neg_inbox, neg_finding, neg_now).unwrap();
+        assert_eq!(neg_inbox[0].state, InboxState::Open);
+
+        // Positive offset rolling backward across UTC midnight:
+        // Local 2026-06-16 00:30..02:00 +05:30 = UTC 2026-06-15 19:00..20:30Z.
+        // At 2026-06-15 21:00Z, local date is "tomorrow" but the meetings already ended in UTC.
+        let pos_now = unix("2026-06-15T21:00:00Z");
+        let pos_facts = vec![
+            event_fact(
+                "p1",
+                "2026-06-16T00:30:00+05:30",
+                "2026-06-16T01:30:00+05:30",
+                pos_now,
+            ),
+            event_fact(
+                "p2",
+                "2026-06-16T01:00:00+05:30",
+                "2026-06-16T02:00:00+05:30",
+                pos_now,
+            ),
+        ];
+        let mut pos_findings = calendar_conflict(&CheckInput {
+            now: pos_now,
+            facts: &pos_facts,
+        });
+        assert_eq!(pos_findings.len(), 1);
+        let pos_finding = pos_findings.pop().unwrap();
+        assert_eq!(pos_finding.expires_at, Some(pos_now));
+        assert!(pos_finding.finding.contains("2026-06-16 00:30 to 01:30"));
+        let mut pos_inbox = Vec::new();
+        raise(&mut pos_inbox, pos_finding, pos_now).unwrap();
+        assert_eq!(pos_inbox[0].state, InboxState::Expired);
+    }
 }
