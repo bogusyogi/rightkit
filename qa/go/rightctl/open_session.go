@@ -38,18 +38,39 @@ func (s *Session) RequireHealth() {
 // SessionFolder is where right-ctl keeps app's open session and the dev app's log.
 func SessionFolder(t testing.TB, app string) string {
 	t.Helper()
-	suite, err := daemon.PerUserDefault()
+	return (Config{App: app}).SessionFolder(t)
+}
+
+// SessionFolder locates the session in the same suite as this configuration's controller.
+func (c Config) SessionFolder(t testing.TB) string {
+	t.Helper()
+	if err := c.checkSuiteRoot(); err != nil {
+		t.Fatal(err)
+	}
+	var suite daemon.Suite
+	var err error
+	if c.SuiteRoot == "" {
+		suite, err = daemon.PerUserDefault()
+	} else {
+		suite, err = daemon.SuiteAt(c.SuiteRoot)
+	}
 	if err != nil {
 		t.Fatalf("find the suite folder: %v", err)
 	}
-	return filepath.Join(suite.ServiceDir("control-"+app+"-owner"), "session")
+	return filepath.Join(suite.ServiceDir("control-"+c.App+"-owner"), "session")
 }
 
 // AppPid is the process id of app's open session, or the reason it is unknown. The record also holds the session's
 // token, which is not read.
 func AppPid(t testing.TB, app string) string {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join(SessionFolder(t, app), "session.json"))
+	return (Config{App: app}).AppPid(t)
+}
+
+// AppPid reads the PID from this configuration's own session record.
+func (c Config) AppPid(t testing.TB) string {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join(c.SessionFolder(t), "session.json"))
 	if err != nil {
 		return fmt.Sprintf("unavailable (right-ctl's session record cannot be read: %v)", err)
 	}
