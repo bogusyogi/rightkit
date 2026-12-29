@@ -4066,7 +4066,7 @@ mod audit_regression_tests {
         let repo = init_git_repo(scratch.path());
         let store_dir = scratch.path().join("store");
 
-        // Create a tracked file and then grow it by >200 KiB (3,500 lines).
+        // Create a tracked file and then grow it by >200 KiB (4,000 lines).
         let big_file = repo.join("large.txt");
         std::fs::write(&big_file, "initial\n").expect("write initial");
         git(&repo, &["add", "large.txt"]);
@@ -4074,7 +4074,7 @@ mod audit_regression_tests {
 
         let mut large_content = String::with_capacity(230 * 1024);
         large_content.push_str("initial\n");
-        for i in 0..3_500 {
+        for i in 0..4_000 {
             large_content.push_str(&format!(
                 "line-{i:04}-payload-é-0123456789abcdef0123456789abcdef\n"
             ));
@@ -4107,9 +4107,9 @@ mod audit_regression_tests {
 
             // Also verify direct capture boundary enforces MAX_DIFF_BYTES.
             let mut raw_diff = String::from(
-                "diff --git a/seed.txt b/seed.txt\n--- a/seed.txt\n+++ b/seed.txt\n@@ -1,1 +1,3501 @@\n seed\n",
+                "diff --git a/seed.txt b/seed.txt\n--- a/seed.txt\n+++ b/seed.txt\n@@ -1,1 +1,4001 @@\n seed\n",
             );
-            for i in 0..3_500 {
+            for i in 0..4_000 {
                 raw_diff.push_str(&format!(
                     "+direct-{i:04}-payload-é-0123456789abcdef0123456789abcdef\n"
                 ));
@@ -4145,7 +4145,7 @@ mod audit_regression_tests {
         let git_entry = &git_inv.entries[0];
         assert!(git_entry.diff.len() <= MAX_DIFF_BYTES);
         assert!(git_entry.truncated);
-        assert_eq!(git_entry.additions, 3_500);
+        assert_eq!(git_entry.additions, 4_000);
         assert_eq!(git_entry.deletions, 0);
 
         let direct_inv = reopened
@@ -4162,7 +4162,7 @@ mod audit_regression_tests {
         assert_eq!(direct_inv.entries.len(), 1);
         assert!(direct_inv.entries[0].diff.len() <= MAX_DIFF_BYTES);
         assert!(direct_inv.entries[0].truncated);
-        assert_eq!(direct_inv.entries[0].additions, 3_500);
+        assert_eq!(direct_inv.entries[0].additions, 4_000);
 
         // Single-hunk apply must refuse truncated entries rather than apply an incomplete patch.
         let hunk_id = hunk_infos(&git_entry.diff)
