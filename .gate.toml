@@ -235,10 +235,15 @@ features = "runtime,report,membership"
 
 [workspace.rightkit-mcp]
 features = "agent_mcp,advanced-http,agent_mcp-host-env"
+[workspace.rightkit-mcp-core]
+features = "advanced-http"
+
+[workspace.rightkit-agent-mcp]
+features = "advanced-http,agent_mcp-host-env"
 # The keyring set replaces the loader the trust-gate tests use, so its sign-in tests run by themselves.
 # A test step compiles nothing: each extra test has its own compile step (extra_b), here and below.
-extra_b = ["cargo test -p rightkit-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib --no-run"]
-extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib agent_mcp::oauth::"]
+extra_b = ["cargo test -p rightkit-agent-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-agent-mcp --locked --release --features agent_mcp-os-keyring,advanced-http --lib oauth::"]
 
 [workspace.rightkit-agent-coding-tools]
 features = "host"
