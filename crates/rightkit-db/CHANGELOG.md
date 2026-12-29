@@ -2,6 +2,7 @@
 
 ## 0.5.16
 
+- Fixed (both SQLCipher features): a keyed open no longer fails with "An error occurred with PRAGMA key or rekey" when another thread is making the first SQLite open of the process. SQLite reports itself initialized before SQLCipher's own start has run; the first keyed open now waits for it.
 - Fixed (`restore`): initial quarantine failure before moving any file no longer moves the untouched live database to a failed-copy name; quarantine rollback tracks each completed move (including `FsError::ReplacedButPostStepFailed`) and confirms the original store is live before removing the journal or reporting `rolled_back: true`.
 - Fixed (`restore`): rolling back a replacement that failed `RestoreOptions::verify` (or post-quarantine steps) now persists `state=rolling_back` and `failed_copy=` in `<db>.restore-journal` before moving files; `recover_interrupted_restore_locked` honors that phase by resuming set-aside and put-back, retains the journal on any unresolved error, and never returns `InterruptedRestore::KeptPlaced` for a rejected replacement.
 
