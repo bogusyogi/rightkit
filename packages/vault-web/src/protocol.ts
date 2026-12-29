@@ -18,6 +18,8 @@ export interface WorkerStatus {
   readonly hasVault: boolean;
   readonly unlocked: boolean;
   readonly account?: string;
+  /** True when this browser holds an empty, unsynced local vault with no passkey unlock on this device. */
+  readonly canResetEmptyVault?: boolean;
 }
 
 export interface CommandMap {
@@ -28,6 +30,8 @@ export interface CommandMap {
   /** Unlock with a remembered-browser passkey PRF output. The output buffer is transferred and zeroed on every path. */
   unlock_prf: { params: { output: Uint8Array }; result: WorkerStatus };
   lock: { params: Record<string, never>; result: WorkerStatus };
+  /** Erase an empty, unsynced local vault when locked and no passkey is stored on this device. Refuses otherwise. */
+  reset_empty_vault: { params: Record<string, never>; result: { reset: boolean } };
   /** Search over decrypted titles, user names and origins inside the worker. Results carry ids and row fields only. */
   query_metadata: { params: { query: string; limit?: number }; result: SearchHit[] };
   get_item: { params: { id: string }; result: ItemSummary };

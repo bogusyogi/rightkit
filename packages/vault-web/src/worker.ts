@@ -132,9 +132,38 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     }
   }
 
+  async function hasStoredPrf(): Promise<boolean> {
+    if (deps.readPrf) {
+      return (await deps.readPrf()) !== undefined;
+    }
+    if (deps.enrollDatabase) {
+      try {
+        return await withEnrollStore(deps.enrollDatabase, async (s) => (await s.readPrf()) !== undefined);
+      } catch {
+        // Fail safe: if the enroll store cannot be read, do not offer empty-vault reset.
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function canResetEmpty(): Promise<boolean> {
+    if (core !== undefined) return false;
+    if (!(await (await theStore()).isLocalEmptyVault())) return false;
+    return !(await hasStoredPrf());
+  }
+
   const status = async (): Promise<WorkerStatus> => {
     const meta = await (await theStore()).readMeta();
-    return { hasVault: meta !== undefined, unlocked: core !== undefined, ...(account ? { account } : {}) };
+    const hasVault = meta !== undefined;
+    const unlocked = core !== undefined;
+    const canResetEmptyVault = hasVault && !unlocked ? await canResetEmpty() : false;
+    return {
+      hasVault,
+      unlocked,
+      ...(canResetEmptyVault ? { canResetEmptyVault: true } : {}),
+      ...(account ? { account } : {}),
+    };
   };
 
   /** Install an opened core as the session, or drop it if the index cannot be built. */
@@ -306,6 +335,12 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     async lock() {
       dropSession();
       return status();
+    },
+
+    async reset_empty_vault() {
+      if (!(await canResetEmpty())) return { reset: false };
+      await (await theStore()).wipe();
+      return { reset: true };
     },
 
     async query_metadata({ query, limit }) {

@@ -346,6 +346,29 @@ export class CiphertextStore {
     return this.alone(() => this.backend.write([{ op: "delete", store: "sync", key: SYNC_KEYS.recovery }]));
   }
 
+  /**
+   * True when the store holds an empty, unsynced local vault created on this browser: a header is present, there are
+   * no saved revisions or queued sync operations, no sync state or pinned sync origin, no recovery in progress, and no
+   * joined-device roster pin from another root.
+   */
+  isLocalEmptyVault(): Promise<boolean> {
+    return this.alone(async () => {
+      const meta = await this.readMetaNow();
+      if (meta === undefined) return false;
+      if ((await this.backend.getAll("revisions")).length > 0) return false;
+      if ((await this.backend.getAll("pending")).length > 0) return false;
+      if ((await this.backend.get("sync", SYNC_KEYS.state)) !== undefined) return false;
+      if ((await this.backend.get("sync", SYNC_KEYS.origin)) !== undefined) return false;
+      if ((await this.backend.get("sync", SYNC_KEYS.recovery)) !== undefined) return false;
+      const pinRaw = await this.backend.get("sync", SYNC_KEYS.pin);
+      if (pinRaw !== undefined) {
+        const pin = check(pinRaw, isSyncPin, "pin");
+        if (pin.rootDevice !== meta.deviceId || pin.rosterSeq !== 1) return false;
+      }
+      return true;
+    });
+  }
+
   /** Remove every record, in one write. For sign-out on a shared computer. */
   wipe(): Promise<void> {
     return this.alone(() => this.backend.write(STORE_NAMES.map((store): StoreOp => ({ op: "clear", store }))));

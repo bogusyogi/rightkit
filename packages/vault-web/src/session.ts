@@ -17,6 +17,8 @@ export interface SessionState {
   readonly notice: string;
   /** The vault worker unlocked, but a recovery begun earlier must be finished before the vault opens. */
   readonly resume: { readonly account: string | undefined } | undefined;
+  /** True when this browser holds a locked, empty, unsynced local vault with no passkey unlock on this device. */
+  readonly canResetEmptyVault: boolean;
 }
 
 export interface VaultSessionOptions {
@@ -61,6 +63,8 @@ export interface VaultSession extends Observable<SessionState> {
   readonly unlockPrf: (output: Uint8Array) => Promise<void>;
   /** The held recovery is finished: end its worker and open the vault. Does nothing when none is held. */
   readonly resumed: () => void;
+  /** Erase an empty, unsynced local vault when locked with no passkey on this device, returning to `unenrolled`. */
+  readonly resetEmptyVault: () => Promise<boolean>;
   /** Read the first phase and start the automatic locks. Returns the function that removes them. */
   readonly start: () => () => void;
 }
@@ -74,7 +78,7 @@ const browserSupportsVault = (): boolean =>
 export function createVaultSession(options: VaultSessionOptions): VaultSession {
   const { client, enroll } = options;
   const recovery = options.recovery ?? (enroll && { pending: () => enroll.call("recovery_pending", {}), end: () => enroll.stop() });
-  const store = createStore<SessionState>({ phase: "loading", account: undefined, notice: "", resume: undefined });
+  const store = createStore<SessionState>({ phase: "loading", account: undefined, notice: "", resume: undefined, canResetEmptyVault: false });
   let auto: AutoLock | undefined;
   // An `unlock` call sent and not yet answered by `opened`, `hold`, a refusal or a lock: the worker may already hold keys.
   let opening: object | undefined;
@@ -111,7 +115,7 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
     } catch {
       // The page still has to show the locked phase.
     }
-    store.set({ phase: "locked", account: undefined, notice: reason, resume: undefined });
+    store.set({ phase: "locked", account: undefined, notice: reason, resume: undefined, canResetEmptyVault: false });
   };
 
   const call = async <C extends CommandName>(
@@ -143,13 +147,13 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
   const opened = (account: string | undefined): void => {
     opening = undefined;
     auto?.touch();
-    store.set({ phase: "unlocked", account, notice: "", resume: undefined });
+    store.set({ phase: "unlocked", account, notice: "", resume: undefined, canResetEmptyVault: false });
   };
 
   const hold = (account: string | undefined): void => {
     opening = undefined;
     auto?.touch();
-    store.set({ resume: { account } });
+    store.set({ resume: { account }, canResetEmptyVault: false });
   };
 
   return {
@@ -202,15 +206,33 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
       recovery?.end();
       opened(resume.account);
     },
+    async resetEmptyVault() {
+      if (isUnlocked()) return false;
+      const res = await call("reset_empty_vault", {});
+      if (!res.reset) {
+        if (store.getState().phase === "locked") {
+          store.set({ canResetEmptyVault: false });
+        }
+        return false;
+      }
+      client.lock();
+      try {
+        enroll?.stop();
+      } catch {
+        // Best-effort cleanup of enroll worker.
+      }
+      store.set({ phase: "unenrolled", account: undefined, notice: "", resume: undefined, canResetEmptyVault: false });
+      return true;
+    },
     start() {
-      const first = (phase: SessionPhase): void => {
-        if (store.getState().phase === "loading") store.set({ phase });
+      const first = (phase: SessionPhase, canResetEmptyVault = false): void => {
+        if (store.getState().phase === "loading") store.set({ phase, canResetEmptyVault });
       };
-      if (!(options.supported ?? browserSupportsVault)()) first("unsupported");
+      if (!(options.supported ?? browserSupportsVault)()) first("unsupported", false);
       else {
         client.call("status", {}).then(
-          (s) => first(s.hasVault ? "locked" : "unenrolled"),
-          () => first("unsupported"),
+          (s) => first(s.hasVault ? "locked" : "unenrolled", s.hasVault && s.canResetEmptyVault === true),
+          () => first("unsupported", false),
         );
       }
       // Locks: idle, resume, page hide, back-forward restore, and the other tabs.
