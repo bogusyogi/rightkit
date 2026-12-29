@@ -45,10 +45,17 @@ The procedure for a run, with its environment and its refusals, is [docs/RUNNING
 
 ```toml
 [[journey]]
-id = "J-001"
-title = "..."
+id = "J-002"
+batch = "launch"
+reset = "restart"
+title = "The app launches hidden, reaches the main view, supervises its engine and answers the doctor call"
 platforms = ["macos", "windows"]
-go = { output = "qa-go/journeys-go", dir = "qa-e2e/go", test = "TestJ001" }
+surface = "dev"
+tier = "fast"
+class = "core"
+tokens = ["gui-session"]
+release_critical = true
+go = { output = "qa-go/qa-desktop", dir = "qa/go/desktop", test = "TestLaunch" }
 ```
 
 Use the Gate workspace & stored program name without an executable suffix in `output`. Use the Go package folder in `dir`. Give one exact name or a list in `test`. A group names `members` instead of its own test. Each member must be a runnable leaf on every platform of the group.
