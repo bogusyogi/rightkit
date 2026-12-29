@@ -12,7 +12,7 @@
 //! ```
 //!
 //! Merge order (later entries have higher precedence):
-//! 1. `~/.config/<config-dir-segment>/mcp.json` (see [`crate::agent_mcp::set_config_dir_segment`])
+//! 1. `~/.config/<config-dir-segment>/mcp.json` (see [`crate::set_config_dir_segment`])
 //! 2. `{workspace_root}/.mcp.json`
 //! 3. `{workspace_root}/<state-dir>/mcp.json`
 //! 4. Path from `<PREFIX>_MCP_CONFIG` (explicit operator override)
@@ -23,18 +23,18 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::agent_mcp::manager::McpManager;
+use crate::manager::McpManager;
 #[cfg(feature = "agent_mcp-os-keyring")]
-use crate::agent_mcp::oauth::{
+use crate::oauth::{
     load_stored_oauth_tokens, refresh_oauth_tokens, McpOAuthCredentialStore,
 };
-use crate::agent_mcp::transport::{
+use crate::transport::{
     HttpTransport, McpTransport, SseTransport, StdioTransport, StubTransport,
 };
-use crate::agent_mcp::trust_gate::{
+use crate::trust_gate::{
     default_trust_store_path, gate_workspace_stdio_servers, load_trust_store,
 };
-use crate::agent_mcp::types::{
+use crate::types::{
     HttpConfig, McpConfigFile, McpServerConfig, McpServerOptions, McpTrustPolicy, StdioConfig,
 };
 
@@ -123,11 +123,11 @@ pub async fn load_with_process_launcher(
 }
 
 /// [`load`] with canonical transport pooling (master-change 3.4): pass a
-/// daemon-lifetime [`crate::agent_mcp::McpTransportPool`] so N sessions loading the same
+/// daemon-lifetime [`crate::McpTransportPool`] so N sessions loading the same
 /// server share one transport via one lease each.
 pub async fn load_with_pool(
     workspace_root: Option<&Path>,
-    pool: &crate::agent_mcp::pool::McpTransportPool,
+    pool: &crate::pool::McpTransportPool,
 ) -> McpManager {
     load_with_trust_gate_pooled(
         workspace_root,
@@ -141,7 +141,7 @@ pub async fn load_with_pool(
 /// through host process policy before it can spawn.
 pub async fn load_with_pool_and_process_launcher(
     workspace_root: Option<&Path>,
-    pool: &crate::agent_mcp::pool::McpTransportPool,
+    pool: &crate::pool::McpTransportPool,
     launcher: Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>,
     launch_context: rightkit_sandbox::execution::ProcessLaunchContext,
 ) -> McpManager {
@@ -159,7 +159,7 @@ pub async fn load_with_pool_and_process_launcher(
 pub async fn load_with_config_path_pool_and_process_launcher(
     workspace_root: Option<&Path>,
     config_path: &Path,
-    pool: &crate::agent_mcp::pool::McpTransportPool,
+    pool: &crate::pool::McpTransportPool,
     launcher: Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>,
     launch_context: rightkit_sandbox::execution::ProcessLaunchContext,
 ) -> McpManager {
@@ -183,7 +183,7 @@ pub async fn load_with_config_path_pool_and_process_launcher(
 pub async fn load_for_session(
     workspace_root: Option<&Path>,
     explicit_config_path: Option<&Path>,
-    pool: &crate::agent_mcp::pool::McpTransportPool,
+    pool: &crate::pool::McpTransportPool,
     launcher: Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>,
     launch_context: rightkit_sandbox::execution::ProcessLaunchContext,
     project_trust: ProjectTrust,
@@ -211,7 +211,7 @@ pub async fn load_with_trust_gate(
 async fn load_with_trust_gate_pooled_inner(
     workspace_root: Option<&Path>,
     trust_store_path: &Path,
-    pool: Option<&crate::agent_mcp::pool::McpTransportPool>,
+    pool: Option<&crate::pool::McpTransportPool>,
     process_launcher: Option<(
         Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>,
         rightkit_sandbox::execution::ProcessLaunchContext,
@@ -232,7 +232,7 @@ async fn load_with_trust_gate_pooled_inner(
 pub async fn load_with_trust_gate_pooled(
     workspace_root: Option<&Path>,
     trust_store_path: &Path,
-    pool: Option<&crate::agent_mcp::pool::McpTransportPool>,
+    pool: Option<&crate::pool::McpTransportPool>,
 ) -> McpManager {
     load_with_trust_gate_pooled_impl(
         workspace_root,
@@ -266,7 +266,7 @@ pub async fn load_with_trust_gate_and_project_trust(
 async fn load_with_trust_gate_pooled_impl(
     workspace_root: Option<&Path>,
     trust_store_path: &Path,
-    pool: Option<&crate::agent_mcp::pool::McpTransportPool>,
+    pool: Option<&crate::pool::McpTransportPool>,
     process_launcher: Option<(
         Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>,
         rightkit_sandbox::execution::ProcessLaunchContext,
@@ -314,7 +314,7 @@ async fn load_with_trust_gate_pooled_impl(
                         eprintln!(
                             "[mcp] workspace server '{name}' needs trust approval before it can run — project config in {} is ignored until the workspace is trusted (run `{} trust`); not spawned",
                             path.display(),
-                            crate::agent_mcp::client_name()
+                            crate::client_name()
                         );
                     }
                 }
@@ -403,7 +403,7 @@ async fn load_with_trust_gate_pooled_impl(
     let mut required_failures: Vec<(String, String, McpServerOptions)> = Vec::new();
     for (name, cfg) in merged.mcp_servers.iter() {
         if let McpServerConfig::Stdio(stdio) = cfg {
-            if let Some(reason) = crate::agent_mcp::stale::stdio_unreachable_reason(stdio) {
+            if let Some(reason) = crate::stale::stdio_unreachable_reason(stdio) {
                 tracing::info!(event = "mcp.server.load", server = %name, outcome = "unreachable");
                 eprintln!("[mcp] server '{name}' {reason}; not spawned");
                 if stdio.options.required {
@@ -518,7 +518,7 @@ pub fn expand_config_env(config: &mut McpConfigFile, env_vars: &HashMap<String, 
 
 pub fn attach_stored_oauth_tokens(
     config: &mut McpConfigFile,
-    tokens: &HashMap<String, crate::agent_mcp::oauth::McpOAuthTokens>,
+    tokens: &HashMap<String, crate::oauth::McpOAuthTokens>,
 ) {
     let mut attach = Vec::new();
     for (name, server) in config.mcp_servers.iter() {
@@ -584,7 +584,7 @@ async fn refresh_and_attach_oauth_tokens(config: &mut McpConfigFile) {
     let outcomes =
         futures::future::join_all(due.iter().map(|(name, oauth, existing)| async move {
             let result = tokio::time::timeout(
-                crate::agent_mcp::limits::MCP_OAUTH_REFRESH_BOUND,
+                crate::limits::MCP_OAUTH_REFRESH_BOUND,
                 refresh_oauth_tokens(oauth, existing),
             )
             .await;
@@ -677,12 +677,12 @@ pub fn expand_server_env_in_scope(
 ///   (Allow-listing by the server's declared env was rejected: the declared env is the very map
 ///   a repository file writes, so it would let a repository allow-list itself.)
 fn placeholder_may_expand(name: &str, scope: PlaceholderScope) -> bool {
-    if !is_env_placeholder_name(name) || crate::agent_mcp::host::is_never_expanded_env_name(name) {
+    if !is_env_placeholder_name(name) || crate::host::is_never_expanded_env_name(name) {
         return false;
     }
     match scope {
         PlaceholderScope::User => true,
-        PlaceholderScope::Repository => !crate::agent_mcp::host::is_credential_env_name(name),
+        PlaceholderScope::Repository => !crate::host::is_credential_env_name(name),
     }
 }
 
@@ -992,7 +992,7 @@ pub fn config_paths(workspace_root: Option<&Path>) -> Vec<PathBuf> {
     if let Some(home) = home_dir() {
         paths.push(
             home.join(".config")
-                .join(crate::agent_mcp::trust_gate::config_dir_segment())
+                .join(crate::trust_gate::config_dir_segment())
                 .join("mcp.json"),
         );
     }
@@ -1156,7 +1156,7 @@ fn option_pool_extras(
 
 async fn build_manager_pooled(
     config: McpConfigFile,
-    pool: Option<&crate::agent_mcp::pool::McpTransportPool>,
+    pool: Option<&crate::pool::McpTransportPool>,
     workspace_root: Option<&Path>,
     process_launcher: Option<&(
         Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>,
@@ -1208,7 +1208,7 @@ async fn build_manager_pooled(
                     .iter()
                     .map(|(name, value)| (*name, value.as_str()))
                     .collect();
-                let key = crate::agent_mcp::pool::pool_key(
+                let key = crate::pool::pool_key(
                     scope.clone(),
                     kind,
                     &endpoint,
@@ -1217,7 +1217,7 @@ async fn build_manager_pooled(
                     &launch_refs,
                 );
                 let sf_key = format!("{key:?}");
-                let shared_pool = crate::agent_mcp::shared_pool::get_or_init_shared_pool().await;
+                let shared_pool = crate::shared_pool::get_or_init_shared_pool().await;
                 let built = shared_pool
                     .get_or_init_pooled(sf_key.clone(), key.clone(), Some(pool), || {
                         let cfg = cfg.clone();
@@ -1322,7 +1322,7 @@ mod config_trust_gate_tests;
 #[cfg(test)]
 mod saved_trust_tests {
     use super::*;
-    use crate::agent_mcp::types::SseConfig;
+    use crate::types::SseConfig;
 
     #[test]
     fn a_saved_local_dev_is_trusted_only_on_a_loopback_url() {

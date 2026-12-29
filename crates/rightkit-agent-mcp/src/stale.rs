@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crate::agent_mcp::types::StdioConfig;
+use crate::types::StdioConfig;
 
 /// Interpreters whose first non-flag argument is a script file.
 const SCRIPT_RUNNERS: &[&str] = &["py", "python", "python3", "node", "nodejs"];

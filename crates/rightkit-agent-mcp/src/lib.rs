@@ -26,8 +26,8 @@ mod transport;
 pub mod trust_gate;
 mod types;
 
-pub use crate::{parse_qualified_name, sanitize_tool_name};
-pub use crate::{McpError as RightKitMcpError, RequestContext, ToolDescriptor};
+pub use rightkit_mcp_core::{parse_qualified_name, sanitize_tool_name};
+pub use rightkit_mcp_core::{McpError as RightKitMcpError, RequestContext, ToolDescriptor};
 pub use config::{
     attach_stored_oauth_tokens, expand_config_env, expand_server_env, expand_server_env_in_scope,
     load_for_session, load_with_config_path_pool_and_process_launcher, load_with_pool,

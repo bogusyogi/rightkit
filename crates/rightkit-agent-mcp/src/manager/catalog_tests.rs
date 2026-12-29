@@ -2,7 +2,7 @@
 //! change at runtime and which can signal `tools/list_changed`.
 
 use super::*;
-use crate::agent_mcp::types::{McpToolAnnotations, McpToolResult};
+use crate::types::{McpToolAnnotations, McpToolResult};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex as StdMutex;
 

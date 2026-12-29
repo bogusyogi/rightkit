@@ -1,6 +1,6 @@
 mod tests {
     use super::super::*;
-    use crate::agent_mcp::types::{HttpConfig, McpChannelPermissions, SseConfig, StdioConfig};
+    use crate::types::{HttpConfig, McpChannelPermissions, SseConfig, StdioConfig};
 
     fn env_vars() -> HashMap<String, String> {
         HashMap::from([
@@ -122,7 +122,7 @@ mod tests {
             )]),
             mcp_trust: HashMap::from([(
                 "docs".to_string(),
-                crate::agent_mcp::types::McpTrustPolicy {
+                crate::types::McpTrustPolicy {
                     preset: "untrusted".to_string(),
                     approved_by: None,
                     approved_at: None,
@@ -196,7 +196,7 @@ mod tests {
         let tokens = HashMap::from([
             (
                 "http".to_string(),
-                crate::agent_mcp::oauth::McpOAuthTokens {
+                crate::oauth::McpOAuthTokens {
                     access_token: "http-token".to_string(),
                     refresh_token: None,
                     token_type: "Bearer".to_string(),
@@ -208,7 +208,7 @@ mod tests {
             ),
             (
                 "sse".to_string(),
-                crate::agent_mcp::oauth::McpOAuthTokens {
+                crate::oauth::McpOAuthTokens {
                     access_token: "sse-token".to_string(),
                     refresh_token: None,
                     token_type: "Bearer".to_string(),

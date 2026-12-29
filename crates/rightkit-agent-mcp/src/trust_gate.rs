@@ -3,7 +3,7 @@
 //! A workspace `.mcp.json` can declare a stdio server whose `command` is spawned as a normal
 //! child process, so each `(workspace, server)` is gated on an approval bound to a fingerprint
 //! of exactly what would run. The store, fingerprint and decision rules are RightKit's
-//! (`crate::TrustStore`); this module only maps the host app's `StdioConfig` onto
+//! (`rightkit_mcp_core::TrustStore`); this module only maps the host app's `StdioConfig` onto
 //! `ServerSpec` and names the on-disk location.
 //!
 //! User-level and built-in servers are exempt; only workspace `.mcp.json` servers are gated.
@@ -11,10 +11,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::ServerSpec;
-pub use crate::{PendingApproval, TrustDecision, TrustStore};
+use rightkit_mcp_core::ServerSpec;
+pub use rightkit_mcp_core::{PendingApproval, TrustDecision, TrustStore};
 
-use crate::agent_mcp::types::StdioConfig;
+use crate::types::StdioConfig;
 
 /// The `ServerSpec` RightKit fingerprints for a workspace stdio server (no working directory:
 /// the daemon spawns it in the workspace).

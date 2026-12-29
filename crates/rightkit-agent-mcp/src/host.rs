@@ -3,7 +3,7 @@
 //! The workspace state folder (`<workspace>/<state-dir>/mcp.json`) and the environment-variable
 //! prefix (`<PREFIX>_MCP_CONFIG`, `<PREFIX>_DISABLE_OS_KEYCHAIN`, `<PREFIX>_DISABLE_DEFAULT_MCP`)
 //! come from `rightkit_agent_config::set_state_dir_name` and `rightkit_agent_config::set_env_prefix`;
-//! the folder under `~/.config` comes from [`crate::agent_mcp::set_config_dir_segment`]. This module
+//! the folder under `~/.config` comes from [`crate::set_config_dir_segment`]. This module
 //! holds what is left: the client identity sent to servers, the OS keychain service name and the
 //! two rules that decide which `${VAR}` names a config may read.
 
@@ -50,7 +50,7 @@ pub fn client_version() -> &'static str {
     CLIENT_VERSION
         .get()
         .map(String::as_str)
-        .unwrap_or(env!("CARGO_PKG_VERSION"))
+        .unwrap_or(rightkit_mcp_core::VERSION)
 }
 
 /// Sets the OS keychain service that holds stored MCP OAuth tokens (for example `myapp`). Tokens

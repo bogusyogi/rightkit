@@ -10,7 +10,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use crate::{
+use rightkit_mcp_core::{
     AsyncRequestHandler, McpError, RequestContext, ServerHost, ServerOptions, ToolDescriptor,
     ToolProvider, ToolResult,
 };
@@ -205,7 +205,7 @@ pub trait RightKitMcpBackend: Send + Sync {
 
     fn tools(&self) -> Vec<ToolDescriptor>;
 
-    fn list_tools<'a>(&'a self) -> Pin<Box<dyn Future<Output = crate::Result<Value>> + Send + 'a>> {
+    fn list_tools<'a>(&'a self) -> Pin<Box<dyn Future<Output = rightkit_mcp_core::Result<Value>> + Send + 'a>> {
         Box::pin(async { Ok(json!({"tools": self.tools()})) })
     }
 
@@ -214,7 +214,7 @@ pub trait RightKitMcpBackend: Send + Sync {
         request_id: &'a Value,
         name: &'a str,
         arguments: Value,
-    ) -> Pin<Box<dyn Future<Output = crate::Result<Value>> + Send + 'a>>;
+    ) -> Pin<Box<dyn Future<Output = rightkit_mcp_core::Result<Value>> + Send + 'a>>;
 }
 
 struct RightKitToolProvider {
@@ -226,7 +226,7 @@ impl ToolProvider for RightKitToolProvider {
         self.backend.tools()
     }
 
-    fn call(&self, name: &str, _args: Value) -> crate::Result<ToolResult> {
+    fn call(&self, name: &str, _args: Value) -> rightkit_mcp_core::Result<ToolResult> {
         Err(McpError::ToolNotFound(name.to_string()))
     }
 }
@@ -242,7 +242,7 @@ impl AsyncRequestHandler for RightKitCallHandler {
         &'a self,
         request: &'a Value,
         context: &'a RequestContext,
-    ) -> Pin<Box<dyn Future<Output = Option<crate::Result<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Option<rightkit_mcp_core::Result<Value>>> + Send + 'a>> {
         Box::pin(async move {
             match request.get("method").and_then(Value::as_str) {
                 Some("tools/list") => {
@@ -393,18 +393,18 @@ impl RightKitMcpServer {
             policy,
         }))
         .with_protocol_versions(
-            crate::agent_mcp::transport::MCP_SUPPORTED_VERSIONS
+            crate::transport::MCP_SUPPORTED_VERSIONS
                 .iter()
                 .map(|v| (*v).into())
                 .collect(),
         )
-        .with_response_limits(crate::ResponseLimits {
+        .with_response_limits(rightkit_mcp_core::ResponseLimits {
             max_response_bytes: 8 * 1024 * 1024,
             max_frame_bytes: 1024 * 1024,
         })
         .with_options(ServerOptions {
-            id_policy: crate::IdPolicy::NullResponse,
-            initialized_policy: crate::InitializedPolicy::Ignore,
+            id_policy: rightkit_mcp_core::IdPolicy::NullResponse,
+            initialized_policy: rightkit_mcp_core::InitializedPolicy::Ignore,
             ..ServerOptions::default()
         });
         Self { host, guard }
@@ -426,7 +426,7 @@ impl RightKitMcpServer {
             .to_vec()
     }
 
-    pub async fn dispatch(&self, request: &Value) -> crate::Result<Option<Value>> {
+    pub async fn dispatch(&self, request: &Value) -> rightkit_mcp_core::Result<Option<Value>> {
         self.dispatch_with_context(request, &RequestContext::default())
             .await
     }
@@ -435,7 +435,7 @@ impl RightKitMcpServer {
         &self,
         request: &Value,
         context: &RequestContext,
-    ) -> crate::Result<Option<Value>> {
+    ) -> rightkit_mcp_core::Result<Option<Value>> {
         self.host.dispatch_checked_async(request, context).await
     }
 }

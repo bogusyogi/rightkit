@@ -180,18 +180,18 @@ impl McpServerOptions {
     }
 
     /// Filter over raw (unqualified) tool names; `None` when nothing is restricted.
-    pub fn tool_filter(&self) -> Option<crate::agent_mcp::McpToolNameFilter> {
+    pub fn tool_filter(&self) -> Option<crate::McpToolNameFilter> {
         // A hidden server offers nothing, and an explicit empty `enabled_tools` means "no tools",
         // not "all tools".
         if self.expose == McpExpose::Hidden
             || matches!(&self.enabled_tools, Some(list) if list.is_empty())
         {
-            return Some(crate::agent_mcp::McpToolNameFilter {
+            return Some(crate::McpToolNameFilter {
                 include: Vec::new(),
                 exclude: vec!["*".to_string()],
             });
         }
-        let filter = crate::agent_mcp::McpToolNameFilter {
+        let filter = crate::McpToolNameFilter {
             include: self.enabled_tools.clone().unwrap_or_default(),
             exclude: self.disabled_tools.clone(),
         };
@@ -240,7 +240,7 @@ pub struct McpOAuthConfig {
 }
 
 fn default_oauth_client_id() -> String {
-    crate::agent_mcp::host::client_name().to_string()
+    crate::host::client_name().to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -293,7 +293,7 @@ pub struct McpConfigFile {
     #[serde(skip)]
     pub http_bearer: HashMap<String, Result<Option<String>, String>>,
     #[serde(skip)]
-    pub mcp_oauth_tokens: HashMap<String, crate::agent_mcp::oauth::McpOAuthTokens>,
+    pub mcp_oauth_tokens: HashMap<String, crate::oauth::McpOAuthTokens>,
 }
 
 /// Manual `Debug`: credential-bearing maps print their server names only.

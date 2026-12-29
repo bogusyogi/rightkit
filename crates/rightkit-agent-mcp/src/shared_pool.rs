@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use rightkit_agent_engine_runtime_resources::ServiceKey;
 use tokio::sync::watch;
 
-use crate::agent_mcp::pool::McpTransportPool;
-use crate::agent_mcp::transport::McpTransport;
+use crate::pool::McpTransportPool;
+use crate::transport::McpTransport;
 
 /// Retained completion state for an in-flight connection attempt.
 #[derive(Clone)]
@@ -389,7 +389,7 @@ pub async fn get_or_init_shared_pool() -> Arc<SharedMcpPool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_mcp::transport::StubTransport;
+    use crate::transport::StubTransport;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -4,16 +4,16 @@
 
 mod tests {
     use super::super::*;
-    use crate::agent_mcp::error::McpError;
-    use crate::agent_mcp::trust_gate::TrustStore;
-    use crate::agent_mcp::types::StdioConfig;
+    use crate::error::McpError;
+    use crate::trust_gate::TrustStore;
+    use crate::types::StdioConfig;
 
     // ── workspace MCP trust gate (audit A-6) ───────────────────────────────
 
     /// Points the user-level config folder at a name nobody has, so no real
     /// `~/.config/<segment>/mcp.json` takes part. Process-wide and set once.
     fn isolate_home_config() {
-        crate::agent_mcp::trust_gate::set_config_dir_segment("rightkit-mcp-tests-absent");
+        crate::trust_gate::set_config_dir_segment("rightkit-mcp-tests-absent");
         let named = rightkit_agent_config::env_name("MCP_CONFIG");
         assert!(
             std::env::var_os(&named).is_none(),
@@ -92,7 +92,7 @@ mod tests {
         store.approve(
             &workspace_key,
             "ok",
-            &crate::agent_mcp::trust_gate::stdio_server_spec(&cfg),
+            &crate::trust_gate::stdio_server_spec(&cfg),
         );
         store.save(&trust_store_path).unwrap();
 
@@ -135,7 +135,7 @@ mod tests {
         store.approve(
             &workspace_key,
             "ok",
-            &crate::agent_mcp::trust_gate::stdio_server_spec(&original),
+            &crate::trust_gate::stdio_server_spec(&original),
         );
         store.save(&trust_store_path).unwrap();
 

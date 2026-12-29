@@ -13,7 +13,7 @@
 //! (never embed them in plain text) and include every behavior-affecting
 //! config input so two servers that merely share a name never alias.
 
-use crate::agent_mcp::transport::McpTransport;
+use crate::transport::McpTransport;
 use rightkit_agent_engine_runtime_resources::{
     Lease, ResourceSnapshot, ServiceKey, ServiceScope, SharedServiceRegistry,
 };
@@ -136,7 +136,7 @@ pub fn pool_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_mcp::transport::StubTransport;
+    use crate::transport::StubTransport;
 
     #[test]
     fn identical_configs_share_one_instance_via_leases() {

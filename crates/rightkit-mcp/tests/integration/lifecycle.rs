@@ -6,11 +6,9 @@ use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-mod support;
-
 use rightkit_mcp::*;
 use serde_json::{json, Value};
-use support::example_bin;
+use crate::support::example_bin;
 
 fn stdio_spec() -> ServerSpec {
     ServerSpec::Stdio {

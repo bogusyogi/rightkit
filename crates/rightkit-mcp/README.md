@@ -6,6 +6,8 @@ Shared Model Context Protocol (MCP) client and server host for Right Suite apps.
 
 **Do not use it** as a general MCP SDK (it wraps no external SDK), for non-MCP JSON-RPC, or for sandbox confinement. Confinement is supplied by the host through `ProcessLauncher` (see `rightkit-sandbox`); this crate does not confine processes on its own.
 
+This crate is a facade: the code is in `rightkit-mcp-core` and, for the `agent_mcp` feature, `rightkit-agent-mcp`.
+
 The public API is re-exported from `src/lib.rs`. The trust store, client, pool, server host, and config parser are the main entry points.
 
 ## Features
@@ -14,11 +16,11 @@ The public API is re-exported from `src/lib.rs`. The trust store, client, pool, 
 |---|---|---|---|
 | `exact-json-ids` | off | `serde_json/arbitrary_precision` | Echoes JSON-RPC ids with their exact numeric spelling (for example `1e+2` or integers above `u64`). Changes number round-tripping for the whole dependency graph, so it is off by default. |
 
-`advanced-http` is off by default (0.6.0, `default = []`): it enables streamable HTTP with extensions and legacy SSE through `tokio`, `http`, `futures-util` and `rightkit-http/async`. Name `features = ["advanced-http"]` to use it; without it `ServerSpec::Http` with `ClientExtensions` returns `McpError::Config`. Stdio-only consumers need nothing. Blocking HTTP uses `ureq` with `rustls` (`src/client.rs:777`). `testing` (`Cargo.toml:39`) is a test-only seam for `ClientExtensions::address_policy`, not for consumers.
+`advanced-http` is off by default (0.6.0, `default = []`): it enables streamable HTTP with extensions and legacy SSE through `tokio`, `http`, `futures-util` and `rightkit-http/async`. Name `features = ["advanced-http"]` to use it; without it `ServerSpec::Http` with `ClientExtensions` returns `McpError::Config`. Stdio-only consumers need nothing. Blocking HTTP uses `ureq` with `rustls` (`rightkit-mcp-core/src/client.rs`). `testing` (`Cargo.toml:39`) is a test-only seam for `ClientExtensions::address_policy`, not for consumers.
 
 ## Platform support
 
-The crate has one platform-specific branch, `cfg(windows)`, in `src/client_features.rs`. Other code uses portable `std` and `tokio` APIs. Process confinement is not implemented here. Only the caller's `ProcessLauncher` can confine a child process.
+The crate has one platform-specific branch, `cfg(windows)`, in `rightkit-mcp-core/src/client_features.rs`. Other code uses portable `std` and `tokio` APIs. Process confinement is not implemented here. Only the caller's `ProcessLauncher` can confine a child process.
 
 Published version: see `INDEX.md` at the repository root. Release notes: see `CHANGELOG.md` in this crate.
 

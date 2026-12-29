@@ -1,6 +1,6 @@
 //! The token rule of the example server (`examples/support/token.rs`).
 
-#[path = "../examples/support/token.rs"]
+#[path = "../../examples/support/token.rs"]
 mod token;
 
 use token::*;

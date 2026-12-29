@@ -14,12 +14,12 @@ pub type ElicitationHandler = Arc<
         + Sync,
 >;
 
-use crate::agent_mcp::error::McpError;
-use crate::agent_mcp::types::{
+use crate::error::McpError;
+use crate::types::{
     McpPromptDef, McpResourceContent, McpResourceDef, McpToolDef, McpToolResult,
 };
 
-use crate::{
+use rightkit_mcp_core::{
     CallOptions, CancellationToken, ClientExtensions, ClientOptions, EndpointOriginPolicy,
     LaunchRequest, LaunchedProcess, McpClient, ProcessChild, ProcessLauncher, ResponseLimits,
     ServerSource, ServerSpec, TrustStore,
@@ -35,44 +35,44 @@ const CONNECT_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_se
 pub(crate) const UNAUTHORIZED: &str = "unauthorized";
 
 /// Keep RightKit failures behind the host app's existing public error boundary.
-pub fn map_rightkit_error(error: crate::McpError) -> McpError {
+pub fn map_rightkit_error(error: rightkit_mcp_core::McpError) -> McpError {
     match error {
-        crate::McpError::Cancelled => McpError::Cancelled,
-        crate::McpError::Closed => McpError::NotConnected,
-        crate::McpError::Unauthorized => McpError::Transport(UNAUTHORIZED.into()),
-        crate::McpError::ToolNotFound(name) => McpError::ToolNotFound(name),
-        crate::McpError::Rpc { code, message } => {
+        rightkit_mcp_core::McpError::Cancelled => McpError::Cancelled,
+        rightkit_mcp_core::McpError::Closed => McpError::NotConnected,
+        rightkit_mcp_core::McpError::Unauthorized => McpError::Transport(UNAUTHORIZED.into()),
+        rightkit_mcp_core::McpError::ToolNotFound(name) => McpError::ToolNotFound(name),
+        rightkit_mcp_core::McpError::Rpc { code, message } => {
             McpError::Transport(serde_json::json!({"code": code, "message": message}).to_string())
         }
-        crate::McpError::RpcWithData {
+        rightkit_mcp_core::McpError::RpcWithData {
             code,
             message,
             data,
         } => McpError::Transport(
             serde_json::json!({"code": code, "message": message, "data": data}).to_string(),
         ),
-        crate::McpError::CrossOriginEndpoint {
+        rightkit_mcp_core::McpError::CrossOriginEndpoint {
             configured_origin,
             endpoint_origin,
         } => McpError::CrossOriginEndpoint {
             configured_origin,
             endpoint_origin,
         },
-        crate::McpError::ResponseTooLarge { limit } => {
+        rightkit_mcp_core::McpError::ResponseTooLarge { limit } => {
             McpError::Transport(format!("MCP response exceeded {limit} bytes"))
         }
         other => McpError::Transport(other.to_string()),
     }
 }
 
-struct BearerToken(crate::Secret);
+struct BearerToken(rightkit_mcp_core::Secret);
 
-impl crate::AuthProvider for BearerToken {
-    fn bearer(&self, _: &str) -> crate::Result<Option<crate::Secret>> {
+impl rightkit_mcp_core::AuthProvider for BearerToken {
+    fn bearer(&self, _: &str) -> rightkit_mcp_core::Result<Option<rightkit_mcp_core::Secret>> {
         Ok(Some(self.0.clone()))
     }
 
-    fn on_unauthorized(&self, _: &str, _: Option<&str>) -> crate::Result<bool> {
+    fn on_unauthorized(&self, _: &str, _: Option<&str>) -> rightkit_mcp_core::Result<bool> {
         // Refresh & credential persistence remain in the host app's OAuth owner.
         Ok(false)
     }
@@ -118,16 +118,16 @@ impl ClientAdapter {
             spec,
             options: ClientOptions {
                 request_timeout: if stdio {
-                    crate::agent_mcp::limits::MCP_STDIO_REQUEST_TIMEOUT
+                    crate::limits::MCP_STDIO_REQUEST_TIMEOUT
                 } else {
-                    crate::agent_mcp::limits::MCP_HTTP_REQUEST_TIMEOUT
+                    crate::limits::MCP_HTTP_REQUEST_TIMEOUT
                 },
                 connect_timeout: None,
                 auth: access_token.map(|token| {
-                    Arc::new(BearerToken(crate::Secret::new(token))) as Arc<dyn crate::AuthProvider>
+                    Arc::new(BearerToken(rightkit_mcp_core::Secret::new(token))) as Arc<dyn rightkit_mcp_core::AuthProvider>
                 }),
-                client_name: crate::agent_mcp::client_name().into(),
-                client_version: crate::agent_mcp::client_version().into(),
+                client_name: crate::client_name().into(),
+                client_version: crate::client_version().into(),
                 on_event: Some(Arc::new(
                     |event| tracing::debug!(event = ?event, "MCP lifecycle"),
                 )),
@@ -218,7 +218,7 @@ impl ClientAdapter {
         // `Workspace` source here would need records in RightKit's fingerprint format
         // and would deny every server (empty store), so it is not used.
         let client = match McpClient::connect_with_extensions_cancellable(
-            crate::agent_mcp::client_name(),
+            crate::client_name(),
             &ServerSource::User,
             &TrustStore::new(),
             self.spec.clone(),
@@ -268,7 +268,7 @@ impl ClientAdapter {
         }
     }
 
-    fn callback(&self, runtime: tokio::runtime::Handle) -> crate::ElicitationHandler {
+    fn callback(&self, runtime: tokio::runtime::Handle) -> rightkit_mcp_core::ElicitationHandler {
         let handlers = self.handlers.clone();
         Arc::new(move |context, params| {
             let registration = handlers
@@ -277,7 +277,7 @@ impl ClientAdapter {
                 .get(&context.session_id)
                 .cloned();
             let (server_name, handler) = registration.ok_or_else(|| {
-                crate::McpError::Protocol("elicitation has no registered session".into())
+                rightkit_mcp_core::McpError::Protocol("elicitation has no registered session".into())
             })?;
             // RightKit owns wire IDs. the host app uses its own UI correlation ID;
             // it never rewrites or replies to the JSON-RPC request itself.
@@ -288,10 +288,10 @@ impl ClientAdapter {
                 NEXT_ELICITATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             );
             let event = parse_elicitation_request(&server_name, id, params)
-                .map_err(crate::McpError::Protocol)?;
+                .map_err(rightkit_mcp_core::McpError::Protocol)?;
             runtime
                 .block_on(handler(context.session_id.clone(), event))
-                .map_err(crate::McpError::Protocol)
+                .map_err(rightkit_mcp_core::McpError::Protocol)
         })
     }
 
@@ -592,7 +592,7 @@ impl StdioTransport {
     }
 }
 
-fn tool_definition(tool: crate::ToolDescriptor) -> Result<McpToolDef, McpError> {
+fn tool_definition(tool: rightkit_mcp_core::ToolDescriptor) -> Result<McpToolDef, McpError> {
     if tool.name.trim().is_empty() {
         return Err(McpError::Serde("MCP tool omitted a non-empty name".into()));
     }
@@ -600,7 +600,7 @@ fn tool_definition(tool: crate::ToolDescriptor) -> Result<McpToolDef, McpError> 
         name: tool.name,
         description: tool.description,
         input_schema: tool.input_schema,
-        annotations: crate::agent_mcp::types::McpToolAnnotations {
+        annotations: crate::types::McpToolAnnotations {
             title: tool.annotations.title,
             read_only_hint: tool.annotations.read_only,
             destructive_hint: tool.annotations.destructive,
@@ -638,7 +638,7 @@ macro_rules! rightkit_transport {
                     loop {
                         pages_read += 1;
                         let result = client.request_with_options("tools/list", params, options).map_err(map_rightkit_error)?;
-                        let page: Vec<crate::ToolDescriptor> = serde_json::from_value(
+                        let page: Vec<rightkit_mcp_core::ToolDescriptor> = serde_json::from_value(
                             result.get("tools").cloned().ok_or_else(|| McpError::Serde("expected 'tools' array".into()))?,
                         ).map_err(|error| McpError::Serde(error.to_string()))?;
                         tools.extend(page.into_iter().map(tool_definition).collect::<Result<Vec<_>, _>>()?);
@@ -667,7 +667,7 @@ macro_rules! rightkit_transport {
             async fn list_prompts(&self) -> Result<Vec<McpPromptDef>, McpError> {
                 self.0.execute(None, |client, options| {
                     let result = client.request_with_options("prompts/list", serde_json::json!({}), options).map_err(map_rightkit_error)?;
-                    let prompts: Vec<crate::PromptDescriptor> = serde_json::from_value(
+                    let prompts: Vec<rightkit_mcp_core::PromptDescriptor> = serde_json::from_value(
                         result.get("prompts").cloned().ok_or_else(|| McpError::Serde("expected 'prompts' array".into()))?,
                     ).map_err(|error| McpError::Serde(error.to_string()))?;
                     Ok(prompts.into_iter().map(|p| McpPromptDef {
@@ -682,13 +682,13 @@ macro_rules! rightkit_transport {
                 self.0.execute(None, move |client, options| {
                     let result = client.request_with_options("prompts/get", serde_json::json!({"name": name, "arguments": args}), options).map_err(map_rightkit_error)?;
                     let messages = result.get("messages").and_then(Value::as_array).ok_or_else(|| McpError::Serde("expected 'messages' array".into()))?;
-                    Ok(messages.iter().map(|m| crate::PromptMessage::from_value(m).text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n"))
+                    Ok(messages.iter().map(|m| rightkit_mcp_core::PromptMessage::from_value(m).text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n"))
                 }, None).await
             }
             async fn list_resources(&self) -> Result<Vec<McpResourceDef>, McpError> {
                 self.0.execute(None, |client, options| {
                     let result = client.request_with_options("resources/list", serde_json::json!({}), options).map_err(map_rightkit_error)?;
-                    let resources: Vec<crate::ResourceDescriptor> = serde_json::from_value(
+                    let resources: Vec<rightkit_mcp_core::ResourceDescriptor> = serde_json::from_value(
                         result.get("resources").cloned().ok_or_else(|| McpError::Serde("expected 'resources' array".into()))?,
                     ).map_err(|error| McpError::Serde(error.to_string()))?;
                     Ok(resources.into_iter().map(|r| McpResourceDef {
@@ -705,7 +705,7 @@ macro_rules! rightkit_transport {
                         item.as_object_mut().ok_or_else(|| McpError::Serde("expected resource content object".into()))?
                             .insert("uri".into(), Value::String(uri.clone()));
                     }
-                    let content: crate::ResourceContents = serde_json::from_value(item).map_err(|error| McpError::Serde(error.to_string()))?;
+                    let content: rightkit_mcp_core::ResourceContents = serde_json::from_value(item).map_err(|error| McpError::Serde(error.to_string()))?;
                     Ok(McpResourceContent {
                         uri: content.uri,
                         text: content.text, blob: content.blob, mime_type: content.mime_type,
@@ -728,7 +728,7 @@ pub fn rightkit_process_launcher(
     runtime: tokio::runtime::Handle,
 ) -> Arc<dyn ProcessLauncher> {
     Arc::new(
-        move |request: &LaunchRequest| -> crate::Result<LaunchedProcess> {
+        move |request: &LaunchRequest| -> rightkit_mcp_core::Result<LaunchedProcess> {
             let mut child = runtime
                 .block_on(
                     adapter.spawn(rightkit_sandbox::execution::CommandLaunchSpec {
@@ -748,7 +748,7 @@ pub fn rightkit_process_launcher(
                     }),
                 )
                 .map_err(|error| {
-                    crate::McpError::Transport(format!("managed MCP launch: {error:?}"))
+                    rightkit_mcp_core::McpError::Transport(format!("managed MCP launch: {error:?}"))
                 })?;
             let pipes = child.take_stdin().zip(child.take_stdout());
             let (stdin, stdout) = match pipes {
@@ -756,7 +756,7 @@ pub fn rightkit_process_launcher(
                 None => {
                     let _ = runtime.block_on(child.cancel());
                     let _ = runtime.block_on(child.wait());
-                    return Err(crate::McpError::Transport(
+                    return Err(rightkit_mcp_core::McpError::Transport(
                         "managed MCP launch omitted piped stdio".into(),
                     ));
                 }
@@ -1199,7 +1199,7 @@ impl McpTransport for StubTransport {
 // ── Protocol version negotiation (MCP 2025-03-26) ──────────────────────────
 
 /// Current MCP protocol version pinned for the host app (2025-03-26).
-pub use crate::PROTOCOL_VERSION as MCP_PROTOCOL_VERSION;
+pub use rightkit_mcp_core::PROTOCOL_VERSION as MCP_PROTOCOL_VERSION;
 
 /// Supported protocol versions for negotiation (newest first).
 pub const MCP_SUPPORTED_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05", "2024-10-07"];
@@ -1213,7 +1213,7 @@ pub fn initialize_params() -> serde_json::Value {
     serde_json::json!({
         "protocolVersion": MCP_PROTOCOL_VERSION,
         "capabilities": {},
-        "clientInfo": {"name": crate::agent_mcp::client_name(), "version": "0.1.0"}
+        "clientInfo": {"name": crate::client_name(), "version": "0.1.0"}
     })
 }
 
@@ -1221,7 +1221,7 @@ pub fn initialize_params() -> serde_json::Value {
 /// or an error if the server's version is unsupported.
 pub fn negotiate_version(
     server_result: &serde_json::Value,
-) -> Result<String, crate::agent_mcp::error::McpError> {
+) -> Result<String, crate::error::McpError> {
     let version = server_result
         .get("protocolVersion")
         .and_then(|v| v.as_str())
@@ -1232,7 +1232,7 @@ pub fn negotiate_version(
         // Server omitted version — assume it accepted our pin.
         Ok(MCP_PROTOCOL_VERSION.to_string())
     } else {
-        Err(crate::agent_mcp::error::McpError::Transport(format!(
+        Err(crate::error::McpError::Transport(format!(
             "unsupported MCP protocolVersion from server: {version} (expected one of {MCP_SUPPORTED_VERSIONS:?})"
         )))
     }
@@ -1243,7 +1243,7 @@ pub fn negotiate_version(
 pub(super) fn parse_tool_result(val: Value) -> Result<McpToolResult, McpError> {
     // MCP tools/call result: content carries text; structuredContent carries
     // the complete canonical operation result when supplied.
-    let result = crate::ToolResult::from_value(&val);
+    let result = rightkit_mcp_core::ToolResult::from_value(&val);
     let is_error = result.is_error;
     let content = if let Some(structured) = result.structured.as_ref() {
         if !structured.is_object() {

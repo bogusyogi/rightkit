@@ -19,7 +19,7 @@ mod tests {
                 }
             ]
         });
-        let descriptors: Vec<crate::ToolDescriptor> =
+        let descriptors: Vec<rightkit_mcp_core::ToolDescriptor> =
             serde_json::from_value(payload["tools"].clone()).unwrap();
         let tools = descriptors
             .into_iter()

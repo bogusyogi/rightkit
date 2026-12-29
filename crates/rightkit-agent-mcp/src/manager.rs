@@ -5,9 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use crate::agent_mcp::error::McpError;
-use crate::session_status::{EngineConnection, EngineSource};
-use crate::{parse_qualified_name, sanitize_tool_name};
+use crate::error::McpError;
+use rightkit_mcp_core::session_status::{EngineConnection, EngineSource};
+use rightkit_mcp_core::{parse_qualified_name, sanitize_tool_name};
 
 fn canonical_read_tool(tool: &str) -> Option<&'static str> {
     match tool {
@@ -19,11 +19,11 @@ fn canonical_read_tool(tool: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-use crate::agent_mcp::server_mode::{
+use crate::server_mode::{
     McpServedInvocationAudit, McpServerModePolicy, McpServerToolSummary,
 };
-use crate::agent_mcp::transport::McpTransport;
-use crate::agent_mcp::types::{
+use crate::transport::McpTransport;
+use crate::types::{
     McpChannelPermissions, McpResourceContent, McpResourceDef, McpServerOptions, McpToolDef,
     McpToolResult, McpTrustPolicy,
 };
@@ -52,7 +52,7 @@ impl ListingOutcome {
     fn of_error(error: &McpError) -> Self {
         match error {
             McpError::Transport(message)
-                if message.starts_with(crate::agent_mcp::transport::UNAUTHORIZED) =>
+                if message.starts_with(crate::transport::UNAUTHORIZED) =>
             {
                 Self::NeedsAuth
             }
@@ -94,7 +94,7 @@ struct ServerRuntime {
     startup_timeout: Option<std::time::Duration>,
     tool_timeout: Option<std::time::Duration>,
     required: bool,
-    expose: crate::agent_mcp::types::McpExpose,
+    expose: crate::types::McpExpose,
 }
 
 /// Holds multiple named MCP connections and proxies their tools.
@@ -235,7 +235,7 @@ impl McpManager {
     pub fn set_elicitation_handler(
         &self,
         session_id: String,
-        handler: crate::agent_mcp::transport::ElicitationHandler,
+        handler: crate::transport::ElicitationHandler,
     ) {
         *self
             .elicitation_session
@@ -265,8 +265,8 @@ impl McpManager {
             canonical_membrane_endpoint: None,
             canonical_membrane_caller: None,
             elicitation_session: Mutex::new(None),
-            startup_bound: crate::agent_mcp::limits::MCP_STARTUP_BOUND,
-            call_deadline: crate::agent_mcp::limits::MCP_CALL_DEADLINE,
+            startup_bound: crate::limits::MCP_STARTUP_BOUND,
+            call_deadline: crate::limits::MCP_CALL_DEADLINE,
             inflight_listings: Mutex::new(HashMap::new()),
             tool_name_filter: None,
             server_runtime: HashMap::new(),
@@ -316,7 +316,7 @@ impl McpManager {
             .and_then(|runtime| runtime.startup_timeout)
             .unwrap_or_else(|| {
                 self.startup_bound
-                    .max(crate::agent_mcp::limits::MCP_EXPLICIT_STARTUP_BOUND)
+                    .max(crate::limits::MCP_EXPLICIT_STARTUP_BOUND)
             })
     }
 
@@ -391,7 +391,7 @@ impl McpManager {
             .keys()
             .filter(|server| {
                 self.server_runtime.get(*server).is_some_and(|runtime| {
-                    runtime.expose == crate::agent_mcp::types::McpExpose::Direct
+                    runtime.expose == crate::types::McpExpose::Direct
                 })
             })
             .cloned()
@@ -746,7 +746,7 @@ impl McpManager {
         let policy_tool = McpToolDef {
             name: canonical_tool.to_string(),
             description: "Canonical Membrane read operation".to_string(),
-            annotations: crate::agent_mcp::types::McpToolAnnotations {
+            annotations: crate::types::McpToolAnnotations {
                 read_only_hint: Some(true),
                 ..Default::default()
             },
@@ -1465,7 +1465,7 @@ impl McpManager {
     pub async fn list_prompts(
         &self,
         server: &str,
-    ) -> Result<Vec<crate::agent_mcp::types::McpPromptDef>, McpError> {
+    ) -> Result<Vec<crate::types::McpPromptDef>, McpError> {
         let transport = self
             .transports
             .get(server)
@@ -1523,7 +1523,7 @@ fn unix_timestamp_seconds() -> u64 {
 #[cfg(test)]
 mod startup_bound_tests {
     use super::*;
-    use crate::agent_mcp::types::McpToolResult;
+    use crate::types::McpToolResult;
 
     struct NeverAnswers;
     #[async_trait::async_trait]
@@ -1759,7 +1759,7 @@ mod tool_name_filter_tests {
 #[cfg(test)]
 mod lazy_connect_tests {
     use super::*;
-    use crate::agent_mcp::types::McpToolResult;
+    use crate::types::McpToolResult;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Counts how many times the manager contacts (lists/calls) the server.

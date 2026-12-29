@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (309)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -43,6 +43,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-host-traits` | crates.io | 0.1.3 | 0.1.3 | ok | agent-host-traits | Host traits for agent runtimes: a skill catalog the host implements and installs, so RightKit agent crates never load skills themselves. |
 | `rightkit-agent-learning` | crates.io | 0.2.1 | 0.2.0 | not yet published | post-session-agent-learning | Post-session learning for a coding agent (CodeRight): proposal extraction, evaluation and promotion, instincts, regression detection, evaluation-gated workflow proposals and skill optimisation. |
 | `rightkit-agent-local-models` | crates.io | 0.1.8 | 0.1.8 | ok | agent-local-models | Local model primitives for an agent host: hardware report, runtime detection, local model catalog and fit, provider route suggestion and a bounded local inference seam. |
+| `rightkit-agent-mcp` | crates.io | 0.1.0 | none recorded | never published |  | Agent-side MCP client layer: configured servers, shared transports, OAuth sign-in, trust gate and server mode. Apps use it through rightkit-mcp with feature agent_mcp. |
 | `rightkit-agent-orchestration` | crates.io | 0.3.0 | 0.3.0 | ok | agent-orchestration | Agent orchestration runtime: plans, routes, tasks, budgets, grants, escalation, scheduling, delivery, inventories and platform layers |
 | `rightkit-agent-orchestration-handoff` | crates.io | 0.1.4 | 0.1.4 | ok | agent-orchestration-handoff | Agent handoff packets, continuity gate and live state |
 | `rightkit-agent-plugins` | crates.io | 0.2.1 | 0.2.1 | ok | agent-plugins | Agent plugin manifests, discovery and loader |
@@ -191,7 +192,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-mail-gateway` | crates.io | 0.4.0 | 0.3.0 | not yet published | mail-gateway | The mail adapter of the agent gateway: mail verbs (search, thread, draft, send with approval, forward, label, archive, move, delete, attachments) and their profiles, approvals and policy, on the rightkit-agent-gateway core. |
 | `rightkit-mail-store` | crates.io | 0.4.2 | 0.4.1 | not yet published | mail-store | Mail store over SQLCipher: encrypted open with key candidates and lifetime lock, versioned schema and migration gate with backup, accounts, labels, threads, search adapter, outbox and pending queues, sync apply and the local semantic index. |
 | `rightkit-mail-tauri` | crates.io | 0.4.1 | 0.4.0 | not yet published | mail-tauri | Tauri side of a desktop mail app over rightkit-mail-engine: its commands, event bridge, image protocol, app lock, quit hand-off and the desktop shell that starts it. |
-| `rightkit-mcp` | crates.io | 0.11.2 | 0.11.1 | not yet published | mcp | Shared MCP client (stdio + streamable HTTP, trust gate, pool, OAuth hook) and server host (stdio + loopback HTTP, per-tool admission) for Right Suite apps. |
+| `rightkit-mcp` | crates.io | 0.12.0 | 0.11.1 | not yet published | mcp | Shared MCP client (stdio + streamable HTTP, trust gate, pool, OAuth hook) and server host (stdio + loopback HTTP, per-tool admission) for Right Suite apps. |
+| `rightkit-mcp-core` | crates.io | 0.12.0 | none recorded | never published |  | MCP client (stdio and streamable HTTP, trust gate, pool, OAuth hook) and server host (stdio and loopback HTTP, per-tool admission). Apps use it through rightkit-mcp. |
 | `rightkit-measure` | crates.io | 0.1.0 | 0.1.0 | ok | measure | An application's own performance record: tiered JSONL windows of process, operation and gauge figures, and the reports over them. |
 | `rightkit-media-control` | crates.io | 0.1.4 | 0.1.4 | ok | media-session-control | Session-owned pause and resume of other media players while a recording runs: explicit pause only for players observed playing, explicit play only for players this session paused (GSMTC on Windows; other platforms through a host-installed backend). |
 | `rightkit-media-fetch` | crates.io | 0.3.0 | 0.3.0 | ok | media-fetch | Media fetch: yt-dlp download and 16 kHz mono WAV normalize, playlist expansion, and a pure URL/file job classifier with a shared media-type table. |

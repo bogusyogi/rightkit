@@ -7,11 +7,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-mod support;
-
 use rightkit_mcp::*;
 use serde_json::json;
-use support::example_bin;
+use crate::support::example_bin;
 
 fn stdio_spec(env: &[(&str, &str)]) -> ServerSpec {
     ServerSpec::Stdio {

@@ -7,9 +7,9 @@ use rightkit_oauth::browser::{BrowserOpener, SystemBrowser};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "agent_mcp-os-keyring")]
-use crate::agent_mcp::error::McpError;
+use crate::error::McpError;
 #[cfg(feature = "agent_mcp-os-keyring")]
-use crate::agent_mcp::types::McpOAuthConfig;
+use crate::types::McpOAuthConfig;
 
 const REFRESH_SKEW_SECONDS: u64 = 60;
 #[cfg(feature = "agent_mcp-os-keyring")]
@@ -163,7 +163,7 @@ impl McpOAuthTokens {
     /// resource and token endpoint the token came from and lies on that endpoint's origin.
     pub fn revocation_url<'a>(
         &self,
-        oauth: &'a crate::agent_mcp::types::McpOAuthConfig,
+        oauth: &'a crate::types::McpOAuthConfig,
     ) -> Option<&'a str> {
         oauth.revocation_url.as_deref().filter(|url| {
             self.may_refresh_with(&oauth.resource, &oauth.token_url)
@@ -249,7 +249,7 @@ fn oauth_account(server: &str) -> String {
 
 #[cfg(feature = "agent_mcp-os-keyring")]
 fn oauth_store() -> Result<rightkit_credentials::Store, McpError> {
-    let namespace = rightkit_credentials::Namespace::new(crate::agent_mcp::keyring_service())
+    let namespace = rightkit_credentials::Namespace::new(crate::keyring_service())
         .map_err(|e| McpError::Keyring(e.to_string()))?;
     let disabled = std::env::var_os(rightkit_agent_config::env_name("DISABLE_OS_KEYCHAIN"))
         .is_some_and(|v| v == "1");
@@ -474,7 +474,7 @@ mod tests {
         let token_url = "https://auth.good.example/token";
         let tokens = issued(resource, token_url);
         let config = |resource: &str, token_url: &str, revocation_url: &str| {
-            serde_json::from_value::<crate::agent_mcp::types::McpOAuthConfig>(serde_json::json!({
+            serde_json::from_value::<crate::types::McpOAuthConfig>(serde_json::json!({
                 "authorizationUrl": "https://auth.good.example/authorize",
                 "tokenUrl": token_url,
                 "revocationUrl": revocation_url,
