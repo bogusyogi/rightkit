@@ -158,6 +158,24 @@ jobs:
       - name: Measure the named crates together, one by one and as one cargo call (release)
         if: ${{ inputs.mode == 'together' }}
         run: node scripts/ci/measure-build.mjs together --crates "$CRATES" --system "$SYSTEM" --commit "$COMMIT" --out "$RUNNER_TEMP/measure-$CRATE"
+      # The measurement records a failed phase and goes on; this prints what the compiler or the tests said and fails the job.
+      - name: Print the errors of the crate and fail when a phase failed
+        if: ${{ inputs.mode == 'crate' && !cancelled() }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/measure-$CRATE"
+          failed=$(jq -r '.rows[] | select(.status == "fail") | "\(.phase) \(.program)"' "$dir/measure-build.json")
+          [ -n "$failed" ] || { echo "$CRATE: every phase passed"; exit 0; }
+          for file in "$dir"/*.err; do
+            grep -qE '^error' "$file" || continue
+            echo "== $(basename "$file")"; grep -A14 -E '^error' "$file" | head -400 || true
+          done
+          for file in "$dir"/*.out; do
+            grep -qE '^test result: FAILED|^failures:' "$file" || continue
+            echo "== $(basename "$file")"; sed -n '/^failures:/,$p' "$file" | head -300 || true
+          done
+          echo "::error::$CRATE failed: $(echo "$failed" | sort -u | paste -sd';' -)"
+          exit 1
       - name: Keep measure-build.json as the job's artifact
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
