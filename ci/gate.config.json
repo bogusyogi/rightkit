@@ -87,6 +87,15 @@
         ]
       ]
     },
+    "rightkit-pdf-core": {
+      "featureSets": [
+        [],
+        [
+          "--no-default-features"
+        ]
+      ],
+      "quietTests": true
+    },
     "rightkit-pdf": {
       "featureSets": [
         [],

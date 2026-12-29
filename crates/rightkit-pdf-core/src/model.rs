@@ -296,7 +296,8 @@ pub struct PdfTextGap {
 /// synthesised gap. Crate-private; the composer rebuilds a run from it.
 #[derive(Clone, Debug)]
 #[allow(dead_code)] // read by compose (feature `edit`) only
-pub(crate) struct RunItem {
+#[doc(hidden)]
+pub struct RunItem {
     /// `Some` for a real glyph.
     pub glyph: Option<GlyphSourceAddress>,
     /// The glyph's Unicode text, or `" "` for a gap.
@@ -327,7 +328,8 @@ pub(crate) struct RunItem {
 /// One numeric `TJ` item that contributes to a word gap.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
-pub(crate) struct GapNumber {
+#[doc(hidden)]
+pub struct GapNumber {
     pub operator_index: u32,
     /// Index of the number inside its `TJ` array.
     pub item_index: u32,
@@ -361,18 +363,21 @@ pub struct PdfTextIsland {
     /// Geometry and spacing the composer needs to measure a replacement exactly. Not on the wire.
     #[serde(skip)]
     #[allow(dead_code)] // read by compose (feature `edit`) only
-    pub(crate) layout: Option<IslandLayout>,
+    #[doc(hidden)]
+    pub layout: Option<IslandLayout>,
     /// Synthesised word gaps inside `text` (additive; empty when the run has real spaces only).
     pub gaps: Vec<PdfTextGap>,
     #[serde(skip)]
     #[allow(dead_code)] // read by compose (feature `edit`) only
-    pub(crate) run: Vec<RunItem>,
+    #[doc(hidden)]
+    pub run: Vec<RunItem>,
 }
 
 /// Text-space to device-space measurement context for one island, captured by the walker.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)] // read by compose (feature `edit`) only
-pub(crate) struct IslandLayout {
+#[doc(hidden)]
+pub struct IslandLayout {
     /// Device-space vector of one text-space unit along the baseline: the `(a, b)` row of
     /// [`IslandLayout::placement`].
     pub axis: (f64, f64),
@@ -891,7 +896,8 @@ pub fn validate_markup(id: &str, quads: &[f64], color: &PdfColor) -> Result<usiz
 /// Returns commands that remain active after collapsing OCR corrections by line identity. The
 /// last correction for a line wins; all existing command kinds retain their original order.
 #[cfg(feature = "edit")]
-pub(crate) fn effective_pdf_edit_commands(commands: &[PdfEditCommand]) -> Vec<&PdfEditCommand> {
+#[doc(hidden)]
+pub fn effective_pdf_edit_commands(commands: &[PdfEditCommand]) -> Vec<&PdfEditCommand> {
     use std::collections::HashMap;
 
     let mut last_correction: HashMap<&str, usize> = HashMap::new();

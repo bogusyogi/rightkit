@@ -39,12 +39,15 @@ pub enum RasterError {
 }
 
 /// PDF affine matrix `[a b c d e f]` (row-vector convention).
-pub(crate) type Matrix6 = [f64; 6];
+#[doc(hidden)]
+pub type Matrix6 = [f64; 6];
 
-pub(crate) const IDENTITY: Matrix6 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+#[doc(hidden)]
+pub const IDENTITY: Matrix6 = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// `a` applied first, then `b`.
-pub(crate) fn mul(a: &Matrix6, b: &Matrix6) -> Matrix6 {
+#[doc(hidden)]
+pub fn mul(a: &Matrix6, b: &Matrix6) -> Matrix6 {
     [
         a[0] * b[0] + a[1] * b[2],
         a[0] * b[1] + a[1] * b[3],
@@ -56,12 +59,14 @@ pub(crate) fn mul(a: &Matrix6, b: &Matrix6) -> Matrix6 {
 }
 
 /// Deepest nesting of forms that is followed; the text reader and the optimizer use the same limit.
-pub(crate) const MAX_FORM_DEPTH: usize = 8;
+#[doc(hidden)]
+pub const MAX_FORM_DEPTH: usize = 8;
 const MAX_XOBJECT_INVOCATIONS: usize = 4096;
 const MAX_Q_DEPTH: usize = 1024;
 
 /// What the walker found, in paint order.
-pub(crate) enum Event<'a> {
+#[doc(hidden)]
+pub enum Event<'a> {
     /// A show-text operator with a non-empty string. `visible` is false for render mode 3 / 7
     /// (the invisible OCR text layer of an already-recognised scan).
     Text { visible: bool },
@@ -72,7 +77,6 @@ pub(crate) enum Event<'a> {
     /// An image XObject painted with `ctm` (user space of the page, before the page matrix).
     // The fields are consumed by the raster walker only; without the `raster` feature the
     // classifier reads `ctm` alone, so rustc reports the rest as dead there (false positive).
-    #[cfg_attr(not(feature = "raster"), allow(dead_code))]
     Image {
         id: ObjectId,
         ctm: Matrix6,
@@ -96,7 +100,8 @@ struct Walker<'a, 'f> {
 }
 
 /// Walks page `page_id`'s content (and the forms it paints), reporting events to `sink`.
-pub(crate) fn walk_page<'a>(
+#[doc(hidden)]
+pub fn walk_page<'a>(
     doc: &'a Document,
     page_id: ObjectId,
     base: Matrix6,
@@ -320,11 +325,13 @@ fn non_empty_string(o: &Object) -> bool {
     matches!(o, Object::String(b, _) if !b.is_empty())
 }
 
-pub(crate) fn unit_to_u8(v: f64) -> u8 {
+#[doc(hidden)]
+pub fn unit_to_u8(v: f64) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-pub(crate) fn cmyk_to_rgb(c: f64, m: f64, y: f64, k: f64) -> [u8; 3] {
+#[doc(hidden)]
+pub fn cmyk_to_rgb(c: f64, m: f64, y: f64, k: f64) -> [u8; 3] {
     let k = k.clamp(0.0, 1.0);
     let f = |v: f64| unit_to_u8((1.0 - v.clamp(0.0, 1.0)) * (1.0 - k));
     [f(c), f(m), f(y)]
@@ -361,7 +368,8 @@ impl PageProfile {
 }
 
 /// Visible page box (CropBox, else MediaBox, else Letter) width and height in points.
-pub(crate) fn page_box(doc: &Document, page_id: ObjectId) -> [f64; 4] {
+#[doc(hidden)]
+pub fn page_box(doc: &Document, page_id: ObjectId) -> [f64; 4] {
     let dict = doc.get_object(page_id).ok().and_then(|o| o.as_dict().ok());
     let Some(dict) = dict else {
         return [0.0, 0.0, 612.0, 792.0];
@@ -376,7 +384,8 @@ pub(crate) fn page_box(doc: &Document, page_id: ObjectId) -> [f64; 4] {
     ]
 }
 
-pub(crate) fn page_id_of(doc: &Document, page: u32) -> Result<ObjectId, RasterError> {
+#[doc(hidden)]
+pub fn page_id_of(doc: &Document, page: u32) -> Result<ObjectId, RasterError> {
     if crate::inspect::is_protected(doc) {
         return Err(RasterError::Encrypted);
     }
@@ -393,7 +402,8 @@ pub fn classify_page_doc(doc: &Document, page: u32) -> Result<PageProfile, Raste
 }
 
 /// [`classify_page_doc`] for a page whose id the caller already has (from one `get_pages`).
-pub(crate) fn classify_page_id(
+#[doc(hidden)]
+pub fn classify_page_id(
     doc: &Document,
     page: u32,
     page_id: ObjectId,

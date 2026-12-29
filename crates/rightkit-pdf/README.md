@@ -6,6 +6,8 @@ Product-neutral PDF engine for Right Suite apps. It owns PDF inspection, composi
 
 **Do not use it** as a general PDF renderer (the one exception is the `raster` feature, which draws the page images of scanned PDFs for OCR and nothing else), to run PDFium-based rendering, or to handle PDFs that need a full layout engine. Extraction (`extract`) uses `pdf-extract`, and its quality depends on the source file.
 
+The platform-neutral modules live in `rightkit-pdf-core` and are re-exported here; apps depend on this crate only.
+
 ## Features
 
 | Feature | Default | Pulls in | Effect |

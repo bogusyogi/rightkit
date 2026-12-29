@@ -500,7 +500,8 @@ where
 /// split over its source, recheck the source, let `replace` write the candidate under that lock,
 /// then invalidate the staged tokens of every file the write touched. `replace` gets the resolved
 /// destination, the source path, the consumed result and the candidate bytes.
-pub(crate) fn commit_locked<R, W>(
+#[doc(hidden)]
+pub fn commit_locked<R, W>(
     store: &PdfSaveTokenStore,
     token: &str,
     target: Option<&Path>,

@@ -653,7 +653,7 @@ pub fn commit_save(
 fn save_error(error: CommitError) -> PdfEditError {
     match error {
         CommitError::Edit(error) => error,
-        CommitError::Io(_) | CommitError::Refused(_) | CommitError::Replaced(_) => {
+        _ => {
             PdfEditError::VerificationFailed
         }
     }

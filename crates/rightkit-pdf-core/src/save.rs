@@ -227,7 +227,8 @@ impl PdfSaveTokenStore {
     /// The source path `token` was staged against, or `None` for an unknown or already-consumed
     /// token. An expired token still reports it (consuming it is `consume`'s job): the commit
     /// needs the destination to serialise on before it touches the token.
-    pub(crate) fn source_path_of(&self, token: &str) -> Option<String> {
+    #[doc(hidden)]
+    pub fn source_path_of(&self, token: &str) -> Option<String> {
         let inner = self.lock();
         inner
             .tokens
@@ -248,7 +249,8 @@ impl PdfSaveTokenStore {
     }
 
     /// The source a new-document candidate must not replace; `None` for an ordinary candidate.
-    pub(crate) fn protected_source_of(&self, token: &str) -> Option<String> {
+    #[doc(hidden)]
+    pub fn protected_source_of(&self, token: &str) -> Option<String> {
         let inner = self.lock();
         inner
             .tokens
@@ -258,7 +260,8 @@ impl PdfSaveTokenStore {
     }
 
     /// Every source path that has a live token, each once.
-    pub(crate) fn source_paths(&self) -> Vec<String> {
+    #[doc(hidden)]
+    pub fn source_paths(&self) -> Vec<String> {
         let inner = self.lock();
         inner
             .by_source
