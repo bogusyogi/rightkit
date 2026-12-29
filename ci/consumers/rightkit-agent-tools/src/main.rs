@@ -1,4 +1,4 @@
-// rightkit-agent-tools 0.3.0 consumed by exact registry pin, outside the workspace.
+// rightkit-agent-tools 0.5.1 consumed by exact registry pin, outside the workspace.
 //
 // Proves two public surfaces:
 // (1) The M22 applicability record that an app's rightkit-mandatory.json carries: a client
@@ -154,5 +154,5 @@ fn main() {
 
     hosted_admission();
 
-    println!("OK rightkit-agent-tools 0.3.0 (registry consumer)");
+    println!("OK rightkit-agent-tools 0.5.1 (registry consumer)");
 }

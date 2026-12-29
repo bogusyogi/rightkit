@@ -241,7 +241,7 @@ func TestAnInstallerOfAnUnknownKindIsRefused(t *testing.T) {
 func TestQAMarksAreTheOnesRightKitWrites(t *testing.T) {
 	sources := map[string]string{
 		"RIGHTKIT-QA-CONTROL-SERVER-PRESENT":  "../crates/rightkit-qa/src/embedded/mod.rs",
-		"RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT":  "../crates/rightkit-control/src/service/session.rs",
+		"RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT":  "../crates/rightkit-qa-host/src/service/session.rs",
 		"RIGHTKIT-SHELL-DEV-INSPECT-COMPILED": "../crates/rightkit-tauri-shell/src/devtools.rs",
 	}
 	for _, kind := range qaCode {
@@ -265,9 +265,9 @@ func TestQAMarksAreTheOnesRightKitWrites(t *testing.T) {
 	}
 }
 
-// Every development key in rightkit-control must be one the check looks for.
+// Every development key in rightkit-qa-host must be one the check looks for.
 func TestLinuxDevelopmentKeysAreTheOnesRightKitTrusts(t *testing.T) {
-	text, err := os.ReadFile("../crates/rightkit-control/src/pass/verify.rs")
+	text, err := os.ReadFile("../crates/rightkit-qa-host/src/pass/verify.rs")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -927,13 +927,13 @@ impl OwnerApp {
     pub fn health(&self, window: Option<&str>) -> Result<Health> {
         let v = self.json("health", base(window))?;
         let health: Health = serde_json::from_value(v)?;
-        if health.protocol != Some(rightkit_control::PROTOCOL) {
+        if health.protocol != Some(rightkit_qa_host::PROTOCOL) {
             return Err(Error(format!(
-                "the app's control service speaks protocol {}, this runner speaks {}: pin the same rightkit-control release in the app and the runner",
+                "the app's control service speaks protocol {}, this runner speaks {}: pin the same rightkit-qa-host release in the app and the runner",
                 health
                     .protocol
                     .map_or_else(|| "none (older than 0.6.2)".to_owned(), |p| p.to_string()),
-                rightkit_control::PROTOCOL
+                rightkit_qa_host::PROTOCOL
             )));
         }
         Ok(health)
@@ -961,7 +961,7 @@ impl OwnerApp {
     }
 
     /// The page `localStorage` value of `key`, or `None` when it is unset. The app must name the
-    /// key readable (`rightkit_control::Control::readable_storage_keys`); any other key is refused
+    /// key readable (`rightkit_qa_host::Control::readable_storage_keys`); any other key is refused
     /// with `not_allowed`.
     pub fn storage(&self, key: &str, window: Option<&str>) -> Result<Option<String>> {
         let mut p = base(window);

@@ -7,8 +7,8 @@
 //!
 //! - [`load`]: concurrent load driver writing JSONL latency samples.
 //! - `owner` (feature `sqlite`): probes, plan checks and table counts on the owner's **real** app
-//!   database, opened read-only; writes need a `WriteGate` from an armed `rightkit-qa` snapshot
-//!   (feature `qa-snapshot`). No synthetic corpus exists in this crate (rightkit#1481).
+//!   database, opened read-only. Scratch database helpers live in `sqlite`.
+//!   No synthetic corpus exists in this crate (rightkit#1481).
 //!
 //! Queries, workloads and pass thresholds belong to the calling app.
 

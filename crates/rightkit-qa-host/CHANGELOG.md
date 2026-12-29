@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Own private session admission, owner verification, native controls and live-window tests.
+
 ## 0.3.0
 
 - The dev entry distinguishes a restored snapshot, data explicitly kept, pending recovery and an isolated copy. An isolated copy never claims to have restored owner data. Pair this host with right-ctl from rightkit-agent-tools 0.5.0 and a tester that compares the owner roots.

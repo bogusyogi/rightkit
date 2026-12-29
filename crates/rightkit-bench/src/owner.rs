@@ -6,10 +6,7 @@
 //! - Reads ([`open_owner_read_only`], [`run_probes`], [`check_plans`], [`table_counts`]) open the
 //!   owner's database file read-only (`SQLITE_OPEN_READ_ONLY` plus `PRAGMA query_only`), so they
 //!   cannot change it and need no snapshot.
-//! - Anything that writes (a sync-latency workload, a rekey round trip) needs a [`WriteGate`], and
-//!   the only way to get one is `WriteGate::from_armed_snapshot` (feature `qa-snapshot`), which
-//!   succeeds only while `rightkit-qa`'s snapshot of the app's data and credentials is armed and
-//!   will be restored. There is no environment switch and no other constructor.
+//! Writes to the owner database are unavailable through this module.
 
 use crate::timing::{measure_many, BenchMetric};
 use rightkit_db::rusqlite::{params_from_iter, types::Value, Connection};
@@ -24,38 +21,6 @@ pub fn open_owner_read_only(opts: &DbOptions) -> Result<Connection, String> {
     conn.execute_batch("PRAGMA query_only = ON;")
         .map_err(|e| format!("set query_only: {e}"))?;
     Ok(conn)
-}
-
-/// Proof that the owner's data is snapshotted and will be restored, required to write to it.
-#[derive(Debug)]
-pub struct WriteGate {
-    snapshot_id: String,
-}
-
-impl WriteGate {
-    /// The id of the armed snapshot this gate rests on (`worker` for a scenario worker that only
-    /// holds the marker environment variable).
-    pub fn snapshot_id(&self) -> &str {
-        &self.snapshot_id
-    }
-
-    /// Succeeds only while a verified `rightkit-qa` snapshot of the app is armed in this process
-    /// or named by `RIGHTKIT_QA_SNAPSHOT_MARKER` and still armed. Anything else is an error that
-    /// names the missing snapshot; nothing was written.
-    #[cfg(feature = "qa-snapshot")]
-    pub fn from_armed_snapshot() -> Result<Self, String> {
-        rightkit_qa::snapshot::require_armed().map_err(|e| e.to_string())?;
-        Ok(Self {
-            snapshot_id: rightkit_qa::snapshot::armed_snapshot_id()
-                .unwrap_or_else(|| "worker".to_string()),
-        })
-    }
-}
-
-/// Open the owner's database read-write (never creating it). Requires the [`WriteGate`].
-pub fn open_owner_writer(opts: &DbOptions, _gate: &WriteGate) -> Result<Connection, String> {
-    opts.open_existing_writer()
-        .map_err(|e| format!("open owner database read-write: {e}"))
 }
 
 /// A real query to time, with its bound values.
@@ -195,39 +160,31 @@ pub fn table_counts(conn: &Connection) -> Result<Vec<(String, u64)>, String> {
         .collect()
 }
 
-/// Rotate the SQLCipher key of the owner's database to `temp_key`, prove the data still reads
-/// (same table counts, `quick_check` ok), rotate back to `original_key` and prove it again.
-/// `opts` must open the database with `original_key`. Returns the milliseconds of each rotation.
-/// The database ends on its original key; the snapshot restore covers an interruption.
-#[cfg(any(feature = "sqlcipher", feature = "sqlcipher-system"))]
-pub fn rekey_round_trip(
-    opts: &DbOptions,
-    original_key: &str,
-    temp_key: &str,
-    gate: &WriteGate,
-) -> Result<(u128, u128), String> {
-    use std::time::Instant;
-    fn verify(conn: &Connection, before: &[(String, u64)]) -> Result<(), String> {
-        let check: String = conn
-            .query_row("PRAGMA quick_check", [], |r| r.get(0))
-            .map_err(|e| format!("quick_check: {e}"))?;
-        if check != "ok" {
-            return Err(format!("quick_check after rekey: {check}"));
-        }
-        if table_counts(conn)? != before {
-            return Err("table counts changed across the rekey".to_string());
-        }
-        Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sqlite::{cleanup_db_files, fresh_db_path};
+
+    #[test]
+    fn owner_probe_connection_refuses_writes() {
+        let path = fresh_db_path("rightkit_bench", "owner_read_only");
+        let seed = Connection::open(&path).unwrap();
+        seed.execute_batch("CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (1);")
+            .unwrap();
+        drop(seed);
+
+        let conn = open_owner_read_only(&DbOptions::new(&path)).unwrap();
+        assert!(conn.execute("INSERT INTO t VALUES (2)", []).is_err());
+        let count: i64 = conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 1);
+        drop(conn);
+        cleanup_db_files(path.to_str().unwrap());
     }
-    let conn = open_owner_writer(opts, gate)?;
-    let before = table_counts(&conn)?;
-    let t = Instant::now();
-    rightkit_db::rekey(&conn, temp_key).map_err(|e| format!("rekey to temp key: {e}"))?;
-    let forward = t.elapsed().as_millis();
-    verify(&conn, &before)?;
-    let t = Instant::now();
-    rightkit_db::rekey(&conn, original_key).map_err(|e| format!("rekey back: {e}"))?;
-    let back = t.elapsed().as_millis();
-    verify(&conn, &before)?;
-    Ok((forward, back))
+
+    #[test]
+    fn opening_missing_owner_database_does_not_create_it() {
+        let path = fresh_db_path("rightkit_bench", "missing_owner");
+        assert!(open_owner_read_only(&DbOptions::new(&path)).is_err());
+        assert!(!path.exists());
+    }
 }
