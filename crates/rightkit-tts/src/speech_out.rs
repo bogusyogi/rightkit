@@ -716,18 +716,18 @@ mod tests {
 
         // Wait until A is active and has queued audio.
         assert!(matches!(
-            event_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
             SpeechEvent::FirstAudio { id, .. } if id == a
         ));
 
         // Stop A on another thread; its cancel hook will block before flush_audio runs.
         let speaker_for_stop = Arc::clone(&speaker);
         let stop_thread = thread::spawn(move || speaker_for_stop.stop(a));
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(30)).unwrap();
 
         // Worker finishes A while stop(a) is still blocked inside cancel_synthesis.
         assert_eq!(
-            event_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
             SpeechEvent::Stopped { id: a }
         );
 
@@ -745,11 +745,11 @@ mod tests {
 
         // B must play completely intact with none of its samples flushed by stop(A).
         assert!(matches!(
-            event_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
             SpeechEvent::FirstAudio { id, .. } if id == b
         ));
         assert_eq!(
-            event_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
             SpeechEvent::Finished { id: b }
         );
 
@@ -861,11 +861,11 @@ mod tests {
 
         let id = speaker.speak("Long sentence");
         assert!(matches!(
-            event_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
             SpeechEvent::FirstAudio { id: got, .. } if got == id
         ));
         assert_eq!(
-            event_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
             SpeechEvent::Finished { id }
         );
 

@@ -89,9 +89,10 @@ impl ChangeBatch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum First {
     Created,
-    /// First seen only as the destination of a rename in this batch. Treated as transient unless
-    /// the path was already known to exist beforehand (in `reported`), so `A -> B -> C` does not
-    /// emit a spurious removal for a transient `B` while still emitting one if `B` pre-existed.
+    /// First seen only as the destination of a rename in this batch. Once the caller has said what
+    /// existed (`seed_existing`), it is transient unless known beforehand, so `A -> B -> C` emits no
+    /// removal for a transient `B`. Without that it is a removal: an extra one is harmless, a
+    /// missed one is not.
     RenameTarget,
     Other,
 }
@@ -118,6 +119,8 @@ pub struct ChangeCoalescer {
     /// created in an earlier batch can look created-and-deleted inside one window; a path in this
     /// set is still a removal (#1348), as is a pre-existing path overwritten in a rename chain.
     reported: BTreeSet<PathBuf>,
+    /// The caller said which paths existed before the first batch.
+    seeded: bool,
     /// Most raw records a batch keeps for a journaling consumer; 0 keeps none.
     journal_cap: usize,
     raw: Vec<RawChange>,
@@ -228,6 +231,7 @@ impl ChangeCoalescer {
     /// while a transient rename destination is not.
     pub fn seed_existing(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         self.reported.extend(paths);
+        self.seeded = true;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -355,7 +359,10 @@ impl ChangeCoalescer {
             if exists(path) {
                 batch.changed.push(path.clone());
                 self.reported.insert(path.clone());
-            } else if touch.first == First::Other || self.reported.remove(path) {
+            } else if touch.first == First::Other
+                || (touch.first == First::RenameTarget && !self.seeded)
+                || self.reported.remove(path)
+            {
                 self.reported.remove(path);
                 batch.removed.push(path.clone());
             }
@@ -569,12 +576,16 @@ mod tests {
         );
         raw_coalescer.push(
             &Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
-                .add_path(rb)
+                .add_path(rb.clone())
                 .add_path(rc.clone()),
         );
         let raw_batch = raw_coalescer.drain();
         assert_eq!(raw_batch.changed, vec![rc.clone()]);
-        assert_eq!(raw_batch.removed, vec![ra.clone()]);
+        assert_eq!(
+            raw_batch.removed,
+            vec![ra.clone(), rb],
+            "nobody said whether b existed, so its removal is reported"
+        );
         assert_eq!(raw_batch.renamed, vec![Rename { from: ra, to: rc }]);
 
         // Case 2: `b` pre-existed and was overwritten by `a -> b`, then moved `b -> c`.
