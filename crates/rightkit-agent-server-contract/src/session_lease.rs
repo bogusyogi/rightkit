@@ -24,7 +24,7 @@ static HELD: Mutex<Option<HashMap<String, rightkit_fs::FileLock>>> = Mutex::new(
 const BUSY_RETRY: Duration = Duration::from_millis(1500);
 
 /// Turn leases on for this process. Called once by the in-process host.
-pub(crate) fn enable() {
+pub fn enable() {
     ENABLED.store(true, Ordering::SeqCst);
 }
 
@@ -49,7 +49,7 @@ fn lease_path(session_id: &str) -> Option<PathBuf> {
 /// Take (or keep) this process's lease on `session_id`. `Err` carries a message that names the
 /// session and says another {app} process is running it. With leases off, or with no state
 /// root to put the lock in, this is `Ok`.
-pub(crate) fn hold(session_id: &str) -> Result<(), String> {
+pub fn hold(session_id: &str) -> Result<(), String> {
     if !ENABLED.load(Ordering::SeqCst) {
         return Ok(());
     }
@@ -102,7 +102,7 @@ pub(crate) fn hold(session_id: &str) -> Result<(), String> {
 /// Whether no live process holds the lease on `session_id` (this one included). Takes a free
 /// lease for an instant and lets it go. With no state root the answer is `false`: without a lock
 /// to look at, a session is never declared abandoned.
-pub(crate) fn is_free(session_id: &str) -> bool {
+pub fn is_free(session_id: &str) -> bool {
     let held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if held
         .as_ref()
@@ -125,7 +125,7 @@ pub(crate) fn is_free(session_id: &str) -> bool {
 /// later processes lock two different files of one name). Clear the ones nobody has held for a
 /// week, and the per-process lock files of builds from before issue 510, so the folder does not
 /// grow by two files per session for ever. Only a file whose lock is free is removed.
-pub(crate) fn prune_stale() {
+pub fn prune_stale() {
     const UNUSED_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
     let Some(dir) = rightkit_agent_config::state_root().map(|root| root.join("inline-live")) else {
         return;

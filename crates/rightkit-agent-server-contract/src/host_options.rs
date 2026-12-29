@@ -1,10 +1,10 @@
 //! Host options: conventions one host wants and another may not.
 //!
-//! Each option is set at most once per process, before the host calls [`crate::run`]. A setter
+//! Each option is set at most once per process, before the host calls `rightkit_agent_server::run`. A setter
 //! returns `false` when the option was already set (the first value stays). An option nobody sets
 //! reads as its default, which is this crate's own behaviour, so a host that sets nothing gets the
 //! server as it is documented. Names of things (state folder, environment prefix, display name)
-//! are not options here: they come from `rightkit_agent_config` and [`crate::host_identity`].
+//! are not options here: they come from `rightkit_agent_config` and `rightkit_agent_server::host_identity`.
 
 use std::sync::OnceLock;
 
@@ -512,7 +512,7 @@ static MEMBRANE_SIGNED_MANIFEST_CHECK: OnceLock<rightkit_memory_client::membrane
 /// compiles in the runtime-artifact public key and passes a function that verifies
 /// `runtime-artifact.json` in the folder it is given against that key, for example a wrapper of
 /// `rightkit_models::rightapps::read_installed_envelope`. A compiled value only: no config key,
-/// environment variable or command flag reads it. Set it before [`crate::run`]; the first value
+/// environment variable or command flag reads it. Set it before `rightkit_agent_server::run`; the first value
 /// stays. Without it Membrane is `untrusted` on Linux; Windows and macOS do not use it.
 pub fn set_membrane_signed_manifest_check(
     check: rightkit_memory_client::membrane::SignedManifest,

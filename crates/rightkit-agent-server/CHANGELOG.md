@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Host options, store writes, session leases, project binding, model policy and terminal status state now live in `rightkit-agent-server-contract`; public paths are unchanged.
+
 ## 0.6.1
 
 - Preserve untracked diffs and counts when an untracked file is edited again by checking Git index membership for `WorkspaceMutationKind::Modified` in `DaemonRunChangesSink::record_mutations`.

@@ -1,6 +1,6 @@
 {
   "schema": "rightkit-agent-server.option-gated-routes.v1",
-  "about": "Routes that exist only while a host option is on. Each key is a getter in src/host_options.rs. A route is mounted (and, when contract is true, listed in the contract and the OpenAPI document) exactly when its option's value is true. default is the value of an option nobody set. operationId is what the OpenAPI document names the operation (lower-case method, then the path segments joined with underscores, braces dropped). contract false: the route is mounted but the contract does not list it. The server builds its contract from this file (src/option_gated_routes.rs); a unit test keeps it in step with the endpoint tables.",
+  "about": "Routes that exist only while a host option is on. Each key is a getter in rightkit-agent-server-contract/src/host_options.rs. A route is mounted (and, when contract is true, listed in the contract and the OpenAPI document) exactly when its option's value is true. default is the value of an option nobody set. operationId is what the OpenAPI document names the operation (lower-case method, then the path segments joined with underscores, braces dropped). contract false: the route is mounted but the contract does not list it. The server builds its contract from this file (src/option_gated_routes.rs); a unit test keeps it in step with the endpoint tables.",
   "options": {
     "mcp_public_server": {
       "default": true,

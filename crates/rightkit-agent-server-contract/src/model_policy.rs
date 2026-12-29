@@ -1,12 +1,12 @@
 use rightkit_agent_config::HostConfig;
 use rightkit_agent_orchestration::coding::registry::AgentRegistry;
 
-pub(crate) const ROLE_MODEL_MODE_SINGLE: &str = "single";
-pub(crate) const ROLE_MODEL_MODE_SPLIT: &str = "split";
-pub(crate) const ROLE_MODEL_SPLIT_FEATURE: &str = "role_model_split";
-pub(crate) const PRO_FEATURE: &str = "pro";
+pub const ROLE_MODEL_MODE_SINGLE: &str = "single";
+pub const ROLE_MODEL_MODE_SPLIT: &str = "split";
+pub const ROLE_MODEL_SPLIT_FEATURE: &str = "role_model_split";
+pub const PRO_FEATURE: &str = "pro";
 
-pub(crate) fn split_entitled<F>(mut has_feature: F) -> bool
+pub fn split_entitled<F>(mut has_feature: F) -> bool
 where
     F: FnMut(&str) -> bool,
 {
@@ -19,11 +19,11 @@ where
 /// serves a model. They used to: the registry hardcoded `openrouter` for every
 /// agent while this function derived the real provider, so routing worked and
 /// every UI reading `provider_id` lied.
-pub(crate) fn provider_id_for_model_slug(slug: &str) -> &'static str {
+pub fn provider_id_for_model_slug(slug: &str) -> &'static str {
     rightkit_agent_orchestration::coding::registry::provider_id_for_model_slug(slug)
 }
 
-pub(crate) fn role_model_mode(config: &HostConfig, split_entitled: bool) -> &'static str {
+pub fn role_model_mode(config: &HostConfig, split_entitled: bool) -> &'static str {
     let requested = config.orchestration.role_model_mode.trim();
     if requested.eq_ignore_ascii_case(ROLE_MODEL_MODE_SPLIT) && split_entitled {
         ROLE_MODEL_MODE_SPLIT
@@ -32,11 +32,11 @@ pub(crate) fn role_model_mode(config: &HostConfig, split_entitled: bool) -> &'st
     }
 }
 
-pub(crate) fn uses_single_role_model(config: &HostConfig, split_entitled: bool) -> bool {
+pub fn uses_single_role_model(config: &HostConfig, split_entitled: bool) -> bool {
     role_model_mode(config, split_entitled) == ROLE_MODEL_MODE_SINGLE
 }
 
-pub(crate) fn resolve_configured_model_alias(configured: &str, registry: &AgentRegistry) -> String {
+pub fn resolve_configured_model_alias(configured: &str, registry: &AgentRegistry) -> String {
     let trimmed = configured.trim();
     if trimmed.is_empty() {
         String::new()
@@ -48,7 +48,7 @@ pub(crate) fn resolve_configured_model_alias(configured: &str, registry: &AgentR
     }
 }
 
-pub(crate) fn single_role_model_for_config(
+pub fn single_role_model_for_config(
     config: &HostConfig,
     registry: &AgentRegistry,
     engine_default_model: Option<&str>,
@@ -64,7 +64,7 @@ pub(crate) fn single_role_model_for_config(
     (!resolved.trim().is_empty()).then(|| resolved.trim().to_string())
 }
 
-pub(crate) fn apply_effective_role_model_policy(
+pub fn apply_effective_role_model_policy(
     registry: &mut AgentRegistry,
     config: &HostConfig,
     split_entitled: bool,
@@ -79,7 +79,7 @@ pub(crate) fn apply_effective_role_model_policy(
     );
 }
 
-pub(crate) fn apply_effective_role_model_policy_with_override(
+pub fn apply_effective_role_model_policy_with_override(
     registry: &mut AgentRegistry,
     config: &HostConfig,
     split_entitled: bool,
