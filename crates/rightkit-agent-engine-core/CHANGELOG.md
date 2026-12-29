@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-hooks` 0.5, and types of that crate are in the public API.
+
 ## 0.3.0
 - Security: `rquickjs` 0.15, whose QuickJS fixes use-after-free bugs (RUSTSEC-2026-0709). A script that gets stuck after an `await` is still stopped at its deadline.
 - Fixed: `CompactionRolloutLineage::truncate_at` cuts at the fork's own segment, so a session that compacted more than once keeps its later segments up to the fork. Not compiled.

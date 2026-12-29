@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.2.1
+## 0.3.0
 
+- Breaking for dependents: needs `rightkit-agent-orchestration` 0.3, `rightkit-agent-engine-core` 0.4, `rightkit-memory-client` 0.4, and types of at least one of them are in the public API.
 - Security: `git2` 0.22 with libgit2 2.0 (RUSTSEC-2026-0706). Reading status or a diff still leaves the repository's index file alone, although libgit2 now refreshes it by default.
 
 ## 0.2.0

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, and types of that crate are in the public API.
+- Fixed: a hook that exits 0 while a process it started keeps its standard output open was read as "no decision" after 2 seconds, so a denial still on its way was lost and the call went ahead. When the output so far is empty or an unfinished JSON object, it is now an error: `PreToolUse` and `"onFailure": "block"` deny, other events record it. A complete answer still counts. A hook that leaves a process running must not let it keep standard output. Not compiled.
+- Breaking: `registry::finish_capped` returns `CappedOutput` (`bytes`, `cut`), whose `into_stdout` gives that error; the task in `CappedReader` returns `bool`. Not compiled.
+
 ## 0.4.1
 
 - `membrane` types now come from `rightkit-context-protocol` (new dependency, without its `observable` feature), named with `EventKind`; same JSON. Not compiled. (RightKit audit.)

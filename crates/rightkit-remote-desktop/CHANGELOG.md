@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
 - `Control::Unchanged`: the host says a quiet display is still current.
 - New crate. `session` holds the view-only default, the single control lease, local Stop, indicator state, stale-input rejection and the release list; `wire` holds the bounded `control` and `pointer` channel messages.

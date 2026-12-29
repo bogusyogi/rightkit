@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.3
 
 - Fixed: the one-press screen capture (`Request::Screen`) waits for `timer_seconds`, as the region, window and toolbar captures do. Not run on Windows.
 

@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- **Breaking:** `Action` has a new variant, `System`, and `View` a new public field, `related`.
 - Additive: `ListHost::related_rows`, `View::related` and `results::related_rows`, the "Related" rows under name results while `launcherMeaningSearch` is on. Concealed clips are never read for it, a query with a name hit reads and sends nothing, and only a row for the same item is left out. Type-checked only, not run.
 - Additive: `results::SystemAction`, `ResultHost::system_actions` and `run_system_action`, the application's own system actions as launcher rows (`Action::System`). Not compiled.
 

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-repo-graph"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Repository code graph: tree-sitter extraction across 30+ languages, symbol/reference graph store, freshness tracking, watch and query."
@@ -15,7 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
-rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }
@@ -62,8 +62,8 @@ rightkit-embed = { version = "0.7.0", path = "../rightkit-embed" }
 rightkit-onnx = { version = "0.3.0", path = "../rightkit-onnx" }
 rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
 rightkit-file-watch = { version = "0.4.7", path = "../rightkit-file-watch" }
-rightkit-context-core = { version = "0.3.0", path = "../rightkit-context-core" }
-rightkit-context-protocol = { version = "0.3.0", path = "../rightkit-context-protocol" }
+rightkit-context-core = { version = "0.4.0", path = "../rightkit-context-core" }
+rightkit-context-protocol = { version = "0.4.0", path = "../rightkit-context-protocol" }
 
 [dev-dependencies]
 tempfile = { version = "3" }

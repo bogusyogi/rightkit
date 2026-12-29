@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - Additive: `swift::build_offscreen_qa_library`, `build_static_library` with `RIGHTKIT_OFFSCREEN_QA` defined, for an app's dedicated QA binary.
 ## 0.1.0

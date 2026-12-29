@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, `rightkit-hooks` 0.5, `rightkit-agent-orchestration` 0.3, `rightkit-agent-engine-core` 0.4, `rightkit-memory-client` 0.4, `rightkit-github` 0.4, and types of at least one of them are in the public API.
+- Fixed: a hook answer the daemon could not read in full is an error instead of "no decision" (`rightkit-hooks` 0.5.0). Not compiled.
+
 ## 0.5.0
 
 - **Fixed**: on Windows a sub-agent or an isolated session got no worktree of its own when its workspace was named by a `\\?\` path, because git refuses such a path.

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.6
 
 - Added `meaning::answer`, the one route a host answers, with `FLOOR` (not measured) and `RELATED`.
 

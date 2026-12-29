@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2
 
 - Additive. Per-phone `desktop_relay` grant, the owner's signaling Worker address (no default) and `relay_admit::sign_signal_post`.
 - Additive. A separate per-phone `desktop` scope (`PolicyStore::set_desktop`/`desktop_allowed`), off by default and never implied by pairing or chat access.

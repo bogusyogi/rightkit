@@ -83,7 +83,7 @@ fn a_vanished_untracked_path_leaves_the_generation_current() {
         "transient-build",
         Operation::Build,
         root.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
     let generation = built
@@ -125,7 +125,7 @@ fn a_deleted_folder_removes_every_stored_file_beneath_it_like_a_full_build() {
         "folder-build",
         Operation::Build,
         root.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
 
@@ -142,7 +142,7 @@ fn a_deleted_folder_removes_every_stored_file_beneath_it_like_a_full_build() {
         "folder-twin-build",
         Operation::Build,
         twin.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(full.ok, "twin build failed: {:?}", full.error);
     let full_counts = full.result.expect("build result")["counts"].clone();
@@ -206,7 +206,7 @@ fn a_refreshed_file_keeps_the_symbol_enrichment_a_full_build_gives_it() {
         "enrich-build",
         Operation::Build,
         live.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
     write(&live, "src/shapes.ts", TS_AFTER);
@@ -225,7 +225,7 @@ fn a_refreshed_file_keeps_the_symbol_enrichment_a_full_build_gives_it() {
         "enrich-twin-build",
         Operation::Build,
         twin.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(full.ok, "twin build failed: {:?}", full.error);
 
@@ -263,7 +263,7 @@ fn a_one_file_refresh_seals_the_source_hash_a_full_build_gives() {
         "sealed-build",
         Operation::Build,
         live.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
     let built_hash = built.result.expect("build result")["sourceHash"]
@@ -298,7 +298,7 @@ fn a_one_file_refresh_seals_the_source_hash_a_full_build_gives() {
         "sealed-twin-build",
         Operation::Build,
         twin.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(full.ok, "twin build failed: {:?}", full.error);
     assert_eq!(
@@ -404,7 +404,7 @@ fn a_rename_handed_to_the_batches_stores_every_rewritten_referrer_with_its_real_
         "rename-hash-build",
         Operation::Build,
         live.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
     write(&live, "src/shapes.ts", SHAPES_AFTER);
@@ -435,7 +435,7 @@ fn a_rename_handed_to_the_batches_stores_every_rewritten_referrer_with_its_real_
         "rename-hash-twin-build",
         Operation::Build,
         twin.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(full.ok, "twin build failed: {:?}", full.error);
     assert_eq!(
@@ -459,7 +459,7 @@ fn a_one_file_edit_rewrites_its_referrer_and_stores_the_hashes_a_full_build_stor
         "edit-hash-build",
         Operation::Build,
         live.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
     write(&live, "src/shapes.ts", SHAPES_AFTER);
@@ -475,7 +475,7 @@ fn a_one_file_edit_rewrites_its_referrer_and_stores_the_hashes_a_full_build_stor
         "edit-hash-twin-build",
         Operation::Build,
         twin.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(full.ok, "twin build failed: {:?}", full.error);
     assert_eq!(stored, stored_hashes(&twin));
@@ -505,7 +505,7 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
         "left-out-build",
         Operation::Build,
         root.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
     let too_long = "x".repeat(2 * 1024 * 1024 + 1);
@@ -576,7 +576,7 @@ fn a_new_file_that_may_not_be_read_is_named_unread() {
         "new-closed-build",
         Operation::Build,
         root.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
     let close = |path: &str| {
@@ -623,7 +623,7 @@ fn a_folder_closed_after_the_build_keeps_its_files() {
         "closed-later-build",
         Operation::Build,
         root.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
     let mode = |mode: u32| {
@@ -659,7 +659,7 @@ fn a_repository_with_an_unreadable_folder_still_refreshes() {
         "closed-build",
         Operation::Build,
         root.to_string_lossy(),
-        None,
+        Some(60_000),
     );
     let complete = built
         .result

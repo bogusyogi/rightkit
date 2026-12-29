@@ -14,7 +14,7 @@ on:
         description: App repository
         required: true
         type: choice
-        options: [bogusyogi/heardright, Orthic-Labs/viewright, bogusyogi/mailright]
+        options: [bogusyogi/heardright, Orthic-Labs/viewright, Orthic-Labs/stream, Orthic-Labs/ward, bogusyogi/mailright]
       commit:
         description: Full commit the app was built from
         required: true

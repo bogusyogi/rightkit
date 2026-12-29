@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Built on `rightkit-remote-gateway` 0.3: `PROTECTED_KEYS` holds the transcript archive setting.
+
 ## 0.1.0
 
 - Moved from a host, not compiled: `PillSettings::{write_published, apply_change, placement_inputs}` with `PublishedContext`, `gauge_roster`, and `ClipboardSettings::{at_bottom, copies_only}`.

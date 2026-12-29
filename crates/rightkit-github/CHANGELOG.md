@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-agent-orchestration` 0.3, and types of that crate are in the public API.
+
 ## 0.3.0
 - Fix: the check-runs request asked for GitHub's default page of 30, so a failing check after the 30th was not counted. It asks for 100. Not compiled.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3
 
 - Additive. `Mesh::start_loopback_only` and `SyncMesh::start_loopback_only`, for tests and measurements between endpoints in one computer: one socket on `127.0.0.1`, no relay, local discovery or port mapping. The tests use it, so macOS asks no firewall question. `start` is unchanged.
 - Fixed: `SyncMesh::network_change` panicked ("there is no reactor running") when called from a plain thread, its only use.

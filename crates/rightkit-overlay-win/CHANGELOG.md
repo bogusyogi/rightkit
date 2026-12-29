@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.11
 
 - Added opt-in `offscreen-qa` for dedicated test binaries. Layered windows still render without showing, taking focus or reasserting topmost placement.
 

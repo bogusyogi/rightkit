@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - **Breaking** for exhaustive matches: `ResidentOp::Embed` with `EmbedArgs`, `EmbedRole`, `EmbedDataV1`, `EMBED_MAX_TEXTS` and `EMBED_MAX_TEXT_BYTES`.
 

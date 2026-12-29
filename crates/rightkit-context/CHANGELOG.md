@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, `rightkit-repo-graph` 0.6, `rightkit-context-client` 0.3, `rightkit-context-runtime` 0.3, and types of at least one of them are in the public API.
+
 ## 0.3.0
 
 - New for a host that ships its own program: `host_cli` (the command tree with operator-only commands refused; the host passes the help text that names it) and `dispatch::run_host`. Not compiled.

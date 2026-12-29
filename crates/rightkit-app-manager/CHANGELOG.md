@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+- **Breaking:** built on `rightkit-disk-cleanup` 0.3; `Installed::file_id` carries its `FileIdentity`.
 - Test: a job asked for while the same job runs is not started a second time.
 - Additive: `apps::generation::{Inventory, Snapshot}`, one numbered inventory read shared by the views that only show apps; a read that ends after a newer one, or across an invalidation, is dropped. Tested on Linux.
 - Additive, not compiled: `apps_windows::pages::{refresh_shared_inventory, shared_app, shared_leftover_parts, shared_icons_now_and_later}` over that read. Uninstall still reads the system afresh.

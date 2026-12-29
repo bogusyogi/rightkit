@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: ExamplePublisher.ExampleApp
+PackageVersion: 1.2.3
+InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/example/app/releases/download/v1.2.3/Example_x64-setup.exe
+  InstallerSha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+ManifestType: installer
+ManifestVersion: 1.28.0

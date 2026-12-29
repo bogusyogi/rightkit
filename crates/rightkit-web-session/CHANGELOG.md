@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.2.0 (unpublished)
+## 0.3.0
+
+- **Breaking:** built on `rightkit-remote-gateway` 0.3; `agent_tools::run` takes its `Settings`.
+
+## 0.2.0
 
 - Additive, moved from a host, not compiled: `cli::{BrowserCli, run, REQUEST_GIVE_UP, LOGIN_GIVE_UP}`, the `browser` command itself.
 - Security: `browser.do` reads what has the focus before a key press and asks for a Space on anything but a text field, naming it (`focus_of`, `PageFocus`). Not compiled. (audit 022-3)

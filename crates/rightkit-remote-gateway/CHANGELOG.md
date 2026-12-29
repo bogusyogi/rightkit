@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- **Breaking:** `Settings` has a new public field, `transcript_archive`, off by default.
 - Additive: owner setting `transcriptArchive` (`Settings::transcript_archive`), off by default.
 - Added: `take_over` (`TakeOver`, `Offer`, `PauseAck`, `take`, `publish`, `current`), the chat card that hands one chat's screen to the user. `take` pauses that chat's screen, clipboard, launch, media and fill tools, waits for its running calls, ends a foreground lease and only then has a `PauseAck` (bound to the chat and that pause). Refused until Resume; `screen.act` stays refused until the same chat's own `screen.observe`. Callers that name no chat are refused while any chat is paused. Tested on Linux; not run on macOS or Windows.
 - Fixed: a phone send naming a bare id that two kinds of chat hold went to whichever was listed first; it is now refused.

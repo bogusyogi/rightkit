@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-agent-engine-core` 0.4, and types of that crate are in the public API.
+
 ## 0.3.0
 
 - Requires `rightkit-agent-engine-core` 0.3.0.

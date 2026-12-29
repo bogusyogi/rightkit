@@ -922,10 +922,11 @@ pub async fn run_chain(
                 continue;
             }
             Ok(Err(error)) => {
-                // Rule 54: a hook that cannot start is never a silent allow. The message names
-                // the hook and the cause so the stored event is actionable.
+                // Rule 54: a hook that cannot start, or whose answer was not read in full, is never a
+                // silent allow. The message names the hook and the cause so the stored event is
+                // actionable.
                 let message = format!(
-                    "{event} hook `{}` failed to start: {error}",
+                    "{event} hook `{}` failed: {error}",
                     hook_label(&spec.command)
                 );
                 if closed {

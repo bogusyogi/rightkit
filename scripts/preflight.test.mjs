@@ -251,6 +251,47 @@ test("published-contents-frozen judges a changed file whose path git would quote
   assert.throws(() => rule.run({ repo, commit: "HEAD" }), /line break/);
 });
 
+test("registry-record-fresh asks for a refresh only when an old record could hide a published version", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-record-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const save = (file, text) => { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); };
+  const commit = (message) => { git(repo, "add", "-A"); git(repo, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message); };
+  const record = (hoursAgo, version) => save("ci/published-versions.json", JSON.stringify({ registry: { cargo: { "rightkit-a": version } }, refreshedAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() }));
+  const manifest = (version) => save("crates/rightkit-a/Cargo.toml", `[package]\nname = "rightkit-a"\nversion = "${version}"\n`);
+  const saved = process.env.RK_PUSH_BEFORE;
+  t.after(() => { if (saved === undefined) delete process.env.RK_PUSH_BEFORE; else process.env.RK_PUSH_BEFORE = saved; });
+  delete process.env.RK_PUSH_BEFORE;
+  const ci = { head: process.env.GITHUB_HEAD_REF, ref: process.env.GITHUB_REF_NAME };
+  t.after(() => { if (ci.head !== undefined) process.env.GITHUB_HEAD_REF = ci.head; if (ci.ref !== undefined) process.env.GITHUB_REF_NAME = ci.ref; });
+  delete process.env.GITHUB_HEAD_REF; delete process.env.GITHUB_REF_NAME;
+  const found = () => RULES.find((r) => r.id === "registry-record-fresh").run({ repo, commit: "HEAD" });
+  git(repo, "init", "-q", "-b", "main");
+  save("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+  manifest("0.2.0"); record(48, "0.1.0"); save("crates/rightkit-a/src/lib.rs", "pub fn one() {}\n");
+  commit("start");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(repo, "checkout", "-q", "--detach");
+  save("docs/a.md", "a\n"); commit("no crate changed");
+  assert.deepEqual(found(), []);
+  save("crates/rightkit-a/src/lib.rs", "pub fn two() {}\n"); commit("0.2.0 changed, and the record is two days old");
+  assert.equal(found().length, 1);
+  assert.match(found()[0].problem, /rightkit-a/);
+  assert.match(found()[0].fix, /refresh-registry-record\.mjs/);
+  assert.equal(found()[0].note, true, "a note where no batch or main branch points at the commit");
+  const rules = RULES.filter((r) => r.id === "registry-record-fresh");
+  const counts = () => { const { failures, notes } = runRules({ repo, commit: "HEAD", rules }); return [failures.length, notes.length]; };
+  assert.deepEqual(counts(), [0, 1]);
+  git(repo, "branch", "batch/next-1");
+  assert.deepEqual(counts(), [1, 0], "a failure on a batch branch");
+  git(repo, "branch", "-D", "batch/next-1");
+  record(48, "0.2.0"); commit("the record lists 0.2.0: published-contents-frozen refuses it instead");
+  assert.deepEqual(found(), []);
+  record(1, "0.1.0"); commit("a fresh record says 0.2.0 is not live");
+  assert.deepEqual(found(), []);
+  record(48, "0.1.0"); manifest("0.2.1"); commit("a new version");
+  assert.deepEqual(found(), []);
+});
+
 // The batched readers must answer what one git process per name answered: a lost object or path is a finding lost.
 test("batched git reads: names with spaces, non-ASCII, a folder, a missing or outside path", (t) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-batch-"));

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.9
 
 - Test: `profile_home` maps a `HOME` inside the profiles folder (or `/`) to the account home and keeps any other `HOME`.
 

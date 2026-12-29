@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-send"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Nearby file and text sharing over the open LocalSend v2 protocol, with Pulse extensions: TLS identity pinning, per-device trust, and macOS Bonjour discovery. Product-neutral; the host supplies identity, paths and policy."
@@ -33,17 +33,17 @@ sha2 = { version = "0.11", optional = true }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 # Atomic record and receipt writes and content hashes (src/resend.rs, src/inbound.rs).
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # The stored sharing identity and its hand-over (src/identity_store.rs, src/handoff.rs).
 rightkit-credentials = { version = "0.5.18", path = "../rightkit-credentials", optional = true }
 # Picking the device a command names (src/hub_client.rs).
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli", optional = true }
 # The phone outbox (src/mesh_phone.rs).
-rightkit-device-link-core = { version = "0.2.0", path = "../rightkit-device-link-core", optional = true }
+rightkit-device-link-core = { version = "0.2.2", path = "../rightkit-device-link-core", optional = true }
 # The signals between the sharing service and its surfaces (src/supervisor).
 rightkit-signal = { version = "0.1.0", path = "../rightkit-signal", optional = true }
 # The effective user of the screenless inbox (src/mesh_inbox.rs).
-rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
+rightkit-sys = { version = "0.1.1", path = "../rightkit-sys", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sysinfo = { version = "0.40", optional = true }

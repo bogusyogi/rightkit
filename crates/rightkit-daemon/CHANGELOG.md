@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.14
 
 - Additive: `resident_run::ResidentApp::state_changes` lets an application report its own state changes, and the resident heartbeat then sleeps to its next write or stall deadline instead of reading the state each second (`ticker::spawn_heartbeat_on_deadlines`, `stop::StopSource::nudge`, `stop::StopToken::wait_or_nudge`, `companion::CompanionHost::changed`). The default still polls.
 - Additive: `start_spans::StartSpans`, the time from start to each startup stage.

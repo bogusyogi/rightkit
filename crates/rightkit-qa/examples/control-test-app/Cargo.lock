@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.13"
+version = "0.9.14"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "libc",
  "serde",
@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sys"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "windows 0.62.2",

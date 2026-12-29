@@ -314,9 +314,10 @@ const HOOK_CAPTURE_LIMIT: usize = 256 * 1024;
 /// holding them open cannot stall the caller.
 const HOOK_OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A running pipe reader of [`read_capped`] and the bytes it kept so far.
+/// A running pipe reader of [`read_capped`] and the bytes it kept so far. The task returns whether it
+/// reached the end of the stream.
 pub type CappedReader = (
-    tokio::task::JoinHandle<()>,
+    tokio::task::JoinHandle<bool>,
     std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 );
 
@@ -332,7 +333,9 @@ where
         let mut chunk = vec![0u8; 8 * 1024];
         loop {
             match stream.read(&mut chunk).await {
-                Ok(0) | Err(_) => return,
+                Ok(0) => return true,
+                // Windows reports a writer that is gone as an error on some pipes.
+                Err(error) => return error.kind() == std::io::ErrorKind::BrokenPipe,
                 Ok(read) => {
                     let mut kept = sink.lock().unwrap_or_else(|e| e.into_inner());
                     let room = HOOK_CAPTURE_LIMIT.saturating_sub(kept.len());
@@ -344,20 +347,62 @@ where
     (handle, kept)
 }
 
-/// Give the reader two seconds to reach EOF, abort it otherwise, and return what it kept. Call it
-/// once the hook has exited.
-pub async fn finish_capped(reader: Option<CappedReader>) -> Vec<u8> {
-    let Some((mut handle, kept)) = reader else {
-        return Vec::new();
-    };
-    if tokio::time::timeout(HOOK_OUTPUT_GRACE, &mut handle)
-        .await
-        .is_err()
-    {
-        handle.abort();
+/// What [`finish_capped`] read of one hook stream.
+#[derive(Debug, Default)]
+pub struct CappedOutput {
+    pub bytes: Vec<u8>,
+    /// The end of the stream was not reached, so the hook may have written more than `bytes`.
+    pub cut: bool,
+}
+
+impl CappedOutput {
+    /// The stdout of a hook that exited with `code`, or an error when the part that was not read
+    /// could hold its decision. Exit 0 with no decision lets the call through, so a lost
+    /// `{"decision":"deny"}` must not read as that answer. Any other code decides by itself, and
+    /// text that is not a JSON object never carries a decision.
+    pub fn into_stdout(self, code: i32) -> Result<Vec<u8>, String> {
+        if code == 0 && self.cut && is_open_answer(&self.bytes) {
+            return Err(format!(
+                "hook exited but its standard output was still open after {} seconds, so its answer may be incomplete; a process it leaves running must not keep its standard output",
+                HOOK_OUTPUT_GRACE.as_secs()
+            ));
+        }
+        Ok(self.bytes)
     }
-    let output = std::mem::take(&mut *kept.lock().unwrap_or_else(|e| e.into_inner()));
-    output
+}
+
+/// Whether more output could still turn `stdout` into a decision: nothing but whitespace so far, or
+/// a JSON object that has not ended.
+fn is_open_answer(stdout: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stdout);
+    let text = text.trim();
+    if text.is_empty() {
+        return true;
+    }
+    text.starts_with('{')
+        && matches!(
+            serde_json::Deserializer::from_str(text)
+                .into_iter::<serde_json::Value>()
+                .next(),
+            Some(Err(error)) if error.is_eof()
+        )
+}
+
+/// Give the reader two seconds to reach EOF, abort it otherwise, and return what it kept and whether
+/// that is all of it. Call it once the hook has exited.
+pub async fn finish_capped(reader: Option<CappedReader>) -> CappedOutput {
+    let Some((mut handle, kept)) = reader else {
+        return CappedOutput::default();
+    };
+    let ended = match tokio::time::timeout(HOOK_OUTPUT_GRACE, &mut handle).await {
+        Ok(ended) => ended.unwrap_or(false),
+        Err(_) => {
+            handle.abort();
+            false
+        }
+    };
+    let bytes = std::mem::take(&mut *kept.lock().unwrap_or_else(|e| e.into_inner()));
+    CappedOutput { bytes, cut: !ended }
 }
 
 async fn run_dry_run_command(
@@ -416,7 +461,10 @@ async fn run_dry_run_command(
             }
             let (stdout, stderr) = tokio::join!(finish_capped(stdout), finish_capped(stderr));
             match result {
-                Ok(Ok(code)) => dry_run_outcome(code, &stdout, &stderr),
+                Ok(Ok(code)) => match stdout.into_stdout(code) {
+                    Ok(stdout) => dry_run_outcome(code, &stdout, &stderr.bytes),
+                    Err(message) => HookOutcome::Error(message),
+                },
                 Ok(Err(_)) => HookOutcome::Error("hook process I/O failed".into()),
                 Err(_) => HookOutcome::Error(format!(
                     "hook timed out after {} seconds",
@@ -660,6 +708,64 @@ mod tests {
         )
         .await;
         assert_eq!(report.outcome, HookOutcome::Deny("not this".into()));
+    }
+
+    /// Reads `written` from a pipe whose writer stays open past the grace, as a process the hook left
+    /// running keeps it.
+    async fn held_open(written: &str) -> CappedOutput {
+        use tokio::io::AsyncWriteExt;
+        let (reader, mut writer) = tokio::io::duplex(1024);
+        writer.write_all(written.as_bytes()).await.expect("write");
+        let output = finish_capped(Some(read_capped(reader))).await;
+        drop(writer);
+        output
+    }
+
+    #[tokio::test]
+    async fn output_cut_before_a_decision_is_not_an_answer() {
+        let (nothing, partial, whole, text, denied) = tokio::join!(
+            held_open(""),
+            held_open(r#"{"decision":"de"#),
+            held_open(r#"{"decision":"deny"}"#),
+            held_open("checking"),
+            held_open(""),
+        );
+        assert!(nothing.cut);
+        assert!(nothing.into_stdout(0).is_err());
+        assert!(partial.into_stdout(0).is_err());
+        assert_eq!(whole.into_stdout(0), Ok(br#"{"decision":"deny"}"#.to_vec()));
+        assert_eq!(text.into_stdout(0), Ok(b"checking".to_vec()));
+        // Exit 2 denies whatever the output is.
+        assert_eq!(denied.into_stdout(2), Ok(Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn output_read_to_its_end_is_the_whole_answer() {
+        for written in ["", r#"{"decision":"de"#] {
+            let output = finish_capped(Some(read_capped(written.as_bytes()))).await;
+            assert!(!output.cut);
+            assert_eq!(output.into_stdout(0), Ok(written.as_bytes().to_vec()));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dry_run_does_not_proceed_on_a_denial_that_comes_too_late() {
+        let command = r#"(sleep 4; echo '{"decision":"deny"}') & exit 0"#;
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            None,
+            &[notification_hook(command)],
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(
+            matches!(&report.outcome, HookOutcome::Error(message) if message.contains("may be incomplete")),
+            "{:?}",
+            report.outcome
+        );
     }
 
     #[tokio::test]

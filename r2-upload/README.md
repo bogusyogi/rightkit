@@ -151,6 +151,39 @@ The manifest and the installers are the ones published with Gate 0.6.39, to the 
 `install.ps1` accepts only the certificate that signed its own release, so it is made anew each time. Each archive has a provenance and an SBOM
 file because the installers stop without them. They name the archive, its hash and the commit; they do not list the modules inside.
 
+# right-listings
+
+Writes the files by which Homebrew and winget install a public release from GitHub. It uploads nothing.
+
+```
+right-listings --version X.Y.Z --out FOLDER right-listings.json
+```
+
+It asks GitHub for the release `v<version>`, which must be public, and takes each file's hash from there. `FOLDER/homebrew` is laid out as a tap
+repository and `FOLDER/winget` as `microsoft/winget-pkgs`. `listings/testdata/right-listings.json` shows the settings. `cask`, `formula` and
+`winget` may each be left out:
+
+- `cask` is a Mac app with its own updater, so Homebrew leaves updates to the app. `programs` are command-line programs in the app's
+  `Contents/MacOS` that Homebrew puts on the PATH.
+- `formula` is a command-line tool for Mac and Linux. Homebrew enters the archive's folder when the archive holds only that one, and `program`
+  is the path from there.
+- `winget` is a setup file of Tauri's, installed for one person. winget does not put a program inside the app on the PATH: the setup must.
+
+# Open apps
+
+Every public app installs and updates the same way:
+
+- **Source.** Its GitHub release `v<version>` holds the `.dmg`, the `.app.tar.gz`, the `-setup.exe` and `latest.json`, which carries the
+  signatures. It is a draft until every system is in it. GitHub gives each file's hash, so there is no `SHA256SUMS`.
+- **Install.** The release itself, a Homebrew cask and winget. A command-line tool has a Homebrew formula, and on Windows its own
+  `install.ps1`; it keeps its own release route. Scoop is not used.
+- **Update.** In the app, from `https://github.com/<repository>/releases/latest/download/latest.json`: `GitHubUpdates` of `rightkit-tauri-shell`,
+  or the endpoint in `tauri.conf.json` for an app that uses Tauri's updater directly.
+- **CI.** The app's `build-release.yml` builds only what ships and puts it in the draft `built-<commit>`. RightKit's `release-app.yml` signs,
+  packs and uploads it. `right-listings` then writes the Homebrew and winget files.
+
+A private app stays on R2.
+
 # In CI
 
 `.github/workflows/release-app.yml` runs both tools on a Mac and a Windows runner. It compiles no app: build it anywhere, Linux included, and

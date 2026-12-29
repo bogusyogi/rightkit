@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, and types of that crate are in the public API.
+
 ## 0.3.0
 
 - **Breaking:** budget and reconciliation counts are `u64`, like the contract. Not compiled. (RightKit audit.)

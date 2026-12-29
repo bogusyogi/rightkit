@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.8
 
+- Fix (Windows): a waiter in the cross-process line no longer fails with "Access is denied" while the waiter ahead of it deletes its ticket.
+- Built on `rightkit-disk-cleanup` 0.3.
 - Test: an unrenewed lease stops counting after `TTL` and is pruned after `PRUNE_AFTER`.
 - Test: a lease dated in the future, as after a clock set back, does not count as alive.
 

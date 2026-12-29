@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-orchestration"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent orchestration runtime: plans, routes, tasks, budgets, grants, escalation, scheduling, delivery, inventories and platform layers"
@@ -33,12 +33,12 @@ rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy", optional = true }
 rightkit-agent-host-traits = { version = "0.1.0", path = "../rightkit-agent-host-traits", optional = true }
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers", "agent_router"], optional = true }
-rightkit-repo-graph = { version = "0.5.0", path = "../rightkit-repo-graph", optional = true }
+rightkit-repo-graph = { version = "0.6.0", path = "../rightkit-repo-graph", optional = true }
 rightkit-agent-telemetry = { version = "0.1.0", path = "../rightkit-agent-telemetry", optional = true }
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", features = ["execution"], optional = true }
 rightkit-agent-coding-tools = { version = "0.3.0", path = "../rightkit-agent-coding-tools", optional = true }
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"], optional = true }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 rightkit-spend = { version = "0.2.4", path = "../rightkit-spend", optional = true }
 
 [features]

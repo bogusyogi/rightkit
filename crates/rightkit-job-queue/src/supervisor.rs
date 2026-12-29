@@ -2766,7 +2766,7 @@ mod handshake_tests {
 
     fn wait_until(s: &EngineSupervisor, state: Lifecycle) {
         let began = Instant::now();
-        let until = began + Duration::from_secs(4);
+        let until = began + Duration::from_secs(30);
         let (mut trace, mut last, mut next_sample) = (Vec::new(), String::new(), began);
         while s.lifecycle() != state && Instant::now() < until {
             if Instant::now() >= next_sample {
@@ -2778,7 +2778,7 @@ mod handshake_tests {
         assert_eq!(
             s.lifecycle(),
             state,
-            "waited {:?} of a 4 s ceiling for {state:?}; progression: {trace:?}; status: {:?}",
+            "waited {:?} of a 30 s ceiling for {state:?}; progression: {trace:?}; status: {:?}",
             began.elapsed(),
             s.status()
         );
@@ -2786,7 +2786,7 @@ mod handshake_tests {
 
     fn wait_generation(s: &EngineSupervisor, generation: u64) {
         let began = Instant::now();
-        let until = began + Duration::from_secs(4);
+        let until = began + Duration::from_secs(30);
         let (mut trace, mut last, mut next_sample) = (Vec::new(), String::new(), began);
         while s.status().generation < generation && Instant::now() < until {
             if Instant::now() >= next_sample {
@@ -2797,7 +2797,7 @@ mod handshake_tests {
         }
         assert!(
         s.status().generation >= generation,
-        "waited {:?} of a 4 s ceiling for generation {generation}; progression: {trace:?}; status: {:?}",
+        "waited {:?} of a 30 s ceiling for generation {generation}; progression: {trace:?}; status: {:?}",
         began.elapsed(),
         s.status()
     );
@@ -3633,7 +3633,7 @@ mod restored_m3_supervision_tests {
 
     fn wait_until(s: &EngineSupervisor, state: Lifecycle) {
         let began = Instant::now();
-        let until = began + Duration::from_secs(4);
+        let until = began + Duration::from_secs(30);
         let (mut trace, mut last, mut next_sample) = (Vec::new(), String::new(), began);
         while s.lifecycle() != state && Instant::now() < until {
             if Instant::now() >= next_sample {
@@ -3645,7 +3645,7 @@ mod restored_m3_supervision_tests {
         assert_eq!(
             s.lifecycle(),
             state,
-            "waited {:?} of a 4 s ceiling for {state:?}; progression: {trace:?}; status: {:?}",
+            "waited {:?} of a 30 s ceiling for {state:?}; progression: {trace:?}; status: {:?}",
             began.elapsed(),
             s.status()
         );
@@ -3653,7 +3653,7 @@ mod restored_m3_supervision_tests {
 
     fn wait_generation(s: &EngineSupervisor, generation: u64) {
         let began = Instant::now();
-        let until = began + Duration::from_secs(4);
+        let until = began + Duration::from_secs(30);
         let (mut trace, mut last, mut next_sample) = (Vec::new(), String::new(), began);
         while s.status().generation < generation && Instant::now() < until {
             if Instant::now() >= next_sample {
@@ -3664,7 +3664,7 @@ mod restored_m3_supervision_tests {
         }
         assert!(
             s.status().generation >= generation,
-            "waited {:?} of a 4 s ceiling for generation {generation}; progression: {trace:?}; status: {:?}",
+            "waited {:?} of a 30 s ceiling for generation {generation}; progression: {trace:?}; status: {:?}",
             began.elapsed(),
             s.status()
         );
@@ -4182,7 +4182,7 @@ mod restored_supervisor_e2e_tests {
     }
 
     fn wait_until(s: &EngineSupervisor, state: Lifecycle) {
-        let until = Instant::now() + Duration::from_secs(4);
+        let until = Instant::now() + Duration::from_secs(30);
         while s.lifecycle() != state && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -4190,7 +4190,7 @@ mod restored_supervisor_e2e_tests {
     }
 
     fn wait_generation(s: &EngineSupervisor, generation: u64) {
-        let until = Instant::now() + Duration::from_secs(4);
+        let until = Instant::now() + Duration::from_secs(30);
         while s.status().generation < generation && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }

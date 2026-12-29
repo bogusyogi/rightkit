@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+- Requires `rightkit-context-protocol` 0.4, `rightkit-context-core` 0.4.
 - Additive: `doc_claims::document_references` reads one Markdown document's supersession marker and file path references without a graph store.
 
 - **Fixed**: a dependent whose stored facts are missing is counted in `skippedDependentRepairs` and the refresh reads `state: stale`, instead of being dropped silently. Not compiled.

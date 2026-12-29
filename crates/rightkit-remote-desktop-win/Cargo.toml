@@ -3,7 +3,6 @@ name = "rightkit-remote-desktop-win"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.98.0"
-publish = false
 license = "MIT OR Apache-2.0"
 description = "Windows host side of an interactive remote desktop: capture of one chosen monitor, low latency H.264 Annex B access units, and keyboard and pointer injection with release on stop."
 keywords = ["remote-desktop", "graphics-capture", "h264", "windows"]

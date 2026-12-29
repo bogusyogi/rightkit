@@ -5970,7 +5970,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-app-settings"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-fs",
@@ -6127,7 +6127,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rightkit-fs",
  "serde",
@@ -6196,7 +6196,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.13"
+version = "0.9.14"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -6301,7 +6301,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "libc",
  "serde",
@@ -6324,7 +6324,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hooks"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "rightkit-context-protocol",
  "serde",
@@ -6379,7 +6379,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "rightkit-child-process",
  "rightkit-db",
@@ -6541,7 +6541,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-overlay-win"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "rightkit-overlay",
  "rightkit-wait",
@@ -6651,7 +6651,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-record"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "blake3",
  "hmac-sha256",
@@ -6705,7 +6705,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "libc",
  "rcgen",
@@ -6759,7 +6759,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
@@ -6787,7 +6787,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sys"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "windows 0.62.2",

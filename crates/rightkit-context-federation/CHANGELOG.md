@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-context-protocol` 0.4, `rightkit-repo-graph` 0.6, `rightkit-context-core` 0.4, `rightkit-context-provider-sdk` 0.3, and types of at least one of them are in the public API.
+
 ## 0.3.0 (unpublished)
 
 - Token ceilings follow the contract's `u64`. Not compiled. (RightKit audit.)

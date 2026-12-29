@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.3.0 (unpublished)
+## 0.3.1
+
+- Built on `rightkit-app-manager` 0.4.
+
+## 0.3.0
 
 - **Breaking:** requires `rightkit-app-manager` 0.3. `run` installs its elevator in that copy; a host still on 0.2 has none.
 - Dependency requirements raised to the versions published with this release.
