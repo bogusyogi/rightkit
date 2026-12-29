@@ -73,17 +73,20 @@ pub enum Source {
     File(PathBuf),
 }
 
-/// Presentation presets for subtitles. Each preset writes all three underlying mpv properties
-/// (`sub-back-color`, `sub-border-size`, `sub-shadow-offset`) so switching presets never leaves
-/// stale styling behind.
+/// Presentation presets for subtitles. Each preset writes all four underlying mpv properties
+/// (`sub-border-style`, `sub-back-color`, `sub-outline-size`, `sub-shadow-offset`) so switching
+/// presets never leaves stale styling behind.
+///
+/// Under mpv's default settings, ASS/SSA subtitle tracks keep their own embedded styling; these
+/// presets govern plain-text subtitles (SRT, WebVTT, etc.).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SubtitleStyle {
-    /// Clean white text with drop shadow and outline, no background box.
+    /// Clean white text with visible drop shadow and outline, no background box.
     DropShadow,
-    /// Semi-transparent dark backdrop behind subtitle lines.
+    /// Semi-transparent dark backdrop box behind subtitle lines.
     TranslucentBox,
-    /// High-contrast opaque dark backdrop for bright scenes.
+    /// High-contrast opaque dark backdrop box for bright scenes.
     HighContrastBox,
 }
 
@@ -104,6 +107,9 @@ pub enum Control {
     /// `None` turns subtitles off.
     SubtitleTrack(Option<i64>),
     /// Attach and select an external subtitle file or HTTPS URL (`sub-add`).
+    ///
+    /// Fetching an `https://` URL can block `control()` until the remote resource responds; call
+    /// `control()` off the UI thread when attaching remote subtitles.
     AddSubtitle {
         source: Source,
         title: Option<String>,
@@ -115,7 +121,7 @@ pub enum Control {
     SubtitleScale(f64),
     /// Vertical subtitle position (`50..=100`, where `100` is the bottom edge).
     SubtitlePos(i64),
-    /// Visual presentation preset (sets `sub-back-color`, `sub-border-size`, `sub-shadow-offset`).
+    /// Visual presentation preset (sets `sub-border-style`, `sub-back-color`, `sub-outline-size`, `sub-shadow-offset`).
     SubtitleStyle(SubtitleStyle),
     /// Keep mpv's own window above other windows.
     KeepAbove(bool),
@@ -418,14 +424,15 @@ fn control_commands(c: Control) -> Result<Vec<Value>, MpvError> {
         )],
         Control::SubtitlePos(p) => vec![ipc::set_property("sub-pos", json!(p.clamp(50, 100)))],
         Control::SubtitleStyle(style) => {
-            let (back, border, shadow) = match style {
-                SubtitleStyle::DropShadow => ("#00000000", 2.5_f64, 2.0_f64),
-                SubtitleStyle::TranslucentBox => ("#A6000000", 1.0_f64, 0.0_f64),
-                SubtitleStyle::HighContrastBox => ("#E6000000", 0.5_f64, 0.0_f64),
+            let (border_style, back, outline, shadow) = match style {
+                SubtitleStyle::DropShadow => ("outline-and-shadow", "#80000000", 2.5_f64, 2.0_f64),
+                SubtitleStyle::TranslucentBox => ("background-box", "#A6000000", 1.0_f64, 4.0_f64),
+                SubtitleStyle::HighContrastBox => ("background-box", "#E6000000", 0.5_f64, 4.0_f64),
             };
             vec![
+                ipc::set_property("sub-border-style", json!(border_style)),
                 ipc::set_property("sub-back-color", json!(back)),
-                ipc::set_property("sub-border-size", json!(border)),
+                ipc::set_property("sub-outline-size", json!(outline)),
                 ipc::set_property("sub-shadow-offset", json!(shadow)),
             ]
         }
@@ -963,19 +970,25 @@ mod tests {
             vec![json!(["set_property", "sub-pos", 50])]
         );
 
-        // Every SubtitleStyle writes all three mpv properties so switching back leaves no residue.
-        for style in [
-            SubtitleStyle::DropShadow,
-            SubtitleStyle::TranslucentBox,
-            SubtitleStyle::HighContrastBox,
+        // Every SubtitleStyle writes all four mpv properties so switching back leaves no residue.
+        for (style, want_border_style) in [
+            (SubtitleStyle::DropShadow, "outline-and-shadow"),
+            (SubtitleStyle::TranslucentBox, "background-box"),
+            (SubtitleStyle::HighContrastBox, "background-box"),
         ] {
             let cmds = control_commands(Control::SubtitleStyle(style)).unwrap();
-            assert_eq!(cmds.len(), 3);
+            assert_eq!(cmds.len(), 4);
             let props: Vec<&str> = cmds.iter().filter_map(|v| v[1].as_str()).collect();
             assert_eq!(
                 props,
-                vec!["sub-back-color", "sub-border-size", "sub-shadow-offset"]
+                vec![
+                    "sub-border-style",
+                    "sub-back-color",
+                    "sub-outline-size",
+                    "sub-shadow-offset",
+                ]
             );
+            assert_eq!(cmds[0][2].as_str(), Some(want_border_style));
         }
     }
 
