@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"github.com/bogusyogi/rightapp/qa/internal/testapp"
