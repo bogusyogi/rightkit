@@ -42,10 +42,11 @@ mod child {
     #[test]
     fn env_allowlist_and_strip_reach_the_real_child() {
         // A parent variable that is not on the default allowlist, read without changing the
-        // process environment (other tests in this binary spawn children concurrently).
+        // process environment (other tests in this binary spawn children concurrently). macOS itself
+        // drops `DYLD_*` when it starts a system program such as `/usr/bin/env`.
         let hidden = std::env::vars()
             .map(|(key, _)| key)
-            .find(|key| !DEFAULT_ENV_ALLOWLIST.contains(&key.as_str()))
+            .find(|key| !key.starts_with("DYLD_") && !DEFAULT_ENV_ALLOWLIST.contains(&key.as_str()))
             .expect("the test process has a variable outside the default allowlist");
 
         // Without an allowlist the parent's environment is inherited unchanged.
