@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (308)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -24,6 +24,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-config` | crates.io | 0.2.1 | 0.2.1 | ok | agent-config | Layered TOML configuration for an agent host: defaults, user, workspace, environment and session layers, state root, workspace trust, instructions and presets. |
 | `rightkit-agent-daemon` | crates.io | 0.3.1 | 0.3.1 | ok | agent-daemon | Daemon primitives for an agent host: trusted-source authority gate, daemon settings, live-turn handle and the lifecycle authority behind every operator surface. |
 | `rightkit-agent-demo` | crates.io | 0.4.0 | 0.3.0 | not yet published | agent-demo-mode | Consented agent demo mode for Tauri hosts: an agent drives one catalog app through rightkit-automation while the host records that app's window into a sealed bundle, with an always-visible badge, a kill hotkey and a tray stop item. |
+| `rightkit-agent-driver-host` | crates.io | 0.1.0 | none recorded | never published |  | Lower layer of rightkit-agents: agent event model, Claude Code and Codex protocol clients, CLI discovery and the driver host core. Use it through rightkit-agents. |
 | `rightkit-agent-engine` | crates.io | 0.4.0 | 0.4.0 | ok | rightkit-agent-engine | The agent engine: one facade over the turn loop (core), its protocol and storage, and the agent task contract. |
 | `rightkit-agent-engine-api-integrations` | crates.io | 0.2.0 | 0.2.0 | ok | agent-api-integrations | Agent engine integrations HTTP API: plugin discovery, manifest projection and plugin middleware wiring |
 | `rightkit-agent-engine-api-platform` | crates.io | 0.1.3 | 0.1.3 | ok | agent-api-platform | Agent engine platform HTTP API types |
@@ -55,7 +56,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-telemetry` | crates.io | 0.1.2 | 0.1.2 | ok | agent-telemetry | Agent runtime telemetry for an agent host: resource metrics, turn latency, round trips, prompt overhead, context ceiling, evidence and repair counters. |
 | `rightkit-agent-tools` | crates.io | 0.5.2 | 0.5.1 | not yet published | agent-tools | One typed tool interface for agents over rightkit-automation, rightkit-browser and each app's engine commands (via rightkit-daemon), plus the `right-ctl <app> <command>` CLI. |
 | `rightkit-agent-transcript` | crates.io | 0.2.0 | 0.2.0 | ok | agent-transcript | Deterministic agent transcript normalizer (TranscriptEventV1): Claude Code and Codex discovery, raw adapters, stable identities, source binding and provenance. |
-| `rightkit-agents` | crates.io | 0.4.1 | 0.4.1 | ok | agent-sessions | Supervised vendor agent sessions for Right Suite apps: shared agent event model, Claude Code stream-json and Codex app-server protocol clients, session lifecycle with approvals and tree teardown, recorded fixtures. No SDK, no HTTP, no MCP. |
+| `rightkit-agents` | crates.io | 0.4.2 | 0.4.1 | not yet published | agent-sessions | Supervised vendor agent sessions for Right Suite apps: shared agent event model, Claude Code stream-json and Codex app-server protocol clients, session lifecycle with approvals and tree teardown, recorded fixtures. No SDK, no HTTP, no MCP. |
 | `rightkit-ai-accounts` | crates.io | 0.1.9 | 0.1.9 | ok | ai-accounts | AI assistant account management for Claude: Desktop login slots and switching, chat sync and mirroring between accounts, command-line account folders, and account names. |
 | `rightkit-ai-keys` | crates.io | 0.1.2 | 0.1.2 | ok | ai-keys | Bring-your-own AI provider keys in the OS credential store: slot storage, save-time validation, live key check and read-state vocabulary. |
 | `rightkit-align` | private | 0.1.0 | none recorded | private | script-alignment | Product-neutral script-to-ASR word alignment: pronunciation normalisation, edit-distance alignment with lexical and timing confidence, ambiguity and mismatch rejection, and control-name coverage |

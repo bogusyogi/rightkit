@@ -18,8 +18,9 @@ pub(crate) mod _argv_snapshot;
 pub mod acp;
 pub mod claude_stream_json;
 pub mod codex_app_server;
-pub mod process;
 pub mod resumable_ndjson;
+
+pub use rightkit_agent_driver_host::driver_host::cli_runtime::transports::*;
 
 // Re-export the byte-equivalence snapshots so tests in
 // `claude_stream_json` and `codex_app_server` can import them as

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 /// the executable bit elsewhere). Only absolute candidates are accepted: RightKit's search joins
 /// `name` onto every `PATH` entry, so an empty entry would otherwise resolve to a path relative
 /// to the working directory.
-pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
     first_absolute(crate::discovery::find_binaries(name))
 }
 
@@ -21,7 +21,7 @@ fn first_absolute(candidates: Vec<PathBuf>) -> Option<PathBuf> {
 
 /// Upper bound for a sandboxed `--version` probe. A slow or hung sandboxed
 /// launch must not hang provider discovery.
-pub(crate) const VERSION_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub const VERSION_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Read stdout to EOF and wait for exit, bounded by [`VERSION_PROBE_TIMEOUT`].
 /// On timeout the child is cancelled (killed and reaped) so no orphan remains.
@@ -34,7 +34,7 @@ pub(crate) async fn collect_version_output(
 
 /// Upper bound for the whole of one discovery request: every probe it runs together must fit,
 /// so the HTTP route answers well inside a 30s client timeout.
-pub(crate) const DISCOVERY_TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+pub const DISCOVERY_TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Read stdout to EOF (stderr is drained and discarded so a chatty child cannot block on a full
 /// pipe) and wait for exit, all within `timeout`. On timeout the child is killed and reaped.
@@ -115,7 +115,7 @@ pub(crate) async fn collect_probe_streams(
 /// yielding would otherwise stall the caller's timeout along with it. The caller's deadline
 /// (probe bound plus a short kill grace) is enforced from outside that task, which is aborted
 /// when it expires.
-pub(crate) async fn run_bounded_probe_streams(
+pub async fn run_bounded_probe_streams(
     spec: rightkit_sandbox::execution::CommandLaunchSpec,
     timeout: std::time::Duration,
     label: &str,
@@ -160,7 +160,7 @@ async fn probe_streams_inner(
 /// Spawn `spec` in the native sandbox and collect its stdout, with spawn and collection together
 /// bounded by `timeout`. Every discovery-time child (`--version`, `auth status`, ...) goes through
 /// here so none can outlive the discovery budget.
-pub(crate) async fn run_bounded_probe(
+pub async fn run_bounded_probe(
     spec: rightkit_sandbox::execution::CommandLaunchSpec,
     timeout: std::time::Duration,
     label: &str,

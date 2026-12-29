@@ -227,7 +227,7 @@ pub enum DriverHostError {
     UnknownRequiredEvent { driver: DriverKind, method: String },
 }
 
-pub(crate) fn event_key(driver: DriverKind, method: &str, source_offset: u64) -> String {
+pub fn event_key(driver: DriverKind, method: &str, source_offset: u64) -> String {
     let driver = match driver {
         DriverKind::Codex => "codex",
         DriverKind::Claude => "claude",
@@ -242,7 +242,7 @@ pub(crate) fn event_key(driver: DriverKind, method: &str, source_offset: u64) ->
 /// reader cursor: after a process restart a vendor is free to replay its
 /// output from a different offset. The canonical payload hash is consequently
 /// the fallback identity when the protocol does not provide a vendor UUID.
-pub(crate) fn stable_event_key(
+pub fn stable_event_key(
     driver: DriverKind,
     method: &str,
     source: &Value,
@@ -306,7 +306,7 @@ fn write_canonical_json(value: &Value, output: &mut String) {
     }
 }
 
-pub(crate) fn invalid(driver: DriverKind, message: impl Into<String>) -> DriverHostError {
+pub fn invalid(driver: DriverKind, message: impl Into<String>) -> DriverHostError {
     DriverHostError::InvalidMessage {
         driver,
         message: message.into(),

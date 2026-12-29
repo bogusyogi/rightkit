@@ -56,7 +56,7 @@ const HOST_SECRET_SUFFIXES: [&str; 3] = ["DAEMON_TOKEN", "GATEWAY_TOKEN", "DRIVE
 
 /// Names of the host's own secrets: the `RIGHTKIT_` spelling always, and the host's prefix
 /// spelling too when the host named itself. Never shorter than the three `RIGHTKIT_` names.
-pub(crate) fn host_secret_env_names() -> Vec<String> {
+pub fn host_secret_env_names() -> Vec<String> {
     let mut names: Vec<String> = HOST_SECRET_SUFFIXES
         .iter()
         .map(|suffix| format!("{}_{suffix}", config::DEFAULT_ENV_PREFIX))

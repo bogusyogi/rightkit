@@ -1,6 +1,6 @@
 #![cfg(feature = "codex")]
 
-mod common;
+use crate::common;
 
 use rightkit_agents::codex::{
     parse_line, CodexClient, Decision, Incoming, APPROVAL_REQUESTS, KNOWN_NOTIFICATIONS,
@@ -8,11 +8,6 @@ use rightkit_agents::codex::{
 };
 use rightkit_agents::AgentEvent;
 use serde_json::Value;
-
-#[test]
-fn fake_cli_child() {
-    common::run_child_if_requested();
-}
 
 fn schema() -> Value {
     let text = std::fs::read_to_string(common::fixture_path("codex/schema-0.161.0.json")).unwrap();

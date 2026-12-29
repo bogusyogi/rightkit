@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 (unpublished)
+
+- The event model, protocol clients, CLI discovery and driver host core moved to the new `rightkit-agent-driver-host` crate and are re-exported under their existing paths; features are unchanged. Not compiled.
+
 ## 0.4.1 (unpublished)
 
 - Fixed: for a Claude session `ApprovalResolved` could arrive after the result of the turn it unblocked. It now comes before anything the CLI answers.

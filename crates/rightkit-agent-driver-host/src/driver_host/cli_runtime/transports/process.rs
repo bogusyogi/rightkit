@@ -635,7 +635,7 @@ pub(crate) fn credential_guard_names(launch: &CliLaunchSpec) -> Vec<&'static str
 /// Build the child environment: keep list, explicit removals, the credential guard, then the
 /// launch's own variables. Guarded names are also dropped from `launch.env` (a managed Claude
 /// profile never gets an API key or token beside it).
-pub(crate) fn apply_launch_env(command: &mut Command, launch: &CliLaunchSpec) {
+pub fn apply_launch_env(command: &mut Command, launch: &CliLaunchSpec) {
     for name in &launch.env_keep {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
@@ -718,7 +718,7 @@ fn managed_home(launch: &CliLaunchSpec) -> Result<PathBuf, CliRuntimeError> {
     ))
 }
 
-pub(crate) fn sandboxed_program(
+pub fn sandboxed_program(
     launch: &CliLaunchSpec,
 ) -> Result<(PathBuf, Vec<String>), CliRuntimeError> {
     let argv = launch
@@ -738,7 +738,7 @@ pub(crate) fn sandboxed_program(
 /// RightKit and applied in the child before exec). Fail closed: no confinement, no launch.
 /// Vendor CLIs talk to their own provider, so egress stays allowed. The process group is set up
 /// by `OwnedCommand` at spawn (after this hook; neither backend restricts `setpgid`).
-pub(crate) fn configure_sandbox(
+pub fn configure_sandbox(
     _command: &mut Command,
     _launch: &CliLaunchSpec,
 ) -> Result<(), CliRuntimeError> {

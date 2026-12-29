@@ -153,7 +153,7 @@ fn config(backend: Backend, kind: &str) -> SessionConfig {
     config.command = Some(CommandOverride {
         program: std::env::current_exe().expect("current exe"),
         args: [
-            "fake_cli_child",
+            "session::fake_cli_child",
             "--exact",
             "--nocapture",
             "--test-threads=1",

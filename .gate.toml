@@ -294,6 +294,9 @@ extra_tests = [
 [workspace.rightkit-context-runtime]
 features = "llmlingua-onnx"
 
+[workspace.rightkit-agent-driver-host]
+features = "driver_host"
+
 [workspace.rightkit-agents]
 features = "driver_host,session,agent_acp,agent_host"
 

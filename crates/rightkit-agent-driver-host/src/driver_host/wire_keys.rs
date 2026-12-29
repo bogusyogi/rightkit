@@ -24,7 +24,7 @@
 pub(crate) const DEFAULT_SESSION_ID_KEY: &str = "hostSessionId";
 
 /// The key a host that named itself writes, `None` for the default host.
-pub(crate) fn host_session_id_key() -> Option<String> {
+pub fn host_session_id_key() -> Option<String> {
     if crate::driver_host::host_names::is_default_host() {
         None
     } else {
@@ -33,7 +33,7 @@ pub(crate) fn host_session_id_key() -> Option<String> {
 }
 
 /// `value` with the derived key moved to `key`: what a host that named itself writes.
-pub(crate) fn rename_to_host_key(mut value: serde_json::Value, key: &str) -> serde_json::Value {
+pub fn rename_to_host_key(mut value: serde_json::Value, key: &str) -> serde_json::Value {
     if let serde_json::Value::Object(map) = &mut value {
         if let Some(session_id) = map.remove(DEFAULT_SESSION_ID_KEY) {
             map.insert(key.to_string(), session_id);
@@ -45,7 +45,7 @@ pub(crate) fn rename_to_host_key(mut value: serde_json::Value, key: &str) -> ser
 /// `value` with the host's key moved to the derived key: what a host that named itself reads. A
 /// record that carries both keys must carry the same id under each (the host's key is then
 /// dropped); different ids are an error naming both keys.
-pub(crate) fn rename_to_default_key(
+pub fn rename_to_default_key(
     mut value: serde_json::Value,
     key: &str,
 ) -> Result<serde_json::Value, String> {
@@ -74,6 +74,8 @@ pub(crate) fn rename_to_default_key(
 /// `#[serde(remote = "Self")]` (the derive then generates the inherent `serialize` and
 /// `deserialize` functions, which this macro calls): the default host runs them as they are, a
 /// host that named itself moves the host session id key as described in the module docs.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! session_keyed_serde {
     ($record:ident) => {
         impl serde::Serialize for $record {

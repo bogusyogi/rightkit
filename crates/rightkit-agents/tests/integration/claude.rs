@@ -1,6 +1,6 @@
 #![cfg(feature = "claude")]
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, Write};
 
@@ -8,11 +8,6 @@ use rightkit_agents::claude::{
     build_args, interrupt_frame, user_turn_frame, ClaudeOptions, ConfigMode, StreamParser,
 };
 use rightkit_agents::AgentEvent;
-
-#[test]
-fn fake_cli_child() {
-    common::run_child_if_requested();
-}
 
 fn parse_fixture(name: &str) -> Vec<AgentEvent> {
     let mut parser = StreamParser::new();

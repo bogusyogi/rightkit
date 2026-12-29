@@ -402,7 +402,7 @@ pub fn parse_claude_stream_line(
 
 /// [`parse_claude_stream_line`] for a caller that takes no follow-up events: where the only
 /// calls on a line are ones the API runs itself, the reply on it is the event.
-pub(crate) fn parse_claude_single_event(
+pub fn parse_claude_single_event(
     line: &str,
     source_offset: u64,
 ) -> Result<Option<NormalizedEvent>, DriverHostError> {
@@ -734,7 +734,7 @@ fn is_thinking_only(events: &[AgentEvent]) -> bool {
         })
 }
 
-pub(crate) fn saturating_u32(value: u64) -> u32 {
+pub fn saturating_u32(value: u64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
@@ -850,7 +850,7 @@ pub fn parse_claude_assistant_tool_uses(line: &str) -> Result<Vec<ClaudeToolUse>
 
 /// [`parse_claude_stream_line`] and the events the line implies beyond it, from one parse. The
 /// follow-ups are derived only when the line yields an event.
-pub(crate) fn parse_claude_stream_line_with_followups(
+pub fn parse_claude_stream_line_with_followups(
     line: &str,
     source_offset: u64,
 ) -> Result<(Option<NormalizedEvent>, Vec<NormalizedEvent>), DriverHostError> {

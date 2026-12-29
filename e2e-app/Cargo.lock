@@ -5893,6 +5893,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-driver-host"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-engine-protocol",
+ "rightkit-child-process",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-agent-engine-protocol"
 version = "0.5.1"
 dependencies = [
@@ -5932,8 +5942,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agents"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
+ "rightkit-agent-driver-host",
  "rightkit-agent-engine-protocol",
  "rightkit-child-process",
  "serde",

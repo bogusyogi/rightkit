@@ -310,7 +310,7 @@ fn positive_probes(host: &str, probe_id: impl Fn(&str) -> String) -> Vec<Qualifi
 /// slice is built and leaked per distinct (`tag`, host display name, host slug), so a host that
 /// names itself after an earlier call still gets its own names afterwards and a repeated call
 /// allocates nothing.
-pub(crate) fn host_qualification_suite(
+pub fn host_qualification_suite(
     tag: &'static str,
     extra: &[QualificationProbe],
 ) -> &'static [QualificationProbe] {

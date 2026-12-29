@@ -44,8 +44,18 @@ const FORBIDDEN_SOURCE_TOKENS: &[&str] = &[
     "axum::",
 ];
 
-fn manifest() -> String {
-    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap()
+/// This crate and the lower crate it re-exports.
+fn crate_dirs() -> [PathBuf; 2] {
+    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let lower = own.join("../rightkit-agent-driver-host");
+    [own, lower]
+}
+
+fn manifests() -> Vec<String> {
+    crate_dirs()
+        .iter()
+        .map(|dir| fs::read_to_string(dir.join("Cargo.toml")).unwrap())
+        .collect()
 }
 
 fn forbidden_dependency_hits(manifest: &str) -> Vec<String> {
@@ -84,14 +94,23 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Every source file of both crates.
+fn source_files() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for dir in crate_dirs() {
+        rs_files(&dir.join("src"), &mut files);
+    }
+    files
+}
+
 /// The protocol modules: every source file outside the driver host.
 fn protocol_files() -> Vec<PathBuf> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    rs_files(&src, &mut files);
+    let mut files = source_files();
     files.retain(|file| {
-        let relative = file.strip_prefix(&src).unwrap();
-        !relative.starts_with("driver_host") && relative != Path::new("vendor_mcp_pipe.rs")
+        !file
+            .components()
+            .any(|part| part.as_os_str() == "driver_host")
+            && file.file_name().unwrap() != "vendor_mcp_pipe.rs"
     });
     assert!(!files.is_empty());
     files
@@ -107,8 +126,10 @@ fn forbidden_source_hits(text: &str) -> Vec<&'static str> {
 
 #[test]
 fn manifest_has_no_http_sdk_mcp_or_node_dependency() {
-    let hits = forbidden_dependency_hits(&manifest());
-    assert!(hits.is_empty(), "forbidden dependencies: {hits:?}");
+    for manifest in manifests() {
+        let hits = forbidden_dependency_hits(&manifest);
+        assert!(hits.is_empty(), "forbidden dependencies: {hits:?}");
+    }
 }
 
 #[test]
@@ -125,20 +146,18 @@ fn source_names_no_vendor_api_host_key_or_http_runtime() {
 
 #[test]
 fn default_features_enable_nothing() {
-    let text = manifest();
-    assert!(text.contains("default = []"));
+    for text in manifests() {
+        assert!(text.contains("default = []"));
+    }
 }
 
 #[test]
 fn no_fake_cli_ships_in_the_default_build() {
-    let text = manifest();
-    assert!(!text.contains("[[bin]]") && !text.contains("[[example]]"));
-    assert!(!text.contains("fake"), "no fake-cli feature or target");
-    let mut files = Vec::new();
-    rs_files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut files,
-    );
+    for text in manifests() {
+        assert!(!text.contains("[[bin]]") && !text.contains("[[example]]"));
+        assert!(!text.contains("fake"), "no fake-cli feature or target");
+    }
+    let files = source_files();
     for file in files {
         let source = fs::read_to_string(&file).unwrap();
         assert!(
