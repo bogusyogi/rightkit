@@ -592,28 +592,43 @@ pub fn calendar_get(store: &dyn CalendarStore, input: Value) -> Result<Value, Fa
     to_value(&present(store, entry, now, prep, spacing)?)
 }
 
-/// Compute the nearest distinct unfinished neighbor within `spacing` minutes for every entry in
-/// `loaded` in O(N log N) time, grouped by `(account, platform)` and breaking distance ties by
-/// lexicographically smallest `entry_id`.
+/// The nearest distinct unfinished neighbor within `spacing` minutes of every entry in `loaded`, by the rule of
+/// [`spacing_conflict`]: the whole account and platform counts, so an entry of another channel conflicts too.
+/// The store is asked once per account and platform, not once per entry.
 fn list_spacing_conflicts(
+    store: &dyn CalendarStore,
     loaded: &[(CalendarEntry, i64)],
     spacing: i64,
-) -> HashMap<String, SpacingConflict> {
+) -> Result<HashMap<String, SpacingConflict>, Fail> {
     let mut out = HashMap::new();
     if spacing == 0 {
-        return out;
+        return Ok(out);
     }
     let window = spacing * 60;
-    let mut groups: HashMap<(&str, &str), Vec<(i64, &str)>> = HashMap::new();
+    let mut groups: HashMap<(&str, &str), Vec<(&CalendarEntry, i64)>> = HashMap::new();
     for (entry, at) in loaded {
         if UNFINISHED.contains(&entry.state.as_str()) {
             groups
                 .entry((entry.scope.account.as_str(), entry.platform.as_str()))
                 .or_default()
-                .push((*at, entry.entry_id.as_str()));
+                .push((entry, *at));
         }
     }
-    for mut items in groups.into_values() {
+    for listed in groups.into_values() {
+        let Some(&(asked, asked_at)) = listed.first() else {
+            continue;
+        };
+        let first = listed.iter().map(|(_, at)| *at).min().unwrap_or(asked_at);
+        let last = listed.iter().map(|(_, at)| *at).max().unwrap_or(asked_at);
+        let lower = time::format_instant(first.saturating_sub(window));
+        let upper = time::format_instant(last.saturating_add(window));
+        // The store answers with every other entry, so the one it is asked about is added back.
+        let others = store.spacing_candidates(asked, &lower, &upper)?;
+        let mut items: Vec<(i64, &str)> = Vec::with_capacity(others.len() + 1);
+        items.push((asked_at, asked.entry_id.as_str()));
+        for (id, at) in &others {
+            items.push((time::parse_instant(at, "scheduled_at")?, id.as_str()));
+        }
         if items.len() < 2 {
             continue;
         }
@@ -679,7 +694,7 @@ fn list_spacing_conflicts(
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// `calendar.list`: entries in scope, `from` inclusive to `to` exclusive, ordered by `scheduled_at`
@@ -704,22 +719,18 @@ pub fn calendar_list(store: &dyn CalendarStore, input: Value) -> Result<Value, F
             return Err(bad("from must be before to"));
         }
     }
-    let window = spacing * 60;
-    let query_from = from.map(|f| time::format_instant(f.saturating_sub(window)));
-    let query_to = to.map(|t| time::format_instant(t.saturating_add(window)));
+    let from = from.map(time::format_instant);
+    let to = to.map(time::format_instant);
     require_channel(store, &req.scope)?;
-    let raw_entries = store.list_entries(&req.scope, query_from.as_deref(), query_to.as_deref())?;
+    let raw_entries = store.list_entries(&req.scope, from.as_deref(), to.as_deref())?;
     let mut loaded: Vec<(CalendarEntry, i64)> = Vec::with_capacity(raw_entries.len());
     for entry in raw_entries {
         let at = time::parse_instant(&entry.scheduled_at, "scheduled_at")?;
         loaded.push((entry, at));
     }
-    let mut conflicts = list_spacing_conflicts(&loaded, spacing);
+    let mut conflicts = list_spacing_conflicts(store, &loaded, spacing)?;
     let mut entries = Vec::new();
-    for (entry, at) in loaded {
-        if from.is_some_and(|f| at < f) || to.is_some_and(|t| at >= t) {
-            continue;
-        }
+    for (entry, _) in loaded {
         let mut entry = with_effective(entry, now, prep)?;
         entry.dst = dst_note(&entry);
         entry.conflict = conflicts.remove(&entry.entry_id);
@@ -1141,7 +1152,7 @@ mod tests {
     }
 
     #[test]
-    fn calendar_list_computes_spacing_in_one_load_including_boundary_entries() {
+    fn calendar_list_asks_once_per_platform_and_sees_the_whole_account() {
         let store = FakeCalendarStore::new(vec![
             // Just before `from` (10:00): 09:50 is 10m before 10:00 (< 15m), 09:45 is exactly 15m.
             entry("before-close", "x", "2026-06-15T09:50:00Z", "scheduled"),
@@ -1162,6 +1173,15 @@ mod tests {
             // Near `to` (12:00): 11:55 is 10m before 12:05 (outside `[from, to)`).
             entry("in-end-x", "x", "2026-06-15T11:55:00Z", "draft"),
             entry("after-close", "x", "2026-06-15T12:05:00Z", "scheduled"),
+            // The same account and platform in another channel still conflicts.
+            entry("in-lone-x", "x", "2026-06-15T11:20:00Z", "draft"),
+            CalendarEntry {
+                scope: Scope {
+                    channel: "c2".into(),
+                    ..scope()
+                },
+                ..entry("other-channel", "x", "2026-06-15T11:25:00Z", "scheduled")
+            },
         ]);
 
         let raw = calendar_list(
@@ -1178,8 +1198,8 @@ mod tests {
         assert_eq!(store.list_calls.load(Ordering::SeqCst), 1);
         assert_eq!(
             store.spacing_calls.load(Ordering::SeqCst),
-            0,
-            "calendar.list must not call spacing_candidates per entry"
+            3,
+            "calendar.list asks once for each of the three platforms, not once per entry"
         );
 
         let out: CalendarListOutput = serde_json::from_value(raw).unwrap();
@@ -1201,6 +1221,8 @@ mod tests {
         assert_eq!(by_id["in-start-x"], Some("before-close"));
         assert_eq!(by_id["in-start-yt"], None);
         assert_eq!(by_id["in-end-x"], Some("after-close"));
+        assert_eq!(by_id["in-lone-x"], Some("other-channel"));
+        assert!(!by_id.contains_key("other-channel"));
         // Coincident entries pick smallest distinct ID.
         assert_eq!(by_id["co-a"], Some("co-b"));
         assert_eq!(by_id["co-b"], Some("co-a"));

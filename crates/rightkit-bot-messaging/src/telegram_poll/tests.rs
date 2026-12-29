@@ -646,7 +646,7 @@ async fn redelivered_update_across_restart_reuses_idempotency_key_while_distinct
     ));
     assert!(
         wait_for(Duration::from_secs(30), || {
-            daemon.fanout_messages.lock().unwrap().len() >= 1
+            !daemon.fanout_messages.lock().unwrap().is_empty()
         })
         .await,
         "timed out waiting for first update fanout"

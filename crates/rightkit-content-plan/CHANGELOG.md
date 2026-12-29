@@ -2,7 +2,7 @@
 
 ## 0.3.1
 
-- Fixed `calendar::calendar_list` to load spacing candidates in one extended-window query and compute nearest distinct unfinished neighbors per `(account, platform)` in O(N log N) instead of querying `spacing_candidates` per entry.
+- Fixed `calendar::calendar_list` to ask the store for spacing candidates once per account and platform instead of once per entry. A conflict with an entry of another channel of the same account is still reported.
 - Fixed `calendar::with_effective` to evaluate preparation deadlines in `i128` so large `prep_minutes` values cannot overflow or wrap.
 
 ## 0.3.0
