@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bogusyogi/rightkit/r2-upload/internal/archive"
+	"github.com/bogusyogi/rightkit/r2-upload/internal/signinput"
 )
 
 // qaCode is the text each kind of QA code leaves in a program that contains it. The marks come from
@@ -78,29 +79,10 @@ func CheckFolderHasNoQACode(folder string) error {
 	return nil
 }
 
-// CheckWindowsSigningInput applies the same exclusions before Tauri signs
-// any individual PE, even a helper added after the initial application scan.
+// CheckWindowsSigningInput applies the same exclusions before Tauri or an installer hook
+// signs a Windows executable or an unsigned MSIX package.
 func CheckWindowsSigningInput(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	var magic [2]byte
-	_, err = io.ReadFull(f, magic[:])
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	if string(magic[:]) != "MZ" {
-		return errors.New("not a Windows executable")
-	}
-	n, err := scanFile(path, 1)
-	if err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(path), err)
-	}
-	if n == 0 {
-		return errors.New("no program to check before signing")
-	}
-	return nil
+	return signinput.Check(path, func(p string) (int, error) { return scanFile(p, 1) }, func(r io.Reader) error { _, err := scanProgram(r); return err })
 }
 
 // scanFile returns how many programs it read.

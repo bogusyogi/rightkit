@@ -57,6 +57,10 @@ func TestSigningRejectsPrivatePart(t *testing.T) {
 			t.Errorf("signing %s: %v", file, err)
 		}
 	}
+	spoofMSIX := write(t, filepath.Join(dir, "spoof.msix"), "MZ")
+	if err := SignWindowsFile(spoofMSIX); err == nil || !strings.Contains(err.Error(), "not a valid MSIX") {
+		t.Errorf("signing spoof.msix: %v", err)
+	}
 	if _, err := os.Stat(list); !os.IsNotExist(err) {
 		t.Fatal("recorded a signature for a refused part")
 	}
