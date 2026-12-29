@@ -45,6 +45,10 @@ right-package --app BUILT.app --commit SHA --out FOLDER right-package.json
 
 `BUILT.app` is a Mac app; on Windows give the built `.exe`.
 
+To check a Mac build before signing exists, `right-package dmg --unsigned --app BUILT.app --commit SHA --out FOLDER` makes a disk
+image named `..-unsigned.dmg` with a manifest that says so. It signs nothing, `right-upload` refuses the folder, and no other command
+falls back to it.
+
 On a Mac it signs a copy of the app from the inside out, has Apple notarize the app and the disk image, makes the updater archive and its
 signature, and checks that signature with the key inside the app, as an installed app will. Everything that can be checked in seconds is
 checked before the first signature. `FOLDER` appears only when the package is complete.

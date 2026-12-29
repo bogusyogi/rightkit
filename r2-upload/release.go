@@ -171,6 +171,8 @@ func NewPlan(folder string, tier Tier, notes, now string) (*Plan, error) {
 		return nil, fmt.Errorf("release-manifest.json has schema %d, not 1", m.Schema)
 	case tier != Patch && tier != Update:
 		return nil, errors.New("the tier is patch or update")
+	case slices.Contains(m.Checkpoints, "unsigned"):
+		return nil, errors.New("this package is unsigned; it is never uploaded")
 	case m.Distribution.Provider != "r2-rightapps" && m.Distribution.Provider != "github-releases":
 		return nil, fmt.Errorf("%s has the provider %q; it is r2-rightapps or github-releases", m.App, m.Distribution.Provider)
 	case m.Platform != "mac" && m.Platform != "win":

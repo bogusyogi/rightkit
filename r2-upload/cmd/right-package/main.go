@@ -20,6 +20,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "right-package --app BUILT.app|BUILT.exe --commit SHA --out FOLDER [--check] right-package.json")
 		fmt.Fprintln(os.Stderr, "right-package sign|notarize PROGRAM...    programs that are in no app; notarize only on a Mac")
 		fmt.Fprintln(os.Stderr, "right-package msix --from FOLDER --out FOLDER [--unsigned] right-msix.json    a Windows package that Tauri does not make")
+		fmt.Fprintln(os.Stderr, "right-package dmg --unsigned --app BUILT.app --commit SHA --out FOLDER    a Mac disk image nobody signed, never uploaded")
 		fmt.Fprintln(os.Stderr, "right-package msix --repair-guard FILE    the script that finishes an interrupted update, for the app to carry")
 		fmt.Fprintln(os.Stderr, "right-package notices [--check] right-notices.json    the app's page of Rust licences")
 		flag.PrintDefaults()
@@ -28,7 +29,7 @@ func main() {
 	commit := flag.String("commit", "", "the commit it was built from")
 	out := flag.String("out", "", "the sealed folder to make; it must not exist yet")
 	check := flag.Bool("check", false, "only say whether packaging could start: sign nothing of the app, send nothing to Apple")
-	for name, run := range map[string]func([]string) error{"msix": onMSIX, "notices": notices.Command} {
+	for name, run := range map[string]func([]string) error{"dmg": onDMG, "msix": onMSIX, "notices": notices.Command} {
 		if len(os.Args) > 1 && os.Args[1] == name {
 			if err := run(os.Args[2:]); err != nil {
 				fail(err)
@@ -50,6 +51,36 @@ func main() {
 	if err := run(flag.Arg(0), *app, *commit, *out, *check); err != nil {
 		fail(err)
 	}
+}
+
+func onDMG(args []string) error {
+	flags := flag.NewFlagSet("dmg", flag.ExitOnError)
+	app := flags.String("app", "", "the built app; it is copied, never changed")
+	commit := flags.String("commit", "", "the commit it was built from")
+	out := flags.String("out", "", "the folder to make; it must not exist yet")
+	unsigned := flags.Bool("unsigned", false, "required: this command signs nothing")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if !*unsigned {
+		return errors.New("dmg only makes unsigned images and needs --unsigned; a signed one comes from right-package --app")
+	}
+	if flags.NArg() != 0 || *app == "" || *commit == "" || *out == "" {
+		return errors.New("dmg needs --app, --commit and --out")
+	}
+	job := &pack.Job{Commit: *commit, Log: func(line string) { fmt.Fprintln(os.Stderr, line) }}
+	var err error
+	if job.App, err = filepath.Abs(*app); err != nil {
+		return err
+	}
+	if job.Out, err = filepath.Abs(*out); err != nil {
+		return err
+	}
+	if err := job.UnsignedImage(); err != nil {
+		return err
+	}
+	fmt.Println(job.Out)
+	return nil
 }
 
 func onMSIX(args []string) error {
