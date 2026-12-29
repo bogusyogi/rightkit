@@ -328,7 +328,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 | Package | Registry | Source | Published | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|
-| `@rightkit/agent-rpc-client` | npm | 0.1.0 | 0.1.0 | ok |  | agent-rpc-client | Thin Node and Python clients for an agent binary's JSON-RPC mode over stdio. |
+| `@rightkit/agent-rpc-client` | npm | 0.1.1 | 0.1.0 | not yet published |  | agent-rpc-client | Thin Node and Python clients for an agent binary's JSON-RPC mode over stdio. |
 | `@rightkit/agent-ui-approvals` | npm | 0.3.1 | 0.3.1 | ok |  | agent-ui-approvals | Headless agent approval queue, approval card model and agent settings model. Screens belong to the app. |
 | `@rightkit/agent-ui-components` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-components | Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage. |
 | `@rightkit/agent-ui-core` | npm | 0.2.0 | 0.2.0 | ok |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
@@ -347,12 +347,12 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/document-workspace` | npm | 0.4.5 | 0.4.5 | ok |  | document-workspace-ui | The logic of a multi-format document workspace (tabs, sidebar, document router, loaders, savers, commands, settings) and its document viewers and editors; the host brings screens, words and styles. |
 | `@rightkit/docx-editor` | npm | 0.2.3 | 0.2.3 | ok |  | docx-editor | DOCX editing pane with a host-owned toolbar, find, print and Markdown export, over a patched @eigenpal/docx-editor React adapter. |
 | `@rightkit/hooks` | npm | 0.1.3 | 0.1.3 | ok | rightkit-hooks | lifecycle-hooks | Neutral lifecycle runtime shared by independently installable agent systems. |
-| `@rightkit/html-editor` | npm | 0.3.9 | 0.3.8 | not yet published |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
-| `@rightkit/i18n` | npm | 0.2.2 | 0.2.2 | ok |  | localization | Shared locale catalog and React provider for Right Suite apps. |
+| `@rightkit/html-editor` | npm | 0.3.10 | 0.3.8 | not yet published |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
+| `@rightkit/i18n` | npm | 0.2.3 | 0.2.2 | not yet published |  | localization | Shared locale catalog and React provider for Right Suite apps. |
 | `@rightkit/issues-tracker` | npm | 0.1.0 | 0.1.0 | ok | right-issues | issues-tracker | Writes issues.html at a repository root from its GitHub issues: grouped by feature, status chips from labels, offline, light and dark. |
 | `@rightkit/legal` | npm | 0.6.7 | 0.6.6 | not yet published | legal-snapshot, generate-npm-license-appendix, rightkit-legal | legal-assent | Legal manifest, assent receipt, and release-contract primitives for proprietary Right Suite desktop apps. |
 | `@rightkit/legal-ui` | npm | 0.5.0 | 0.5.0 | ok |  | legal-ui | The one first-run / re-acceptance legal gate screen for Right Suite desktop apps. |
-| `@rightkit/library-ui` | npm | 0.4.0 | 0.4.0 | ok |  | library-ui | The logic of a library list and reader over a host-supplied LibrarySource (no IPC, no screens); the logic of a download queue on ./queue. |
+| `@rightkit/library-ui` | npm | 0.4.1 | 0.4.0 | not yet published |  | library-ui | The logic of a library list and reader over a host-supplied LibrarySource (no IPC, no screens); the logic of a download queue on ./queue. |
 | `@rightkit/license` | npm | 0.3.8 | 0.3.8 | ok |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |
 | `@rightkit/lint` | npm | 0.2.4 | 0.2.4 | ok | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
 | `@rightkit/logs` | npm | 0.1.11 | 0.1.11 | ok |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
@@ -368,12 +368,12 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/qa` | npm | 0.8.0 | 0.8.0 | ok | rightkit-qa-journeys | qa-evidence | Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps. |
 | `@rightkit/qa-chrome` | npm | 0.2.0 | 0.2.0 | ok | rightkit-qa-chrome | browser-qa | Zero-dependency Chrome for Testing resolver, launcher and graceful close for Right Suite QA harnesses. |
 | `@rightkit/react-shell` | npm | 0.9.6 | 0.9.6 | ok |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
-| `@rightkit/send-ui` | npm | 0.1.0 | 0.1.0 | ok |  | send-ui | Nearby sharing UI for rightkit-send: devices, incoming requests, transfers and per-device trust, over the crate's JSON command surface. |
-| `@rightkit/settings-ui` | npm | 0.9.2 | 0.9.2 | ok |  | settings-ui | Settings panel frame, search and standard sections (appearance, updates, license, legal, diagnostics, models, API keys, about) persisted through rightkit-app-settings. The panel shell and primitives (/core) need only React. |
+| `@rightkit/send-ui` | npm | 0.1.1 | 0.1.0 | not yet published |  | send-ui | Nearby sharing UI for rightkit-send: devices, incoming requests, transfers and per-device trust, over the crate's JSON command surface. |
+| `@rightkit/settings-ui` | npm | 0.9.3 | 0.9.2 | not yet published |  | settings-ui | Settings panel frame, search and standard sections (appearance, updates, license, legal, diagnostics, models, API keys, about) persisted through rightkit-app-settings. The panel shell and primitives (/core) need only React. |
 | `@rightkit/social-ui` | npm | 0.2.1 | 0.2.1 | ok |  | social-ui | Social media management UI: accounts, drafts, approvals and analytics screens with their data layer. |
 | `@rightkit/system-ui` | npm | 0.4.0 | 0.3.2 | not yet published |  | system-ui | System views (storage, cleanup, duplicates, drive health, apps, activity) and chart helpers for desktop utility apps, over typed clients the host supplies. |
 | `@rightkit/tauri` | npm | 0.4.10 | 0.4.10 | ok |  | tauri-host-adapters | Typed host adapters for shared Right Suite Tauri commands. |
-| `@rightkit/tauri-shell` | npm | 0.1.6 | 0.1.6 | ok |  | desktop-shell | Typed renderer bridge for the rightkit-tauri-shell Tauri crate: window controls, menu/tray events, deep links, autostart, rich clipboard, engine calls. |
+| `@rightkit/tauri-shell` | npm | 0.1.7 | 0.1.6 | not yet published |  | desktop-shell | Typed renderer bridge for the rightkit-tauri-shell Tauri crate: window controls, menu/tray events, deep links, autostart, rich clipboard, engine calls. |
 | `@rightkit/terminal-ui` | npm | 0.2.0 | 0.2.0 | ok |  | terminal-ui-components | Persistent terminal pane and its React hook. |
 | `@rightkit/theme` | npm | 0.4.0 | 0.4.0 | ok | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
 | `@rightkit/vault-extension-core` | npm | 0.3.2 | 0.3.2 | ok |  | vault-extension-core | Rules and headless engine of a password-vault browser extension: background controller, page agent, frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules. |

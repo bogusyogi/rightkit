@@ -1,7 +1,7 @@
 // The state of two stored lists of a desktop host: approved folders, chosen with the folder picker, and blocked apps, chosen
 // with the app picker or dropped on the list. The host owns the pickers, the drop event and every word; the page that draws
 // the lists lives in the host.
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { asSettingList, listInShapeOf, type SetSetting, type SettingValues } from "./rows-logic.js";
 
 export interface PickedApp {
@@ -53,47 +53,101 @@ export function useBlockedApps({ s, set, k, client }: {
   const list = asSettingList(published);
   const present = k in s;
   const listKey = list.join("\n");
-  const send = (next: string[]) => set(k, listInShapeOf(published, next));
+
+  const mountedRef = useRef(true);
+  const workingListRef = useRef<string[]>(list);
+  const syncedRef = useRef<{ k: string; listKey: string }>({ k, listKey });
+  const latestRef = useRef({ set, k, published, client });
+
+  const commitList = (mutate: (current: readonly string[]) => string[] | null) => {
+    const current = workingListRef.current;
+    const next = mutate(current);
+    if (!next) return;
+    workingListRef.current = next;
+    const { set: write, k: key, published: shape } = latestRef.current;
+    write(key, listInShapeOf(shape, next));
+  };
+
   const addPicked = (picked: PickedApp) => {
     setProblem(null);
-    if (!list.some((id) => id.toLowerCase() === picked.id.toLowerCase())) send([...list, picked.id]);
+    commitList((current) =>
+      current.some((id) => id.toLowerCase() === picked.id.toLowerCase()) ? null : [...current, picked.id],
+    );
   };
-  const add = () => {
-    client.choose()
-      .then((picked) => { if (picked) addPicked(picked); })
-      .catch((e) => setProblem(String(e)));
-  };
-  const dropped = useEffectEvent((paths: string[]) => {
-    const known = listKey === "" ? [] : listKey.split("\n");
-    Promise.all(paths.map((path) => client.identify(path).then((a) => a, (err) => String(err))))
-      .then((found) => {
-        const fresh = [...known];
+
+  const handleDrop = (paths: string[]) => {
+    const activeClient = latestRef.current.client;
+    Promise.all(paths.map((path) => activeClient.identify(path).then((a) => a, (err) => String(err)))).then(
+      (found) => {
+        if (!mountedRef.current) return;
         let failed: string | null = null;
+        const additions: string[] = [];
         for (const item of found) {
           if (typeof item === "string") failed = item;
-          else if (!fresh.some((id) => id.toLowerCase() === item.id.toLowerCase())) fresh.push(item.id);
+          else additions.push(item.id);
         }
         setProblem(failed);
-        if (fresh.length !== known.length) send(fresh);
-      });
+        if (additions.length === 0) return;
+        commitList((current) => {
+          const fresh = [...current];
+          for (const nextId of additions) {
+            if (!fresh.some((id) => id.toLowerCase() === nextId.toLowerCase())) fresh.push(nextId);
+          }
+          return fresh.length === current.length ? null : fresh;
+        });
+      },
+    );
+  };
+
+  const droppedRef = useRef(handleDrop);
+
+  useEffect(() => {
+    latestRef.current = { set, k, published, client };
+    droppedRef.current = handleDrop;
+    if (syncedRef.current.k !== k || syncedRef.current.listKey !== listKey) {
+      syncedRef.current = { k, listKey };
+      workingListRef.current = list;
+    }
   });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (!present) return undefined;
     let stop: (() => void) | undefined;
     let gone = false;
-    client
+    latestRef.current.client
       .onDragDrop((e) => {
         if (e.type === "enter" || e.type === "over") setOver(true);
         else if (e.type === "leave") setOver(false);
         else if (e.type === "drop") {
           setOver(false);
-          dropped(e.paths ?? []);
+          droppedRef.current(e.paths ?? []);
         }
       })
       .then((fn) => { if (gone) fn(); else stop = fn; })
       .catch(() => undefined);
     return () => { gone = true; stop?.(); };
   }, [present]);
-  const remove = (id: string) => send(list.filter((p) => p !== id));
+
+  const add = () => {
+    latestRef.current.client
+      .choose()
+      .then((picked) => { if (mountedRef.current && picked) addPicked(picked); })
+      .catch((e) => { if (mountedRef.current) setProblem(String(e)); });
+  };
+
+  const remove = (id: string) => {
+    commitList((current) => {
+      const next = current.filter((p) => p !== id);
+      return next.length === current.length ? null : next;
+    });
+  };
+
   return { shown: present, list, over, problem, add, remove };
 }

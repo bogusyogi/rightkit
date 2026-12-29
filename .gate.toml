@@ -844,6 +844,11 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 b = ["node -e \"import('./src/index.mjs')\""]
+tests = [
+  "pnpm run test",
+  { systems = ["windows"], cmd = "py -3.11 -B test/test_agent_rpc.py" },
+  { systems = ["macos", "linux"], cmd = "python3 -B test/test_agent_rpc.py" },
+]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-agent-rpc-client.tgz\"", outputs = ["rightkit-agent-rpc-client.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-agent-rpc-client.tgz\"", outputs = ["rightkit-agent-rpc-client.tgz"] },
@@ -1340,7 +1345,7 @@ setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-send-ui.tgz\"", outputs = ["rightkit-send-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-send-ui.tgz\"", outputs = ["rightkit-send-ui.tgz"] },

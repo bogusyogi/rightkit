@@ -1,8 +1,10 @@
+import collections
 import itertools
 import json
 import queue
 import subprocess
 import threading
+import time
 
 __all__ = ["AgentRpc", "AgentRpcError"]
 
@@ -17,9 +19,18 @@ class AgentRpcError(Exception):
 
 class AgentRpc:
     def __init__(self, binary, args=(), cwd=None, env=None,
-                 approvals=True, approval_timeout_secs=None, name="agent"):
+                 approvals=True, approval_timeout_secs=None, name="agent",
+                 max_events=1000, max_raw_lines=0, notification_queue_size=1024):
+        if max_events is not None and max_events < 0:
+            raise ValueError("max_events must be >= 0 or None")
+        if max_raw_lines is not None and max_raw_lines < 0:
+            raise ValueError("max_raw_lines must be >= 0 or None")
+        if notification_queue_size <= 0:
+            raise ValueError("notification_queue_size must be > 0")
         self._label = name
         self._approvals = bool(approvals)
+        self._max_events = max_events
+        self._max_raw_lines = max_raw_lines
         argv = [binary, "rpc"]
         if approval_timeout_secs:
             argv += ["--approval-timeout-secs", str(approval_timeout_secs)]
@@ -34,11 +45,17 @@ class AgentRpc:
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._closed = False
+        self._notify_stopped = False
         self._on_event = None
         self._on_approval = None
         self._on_expired = None
-        self.events = []
-        self.raw_lines = []
+        self.events = collections.deque(maxlen=max_events)
+        self.raw_lines = collections.deque(maxlen=max_raw_lines)
+        self.dropped_notifications = 0
+        self._notify_queue = queue.Queue(maxsize=notification_queue_size)
+        self._notify_stop = object()
+        self._notify_worker = threading.Thread(target=self._notify_loop, daemon=True)
+        self._notify_worker.start()
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
 
@@ -60,25 +77,83 @@ class AgentRpc:
             except (BrokenPipeError, OSError, ValueError):
                 raise AgentRpcError(-32000, "the %s rpc process is not accepting input" % self._label)
 
+    def _fail_all(self, code, message, mark_closed=False):
+        with self._lock:
+            if mark_closed:
+                self._closed = True
+            waiting = list(self._pending.values())
+            self._pending.clear()
+        error = {"error": {"code": code, "message": message}}
+        for slot in waiting:
+            slot.put(error)
+
+    def _enqueue_notification(self, kind, params):
+        item = (kind, params)
+        while True:
+            try:
+                self._notify_queue.put_nowait(item)
+                return
+            except queue.Full:
+                try:
+                    dropped = self._notify_queue.get_nowait()
+                    if dropped is self._notify_stop:
+                        self._notify_queue.put_nowait(self._notify_stop)
+                        return
+                    self.dropped_notifications += 1
+                except queue.Empty:
+                    pass
+
+    def _notify_loop(self):
+        while True:
+            item = self._notify_queue.get()
+            if item is self._notify_stop:
+                return
+            kind, params = item
+            if kind == "event":
+                cb = self._on_event
+                if cb:
+                    self._safe(cb, params)
+            elif kind == "approval/expired":
+                cb = self._on_expired
+                if cb:
+                    self._safe(cb, params)
+
+    def _stop_notify_worker(self):
+        with self._lock:
+            if self._notify_stopped:
+                return
+            self._notify_stopped = True
+        while True:
+            try:
+                self._notify_queue.put_nowait(self._notify_stop)
+                return
+            except queue.Full:
+                try:
+                    dropped = self._notify_queue.get_nowait()
+                    if dropped is self._notify_stop:
+                        self._notify_queue.put_nowait(self._notify_stop)
+                        return
+                    self.dropped_notifications += 1
+                except queue.Empty:
+                    pass
+
     def _read_loop(self):
         try:
             for line in self._proc.stdout:
                 line = line.strip()
                 if not line:
                     continue
-                self.raw_lines.append(line)
+                if self._max_raw_lines != 0:
+                    self.raw_lines.append(line)
                 try:
                     message = json.loads(line)
                 except ValueError:
                     continue
                 self._route(message)
+        except (OSError, ValueError):
+            pass
         finally:
-            with self._lock:
-                self._closed = True
-                waiting = list(self._pending.values())
-                self._pending.clear()
-            for slot in waiting:
-                slot.put({"error": {"code": -32000, "message": "the %s rpc process exited" % self._label}})
+            self._fail_all(-32000, "the %s rpc process exited" % self._label, mark_closed=True)
 
     def _route(self, message):
         method = message.get("method")
@@ -90,14 +165,15 @@ class AgentRpc:
             return
         params = message.get("params") or {}
         if method == "event":
-            self.events.append(params)
-            if self._on_event:
-                self._safe(self._on_event, params)
+            if self._max_events != 0:
+                self.events.append(params)
+            if self._on_event is not None:
+                self._enqueue_notification("event", params)
         elif method == "approval/request":
             threading.Thread(target=self._answer_approval, args=(params,), daemon=True).start()
         elif method == "approval/expired":
-            if self._on_expired:
-                self._safe(self._on_expired, params)
+            if self._on_expired is not None:
+                self._enqueue_notification("approval/expired", params)
 
     @staticmethod
     def _safe(callback, params):
@@ -165,25 +241,61 @@ class AgentRpc:
     def ping(self):
         return self.request("ping")
 
-    def shutdown(self):
-        return self.request("shutdown")
+    def shutdown(self, timeout=None):
+        return self.request("shutdown", timeout=timeout)
 
-    def close(self):
-        if self._proc.poll() is None:
-            try:
-                self.shutdown()
-            except AgentRpcError:
-                pass
+    def _force_kill(self):
         try:
-            self._proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
             self._proc.kill()
-            self._proc.wait()
-        self._reader.join(timeout=5)
+        except OSError:
+            pass
         try:
-            self._proc.stdin.close()
+            if self._proc.stdin is not None:
+                self._proc.stdin.close()
         except Exception:
             pass
+        self._fail_all(-32001, "timed out shutting down %s rpc process" % self._label, mark_closed=True)
+
+    def close(self, timeout=10):
+        budget = max(0.0, float(timeout))
+        deadline = time.monotonic() + budget
+        watchdog = None
+        if self._proc.poll() is None:
+            watchdog = threading.Timer(budget, self._force_kill)
+            watchdog.daemon = True
+            watchdog.start()
+        try:
+            if self._proc.poll() is None:
+                remaining = max(0.0, deadline - time.monotonic())
+                try:
+                    self.shutdown(timeout=remaining)
+                except AgentRpcError:
+                    pass
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                self._proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                self._force_kill()
+                self._proc.wait()
+        finally:
+            if watchdog is not None:
+                watchdog.cancel()
+        try:
+            if self._proc.stdin is not None:
+                self._proc.stdin.close()
+        except Exception:
+            pass
+        if threading.current_thread() is not self._reader:
+            self._reader.join(timeout=5)
+        try:
+            if self._proc.stdout is not None:
+                self._proc.stdout.close()
+        except Exception:
+            pass
+        self._stop_notify_worker()
+        if threading.current_thread() is not self._notify_worker:
+            self._notify_worker.join(timeout=5)
+        return self._proc.returncode
 
     def __enter__(self):
         return self
