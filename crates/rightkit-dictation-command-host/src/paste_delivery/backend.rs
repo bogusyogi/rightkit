@@ -163,10 +163,9 @@ fn log_fallback_clipboard(host: &DeliveryHost, stage: &str, clipboard: FallbackC
 }
 
 /// macOS: a delivery that wrote the pasteboard (the promised transcript) is giving up before the
-/// paste was sent. The fallback does NOT write the pasteboard: if this generation still owns
-/// its recorded write and `changeCount` still equals it, the transcript is the pasteboard
-/// content (dropping `promised` leaves the declaration in place) and the fallback is
-/// `TranscriptStaged`; otherwise the user's newer value is kept and the host offers Copy.
+/// paste was sent. This writes nothing; it reports whether this generation still owns its
+/// recorded write and `changeCount` still equals it (`TranscriptStaged`) or not (`Preserved`).
+/// The caller's copy fallback then writes the transcript.
 #[cfg(target_os = "macos")]
 fn abandon_stage_macos(
     host: &DeliveryHost,
@@ -430,16 +429,16 @@ impl RealDeliveryBackend {
 
         #[cfg(target_os = "windows")]
         if stop_target.is_some_and(|captured| !validate_stop_target_for_delivery(host, captured)) {
-            // This delivery has not touched the clipboard, so it owns nothing there and writes
-            // nothing: the user's clipboard stays as it is and the host offers an explicit Copy.
-            let clipboard = FallbackClipboard::NOT_OWNED;
-            log_fallback_clipboard(host, "stop_target_revalidation_failed", clipboard);
+            let fallback_started = Instant::now();
+            let clipboard_result = write_clipboard_text(transcript);
             steps.push(DeliveryTimingStep::new(
                 "stop_target_revalidation_failed",
-                0,
+                elapsed_ms(fallback_started),
             ));
             let total_ms = elapsed_ms(started);
-            let reason = clipboard.record_reason(CopyFallbackReason::FocusChanged);
+            let reason = clipboard_result
+                .err()
+                .unwrap_or(CopyFallbackReason::FocusChanged);
             return Ok(DeliveryRecord::new_with_timing(
                 delivery_id,
                 transcript,
@@ -504,15 +503,16 @@ impl RealDeliveryBackend {
             }
         }
         if expected_target.is_some_and(|expected| !matches_destination(&target, expected)) {
-            // Same as above: nothing of this delivery's is on the clipboard, nothing is written.
-            let clipboard = FallbackClipboard::NOT_OWNED;
-            log_fallback_clipboard(host, "expected_target_revalidation_failed", clipboard);
+            let fallback_started = Instant::now();
+            let clipboard_result = write_clipboard_text(transcript);
             steps.push(DeliveryTimingStep::new(
                 "expected_target_revalidation_failed",
-                0,
+                elapsed_ms(fallback_started),
             ));
             let total_ms = elapsed_ms(started);
-            let reason = clipboard.record_reason(CopyFallbackReason::FocusChanged);
+            let reason = clipboard_result
+                .err()
+                .unwrap_or(CopyFallbackReason::FocusChanged);
             return Ok(DeliveryRecord::new_with_timing(
                 delivery_id,
                 transcript,
@@ -566,25 +566,17 @@ impl RealDeliveryBackend {
                     // explicit Copy that replaces the clipboard on request.
                     DeliveryOutcome::CopiedFallback { reason }
                 } else {
-                    // Insertion failed. This fallback WRITES NOTHING to the clipboard (it used
-                    // to write unconditionally, which could overwrite a copy the user made
-                    // meanwhile). `clipboard` says what the clipboard holds: this delivery's own
-                    // staged transcript, still current by generation and OS change count
-                    // (`TranscriptStaged`), or the user's value, left exactly as found
-                    // (`Preserved`), in which case the record carries `preserved_reason()` and
-                    // the host offers an explicit Copy.
+                    // Insertion failed: put the transcript on the clipboard so the user can
+                    // paste it by hand. `clipboard` (logged) is what the insertion left there.
                     log_fallback_clipboard(host, "insert_refused", clipboard);
+                    let fallback_started = Instant::now();
+                    let clipboard_result = write_clipboard_text(transcript);
                     steps.push(DeliveryTimingStep::new(
-                        if clipboard.is_preserved() {
-                            "fallback_clipboard_preserved"
-                        } else {
-                            "fallback_clipboard_staged"
-                        },
-                        0,
+                        "fallback_clipboard_write",
+                        elapsed_ms(fallback_started),
                     ));
-                    DeliveryOutcome::CopiedFallback {
-                        reason: clipboard.record_reason(reason),
-                    }
+                    let reason = clipboard_result.err().unwrap_or(reason);
+                    DeliveryOutcome::CopiedFallback { reason }
                 }
             }
         };
@@ -598,30 +590,23 @@ impl RealDeliveryBackend {
 }
 
 /// The recovery record for a delivery that never reached the paste route (no destination, a
-/// stale editor, a start context that no longer holds). It records the outcome and WRITES NOTHING:
-/// this caller has no clipboard transaction, so it owns nothing there, and the old unconditional
-/// write could overwrite what the user copied (or a value that was never snapshotted). The record
-/// carries `preserved_reason()`; the host offers the explicit Copy (`copy_text`).
+/// stale editor, a start context that no longer holds). Writes the transcript to the clipboard
+/// so the user can paste it by hand; a failed write replaces `reason` in the record.
 pub fn copy_fallback_record(
     transcript: &str,
     reason: CopyFallbackReason,
     target: TargetSnapshot,
 ) -> DeliveryRecord {
-    // The library's record builder replaces `reason` with the clipboard side's reason when the
-    // "write" reports an error; the closure reports that the clipboard was left alone, exactly as a
-    // failed write does. The caller's `reason` is therefore not carried in the record.
-    copy_fallback_record_with_clipboard(transcript, reason, target, |_| Err(preserved_reason()))
+    copy_fallback_record_with_clipboard(transcript, reason, target, write_clipboard_text)
 }
 
-/// The explicit, user-initiated copy (the recovery card's Copy, history, copy-last). This and
-/// `write_clipboard_text` are the only functions that may overwrite the clipboard on their own
-/// account; no automatic fallback calls them.
+/// The explicit, user-initiated copy (the recovery card's Copy, history, copy-last).
 pub fn copy_text(text: &str) -> Result<(), DeliveryError> {
     copy_text_with_clipboard(text, write_clipboard_text)
 }
 
-/// Unconditional clipboard write. Explicit copies only (see [`copy_text`]).
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+/// Unconditional clipboard write: explicit copies and the copy fallbacks.
+#[cfg(all(any(target_os = "windows", target_os = "macos"), not(test)))]
 pub fn write_clipboard_text(text: &str) -> Result<(), CopyFallbackReason> {
     if rightkit_automation::desktop::clipboard_write(text) {
         Ok(())
@@ -2503,9 +2488,22 @@ pub fn insert_transcript_tracked(
     Err(CopyFallbackReason::UnsupportedPlatform)
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(all(not(any(target_os = "windows", target_os = "macos")), not(test)))]
 pub fn write_clipboard_text(_text: &str) -> Result<(), CopyFallbackReason> {
     Err(CopyFallbackReason::UnsupportedPlatform)
+}
+
+// Test clipboard: unit tests never touch the machine's clipboard.
+#[cfg(test)]
+thread_local! {
+    static TEST_CLIPBOARD: std::cell::RefCell<String> =
+        const { std::cell::RefCell::new(String::new()) };
+}
+
+#[cfg(test)]
+pub fn write_clipboard_text(text: &str) -> Result<(), CopyFallbackReason> {
+    TEST_CLIPBOARD.with(|clipboard| text.clone_into(&mut clipboard.borrow_mut()));
+    Ok(())
 }
 
 // The public paste and Enter keystroke helpers that used to live here were removed: a keystroke
@@ -2657,5 +2655,68 @@ mod confirmation_tests {
         assert!(mac_paste_result(true, true, true, false).is_err());
         assert!(mac_paste_result(true, false, true, true).is_err());
         assert!(mac_paste_result(true, true, false, true).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod copy_fallback_tests {
+    use super::*;
+
+    fn clipboard() -> String {
+        TEST_CLIPBOARD.with(|clipboard| clipboard.borrow().clone())
+    }
+
+    #[test]
+    fn no_destination_leaves_the_transcript_on_the_clipboard() {
+        let record = copy_fallback_record(
+            "paste me by hand",
+            CopyFallbackReason::NoFocusPin,
+            TargetSnapshot::empty(),
+        );
+        assert_eq!(clipboard(), "paste me by hand");
+        assert_eq!(
+            record.outcome,
+            DeliveryOutcome::CopiedFallback {
+                reason: CopyFallbackReason::NoFocusPin
+            }
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_stale_destination_leaves_the_transcript_on_the_clipboard() {
+        static POLICY: crate::evidence_gate::AppTargetPolicy = crate::app_targets::macos_app_policy(
+            crate::evidence_gate::UnclassifiedPaste::Allow,
+        );
+        let host: &'static DeliveryHost = Box::leak(Box::new(DeliveryHost {
+            config: DeliveryConfig::standard(
+                &[],
+                &[],
+                TerminalPaneSecurity::RequireEvidence,
+                &POLICY,
+            ),
+            event_sink: |_, _| {},
+            delivery_method: || "paste".to_string(),
+            mark_delivery_started: || {},
+            mark_paste_issued: || {},
+            focused_text_input: || None,
+            focused_target_identity: || None,
+            focused_window_title: |_| None,
+        }));
+        // No running process has this id, so the live destination can never match.
+        let mut stale = TargetSnapshot::empty();
+        stale.process_id = Some(u32::MAX);
+
+        let record = RealDeliveryBackend::new(host)
+            .deliver_stop_submitting_with_progress("paste me by hand", &stale, None, false, || {})
+            .unwrap();
+
+        assert_eq!(clipboard(), "paste me by hand");
+        assert_eq!(
+            record.outcome,
+            DeliveryOutcome::CopiedFallback {
+                reason: CopyFallbackReason::FocusChanged
+            }
+        );
     }
 }

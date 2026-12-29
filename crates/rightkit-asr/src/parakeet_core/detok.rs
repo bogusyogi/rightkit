@@ -16,9 +16,12 @@ pub struct DetokPolicy {
     /// Skip angle-bracket special pieces (`<...>`) except `<unk>`, matching the
     /// vendored Rust decoder's current behavior.
     pub skip_special_tokens: bool,
-    /// N0: drop the hesitation word `uh` from the PIECE stream, before any text
-    /// exists. See `strip_mandatory_fillers`.
+    /// N0: drop the hesitation words `uh` and `um` from the PIECE stream, before
+    /// any text exists. See `strip_mandatory_fillers`.
     pub strip_fillers: bool,
+    /// Set only when the speech is KNOWN not to be English, where `um` is a word
+    /// (German "um fünf"). N0 then drops `uh` alone.
+    pub keep_um: bool,
 }
 
 impl DetokPolicy {
@@ -28,6 +31,7 @@ impl DetokPolicy {
             guarded_digit_boundaries: true,
             skip_special_tokens: true,
             strip_fillers: true,
+            keep_um: false,
         }
     }
 
@@ -42,6 +46,7 @@ impl DetokPolicy {
             // measured WER worse for a product improvement. Legacy reproduction
             // and scoring keep the raw stream.
             strip_fillers: false,
+            keep_um: false,
         }
     }
 }
@@ -129,9 +134,9 @@ where
 /// `uh` and `um` while creating duplicate logic. Removing them at the piece
 /// level covers both layers with one word list.
 ///
-/// `um` is a word in German ("um fünf") and Portuguese ("um homem"), so it is a
-/// hesitation only when the speech is known to be English. A piece stream carries
-/// no language, so here only `uh` goes.
+/// `um` is a word in German ("um fünf") and Portuguese ("um homem"). A piece
+/// stream carries no language, so both go unless the caller knows the speech is
+/// not English and sets `DetokPolicy::keep_um`.
 ///
 /// Scoped to `uh` and `um` ON PURPOSE. Those are the only hesitations the
 /// canonical corpus actually contains (uh 733, um 60); `hmm`, `mmm` and `ah`
@@ -188,7 +193,7 @@ pub fn strip_mandatory_fillers_text_for(text: &str, english: bool) -> String {
 /// Indices of the pieces that survive N0 filler stripping, in order. The single
 /// grouping rule behind [`strip_mandatory_fillers`], exposed so per-piece side
 /// data (sample spans) can be dropped in lockstep.
-pub(crate) fn kept_after_filler_strip(pieces: &[&str]) -> Vec<usize> {
+pub(crate) fn kept_after_filler_strip(pieces: &[&str], keep_um: bool) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::with_capacity(pieces.len());
     let mut group: Vec<usize> = Vec::new();
 
@@ -197,7 +202,7 @@ pub(crate) fn kept_after_filler_strip(pieces: &[&str]) -> Vec<usize> {
             return;
         }
         let word: String = group.iter().map(|&i| pieces[i]).collect();
-        if !is_mandatory_filler(&word, false) {
+        if !is_mandatory_filler(&word, !keep_um) {
             out.extend(group.iter().copied());
         }
         group.clear();
@@ -214,8 +219,12 @@ pub(crate) fn kept_after_filler_strip(pieces: &[&str]) -> Vec<usize> {
 }
 
 pub fn strip_mandatory_fillers(pieces: &[DecodedPiece]) -> Vec<DecodedPiece> {
+    strip_pieces(pieces, false)
+}
+
+fn strip_pieces(pieces: &[DecodedPiece], keep_um: bool) -> Vec<DecodedPiece> {
     let texts: Vec<&str> = pieces.iter().map(|p| p.piece.as_str()).collect();
-    kept_after_filler_strip(&texts)
+    kept_after_filler_strip(&texts, keep_um)
         .into_iter()
         .map(|i| pieces[i].clone())
         .collect()
@@ -224,7 +233,7 @@ pub fn strip_mandatory_fillers(pieces: &[DecodedPiece]) -> Vec<DecodedPiece> {
 pub fn assemble_timed_pieces(pieces: &[DecodedPiece], policy: DetokPolicy) -> TranscriptionResult {
     let stripped;
     let pieces = if policy.strip_fillers {
-        stripped = strip_mandatory_fillers(pieces);
+        stripped = strip_pieces(pieces, policy.keep_um);
         &stripped[..]
     } else {
         pieces

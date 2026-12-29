@@ -3,6 +3,10 @@
 All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
+## 0.6.2
+
+- Restored: Parakeet detokenisation drops `um` as well as `uh` again, as before faf28ba7d4. A caller that knows the speech is not English keeps it with the new `DetokPolicy::keep_um` field. Written without compiling.
+
 ## 0.6.1
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.
