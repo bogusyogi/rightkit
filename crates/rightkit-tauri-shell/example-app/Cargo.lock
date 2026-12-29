@@ -2869,19 +2869,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-control"
-version = "0.7.1"
-dependencies = [
- "libc",
- "ring",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "windows 0.61.3",
- "windows-registry",
-]
-
-[[package]]
 name = "rightkit-credentials"
 version = "0.5.18"
 dependencies = [
@@ -3012,11 +2999,11 @@ dependencies = [
  "png",
  "rightkit-automation",
  "rightkit-child-process",
- "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
  "rightkit-ffmpeg",
  "rightkit-fs",
+ "rightkit-qa-host",
  "rightkit-roots",
  "rightkit-sidecar",
  "serde",
@@ -3028,6 +3015,22 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "rightkit-qa-host"
+version = "0.4.0"
+dependencies = [
+ "blake3",
+ "libc",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows 0.61.3",
+ "windows-registry",
 ]
 
 [[package]]
