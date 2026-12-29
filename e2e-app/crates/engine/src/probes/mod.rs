@@ -116,76 +116,77 @@ pub mod workflow;
 
 /// Every probe, by crate name, in name order.
 pub fn all() -> Vec<(&'static str, Probe)> {
-    let mut v: Vec<(&'static str, Probe)> = Vec::new();
-    v.push(("rightkit-agent-tools", agent_tools::probe));
-    v.push(("rightkit-agents", agents::probe));
-    v.push(("rightkit-align", align::probe));
-    #[cfg(target_os = "android")]
-    v.push(("rightkit-android", android::probe));
-    v.push(("rightkit-app-settings", app_settings::probe));
-    v.push(("rightkit-asr", asr::probe));
-    v.push(("rightkit-audio", audio::probe));
-    v.push(("rightkit-automation", automation::probe));
-    v.push(("rightkit-browser", browser::probe));
-    v.push(("rightkit-cache", cache::probe));
-    v.push(("rightkit-channel-memory", channel_memory::probe));
-    v.push(("rightkit-child-process", child_process::probe));
-    v.push(("rightkit-compose", compose::probe));
-    v.push(("rightkit-contracts", contracts::probe));
-    v.push(("rightkit-crash", crash::probe));
-    v.push(("rightkit-credentials", credentials::probe));
-    v.push(("rightkit-crypto", crypto::probe));
-    v.push(("rightkit-daemon", daemon::probe));
-    v.push(("rightkit-db", db::probe));
-    v.push(("rightkit-device", device::probe));
-    v.push(("rightkit-docs", docs::probe));
-    v.push(("rightkit-embed", embed::probe));
-    v.push(("rightkit-ffmpeg", ffmpeg::probe));
-    v.push(("rightkit-file-watch", file_watch::probe));
-    v.push(("rightkit-fs", fs::probe));
-    v.push(("rightkit-fsindex", fsindex::probe));
-    v.push(("rightkit-hooks", hooks::probe));
-    v.push(("rightkit-hotkeys", hotkeys::probe));
-    v.push(("rightkit-http", http::probe));
-    v.push(("rightkit-identity", identity::probe));
-    v.push(("rightkit-job-queue", job_queue::probe));
-    v.push(("rightkit-license", license::probe));
-    v.push(("rightkit-llm", llm::probe));
-    v.push(("rightkit-logs", logs::probe));
-    v.push(("rightkit-mcp", mcp::probe));
-    v.push(("rightkit-models", models::probe));
-    v.push(("rightkit-motion", motion::probe));
-    v.push(("rightkit-oauth", oauth::probe));
-    v.push(("rightkit-ocr", ocr::probe));
-    v.push(("rightkit-onnx", onnx::probe));
-    v.push(("rightkit-overlay", overlay::probe));
-    #[cfg(windows)]
-    v.push(("rightkit-overlay-win", overlay_win::probe));
-    v.push(("rightkit-ownership", ownership::probe));
-    v.push(("rightkit-pdf", pdf::probe));
-    v.push(("rightkit-platform-rules", platform_rules::probe));
-    v.push(("rightkit-playback", playback::probe));
-    v.push(("rightkit-record", record::probe));
-    v.push(("rightkit-review", review::probe));
-    v.push(("rightkit-sandbox", sandbox::probe));
-    v.push(("rightkit-search", search::probe));
-    v.push(("rightkit-send", send::probe));
-    v.push(("rightkit-sidecar", sidecar::probe));
-    v.push(("rightkit-speech-client", speech_client::probe));
-    v.push(("rightkit-spend", spend::probe));
-    v.push(("rightkit-sync", sync::probe));
-    v.push(("rightkit-sync-keys", sync_keys::probe));
-    v.push(("rightkit-tauri-shell", tauri_shell::probe));
-    v.push(("rightkit-time", time::probe));
-    v.push(("rightkit-transcript", transcript::probe));
-    v.push(("rightkit-tts", tts::probe));
-    v.push(("rightkit-tts-qwen", tts_qwen::probe));
-    v.push(("rightkit-tts-qwen-sys", tts_qwen_sys::probe));
-    v.push(("rightkit-typeset", typeset::probe));
-    v.push(("rightkit-vad", vad::probe));
-    v.push(("rightkit-vault", vault::probe));
-    v.push(("rightkit-workflow", workflow::probe));
-    v
+    const ALL: &[(&str, Probe)] = &[
+        ("rightkit-agent-tools", agent_tools::probe),
+        ("rightkit-agents", agents::probe),
+        ("rightkit-align", align::probe),
+        #[cfg(target_os = "android")]
+        ("rightkit-android", android::probe),
+        ("rightkit-app-settings", app_settings::probe),
+        ("rightkit-asr", asr::probe),
+        ("rightkit-audio", audio::probe),
+        ("rightkit-automation", automation::probe),
+        ("rightkit-browser", browser::probe),
+        ("rightkit-cache", cache::probe),
+        ("rightkit-channel-memory", channel_memory::probe),
+        ("rightkit-child-process", child_process::probe),
+        ("rightkit-compose", compose::probe),
+        ("rightkit-contracts", contracts::probe),
+        ("rightkit-crash", crash::probe),
+        ("rightkit-credentials", credentials::probe),
+        ("rightkit-crypto", crypto::probe),
+        ("rightkit-daemon", daemon::probe),
+        ("rightkit-db", db::probe),
+        ("rightkit-device", device::probe),
+        ("rightkit-docs", docs::probe),
+        ("rightkit-embed", embed::probe),
+        ("rightkit-ffmpeg", ffmpeg::probe),
+        ("rightkit-file-watch", file_watch::probe),
+        ("rightkit-fs", fs::probe),
+        ("rightkit-fsindex", fsindex::probe),
+        ("rightkit-hooks", hooks::probe),
+        ("rightkit-hotkeys", hotkeys::probe),
+        ("rightkit-http", http::probe),
+        ("rightkit-identity", identity::probe),
+        ("rightkit-job-queue", job_queue::probe),
+        ("rightkit-license", license::probe),
+        ("rightkit-llm", llm::probe),
+        ("rightkit-logs", logs::probe),
+        ("rightkit-mcp", mcp::probe),
+        ("rightkit-models", models::probe),
+        ("rightkit-motion", motion::probe),
+        ("rightkit-oauth", oauth::probe),
+        ("rightkit-ocr", ocr::probe),
+        ("rightkit-onnx", onnx::probe),
+        ("rightkit-overlay", overlay::probe),
+        #[cfg(windows)]
+        ("rightkit-overlay-win", overlay_win::probe),
+        ("rightkit-ownership", ownership::probe),
+        ("rightkit-pdf", pdf::probe),
+        ("rightkit-platform-rules", platform_rules::probe),
+        ("rightkit-playback", playback::probe),
+        ("rightkit-record", record::probe),
+        ("rightkit-review", review::probe),
+        ("rightkit-sandbox", sandbox::probe),
+        ("rightkit-search", search::probe),
+        ("rightkit-send", send::probe),
+        ("rightkit-sidecar", sidecar::probe),
+        ("rightkit-speech-client", speech_client::probe),
+        ("rightkit-spend", spend::probe),
+        ("rightkit-sync", sync::probe),
+        ("rightkit-sync-keys", sync_keys::probe),
+        ("rightkit-tauri-shell", tauri_shell::probe),
+        ("rightkit-time", time::probe),
+        ("rightkit-transcript", transcript::probe),
+        ("rightkit-tts", tts::probe),
+        ("rightkit-tts-qwen", tts_qwen::probe),
+        ("rightkit-tts-qwen-sys", tts_qwen_sys::probe),
+        ("rightkit-typeset", typeset::probe),
+        ("rightkit-vad", vad::probe),
+        ("rightkit-vault", vault::probe),
+        ("rightkit-workflow", workflow::probe),
+    ];
+    ALL.to_vec()
 }
 
 /// A probe's error that starts with `host_missing:<need>:` means this host lacks something the crate needs (a model, a
