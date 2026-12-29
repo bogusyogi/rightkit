@@ -25,6 +25,17 @@ function parseTomlChecks(src) {
   });
 }
 
+test("the manifest suite can skip only exact source directories and the named preflight still reads them", () => {
+  const checks = parseTomlChecks(read(".gate.toml"));
+  const { reads } = checks.find((check) => check.id === "repository-manifest-contracts");
+  const source = checks.find((check) => check.id === "repository-preflight").reads;
+  for (const files of [reads, source]) assert.ok(files.includes("crates"));
+  const excluded = reads.filter((name) => name.startsWith("!"));
+  assert.ok(excluded.includes("!crates/rightkit-context-core/src"));
+  for (const name of excluded) assert.match(name, /^!crates\/rightkit-[a-z0-9-]+\/src$/);
+  assert.ok(!source.some((name) => name.startsWith("!crates/")));
+});
+
 test("the managed gate requires the full repository rules and declared CI inputs", () => {
   const checks = parseTomlChecks(read(".gate.toml"));
   const steps = checks.filter((step) => step.id === "repository-preflight");
