@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Requires `rightkit-asr` 0.7.0, which re-exports keyword spotting from `rightkit-kws`. Written without compiling.
+
 ## 0.3.5
 
 - Restored: Parakeet dictation drops `um` again (through `rightkit-asr` 0.6.2). Written without compiling.
