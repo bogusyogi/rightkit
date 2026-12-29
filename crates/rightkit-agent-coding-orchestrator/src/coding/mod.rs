@@ -1,15 +1,3 @@
-#![allow(
-    dead_code,
-    unused_variables,
-    unused_imports,
-    unused_mut,
-    clippy::too_many_arguments,
-    clippy::useless_conversion,
-    clippy::derivable_impls,
-    clippy::doc_lazy_continuation,
-    clippy::needless_range_loop
-)]
-
 //! `host_orchestration` — multi-agent coordination for the the host app engine.
 //!
 //! This crate provides the building blocks for orchestrating multiple agents:

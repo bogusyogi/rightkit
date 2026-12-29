@@ -2,6 +2,7 @@
 
 ## 0.6.1
 
+- Requires `rightkit-agent-orchestration` 0.4, `rightkit-evidence-application` 0.5 and `rightkit-github` 0.5. Not compiled.
 - Preserve untracked diffs and counts when an untracked file is edited again by checking Git index membership for `WorkspaceMutationKind::Modified` in `DaemonRunChangesSink::record_mutations`.
 - Prevent slice panics and zero-window loops in `/run-changes/diff-body` (`diff_body_checked`, which replaces `diff_body`): reject `window == 0` with `400 Bad Request`, bind cursors to `<rev>:<offset>` (signaling `409 Conflict` on revision change), clamp offsets, and use saturating addition.
 - Truncate multi-byte UTF-8 diffs at valid character boundaries (`floor_char_boundary`) in `RunChangeStore::inventory` and at the common storage boundary.

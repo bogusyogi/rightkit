@@ -180,7 +180,6 @@ pub fn create_voice_context(terms: &Value, prohibited: &Value, source: Option<&V
 #[error("contentId, text, approver, reason, and approvedAt are required")]
 pub struct TextLockError;
 
-#[allow(clippy::too_many_arguments)]
 pub fn create_text_lock(
     content_id: &str,
     text: &str,

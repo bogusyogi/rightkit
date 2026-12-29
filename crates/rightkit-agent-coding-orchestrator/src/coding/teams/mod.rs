@@ -2,7 +2,7 @@
 //!
 //! `ADAPT_TO_RUST` from cline `apps/cli/src/utils/team-command.ts`. The
 //! donor's `/team` command spawns a **peer** team of agents (`enableAgentTeams`
-//! + `createTeamName`) that coordinates across independent sessions/processes
+//! and `createTeamName`) that coordinates across independent sessions/processes
 //! — distinct from the host app's existing parent-child subagent dispatch
 //! (`crate::coding::spawn`, `rightkit_agent_coding_tools::TeamDirectory`) where
 //! one process owns and blocks on its children.

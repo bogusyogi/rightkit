@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::result_large_err)] // errors carry structured diagnostic context (field, unit, evidence) by design
 //! Execution contracts and controls, inventories, host adapters and platform release layers.
 //! `rightkit-agent-orchestration` re-exports every module here under the same name.
 

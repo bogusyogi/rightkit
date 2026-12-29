@@ -504,15 +504,15 @@ fn personalized_pagerank(sources: &[RepositoryMapSource], term_scores: &[f64]) -
     // directions and erase the "who is depended upon" signal PageRank needs.
     let mut edges: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
     let mut out_weight = vec![0.0f64; n];
-    for definer in 0..n {
-        if defs[definer].is_empty() {
+    for (definer, defined) in defs.iter().enumerate() {
+        if defined.is_empty() {
             continue;
         }
         for referencer in 0..n {
             if definer == referencer {
                 continue;
             }
-            let weight = defs[definer].intersection(&tokens[referencer]).count() as f64;
+            let weight = defined.intersection(&tokens[referencer]).count() as f64;
             if weight > 0.0 {
                 edges[referencer].push((definer, weight));
                 out_weight[referencer] += weight;

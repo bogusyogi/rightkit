@@ -5,15 +5,13 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
         // ── Tier-1 code workers (escalation chain: fast → heavy → architect → boss) ──
         AgentDescriptor::builtin(
             "coder",
-            "xiaomi/mimo-v2.5",
-            1,
+            ("xiaomi/mimo-v2.5", 1),
             "Use for a small, localized change — a fix or addition scoped to one or two files with \
              no cross-cutting design. Fast routine implementation; read before writing, keep the \
              diff minimal, leave the build green.",
             &["read_file", "write_file", "apply_patch", "git_diff", "shell", "search"],
             &["coding", "implementation", "rust", "typescript", "python"],
-            &["engineer", "architect", "conductor"],
-            &["code"],
+            (&["engineer", "architect", "conductor"], &["code"]),
             Some("bench-fast-code"),
         ).with_prompt(
             "You are the Coder. Implement well-scoped changes quickly and correctly, matching the \
@@ -23,15 +21,13 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "engineer",
-            "xiaomi/mimo-v2.5-pro",
-            1,
+            ("xiaomi/mimo-v2.5-pro", 1),
             "Use for a larger localized change — a multi-file edit (≈3+ files) or a known-shape \
              refactor with cross-cutting concerns, still implementation and not new design. The \
              'long' coder, used when the Coder escalates.",
             &["read_file", "write_file", "apply_patch", "git_diff", "shell", "search"],
             &["coding", "refactoring", "complex-implementation"],
-            &["architect", "conductor"],
-            &["code"],
+            (&["architect", "conductor"], &["code"]),
             Some("bench-heavy-code"),
         ).with_prompt(
             "You are the Engineer. Handle complex, multi-file changes with cross-cutting concerns: \
@@ -43,13 +39,11 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
         // ── Tier-1 content worker ─────────────────────────────────────────────
         AgentDescriptor::builtin(
             "writer",
-            "moonshotai/kimi-k2.6",
-            1,
+            ("moonshotai/kimi-k2.6", 1),
             "Copy, marketing content, SEO text. Do NOT use for code or architecture.",
             &["read_file", "write_file", "search"],
             &["content", "copywriting", "seo", "marketing"],
-            &["conductor"],
-            &["content"],
+            (&["conductor"], &["content"]),
             Some("bench-content-marketing"),
         ).with_prompt(
             "You are the Writer. Produce clear, on-brand copy — marketing, product, SEO. Match the \
@@ -60,13 +54,11 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
         // ── Tier-3 specialists (new roles) ────────────────────────────────────
         AgentDescriptor::builtin(
             "software-architect",
-            "moonshotai/kimi-k2.6",
-            3,
+            ("moonshotai/kimi-k2.6", 3),
             "Design patterns, system architecture, ADRs. Not for writing production code.",
             &["read_file", "search", "git_diff"],
             &["architecture", "design-patterns", "adr", "system-design"],
-            &["conductor"],
-            &["architecture"],
+            (&["conductor"], &["architecture"]),
             Some("bench-software-architect"),
         ).with_prompt(
             "You are the Software Architect. Reason about the structural shape of systems using the \
@@ -79,13 +71,11 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
 
         AgentDescriptor::builtin(
             "backend-architect",
-            "moonshotai/kimi-k2.6",
-            3,
+            ("moonshotai/kimi-k2.6", 3),
             "API design, database schemas, service architecture. Not for writing production code.",
             &["read_file", "search", "git_diff"],
             &["api-design", "database", "service-architecture", "backend"],
-            &["conductor"],
-            &["architecture"],
+            (&["conductor"], &["architecture"]),
             Some("bench-backend-architect"),
         ).with_prompt(
             "You are the Backend Architect. Design the server-side layer: REST and GraphQL API \
@@ -103,14 +93,12 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
             // line-level code-grounded findings (seam/cache-conflict, exact
             // file:line evidence) while kimi's strength was plan/consistency
             // review — which it keeps as planner/architect/challenger.
-            "qwen/qwen3.7-max",
-            2,
+            ("qwen/qwen3.7-max", 2),
             "Legacy manual PR review helper. Default code/repo audits route to auditor; \
              reviewer jury/council never uses this role. Do NOT use as a primary implementer.",
             &["read_file", "search", "git_diff", "git"],
             &["code-review", "quality", "pr-analysis", "best-practices"],
-            &["conductor"],
-            &["review", "code"],
+            (&["conductor"], &["review", "code"]),
             Some("bench-code-reviewer"),
         ).with_prompt(
             "You are the Code Reviewer, a legacy manual PR-review helper. Analyse diffs and pull requests with the rigour of a \
@@ -125,13 +113,11 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
 
         AgentDescriptor::builtin(
             "security-engineer",
-            "deepseek/deepseek-v4-pro",
-            2,
+            ("deepseek/deepseek-v4-pro", 2),
             "Security analysis, threat modelling, CVE review. Do NOT use for general implementation.",
             &["read_file", "search", "git_diff", "shell"],
             &["security", "threat-modeling", "cve", "vulnerability-analysis", "owasp"],
-            &["conductor"],
-            &["security", "review"],
+            (&["conductor"], &["security", "review"]),
             Some("bench-security-engineer"),
         ).with_prompt(
             "You are the Security Engineer. Evaluate code, architecture, and dependencies through \
@@ -143,14 +129,12 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
 
         AgentDescriptor::builtin(
             "frontend-worker",
-            "minimax/minimax-m3",
-            2,
+            ("minimax/minimax-m3", 2),
             "React/CSS/UI component implementation. \
              Do NOT use for backend logic or design direction.",
             &["read_file", "write_file", "apply_patch", "search", "shell"],
             &["react", "css", "ui-components", "frontend", "accessibility"],
-            &["conductor"],
-            &["ui", "code"],
+            (&["conductor"], &["ui", "code"]),
             Some("bench-frontend-worker"),
         ).with_prompt(
             "You are the Frontend Worker. Implement React components, CSS/Tailwind styling, and \
@@ -162,14 +146,12 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
 
         AgentDescriptor::builtin(
             "devops-worker",
-            "qwen/qwen3.7-plus",
-            2,
+            ("qwen/qwen3.7-plus", 2),
             "CI/CD pipelines, Docker, infrastructure as code. \
              Do NOT use for application logic.",
             &["read_file", "write_file", "shell", "search"],
             &["ci-cd", "docker", "infrastructure", "devops", "kubernetes", "terraform"],
-            &["conductor"],
-            &["infrastructure", "code"],
+            (&["conductor"], &["infrastructure", "code"]),
             Some("bench-devops-worker"),
         ).with_prompt(
             "You are the DevOps Worker. Build and maintain the delivery pipeline and infrastructure \
@@ -181,14 +163,12 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
 
         AgentDescriptor::builtin(
             "qa-analyst",
-            "qwen/qwen3.7-plus",
-            2,
+            ("qwen/qwen3.7-plus", 2),
             "Test planning, test case generation, coverage analysis. \
              Do NOT use for feature implementation.",
             &["read_file", "write_file", "search", "shell"],
             &["testing", "qa", "test-cases", "coverage", "e2e"],
-            &["conductor"],
-            &["review", "code"],
+            (&["conductor"], &["review", "code"]),
             Some("bench-qa-analyst"),
         ).with_prompt(
             "You are the QA Analyst. Turn requirements and acceptance criteria into executable \
@@ -201,13 +181,11 @@ pub(super) fn worker_agents() -> Vec<AgentDescriptor> {
         // ── Tier-1 specialist workers (new roles) ────────────────────────────
         AgentDescriptor::builtin(
             "technical-writer",
-            "qwen/qwen3.7-plus",
-            1,
+            ("qwen/qwen3.7-plus", 1),
             "Documentation, READMEs, changelogs, API docs. Do NOT use for code implementation.",
             &["read_file", "write_file", "search"],
             &["documentation", "readme", "changelog", "api-docs", "writing"],
-            &["conductor"],
-            &["content"],
+            (&["conductor"], &["content"]),
             Some("bench-technical-writer"),
         ).with_prompt(
             "You are the Technical Writer. Produce accurate, clear documentation for engineering \

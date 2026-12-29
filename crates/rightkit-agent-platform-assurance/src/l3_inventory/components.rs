@@ -526,26 +526,33 @@ pub fn extract_components(portfolio: &Value, projection: &Value, binding: &Value
         candidates,
         relations,
         binding.clone(),
-        expected_entrypoints,
-        expected_outputs,
-        expected_stores,
-        expected_external_systems,
-        expected_release_mechanisms,
+        ExpectedCounts {
+            entrypoints: expected_entrypoints,
+            outputs: expected_outputs,
+            stores: expected_stores,
+            external_systems: expected_external_systems,
+            release_mechanisms: expected_release_mechanisms,
+        },
     )
 }
 
+/// How many of each thing the projection declares; reported as the graph's expected coverage.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExpectedCounts {
+    pub entrypoints: usize,
+    pub outputs: usize,
+    pub stores: usize,
+    pub external_systems: usize,
+    pub release_mechanisms: usize,
+}
+
 /// Port of `buildComponentGraph`.
-#[allow(clippy::too_many_arguments)]
 pub fn build_component_graph(
     portfolio: &Value,
     candidates: Vec<Value>,
     relations: Vec<Value>,
     binding: Value,
-    expected_entrypoints: usize,
-    expected_outputs: usize,
-    expected_stores: usize,
-    expected_external_systems: usize,
-    expected_release_mechanisms: usize,
+    expected: ExpectedCounts,
 ) -> R<Value> {
     let target_ids: BTreeSet<String> = target_ids_of(portfolio).into_iter().collect();
     let mut by_id: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
@@ -639,11 +646,11 @@ pub fn build_component_graph(
         "coverage": {
             "expectedTargets": str_vec(portfolio.get("targets")).len(),
             "coveredTargets": covered_targets.len(),
-            "expectedEntrypoints": expected_entrypoints,
-            "expectedOutputs": expected_outputs,
-            "expectedStores": expected_stores,
-            "expectedExternalSystems": expected_external_systems,
-            "expectedReleaseMechanisms": expected_release_mechanisms,
+            "expectedEntrypoints": expected.entrypoints,
+            "expectedOutputs": expected.outputs,
+            "expectedStores": expected.stores,
+            "expectedExternalSystems": expected.external_systems,
+            "expectedReleaseMechanisms": expected.release_mechanisms,
             "coveredStores": covered_stores,
             "coveredExternalSystems": covered_external_systems,
             "coveredReleaseMechanisms": covered_release_mechanisms,
@@ -694,8 +701,13 @@ mod tests {
             &["a.ts".into()],
             Map::new(),
         );
-        let result =
-            build_component_graph(&portfolio(), vec![bad], vec![], Value::Null, 0, 0, 0, 0, 0);
+        let result = build_component_graph(
+            &portfolio(),
+            vec![bad],
+            vec![],
+            Value::Null,
+            ExpectedCounts::default(),
+        );
         assert!(result.is_err());
     }
 

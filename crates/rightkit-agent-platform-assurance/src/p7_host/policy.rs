@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 // ---- accepted-risk.mjs ----
 
-#[allow(clippy::too_many_arguments)]
 pub fn accepted_risk(
     subject_kind: &str,
     subject_id: &str,
@@ -270,15 +269,17 @@ pub fn classify_lineage(input: &LineageInput) -> &'static str {
 
 // ---- org/index.mjs ----
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "ported one-to-one from the JS organizationPolicy constructor, whose positional shape callers keep"
-)]
+/// The signed identity of an organization policy.
+#[derive(Debug, Clone, Copy)]
+pub struct PolicySeal<'a> {
+    pub version: &'a Value,
+    pub digest: &'a Value,
+    pub signature: &'a Value,
+}
+
 pub fn organization_policy(
     id: &str,
-    version: &Value,
-    digest: &Value,
-    signature: &Value,
+    seal: PolicySeal<'_>,
     rollout: &str,
     required_providers: &[String],
     thresholds: &Value,
@@ -293,9 +294,9 @@ pub fn organization_policy(
         "schemaVersion": 1,
         "kind": "legion-organization-policy",
         "id": id,
-        "version": version,
-        "digest": digest,
-        "signature": signature,
+        "version": seal.version,
+        "digest": seal.digest,
+        "signature": seal.signature,
         "rollout": rollout,
         "requiredProviders": providers,
         "thresholds": thresholds,
