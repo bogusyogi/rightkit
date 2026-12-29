@@ -193,6 +193,12 @@ features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 
+[workspace.rightkit-daemon-remote]
+features = "remote,relay"
+
+[workspace.rightkit-pipeline]
+features = "channel-recipe"
+
 [workspace.rightkit-password-vault]
 features = "engine,os-keystore,broker,client,protected-unlock,root-key,record-store-libtomcrypt"
 # Other apps ship without record-store by default: keep one run with that feature off.
