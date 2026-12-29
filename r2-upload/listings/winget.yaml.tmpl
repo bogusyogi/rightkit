@@ -1,0 +1,26 @@
+{{define "head"}}# yaml-language-server: $schema=https://aka.ms/winget-manifest.{{.Kind}}.1.28.0.schema.json
+
+PackageIdentifier: {{.Config.Winget.ID}}
+PackageVersion: {{.Version}}
+{{end}}
+{{- define "tail"}}ManifestType: {{.Kind}}
+ManifestVersion: 1.28.0
+{{end}}
+{{- define "version"}}{{template "head" .}}DefaultLocale: en-US
+{{template "tail" .}}{{end}}
+{{- define "installer"}}{{template "head" .}}InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+Installers:
+- Architecture: {{.Config.Winget.Processor}}
+  InstallerUrl: {{.File.URL}}
+  InstallerSha256: {{.File.SHA256}}
+{{template "tail" .}}{{end}}
+{{- define "defaultLocale"}}{{template "head" .}}PackageLocale: en-US
+Publisher: "{{.Config.Publisher}}"
+PackageName: "{{.Config.Name}}"
+PackageUrl: {{.Config.Homepage}}
+License: "{{.Config.License}}"
+ShortDescription: "{{.Config.Description}}"
+ReleaseNotesUrl: https://github.com/{{.Config.Repository}}/releases/tag/v{{.Version}}
+{{template "tail" .}}{{end}}

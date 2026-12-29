@@ -33,7 +33,7 @@ type Service struct {
 func NewService() *Service {
 	client := &http.Client{CheckRedirect: followGitHub}
 	return &Service{Client: client, R2: "https://" + account + ".r2.cloudflarestorage.com", Cloudflare: "https://api.cloudflare.com/client/v4",
-		API: apiOrigin, Public: publicBase, GitHub: gitHub, GH: runGH, Token: ReadToken, Wait: time.Sleep}
+		API: apiOrigin, Public: publicBase, GitHub: gitHub, GH: RunGH, Token: ReadToken, Wait: time.Sleep}
 }
 
 // Result says what is, or would be, uploaded.

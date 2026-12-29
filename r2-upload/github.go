@@ -262,8 +262,8 @@ func followGitHub(request *http.Request, via []*http.Request) error {
 	return errors.New("unexpected redirect")
 }
 
-// runGH runs GitHub's own tool with the sign-in this machine has. A CI job sets GH_TOKEN.
-func runGH(args ...string) ([]byte, error) {
+// RunGH runs GitHub's own tool with the sign-in this machine has. A CI job sets GH_TOKEN.
+func RunGH(args ...string) ([]byte, error) {
 	command := exec.Command("gh", args...)
 	var problem bytes.Buffer
 	command.Stderr = &problem
