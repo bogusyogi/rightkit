@@ -1,9 +1,9 @@
 //! Private tester entry. The shipped binary has no route into this program.
 use rightkit_credentials::{Config, Namespace, Store};
-use rightkit_daemon::mode;
 use rightkit_fs::app_dirs::{AppDirs, AppId, Options};
+use rightkit_roots::mode;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const BUNDLE: &str = "app.rightsuite.rightapp";
 const MARKER: &str = ".rightapp-qa-run";
@@ -132,10 +132,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--qa-restore") if args.len() == 1 => {
-            println!(r#"{"mode":"isolated","restore_required":false,"pending":false}"#);
+            println!(r#"{{"mode":"isolated","restore_required":false,"pending":false}}"#);
         }
         Some("--qa-restart") if args.len() == 1 => {
-            println!(r#"{"restart":true}"#);
+            println!(r#"{{"restart":true}}"#);
         }
         Some("--qa-info") if args.len() == 1 => {
             let (root, owners) = roots().unwrap_or_else(|e| refuse(e));

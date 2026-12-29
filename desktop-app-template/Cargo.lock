@@ -3336,10 +3336,10 @@ dependencies = [
  "rightapp-engine",
  "rightapp-protocol",
  "rightkit-credentials",
- "rightkit-daemon",
  "rightkit-fs",
  "rightkit-instance",
  "rightkit-qa-host",
+ "rightkit-roots",
  "serde_json",
  "tauri",
 ]
@@ -3361,9 +3361,9 @@ dependencies = [
 name = "rightapp-protocol"
 version = "0.1.0"
 dependencies = [
- "rightkit-daemon",
  "rightkit-fs",
  "rightkit-job-queue",
+ "rightkit-roots",
 ]
 
 [[package]]

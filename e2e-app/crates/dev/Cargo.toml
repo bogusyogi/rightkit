@@ -9,7 +9,7 @@ publish = false
 rke2e = { path = "../../src-tauri", features = ["custom-protocol", "separate-engine"] }
 rke2e-protocol = { path = "../protocol" }
 rightkit-qa-host = { path = "../../../crates/rightkit-qa-host", version = "0.4.0" }
-rightkit-daemon = { path = "../../../crates/rightkit-daemon" }
+rightkit-roots = { path = "../../../crates/rightkit-roots" }
 rightkit-tauri-shell = { path = "../../../crates/rightkit-tauri-shell" }
 rightkit-credentials = { path = "../../../crates/rightkit-credentials" }
 tauri = { version = "2" }

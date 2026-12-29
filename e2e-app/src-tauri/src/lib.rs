@@ -2,7 +2,7 @@
 //! instance, tray and menu hooks, the renderer log commands). `rightkit-job-queue` supervises the
 //! `rke2e-engine` sidecar: restart budget, per-call deadline, no replay of a timed-out call. The product's
 //! work lives in `crates/engine` behind the rightkit-job-queue contract. The data root comes from
-//! `rke2e_protocol::app_data_root`, which goes through `rightkit_daemon::mode` (nothing in the environment
+//! `rke2e_protocol::app_data_root`, which goes through `rightkit_roots::mode` (nothing in the environment
 //! can move it in a release build). `services` registers the settings, legal-receipt, licence and HTTP owners under
 //! the shell's host caller policy.
 

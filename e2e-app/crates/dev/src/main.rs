@@ -8,7 +8,7 @@ struct Fixture;
 const BUNDLE: &str = "app.rightsuite.rke2e";
 
 fn app_dir() -> PathBuf {
-    let roots = rightkit_daemon::mode::roots(&rke2e_protocol::APP, rke2e_protocol::init())
+    let roots = rightkit_roots::mode::roots(&rke2e_protocol::APP, rke2e_protocol::init())
         .expect("resolve RkE2E data roots");
     roots.app_dir
 }

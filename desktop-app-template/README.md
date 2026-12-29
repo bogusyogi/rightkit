@@ -85,7 +85,7 @@ Journeys J-002 and J-003 drive the first run (gate, receipt, settings, relaunch)
 ## Data root
 
 `rightapp_protocol::app_data_root()` resolves the shipped app's directory through
-`rightkit_daemon::mode`. The shell keeps window state under `shell/`, logs under
+`rightkit_roots::mode`. The shell keeps window state under `shell/`, logs under
 `logs/` and crash reports under `crashes/`. The engine keeps its own files beside
 them. The private entry supplies a separate root and credential namespace to both
 the shell and its engine.

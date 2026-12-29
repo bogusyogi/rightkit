@@ -42,7 +42,7 @@ rightkit-credentials = "=0.5.12"
 # M3 engine supervision: EngineSupervisor over the owned sidecar (restart budget, per-call deadline, no replay).
 rightkit-job-queue = { version = "=0.6.2", default-features = false, features = ["supervisor"] }
 rightkit-child-process = "=0.5.23"
-# M6 the release-or-test decision (rightkit_daemon::mode) is reached through rightapp-protocol; M8 safe file writes likewise.
+# M6 the release-or-test decision (rightkit_roots::mode) is reached through rightapp-protocol; M8 safe file writes likewise.
 rightkit-daemon = "=0.9.5"
 rightkit-fs = { version = "=0.5.5", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # M16 crash reporting: the window host installs the process hook first thing.

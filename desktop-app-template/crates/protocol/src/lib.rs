@@ -4,7 +4,7 @@
 //! private data root that the shell and the engine both resolve.
 use std::path::PathBuf;
 
-use rightkit_daemon::mode::{self, AppId, Mode};
+use rightkit_roots::mode::{self, AppId, Mode};
 
 pub use rightkit_job_queue::{JobError, JobResult};
 
@@ -14,7 +14,7 @@ pub const ENGINE_NAME: &str = "rightapp-engine";
 pub const METHOD_ECHO: &str = "echo";
 /// Job kind for domain work submitted through `job.submit`. `echo` is the template's only kind.
 pub const JOB_KIND_ECHO: &str = "echo";
-/// This app's identity for `rightkit_daemon::mode`: the binding key and the folder name under the suite.
+/// This app's identity for `rightkit_roots::mode`: the binding key and the folder name under the suite.
 pub const APP: AppId = AppId::new("rightapp");
 
 /// The release-or-test decision, made once per process. Every binary of the app reaches it before it opens a
