@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/bogusyogi/rightkit/r2-upload/internal/archive"
 )
@@ -141,6 +142,9 @@ func scanFile(path string, depth int) (int, error) {
 		return inFolder(func(dir string) error { return archive.Gzip(file, dir) }, depth)
 	case !isProgram(head):
 		lower := strings.ToLower(path)
+		if filepath.Ext(lower) == ".exe" && bytes.HasPrefix(head, []byte("#!")) {
+			return 0, scanScript(file)
+		}
 		switch filepath.Ext(lower) {
 		case ".msix", ".msixbundle", ".appx", ".appxbundle", ".zip", ".dmg", ".tgz", ".exe", ".dll":
 			return 0, errors.New("cannot be opened to check for QA code")
@@ -177,6 +181,21 @@ func isProgram(head []byte) bool {
 		}
 	}
 	return false
+}
+
+// scanScript reads a shell script that carries a program's name, because its host starts the same name on every system.
+// It is taken only when all of it is plain text, so nothing can be packed behind the first line.
+func scanScript(file io.Reader) error {
+	const limit = 64 << 10
+	text, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return err
+	}
+	if len(text) > limit || bytes.IndexByte(text, 0) >= 0 || !utf8.Valid(text) {
+		return errors.New("cannot be opened to check for QA code")
+	}
+	_, err = scanProgram(bytes.NewReader(text))
+	return err
 }
 
 // scanProgram refuses QA code in one program, and says whether the program is an NSIS installer.

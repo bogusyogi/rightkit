@@ -22,8 +22,8 @@ The public-repository guard rejects private forks.
 
 | File | Role |
 |---|---|
-| `.rightgit.json` | right-git manifest: `rust-hybrid` profile, `ci` lane, runners `xcode-27` and `windows-2025` |
-| `.github/workflows/ci.yml` | Hand-owned sharded workflow (see "Sharded CI"); no longer rendered by `right-git sync` |
+| `.rightgit.json` | repository manifest the build policy and the source rules read: `rust-hybrid` profile, `ci` lane, runners `xcode-27` and `windows-2025` |
+| `.github/workflows/ci.yml` | Hand-owned sharded workflow (see "Sharded CI") |
 | `.github/workflows/ci-closure.yml` | Dependent closure of a tree about to merge (see "Closure") |
 | `.github/actions/rk-setup/action.yml` | Shared job setup: Node, pnpm install, Rust toolchain and per-shard Rust cache |
 | `scripts/gate.sh` | Thin caller for the gate (runs the best-effort dependency graphs first) |

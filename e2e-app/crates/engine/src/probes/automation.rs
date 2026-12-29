@@ -361,7 +361,7 @@ fn drive(
         format!("a second holder got the lease: {rival:?}")
     })?;
     ensure(
-        matches!(&unfenced, Err(_)) || matches!(&unfenced, Ok(o) if !o.done()),
+        unfenced.is_err() || matches!(&unfenced, Ok(o) if !o.done()),
         || "an input without a fence ran while the app was leased".into(),
     )?;
     ensure(

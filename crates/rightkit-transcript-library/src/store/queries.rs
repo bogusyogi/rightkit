@@ -14,9 +14,25 @@ use rightkit_db::rusqlite;
 // the default load and on the common outcome-only tab switches, so those hit
 // the `idx_outcome_delivered` index for both the filter and the `ORDER BY
 // delivered_at_ms DESC` and never touch `record_json` at all.
-// The search reads the words only, like `record_matches`: the whole record also holds its field
-// names, and "Delete all" on a search for "name" would then take every row.
+// The search reads the whole record, app name included, like `query_records`. The two word
+// clauses find quotes and line breaks, which `record_json` stores escaped.
 pub(super) const HISTORY_FILTER_SQL: &str = r#"
+WHERE (?1 = ''
+    OR lower(record_json) LIKE ?2 ESCAPE '\'
+    OR lower(json_extract(record_json, '$.transcript')) LIKE ?2 ESCAPE '\'
+    OR lower(json_extract(record_json, '$.raw_transcript')) LIKE ?2 ESCAPE '\')
+  AND (?3 IS NULL OR delivered_at_ms >= ?3)
+  AND (?4 IS NULL OR delivered_at_ms < ?4)
+  AND (?5 = '' OR app_name = lower(?5))
+  AND CASE WHEN ?6 = 1
+    THEN outcome_kind = 'cancelled'
+    ELSE outcome_kind NOT IN ('cancelled', 'draft')
+  END
+"#;
+
+// A bulk delete reads the words only, like `record_matches`: the whole record also holds its field
+// names, and "Delete all" on a search for "name" would then take every row.
+pub(super) const HISTORY_DELETE_SQL: &str = r#"
 WHERE (?1 = ''
     OR lower(json_extract(record_json, '$.transcript')) LIKE ?2 ESCAPE '\'
     OR lower(json_extract(record_json, '$.raw_transcript')) LIKE ?2 ESCAPE '\')

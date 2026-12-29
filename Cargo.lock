@@ -11551,7 +11551,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -11801,7 +11801,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "half",
  "hound",
@@ -12267,7 +12267,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-content-views"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "block2",
  "objc2",
@@ -12686,7 +12686,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-command-host"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "cc",
  "chrono",
@@ -12764,7 +12764,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "cc",
  "half",
@@ -12836,7 +12836,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -14590,7 +14590,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "cairo-rs",
@@ -15450,7 +15450,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-transcript-library"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "http",
  "rightkit-db",

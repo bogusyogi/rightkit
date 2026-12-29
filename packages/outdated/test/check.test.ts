@@ -136,35 +136,28 @@ let package = Package(
 });
 
 describe("rightkit source", () => {
-  it("compares the registry section of the versions file and reads drift only for right-git repos", async () => {
+  it("compares the registry section of the versions file with the registry", async () => {
     const repo = mkRepo({
-      "versions/pins.json": { npm: { "@rightkit/ci": "0.2.0", "@rightkit/release": "0.2.151" }, stagedNpm: {} },
+      "versions/pins.json": { npm: { "@rightkit/config": "0.2.0", "@rightkit/release": "0.2.151" }, stagedNpm: {} },
     });
     const { fetch, calls } = mockFetch({
-      "https://registry.npmjs.org/%40rightkit%2Fci/latest": { version: "0.2.37" },
+      "https://registry.npmjs.org/%40rightkit%2Fconfig/latest": { version: "0.2.37" },
       "https://registry.npmjs.org/%40rightkit%2Frelease/latest": { version: "0.2.151" },
     });
-    const drift = async () => ({ ok: true, driftDetected: true, visibility: { allowed: true }, errors: [] });
     const m = manifest([{ kind: "rightkit", versions: "versions/pins.json" }]) as never;
-
-    const without = await checkSources(repo, m, { fetch, drift });
-    expect(without.map((e) => [e.name, e.status])).toEqual([
-      ["@rightkit/ci", "outdated"],
+    const entries = await checkSources(repo, m, { fetch });
+    expect(entries.map((e) => [e.name, e.status])).toEqual([
+      ["@rightkit/config", "outdated"],
       ["@rightkit/release", "current"],
     ]);
     expect(calls).toHaveLength(2);
-
-    fs.writeFileSync(path.join(repo, ".rightgit.json"), "{}");
-    const withDrift = await checkSources(repo, m, { fetch, drift });
-    const workflows = withDrift.find((e) => e.name === "rightgit-workflows");
-    expect(workflows).toMatchObject({ status: "outdated", kind: "rightkit" });
   });
 
   it("reads registry.npm of the default versions file", async () => {
-    const repo = mkRepo({ "ci/published-versions.json": { schema: 3, registry: { npm: { "@rightkit/ci": "0.2.0" }, cargo: {} } } });
-    const { fetch } = mockFetch({ "https://registry.npmjs.org/%40rightkit%2Fci/latest": { version: "0.2.0" } });
+    const repo = mkRepo({ "ci/published-versions.json": { schema: 3, registry: { npm: { "@rightkit/config": "0.2.0" }, cargo: {} } } });
+    const { fetch } = mockFetch({ "https://registry.npmjs.org/%40rightkit%2Fconfig/latest": { version: "0.2.0" } });
     const entries = await checkSources(repo, manifest([{ kind: "rightkit" }]) as never, { fetch });
-    expect(entries.map((e) => [e.name, e.status])).toEqual([["@rightkit/ci", "current"]]);
+    expect(entries.map((e) => [e.name, e.status])).toEqual([["@rightkit/config", "current"]]);
   });
 
   it("reports a missing registry section as a source error", async () => {

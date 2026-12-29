@@ -15,7 +15,9 @@
 
 use self::legacy_json_migration::migrate_legacy_json_if_present;
 use self::migrations::initialize_schema;
-use self::queries::{row_to_record, sql_filter_values, sqlite_i64_ms, HISTORY_FILTER_SQL};
+use self::queries::{
+    row_to_record, sql_filter_values, sqlite_i64_ms, HISTORY_DELETE_SQL, HISTORY_FILTER_SQL,
+};
 use crate::delivery::DeliveryRecord;
 use crate::history::{
     history_target_label, record_matches, trim_records, HistoryError, HistoryFilter, HistoryPage,
@@ -509,7 +511,7 @@ impl<C: HistoryConnection> HistoryStore for DeliveryHistoryStore<C> {
                 .map_err(|e| HistoryError::new(format!("begin filtered delete: {e}")))?;
             let deleted = tx
                 .execute(
-                    &format!("DELETE FROM delivery_history {HISTORY_FILTER_SQL}"),
+                    &format!("DELETE FROM delivery_history {HISTORY_DELETE_SQL}"),
                     rusqlite::params![
                         search,
                         search_pattern,

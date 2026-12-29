@@ -20,7 +20,7 @@ pub fn start<R: Runtime>(
     signed_apps: Arc<Vec<SignedApp>>,
     parts: owner::OwnerParts,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let suite = match Suite::resolve() {
+    let suite = match super::session::suite(owner) {
         Ok(suite) => suite,
         Err(e) if owner.is_none() => {
             eprintln!("rightkit-control: the public door of {app} did not start: {e}");
