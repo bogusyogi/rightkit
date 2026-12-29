@@ -550,47 +550,6 @@ pub(super) fn record_http_rejection(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn record_external_or_500(
-    store: &MemoryStore,
-    context: &MemoryEventContext,
-    operation: &str,
-    stage: ExternalLifecycleStage,
-    status: &str,
-    reason_code: &str,
-    memory_id: Option<&str>,
-    scope_id: Option<&str>,
-    artifact_family: &str,
-    producer: &str,
-    quantity: usize,
-) -> Option<(u16, String)> {
-    store
-        .record_external_lifecycle(
-            context,
-            operation,
-            crate::store::ExternalOutcome {
-                stage,
-                status,
-                reason_code,
-            },
-            crate::store::ExternalRecord {
-                memory_id,
-                scope_id,
-                artifact_family,
-                producer,
-            },
-            quantity,
-        )
-        .err()
-        .map(|_| {
-            (
-                500,
-                serde_json::json!({ "error": "external lifecycle accounting unavailable" })
-                    .to_string(),
-            )
-        })
-}
-
 pub(super) fn observation_catalog() -> Option<crate::catalog::ContextCatalog> {
     let path = match RESIDENT_CATALOG_PATH.get() {
         Some(path) => path.clone(),

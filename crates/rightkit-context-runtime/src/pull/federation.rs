@@ -29,23 +29,24 @@ mod dispatch;
 mod native_packet;
 pub use dispatch::{
     hook_mode_federate, hook_mode_federate_authorized, hook_mode_federate_with_observation,
-    native_route_response, native_route_response_with_store, run_federate,
+    native_route_response, native_route_response_with_store, publication_fence_for_observations,
 };
-use dispatch::{packet_protected_blocks, publication_grant_observation, request_root};
+use dispatch::{
+    packet_protected_blocks, publication_grant_lookup, publication_grant_observation, request_root,
+    run_federate_value,
+};
 use native_packet::{
-    admitted_publication_grant_until, collect_native_receipts, current_loaded_context,
-    federation_timeout_refusal, final_requirement_evidence_map, host_context_epoch,
-    merge_bm10_accounting, merge_native_receipts, native_request, native_request_with_h8,
-    negotiated_consumer_resolvers, planner_authored_sufficiency_contract,
-    post_fusion_publication_fence_until, publication_catalog, push_policy_for_request,
-    request_time_refusal, sha256_digest,
+    collect_native_receipts, current_loaded_context, federation_timeout_refusal,
+    final_requirement_evidence_map, host_context_epoch, merge_bm10_accounting,
+    merge_native_receipts, native_request, native_request_with_h8, negotiated_consumer_resolvers,
+    planner_authored_sufficiency_contract, post_fusion_publication_fence_until,
+    push_policy_for_request, request_time_refusal, sha256_digest,
 };
 pub use native_packet::{
     envelope_from_ccs, fence_packet_emission, memory_candidates_payload,
     memory_candidates_payload_for_descriptor, memory_candidates_payload_for_descriptor_cancellable,
     memory_candidates_payload_for_descriptor_cancellable_with_temporal,
     memory_candidates_payload_for_descriptor_lexical, native_response_to_ccs,
-    publication_fence_for_observations,
 };
 
 const COMPACTION_DECISION_LEASE_MS: u64 = 30_000;
@@ -104,6 +105,70 @@ impl From<String> for NativeRouteError {
     fn from(error: String) -> Self {
         Self::Internal(error)
     }
+}
+
+/// Run native federation end-to-end and emit its final planner envelope.
+#[allow(clippy::too_many_arguments)]
+pub fn run_federate(
+    task: String,
+    repo: PathBuf,
+    max_tokens: usize,
+    packet_char_budget_override: Option<usize>,
+    packet_char_budget_model: Option<String>,
+    client: String,
+    session: Option<String>,
+    anchors: Vec<String>,
+    scope_grant_id: Option<String>,
+    federation_script: Option<PathBuf>,
+    accepted_receipt_versions: Vec<u32>,
+) -> Result<(), String> {
+    // Kept for V1 CLI call compatibility; native execution never consults it.
+    let _ = federation_script;
+    // Explicit one-shot federate is not latency-bound like an inline editor
+    // request: with the Hub off it must cold-build the Blueprint generation
+    // during freshness binding (measured ~28-40s on a real repo), then run
+    // providers. 2s (and even 30s) exhausted during owner binding, so give
+    // it a build-class budget. A resident Hub keeps freshness warm and
+    // returns far faster; this ceiling only bounds the cold one-shot.
+    let payload = run_federate_value(
+        FederateAsk {
+            task,
+            repo,
+            max_tokens,
+            packet_char_budget_override,
+            packet_char_budget_model,
+            client,
+            session,
+            anchors,
+            scope_grant_id,
+            accepted_receipt_versions,
+        },
+        FederateBudget {
+            deadline_ms: 180_000,
+            budget_policy: "explicit",
+            ceiling: None,
+            fit: BudgetFit {
+                declared: None,
+                response_tokens: max_tokens as u64,
+                provenance: "caller",
+                explicit_pull: false,
+                projection: None,
+            },
+        },
+        FederateRuntime {
+            resident: None,
+            shared_runtime: None,
+            inherited_cancellation: None,
+            inherited_deadline: None,
+        },
+        None,
+        None,
+    )?;
+    crate::cli::emit_stdout(format_args!(
+        "{}",
+        serde_json::to_string_pretty(&payload).map_err(|e| format!("serialize: {e}"))?
+    ));
+    Ok(())
 }
 
 #[derive(Clone, Debug)]

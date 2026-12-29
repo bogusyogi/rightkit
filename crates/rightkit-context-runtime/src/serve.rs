@@ -36,8 +36,8 @@ use requests::{
     claims_reserved_adapt_authority, configured_analysis_directory, configured_workspace_root,
     event_context, federate_route_response, freshness_response_body, json_body,
     lifecycle_input_from_json, now_unix_ms, observable_query_response,
-    observation_response_and_publish, preview, public_write_guard_defaults, record_external_or_500,
-    record_http_rejection, remember_failure, route_path, str_list,
+    observation_response_and_publish, preview, public_write_guard_defaults, record_http_rejection,
+    remember_failure, route_path, str_list,
 };
 pub(crate) use requests::{
     explicit_memory_response, inherited_push_control, observation_body_response,
@@ -104,6 +104,47 @@ enum ObservableQueryRoute {
     Taste,
     Insights,
     ForgeTimeAccounting,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_external_or_500(
+    store: &MemoryStore,
+    context: &MemoryEventContext,
+    operation: &str,
+    stage: ExternalLifecycleStage,
+    status: &str,
+    reason_code: &str,
+    memory_id: Option<&str>,
+    scope_id: Option<&str>,
+    artifact_family: &str,
+    producer: &str,
+    quantity: usize,
+) -> Option<(u16, String)> {
+    store
+        .record_external_lifecycle(
+            context,
+            operation,
+            crate::store::ExternalOutcome {
+                stage,
+                status,
+                reason_code,
+            },
+            crate::store::ExternalRecord {
+                memory_id,
+                scope_id,
+                artifact_family,
+                producer,
+            },
+            quantity,
+        )
+        .err()
+        .map(|_| {
+            (
+                500,
+                serde_json::json!({ "error": "external lifecycle accounting unavailable" })
+                    .to_string(),
+            )
+        })
 }
 
 static RESIDENT_CATALOG_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();

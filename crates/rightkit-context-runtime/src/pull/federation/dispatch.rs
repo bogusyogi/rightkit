@@ -209,70 +209,6 @@ pub(super) fn rendered_block_text(packet: &Value) -> Option<String> {
     crate::pull::packet_selection::consumer_visible_text(packet)
 }
 
-/// Run native federation end-to-end and emit its final planner envelope.
-#[allow(clippy::too_many_arguments)]
-pub fn run_federate(
-    task: String,
-    repo: PathBuf,
-    max_tokens: usize,
-    packet_char_budget_override: Option<usize>,
-    packet_char_budget_model: Option<String>,
-    client: String,
-    session: Option<String>,
-    anchors: Vec<String>,
-    scope_grant_id: Option<String>,
-    federation_script: Option<PathBuf>,
-    accepted_receipt_versions: Vec<u32>,
-) -> Result<(), String> {
-    // Kept for V1 CLI call compatibility; native execution never consults it.
-    let _ = federation_script;
-    // Explicit one-shot federate is not latency-bound like an inline editor
-    // request: with the Hub off it must cold-build the Blueprint generation
-    // during freshness binding (measured ~28-40s on a real repo), then run
-    // providers. 2s (and even 30s) exhausted during owner binding, so give
-    // it a build-class budget. A resident Hub keeps freshness warm and
-    // returns far faster; this ceiling only bounds the cold one-shot.
-    let payload = run_federate_value(
-        FederateAsk {
-            task,
-            repo,
-            max_tokens,
-            packet_char_budget_override,
-            packet_char_budget_model,
-            client,
-            session,
-            anchors,
-            scope_grant_id,
-            accepted_receipt_versions,
-        },
-        FederateBudget {
-            deadline_ms: 180_000,
-            budget_policy: "explicit",
-            ceiling: None,
-            fit: BudgetFit {
-                declared: None,
-                response_tokens: max_tokens as u64,
-                provenance: "caller",
-                explicit_pull: false,
-                projection: None,
-            },
-        },
-        FederateRuntime {
-            resident: None,
-            shared_runtime: None,
-            inherited_cancellation: None,
-            inherited_deadline: None,
-        },
-        None,
-        None,
-    )?;
-    crate::cli::emit_stdout(format_args!(
-        "{}",
-        serde_json::to_string_pretty(&payload).map_err(|e| format!("serialize: {e}"))?
-    ));
-    Ok(())
-}
-
 /// Ambient hook-mode federate: a latency-bound caller. When a host supplies a
 /// validated H8 observation it is passed to the shared planner verbatim;
 /// otherwise the receipt names the bounded configured-cap degradation policy.
@@ -1986,4 +1922,75 @@ pub(super) fn publication_grant_observation(
         policy_epoch,
         revoked: !grant.permits(),
     }
+}
+
+/// Compare the admission snapshot with the grant owner's fresh post-fusion
+/// observation. This is the producer of the typed publication verdict; the
+/// caller cannot supply or override it.
+pub fn publication_fence_for_observations(
+    admitted: Option<&PublicationGrantObservation>,
+    current: Option<&PublicationGrantObservation>,
+) -> Result<Option<PublicationFenceV1>, String> {
+    let Some(admitted) = admitted else {
+        return Ok(None);
+    };
+    let Some(current) = current else {
+        return Ok(Some(PublicationFenceV1::policy_changed(
+            PublicationFenceChangeV1::GrantIdentity,
+        )));
+    };
+    if current.grant_id != admitted.grant_id {
+        return Ok(Some(PublicationFenceV1::policy_changed(
+            PublicationFenceChangeV1::GrantIdentity,
+        )));
+    }
+    if current.policy_epoch != admitted.policy_epoch {
+        return Ok(Some(PublicationFenceV1::policy_changed(
+            PublicationFenceChangeV1::PolicyEpoch,
+        )));
+    }
+    if current.revoked != admitted.revoked || current.revoked {
+        return Ok(Some(PublicationFenceV1::policy_changed(
+            PublicationFenceChangeV1::Revocation,
+        )));
+    }
+    Ok(Some(PublicationFenceV1::held()))
+}
+
+pub(super) fn publication_catalog() -> Result<crate::catalog::ContextCatalog, String> {
+    let path = crate::catalog::default_catalog_path()
+        .map_err(|error| format!("resolve context catalog for publication fence: {error}"))?;
+    crate::catalog::ContextCatalog::open(path)
+        .map_err(|error| format!("open context catalog for publication fence: {error}"))
+}
+
+pub(super) fn publication_grant_lookup(
+    id: &str,
+    deadline: Option<rightkit_context_federation::deadline::Deadline>,
+) -> Result<Option<crate::catalog::ScopeGrant>, String> {
+    if let Some(deadline) = deadline {
+        let path = crate::catalog::default_catalog_path().map_err(|error| error.to_string())?;
+        crate::catalog::lookup_grant_until(&path, id, deadline)
+    } else {
+        crate::catalog::lookup_grant(&publication_catalog()?, id).map_err(|error| error.to_string())
+    }
+}
+
+pub(super) fn admitted_publication_grant_until(
+    request: &rightkit_context_protocol::FederationRequestV1,
+    deadline: Option<rightkit_context_federation::deadline::Deadline>,
+) -> Result<Option<PublicationGrantObservation>, String> {
+    let Some(grant_id) = request.scope_grant_id.as_deref() else {
+        return Ok(None);
+    };
+    let grant = publication_grant_lookup(grant_id, deadline)
+        .map_err(|error| format!("publication fence grant lookup failed: {error}"))?
+        .ok_or_else(|| "publication fence grant missing: scope_grant_missing".to_owned())?;
+    if !grant.permits() {
+        return Err(format!(
+            "publication fence grant admission refused: scope_grant_inactive:{}",
+            grant.status.as_str()
+        ));
+    }
+    Ok(Some(publication_grant_observation(&grant)))
 }

@@ -1533,6 +1533,231 @@ type MarkdownExportRow = (
 );
 
 impl MemoryStore {
+    /// Latest DreamStatus for the agent roster surface.
+    #[allow(dead_code)]
+    pub fn dream_status(&self) -> DreamStatus {
+        self.dream_status.lock().unwrap().clone()
+    }
+
+    /// Record one recall's full-corpus-vs-injected-skeleton size for the savings report
+    /// (`membrane cli metrics`). Best-effort: never fails the recall it's measuring.
+    ///
+    /// 2026-07-09 (add-now plan, Phase 1): `client`/`session_id`/`cwd_scope`/`hook_event`/
+    /// `trace_id`/`client_visibility` are optional attribution fields — when None the DB
+    /// backfills client='unknown' and the rest as NULL (so older CLI/test call sites still
+    /// compile and produce useful 'unknown'-bucketed rows for the metric).
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_recall(
+        &self,
+        ts: &str,
+        scope: Option<&str>,
+        query_chars: usize,
+        hit_count: usize,
+        full_chars: usize,
+        injected_chars: usize,
+        source: &str,
+        query_preview: Option<&str>,
+        client: Option<&str>,
+        session_id: Option<&str>,
+        cwd_scope: Option<&str>,
+        hook_event: Option<&str>,
+        trace_id: Option<&str>,
+        client_visibility: Option<&str>,
+    ) {
+        self.log_recall_with_replay(
+            ts,
+            scope,
+            query_chars,
+            hit_count,
+            full_chars,
+            injected_chars,
+            source,
+            query_preview,
+            client,
+            session_id,
+            cwd_scope,
+            hook_event,
+            trace_id,
+            client_visibility,
+            "production",
+            "[]",
+            "[]",
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_recall_with_replay(
+        &self,
+        ts: &str,
+        scope: Option<&str>,
+        query_chars: usize,
+        hit_count: usize,
+        full_chars: usize,
+        injected_chars: usize,
+        source: &str,
+        query_preview: Option<&str>,
+        client: Option<&str>,
+        session_id: Option<&str>,
+        cwd_scope: Option<&str>,
+        hook_event: Option<&str>,
+        trace_id: Option<&str>,
+        client_visibility: Option<&str>,
+        traffic_class: &str,
+        candidate_hits: &str,
+        admitted_hits: &str,
+    ) {
+        let _ = self.log_recall_with_replay_to(
+            crate::memdb::RecallLogSink::Production,
+            ts,
+            scope,
+            query_chars,
+            hit_count,
+            full_chars,
+            injected_chars,
+            source,
+            query_preview,
+            client,
+            session_id,
+            cwd_scope,
+            hook_event,
+            trace_id,
+            client_visibility,
+            traffic_class,
+            candidate_hits,
+            admitted_hits,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_recall_with_replay_to(
+        &self,
+        sink: crate::memdb::RecallLogSink,
+        ts: &str,
+        scope: Option<&str>,
+        query_chars: usize,
+        hit_count: usize,
+        full_chars: usize,
+        injected_chars: usize,
+        source: &str,
+        query_preview: Option<&str>,
+        client: Option<&str>,
+        session_id: Option<&str>,
+        cwd_scope: Option<&str>,
+        hook_event: Option<&str>,
+        trace_id: Option<&str>,
+        client_visibility: Option<&str>,
+        traffic_class: &str,
+        candidate_hits: &str,
+        admitted_hits: &str,
+    ) -> Result<(), String> {
+        let client = client.unwrap_or("unknown");
+        let session_id = session_id
+            .map(|value| opaque_correlation_token(value, "session"))
+            .unwrap_or_else(|| {
+                opaque_correlation_token(&format!("recall:{client}:{ts}"), "session")
+            });
+        let trace_id = trace_id
+            .map(|value| opaque_correlation_token(value, "trace"))
+            .unwrap_or_else(|| opaque_correlation_token(&format!("recall:{client}:{ts}"), "trace"));
+        let turn_id = opaque_correlation_token(&trace_id, "turn");
+        self.db.log_recall_with_replay_to_identity(
+            sink,
+            ts,
+            scope,
+            query_chars,
+            hit_count,
+            full_chars,
+            injected_chars,
+            source,
+            query_preview,
+            Some(client),
+            Some(&session_id),
+            cwd_scope,
+            hook_event,
+            Some(&trace_id),
+            client_visibility,
+            traffic_class,
+            candidate_hits,
+            admitted_hits,
+            Some(&self.operation_attribution.installation_id),
+            Some(&self.operation_attribution.service_instance_id),
+            Some(&turn_id),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_put_attributed_observed(
+        &self,
+        name: &str,
+        content: &str,
+        scope: &str,
+        tier: MemoryTier,
+        artifact_family: &str,
+        producer: &str,
+        record_type: &str,
+        context: &MemoryEventContext,
+    ) -> Result<String, String> {
+        self.try_put_attributed_lifecycle_observed(
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
+            artifact_family,
+            producer,
+            record_type,
+            context,
+            &MemoryLifecycleInputV1::default(),
+        )
+    }
+
+    /// Admit one rebuildable Ledger document projection into Cortex. The
+    /// projection is searchable through Cortex but remains explicitly typed
+    /// and source-bound; it is never treated as authored durable memory.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_put_document_projection(
+        &self,
+        document_id: &str,
+        content: &str,
+        scope: &str,
+        source_ref: &str,
+        source_hash: &str,
+        source_revision: &str,
+        context: &MemoryEventContext,
+    ) -> Result<String, String> {
+        if document_id.trim().is_empty()
+            || source_ref.trim().is_empty()
+            || source_hash.trim().is_empty()
+            || source_revision.trim().is_empty()
+        {
+            return Err("document projection provenance is incomplete".into());
+        }
+        let source_ids = vec![
+            format!("document:{document_id}"),
+            format!("source-ref:{source_ref}"),
+            format!("source-hash:{source_hash}"),
+            format!("source-revision:{source_revision}"),
+        ];
+        self.try_put_with_record_metadata_observed(
+            PutRecord {
+                name: &format!("document_projection:{document_id}"),
+                content,
+                scope,
+                tier: MemoryTier::Semantic,
+            },
+            &crate::time::now_iso(),
+            &source_ids,
+            Some(MemoryRecordMetadata {
+                artifact_family: "document_projection".into(),
+                producer: "ledger".into(),
+                record_type: "document_projection".into(),
+            }),
+            context,
+            &MemoryLifecycleInputV1::default(),
+        )
+    }
+
     /// §16.3 deterministic admission pre-filter — write-time duplicate/conflict
     /// detection on the durable write path (`persist_entry_with_record_lifecycle_on`'s
     /// id-keyed `ON CONFLICT(id)` admits near-identical content under different ids

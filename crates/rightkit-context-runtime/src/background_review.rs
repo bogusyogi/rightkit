@@ -35,11 +35,11 @@ use std::{
 };
 
 mod execution;
-use execution::{analyzer_event, core_event, core_foreground_state, deterministic_job_id, unix_ms};
-pub use execution::{
-    build_background_semantic_review_request, execute_background_review,
-    execute_background_semantic_review,
+use execution::{
+    analyzer_event, core_event, core_foreground_state, deterministic_job_id, execution_reason,
+    proposal_ref, safe_selected_cursor, unix_ms,
 };
+pub use execution::{build_background_semantic_review_request, execute_background_review};
 
 /// Default fail-closed configuration location beneath workspace root.
 pub const DEFAULT_CONFIG_RELATIVE_PATH: &str = ".membrane/background-review.json";
@@ -859,6 +859,359 @@ impl BackgroundSemanticReviewProvider for DeterministicFirstPartySemanticReviewP
     }
 }
 
+/// Run one scheduler-admitted semantic attempt. Provider output is parsed and
+/// validated before admission; cursor advances only after sink success.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_background_semantic_review(
+    scheduler: &BackgroundReviewScheduler,
+    job: &BackgroundReviewJobV1,
+    input: &BackgroundSemanticReviewInputV1,
+    provider: &dyn BackgroundSemanticReviewProvider,
+    proposal_sink: Option<&dyn BackgroundReviewProposalAdmission>,
+    cursor_store: &BackgroundReviewCursorStore,
+    deadline_unix_ms: u64,
+    observed_at_unix_ms: u64,
+) -> BackgroundReviewExecutionV1 {
+    let blocked = |status: BackgroundReviewExecutionStatusV1,
+                   reason: BackgroundReviewReasonV1|
+     -> BackgroundReviewExecutionV1 {
+        let _ = scheduler.finish_with_completion(
+            &job.job_id,
+            BackgroundReviewCompletion::FailedWithReason(reason),
+            observed_at_unix_ms,
+        );
+        BackgroundReviewExecutionV1 {
+            schema_version: BackgroundReviewExecutionV1::SCHEMA_VERSION,
+            job_id: job.job_id.clone(),
+            kind: job.kind,
+            status,
+            proposals: Vec::new(),
+            reason: Some(reason),
+        }
+    };
+    if !scheduler.is_active_job(&job.job_id) {
+        return BackgroundReviewExecutionV1 {
+            schema_version: BackgroundReviewExecutionV1::SCHEMA_VERSION,
+            job_id: job.job_id.clone(),
+            kind: job.kind,
+            status: BackgroundReviewExecutionStatusV1::Blocked,
+            proposals: Vec::new(),
+            reason: Some(BackgroundReviewReasonV1::InvalidJob),
+        };
+    }
+    let Some((per_turn_budget_remaining, aggregate_budget_remaining)) =
+        scheduler.budget_remaining(&job.turn_id)
+    else {
+        return blocked(
+            BackgroundReviewExecutionStatusV1::Blocked,
+            BackgroundReviewReasonV1::ModelInputUnavailable,
+        );
+    };
+    let request = match build_background_semantic_review_request(
+        job,
+        input,
+        per_turn_budget_remaining,
+        aggregate_budget_remaining,
+        deadline_unix_ms,
+    ) {
+        Ok(request) => request,
+        Err(_) => {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::CursorInputUnavailable,
+            );
+        }
+    };
+
+    let extraction_window = if job.kind
+        == BackgroundReviewJobKindV1::CortexMemoryCandidateExtraction
+    {
+        let max_input_tokens = per_turn_budget_remaining
+            .min(aggregate_budget_remaining)
+            .min(usize::MAX as u64) as usize;
+        let limits = MemoryCandidateExtractionLimitsV1 {
+            max_events:
+                rightkit_context_protocol::background_review::BACKGROUND_SEMANTIC_REVIEW_MAX_EVENTS,
+            max_input_tokens: max_input_tokens.max(1),
+            max_duration_ms: deadline_unix_ms.saturating_sub(observed_at_unix_ms).max(1),
+            max_model_requests: 1,
+        };
+        match bound_memory_candidate_extraction_window_with_state(
+            &input.cursor,
+            &input.events,
+            &input.foreground_memory_state,
+            limits,
+            true,
+        ) {
+            Ok(MemoryCandidateExtractionDecisionV1::WindowBound { window }) => Some(window),
+            Ok(MemoryCandidateExtractionDecisionV1::Skipped { .. }) => {
+                let _ = scheduler.finish_with_completion(
+                    &job.job_id,
+                    BackgroundReviewCompletion::Completed,
+                    observed_at_unix_ms,
+                );
+                return BackgroundReviewExecutionV1 {
+                    schema_version: BackgroundReviewExecutionV1::SCHEMA_VERSION,
+                    job_id: job.job_id.clone(),
+                    kind: job.kind,
+                    status: BackgroundReviewExecutionStatusV1::Proposals,
+                    proposals: Vec::new(),
+                    reason: None,
+                };
+            }
+            Ok(MemoryCandidateExtractionDecisionV1::Blocked { reason }) => {
+                let reason = match reason {
+                    rightkit_memory_core::review::MemoryCandidateExtractionBlockerV1::ModelInputUnavailable => {
+                        BackgroundReviewReasonV1::ModelInputUnavailable
+                    }
+                    rightkit_memory_core::review::MemoryCandidateExtractionBlockerV1::CursorInputUnavailable => {
+                        BackgroundReviewReasonV1::CursorInputUnavailable
+                    }
+                    rightkit_memory_core::review::MemoryCandidateExtractionBlockerV1::ForegroundMemoryEmissionSignalUnavailable => {
+                        BackgroundReviewReasonV1::ForegroundMemoryEmissionSignalUnavailable
+                    }
+                };
+                return blocked(BackgroundReviewExecutionStatusV1::Blocked, reason);
+            }
+            Err(_) => {
+                return blocked(
+                    BackgroundReviewExecutionStatusV1::Failed,
+                    BackgroundReviewReasonV1::InvalidProposal,
+                );
+            }
+        }
+    } else {
+        None
+    };
+
+    // A mechanical quiet period or exhausted selection budget is a completed
+    // no-op, not permission to ask a semantic provider to invent input.
+    if job.kind == BackgroundReviewJobKindV1::AdaptBehavioralReview
+        && request
+            .review_input_selection
+            .as_ref()
+            .is_some_and(|selection| selection.selected.is_empty())
+    {
+        let _ = scheduler.finish_with_completion(
+            &job.job_id,
+            BackgroundReviewCompletion::Completed,
+            observed_at_unix_ms,
+        );
+        return BackgroundReviewExecutionV1 {
+            schema_version: BackgroundReviewExecutionV1::SCHEMA_VERSION,
+            job_id: job.job_id.clone(),
+            kind: job.kind,
+            status: BackgroundReviewExecutionStatusV1::Proposals,
+            proposals: Vec::new(),
+            reason: None,
+        };
+    }
+
+    let result = match provider.execute(&request) {
+        Ok(result) => result,
+        Err(error) => {
+            let reason = match error {
+                BackgroundSemanticReviewProviderError::Configuration(_)
+                | BackgroundSemanticReviewProviderError::Unavailable(_) => {
+                    BackgroundReviewReasonV1::SemanticProviderNotWired
+                }
+                BackgroundSemanticReviewProviderError::Timeout
+                | BackgroundSemanticReviewProviderError::Authentication
+                | BackgroundSemanticReviewProviderError::Protocol(_)
+                | BackgroundSemanticReviewProviderError::InvalidResult(_)
+                | BackgroundSemanticReviewProviderError::Encode(_)
+                | BackgroundSemanticReviewProviderError::Io(_) => BackgroundReviewReasonV1::Failed,
+            };
+            return blocked(BackgroundReviewExecutionStatusV1::Failed, reason);
+        }
+    };
+    if result.validate_against(&request).is_err() {
+        return blocked(
+            BackgroundReviewExecutionStatusV1::Failed,
+            BackgroundReviewReasonV1::InvalidProposal,
+        );
+    }
+    match result.status {
+        BackgroundSemanticReviewStatusV1::Blocked { reason } => {
+            let reason = execution_reason(reason);
+            return blocked(BackgroundReviewExecutionStatusV1::Blocked, reason);
+        }
+        BackgroundSemanticReviewStatusV1::Failed { reason } => {
+            let reason = execution_reason(reason);
+            return blocked(BackgroundReviewExecutionStatusV1::Failed, reason);
+        }
+        BackgroundSemanticReviewStatusV1::Proposals => {}
+    }
+    let mut refs = Vec::new();
+    if job.kind == BackgroundReviewJobKindV1::CortexMemoryCandidateExtraction {
+        if !result.curation_proposals.is_empty() {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        }
+        let candidates = result
+            .memory_candidates
+            .iter()
+            .map(|value| serde_json::from_value::<MemoryCandidateV1>(value.clone()))
+            .collect::<Result<Vec<_>, _>>();
+        let Ok(candidates) = candidates else {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        };
+        let Some(window) = extraction_window.as_ref() else {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        };
+        if validate_memory_candidates_for_window(window, &candidates).is_err() {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        }
+        if !candidates.is_empty() {
+            let Some(sink) = proposal_sink else {
+                return blocked(
+                    BackgroundReviewExecutionStatusV1::Failed,
+                    BackgroundReviewReasonV1::ProposalSinkUnavailable,
+                );
+            };
+            if let Err(reason) = sink.submit_memory_candidates(job, &candidates) {
+                return blocked(BackgroundReviewExecutionStatusV1::Failed, reason);
+            }
+            refs.extend(
+                candidates
+                    .iter()
+                    .map(|candidate| proposal_ref(&candidate.candidate_id, candidate)),
+            );
+        }
+    } else if job.kind == BackgroundReviewJobKindV1::AdaptBehavioralReview {
+        // ADP-035: Adapt learner proposals are their own kind — they are not
+        // semantic-curation records and must not be relabeled as such.
+        if !result.memory_candidates.is_empty() {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        }
+        let proposals = result
+            .curation_proposals
+            .iter()
+            .map(|value| {
+                serde_json::from_value::<rightkit_adapt::learner::AdaptLearnerProposalV1>(
+                    value.clone(),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>();
+        let Ok(proposals) = proposals else {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        };
+        if proposals
+            .iter()
+            .any(|proposal| proposal.validate().is_err())
+        {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        }
+        if !proposals.is_empty() {
+            let Some(sink) = proposal_sink else {
+                return blocked(
+                    BackgroundReviewExecutionStatusV1::Failed,
+                    BackgroundReviewReasonV1::ProposalSinkUnavailable,
+                );
+            };
+            if let Err(reason) = sink.submit_adapt_proposals(job, &proposals) {
+                return blocked(BackgroundReviewExecutionStatusV1::Failed, reason);
+            }
+            refs.extend(
+                proposals
+                    .iter()
+                    .map(|proposal| proposal_ref(&proposal.proposal_id, proposal)),
+            );
+        }
+    } else {
+        if !result.memory_candidates.is_empty() {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        }
+        let proposals = result
+            .curation_proposals
+            .iter()
+            .map(|value| serde_json::from_value::<SemanticCurationProposalV1>(value.clone()))
+            .collect::<Result<Vec<_>, _>>();
+        let Ok(proposals) = proposals else {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        };
+        if validate_semantic_curation_proposals(&proposals).is_err() {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::InvalidProposal,
+            );
+        }
+        if !proposals.is_empty() {
+            let Some(sink) = proposal_sink else {
+                return blocked(
+                    BackgroundReviewExecutionStatusV1::Failed,
+                    BackgroundReviewReasonV1::ProposalSinkUnavailable,
+                );
+            };
+            if let Err(reason) = sink.submit_curation(job, &proposals) {
+                return blocked(BackgroundReviewExecutionStatusV1::Failed, reason);
+            }
+            refs.extend(
+                proposals
+                    .iter()
+                    .map(|proposal| proposal_ref(&proposal.proposal_id, proposal)),
+            );
+        }
+    }
+    if refs.len() > 64 {
+        return blocked(
+            BackgroundReviewExecutionStatusV1::Failed,
+            BackgroundReviewReasonV1::InvalidProposal,
+        );
+    }
+    if let Some(next_cursor) = result.next_cursor.as_ref() {
+        // Selection may leave a higher-scoring event after an eligible gap.
+        // Never let a provider cursor jump over that skipped event: only the
+        // selected contiguous prefix is consumable in this run.
+        let next_cursor = safe_selected_cursor(&request, next_cursor);
+        if refs.is_empty() || cursor_store.advance(&next_cursor).is_err() {
+            return blocked(
+                BackgroundReviewExecutionStatusV1::Failed,
+                BackgroundReviewReasonV1::CursorInputUnavailable,
+            );
+        }
+    }
+    let _ = scheduler.finish_with_completion(
+        &job.job_id,
+        BackgroundReviewCompletion::Completed,
+        observed_at_unix_ms,
+    );
+    BackgroundReviewExecutionV1 {
+        schema_version: BackgroundReviewExecutionV1::SCHEMA_VERSION,
+        job_id: job.job_id.clone(),
+        kind: job.kind,
+        status: BackgroundReviewExecutionStatusV1::Proposals,
+        proposals: refs,
+        reason: None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConfigState {
     Ready,
@@ -931,6 +1284,102 @@ impl std::fmt::Debug for BackgroundReviewScheduler {
             .field("config", &self.config)
             .field("config_state", &self.config_state)
             .finish_non_exhaustive()
+    }
+}
+
+impl BackgroundReviewScheduler {
+    #[allow(clippy::too_many_arguments)]
+    fn record_observation(
+        &self,
+        job_id: Option<String>,
+        kind: Option<BackgroundReviewJobKindV1>,
+        status: BackgroundReviewStatusV1,
+        reason: BackgroundReviewReasonV1,
+        observed_at_unix_ms: u64,
+        attempt: u8,
+        input_tokens: u64,
+    ) {
+        let mut state = self.state.lock().expect("background review state poisoned");
+        self.observe_locked(
+            &mut state,
+            job_id,
+            kind,
+            status,
+            reason,
+            observed_at_unix_ms,
+            attempt,
+            input_tokens,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn observe_locked(
+        &self,
+        state: &mut SchedulerState,
+        job_id: Option<String>,
+        kind: Option<BackgroundReviewJobKindV1>,
+        status: BackgroundReviewStatusV1,
+        reason: BackgroundReviewReasonV1,
+        observed_at_unix_ms: u64,
+        attempt: u8,
+        input_tokens: u64,
+        turn_id: Option<&str>,
+    ) {
+        let turn_input_tokens = turn_id
+            .and_then(|id| state.turn_input_tokens.get(id))
+            .copied()
+            .unwrap_or_default();
+        self.observe_locked_with_turn_tokens(
+            state,
+            job_id,
+            kind,
+            status,
+            reason,
+            observed_at_unix_ms,
+            attempt,
+            input_tokens,
+            turn_input_tokens,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn observe_locked_with_turn_tokens(
+        &self,
+        state: &mut SchedulerState,
+        job_id: Option<String>,
+        kind: Option<BackgroundReviewJobKindV1>,
+        status: BackgroundReviewStatusV1,
+        reason: BackgroundReviewReasonV1,
+        observed_at_unix_ms: u64,
+        attempt: u8,
+        input_tokens: u64,
+        turn_input_tokens: u64,
+    ) {
+        if status == BackgroundReviewStatusV1::Deferred {
+            let key = (reason, job_id.clone(), kind);
+            if state.last_deferral.as_ref() == Some(&key) {
+                return;
+            }
+            state.last_deferral = Some(key);
+        } else {
+            state.last_deferral = None;
+        }
+        state.observations.push_back(BackgroundReviewObservationV1 {
+            schema_version: BackgroundReviewObservationV1::SCHEMA_VERSION,
+            job_id,
+            kind,
+            status,
+            reason,
+            observed_at_unix_ms,
+            attempt,
+            input_tokens,
+            turn_input_tokens,
+            aggregate_input_tokens: state.aggregate_input_tokens,
+            activity_units: state.activity_units,
+            hub_active: state.hub_active,
+            foreground_active: state.foreground_active,
+        });
     }
 }
 

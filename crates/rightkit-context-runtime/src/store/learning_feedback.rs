@@ -665,12 +665,6 @@ impl MemoryStore {
         Ok((status, refusals))
     }
 
-    /// Latest DreamStatus for the agent roster surface.
-    #[allow(dead_code)]
-    pub fn dream_status(&self) -> DreamStatus {
-        self.dream_status.lock().unwrap().clone()
-    }
-
     pub fn quarantined_ids(&self) -> Vec<String> {
         let conn = self.db.lock();
         let mut ids = conn

@@ -1868,92 +1868,81 @@ impl MemoryStore {
         )
     }
 
-    /// Record one recall's full-corpus-vs-injected-skeleton size for the savings report
-    /// (`membrane cli metrics`). Best-effort: never fails the recall it's measuring.
-    ///
-    /// 2026-07-09 (add-now plan, Phase 1): `client`/`session_id`/`cwd_scope`/`hook_event`/
-    /// `trace_id`/`client_visibility` are optional attribution fields — when None the DB
-    /// backfills client='unknown' and the rest as NULL (so older CLI/test call sites still
-    /// compile and produce useful 'unknown'-bucketed rows for the metric).
-    #[allow(clippy::too_many_arguments)]
-    pub fn log_recall(
-        &self,
-        ts: &str,
-        scope: Option<&str>,
-        query_chars: usize,
-        hit_count: usize,
-        full_chars: usize,
-        injected_chars: usize,
-        source: &str,
-        query_preview: Option<&str>,
-        client: Option<&str>,
-        session_id: Option<&str>,
-        cwd_scope: Option<&str>,
-        hook_event: Option<&str>,
-        trace_id: Option<&str>,
-        client_visibility: Option<&str>,
-    ) {
-        self.log_recall_with_replay(
-            ts,
-            scope,
-            query_chars,
-            hit_count,
-            full_chars,
-            injected_chars,
-            source,
-            query_preview,
-            client,
-            session_id,
-            cwd_scope,
-            hook_event,
-            trace_id,
-            client_visibility,
-            "production",
-            "[]",
-            "[]",
-        );
+    pub fn client_recall_counts(&self) -> Vec<(String, u64)> {
+        self.db.client_recall_counts()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn log_recall_with_replay(
+    pub fn assign_context_policy(
         &self,
-        ts: &str,
-        scope: Option<&str>,
-        query_chars: usize,
-        hit_count: usize,
-        full_chars: usize,
-        injected_chars: usize,
-        source: &str,
-        query_preview: Option<&str>,
-        client: Option<&str>,
-        session_id: Option<&str>,
-        cwd_scope: Option<&str>,
-        hook_event: Option<&str>,
-        trace_id: Option<&str>,
-        client_visibility: Option<&str>,
-        traffic_class: &str,
-        candidate_hits: &str,
-        admitted_hits: &str,
-    ) {
-        let _ = self.log_recall_with_replay_to(
-            crate::memdb::RecallLogSink::Production,
-            ts,
-            scope,
-            query_chars,
-            hit_count,
-            full_chars,
-            injected_chars,
-            source,
-            query_preview,
-            client,
-            session_id,
-            cwd_scope,
-            hook_event,
-            trace_id,
-            client_visibility,
-            traffic_class,
-            candidate_hits,
-            admitted_hits,
-        );
+        session_id: &str,
+        surface: &str,
+        policy_version: &str,
+        control_pct: u8,
+        task_class: &str,
+    ) -> Result<String, String> {
+        let session_id = session_id.trim();
+        let surface = surface.trim();
+        let policy_version = policy_version.trim();
+        let task_class = task_class.trim();
+        if session_id.is_empty() || surface.is_empty() || policy_version.is_empty() {
+            return Err("session_id, surface, and policy_version are required".into());
+        }
+        if control_pct > 100 {
+            return Err("control_pct must be between 0 and 100".into());
+        }
+        if session_id.chars().count() > 160
+            || surface.chars().count() > 64
+            || policy_version.chars().count() > 80
+        {
+            return Err("policy assignment identifier too long".into());
+        }
+        let mut hash = Sha256Hasher::new();
+        hash.update(policy_version.as_bytes());
+        hash.update(&[0]);
+        hash.update(surface.as_bytes());
+        hash.update(&[0]);
+        hash.update(session_id.as_bytes());
+        let digest = hash.finalize_bytes();
+        let mut prefix = [0u8; 8];
+        prefix.copy_from_slice(&digest[..8]);
+        let bucket = u64::from_be_bytes(prefix) % 100;
+        let cohort = if bucket < u64::from(control_pct) {
+            "control"
+        } else {
+            "candidate"
+        };
+        let mut conn = self.db.lock();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("policy assignment transaction failed: {e}"))?;
+        tx.execute(
+            "INSERT OR IGNORE INTO context_policy_assignment
+             (session_id, surface, policy_version, cohort, assigned_at, task_class)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                session_id,
+                surface,
+                policy_version,
+                cohort,
+                crate::time::now_iso(),
+                if task_class.is_empty() {
+                    "unknown"
+                } else {
+                    task_class
+                },
+            ],
+        )
+        .map_err(|e| format!("policy assignment insert failed: {e}"))?;
+        let persisted = tx
+            .query_row(
+                "SELECT cohort FROM context_policy_assignment
+                 WHERE session_id=?1 AND surface=?2 AND policy_version=?3",
+                rusqlite::params![session_id, surface, policy_version],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|e| format!("policy assignment load failed: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("policy assignment commit failed: {e}"))?;
+        Ok(persisted)
     }
 }

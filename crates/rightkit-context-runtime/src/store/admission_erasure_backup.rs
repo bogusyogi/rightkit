@@ -272,79 +272,6 @@ impl MemoryStore {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn try_put_attributed_observed(
-        &self,
-        name: &str,
-        content: &str,
-        scope: &str,
-        tier: MemoryTier,
-        artifact_family: &str,
-        producer: &str,
-        record_type: &str,
-        context: &MemoryEventContext,
-    ) -> Result<String, String> {
-        self.try_put_attributed_lifecycle_observed(
-            PutRecord {
-                name,
-                content,
-                scope,
-                tier,
-            },
-            artifact_family,
-            producer,
-            record_type,
-            context,
-            &MemoryLifecycleInputV1::default(),
-        )
-    }
-
-    /// Admit one rebuildable Ledger document projection into Cortex. The
-    /// projection is searchable through Cortex but remains explicitly typed
-    /// and source-bound; it is never treated as authored durable memory.
-    #[allow(clippy::too_many_arguments)]
-    pub fn try_put_document_projection(
-        &self,
-        document_id: &str,
-        content: &str,
-        scope: &str,
-        source_ref: &str,
-        source_hash: &str,
-        source_revision: &str,
-        context: &MemoryEventContext,
-    ) -> Result<String, String> {
-        if document_id.trim().is_empty()
-            || source_ref.trim().is_empty()
-            || source_hash.trim().is_empty()
-            || source_revision.trim().is_empty()
-        {
-            return Err("document projection provenance is incomplete".into());
-        }
-        let source_ids = vec![
-            format!("document:{document_id}"),
-            format!("source-ref:{source_ref}"),
-            format!("source-hash:{source_hash}"),
-            format!("source-revision:{source_revision}"),
-        ];
-        self.try_put_with_record_metadata_observed(
-            PutRecord {
-                name: &format!("document_projection:{document_id}"),
-                content,
-                scope,
-                tier: MemoryTier::Semantic,
-            },
-            &crate::time::now_iso(),
-            &source_ids,
-            Some(MemoryRecordMetadata {
-                artifact_family: "document_projection".into(),
-                producer: "ledger".into(),
-                record_type: "document_projection".into(),
-            }),
-            context,
-            &MemoryLifecycleInputV1::default(),
-        )
-    }
-
     pub fn try_put_attributed_lifecycle_observed(
         &self,
         record: PutRecord<'_>,
@@ -1992,5 +1919,61 @@ impl MemoryStore {
 
     pub fn try_delete(&self, id: &str) -> Result<bool, String> {
         self.try_delete_observed(id, &MemoryEventContext::default())
+    }
+
+    pub fn try_delete_observed(
+        &self,
+        id: &str,
+        context: &MemoryEventContext,
+    ) -> Result<bool, String> {
+        let snapshot = self
+            .registry
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .map(|e| (e.content.clone(), e.scope_id.clone()));
+        let existed = snapshot.is_some();
+        self.delete_entry(id, context)?;
+        if let Some((content, scope_id)) = snapshot {
+            self.record_observed_feedback(id, &content, Outcome::Contradicted, &scope_id, context);
+        }
+        Ok(existed)
+    }
+
+    /// Compatibility wrapper for older call sites. New service/CLI paths should use
+    /// [`try_delete`](Self::try_delete) so write failures are visible to callers.
+    pub fn delete(&self, id: &str) -> bool {
+        // delete_entry removes from BOTH the DB and the registry — check existence first.
+        self.try_delete(id).unwrap_or_else(|err| {
+            stderr_line!("[memory] delete failed: {err}");
+            false
+        })
+    }
+
+    pub fn try_list(&self, scope: Option<&str>) -> Result<Vec<MemoryListRow>, String> {
+        let conn = self.db.lock();
+        let sql = "SELECT id, tier, length(content), access_count, inject_count FROM memories \
+                   WHERE (?1 IS NULL OR scope_id = ?1) ORDER BY id";
+        let mut statement = conn
+            .prepare(sql)
+            .map_err(|error| self.persist_error(format!("memory list prepare failed: {error}")))?;
+        let rows = statement
+            .query_map(rusqlite::params![scope], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, String>(1)?.trim_matches('"').to_string(),
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .map_err(|error| self.persist_error(format!("memory list query failed: {error}")))?;
+        let listed = rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| {
+                self.persist_error(format!("memory list row decode failed: {error}"))
+            })?;
+        self.clear_last_persist_error();
+        Ok(listed)
     }
 }

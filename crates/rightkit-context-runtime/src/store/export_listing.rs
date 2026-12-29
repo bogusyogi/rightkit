@@ -1,62 +1,6 @@
 use super::*;
 
 impl MemoryStore {
-    pub fn try_delete_observed(
-        &self,
-        id: &str,
-        context: &MemoryEventContext,
-    ) -> Result<bool, String> {
-        let snapshot = self
-            .registry
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(id)
-            .map(|e| (e.content.clone(), e.scope_id.clone()));
-        let existed = snapshot.is_some();
-        self.delete_entry(id, context)?;
-        if let Some((content, scope_id)) = snapshot {
-            self.record_observed_feedback(id, &content, Outcome::Contradicted, &scope_id, context);
-        }
-        Ok(existed)
-    }
-
-    /// Compatibility wrapper for older call sites. New service/CLI paths should use
-    /// [`try_delete`](Self::try_delete) so write failures are visible to callers.
-    pub fn delete(&self, id: &str) -> bool {
-        // delete_entry removes from BOTH the DB and the registry — check existence first.
-        self.try_delete(id).unwrap_or_else(|err| {
-            stderr_line!("[memory] delete failed: {err}");
-            false
-        })
-    }
-
-    pub fn try_list(&self, scope: Option<&str>) -> Result<Vec<MemoryListRow>, String> {
-        let conn = self.db.lock();
-        let sql = "SELECT id, tier, length(content), access_count, inject_count FROM memories \
-                   WHERE (?1 IS NULL OR scope_id = ?1) ORDER BY id";
-        let mut statement = conn
-            .prepare(sql)
-            .map_err(|error| self.persist_error(format!("memory list prepare failed: {error}")))?;
-        let rows = statement
-            .query_map(rusqlite::params![scope], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get::<_, String>(1)?.trim_matches('"').to_string(),
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            })
-            .map_err(|error| self.persist_error(format!("memory list query failed: {error}")))?;
-        let listed = rows
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|error| {
-                self.persist_error(format!("memory list row decode failed: {error}"))
-            })?;
-        self.clear_last_persist_error();
-        Ok(listed)
-    }
-
     pub fn try_list_bounded(
         &self,
         scope: Option<&str>,
