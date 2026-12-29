@@ -52,10 +52,6 @@ pub use discovery::{
     discover_installed_cli_candidates, InstalledCliCandidate, InstalledCliCandidateState,
     InstalledCliDiscovery, InstalledCliProbeFailure,
 };
-pub use private::{
-    exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,
-    SecretError, SECRET_BYTES, SECRET_HEX_LEN,
-};
 pub use error::{
     ConnectError, ServiceError, ERROR_BAD_CHUNK, ERROR_CONNECTION_CLOSED, ERROR_FORBIDDEN,
     ERROR_HOST_HANDOFF, ERROR_HOST_IDENTITY, ERROR_NOT_ALLOWED, ERROR_RATE_LIMITED,
@@ -86,12 +82,17 @@ pub use peer_signature::{
     SigningIdentity, WindowsNameAttribute, WindowsPinnedPublisher, WindowsPublisherPolicy,
     WindowsPublisherRefusal, LICENSE_SNAPSHOT_METHOD,
 };
+pub use private::{
+    exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,
+    SecretError, SECRET_BYTES, SECRET_HEX_LEN,
+};
 pub use record::{
     clear_takeover_if_owner, read_live_record, read_record, read_takeover, record_path,
     takeover_path, try_read_live_record, try_read_record, try_read_takeover, write_atomic,
     write_takeover, Allowlist, ServiceRecord, TakeoverRequest, PROTOCOL_MAJOR, PROTOCOL_MINOR,
     RANK_UNKNOWN,
 };
+pub use rightkit_roots::{Suite, SuiteError};
 pub use server::{
     host, host_with_options, valid_service_name, CallContext, Emit, Handler, HostError,
     HostOptions, Hosted, ServiceConfig, ServiceEvent, ServiceStatus, DEFAULT_FRAME_LIMIT,
@@ -103,6 +104,5 @@ pub use transport::{
     pid_alive, probe_endpoint, try_endpoint_for, Accepted, Conn, EndpointError, Listener, Stream,
     DEFAULT_MAX_PIPE_INSTANCES, MAX_UNIX_SOCKET_PATH,
 };
-pub use rightkit_roots::{Suite, SuiteError};
 // The buffer type of `Handler::call_secret`.
 pub use zeroize::Zeroizing;

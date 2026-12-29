@@ -73,8 +73,7 @@ fn a_completed_call_whose_result_meets_a_handoff_is_never_dispatched_again() {
             // resent request would be dispatched and counted.
             let connect = move |deadline| {
                 handoff.store(false, Ordering::SeqCst);
-                Client::connect_with(&suite, "replay", "app", deadline)
-                    .map_err(ConnectError::from)
+                Client::connect_with(&suite, "replay", "app", deadline).map_err(ConnectError::from)
             };
             let policy = replay_policy(idempotent);
             let result = if pooled {
@@ -85,21 +84,12 @@ fn a_completed_call_whose_result_meets_a_handoff_is_never_dispatched_again() {
                     &mut |_| {},
                 )
             } else {
-                Client::call_retrying_over(
-                    connect,
-                    "mutate",
-                    Value::Null,
-                    policy,
-                    &mut |_| {},
-                )
+                Client::call_retrying_over(connect, "mutate", Value::Null, policy, &mut |_| {})
             };
             let e = result.unwrap_err();
             assert_eq!(e.code, ERROR_RESULT_UNDELIVERED, "{e:?}");
             assert!(!e.retryable, "{e:?}");
-            assert_eq!(
-                e.details().unwrap()["cause"]["code"],
-                ERROR_HOST_HANDOFF
-            );
+            assert_eq!(e.details().unwrap()["cause"]["code"], ERROR_HOST_HANDOFF);
             assert_eq!(handler.dispatched.load(Ordering::SeqCst), 1);
         }
     }
@@ -125,20 +115,9 @@ fn a_request_refused_by_a_handoff_before_dispatch_is_still_resent() {
         };
         let policy = replay_policy(false);
         let result = if pooled {
-            ClientPool::new(1, connect).call_with_policy(
-                "mutate",
-                Value::Null,
-                policy,
-                &mut |_| {},
-            )
+            ClientPool::new(1, connect).call_with_policy("mutate", Value::Null, policy, &mut |_| {})
         } else {
-            Client::call_retrying_over(
-                connect,
-                "mutate",
-                Value::Null,
-                policy,
-                &mut |_| {},
-            )
+            Client::call_retrying_over(connect, "mutate", Value::Null, policy, &mut |_| {})
         };
         assert_eq!(result.unwrap(), json!("x".repeat(20_000)));
         assert_eq!(connects.load(Ordering::SeqCst), 2);

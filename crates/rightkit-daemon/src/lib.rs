@@ -195,10 +195,9 @@ pub use registration::{
     MethodDescriptor, Registration, RegistrationError, ServiceIdentity, TransportProfile,
 };
 pub use server::{
-    valid_service_name, CallContext, Emit, Handler,
-    HostOptions, Hosted, ServiceConfig, ServiceEvent, ServiceStatus, DEFAULT_FRAME_LIMIT,
-    DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_MAX_CONNECTIONS, DEFAULT_RESERVED_SLOTS,
-    DEFAULT_WRITE_TIMEOUT, MAX_SERVICE_NAME_LEN,
+    valid_service_name, CallContext, Emit, Handler, HostOptions, Hosted, ServiceConfig,
+    ServiceEvent, ServiceStatus, DEFAULT_FRAME_LIMIT, DEFAULT_HANDSHAKE_TIMEOUT,
+    DEFAULT_MAX_CONNECTIONS, DEFAULT_RESERVED_SLOTS, DEFAULT_WRITE_TIMEOUT, MAX_SERVICE_NAME_LEN,
 };
 pub use service::{BuildError, Service, ServiceBuilder};
 pub use shutdown::{OrderedShutdown, PhaseOutcome, PhaseReport, ShutdownReport};
