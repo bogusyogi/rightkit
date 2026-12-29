@@ -9,8 +9,8 @@ use rightkit_ledger::{
     LedgerError, Link, LinkRequest, Meta, Money, Namespace, Ownership, PersonId, Provenance,
     ProviderId, ProviderRevoke, Purpose, Reply, Retention, RetentionClass, RevokeAccess,
     RevokeFailed, Scope, Secret, SecretKind, SourceDisposition, SourceId, Status, Switches, Text,
-    Transaction, Vault, VaultRef, VaultUnavailable, Verb, Verification, Visibility,
-    WebhookDelivery, MAX_WEBHOOK_BYTES, MAX_WEBHOOK_SKEW_MS,
+    Transaction, Vault, VaultRef, VaultUnavailable, Verb, Verification, WebhookDelivery,
+    MAX_WEBHOOK_BYTES, MAX_WEBHOOK_SKEW_MS,
 };
 
 struct MapVault {

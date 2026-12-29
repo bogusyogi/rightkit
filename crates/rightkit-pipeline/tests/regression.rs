@@ -38,8 +38,9 @@ fn reexported_journal_helpers_and_contract_constants_match_client() {
     assert!(REQUIRED_CAPABILITIES.contains(&("job.ack", 1)));
     assert_ne!(MAX_INPUT_ARG_BYTES, 0);
 
-    let id_a = new_request_id();
-    let id_b = new_request_id();
+    // The same salt twice: an id must be fresh on its own.
+    let id_a = new_request_id("salt");
+    let id_b = new_request_id("salt");
     assert!(!id_a.is_empty());
     assert_ne!(id_a, id_b);
 

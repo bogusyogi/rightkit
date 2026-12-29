@@ -112,7 +112,7 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
         agent: None,
         namespace: "ns_household_1",
         subject: "person_owner_1",
-        scope: Area::Household,
+        scope: Area::People,
         operation: Verb::CreateHousehold,
         destination: Destination::LocalSurface,
         expires_at_ms: now + 60_000,
@@ -127,7 +127,7 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
         agent: Some("princ_agent_1"),
         namespace: "ns_household_1",
         subject: "person_owner_1",
-        scope: Area::Household,
+        scope: Area::People,
         operation: Verb::Invite,
         destination: Destination::LocalSurface,
         expires_at_ms: now + 60_000,
@@ -160,7 +160,7 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
         agent: None,
         namespace: "ns_household_1",
         subject: "person_owner_1",
-        scope: Area::Household,
+        scope: Area::People,
         operation: Verb::Invite,
         destination: Destination::LocalSurface,
         expires_at_ms: now + 60_000,
@@ -200,7 +200,7 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
         agent: None,
         namespace: "ns_guest_01",
         subject: "person_guest_1",
-        scope: Area::Household,
+        scope: Area::People,
         operation: Verb::Accept,
         destination: Destination::LocalSurface,
         expires_at_ms: now + 60_000,
@@ -210,8 +210,10 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
         commitment: wrong_commit.clone(),
     };
     assert_eq!(
-        state.accept_invite(&guest_accept, now, &invite_1, &wrong_binding),
-        Err(Refusal::NotFound)
+        state
+            .accept_invite(&guest_accept, now, &invite_1, &wrong_binding)
+            .err(),
+        Some(Refusal::NotFound)
     );
     assert_eq!(
         state.invites[&invite_1].failed_attempts, 0,
@@ -224,8 +226,10 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
     };
     for _ in 0..MAX_FAILED_ATTEMPTS {
         assert_eq!(
-            state.accept_invite(&guest_accept, now, &invite_1, &wrong_presented),
-            Err(Refusal::NotFound)
+            state
+                .accept_invite(&guest_accept, now, &invite_1, &wrong_presented)
+                .err(),
+            Some(Refusal::NotFound)
         );
     }
     assert_eq!(state.invites[&invite_1].state, InviteState::Burned);
@@ -236,8 +240,10 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
         commitment: secret_commit.clone(),
     };
     assert_eq!(
-        state.accept_invite(&guest_accept, now, &invite_1, &good_presented),
-        Err(Refusal::NotFound)
+        state
+            .accept_invite(&guest_accept, now, &invite_1, &good_presented)
+            .err(),
+        Some(Refusal::NotFound)
     );
 
     // Fresh invite succeeds once, refuses replay, and joins the guest as a plain Member.
@@ -259,8 +265,10 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
         .accept_invite(&guest_accept, now, &invite_2, &good_presented)
         .expect("accept invite 2");
     assert_eq!(
-        state.accept_invite(&guest_accept, now, &invite_2, &good_presented),
-        Err(Refusal::NotFound),
+        state
+            .accept_invite(&guest_accept, now, &invite_2, &good_presented)
+            .err(),
+        Some(Refusal::NotFound),
         "single-use invite must reject second accept"
     );
 
@@ -269,7 +277,7 @@ fn household_invite_lifecycle_burns_after_five_wrong_commitments_and_blocks_agen
         agent: None,
         namespace: "ns_household_1",
         subject: "person_owner_1",
-        scope: Area::Household,
+        scope: Area::People,
         operation: Verb::AddMember,
         destination: Destination::LocalSurface,
         expires_at_ms: now + 60_000,
