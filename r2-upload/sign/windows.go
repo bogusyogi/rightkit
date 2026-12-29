@@ -69,6 +69,12 @@ func WindowsFile(path string) error {
 	return CheckWindowsFile(path)
 }
 
+// HasSigntool says whether this machine has the tool CheckWindowsFile uses.
+func HasSigntool() bool {
+	_, err := signingTool("AZURE_SIGNTOOL_PATH", `Microsoft.Windows.SDK.BuildTools\bin\*\x64\signtool.exe`)
+	return err == nil
+}
+
 // CheckWindowsFile asks Windows itself whether it trusts the file, and whose it says it is.
 func CheckWindowsFile(path string) error {
 	signtool, err := signingTool("AZURE_SIGNTOOL_PATH", `Microsoft.Windows.SDK.BuildTools\bin\*\x64\signtool.exe`)

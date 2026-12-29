@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -61,21 +62,21 @@ func (h Helper) problem(inside func(string) bool) string {
 }
 
 // appVersion reads the version from a JSON file such as tauri.conf.json.
-func appVersion(path string) (string, error) {
+func appVersion(root tree, name string) (string, error) {
 	var app struct{ Version string }
-	text, err := os.ReadFile(path)
+	text, err := root.read(name)
 	if err != nil {
 		return "", err
 	}
 	if err := json.Unmarshal(text, &app); err != nil || app.Version == "" {
-		return "", fmt.Errorf("%s has no version: %v", path, err)
+		return "", fmt.Errorf("%s has no version: %v", name, err)
 	}
 	return app.Version, nil
 }
 
 // plist is the helper's Info.plist as JSON, which plutil turns into a property list.
-func (h Helper) plist(root string) (executable string, info []byte, err error) {
-	version, err := appVersion(filepath.Join(root, filepath.FromSlash(h.Version)))
+func (h Helper) plist(root tree) (executable string, info []byte, err error) {
+	version, err := appVersion(root, h.Version)
 	if err != nil {
 		return "", nil, err
 	}
@@ -105,13 +106,16 @@ func output(name string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (h Helper) build(root string) error {
-	at := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+func (h Helper) build(root tree) error {
 	executable, info, err := h.plist(root)
 	if err != nil {
 		return err
 	}
-	build := []string{"build", "-c", "release", "--package-path", at(h.Package), "--product", h.Product}
+	source, err := root.path(h.Package)
+	if err != nil {
+		return err
+	}
+	build := []string{"build", "-c", "release", "--package-path", source, "--product", h.Product}
 	for _, arch := range h.Archs {
 		build = append(build, "--arch", arch)
 	}
@@ -133,29 +137,43 @@ func (h Helper) build(root string) error {
 	if !slices.Equal(got, want) {
 		return fmt.Errorf("was built for %v, not %v", got, want)
 	}
-	contents := filepath.Join(at(h.To), "Contents")
-	if err := os.RemoveAll(at(h.To)); err != nil {
+	contents := path.Join(clean(h.To), "Contents")
+	if err := root.remove(h.To); err != nil {
 		return err
 	}
-	if err := errors.Join(copyFile(program, filepath.Join(contents, "MacOS", executable), 0o755),
-		os.WriteFile(filepath.Join(contents, "Info.plist"), info, 0o644)); err != nil {
+	built, err := os.Open(program) // swift's own output, not a configured path
+	if err != nil {
 		return err
 	}
-	if _, err := output("plutil", "-convert", "xml1", filepath.Join(contents, "Info.plist")); err != nil {
+	defer built.Close()
+	plist := path.Join(contents, "Info.plist")
+	if err := errors.Join(root.write(path.Join(contents, "MacOS", executable), built, "", 0o755),
+		root.write(plist, bytes.NewReader(info), "", 0o644)); err != nil {
+		return err
+	}
+	written, err := root.path(plist)
+	if err != nil {
+		return err
+	}
+	if _, err := output("plutil", "-convert", "xml1", written); err != nil {
 		return err
 	}
 	for _, r := range h.Resources {
-		if err := copyAll(at(r.From), filepath.Join(contents, "Resources", filepath.FromSlash(r.To))); err != nil {
+		if err := root.copyAll(r.From, path.Join(contents, "Resources", clean(r.To))); err != nil {
 			return err
 		}
 	}
 	if h.AppIntents != "" {
-		if err := h.intents(folder, filepath.Join(contents, "Resources")); err != nil {
+		resources, err := root.path(path.Join(contents, "Resources"))
+		if err != nil {
+			return err
+		}
+		if err := h.intents(folder, resources); err != nil {
 			return fmt.Errorf("App Intents: %w", err)
 		}
 	}
 	if h.Profile != "" {
-		return copyFile(at(h.Profile), filepath.Join(contents, "embedded.provisionprofile"), 0o644)
+		return root.copyFile(h.Profile, path.Join(contents, "embedded.provisionprofile"), 0o644)
 	}
 	return nil
 }
@@ -207,30 +225,4 @@ func (h Helper) intents(folder, resources string) error {
 	}
 	_, err = os.Stat(filepath.Join(resources, "Metadata.appintents", "extract.actionsdata"))
 	return err
-}
-
-func copyFile(from, to string, mode fs.FileMode) error {
-	file, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	return write(to, file, "", mode)
-}
-
-// copyAll copies a file, or a folder of plain files.
-func copyAll(from, to string) error {
-	return filepath.WalkDir(from, func(path string, item fs.DirEntry, err error) error {
-		if err != nil || item.IsDir() {
-			return err
-		}
-		if !item.Type().IsRegular() {
-			return fmt.Errorf("%s is not a plain file", path)
-		}
-		name, err := filepath.Rel(from, path)
-		if err != nil {
-			return err
-		}
-		return copyFile(path, filepath.Join(to, name), 0o644)
-	})
 }
