@@ -1,15 +1,22 @@
 use crate::scope::normalize_scope;
 use crate::store::{ExternalOutcome, ExternalRecord};
-use crate::{CheckpointV1, MemDb, MemoryStore};
-use clap::{Parser, Subcommand};
+use crate::CheckpointV1;
+use crate::MemDb;
+use crate::MemoryStore;
+use clap::Parser;
+use clap::Subcommand;
 pub use rightkit_context_pipeline::cli::*;
 use rightkit_db::rusqlite;
 use rightkit_fs::digest::{sha256_bytes, Sha256Hasher};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde::Serialize;
 use serde_json::Value;
 use std::fmt;
-use std::io::{BufRead, Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::BufRead;
+use std::io::Read;
+use std::io::Write;
+use std::path::Path;
+use std::path::PathBuf;
 
 mod commands;
 mod installation_commands;

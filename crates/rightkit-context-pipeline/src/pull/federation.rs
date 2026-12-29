@@ -14,17 +14,26 @@
 //! are passed via the standard `RIGHTKIT_CONTEXT_API_TOKEN_FILE` env, never in
 //! argv or stdout. ScopeGrant enforcement happens in native source bindings.
 
+use super::federation_sources;
 use super::federation_sources::RuntimeReleaseSource;
-use super::{federation_sources, native_federation};
+use super::native_federation;
 use crate::pull::packet_selection::WholeResponseError;
-use crate::pull::planner::{plan, ContextCandidateSetV1, PlannerInput};
-use rightkit_context_protocol::{ObservationCoverageV1, PublicationFenceV1, RepresentationClassV1};
+use crate::pull::planner::plan;
+use crate::pull::planner::ContextCandidateSetV1;
+use crate::pull::planner::PlannerInput;
+use rightkit_context_protocol::LoadedContextIdentitiesV1;
+use rightkit_context_protocol::ObservationCoverageV1;
+use rightkit_context_protocol::PublicationFenceChangeV1;
+use rightkit_context_protocol::PublicationFenceStatusV1;
+use rightkit_context_protocol::PublicationFenceV1;
+use rightkit_context_protocol::RepresentationClassV1;
+use rightkit_context_protocol::RepresentationHandleV1;
 use rightkit_fs::digest::sha256_bytes;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Instant;
-
 mod dispatch;
 mod native_packet;
 pub use dispatch::{

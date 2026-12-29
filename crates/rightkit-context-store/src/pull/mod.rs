@@ -8,8 +8,3 @@
 
 #[path = "../push/secret_check.rs"]
 pub mod secret_check;
-
-pub use prep::{
-    prep_files_with_budget_and_policy, prep_files_with_policy, PrepPolicy, PushPolicy,
-    QueryAwarePolicy,
-};

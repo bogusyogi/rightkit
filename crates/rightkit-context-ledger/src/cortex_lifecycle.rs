@@ -3,7 +3,10 @@
 use crate::checkpoint::CheckpointStore;
 use crate::MemoryStore;
 pub use rightkit_context_store::cortex_lifecycle::*;
-use serde_json::{json, Value};
+use rightkit_db::rusqlite::OptionalExtension;
+use serde_json::json;
+use serde_json::Value;
+use std::io::Read;
 
 type Result<T> = std::result::Result<T, LifecycleError>;
 

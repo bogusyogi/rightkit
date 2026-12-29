@@ -1,18 +1,27 @@
 use crate::catalog::ContextCatalog;
 use crate::memdb::MemDb;
-use crate::scope::{normalize_scope, scope_chain};
-use crate::store::{
-    ExternalLifecycleStage, MemoryBatchError, MemoryBatchRequest, MemoryEventContext,
-    MemoryLifecycleInputV1, MemoryLifecycleOperationV1, MemoryStore, VerifiedMemoryActor,
-};
+use crate::scope::normalize_scope;
+use crate::scope::scope_chain;
+use crate::store::ExternalLifecycleStage;
+use crate::store::MemoryBatchError;
+use crate::store::MemoryBatchRequest;
+use crate::store::MemoryEventContext;
+use crate::store::MemoryLifecycleInputV1;
+use crate::store::MemoryLifecycleOperationV1;
+use crate::store::MemoryStore;
+use crate::store::VerifiedMemoryActor;
 use rightkit_context_federation::deadline::Deadline;
 pub use rightkit_context_pipeline::serve::*;
 use rightkit_fs::digest::sha256_bytes;
-use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use serde_json::json;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::collections::HashSet;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod requests;

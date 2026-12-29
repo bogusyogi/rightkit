@@ -6,28 +6,58 @@
 //! run, relevant entries are retrieved and injected so the system draws on past
 //! experience. Persisted to the `memories` table of the evolution database.
 
-use rightkit_fs::digest::{sha256_bytes, Sha256Hasher};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Instant, SystemTime};
-
-use rightkit_memory_core::{
-    ContextTokenAccounting, DreamAgentPolicy, Embedder, HashEmbedder, LexicalHit, MemoryEdge,
-    MemoryEntry, MemoryRegistry, MemoryRetrievalEvalGate, MemoryRetriever, Outcome, RetrievalTier,
-};
-
-use crate::context_telemetry::{
-    append_context_events_on, ContextEvent, ContextEventBatch, ContextEventLink,
-    ContextEventMeasurement, MeasurementValue, OperationAttribution,
-};
-use crate::feedback::{outcome_str, parse_outcome, FeedbackRecord, FeedbackSource};
+use crate::context_telemetry::append_context_events_on;
+use crate::context_telemetry::ContextEvent;
+use crate::context_telemetry::ContextEventBatch;
+use crate::context_telemetry::ContextEventLink;
+use crate::context_telemetry::ContextEventMeasurement;
+use crate::context_telemetry::MeasurementValue;
+use crate::context_telemetry::OperationAttribution;
+use crate::feedback::outcome_str;
+use crate::feedback::parse_outcome;
+use crate::feedback::FeedbackRecord;
+use crate::feedback::FeedbackSource;
 use crate::memdb::MemDb;
-use rightkit_db::rusqlite::{self, OptionalExtension, TransactionBehavior};
+use rightkit_db::rusqlite;
+use rightkit_db::rusqlite::OptionalExtension;
+use rightkit_db::rusqlite::TransactionBehavior;
+use rightkit_fs::digest::sha256_bytes;
+use rightkit_fs::digest::Sha256Hasher;
+use rightkit_memory_core::consolidate_dream_memories;
+use rightkit_memory_core::ContextTokenAccounting;
+use rightkit_memory_core::DreamAgentPolicy;
+use rightkit_memory_core::DreamStatus;
+use rightkit_memory_core::EffectivenessGate;
+use rightkit_memory_core::Embedder;
+use rightkit_memory_core::HashEmbedder;
+use rightkit_memory_core::LexicalHit;
+use rightkit_memory_core::MemoryEdge;
+use rightkit_memory_core::MemoryEntry;
+use rightkit_memory_core::MemoryGraph;
+use rightkit_memory_core::MemoryNode;
+use rightkit_memory_core::MemoryRegistry;
+use rightkit_memory_core::MemoryRetrievalEvalGate;
+use rightkit_memory_core::MemoryRetriever;
+use rightkit_memory_core::MemoryTier;
+use rightkit_memory_core::MemoryUsageRecord;
+use rightkit_memory_core::Outcome;
+use rightkit_memory_core::RetrievalTier;
+use rightkit_memory_core::RoutingPolicy;
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::collections::VecDeque;
+use std::io::Write;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::RwLock;
+use std::time::Instant;
+use std::time::SystemTime;
 use tokio_util::sync::CancellationToken;
-
 const RETRIEVE_LIMIT: usize = 5;
 
 pub const SEMANTIC_THRESHOLD: f32 = 0.30;

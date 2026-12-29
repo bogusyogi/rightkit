@@ -1,15 +1,26 @@
 use crate::scope::normalize_scope;
-use crate::store::{ExternalOutcome, ExternalRecord};
-use crate::{CheckpointV1, MemDb, MemoryStore};
-use clap::{Parser, Subcommand};
+use crate::store::ExternalOutcome;
+use crate::store::ExternalRecord;
+use crate::CheckpointV1;
+use crate::MemDb;
+use crate::MemoryStore;
+use clap::Parser;
+use clap::Subcommand;
 pub use rightkit_context_signals::cli::*;
 use rightkit_db::rusqlite;
-use rightkit_fs::digest::{sha256_bytes, Sha256Hasher};
-use serde::{Deserialize, Serialize};
+use rightkit_fs::digest::sha256_bytes;
+use rightkit_fs::digest::Sha256Hasher;
+use serde::Deserialize;
+use serde::Serialize;
 use serde_json::Value;
 use std::fmt;
-use std::io::{BufRead, Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::BufRead;
+use std::io::Read;
+use std::io::Write;
+use std::path::Path;
+use std::path::PathBuf;
+use std::time::Duration;
+use std::time::UNIX_EPOCH;
 
 macro_rules! println {
     () => {{ crate::cli::emit_stdout(format_args!("")) }};
@@ -52,7 +63,6 @@ use installation_commands::{
     replay_queries, run_installation, run_main, run_memory_review, store_failure_stage,
     trust_scan_content,
 };
-use std::time::{Duration, UNIX_EPOCH};
 
 pub const SERVING_REFUSAL: &str = concat!(
     "membrane is serving: this write must go through the resident, or quit ",

@@ -5,30 +5,35 @@
 //! A wire caller's reviewer/authority strings never confer review permission.
 //! Trust is loaded from an installation-owned file, never a request path.
 
-use crate::store::{MemoryEventContext, MemoryLifecycleInputV1};
-use crate::{
-    digest::{digest_bytes, digest_str},
-    MemoryStore,
-};
-use rightkit_adapt::multiwriter::{
-    proposal_emission as multiwriter_proposal_emission,
-    validate_proposal_emission as validate_multiwriter_emission, WriterRequestV1, MULTIWRITER_KIND,
-};
+use crate::digest::digest_bytes;
+use crate::digest::digest_str;
+use crate::store::MemoryEventContext;
+use crate::store::MemoryLifecycleInputV1;
+use crate::MemoryStore;
+use rightkit_adapt::multiwriter::proposal_emission as multiwriter_proposal_emission;
+use rightkit_adapt::multiwriter::validate_proposal_emission as validate_multiwriter_emission;
+use rightkit_adapt::multiwriter::WriterRequestV1;
+use rightkit_adapt::multiwriter::MULTIWRITER_KIND;
 use rightkit_crypto::ed25519_verify;
-use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension, TransactionBehavior};
+use rightkit_db::rusqlite;
+use rightkit_db::rusqlite::params;
+use rightkit_db::rusqlite::Connection;
+use rightkit_db::rusqlite::OptionalExtension;
+use rightkit_db::rusqlite::TransactionBehavior;
 use rightkit_memory_core::MemoryTier;
-use rightkit_memory_store::temporal::{
-    validate_fact_proposal, TemporalInstantV1, TemporalValidityReceiptV1, TemporalValidityV1,
-};
+use rightkit_memory_store::temporal::validate_fact_proposal;
+use rightkit_memory_store::temporal::TemporalInstantV1;
+use rightkit_memory_store::temporal::TemporalValidityReceiptV1;
+use rightkit_memory_store::temporal::TemporalValidityV1;
 use rightkit_memory_store::TemporalFact;
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::Read,
-    path::PathBuf,
-};
-
+use serde::Deserialize;
+use serde::Serialize;
+use serde_json::json;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::PathBuf;
 mod governance;
 mod memory_sources;
 pub use governance::drain_installation_background_proposals;

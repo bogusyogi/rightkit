@@ -13,18 +13,27 @@ use rightkit_context_protocol::background_review::{
     BackgroundReviewSessionEventV1, BackgroundSemanticReviewRequestV1,
     BackgroundSemanticReviewResultV1, BackgroundSemanticReviewStatusV1,
 };
-use rightkit_context_protocol::{
-    digest_str, BackgroundReviewActivitySignalV1, BackgroundReviewExecutionStatusV1,
-    BackgroundReviewJobV1, BackgroundReviewProposalRefV1,
-};
-use rightkit_memory_core::review::{
-    bound_memory_candidate_extraction_window_with_state, select_review_input,
-    validate_memory_candidates_for_window, validate_semantic_curation_proposals,
-    DeterministicReviewLimitsV1, ForegroundMemoryEmissionV1, ForegroundMemoryStateV1,
-    MemoryCandidateExtractionDecisionV1, MemoryCandidateExtractionLimitsV1, MemoryCandidateV1,
-    ReviewInputSelectionLimitsV1, SemanticCurationProposalV1, DETERMINISTIC_REVIEW_ANALYZER_ID,
-    DETERMINISTIC_REVIEW_ANALYZER_VERSION, REVIEW_INPUT_NOVELTY_FLOOR,
-};
+use rightkit_context_protocol::digest_str;
+use rightkit_context_protocol::BackgroundReviewActivitySignalV1;
+use rightkit_context_protocol::BackgroundReviewExecutionStatusV1;
+use rightkit_context_protocol::BackgroundReviewJobV1;
+use rightkit_context_protocol::BackgroundReviewProposalRefV1;
+use rightkit_context_protocol::BackgroundReviewReasonV1;
+use rightkit_memory_core::review::bound_memory_candidate_extraction_window_with_state;
+use rightkit_memory_core::review::select_review_input;
+use rightkit_memory_core::review::validate_memory_candidates_for_window;
+use rightkit_memory_core::review::validate_semantic_curation_proposals;
+use rightkit_memory_core::review::DeterministicReviewLimitsV1;
+use rightkit_memory_core::review::ForegroundMemoryEmissionV1;
+use rightkit_memory_core::review::ForegroundMemoryStateV1;
+use rightkit_memory_core::review::MemoryCandidateExtractionDecisionV1;
+use rightkit_memory_core::review::MemoryCandidateExtractionLimitsV1;
+use rightkit_memory_core::review::MemoryCandidateV1;
+use rightkit_memory_core::review::ReviewInputSelectionLimitsV1;
+use rightkit_memory_core::review::SemanticCurationProposalV1;
+use rightkit_memory_core::review::DETERMINISTIC_REVIEW_ANALYZER_ID;
+use rightkit_memory_core::review::DETERMINISTIC_REVIEW_ANALYZER_VERSION;
+use rightkit_memory_core::review::REVIEW_INPUT_NOVELTY_FLOOR;
 use rightkit_memory_core::{EventCursor, SessionEvent};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -92,5 +101,3 @@ pub trait BackgroundReviewProposalAdmission: Send + Sync {
 pub use BackgroundReviewProposalAdmission as BackgroundSemanticProposalSink;
 
 pub const DEFAULT_PROPOSALS_RELATIVE_PATH: &str = ".membrane/background-review-proposals.jsonl";
-
-pub use runner::BackgroundReviewRunner;
