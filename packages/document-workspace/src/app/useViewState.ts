@@ -39,22 +39,49 @@ export function useViewState(
   const pendingSaveRef = useRef<{ path: string; timer: ReturnType<typeof setTimeout> } | null>(
     null,
   );
-  const inFlightSavesRef = useRef<Set<Promise<void>>>(new Set());
+  // Serialize saveViewState calls per path so blocking() Rust thread-pool writes cannot commit out
+  // of order (e.g. a flush persist finishing after a subsequent clear on save/discard). Snapshots
+  // are captured synchronously at queue time so dropViewState deleting viewMetaRef[path] cannot
+  // clobber a queued clear/scroll commit.
+  const inFlightByPathRef = useRef<Map<string, Promise<void>>>(new Map());
+  const queuedByPathRef = useRef<Map<string, { mode: ViewMode; meta: ViewMeta | undefined }>>(
+    new Map(),
+  );
 
   const commitViewMeta = useCallback((path: string): Promise<void> => {
     const mode = viewsRef.current[path] ?? "preview";
-    const meta = viewMetaRef.current[path];
-    let pending: Promise<void>;
-    try {
-      pending = Promise.resolve(saveViewState(path, mode, meta)).catch(() => {});
-    } catch {
-      pending = Promise.resolve();
+    const currentMeta = viewMetaRef.current[path];
+    const snapshot = {
+      mode,
+      meta: currentMeta ? ({ ...currentMeta } as ViewMeta) : undefined,
+    };
+
+    const existing = inFlightByPathRef.current.get(path);
+    if (existing) {
+      queuedByPathRef.current.set(path, snapshot);
+      return existing;
     }
-    inFlightSavesRef.current.add(pending);
-    void pending.finally(() => {
-      inFlightSavesRef.current.delete(pending);
+
+    const runChain = async (initial: { mode: ViewMode; meta: ViewMeta | undefined }) => {
+      let next: { mode: ViewMode; meta: ViewMeta | undefined } | undefined = initial;
+      while (next) {
+        try {
+          await Promise.resolve(saveViewState(path, next.mode, next.meta));
+        } catch {
+          /* ignore */
+        }
+        next = queuedByPathRef.current.get(path);
+        if (next) queuedByPathRef.current.delete(path);
+      }
+    };
+
+    const chain = runChain(snapshot).finally(() => {
+      if (inFlightByPathRef.current.get(path) === chain) {
+        inFlightByPathRef.current.delete(path);
+      }
     });
-    return pending;
+    inFlightByPathRef.current.set(path, chain);
+    return chain;
   }, []);
 
   const flushViewMeta = useCallback(
@@ -67,11 +94,17 @@ export function useViewState(
         pendingSaveRef.current = null;
         void commitViewMeta(pending.path);
       }
-      if (inFlightSavesRef.current.size > 0) {
+      const targets =
+        path === undefined
+          ? [...inFlightByPathRef.current.values()]
+          : inFlightByPathRef.current.has(path)
+            ? [inFlightByPathRef.current.get(path) as Promise<void>]
+            : [];
+      if (targets.length > 0) {
         // The window's close waits for this: a save that never answers may not keep it open.
         let limit: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
-          Promise.allSettled([...inFlightSavesRef.current]),
+          Promise.allSettled(targets),
           new Promise<void>((resolve) => {
             limit = setTimeout(resolve, FLUSH_LIMIT_MS);
           }),
@@ -169,15 +202,18 @@ export function useViewState(
     drafts: ReturnType<BlockDraftRegistry["snapshotModified"]>;
   } | null>(null);
 
-  const applyViewFor = useCallback(async (path: string, next: ViewMode) => {
-    setViews((v) => ({ ...v, [path]: next }));
-    viewsRef.current[path] = next;
-    if (pendingSaveRef.current?.path === path) {
-      clearTimeout(pendingSaveRef.current.timer);
-      pendingSaveRef.current = null;
-    }
-    if (!isUntitled(path)) await saveViewState(path, next, viewMetaRef.current[path]);
-  }, []);
+  const applyViewFor = useCallback(
+    async (path: string, next: ViewMode) => {
+      setViews((v) => ({ ...v, [path]: next }));
+      viewsRef.current[path] = next;
+      if (pendingSaveRef.current?.path === path) {
+        clearTimeout(pendingSaveRef.current.timer);
+        pendingSaveRef.current = null;
+      }
+      if (!isUntitled(path)) await commitViewMeta(path);
+    },
+    [commitViewMeta],
+  );
 
   // requestViewChange is handed to every live DocumentRouter, whose memo comparator checks it by
   // identity. Read the active path + draft registry through refs so the callback stays stable across
