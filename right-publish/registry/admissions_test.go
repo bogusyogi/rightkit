@@ -86,3 +86,34 @@ func TestGroupOnlyIndependentPackages(t *testing.T) {
 		items = items[want:]
 	}
 }
+
+// Cargo can resolve a versioned dev-dependency from a second package in a
+// batch. A standalone package resolves it from the registry. Both directions
+// must form a boundary, even though dev links do not order uploads.
+func TestDevLinksSeparatePackagesWithoutReorderingUploads(t *testing.T) {
+	const metadata = `{"packages":[
+        {"name":"a","dependencies":[{"name":"b","kind":"dev","req":"^1.0"}]},
+        {"name":"b","dependencies":[]},
+        {"name":"c","dependencies":[{"name":"z","kind":"dev","req":"*"}]},
+        {"name":"d","dependencies":[{"name":"a","kind":"dev"},{"name":"e","kind":"dev"}]},
+        {"name":"e","dependencies":[{"name":"d","kind":"dev"}]}
+    ]}`
+	for _, names := range [][]string{{"a", "b"}, {"b", "a"}, {"d", "e"}, {"e", "d"}, {"a", "c", "b"}, {"d", "c", "a"}} {
+		t.Run(strings.Join(names, "-"), func(t *testing.T) {
+			crates, err := inOrder([]byte(metadata), names)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, c := range crates {
+				got = append(got, c.Name)
+			}
+			if !slices.Equal(got, names) {
+				t.Fatalf("dev links changed upload order: %v, want %v", got, names)
+			}
+			if group := nextPackages(crates); len(group) != len(crates)-1 {
+				t.Fatalf("first group %v, want %v", group, names[:len(names)-1])
+			}
+		})
+	}
+}

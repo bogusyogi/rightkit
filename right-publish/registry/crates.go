@@ -23,6 +23,7 @@ type Crate struct {
 	Version  string
 	manifest string
 	needs    []string
+	dev      []string
 }
 
 var crateName = regexp.MustCompile(`^rightkit-[a-z0-9-]+$`)
@@ -252,7 +253,9 @@ func inOrder(metadata []byte, names []string) ([]Crate, error) {
 		c := Crate{Name: pkg.Name, Version: pkg.Version, manifest: pkg.Manifest}
 		for _, d := range pkg.Dependencies {
 			// A dev-dependency may point back at the crate that needs this one, and publishing does not wait for it.
-			if d.Kind != "dev" {
+			if d.Kind == "dev" {
+				c.dev = append(c.dev, d.Name)
+			} else {
 				c.needs = append(c.needs, d.Name)
 			}
 		}
