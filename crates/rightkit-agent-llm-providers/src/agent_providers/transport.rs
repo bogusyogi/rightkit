@@ -489,15 +489,15 @@ pub enum ProviderError {
     #[error("provider output incomplete ({finish_reason}); continuation_attempted={continuation_attempted}")]
     IncompleteOutput {
         partial_text: String,
-        partial_reasoning: Option<Box<str>>,
-        partial_tool_calls: Box<[ToolCall]>,
+        partial_reasoning: Option<String>,
+        partial_tool_calls: Vec<ToolCall>,
         prompt_tokens: u32,
         completion_tokens: u32,
         cache_read_tokens: u32,
         cache_creation_tokens: u32,
         finish_reason: String,
         continuation_attempted: bool,
-        continuation_error: Option<Box<str>>,
+        continuation_error: Option<String>,
     },
 }
 

@@ -1,3 +1,4 @@
+#![allow(clippy::result_large_err)] // errors carry structured diagnostic context by design, as in rightkit-llm
 //! Agent-host adapters on top of `rightkit-agent-llm-providers`: the Anthropic client,
 //! subscription sign-in, the credential broker, the model registry and (feature
 //! `agent_router`) route selection.

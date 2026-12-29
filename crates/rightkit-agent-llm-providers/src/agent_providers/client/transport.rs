@@ -693,8 +693,8 @@ impl OpenAiCompatClient {
             }) => {
                 let partial = CompletedTurn {
                     text: partial_text,
-                    reasoning: partial_reasoning.map(Into::into),
-                    tool_calls: partial_tool_calls.into_vec(),
+                    reasoning: partial_reasoning,
+                    tool_calls: partial_tool_calls,
                     prompt_tokens,
                     completion_tokens,
                     cache_read_tokens,
@@ -1370,10 +1370,8 @@ impl OpenAiCompatClient {
                         }
                         return Err(ProviderError::IncompleteOutput {
                             partial_text: accum.text,
-                            partial_reasoning: Some(accum.reasoning)
-                                .filter(|r| !r.is_empty())
-                                .map(Into::into),
-                            partial_tool_calls: Box::default(),
+                            partial_reasoning: Some(accum.reasoning).filter(|r| !r.is_empty()),
+                            partial_tool_calls: Vec::new(),
                             prompt_tokens: accum.prompt_tokens,
                             completion_tokens: accum.completion_tokens,
                             cache_read_tokens: accum.cache_read_tokens,

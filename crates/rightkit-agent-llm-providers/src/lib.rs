@@ -1,3 +1,4 @@
+#![allow(clippy::result_large_err)] // errors carry structured diagnostic context by design, as in rightkit-llm
 //! Request, response, error and price types of `rightkit-llm`, and (feature
 //! `agent_providers`) the OpenAI-compatible provider protocol for agent hosts.
 //!

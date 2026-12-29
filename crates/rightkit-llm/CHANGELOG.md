@@ -4,7 +4,6 @@
 
 - Split into `rightkit-agent-llm-providers` and `rightkit-agent-llm-router`; public paths and feature names are unchanged.
 - `registry_meta::from_route_and_capability` takes the fields it cannot read from the route or capability as `RegistryMetaFacts`.
-- `ProviderError::IncompleteOutput` boxes `partial_reasoning`, `partial_tool_calls` and `continuation_error`, to keep the error under 128 bytes.
 
 ## 0.9.2
 
