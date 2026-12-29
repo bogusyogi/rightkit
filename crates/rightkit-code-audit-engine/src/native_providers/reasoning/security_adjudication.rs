@@ -48,8 +48,8 @@ pub use security_adjudication_part1::{
     TRIAGE_RULE_NATIVE_RESOLVED, TRIAGE_RULE_PATH_EXCLUDED, TRIAGE_RULE_PLACEHOLDER,
 };
 use security_adjudication_part1::{
-    check_binding, chrono_now_rfc3339, digest_of, individual_reason, lower_path,
-    spot_check_selection, stage_item, validate_stage, Requirement,
+    check_binding, chrono_now_rfc3339, digest_of, individual_reason, spot_check_selection,
+    stage_item, validate_stage, Requirement,
 };
 pub(crate) use security_adjudication_part1::{
     outstanding_batch, outstanding_contested, outstanding_individual, outstanding_stage,

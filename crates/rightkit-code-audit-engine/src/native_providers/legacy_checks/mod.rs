@@ -68,25 +68,10 @@ use legacy_checks_part1::{
     execution_from_receipt, legacy_version_probe_flag, managed_test_refusal, terminal_execution,
     TerminalOutcome,
 };
-#[cfg(test)]
-use legacy_checks_part1::{
-    bound_integrity, classify_decomposition_file, decomposition_review_loc, download_asset,
-    exact_version_token_matches, executable_download, execution_receipt,
-    is_decomposition_code_file, is_generated_or_vendored, json_document_required,
-    license_checker_reported_error, native_apple, native_binary_pins, native_contract_mirror,
-    native_decomposition, native_dependency_pinning, native_negative_space, native_operation,
-    native_react_hooks, native_tauri_capabilities, native_tool_coverage, native_vendored,
-    read_denominator, DECOMPOSITION_CODE_EXTENSIONS,
-};
 pub(super) use legacy_checks_part1::{invalid_test_enrollment, unavailable_test_refusal};
 use legacy_checks_part1::{readable_artifact, test_declaration_location};
 mod legacy_checks_part2;
 use legacy_checks_part2::safe_location;
-#[cfg(test)]
-use legacy_checks_part2::{
-    add_evidence, add_external_finding, apply_parse_outcome, finding_ref, is_candidate_provider,
-    parse_tool_location,
-};
 use legacy_checks_part2::{
     annotated_rust_functions, command_name, contains_any, first_line, first_nonempty_line,
     is_manifest, line_at, now_ms, occurrences, parse_external_value, parse_text_output,

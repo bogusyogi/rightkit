@@ -46,13 +46,12 @@ use crate::plan::{AuditPlan, FrozenPlan, PROVIDER_UNIVERSE_BOUND};
 mod ingest_part1;
 pub(super) use ingest_part1::expected_request_id;
 use ingest_part1::{
-    array_field, ensure_variant_anchor_in_scope, packet_coverage, parse_packet, part_packet_files,
-    string_field, string_list, verify_review_binding,
+    array_field, parse_packet, part_packet_files, string_field, string_list, verify_review_binding,
 };
 pub use ingest_part1::{ingest_lens_result, IngestedLens};
 mod ingest_part2;
 use ingest_part2::{
-    breadth_drafts, bundle_share_bp, draft_readiness_gap, load_receipts, merge_parts, part_index,
+    breadth_drafts, bundle_share_bp, draft_readiness_gap, load_receipts, part_index,
     stage_readiness_gap, tier_rank, work_readiness_gap, SeatDraft,
 };
 pub use ingest_part2::{
@@ -68,16 +67,11 @@ pub(crate) use ingest_part2::{
 };
 mod ingest_part3;
 pub(crate) use ingest_part3::validate_runtime_prerequisites;
-use ingest_part3::{
-    derive_provider_scope, lens_dispatch_plan_with_sizer, provider_ids_in_plan_order,
-    reject_provider_universe_execution_plan, set_derived_provider_coverage,
-    unique_visual_result_index, verify_persisted_native_plan, verify_precompile_provider_selection,
-    verify_provider_universe_binding, visual_result_index_for_unbound_plan,
-};
 pub use ingest_part3::{
     frozen_reasoning_basis, lens_coverage_claims, recompute_run, write_lens_dispatch,
     write_lens_packets,
 };
+use ingest_part3::{lens_dispatch_plan_with_sizer, verify_persisted_native_plan};
 
 const VISUAL_PROVIDER_ID: &str = "legacy.visual.core";
 const VISUAL_PLAN_BINDING_UNAVAILABLE: &str = "visual-plan-binding-unavailable";

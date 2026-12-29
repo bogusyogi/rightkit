@@ -48,17 +48,14 @@ pub use candidate_routing::pending_review_gaps as pending_candidate_review_gaps;
 pub use security_adjudication::{ScannerCandidate, ADJUDICATOR_PROVIDER_ID};
 
 mod reasoning_part1;
-pub(crate) use reasoning_part1::{authenticate_receipt, verify_response, ReviewBinding};
+pub(crate) use reasoning_part1::{authenticate_receipt, verify_response};
 use reasoning_part1::{build_invocations_with_docs, failure_result, pending_host_result};
-#[cfg(test)]
-use reasoning_part1::{
-    excerpt_coverage_value, mode_strength, pending_lens_work_from_source, receipt_mac_message,
-    sampled_review, trigger_evidence_for, SampledReview,
-};
 pub use reasoning_part1::{
     pending_lens_work, pending_lens_work_with_candidates, scanner_candidates_from_execution,
     verify_authenticated_receipt, LensPartRef, PendingLensWork,
 };
+#[cfg(test)]
+use reasoning_part1::{sampled_review, trigger_evidence_for};
 
 /// Run-relative path of the inventory artifact that lens packets reference
 /// (`inventoryRef.snapshotRef`); the CLI writes it next to `lens-packets/`.
