@@ -176,9 +176,6 @@ build = [
 # On Windows the control server needs one wv2 feature; the others leave it unused.
 [workspace.rightkit-qa]
 features = "control,in-app-shot,wv2-0_39"
-extra_build = [
-  { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
-]
 
 # The Quick Access fill plans and their tests are in the desktop module, off by default.
 

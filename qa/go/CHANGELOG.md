@@ -3,6 +3,7 @@
 
 ## Unreleased (RightPass port)
 
+- Breaking: `owner.EnsurePass` no longer signs a Linux pass. The owner pass is retired: its refusals name the app's `<app>-dev` entry.
 - Fix: recovery no longer restores the snapshot of a run that never started the app. It used to replace live data the owner had changed since. The copy now moves to `<managed root>/set-aside`.
 - Fix: a failed macOS launch reports what `open` said.
 - Add `rightctl.Suite`: the journeys of a test program share one session, so the owner's data is copied and restored once per run. The app is started again after a failed journey.

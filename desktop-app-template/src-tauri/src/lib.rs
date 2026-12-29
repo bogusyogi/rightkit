@@ -133,8 +133,8 @@ pub fn run() {
     let license = services::license_setup(services::LICENSE.as_ref(), store, &data_root)
         .and_then(|setup| services::license_client(setup, device.clone()))
         .expect("licence client");
-    // The control service ships in the one build (ADR-0005). Its owner endpoint binds only in a session rightkit-qa
-    // launched with a valid owner pass for this machine and account.
+    // The control service serves the app's public commands. Its owner endpoint binds only in a session
+    // of the app's unpublished `<app>-dev` entry (`right-ctl qa open`).
     builder
         .plugin(rightkit_control::builder::<tauri::Wry>("rightapp").build())
         .plugin(tauri_plugin_os::init())

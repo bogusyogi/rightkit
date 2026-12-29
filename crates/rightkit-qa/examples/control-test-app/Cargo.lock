@@ -2763,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "libc",
  "ring",
@@ -2845,7 +2845,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.11.3"
+version = "0.12.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -2859,7 +2859,6 @@ dependencies = [
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
- "ring",
  "serde",
  "serde_json",
  "tauri",
