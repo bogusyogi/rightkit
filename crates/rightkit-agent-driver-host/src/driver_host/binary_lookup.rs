@@ -23,32 +23,13 @@ fn first_absolute(candidates: Vec<PathBuf>) -> Option<PathBuf> {
 /// launch must not hang provider discovery.
 pub const VERSION_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Read stdout to EOF and wait for exit, bounded by [`VERSION_PROBE_TIMEOUT`].
-/// On timeout the child is cancelled (killed and reaped) so no orphan remains.
-/// Returns `(exit_code, stdout_bytes)` or a human-readable error.
-pub(crate) async fn collect_version_output(
-    child: Box<dyn rightkit_sandbox::execution::ManagedChild>,
-) -> Result<(i32, Vec<u8>), String> {
-    collect_probe_output(child, VERSION_PROBE_TIMEOUT, "--version").await
-}
-
 /// Upper bound for the whole of one discovery request: every probe it runs together must fit,
 /// so the HTTP route answers well inside a 30s client timeout.
 pub const DISCOVERY_TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Read stdout to EOF (stderr is drained and discarded so a chatty child cannot block on a full
-/// pipe) and wait for exit, all within `timeout`. On timeout the child is killed and reaped.
-pub(crate) async fn collect_probe_output(
-    child: Box<dyn rightkit_sandbox::execution::ManagedChild>,
-    timeout: std::time::Duration,
-    label: &str,
-) -> Result<(i32, Vec<u8>), String> {
-    collect_probe_streams(child, timeout, label)
-        .await
-        .map(|(status, stdout, _stderr)| (status, stdout))
-}
-
-/// Like [`collect_probe_output`] but also returns stderr (capped at 64 KiB).
+/// Read stdout to EOF and wait for exit, all within `timeout`. On timeout the child is killed
+/// and reaped. Returns the exit code, stdout and stderr (capped at 64 KiB), or a human-readable
+/// error.
 pub(crate) async fn collect_probe_streams(
     mut child: Box<dyn rightkit_sandbox::execution::ManagedChild>,
     timeout: std::time::Duration,

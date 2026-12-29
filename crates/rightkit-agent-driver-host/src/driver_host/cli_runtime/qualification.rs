@@ -17,7 +17,6 @@
 //! qualified. Probe prompts are provider-neutral; adapters and transports
 //! retain ownership of vendor launch and protocol details.
 
-use rightkit_sandbox::execution::ProcessLaunchAdapter;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};

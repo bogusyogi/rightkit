@@ -284,7 +284,6 @@ impl StdioProcessIo {
         let io = AdapterProcessIo {
             requests,
             responses: Arc::new(Mutex::new(responses)),
-            pid,
             _thread: Arc::new(Mutex::new(Some(pid))),
         };
         Ok(StartedCliProcess {
@@ -415,7 +414,6 @@ enum BridgeResponse {
 struct AdapterProcessIo {
     requests: Sender<BridgeRequest>,
     responses: Arc<Mutex<Receiver<BridgeResponse>>>,
-    pid: u32,
     _thread: Arc<Mutex<Option<u32>>>,
 }
 
