@@ -81,6 +81,16 @@ function timed(cmd, args, { cwd, env, out, err }) {
   });
 }
 
+/** The features Gate builds a crate with: `features` of its `[workspace.<crate>]` table in .gate.toml, or "" when it names none. */
+export function gateFeatures(toml, crate) {
+  const lines = toml.split(/\r?\n/);
+  const start = lines.findIndex((line) => line === `[workspace.${crate}]` || line === `[workspace."${crate}"]`);
+  if (start < 0) return "";
+  const length = lines.slice(start + 1).findIndex((line) => line.startsWith("["));
+  const table = length < 0 ? lines.slice(start + 1) : lines.slice(start + 1, start + 1 + length);
+  return table.map((line) => /^features = "([^"]*)"/.exec(line)?.[1]).find(Boolean) ?? "";
+}
+
 /** A crate's build measured phase by phase. Each profile starts from an empty target folder; `cargo` may be a stand-in (tests). */
 export async function measureCrate({ crate, profile, system, commit, root, out, cargo = "cargo", width }) {
   const cores = os.cpus().length;
@@ -91,13 +101,16 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
   const manifest = meta.packages.find((pkg) => pkg.name === crate)?.manifest_path;
   if (!manifest) throw new Error(`${crate} is not a package of this commit`);
   const crateDir = path.dirname(manifest);
+  const gateToml = path.join(root, ".gate.toml");
+  const features = fs.existsSync(gateToml) ? gateFeatures(fs.readFileSync(gateToml, "utf8"), crate) : "";
+  console.log(`${crate}: features ${features || "none named in .gate.toml, so the crate's defaults"}`);
   const rows = [], redOnly = [];
   const row = (p, phase, program, wall, cpu, status = "pass") => rows.push({ crate, profile: p, phase, program, wall: round(wall), cpu: cpu === null ? null : round(cpu), threads, share_waiting: waitingShare(cpu, wall, threads), status });
   for (const p of profilesOf(profile)) {
     const target = path.join(out, `target-${p}`);
     fs.mkdirSync(target, { recursive: true });
     const env = { ...process.env, CARGO_TARGET_DIR: target };
-    const flags = p === "release" ? ["--release"] : [];
+    const flags = [...(features ? ["--features", features] : []), ...(p === "release" ? ["--release"] : [])];
     const logs = (name) => ({ out: path.join(out, `${p}-${name}.out`), err: path.join(out, `${p}-${name}.err`) });
     const phase = async (name, args) => {
       const files = logs(name);
@@ -115,7 +128,8 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
       row(p, "library-own", "", own.wall, own.cpu, own.status);
       row(p, "dependencies (derived)", "", withDeps.wall - own.wall, withDeps.cpu === null || own.cpu === null ? null : withDeps.cpu - own.cpu, "derived");
     }
-    const clippy = await phase("clippy", ["clippy", "-p", crate, "--lib", ...flags]);
+    // Gate's own lint: tests and programs too, and a warning is an error.
+    const clippy = await phase("clippy", ["clippy", "-p", crate, "--all-targets", "--no-deps", ...flags, "--", "-D", "warnings"]);
     row(p, "clippy", "", clippy.wall, clippy.cpu, clippy.status);
     // the test programs: Cargo names them in its JSON; Gate starts them, not Cargo
     const built = await phase("tests-build", ["test", "-p", crate, "--no-run", "--message-format=json", ...flags]);
@@ -149,7 +163,7 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
     row(p, "side by side (all together)", `width ${lanes}`, elapsed, cpuSum);
     redOnly.push(...redOnlyTogether(serial, together).map((name) => ({ profile: p, program: name })));
   }
-  const result = { schema: SCHEMA, commit, system, crate, profile, cores, width: lanes, linking: "not measured", rows, red_only_together: redOnly };
+  const result = { schema: SCHEMA, commit, system, crate, profile, features, cores, width: lanes, linking: "not measured", rows, red_only_together: redOnly };
   fs.writeFileSync(path.join(out, "measure-build.json"), `${JSON.stringify(result, null, 2)}\n`);
   return result;
 }

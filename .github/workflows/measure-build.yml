@@ -102,6 +102,12 @@ jobs:
         with:
           node-version: "26.15.0"
           package-manager-cache: false
+      - name: Use this workflow's own scripts, also for a commit that is older
+        if: ${{ inputs.mode == 'crate' }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout FETCH_HEAD -- scripts/ci/measure-build.mjs scripts/ci/chrome-linux-sandbox.mjs
       - name: Install the Rust toolchain rust-toolchain.toml pins
         run: |
           set -euo pipefail
@@ -115,8 +121,17 @@ jobs:
         if: ${{ inputs.system == 'linux' }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends time pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
+          # Installing them took longer than compiling most crates, so only a crate whose dependencies link one gets them. When
+          # cargo cannot answer, everything is installed.
+          if [ "${{ inputs.mode }}" = crate ] && [ "$CRATE" != rightkit-qa ] \
+            && tree=$(cargo tree -p "$CRATE" --all-features --target x86_64-unknown-linux-gnu --prefix none -f '{p}') \
+            && ! grep -qE '^(alsa|atk|gdk|gdkwayland|gdkx11|gdk-pixbuf|gio|glib|gobject|gtk|javascriptcore-rs|libappindicator|libdbus|pango|soup3|wayland|webkit2gtk)-sys |^libxdo' <<< "$tree"; then
+            echo "$CRATE links no window-system library: only /usr/bin/time is needed"
+            [ -x /usr/bin/time ] || sudo apt-get install -y --no-install-recommends time || { sudo apt-get update; sudo apt-get install -y --no-install-recommends time; }
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends time pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
+          fi
           test -x /usr/bin/time
       # rightkit-tts-qwen-sys builds ggml with Vulkan on Windows: the same pinned LunarG SDK as publish-crate-owner.yml's check job.
       - name: Provision the pinned Vulkan SDK (rightkit-tts, rightkit-tts-qwen-sys, rightkit-tts-qwen)
@@ -158,6 +173,30 @@ jobs:
       - name: Measure the named crates together, one by one and as one cargo call (release)
         if: ${{ inputs.mode == 'together' }}
         run: node scripts/ci/measure-build.mjs together --crates "$CRATES" --system "$SYSTEM" --commit "$COMMIT" --out "$RUNNER_TEMP/measure-$CRATE"
+      # The measurement records a failed phase and goes on; this prints what the compiler or the tests said and fails the job.
+      - name: Print the errors of the crate and fail when a phase failed
+        if: ${{ inputs.mode == 'crate' && !cancelled() }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/measure-$CRATE"
+          failed=$(jq -r '.rows[] | select(.status == "fail") | "\(.phase) \(.program)"' "$dir/measure-build.json")
+          [ -n "$failed" ] || { echo "$CRATE: every phase passed"; exit 0; }
+          for file in "$dir"/*.err; do
+            grep -qE '^error' "$file" || continue
+            echo "== $(basename "$file")"; grep -A14 -E '^error' "$file" | head -400 || true
+          done
+          # Cargo writes the test build's errors as JSON lines on standard output.
+          for file in "$dir"/*tests-build.out; do
+            [ -f "$file" ] || continue
+            echo "== $(basename "$file")"
+            jq -Rr 'fromjson? | select(.reason == "compiler-message" and .message.level == "error") | .message.rendered' "$file" | head -600 || true
+          done
+          for file in "$dir"/*.out; do
+            grep -qE '^test result: FAILED|^failures:' "$file" || continue
+            echo "== $(basename "$file")"; sed -n '/^failures:/,$p' "$file" | head -300 || true
+          done
+          echo "::error::$CRATE failed: $(echo "$failed" | sort -u | paste -sd';' -)"
+          exit 1
       - name: Keep measure-build.json as the job's artifact
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

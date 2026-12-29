@@ -3,7 +3,9 @@ package journeys
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
 	"github.com/bogusyogi/rightkit/qa/go/proc"
 	"io"
 	"os"
@@ -171,6 +173,28 @@ func TestMadeUpQuietExit(t *testing.T) {
 	}
 }
 
+// The made-up desktop session: what the tester would write, from the values the parent test sets.
+const madeUpClose, madeUpApp, madeUpHelper, madeUpTests = "QA_JOURNEYS_MADE_UP_CLOSE", "QA_JOURNEYS_MADE_UP_APP", "QA_JOURNEYS_MADE_UP_HELPER", "QA_JOURNEYS_MADE_UP_TESTS"
+
+func madeUpSession(t *testing.T) {
+	if os.Getenv(madeUp) == "" {
+		t.Skip("made up")
+	}
+	s := observation.Session{Schema: observation.Schema, App: "made-up", WorkerPID: os.Getpid(), AppPID: 1, AppSHA256: os.Getenv(madeUpApp),
+		HelperSHA256: os.Getenv(madeUpHelper), Reset: os.Getenv(observation.ResetEnv), Baselines: strings.Split(os.Getenv(madeUpTests), ","), Close: os.Getenv(madeUpClose)}
+	if err := s.Write(os.Getenv(observation.FileEnv)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMadeUpSessionPass(t *testing.T) { madeUpSession(t) }
+func TestMadeUpSessionFail(t *testing.T) {
+	if os.Getenv(madeUp) == "" {
+		t.Skip("made up")
+	}
+	t.Error("the app is wrong")
+}
+
 type fixture struct{ root, stored, out, commit string }
 
 // app makes an app folder with journeys.toml and the gate's record of this test program.
@@ -227,7 +251,7 @@ func app(t *testing.T, manifest string) fixture {
 	f.commit = git("rev-parse", "HEAD")
 	tree := git("rev-parse", "HEAD^{tree}")
 	record, err := json.Marshal(map[string]any{"commit": f.commit, "to": "build", "class_a": "pass", "status": "pass", "build_digest": strings.Repeat("b", 64), "test_digest": strings.Repeat("c", 64), "build_status": "pass",
-		"tests_status": "pass", "tree": tree, "workspaces": map[string]any{"qa-go": map[string]any{"build_status": "pass", "not_stored": []string{}, "stored": []any{map[string]any{
+		"tests_status": "pass", "tree": tree, "workspaces": map[string]any{"made-app": storedPrograms(bin, "made-up-dev"), "made-tools": storedPrograms(bin, "right-ctl"), "qa-go": map[string]any{"build_status": "pass", "not_stored": []string{}, "stored": []any{map[string]any{
 			"step": "build:1", "class": "build", "folder": bin, "sha256": map[string]string{name: fmt.Sprintf("%x", sha256.Sum256(program))}}}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +262,31 @@ func app(t *testing.T, manifest string) fixture {
 	return f
 }
 
+// storedPrograms is one workspace of the gate's record whose build stored the named programs; each file holds its own name.
+func storedPrograms(bin string, names ...string) map[string]any {
+	sums := map[string]string{}
+	for _, name := range names {
+		if Platform() == "windows" {
+			name += ".exe"
+		}
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(name), 0o700); err != nil {
+			panic(err)
+		}
+		sums[name] = programSum(name)
+	}
+	return map[string]any{"build_status": "pass", "not_stored": []string{}, "stored": []any{map[string]any{
+		"step": "build:1", "class": "build", "folder": bin, "sha256": sums}}}
+}
+
+func programSum(name string) string {
+	if Platform() == "windows" && !strings.HasSuffix(name, ".exe") {
+		name += ".exe"
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
+}
+
 const head = "version = 1\napp = \"made-up\"\n"
+const programs = "[programs]\napp = \"made-app/made-up-dev\"\ncontroller = \"made-tools/right-ctl\"\n"
 
 func entry(id, more string) string {
 	return fmt.Sprintf("[[journey]]\nid = %q\ntitle = \"made up\"\nplatforms = [\"macos\", \"windows\", \"linux\"]\nrelease_critical = true\n%s\n", id, more)
@@ -387,7 +435,7 @@ func TestRunRefusesBeforeAnythingStarts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			failed := bytes.Replace(record, []byte(`{"qa-go":{"build_status":"pass"`), []byte(`{"qa-go":{"build_status":"fail"`), 1)
+			failed := bytes.Replace(record, []byte(`"qa-go":{"build_status":"pass"`), []byte(`"qa-go":{"build_status":"fail"`), 1)
 			if bytes.Equal(failed, record) {
 				t.Fatal("the record has no build status")
 			}
@@ -396,11 +444,11 @@ func TestRunRefusesBeforeAnythingStarts(t *testing.T) {
 			}
 		}},
 		"changed program": {says: "hashes to", change: func(t *testing.T, f fixture) {
-			files, err := filepath.Glob(filepath.Join(f.root, "bin", "*"))
-			if err != nil || len(files) != 1 {
-				t.Fatal(files, err)
+			name := "made-up"
+			if Platform() == "windows" {
+				name += ".exe"
 			}
-			if err := os.WriteFile(files[0], []byte("changed"), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(f.root, "bin", name), []byte("changed"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -584,9 +632,87 @@ func TestSourceThatMovedAfterBuildIsRefused(t *testing.T) {
 
 func TestAProgramWithoutAResetObservationCannotShareASession(t *testing.T) {
 	t.Setenv(madeUp, "1")
-	f := app(t, head+goEntry("J-001", "TestMadeUpPass")+"surface = \"dev\"\nbatch = \"hidden\"\nreset = \"verified\"\n")
+	f := app(t, head+programs+goEntry("J-001", "TestMadeUpPass")+"surface = \"dev\"\nbatch = \"hidden\"\nreset = \"verified\"\n")
 	if code, text := f.run(); code == 0 {
 		t.Fatalf("program without any session observations qualified: %d %s", code, text)
+	}
+}
+
+// A failed close or a wrong program disqualifies the run, and each test keeps the outcome it reported.
+func TestAFailedSessionKeepsWhatEachTestReported(t *testing.T) {
+	t.Setenv(madeUp, "1")
+	session := func(id, test string) string {
+		return goEntry(id, test) + "surface = \"dev\"\nbatch = \"hidden\"\nreset = \"verified\"\n"
+	}
+	text := head + programs + session("J-001", "TestMadeUpSessionPass") + session("J-002", "TestMadeUpSessionFail")
+	app0, helper := programSum("made-up-dev"), programSum("right-ctl")
+	for name, c := range map[string]struct{ close, app, helper, reason string }{
+		"close not verified": {"failed", app0, helper, "no matching session, baseline or verified cleanup observation"},
+		"another app":        {"restored", programSum("other"), helper, "the session did not run the app and right-ctl that Gate stored"},
+		"another right-ctl":  {"restored", app0, programSum("other"), "the session did not run the app and right-ctl that Gate stored"},
+		"verified":           {"restored", app0, helper, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(madeUpTests, "TestMadeUpSessionPass,TestMadeUpSessionFail")
+			t.Setenv(madeUpClose, c.close)
+			t.Setenv(madeUpApp, c.app)
+			t.Setenv(madeUpHelper, c.helper)
+			f := app(t, text)
+			code, out := f.run()
+			r := f.result(t)
+			if code != 1 || r.Verdict != Failed || len(r.Programs) != 1 || r.Programs[0].Status != Failed || r.Programs[0].Reason != c.reason {
+				t.Fatalf("exit %d %+v\n%s", code, r, out)
+			}
+			if r.Journeys[0].Status != Passed || r.Journeys[1].Status != Failed || r.Journeys[1].Reason != "a test or its cleanup failed" {
+				t.Fatalf("the outcomes were replaced: %+v", r.Journeys)
+			}
+		})
+	}
+	t.Run("only passing tests", func(t *testing.T) {
+		t.Setenv(madeUpTests, "TestMadeUpSessionPass")
+		t.Setenv(madeUpApp, app0)
+		t.Setenv(madeUpHelper, helper)
+		for closed, verdict := range map[string]string{"restored": Passed, "failed": Failed} {
+			t.Setenv(madeUpClose, closed)
+			f := app(t, head+programs+session("J-001", "TestMadeUpSessionPass"))
+			code, out := f.run()
+			if r := f.result(t); (code == 0) != (verdict == Passed) || r.Verdict != verdict || r.Journeys[0].Status != Passed {
+				t.Fatalf("close %s: exit %d %+v\n%s", closed, code, r, out)
+			}
+		}
+	})
+	t.Run("no programs named", func(t *testing.T) {
+		f := app(t, head+session("J-001", "TestMadeUpSessionPass"))
+		if code, out := f.run(); code != 2 || !strings.Contains(out, "[programs]") {
+			t.Fatalf("a desktop journey ran without its programs: %d %s", code, out)
+		}
+	})
+}
+
+func TestASignedCopyOfGatesAppQualifiesAndASwappedOneDoesNot(t *testing.T) {
+	gate := digests{app: "app", code: "code", controller: "tool"}
+	for name, c := range map[string]struct {
+		under digests
+		s     observation.Session
+		want  bool
+	}{
+		"the stored file":        {gate, observation.Session{AppSHA256: "app", HelperSHA256: "tool"}, true},
+		"signed since":           {gate, observation.Session{AppSHA256: "signed", AppCodeSHA256: "code", HelperSHA256: "tool"}, true},
+		"swapped":                {gate, observation.Session{AppSHA256: "other", AppCodeSHA256: "other", HelperSHA256: "tool"}, false},
+		"another tool":           {gate, observation.Session{AppSHA256: "app", AppCodeSHA256: "code", HelperSHA256: "other"}, false},
+		"no code digest in Gate": {digests{app: "app", controller: "tool"}, observation.Session{AppSHA256: "other", HelperSHA256: "tool"}, false},
+	} {
+		if got := c.under.ran(&c.s); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestAProgramThatFailsAfterItsTestsKeepsTheirOutcomes(t *testing.T) {
+	log := []byte("\x16=== RUN   TestA\n\x16--- PASS: TestA (0.00s)\n\x16PASS\n")
+	got, err := reconcile(log, []string{"TestA"}, errors.New("exit status 1"))
+	if err == nil || got["TestA"].Status != Passed {
+		t.Fatalf("%v %+v", err, got)
 	}
 }
 
