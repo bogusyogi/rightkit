@@ -7,7 +7,7 @@
 //! a path created and gone again inside one batch (an atomic-save temp file) is dropped, and a
 //! rename chain `a -> b -> c` collapses to a single `a -> c`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use notify::event::{ModifyKind, RenameMode};
@@ -89,6 +89,10 @@ impl ChangeBatch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum First {
     Created,
+    /// First seen only as the destination of a rename in this batch. Treated as transient unless
+    /// the path was already known to exist beforehand (in `reported`), so `A -> B -> C` does not
+    /// emit a spurious removal for a transient `B` while still emitting one if `B` pre-existed.
+    RenameTarget,
     Other,
 }
 
@@ -96,13 +100,23 @@ struct Touch {
     first: First,
 }
 
+/// Index into `ChangeCoalescer::renames` for pending chains sharing the same current `to` path.
+/// The common single-chain case avoids allocating a collection; collisions keep a sorted set so
+/// chain extension always picks the earliest pending rename (identical to a linear scan).
+enum RenameTarget {
+    One(usize),
+    Many(BTreeSet<usize>),
+}
+
 #[derive(Default)]
 pub struct ChangeCoalescer {
     touched: BTreeMap<PathBuf, Touch>,
     renames: Vec<(PathBuf, PathBuf)>,
-    /// Paths an earlier drain reported as existing. FSEvents re-reports an item's accumulated
-    /// `ItemCreated` flag with its `ItemRemoved`, so a file created in an earlier batch can look
-    /// created-and-deleted inside one window; a path in this set is still a removal (#1348).
+    rename_by_to: HashMap<PathBuf, RenameTarget>,
+    /// Paths an earlier drain reported as existing (or seeded from an initial snapshot). FSEvents
+    /// re-reports an item's accumulated `ItemCreated` flag with its `ItemRemoved`, so a file
+    /// created in an earlier batch can look created-and-deleted inside one window; a path in this
+    /// set is still a removal (#1348), as is a pre-existing path overwritten in a rename chain.
     reported: BTreeSet<PathBuf>,
     /// Most raw records a batch keeps for a journaling consumer; 0 keeps none.
     journal_cap: usize,
@@ -189,7 +203,7 @@ impl ChangeCoalescer {
             }
             WatchEvent::Rename { from, to } => {
                 self.touch(from, First::Other, raw_kind, source_clock);
-                self.touch(to, First::Other, raw_kind, source_clock);
+                self.touch(to, First::RenameTarget, raw_kind, source_clock);
                 self.push_rename(from.clone(), to.clone());
             }
             WatchEvent::Error(error) => {
@@ -207,6 +221,13 @@ impl ChangeCoalescer {
 
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Record paths known to exist before the next batch (for example from an initial directory
+    /// snapshot), so an overwritten pre-existing rename destination is still reported as removed
+    /// while a transient rename destination is not.
+    pub fn seed_existing(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.reported.extend(paths);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -234,31 +255,76 @@ impl ChangeCoalescer {
         if !relevant {
             return;
         }
+        if let EventKind::Modify(ModifyKind::Name(RenameMode::Both)) = event.kind {
+            if let [from, to] = event.paths.as_slice() {
+                self.touch(from, First::Other, Some(event.kind), source_clock);
+                self.touch(to, First::RenameTarget, Some(event.kind), source_clock);
+                self.push_rename(from.clone(), to.clone());
+                return;
+            }
+        }
         let first = if created {
             First::Created
+        } else if matches!(
+            event.kind,
+            EventKind::Modify(ModifyKind::Name(RenameMode::To))
+        ) {
+            First::RenameTarget
         } else {
             First::Other
         };
         for path in &event.paths {
             self.touch(path, first, Some(event.kind), source_clock);
         }
-        if let EventKind::Modify(ModifyKind::Name(RenameMode::Both)) = event.kind {
-            if let [from, to] = event.paths.as_slice() {
-                self.push_rename(from.clone(), to.clone());
+    }
+
+    fn index_rename_to(&mut self, to: PathBuf, idx: usize) {
+        match self.rename_by_to.entry(to) {
+            Entry::Vacant(slot) => {
+                slot.insert(RenameTarget::One(idx));
+            }
+            Entry::Occupied(mut slot) => match slot.get_mut() {
+                RenameTarget::One(existing) => {
+                    let first = *existing;
+                    let mut set = BTreeSet::new();
+                    set.insert(first);
+                    set.insert(idx);
+                    *slot.get_mut() = RenameTarget::Many(set);
+                }
+                RenameTarget::Many(set) => {
+                    set.insert(idx);
+                }
+            },
+        }
+    }
+
+    fn pop_rename_to(&mut self, from: &Path) -> Option<usize> {
+        let target = self.rename_by_to.get_mut(from)?;
+        match target {
+            RenameTarget::One(idx) => {
+                let idx = *idx;
+                self.rename_by_to.remove(from);
+                Some(idx)
+            }
+            RenameTarget::Many(set) => {
+                let idx = set.pop_first()?;
+                if set.is_empty() {
+                    self.rename_by_to.remove(from);
+                }
+                Some(idx)
             }
         }
     }
 
     fn push_rename(&mut self, from: PathBuf, to: PathBuf) {
-        // Collapse chains: a->b then b->c becomes a->c.
-        if let Some(entry) = self
-            .renames
-            .iter_mut()
-            .find(|(_, existing_to)| *existing_to == from)
-        {
-            entry.1 = to;
+        // Collapse chains in O(1): a->b then b->c becomes a->c.
+        if let Some(idx) = self.pop_rename_to(&from) {
+            self.renames[idx].1 = to.clone();
+            self.index_rename_to(to, idx);
         } else {
-            self.renames.push((from, to));
+            let idx = self.renames.len();
+            self.renames.push((from, to.clone()));
+            self.index_rename_to(to, idx);
         }
     }
 
@@ -266,6 +332,7 @@ impl ChangeCoalescer {
     pub fn drain(&mut self) -> ChangeBatch {
         let touched = std::mem::take(&mut self.touched);
         let renames = std::mem::take(&mut self.renames);
+        self.rename_by_to.clear();
         let mut batch = ChangeBatch {
             raw: std::mem::take(&mut self.raw),
             raw_events: std::mem::take(&mut self.batch_raw_events),
@@ -288,7 +355,7 @@ impl ChangeCoalescer {
             if exists(path) {
                 batch.changed.push(path.clone());
                 self.reported.insert(path.clone());
-            } else if touch.first != First::Created || self.reported.remove(path) {
+            } else if touch.first == First::Other || self.reported.remove(path) {
                 self.reported.remove(path);
                 batch.removed.push(path.clone());
             }
@@ -301,7 +368,9 @@ impl ChangeCoalescer {
             self.reported.insert(to.clone());
             batch.renamed.push(Rename { from, to });
         }
-        batch.renamed.sort_by(|a, b| a.from.cmp(&b.from));
+        batch
+            .renamed
+            .sort_by(|a, b| a.from.cmp(&b.from).then_with(|| a.to.cmp(&b.to)));
         batch.renamed.dedup();
         batch
     }
@@ -344,8 +413,11 @@ mod tests {
         }
         assert_eq!(coalescer.touched.len(), 6);
         assert!(coalescer.touched[Path::new("new")].first == First::Created);
-        for path in ["changed", "gone", "a", "b", "c"] {
+        for path in ["changed", "gone", "a"] {
             assert!(coalescer.touched[Path::new(path)].first == First::Other);
+        }
+        for path in ["b", "c"] {
+            assert!(coalescer.touched[Path::new(path)].first == First::RenameTarget);
         }
         assert_eq!(
             coalescer.renames,
@@ -437,5 +509,180 @@ mod tests {
             .unwrap();
         assert!(coalescer.drain().is_empty());
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn rename_chain_omits_transient_middle_removal_and_keeps_overwritten_middle_removal() {
+        // Case 1: transient `b` never existed beforehand (`a -> b -> c`).
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let a = root.join("a.txt");
+        let b = root.join("b.txt");
+        let c = root.join("c.txt");
+        std::fs::write(&a, "payload").unwrap();
+
+        let mut coalescer = ChangeCoalescer::new();
+        coalescer.seed_existing([a.clone()]);
+        std::fs::rename(&a, &b).unwrap();
+        std::fs::rename(&b, &c).unwrap();
+        coalescer
+            .push_watch_event(&WatchEvent::Rename {
+                from: a.clone(),
+                to: b.clone(),
+            })
+            .unwrap();
+        coalescer
+            .push_watch_event(&WatchEvent::Rename {
+                from: b.clone(),
+                to: c.clone(),
+            })
+            .unwrap();
+        let batch = coalescer.drain();
+        assert_eq!(batch.changed, vec![c.clone()]);
+        assert_eq!(
+            batch.removed,
+            vec![a.clone()],
+            "transient middle path b must not be emitted as removed"
+        );
+        assert_eq!(
+            batch.renamed,
+            vec![Rename {
+                from: a.clone(),
+                to: c.clone()
+            }]
+        );
+
+        // Same transient chain through raw `notify::Event` (`RenameMode::Both`).
+        let dir_raw = tempfile::tempdir().unwrap();
+        let root_raw = dir_raw.path().canonicalize().unwrap();
+        let ra = root_raw.join("a.txt");
+        let rb = root_raw.join("b.txt");
+        let rc = root_raw.join("c.txt");
+        std::fs::write(&ra, "payload").unwrap();
+        std::fs::rename(&ra, &rb).unwrap();
+        std::fs::rename(&rb, &rc).unwrap();
+        let mut raw_coalescer = ChangeCoalescer::new();
+        raw_coalescer.push(
+            &Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+                .add_path(ra.clone())
+                .add_path(rb.clone()),
+        );
+        raw_coalescer.push(
+            &Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+                .add_path(rb)
+                .add_path(rc.clone()),
+        );
+        let raw_batch = raw_coalescer.drain();
+        assert_eq!(raw_batch.changed, vec![rc.clone()]);
+        assert_eq!(raw_batch.removed, vec![ra.clone()]);
+        assert_eq!(raw_batch.renamed, vec![Rename { from: ra, to: rc }]);
+
+        // Case 2: `b` pre-existed and was overwritten by `a -> b`, then moved `b -> c`.
+        let dir2 = tempfile::tempdir().unwrap();
+        let root2 = dir2.path().canonicalize().unwrap();
+        let a2 = root2.join("a.txt");
+        let b2 = root2.join("b.txt");
+        let c2 = root2.join("c.txt");
+        std::fs::write(&a2, "from-a").unwrap();
+        std::fs::write(&b2, "preexisting-b").unwrap();
+
+        let mut coalescer2 = ChangeCoalescer::new();
+        coalescer2.seed_existing([a2.clone(), b2.clone()]);
+        std::fs::rename(&a2, &b2).unwrap();
+        std::fs::rename(&b2, &c2).unwrap();
+        coalescer2
+            .push_watch_event(&WatchEvent::Rename {
+                from: a2.clone(),
+                to: b2.clone(),
+            })
+            .unwrap();
+        coalescer2
+            .push_watch_event(&WatchEvent::Rename {
+                from: b2.clone(),
+                to: c2.clone(),
+            })
+            .unwrap();
+        let batch2 = coalescer2.drain();
+        assert_eq!(batch2.changed, vec![c2.clone()]);
+        assert_eq!(
+            batch2.removed,
+            vec![a2.clone(), b2],
+            "pre-existing overwritten path b must still be emitted as removed"
+        );
+        assert_eq!(batch2.renamed, vec![Rename { from: a2, to: c2 }]);
+    }
+
+    #[test]
+    fn indexed_rename_coalescing_handles_bulk_pairs_long_chains_and_collisions() {
+        // 1. Bulk independent pairs preserve exact deterministic order.
+        let mut bulk = ChangeCoalescer::new();
+        let count = 5_000usize;
+        for i in 0..count {
+            bulk.push_watch_event(&WatchEvent::Rename {
+                from: PathBuf::from(format!("src_{i:05}")),
+                to: PathBuf::from(format!("dst_{i:05}")),
+            })
+            .unwrap();
+        }
+        assert_eq!(bulk.renames.len(), count);
+        assert_eq!(bulk.rename_by_to.len(), count);
+        assert_eq!(
+            bulk.renames[0],
+            (PathBuf::from("src_00000"), PathBuf::from("dst_00000"))
+        );
+        assert_eq!(
+            bulk.renames[count - 1],
+            (PathBuf::from("src_04999"), PathBuf::from("dst_04999"))
+        );
+
+        // 2. Long chain collapses to a single entry and keeps index size 1.
+        let mut chain = ChangeCoalescer::new();
+        for i in 0..count {
+            chain
+                .push_watch_event(&WatchEvent::Rename {
+                    from: PathBuf::from(format!("node_{i:05}")),
+                    to: PathBuf::from(format!("node_{:05}", i + 1)),
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            chain.renames,
+            vec![(PathBuf::from("node_00000"), PathBuf::from("node_05000"))]
+        );
+        assert_eq!(chain.rename_by_to.len(), 1);
+        let _ = chain.drain();
+        assert!(chain.rename_by_to.is_empty());
+
+        // 3. Collision & swap sequences match the linear-scan reference model exactly.
+        let sequences: &[&[(&str, &str)]] = &[
+            &[("a", "x"), ("b", "x"), ("x", "y")],
+            &[("a", "x"), ("b", "y"), ("x", "y"), ("y", "z")],
+            &[("a", "t"), ("b", "a"), ("t", "b")],
+            &[("a", "b"), ("b", "a")],
+            &[("a", "x"), ("b", "x"), ("c", "x"), ("x", "y"), ("x", "z")],
+        ];
+        for seq in sequences {
+            let mut indexed = ChangeCoalescer::new();
+            let mut reference: Vec<(PathBuf, PathBuf)> = Vec::new();
+            for (from, to) in *seq {
+                let f = PathBuf::from(from);
+                let t = PathBuf::from(to);
+                indexed
+                    .push_watch_event(&WatchEvent::Rename {
+                        from: f.clone(),
+                        to: t.clone(),
+                    })
+                    .unwrap();
+                if let Some(entry) = reference.iter_mut().find(|(_, existing)| *existing == f) {
+                    entry.1 = t;
+                } else {
+                    reference.push((f, t));
+                }
+            }
+            assert_eq!(
+                indexed.renames, reference,
+                "indexed rename table diverged on sequence {seq:?}"
+            );
+        }
     }
 }

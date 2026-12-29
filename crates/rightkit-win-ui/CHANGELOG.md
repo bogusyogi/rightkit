@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Fixed (`clock::local_offset_secs`): compute the local-vs-UTC offset by converting a single UTC instant through `SystemTimeToTzSpecificLocalTime` and subtracting full calendar dates instead of folding time-of-day into ±12 hours, so UTC+12, UTC+13, and UTC+14 remain exact across local midnight.
+
 ## 0.1.4
 - Continuous corners are painted with `rightkit_overlay::squircle` (needs 0.2.5). A NaN radius now draws a plain rectangle; it drew the largest corner. Not compiled.
 - Additive, moved from a host, not compiled: `accent::AppliedAccent`.
