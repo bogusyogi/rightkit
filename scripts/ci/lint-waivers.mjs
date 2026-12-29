@@ -84,9 +84,16 @@ const lineOf = (text, offset) => text.slice(0, offset).split("\n").length;
 const isAllowFlag = (t) => t.startsWith("-A") || t === "--allow" || t.startsWith("--allow=") || t === "--cap-lints" || t.startsWith("--cap-lints=");
 const flagsOnLine = (line) => [...line.matchAll(QUOTED)].some((m) => String(m[1] ?? m[2] ?? "").split(/\s+/).filter(Boolean).some(isAllowFlag));
 
+// The lints one attribute names, given the text after its opening bracket; the reason is no lint.
+const lintNames = (rest) => rest.slice(0, rest.indexOf(")") + 1 || undefined).replace(/\)$/, "").split(",").map((s) => s.trim()).filter((s) => s && !/^reason\s*=/.test(s));
+/** The lints a crate root waives for the whole crate, on every platform and feature set (`#![allow(...)]`). */
+export function crateWideAllows(text) {
+  const masked = maskRust(text);
+  return [...masked.matchAll(/#!\[\s*allow\s*\(/g)].flatMap((m) => lintNames(masked.slice(m.index + m[0].length)));
+}
 function rustWaivers(text) {
   const masked = maskRust(text); const out = [];
-  for (const m of masked.matchAll(WAIVER)) out.push({ line: lineOf(masked, m.index), reason: WAIVER_REASONS.attribute });
+  for (const m of masked.matchAll(WAIVER)) out.push({ line: lineOf(masked, m.index), reason: WAIVER_REASONS.attribute, lints: lintNames(masked.slice(m.index + m[0].length)) });
   for (const m of masked.matchAll(CFG_ATTR)) {
     let depth = 1; let k = m.index + m[0].length;
     while (k < masked.length && depth > 0) { if (masked[k] === "(") depth++; else if (masked[k] === ")") depth--; k++; }
