@@ -181,8 +181,6 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    #![allow(unsafe_code)]
-
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};

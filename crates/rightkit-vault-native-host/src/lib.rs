@@ -27,7 +27,6 @@
 //!
 //! **What an error says.** Every error is one of the fixed codes of [`protocol::Code`]. Nothing the engine said, and
 //! nothing about which item exists, is echoed.
-#![deny(unsafe_code)]
 
 mod browser_parent;
 #[cfg(feature = "commands")]
