@@ -170,6 +170,7 @@ bad_cases = [
     ("relative_outdir", {"schema": 1, "job_id": "a", "kind": "image", "recipe": "probe", "output_dir": "relative/out", "params": {}}),
     ("non_glb_source", {"schema": 1, "job_id": "a", "kind": "image", "recipe": "hero", "source": os.path.join(src_dir, "part.obj"), "output_dir": out_dir, "params": {}}),
     ("missing_glb", {"schema": 1, "job_id": "a", "kind": "image", "recipe": "hero", "source": os.path.join(src_dir, "missing.glb"), "output_dir": out_dir, "params": {}}),
+    ("source_inside_output", {"schema": 1, "job_id": "a", "kind": "image", "recipe": "hero", "source": glb, "output_dir": os.path.dirname(glb), "params": {}}),
     ("odd_h264", {"schema": 1, "job_id": "a", "kind": "video", "recipe": "turntable", "source": glb, "output_dir": out_dir, "params": {"width": 1281, "height": 720, "transparent": False}}),
     ("exploded_mechanism", {"schema": 1, "job_id": "a", "kind": "video", "recipe": "exploded", "source": glb, "output_dir": out_dir, "params": {}}),
     ("authoring_low_samples", {"schema": 1, "job_id": "a", "kind": "authoring", "recipe": "swatch", "output_dir": out_dir, "params": {"samples": 32, "env": "studio_dark"}}),
