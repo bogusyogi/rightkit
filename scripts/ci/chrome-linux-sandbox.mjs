@@ -14,6 +14,8 @@ const WORKFLOW_ROOTS = new Map([
   ["publish.yml", "chrome-for-testing"],
   // Where an ordinary build of rightkit-browser looks: without its `host-env` feature it reads no variable naming another place.
   ["publish-crate-owner.yml", "~/.local/share/Orthic Labs/shared/chrome-for-testing"],
+  // The compile loop: read-only, no secret, from main only; it puts Chrome in the same place.
+  ["measure-build.yml", "~/.local/share/Orthic Labs/shared/chrome-for-testing"],
   ["chrome-native-diagnostic.yml", "rightkit-chrome-managed"],
 ]);
 const need = (ok, message) => { if (!ok) throw new Error(`Chrome Linux sandbox refused: ${message}`); };

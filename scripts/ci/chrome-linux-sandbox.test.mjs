@@ -70,6 +70,17 @@ test("the crate publish installs where an ordinary build of rightkit-browser loo
   assert.equal(validateContext(crate).root, crate.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT);
 });
 
+test("the compile loop is approved from main only", () => {
+  const loop = fixture();
+  loop.env.HOME = "/home/runner";
+  loop.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT = "/home/runner/.local/share/Orthic Labs/shared/chrome-for-testing";
+  loop.env.RIGHTKIT_CHROME_FOR_TESTING = `${loop.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT}/current/chrome-linux64/chrome`;
+  loop.env.GITHUB_WORKFLOW_REF = "bogusyogi/rightkit/.github/workflows/measure-build.yml@refs/heads/main";
+  assert.equal(validateContext(loop).root, loop.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT);
+  loop.env.GITHUB_WORKFLOW_REF = "bogusyogi/rightkit/.github/workflows/measure-build.yml@refs/heads/other";
+  assert.throws(() => validateContext(loop), /unapproved workflow identity/);
+});
+
 test("provisioner marker must exactly match pinned Linux version, URL & nonempty hash", () => {
   validateInstall(pins(), marker());
   for (const mutate of [
