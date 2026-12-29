@@ -1073,6 +1073,7 @@ async fn profile_get_handler<S: BrowserWorkspaceServices>(
         .lock()
         .await
         .values()
+        .filter_map(browser_session_of)
         .map(|browser| json!({"sessionId": browser.id, "profile": browser.profile()}))
         .collect();
     Ok(Json(json!({ "profiles": profiles })))
