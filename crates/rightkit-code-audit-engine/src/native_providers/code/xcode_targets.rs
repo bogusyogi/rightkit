@@ -37,7 +37,6 @@ use crate::artifact_evidence::{
 use crate::error::AuditError;
 
 mod xcode_targets_part1;
-use xcode_targets_part1::unmet;
 pub use xcode_targets_part1::{
     analyze_targets, canonical_command_digest, destination_string, discharge_via_bridge,
     executed_command_digest, host_expected_context, link_evidence, parse_periphery_json,
@@ -50,6 +49,7 @@ pub use xcode_targets_part1::{
     ADAPTER_ID_TEST, EVIDENCE_BASIS_HOST_EXECUTED, EVIDENCE_BASIS_IMPORTED,
     HOST_EVIDENCE_FRESH_SECONDS,
 };
+use xcode_targets_part1::{discharge_host_executed, unmet};
 
 pub const PROVIDER_ID: &str = "code.apple.targets";
 pub const SCHEMA_VERSION: u32 = 1;
@@ -1913,5 +1913,97 @@ fn expected_xcresult_platform(destination: &DestinationSpec) -> &'static str {
         "iphonesimulator" => "iOS Simulator",
         "macosx" => "macOS",
         _ => "",
+    }
+}
+
+/// Resolve one obligation through the bridge. Execution failure, verifier
+/// absence, mismatch or any static gap leaves it `unmet`.
+#[allow(clippy::too_many_arguments)]
+pub fn discharge_via_bridge(
+    bridge: &dyn AppleTargetBridge,
+    obligation: &XcodeObligation,
+    coverage: &StaticCoverage,
+    context: &ExpectedContext,
+    trust: &TrustEnrollment,
+    verifier: &dyn ProvenanceVerifier,
+    now_rfc3339_utc: &str,
+) -> ObligationOutcome {
+    let expected = match expected_evidence(obligation, coverage, context) {
+        Ok(expected) => expected,
+        Err(_) => return unmet(obligation, coverage.gaps.clone()),
+    };
+    let operation = if context.kind == ImportKind::Test {
+        AppleOperation::Test
+    } else {
+        AppleOperation::Build
+    };
+    let request = request_for(obligation, operation);
+    let result = match bridge.execute(&request) {
+        Ok(result) => result,
+        Err(gap) => return unmet(obligation, vec![gap]),
+    };
+    let (envelope, raw_artifacts, attestation) = match result {
+        AppleBridgeResult::HostExecuted(host) => {
+            return discharge_host_executed(
+                obligation,
+                &request,
+                &expected,
+                context,
+                &host,
+                now_rfc3339_utc,
+            );
+        }
+        AppleBridgeResult::Imported {
+            envelope,
+            raw_artifacts,
+            attestation,
+        } => (envelope, raw_artifacts, attestation),
+    };
+    let verdict: ImportVerdict = verify_artifact_evidence(
+        &envelope,
+        &raw_artifacts,
+        &attestation,
+        &expected,
+        trust,
+        verifier,
+        now_rfc3339_utc,
+    );
+    let Some(record) = verdict
+        .record
+        .as_ref()
+        .filter(|_| verdict.satisfies_obligation)
+    else {
+        let mut gaps: Vec<Gap> = verdict
+            .reasons
+            .iter()
+            .map(|reason| gap(reason, "A03 verification"))
+            .collect();
+        if gaps.is_empty() {
+            gaps.push(gap(
+                "evidence-not-satisfying",
+                "A03 verdict did not satisfy the obligation",
+            ));
+        }
+        return unmet(obligation, gaps);
+    };
+    let gaps = link_evidence(
+        obligation,
+        &expected,
+        record,
+        &raw_artifacts,
+        now_rfc3339_utc,
+    );
+    if gaps.is_empty() {
+        ObligationOutcome {
+            id: obligation.id.clone(),
+            status: "satisfied".into(),
+            gaps,
+            evidence_id: Some(record.evidence_id.clone()),
+            newly_executed: record.newly_executed,
+            evidence_basis: Some(EVIDENCE_BASIS_IMPORTED.into()),
+            owner_receipt_digest: None,
+        }
+    } else {
+        unmet(obligation, gaps)
     }
 }
