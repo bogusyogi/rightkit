@@ -116,20 +116,36 @@ impl From<String> for NativeRouteError {
     }
 }
 
+/// Arguments of `run_federate`.
+pub struct RunFederateArgs {
+    pub task: String,
+    pub repo: PathBuf,
+    pub max_tokens: usize,
+    pub packet_char_budget_override: Option<usize>,
+    pub packet_char_budget_model: Option<String>,
+    pub client: String,
+    pub session: Option<String>,
+    pub anchors: Vec<String>,
+    pub scope_grant_id: Option<String>,
+    pub federation_script: Option<PathBuf>,
+    pub accepted_receipt_versions: Vec<u32>,
+}
+
 /// Run native federation end-to-end and emit its final planner envelope.
-pub fn run_federate(
-    task: String,
-    repo: PathBuf,
-    max_tokens: usize,
-    packet_char_budget_override: Option<usize>,
-    packet_char_budget_model: Option<String>,
-    client: String,
-    session: Option<String>,
-    anchors: Vec<String>,
-    scope_grant_id: Option<String>,
-    federation_script: Option<PathBuf>,
-    accepted_receipt_versions: Vec<u32>,
-) -> Result<(), String> {
+pub fn run_federate(args: RunFederateArgs) -> Result<(), String> {
+    let RunFederateArgs {
+        task,
+        repo,
+        max_tokens,
+        packet_char_budget_override,
+        packet_char_budget_model,
+        client,
+        session,
+        anchors,
+        scope_grant_id,
+        federation_script,
+        accepted_receipt_versions,
+    } = args;
     // Kept for V1 CLI call compatibility; native execution never consults it.
     let _ = federation_script;
     // Explicit one-shot federate is not latency-bound like an inline editor

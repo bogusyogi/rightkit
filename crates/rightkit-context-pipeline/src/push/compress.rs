@@ -146,6 +146,19 @@ pub const RECOVERY_MARKER_SCHEMA_VERSION: u32 = 1;
 pub const EMPTY_DROPPED_BYTES_DIGEST: &str =
     "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
+/// Arguments of `build_recovery_marker`.
+pub struct BuildRecoveryMarkerArgs<'a> {
+    pub source: &'a [u8],
+    pub transform: &'a str,
+    pub transform_version: u32,
+    pub kept_head_bytes: usize,
+    pub kept_tail_bytes: usize,
+    pub protected_spans: &'a [(usize, usize, &'a str)],
+    pub recovery_handle: &'a str,
+    pub ttl_millis: u64,
+    pub now_millis: u64,
+}
+
 /// Build a canonical recovery marker.
 ///
 /// `source` is the complete pre-transform bytes. `protected_spans` are the
@@ -154,16 +167,19 @@ pub const EMPTY_DROPPED_BYTES_DIGEST: &str =
 /// covered by head/tail/protected spans is treated as dropped and its digest is
 /// computed here (over the exact dropped bytes, in source order).
 pub fn build_recovery_marker(
-    source: &[u8],
-    transform: &str,
-    transform_version: u32,
-    kept_head_bytes: usize,
-    kept_tail_bytes: usize,
-    protected_spans: &[(usize, usize, &str)],
-    recovery_handle: &str,
-    ttl_millis: u64,
-    now_millis: u64,
+    args: BuildRecoveryMarkerArgs<'_>,
 ) -> Result<RecoveryMarkerV1, String> {
+    let BuildRecoveryMarkerArgs {
+        source,
+        transform,
+        transform_version,
+        kept_head_bytes,
+        kept_tail_bytes,
+        protected_spans,
+        recovery_handle,
+        ttl_millis,
+        now_millis,
+    } = args;
     let source_len = source.len();
     if kept_head_bytes > source_len || kept_tail_bytes > source_len {
         return Err("recovery_marker_head_tail_exceeds_source".to_string());

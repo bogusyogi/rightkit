@@ -7,17 +7,31 @@ use rightkit_db::rusqlite::{self, Transaction};
 use rightkit_fs::digest::sha256_bytes;
 use std::collections::BTreeSet;
 
-pub fn replace_node_aliases_tx(
-    tx: &Transaction<'_>,
-    doc_id: &str,
-    node_id: &str,
-    anchor_id: &str,
-    body: &str,
-    section_start_byte: usize,
-    source_revision: &str,
-    span_hash: &str,
-    generation: i64,
-) -> rusqlite::Result<()> {
+/// Arguments of `replace_node_aliases_tx`.
+pub struct ReplaceNodeAliasesTxArgs<'a> {
+    pub tx: &'a Transaction<'a>,
+    pub doc_id: &'a str,
+    pub node_id: &'a str,
+    pub anchor_id: &'a str,
+    pub body: &'a str,
+    pub section_start_byte: usize,
+    pub source_revision: &'a str,
+    pub span_hash: &'a str,
+    pub generation: i64,
+}
+
+pub fn replace_node_aliases_tx(args: ReplaceNodeAliasesTxArgs<'_>) -> rusqlite::Result<()> {
+    let ReplaceNodeAliasesTxArgs {
+        tx,
+        doc_id,
+        node_id,
+        anchor_id,
+        body,
+        section_start_byte,
+        source_revision,
+        span_hash,
+        generation,
+    } = args;
     let mut seen = BTreeSet::new();
     for fact in declarative_fact_aliases(body) {
         if !seen.insert(fact.alias.clone()) {

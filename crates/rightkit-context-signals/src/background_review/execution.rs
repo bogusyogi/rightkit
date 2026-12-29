@@ -410,15 +410,15 @@ impl BackgroundReviewScheduler {
             config_state,
             state: Mutex::new(SchedulerState::default()),
         };
-        scheduler.record_observation(
-            None,
-            None,
-            BackgroundReviewStatusV1::Deferred,
+        scheduler.record_observation(crate::background_review::RecordObservationArgs {
+            job_id: None,
+            kind: None,
+            status: BackgroundReviewStatusV1::Deferred,
             reason,
             observed_at_unix_ms,
-            0,
-            0,
-        );
+            attempt: 0,
+            input_tokens: 0,
+        });
         scheduler
     }
 
@@ -534,17 +534,17 @@ impl BackgroundReviewScheduler {
             }
             ConfigState::Ready => BackgroundReviewReasonV1::NoEligibleWork,
         };
-        self.observe_locked(
-            &mut state,
-            None,
-            None,
-            BackgroundReviewStatusV1::Deferred,
+        self.observe_locked(crate::background_review::ObserveLockedArgs {
+            state: &mut state,
+            job_id: None,
+            kind: None,
+            status: BackgroundReviewStatusV1::Deferred,
             reason,
             observed_at_unix_ms,
-            0,
-            0,
-            None,
-        );
+            attempt: 0,
+            input_tokens: 0,
+            turn_id: None,
+        });
     }
 
     /// Ask scheduler to admit one resident-owned job.
@@ -701,17 +701,17 @@ impl BackgroundReviewScheduler {
                 attempt,
             },
         );
-        self.observe_locked(
-            &mut state,
-            Some(job.job_id.clone()),
-            Some(kind),
-            BackgroundReviewStatusV1::Started,
-            BackgroundReviewReasonV1::Started,
+        self.observe_locked(crate::background_review::ObserveLockedArgs {
+            state: &mut state,
+            job_id: Some(job.job_id.clone()),
+            kind: Some(kind),
+            status: BackgroundReviewStatusV1::Started,
+            reason: BackgroundReviewReasonV1::Started,
             observed_at_unix_ms,
             attempt,
-            job.input_tokens,
-            Some(&job.turn_id),
-        );
+            input_tokens: job.input_tokens,
+            turn_id: Some(&job.turn_id),
+        });
         BackgroundReviewDecision::Started { attempt }
     }
 
@@ -766,15 +766,17 @@ impl BackgroundReviewScheduler {
             state.completed_jobs.insert(active.job.job_id.clone());
         }
         self.observe_locked_with_turn_tokens(
-            &mut state,
-            Some(active.job.job_id),
-            Some(kind),
-            status,
-            reason,
-            observed_at_unix_ms,
-            active.attempt,
-            active.job.input_tokens,
-            turn_input_tokens,
+            crate::background_review::ObserveLockedWithTurnTokensArgs {
+                state: &mut state,
+                job_id: Some(active.job.job_id),
+                kind: Some(kind),
+                status,
+                reason,
+                observed_at_unix_ms,
+                attempt: active.attempt,
+                input_tokens: active.job.input_tokens,
+                turn_input_tokens,
+            },
         );
         true
     }
@@ -783,17 +785,17 @@ impl BackgroundReviewScheduler {
     /// host signal. No token budget is reserved.
     pub fn observe_deferred(&self, reason: BackgroundReviewReasonV1, observed_at_unix_ms: u64) {
         let mut state = self.state.lock().expect("background review state poisoned");
-        self.observe_locked(
-            &mut state,
-            None,
-            None,
-            BackgroundReviewStatusV1::Deferred,
+        self.observe_locked(crate::background_review::ObserveLockedArgs {
+            state: &mut state,
+            job_id: None,
+            kind: None,
+            status: BackgroundReviewStatusV1::Deferred,
             reason,
             observed_at_unix_ms,
-            0,
-            0,
-            None,
-        );
+            attempt: 0,
+            input_tokens: 0,
+            turn_id: None,
+        });
     }
 
     /// Return true only for a job admitted by this scheduler. Learner
@@ -850,15 +852,17 @@ impl BackgroundReviewScheduler {
             .copied()
             .unwrap_or_default();
         self.observe_locked_with_turn_tokens(
-            &mut state,
-            Some(active.job.job_id),
-            Some(kind),
-            BackgroundReviewStatusV1::Cancelled,
-            BackgroundReviewReasonV1::Cancelled,
-            observed_at_unix_ms,
-            active.attempt,
-            active.job.input_tokens,
-            turn_input_tokens,
+            crate::background_review::ObserveLockedWithTurnTokensArgs {
+                state: &mut state,
+                job_id: Some(active.job.job_id),
+                kind: Some(kind),
+                status: BackgroundReviewStatusV1::Cancelled,
+                reason: BackgroundReviewReasonV1::Cancelled,
+                observed_at_unix_ms,
+                attempt: active.attempt,
+                input_tokens: active.job.input_tokens,
+                turn_input_tokens,
+            },
         );
         true
     }
@@ -910,17 +914,17 @@ impl BackgroundReviewScheduler {
         let attempt = state.attempts.get(&job.job_id).copied().unwrap_or_default();
         let job_id = (!job.job_id.trim().is_empty()).then(|| job.job_id.clone());
         let kind = job_id.as_ref().map(|_| job.kind);
-        self.observe_locked(
+        self.observe_locked(crate::background_review::ObserveLockedArgs {
             state,
             job_id,
             kind,
-            BackgroundReviewStatusV1::Deferred,
+            status: BackgroundReviewStatusV1::Deferred,
             reason,
             observed_at_unix_ms,
             attempt,
-            job.input_tokens,
-            Some(&job.turn_id),
-        );
+            input_tokens: job.input_tokens,
+            turn_id: Some(&job.turn_id),
+        });
         BackgroundReviewDecision::Deferred { reason }
     }
 
@@ -944,15 +948,17 @@ impl BackgroundReviewScheduler {
                 .copied()
                 .unwrap_or_default();
             self.observe_locked_with_turn_tokens(
-                state,
-                Some(active.job.job_id),
-                Some(active.job.kind),
-                BackgroundReviewStatusV1::Cancelled,
-                reason,
-                observed_at_unix_ms,
-                active.attempt,
-                active.job.input_tokens,
-                turn_input_tokens,
+                crate::background_review::ObserveLockedWithTurnTokensArgs {
+                    state,
+                    job_id: Some(active.job.job_id),
+                    kind: Some(active.job.kind),
+                    status: BackgroundReviewStatusV1::Cancelled,
+                    reason,
+                    observed_at_unix_ms,
+                    attempt: active.attempt,
+                    input_tokens: active.job.input_tokens,
+                    turn_input_tokens,
+                },
             );
         }
     }

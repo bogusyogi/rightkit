@@ -303,6 +303,17 @@ pub struct RecoveryStore {
     directory: PathBuf,
     observer: Option<RecoveryObserver>,
 }
+/// Arguments of `resolve_with_control`.
+pub struct ResolveWithControlArgs<'a> {
+    pub scope: &'a RecoveryScope,
+    pub handle: &'a str,
+    pub selector: &'a Selector,
+    pub max_bytes: usize,
+    pub now: u64,
+    pub deadline: Deadline,
+    pub cancellation: &'a CancellationToken,
+}
+
 impl RecoveryStore {
     pub fn at(directory: impl Into<PathBuf>) -> Self {
         Self {
@@ -605,26 +616,29 @@ impl RecoveryStore {
         max_bytes: usize,
         now: u64,
     ) -> Result<ResolvedArtifact, RecoveryError> {
-        self.resolve_with_control(
+        self.resolve_with_control(crate::pull::recovery::ResolveWithControlArgs {
             scope,
             handle,
             selector,
             max_bytes,
             now,
-            Deadline::after(&SystemClock, Duration::from_secs(120)),
-            &CancellationToken::new(),
-        )
+            deadline: Deadline::after(&SystemClock, Duration::from_secs(120)),
+            cancellation: &CancellationToken::new(),
+        })
     }
     pub fn resolve_with_control(
         &self,
-        scope: &RecoveryScope,
-        handle: &str,
-        selector: &Selector,
-        max_bytes: usize,
-        now: u64,
-        deadline: Deadline,
-        cancellation: &CancellationToken,
+        args: ResolveWithControlArgs<'_>,
     ) -> Result<ResolvedArtifact, RecoveryError> {
+        let ResolveWithControlArgs {
+            scope,
+            handle,
+            selector,
+            max_bytes,
+            now,
+            deadline,
+            cancellation,
+        } = args;
         check_control(deadline, cancellation)?;
         let handle_hash = crate::ledger::identifier::AnchorRef::parse(handle)
             .map_err(|_| RecoveryError::InvalidAnchor)?

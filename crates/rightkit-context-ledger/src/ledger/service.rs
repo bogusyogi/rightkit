@@ -259,6 +259,17 @@ impl Drop for ResetProgress<'_> {
         }
     }
 }
+/// Arguments of `search`.
+pub struct SearchArgs<'a> {
+    pub caller: &'a Caller,
+    pub task: &'a str,
+    pub k: usize,
+    pub literal: bool,
+    pub ranges: Option<Vec<ReadPathV1>>,
+    pub grant_id: Option<&'a str>,
+    pub budget: &'a WorkBudget,
+}
+
 impl LedgerService {
     fn new(db: LedgerDb) -> Result<Self, String> {
         let catalog = crate::catalog::ContextCatalog::open(
@@ -452,14 +463,17 @@ impl LedgerService {
 
     pub fn search(
         &self,
-        caller: &Caller,
-        task: &str,
-        k: usize,
-        literal: bool,
-        ranges: Option<Vec<ReadPathV1>>,
-        grant_id: Option<&str>,
-        budget: &WorkBudget,
+        args: SearchArgs<'_>,
     ) -> Result<(query::QueryResult, Vec<String>), String> {
+        let SearchArgs {
+            caller,
+            task,
+            k,
+            literal,
+            ranges,
+            grant_id,
+            budget,
+        } = args;
         self.run_read(caller, "context", budget, |db| {
             validate_task_grant_in(&self.catalog, grant_id, caller, None, None)?;
             // Retrieval queries persisted projections only — full-root

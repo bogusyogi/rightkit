@@ -821,18 +821,33 @@ impl BackgroundSemanticReviewProvider for DeterministicFirstPartySemanticReviewP
     }
 }
 
+/// Arguments of `execute_background_semantic_review`.
+pub struct ExecuteBackgroundSemanticReviewArgs<'a> {
+    pub scheduler: &'a BackgroundReviewScheduler,
+    pub job: &'a BackgroundReviewJobV1,
+    pub input: &'a BackgroundSemanticReviewInputV1,
+    pub provider: &'a dyn BackgroundSemanticReviewProvider,
+    pub proposal_sink: Option<&'a dyn BackgroundReviewProposalAdmission>,
+    pub cursor_store: &'a BackgroundReviewCursorStore,
+    pub deadline_unix_ms: u64,
+    pub observed_at_unix_ms: u64,
+}
+
 /// Run one scheduler-admitted semantic attempt. Provider output is parsed and
 /// validated before admission; cursor advances only after sink success.
 pub fn execute_background_semantic_review(
-    scheduler: &BackgroundReviewScheduler,
-    job: &BackgroundReviewJobV1,
-    input: &BackgroundSemanticReviewInputV1,
-    provider: &dyn BackgroundSemanticReviewProvider,
-    proposal_sink: Option<&dyn BackgroundReviewProposalAdmission>,
-    cursor_store: &BackgroundReviewCursorStore,
-    deadline_unix_ms: u64,
-    observed_at_unix_ms: u64,
+    args: ExecuteBackgroundSemanticReviewArgs<'_>,
 ) -> BackgroundReviewExecutionV1 {
+    let ExecuteBackgroundSemanticReviewArgs {
+        scheduler,
+        job,
+        input,
+        provider,
+        proposal_sink,
+        cursor_store,
+        deadline_unix_ms,
+        observed_at_unix_ms,
+    } = args;
     let blocked = |status: BackgroundReviewExecutionStatusV1,
                    reason: BackgroundReviewReasonV1|
      -> BackgroundReviewExecutionV1 {
@@ -1248,20 +1263,46 @@ impl std::fmt::Debug for BackgroundReviewScheduler {
     }
 }
 
+/// Arguments of `observe_locked_with_turn_tokens`.
+pub struct ObserveLockedWithTurnTokensArgs<'a> {
+    pub state: &'a mut SchedulerState,
+    pub job_id: Option<String>,
+    pub kind: Option<BackgroundReviewJobKindV1>,
+    pub status: BackgroundReviewStatusV1,
+    pub reason: BackgroundReviewReasonV1,
+    pub observed_at_unix_ms: u64,
+    pub attempt: u8,
+    pub input_tokens: u64,
+    pub turn_input_tokens: u64,
+}
+
+/// Arguments of `observe_locked`.
+pub struct ObserveLockedArgs<'a> {
+    pub state: &'a mut SchedulerState,
+    pub job_id: Option<String>,
+    pub kind: Option<BackgroundReviewJobKindV1>,
+    pub status: BackgroundReviewStatusV1,
+    pub reason: BackgroundReviewReasonV1,
+    pub observed_at_unix_ms: u64,
+    pub attempt: u8,
+    pub input_tokens: u64,
+    pub turn_id: Option<&'a str>,
+}
+
+/// Arguments of `record_observation`.
+pub struct RecordObservationArgs {
+    pub job_id: Option<String>,
+    pub kind: Option<BackgroundReviewJobKindV1>,
+    pub status: BackgroundReviewStatusV1,
+    pub reason: BackgroundReviewReasonV1,
+    pub observed_at_unix_ms: u64,
+    pub attempt: u8,
+    pub input_tokens: u64,
+}
+
 impl BackgroundReviewScheduler {
-    fn record_observation(
-        &self,
-        job_id: Option<String>,
-        kind: Option<BackgroundReviewJobKindV1>,
-        status: BackgroundReviewStatusV1,
-        reason: BackgroundReviewReasonV1,
-        observed_at_unix_ms: u64,
-        attempt: u8,
-        input_tokens: u64,
-    ) {
-        let mut state = self.state.lock().expect("background review state poisoned");
-        self.observe_locked(
-            &mut state,
+    fn record_observation(&self, args: RecordObservationArgs) {
+        let RecordObservationArgs {
             job_id,
             kind,
             status,
@@ -1269,27 +1310,54 @@ impl BackgroundReviewScheduler {
             observed_at_unix_ms,
             attempt,
             input_tokens,
-            None,
-        );
+        } = args;
+        let mut state = self.state.lock().expect("background review state poisoned");
+        self.observe_locked(crate::background_review::ObserveLockedArgs {
+            state: &mut state,
+            job_id,
+            kind,
+            status,
+            reason,
+            observed_at_unix_ms,
+            attempt,
+            input_tokens,
+            turn_id: None,
+        });
     }
 
-    fn observe_locked(
-        &self,
-        state: &mut SchedulerState,
-        job_id: Option<String>,
-        kind: Option<BackgroundReviewJobKindV1>,
-        status: BackgroundReviewStatusV1,
-        reason: BackgroundReviewReasonV1,
-        observed_at_unix_ms: u64,
-        attempt: u8,
-        input_tokens: u64,
-        turn_id: Option<&str>,
-    ) {
+    fn observe_locked(&self, args: ObserveLockedArgs<'_>) {
+        let ObserveLockedArgs {
+            state,
+            job_id,
+            kind,
+            status,
+            reason,
+            observed_at_unix_ms,
+            attempt,
+            input_tokens,
+            turn_id,
+        } = args;
         let turn_input_tokens = turn_id
             .and_then(|id| state.turn_input_tokens.get(id))
             .copied()
             .unwrap_or_default();
         self.observe_locked_with_turn_tokens(
+            crate::background_review::ObserveLockedWithTurnTokensArgs {
+                state,
+                job_id,
+                kind,
+                status,
+                reason,
+                observed_at_unix_ms,
+                attempt,
+                input_tokens,
+                turn_input_tokens,
+            },
+        );
+    }
+
+    fn observe_locked_with_turn_tokens(&self, args: ObserveLockedWithTurnTokensArgs<'_>) {
+        let ObserveLockedWithTurnTokensArgs {
             state,
             job_id,
             kind,
@@ -1299,21 +1367,7 @@ impl BackgroundReviewScheduler {
             attempt,
             input_tokens,
             turn_input_tokens,
-        );
-    }
-
-    fn observe_locked_with_turn_tokens(
-        &self,
-        state: &mut SchedulerState,
-        job_id: Option<String>,
-        kind: Option<BackgroundReviewJobKindV1>,
-        status: BackgroundReviewStatusV1,
-        reason: BackgroundReviewReasonV1,
-        observed_at_unix_ms: u64,
-        attempt: u8,
-        input_tokens: u64,
-        turn_input_tokens: u64,
-    ) {
+        } = args;
         if status == BackgroundReviewStatusV1::Deferred {
             let key = (reason, job_id.clone(), kind);
             if state.last_deferral.as_ref() == Some(&key) {

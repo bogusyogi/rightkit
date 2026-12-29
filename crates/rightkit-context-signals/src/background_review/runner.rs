@@ -233,14 +233,16 @@ impl ReviewExecutor {
             ReviewRouteLedger::new(self.proposal_sink.path()),
         );
         let _execution = execute_background_semantic_review(
-            scheduler,
-            &job,
-            &input,
-            provider,
-            Some(&guarded),
-            &self.cursor_store,
-            snapshot.deadline_unix_ms,
-            now,
+            crate::background_review::ExecuteBackgroundSemanticReviewArgs {
+                scheduler,
+                job: &job,
+                input: &input,
+                provider,
+                proposal_sink: Some(&guarded),
+                cursor_store: &self.cursor_store,
+                deadline_unix_ms: snapshot.deadline_unix_ms,
+                observed_at_unix_ms: now,
+            },
         );
         for refusal in guarded.refusals() {
             stderr_line!(

@@ -633,22 +633,38 @@ impl GrantStatus {
     }
 }
 
+/// Arguments of `issue_scope_grant`.
+pub struct IssueScopeGrantArgs<'a> {
+    pub catalog: &'a ContextCatalog,
+    pub id: &'a str,
+    pub client: &'a str,
+    pub repository_ids: &'a [String],
+    pub permitted_edge_types: &'a [String],
+    pub read_paths: &'a [ReadPathV1],
+    pub task_id: &'a str,
+    pub session_id: &'a str,
+    pub ttl_seconds: i64,
+    pub nonce: &'a str,
+    pub manifest_digest: &'a str,
+}
+
 /// Issue a new scope grant. The caller provides the derived fields; the
 /// catalog stores the row and returns it. Issued grants start `active` and
 /// expire automatically on lookup if `expires_at_unix` has elapsed.
-pub fn issue_scope_grant(
-    catalog: &ContextCatalog,
-    id: &str,
-    client: &str,
-    repository_ids: &[String],
-    permitted_edge_types: &[String],
-    read_paths: &[ReadPathV1],
-    task_id: &str,
-    session_id: &str,
-    ttl_seconds: i64,
-    nonce: &str,
-    manifest_digest: &str,
-) -> rusqlite::Result<ScopeGrant> {
+pub fn issue_scope_grant(args: IssueScopeGrantArgs<'_>) -> rusqlite::Result<ScopeGrant> {
+    let IssueScopeGrantArgs {
+        catalog,
+        id,
+        client,
+        repository_ids,
+        permitted_edge_types,
+        read_paths,
+        task_id,
+        session_id,
+        ttl_seconds,
+        nonce,
+        manifest_digest,
+    } = args;
     let now = ContextCatalog::now_unix();
     let expires = now.saturating_add(ttl_seconds.max(1));
     let repo_csv = repository_ids.join(",");
@@ -828,21 +844,37 @@ pub fn revoke_scope_grant(catalog: &ContextCatalog, id: &str) -> rusqlite::Resul
     Ok(changed > 0)
 }
 
+/// Arguments of `record_retrieval_event`.
+pub struct RecordRetrievalEventArgs<'a> {
+    pub catalog: &'a ContextCatalog,
+    pub trace_id: &'a str,
+    pub client: &'a str,
+    pub mode: &'a str,
+    pub provider: &'a str,
+    pub provider_status: &'a str,
+    pub fallback_mode: &'a str,
+    pub degradation_reason: &'a str,
+    pub source_generation: Option<&'a str>,
+    pub candidate_count: usize,
+    pub admitted_count: usize,
+}
+
 // ---- Events + receipts (append-only) -------------------------------------
 
-pub fn record_retrieval_event(
-    catalog: &ContextCatalog,
-    trace_id: &str,
-    client: &str,
-    mode: &str,
-    provider: &str,
-    provider_status: &str,
-    fallback_mode: &str,
-    degradation_reason: &str,
-    source_generation: Option<&str>,
-    candidate_count: usize,
-    admitted_count: usize,
-) -> rusqlite::Result<()> {
+pub fn record_retrieval_event(args: RecordRetrievalEventArgs<'_>) -> rusqlite::Result<()> {
+    let RecordRetrievalEventArgs {
+        catalog,
+        trace_id,
+        client,
+        mode,
+        provider,
+        provider_status,
+        fallback_mode,
+        degradation_reason,
+        source_generation,
+        candidate_count,
+        admitted_count,
+    } = args;
     let conn = catalog.lock();
     conn.execute(
         "INSERT INTO retrieval_events
@@ -867,22 +899,38 @@ pub fn record_retrieval_event(
     Ok(())
 }
 
+/// Arguments of `record_receipt`.
+pub struct RecordReceiptArgs<'a> {
+    pub catalog: &'a ContextCatalog,
+    pub receipt_id: &'a str,
+    pub trace_id: &'a str,
+    pub candidate_id: &'a str,
+    pub decision: &'a str,
+    pub reason: &'a str,
+    pub provider: &'a str,
+    pub provider_status: &'a str,
+    pub fallback_mode: &'a str,
+    pub degradation_reason: &'a str,
+    pub bytes_sha256: &'a str,
+}
+
 /// Append-only receipt persistence. `bytes_sha256` is the SHA-256 of the
 /// serialised receipt payload (used for dedup + audit) — the raw JSON itself
 /// stays the caller's responsibility. Content-free by construction.
-pub fn record_receipt(
-    catalog: &ContextCatalog,
-    receipt_id: &str,
-    trace_id: &str,
-    candidate_id: &str,
-    decision: &str,
-    reason: &str,
-    provider: &str,
-    provider_status: &str,
-    fallback_mode: &str,
-    degradation_reason: &str,
-    bytes_sha256: &str,
-) -> rusqlite::Result<()> {
+pub fn record_receipt(args: RecordReceiptArgs<'_>) -> rusqlite::Result<()> {
+    let RecordReceiptArgs {
+        catalog,
+        receipt_id,
+        trace_id,
+        candidate_id,
+        decision,
+        reason,
+        provider,
+        provider_status,
+        fallback_mode,
+        degradation_reason,
+        bytes_sha256,
+    } = args;
     let conn = catalog.lock();
     conn.execute(
         "INSERT OR IGNORE INTO receipts

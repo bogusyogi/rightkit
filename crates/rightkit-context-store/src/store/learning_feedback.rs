@@ -66,7 +66,7 @@ impl MemoryStore {
         self.persist_entry_with_metadata(entry, &MemoryRecordMetadata::default())
     }
 
-    pub fn persist_entry_with_metadata(
+    pub(crate) fn persist_entry_with_metadata(
         &self,
         entry: &MemoryEntry,
         metadata: &MemoryRecordMetadata,
@@ -1510,17 +1510,17 @@ impl MemoryStore {
             "lifecycle-put-{}",
             &content_hash(&format!("{subject_id}:{}:{effective_at}", replacement.id))[..32]
         );
-        let event = MemoryLifecycleEventV1::superseded(
-            event_id.clone(),
-            subject_id,
-            &replacement.id,
-            &replacement.scope_id,
-            effective_at,
-            &context.surface,
-            "A1",
-            "lifecycle_input",
-            "lifecycle_input",
-        );
+        let event = MemoryLifecycleEventV1::superseded(crate::store::SupersededArgs {
+            event_id: event_id.clone().into(),
+            subject_id: subject_id.into(),
+            replacement_id: &replacement.id.into(),
+            scope_id: &replacement.scope_id.into(),
+            effective_at_ms: effective_at,
+            actor: &context.surface.into(),
+            authority: "A1".into(),
+            reason_ref: "lifecycle_input".into(),
+            origin_event_uid: "lifecycle_input".into(),
+        });
         let meta = serde_json::to_string(&event).map_err(|error| error.to_string())?;
         if state == "superseded" && successor.as_deref() == Some(replacement.id.as_str()) {
             let existing: Option<String> = tx

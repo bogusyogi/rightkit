@@ -222,7 +222,7 @@ enum PiiPolicy {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct PiiMatch {
+pub(crate) struct PiiMatch {
     start: usize,
     end: usize,
     class: &'static str,

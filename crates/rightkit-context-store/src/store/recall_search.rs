@@ -413,7 +413,7 @@ impl MemoryStore {
         labels
     }
 
-    pub fn remember_placed(
+    pub(crate) fn remember_placed(
         &self,
         content: &str,
         keywords: Vec<String>,

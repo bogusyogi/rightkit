@@ -720,14 +720,16 @@ pub(super) fn publish_background_review_input(
     };
     let root = configured_workspace_root();
     match crate::background_review_input::publish_observation_window(
-        store,
-        &root,
-        &scope,
-        &session_id,
-        &task_id,
-        &window_id,
-        foreground_active,
-        crate::time::now_millis() as u64,
+        crate::background_review_input::PublishObservationWindowArgs {
+            store,
+            root: &root,
+            scope: &scope,
+            session_id: &session_id,
+            task_id: &task_id,
+            window_id: &window_id,
+            foreground_active,
+            observed_at_unix_ms: crate::time::now_millis() as u64,
+        },
     ) {
         Ok(Some(window)) => stderr_line!(
             "membrane background-review-input published session={} seq={}..={}",

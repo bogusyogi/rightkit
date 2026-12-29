@@ -227,13 +227,15 @@ pub fn execute_with_control(
                         (&shared, &session_scope),
                     ] {
                         found = store.resolve_with_control(
-                            scope,
-                            handle,
-                            &selector,
-                            max,
-                            recovery::now_ms(),
-                            deadline,
-                            cancellation,
+                            crate::pull::recovery::ResolveWithControlArgs {
+                                scope,
+                                handle,
+                                selector: &selector,
+                                max_bytes: max,
+                                now: recovery::now_ms(),
+                                deadline,
+                                cancellation,
+                            },
                         );
                         if !matches!(found, Err(RecoveryError::NotFound)) {
                             break;

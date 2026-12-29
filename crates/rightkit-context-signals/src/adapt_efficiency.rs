@@ -184,16 +184,29 @@ fn exact<T>(field: &ObservedFieldV1<T>) -> Option<&T> {
         .flatten()
 }
 
-fn coverage(
-    atom: &str,
-    detector: &str,
-    input_digest: &str,
-    state: DetectorCoverageStateV1,
-    missing_fields: Vec<String>,
-    findings: Vec<Value>,
-    qualified_metrics: BTreeMap<String, Value>,
-    honesty_limit: impl Into<String>,
-) -> DetectorCoverageV1 {
+/// Arguments of `coverage`.
+pub struct CoverageArgs<'a> {
+    pub atom: &'a str,
+    pub detector: &'a str,
+    pub input_digest: &'a str,
+    pub state: DetectorCoverageStateV1,
+    pub missing_fields: Vec<String>,
+    pub findings: Vec<Value>,
+    pub qualified_metrics: BTreeMap<String, Value>,
+    pub honesty_limit: String,
+}
+
+fn coverage(args: CoverageArgs<'_>) -> DetectorCoverageV1 {
+    let CoverageArgs {
+        atom,
+        detector,
+        input_digest,
+        state,
+        missing_fields,
+        findings,
+        qualified_metrics,
+        honesty_limit,
+    } = args;
     DetectorCoverageV1 {
         contract: "adapt.detector-coverage-item.v1".into(),
         family_id: DETECTOR_FAMILY_ID.into(),
@@ -218,16 +231,16 @@ fn ran(
     findings: Vec<Value>,
     honesty_limit: impl Into<String>,
 ) -> DetectorCoverageV1 {
-    coverage(
+    coverage(crate::adapt_efficiency::CoverageArgs {
         atom,
         detector,
         input_digest,
-        DetectorCoverageStateV1::Ran,
-        Vec::new(),
+        state: DetectorCoverageStateV1::Ran,
+        missing_fields: Vec::new(),
         findings,
-        BTreeMap::new(),
-        honesty_limit,
-    )
+        qualified_metrics: BTreeMap::new(),
+        honesty_limit: honesty_limit.into(),
+    })
 }
 
 fn unavailable(
@@ -237,16 +250,16 @@ fn unavailable(
     missing: &[&str],
     honesty_limit: impl Into<String>,
 ) -> DetectorCoverageV1 {
-    coverage(
+    coverage(crate::adapt_efficiency::CoverageArgs {
         atom,
         detector,
         input_digest,
-        DetectorCoverageStateV1::Unavailable,
-        missing.iter().map(|value| (*value).into()).collect(),
-        Vec::new(),
-        BTreeMap::new(),
-        honesty_limit,
-    )
+        state: DetectorCoverageStateV1::Unavailable,
+        missing_fields: missing.iter().map(|value| (*value).into()).collect(),
+        findings: Vec::new(),
+        qualified_metrics: BTreeMap::new(),
+        honesty_limit: honesty_limit.into(),
+    })
 }
 
 fn has_kind(observations: &[ExecutionObservationV1], kind: ExecutionObservationKindV1) -> bool {
@@ -660,16 +673,17 @@ fn retry_loop_cost(
         for (amount, unit, basis) in row_costs {
             let entry = costs.entry((unit, basis)).or_insert(0);
             let Some(total) = entry.checked_add(amount) else {
-                return coverage(
-                    "ADP-057",
-                    "retry_loop_cost",
+                return coverage(crate::adapt_efficiency::CoverageArgs {
+                    atom: "ADP-057",
+                    detector: "retry_loop_cost",
                     input_digest,
-                    DetectorCoverageStateV1::Failed,
-                    Vec::new(),
-                    Vec::new(),
-                    BTreeMap::new(),
-                    "Qualified retry cost overflowed u64; no cost finding is emitted.",
-                );
+                    state: DetectorCoverageStateV1::Failed,
+                    missing_fields: Vec::new(),
+                    findings: Vec::new(),
+                    qualified_metrics: BTreeMap::new(),
+                    honesty_limit:
+                        "Qualified retry cost overflowed u64; no cost finding is emitted.".into(),
+                });
             };
             *entry = total;
         }
@@ -924,16 +938,7 @@ fn qualified_reporting(
             .collect::<Vec<_>>()),
     );
 
-    coverage(
-        "ADP-064",
-        "qualified_execution_reporting",
-        input_digest,
-        DetectorCoverageStateV1::Ran,
-        vec!["assignment_id".into()],
-        Vec::new(),
-        metrics,
-        "Only exact H4 facts are aggregated. Token estimates remain separated by estimator basis and direction; costs remain separated by unit+basis. H4 does not expose an independent assignment id, so these are task-window metrics until the host supplies one.",
-    )
+    coverage(crate::adapt_efficiency::CoverageArgs { atom: "ADP-064", detector: "qualified_execution_reporting", input_digest, state: DetectorCoverageStateV1::Ran, missing_fields: vec!["assignment_id".into()], findings: Vec::new(), qualified_metrics: metrics, honesty_limit: "Only exact H4 facts are aggregated. Token estimates remain separated by estimator basis and direction; costs remain separated by unit+basis. H4 does not expose an independent assignment id, so these are task-window metrics until the host supplies one.".into() })
 }
 
 /// Execute every committed efficiency detector for one validated H4 window.

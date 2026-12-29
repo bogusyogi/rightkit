@@ -357,15 +357,17 @@ fn replace_document_index_inner(
             ],
         )?;
         super::query_alias::replace_node_aliases_tx(
-            tx,
-            input.doc_id,
-            &node_id,
-            &section.anchor_id,
-            body,
-            section.start_byte,
-            input.source_revision,
-            &section.span_hash,
-            input.generation,
+            crate::ledger::query_alias::ReplaceNodeAliasesTxArgs {
+                tx,
+                doc_id: input.doc_id,
+                node_id: &node_id,
+                anchor_id: &section.anchor_id,
+                body,
+                section_start_byte: section.start_byte,
+                source_revision: input.source_revision,
+                span_hash: &section.span_hash,
+                generation: input.generation,
+            },
         )?;
     }
     let line_starts = source_line_starts(input.markdown);

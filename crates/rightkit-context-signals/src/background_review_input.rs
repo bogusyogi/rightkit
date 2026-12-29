@@ -134,6 +134,18 @@ fn read_published_cursors(root: &Path) -> std::collections::BTreeMap<String, u64
         .unwrap_or_default()
 }
 
+/// Arguments of `publish_observation_window`.
+pub struct PublishObservationWindowArgs<'a> {
+    pub store: &'a MemoryStore,
+    pub root: &'a Path,
+    pub scope: &'a str,
+    pub session_id: &'a str,
+    pub task_id: &'a str,
+    pub window_id: &'a str,
+    pub foreground_active: bool,
+    pub observed_at_unix_ms: u64,
+}
+
 /// Publish the pending review window for one completed observation window.
 ///
 /// Returns `Ok(None)` when there is genuinely nothing to report (no recorded
@@ -141,15 +153,18 @@ fn read_published_cursors(root: &Path) -> std::collections::BTreeMap<String, u64
 /// returns `Err` only when real recorded activity exists but could not be
 /// published, so the caller can log a refusal instead of silently degrading.
 pub fn publish_observation_window(
-    store: &MemoryStore,
-    root: &Path,
-    scope: &str,
-    session_id: &str,
-    task_id: &str,
-    window_id: &str,
-    foreground_active: bool,
-    observed_at_unix_ms: u64,
+    args: PublishObservationWindowArgs<'_>,
 ) -> Result<Option<PublishedWindow>, String> {
+    let PublishObservationWindowArgs {
+        store,
+        root,
+        scope,
+        session_id,
+        task_id,
+        window_id,
+        foreground_active,
+        observed_at_unix_ms,
+    } = args;
     let stream = adapt_consumer_stream(scope, session_id, task_id);
     publish_stream_window(
         store,

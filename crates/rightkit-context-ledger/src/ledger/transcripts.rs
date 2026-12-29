@@ -819,18 +819,31 @@ fn first_words(text: &str) -> String {
         .to_string()
 }
 
+/// Arguments of `ingest_codex`.
+pub struct IngestCodexArgs<'a> {
+    pub conn: &'a Connection,
+    pub source: &'a Source,
+    pub file: &'a Listed,
+    pub prior: Option<&'a FileRow>,
+    pub denials: &'a Denials,
+    pub now: i64,
+    pub budget: &'a WorkBudget,
+    pub tally: &'a mut Tally,
+}
+
 // ---- Codex and Claude Code (one JSON object per line) ----
 
-fn ingest_codex(
-    conn: &Connection,
-    source: &Source,
-    file: &Listed,
-    prior: Option<&FileRow>,
-    denials: &Denials,
-    now: i64,
-    budget: &WorkBudget,
-    tally: &mut Tally,
-) -> Result<bool, String> {
+fn ingest_codex(args: IngestCodexArgs<'_>) -> Result<bool, String> {
+    let IngestCodexArgs {
+        conn,
+        source,
+        file,
+        prior,
+        denials,
+        now,
+        budget,
+        tally,
+    } = args;
     if let Some(p) = prior {
         if p.parser == parse::PARSER_VERSION
             && p.state == "present"
@@ -1056,16 +1069,29 @@ fn each_array_element(
     result.map_err(|_| "ledger_transcript_export_unsupported_shape".to_string())
 }
 
-fn ingest_chatgpt(
-    conn: &Connection,
-    source: &Source,
-    file: &Listed,
-    prior: Option<&FileRow>,
-    denials: &Denials,
-    now: i64,
-    budget: &WorkBudget,
-    tally: &mut Tally,
-) -> Result<bool, String> {
+/// Arguments of `ingest_chatgpt`.
+pub struct IngestChatgptArgs<'a> {
+    pub conn: &'a Connection,
+    pub source: &'a Source,
+    pub file: &'a Listed,
+    pub prior: Option<&'a FileRow>,
+    pub denials: &'a Denials,
+    pub now: i64,
+    pub budget: &'a WorkBudget,
+    pub tally: &'a mut Tally,
+}
+
+fn ingest_chatgpt(args: IngestChatgptArgs<'_>) -> Result<bool, String> {
+    let IngestChatgptArgs {
+        conn,
+        source,
+        file,
+        prior,
+        denials,
+        now,
+        budget,
+        tally,
+    } = args;
     if file.size > MAX_EXPORT_BYTES {
         return Err("ledger_transcript_export_too_large".into());
     }
@@ -1342,10 +1368,26 @@ fn sync_source(
         report.files_scanned += 1;
         let before = prior.get(&file.rel);
         let result = match source.provider.as_str() {
-            "codex" | "claude" => {
-                ingest_codex(conn, source, file, before, denials, now, budget, tally)
-            }
-            "chatgpt" => ingest_chatgpt(conn, source, file, before, denials, now, budget, tally),
+            "codex" | "claude" => ingest_codex(crate::ledger::transcripts::IngestCodexArgs {
+                conn,
+                source,
+                file,
+                prior: before,
+                denials,
+                now,
+                budget,
+                tally,
+            }),
+            "chatgpt" => ingest_chatgpt(crate::ledger::transcripts::IngestChatgptArgs {
+                conn,
+                source,
+                file,
+                prior: before,
+                denials,
+                now,
+                budget,
+                tally,
+            }),
             _ => Err("ledger_transcript_provider_unsupported".into()),
         };
         match result {

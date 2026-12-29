@@ -1711,7 +1711,7 @@ impl MemoryStore {
         Ok(())
     }
 
-    pub fn persist_entry_with_record_on(
+    pub(crate) fn persist_entry_with_record_on(
         &self,
         conn: &rusqlite::Connection,
         entry: &MemoryEntry,
@@ -1729,7 +1729,7 @@ impl MemoryStore {
         )
     }
 
-    pub fn persist_entry_with_record_lifecycle_on(
+    pub(crate) fn persist_entry_with_record_lifecycle_on(
         &self,
         conn: &rusqlite::Connection,
         entry: &MemoryEntry,

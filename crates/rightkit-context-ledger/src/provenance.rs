@@ -339,7 +339,7 @@ pub fn observe(
     store_path: &Path,
     now_unix_ms: u64,
 ) -> Result<ProvenanceRowV1, ProvenanceError> {
-    observe_with(
+    observe_with(crate::provenance::ObserveWithArgs {
         operation,
         client_id,
         scope_grant,
@@ -347,25 +347,38 @@ pub fn observe(
         installation_id,
         store_path,
         now_unix_ms,
-        default_git_command,
-    )
+        git_command: default_git_command,
+    })
+}
+
+/// Arguments of `observe_with`.
+pub struct ObserveWithArgs<'a, G> {
+    pub operation: &'a str,
+    pub client_id: Option<&'a str>,
+    pub scope_grant: Option<&'a str>,
+    pub workspace_root: &'a Path,
+    pub installation_id: &'a str,
+    pub store_path: &'a Path,
+    pub now_unix_ms: u64,
+    pub git_command: G,
 }
 
 /// Same as [`observe`] but with an injected git shim. See
 /// [`capture_working_tree_with`] for the shim contract.
-pub fn observe_with<G>(
-    operation: &str,
-    client_id: Option<&str>,
-    scope_grant: Option<&str>,
-    workspace_root: &Path,
-    installation_id: &str,
-    store_path: &Path,
-    now_unix_ms: u64,
-    git_command: G,
-) -> Result<ProvenanceRowV1, ProvenanceError>
+pub fn observe_with<G>(args: ObserveWithArgs<'_, G>) -> Result<ProvenanceRowV1, ProvenanceError>
 where
     G: Fn(&Path, &[&str]) -> Result<String, String>,
 {
+    let ObserveWithArgs {
+        operation,
+        client_id,
+        scope_grant,
+        workspace_root,
+        installation_id,
+        store_path,
+        now_unix_ms,
+        git_command,
+    } = args;
     let working_tree = capture_working_tree_with(workspace_root, now_unix_ms, git_command)?;
     let row = ProvenanceRowV1 {
         schema_version: PROVENANCE_ROW_SCHEMA_VERSION,

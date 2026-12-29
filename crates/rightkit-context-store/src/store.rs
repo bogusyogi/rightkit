@@ -384,7 +384,7 @@ pub struct PendingAgentSourceRow<'a> {
     pub caller_input_json: &'a str,
 }
 
-struct TasteCanonicalPoolGuard {
+pub(crate) struct TasteCanonicalPoolGuard {
     expected_sha256: String,
     excluded_record_payloads: BTreeMap<String, String>,
 }
@@ -567,18 +567,32 @@ pub struct MemoryLifecycleReceiptV1 {
     pub reason_ref: String,
 }
 
+/// Arguments of `superseded`.
+pub struct SupersededArgs {
+    pub event_id: String,
+    pub subject_id: String,
+    pub replacement_id: String,
+    pub scope_id: String,
+    pub effective_at_ms: i64,
+    pub actor: String,
+    pub authority: String,
+    pub reason_ref: String,
+    pub origin_event_uid: String,
+}
+
 impl MemoryLifecycleEventV1 {
-    pub fn superseded(
-        event_id: impl Into<String>,
-        subject_id: impl Into<String>,
-        replacement_id: impl Into<String>,
-        scope_id: impl Into<String>,
-        effective_at_ms: i64,
-        actor: impl Into<String>,
-        authority: impl Into<String>,
-        reason_ref: impl Into<String>,
-        origin_event_uid: impl Into<String>,
-    ) -> Self {
+    pub fn superseded(args: SupersededArgs) -> Self {
+        let SupersededArgs {
+            event_id,
+            subject_id,
+            replacement_id,
+            scope_id,
+            effective_at_ms,
+            actor,
+            authority,
+            reason_ref,
+            origin_event_uid,
+        } = args;
         Self {
             event_id: event_id.into(),
             kind: MemoryLifecycleKind::Superseded,
@@ -631,7 +645,7 @@ pub enum MemoryPriorityError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct MemoryRecordMetadata {
+pub(crate) struct MemoryRecordMetadata {
     artifact_family: String,
     producer: String,
     record_type: String,
@@ -929,7 +943,7 @@ struct LifecycleBase<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct MemoryEvent<'a> {
+pub(crate) struct MemoryEvent<'a> {
     kind: &'a str,
     memory_id: Option<&'a str>,
     scope_id: Option<&'a str>,
@@ -1097,7 +1111,7 @@ impl ModelReadiness {
 pub const MODEL_READINESS: ModelReadiness = ModelReadiness::NotShipped;
 
 #[derive(Default)]
-struct AdmitOptions<'a> {
+pub(crate) struct AdmitOptions<'a> {
     supplied_metadata: Option<&'a MemoryRecordMetadata>,
     admission_receipt: Option<(&'a str, &'a str)>,
     extra_keywords: &'a [String],
@@ -1578,6 +1592,90 @@ type MarkdownExportRow = (
     Option<String>,
 );
 
+/// Arguments of `try_put_document_projection`.
+pub struct TryPutDocumentProjectionArgs<'a> {
+    pub document_id: &'a str,
+    pub content: &'a str,
+    pub scope: &'a str,
+    pub source_ref: &'a str,
+    pub source_hash: &'a str,
+    pub source_revision: &'a str,
+    pub context: &'a MemoryEventContext,
+}
+
+/// Arguments of `try_put_attributed_observed`.
+pub struct TryPutAttributedObservedArgs<'a> {
+    pub name: &'a str,
+    pub content: &'a str,
+    pub scope: &'a str,
+    pub tier: MemoryTier,
+    pub artifact_family: &'a str,
+    pub producer: &'a str,
+    pub record_type: &'a str,
+    pub context: &'a MemoryEventContext,
+}
+
+/// Arguments of `log_recall_with_replay_to`.
+pub struct LogRecallWithReplayToArgs<'a> {
+    pub sink: crate::memdb::RecallLogSink,
+    pub ts: &'a str,
+    pub scope: Option<&'a str>,
+    pub query_chars: usize,
+    pub hit_count: usize,
+    pub full_chars: usize,
+    pub injected_chars: usize,
+    pub source: &'a str,
+    pub query_preview: Option<&'a str>,
+    pub client: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub cwd_scope: Option<&'a str>,
+    pub hook_event: Option<&'a str>,
+    pub trace_id: Option<&'a str>,
+    pub client_visibility: Option<&'a str>,
+    pub traffic_class: &'a str,
+    pub candidate_hits: &'a str,
+    pub admitted_hits: &'a str,
+}
+
+/// Arguments of `log_recall_with_replay`.
+pub struct LogRecallWithReplayArgs<'a> {
+    pub ts: &'a str,
+    pub scope: Option<&'a str>,
+    pub query_chars: usize,
+    pub hit_count: usize,
+    pub full_chars: usize,
+    pub injected_chars: usize,
+    pub source: &'a str,
+    pub query_preview: Option<&'a str>,
+    pub client: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub cwd_scope: Option<&'a str>,
+    pub hook_event: Option<&'a str>,
+    pub trace_id: Option<&'a str>,
+    pub client_visibility: Option<&'a str>,
+    pub traffic_class: &'a str,
+    pub candidate_hits: &'a str,
+    pub admitted_hits: &'a str,
+}
+
+/// Arguments of `log_recall`.
+pub struct LogRecallArgs<'a> {
+    pub ts: &'a str,
+    pub scope: Option<&'a str>,
+    pub query_chars: usize,
+    pub hit_count: usize,
+    pub full_chars: usize,
+    pub injected_chars: usize,
+    pub source: &'a str,
+    pub query_preview: Option<&'a str>,
+    pub client: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub cwd_scope: Option<&'a str>,
+    pub hook_event: Option<&'a str>,
+    pub trace_id: Option<&'a str>,
+    pub client_visibility: Option<&'a str>,
+}
+
 impl MemoryStore {
     /// Latest DreamStatus for the agent roster surface.
     pub fn dream_status(&self) -> DreamStatus {
@@ -1591,24 +1689,8 @@ impl MemoryStore {
     /// `trace_id`/`client_visibility` are optional attribution fields — when None the DB
     /// backfills client='unknown' and the rest as NULL (so older CLI/test call sites still
     /// compile and produce useful 'unknown'-bucketed rows for the metric).
-    pub fn log_recall(
-        &self,
-        ts: &str,
-        scope: Option<&str>,
-        query_chars: usize,
-        hit_count: usize,
-        full_chars: usize,
-        injected_chars: usize,
-        source: &str,
-        query_preview: Option<&str>,
-        client: Option<&str>,
-        session_id: Option<&str>,
-        cwd_scope: Option<&str>,
-        hook_event: Option<&str>,
-        trace_id: Option<&str>,
-        client_visibility: Option<&str>,
-    ) {
-        self.log_recall_with_replay(
+    pub fn log_recall(&self, args: LogRecallArgs<'_>) {
+        let LogRecallArgs {
             ts,
             scope,
             query_chars,
@@ -1623,34 +1705,30 @@ impl MemoryStore {
             hook_event,
             trace_id,
             client_visibility,
-            "production",
-            "[]",
-            "[]",
-        );
+        } = args;
+        self.log_recall_with_replay(crate::store::LogRecallWithReplayArgs {
+            ts,
+            scope,
+            query_chars,
+            hit_count,
+            full_chars,
+            injected_chars,
+            source,
+            query_preview,
+            client,
+            session_id,
+            cwd_scope,
+            hook_event,
+            trace_id,
+            client_visibility,
+            traffic_class: "production",
+            candidate_hits: "[]",
+            admitted_hits: "[]",
+        });
     }
 
-    pub fn log_recall_with_replay(
-        &self,
-        ts: &str,
-        scope: Option<&str>,
-        query_chars: usize,
-        hit_count: usize,
-        full_chars: usize,
-        injected_chars: usize,
-        source: &str,
-        query_preview: Option<&str>,
-        client: Option<&str>,
-        session_id: Option<&str>,
-        cwd_scope: Option<&str>,
-        hook_event: Option<&str>,
-        trace_id: Option<&str>,
-        client_visibility: Option<&str>,
-        traffic_class: &str,
-        candidate_hits: &str,
-        admitted_hits: &str,
-    ) {
-        let _ = self.log_recall_with_replay_to(
-            crate::memdb::RecallLogSink::Production,
+    pub fn log_recall_with_replay(&self, args: LogRecallWithReplayArgs<'_>) {
+        let LogRecallWithReplayArgs {
             ts,
             scope,
             query_chars,
@@ -1668,30 +1746,53 @@ impl MemoryStore {
             traffic_class,
             candidate_hits,
             admitted_hits,
-        );
+        } = args;
+        let _ = self.log_recall_with_replay_to(crate::store::LogRecallWithReplayToArgs {
+            sink: crate::memdb::RecallLogSink::Production,
+            ts,
+            scope,
+            query_chars,
+            hit_count,
+            full_chars,
+            injected_chars,
+            source,
+            query_preview,
+            client,
+            session_id,
+            cwd_scope,
+            hook_event,
+            trace_id,
+            client_visibility,
+            traffic_class,
+            candidate_hits,
+            admitted_hits,
+        });
     }
 
     pub fn log_recall_with_replay_to(
         &self,
-        sink: crate::memdb::RecallLogSink,
-        ts: &str,
-        scope: Option<&str>,
-        query_chars: usize,
-        hit_count: usize,
-        full_chars: usize,
-        injected_chars: usize,
-        source: &str,
-        query_preview: Option<&str>,
-        client: Option<&str>,
-        session_id: Option<&str>,
-        cwd_scope: Option<&str>,
-        hook_event: Option<&str>,
-        trace_id: Option<&str>,
-        client_visibility: Option<&str>,
-        traffic_class: &str,
-        candidate_hits: &str,
-        admitted_hits: &str,
+        args: LogRecallWithReplayToArgs<'_>,
     ) -> Result<(), String> {
+        let LogRecallWithReplayToArgs {
+            sink,
+            ts,
+            scope,
+            query_chars,
+            hit_count,
+            full_chars,
+            injected_chars,
+            source,
+            query_preview,
+            client,
+            session_id,
+            cwd_scope,
+            hook_event,
+            trace_id,
+            client_visibility,
+            traffic_class,
+            candidate_hits,
+            admitted_hits,
+        } = args;
         let client = client.unwrap_or("unknown");
         let session_id = session_id
             .map(|value| opaque_correlation_token(value, "session"))
@@ -1729,15 +1830,18 @@ impl MemoryStore {
 
     pub fn try_put_attributed_observed(
         &self,
-        name: &str,
-        content: &str,
-        scope: &str,
-        tier: MemoryTier,
-        artifact_family: &str,
-        producer: &str,
-        record_type: &str,
-        context: &MemoryEventContext,
+        args: TryPutAttributedObservedArgs<'_>,
     ) -> Result<String, String> {
+        let TryPutAttributedObservedArgs {
+            name,
+            content,
+            scope,
+            tier,
+            artifact_family,
+            producer,
+            record_type,
+            context,
+        } = args;
         self.try_put_attributed_lifecycle_observed(
             PutRecord {
                 name,
@@ -1758,14 +1862,17 @@ impl MemoryStore {
     /// and source-bound; it is never treated as authored durable memory.
     pub fn try_put_document_projection(
         &self,
-        document_id: &str,
-        content: &str,
-        scope: &str,
-        source_ref: &str,
-        source_hash: &str,
-        source_revision: &str,
-        context: &MemoryEventContext,
+        args: TryPutDocumentProjectionArgs<'_>,
     ) -> Result<String, String> {
+        let TryPutDocumentProjectionArgs {
+            document_id,
+            content,
+            scope,
+            source_ref,
+            source_hash,
+            source_revision,
+            context,
+        } = args;
         if document_id.trim().is_empty()
             || source_ref.trim().is_empty()
             || source_hash.trim().is_empty()

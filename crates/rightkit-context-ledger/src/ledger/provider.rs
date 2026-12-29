@@ -157,15 +157,15 @@ fn materialize(
     budget: &WorkBudget,
 ) -> Result<ProviderOutput, String> {
     let (caller, ranges, grant_id) = enrolled_caller(context)?;
-    let (result, tickets) = owner.search(
-        &caller,
-        &context.task,
-        12,
-        false,
+    let (result, tickets) = owner.search(crate::ledger::service::SearchArgs {
+        caller: &caller,
+        task: &context.task,
+        k: 12,
+        literal: false,
         ranges,
-        grant_id.as_deref(),
+        grant_id: grant_id.as_deref(),
         budget,
-    )?;
+    })?;
     let generation = context
         .freshness
         .generation

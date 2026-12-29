@@ -1403,30 +1403,30 @@ pub(super) fn route_with_context_ingest_lease(
                 .collect(),
         )
         .to_string();
-        let log_result = store.log_recall_with_replay_to(
-            if smoke_sink {
+        let log_result = store.log_recall_with_replay_to(crate::store::LogRecallWithReplayToArgs {
+            sink: if smoke_sink {
                 crate::memdb::RecallLogSink::Smoke
             } else {
                 crate::memdb::RecallLogSink::Production
             },
-            &crate::time::now_iso(),
-            scope.as_deref(),
-            query.chars().count(),
-            hits.len(),
+            ts: &crate::time::now_iso(),
+            scope: scope.as_deref(),
+            query_chars: query.chars().count(),
+            hit_count: hits.len(),
             full_chars,
             injected_chars,
-            "serve",
-            Some(&query.chars().take(120).collect::<String>()),
-            Some(client),
-            v.get("session").and_then(|x| x.as_str()),
-            v.get("cwd").and_then(|x| x.as_str()),
-            v.get("hook_event").and_then(|x| x.as_str()),
-            v.get("trace_id").and_then(|x| x.as_str()),
-            v.get("client_visibility").and_then(|x| x.as_str()),
+            source: "serve",
+            query_preview: Some(&query.chars().take(120).collect::<String>()),
+            client: Some(client),
+            session_id: v.get("session").and_then(|x| x.as_str()),
+            cwd_scope: v.get("cwd").and_then(|x| x.as_str()),
+            hook_event: v.get("hook_event").and_then(|x| x.as_str()),
+            trace_id: v.get("trace_id").and_then(|x| x.as_str()),
+            client_visibility: v.get("client_visibility").and_then(|x| x.as_str()),
             traffic_class,
-            &replay_hits,
-            &replay_hits,
-        );
+            candidate_hits: &replay_hits,
+            admitted_hits: &replay_hits,
+        });
         if smoke_sink {
             if let Err(error) = log_result {
                 return (
@@ -1587,26 +1587,26 @@ pub(super) fn route_with_context_ingest_lease(
             .get("replay_context")
             .and_then(Value::as_str)
             .unwrap_or(replay_hits);
-        match store.log_recall_with_replay_to(
-            crate::memdb::RecallLogSink::Production,
-            &timestamp,
+        match store.log_recall_with_replay_to(crate::store::LogRecallWithReplayToArgs {
+            sink: crate::memdb::RecallLogSink::Production,
+            ts: &timestamp,
             scope,
             query_chars,
             hit_count,
             full_chars,
             injected_chars,
             source,
-            query_excerpt,
+            query_preview: query_excerpt,
             client,
-            session,
-            task,
-            turn,
-            actor,
-            model.or(actor),
+            session_id: session,
+            cwd_scope: task,
+            hook_event: turn,
+            trace_id: actor,
+            client_visibility: model.or(actor),
             traffic_class,
-            replay_hits,
-            replay_context,
-        ) {
+            candidate_hits: replay_hits,
+            admitted_hits: replay_context,
+        }) {
             Ok(()) => (200, "{\"ok\":true}".to_string()),
             Err(error) => (500, serde_json::json!({"error": error}).to_string()),
         }
