@@ -20,3 +20,14 @@ Use the [shared runner](../docs/RUNNING-JOURNEYS.md) with Gate outputs
 for this commit. Selectors cover the engine contract, window startup
 and first-run persistence across restart. Record observations, expected
 results and recovery outcomes separately. Never package the dev entry.
+
+Run from the clean RightKit repository root. Build the `qa-owner-go`,
+`rightkit-agent-tools`, `e2e-app-node`, `e2e-app` & `e2e-app-qa` workspaces
+through Gate at the same commit. Keep the same Gate home for the run.
+Use the stored `qa-journeys` binary, set `RKE2E_QA=1` only for the supervised
+run & pass `--root e2e-app`. Pipe the output of
+`gate stored . --commit "$SHA" --to build --workspace e2e-app-qa` into
+`qa-journeys run --root e2e-app --commit "$SHA" --stored - --out "$OUT"`.
+Choose a new evidence directory outside the checkout. The worker verifies
+the private entry, engine & controller against their stored SHA-256 digests
+before opening a session. Missing or stale outputs block the run.
