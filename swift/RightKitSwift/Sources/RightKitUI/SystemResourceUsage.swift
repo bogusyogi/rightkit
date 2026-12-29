@@ -31,18 +31,29 @@ public struct SystemResourceUsageReader<Content: View>: View {
 
     @ViewBuilder
     public var body: some View {
+        // The environment value exists only in the iOS 27 SDK, so an older Xcode builds the fallback alone.
+        #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
             SystemResourceUsageReader27(content: content)
         } else {
-            let _ = SystemResourceUsageState.shared.update(false)
-            content(false)
-                .onAppear {
-                    SystemResourceUsageState.shared.update(false)
-                }
+            unreported
         }
+        #else
+        unreported
+        #endif
+    }
+
+    @ViewBuilder
+    private var unreported: some View {
+        let _ = SystemResourceUsageState.shared.update(false)
+        content(false)
+            .onAppear {
+                SystemResourceUsageState.shared.update(false)
+            }
     }
 }
 
+#if compiler(>=6.4)
 @available(iOS 27.0, *)
 private struct SystemResourceUsageReader27<Content: View>: View {
     @Environment(\.systemPrefersReducedResourceUsage) private var reducedResourceUsage
@@ -59,4 +70,5 @@ private struct SystemResourceUsageReader27<Content: View>: View {
             }
     }
 }
+#endif
 #endif
