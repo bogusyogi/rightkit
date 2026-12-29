@@ -1,7 +1,7 @@
 //! Task seed ranking without model files, downloads or the production embed worker.
 use rightkit_db::rusqlite;
 use rightkit_repo_graph::hybrid_task::{
-    document_prompt, fuse_task_ranks, query_prompt, symbol_units, vector_cache_key,
+    document_prompt, fuse_task_ranks, query_prompt, symbol_units, vector_cache_key, DenseBounds,
     DenseOmissionReason, DenseTaskIndex, DenseTaskResult, TaskEmbedder,
 };
 use rightkit_repo_graph::{
@@ -229,9 +229,11 @@ fn incomplete_coverage_never_ranks_dense_and_recall_emits_typed_omission() {
         &generation,
         Some(&fake),
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert_eq!(result.units, 3);
     assert_eq!(result.embedded, 1);
@@ -258,9 +260,11 @@ fn incomplete_coverage_never_ranks_dense_and_recall_emits_typed_omission() {
         &generation,
         Some(&resumed),
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(complete.omissions.is_empty());
     assert_eq!(complete.embedded, 3);
@@ -279,9 +283,11 @@ fn missing_embedder_falls_back_without_loading_or_downloading_model() {
         &generation,
         None,
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(has_omission(&result, DenseOmissionReason::DenseUnavailable));
     assert!(has_omission(
@@ -307,9 +313,11 @@ fn vectors_survive_generation_replacement_and_in_memory_cache_reuse() {
         &generation,
         Some(&fake),
         None,
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(result.omissions.is_empty());
     assert_eq!(fake.calls.load(Ordering::SeqCst), 3);
@@ -323,9 +331,11 @@ fn vectors_survive_generation_replacement_and_in_memory_cache_reuse() {
         &generation,
         Some(&fake),
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(result.omissions.is_empty());
     assert_eq!(
@@ -338,9 +348,11 @@ fn vectors_survive_generation_replacement_and_in_memory_cache_reuse() {
         &generation,
         Some(&fake),
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(result.omissions.is_empty());
     assert_eq!(fake.calls.load(Ordering::SeqCst), 5);
@@ -357,9 +369,11 @@ fn generation_mismatch_and_expired_deadline_fail_closed_without_inference() {
         &generation,
         Some(&fake),
         Some("payment"),
-        8,
-        Instant::now(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: Instant::now(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(has_omission(
         &expired,
@@ -371,9 +385,11 @@ fn generation_mismatch_and_expired_deadline_fail_closed_without_inference() {
         &generation,
         Some(&fake),
         Some("payment"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(has_omission(
         &mismatch,
