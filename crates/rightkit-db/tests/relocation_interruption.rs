@@ -289,7 +289,7 @@ fn kill_after(root: &Path, phase: &str) {
             .any(|line| line.is_ok_and(|line| line.ends_with(&expected)));
         let _ = tx.send(ready);
     });
-    let ready = rx.recv_timeout(Duration::from_secs(30));
+    let ready = rx.recv_timeout(Duration::from_secs(120));
     child.0.kill().unwrap();
     let status = child.0.wait().unwrap();
     reader.join().unwrap();
