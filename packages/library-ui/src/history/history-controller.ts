@@ -2,34 +2,30 @@
 // filter, selection, copy, correction, deletion and export. The host's commands read and write the store and check every
 // write; wording, markup and file names are the host's. Imports only `react` and the delivery row rules.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startOfLocalDay } from "../calendar.js";
 import type { DeliveryRecordLike } from "./delivery-row.js";
 
 export type DateKey = "all" | "today" | "yesterday" | "week" | "month";
 
-const DAY = 86_400_000;
-
-export const startOfDay = (ms: number): number => {
-  const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
+export const startOfDay = (ms: number): number => startOfLocalDay(ms);
 
 export function dateRange(key: DateKey, now = Date.now()): { from: number | null; until: number | null } {
-  const today = startOfDay(now);
+  const today = startOfLocalDay(now);
   switch (key) {
     case "today": return { from: today, until: null };
-    case "yesterday": return { from: today - DAY, until: today };
-    case "week": return { from: today - 6 * DAY, until: null };
-    case "month": return { from: today - 29 * DAY, until: null };
+    case "yesterday": return { from: startOfLocalDay(now, -1), until: today };
+    case "week": return { from: startOfLocalDay(now, -6), until: null };
+    case "month": return { from: startOfLocalDay(now, -29), until: null };
     default: return { from: null, until: null };
   }
 }
 
 export function dayLabel(ms: number, words: { today: string; yesterday: string }, locale?: string, now = Date.now()): string {
-  const today = startOfDay(now);
-  const day = startOfDay(ms);
+  const today = startOfLocalDay(now);
+  const yesterday = startOfLocalDay(now, -1);
+  const day = startOfLocalDay(ms);
   if (day === today) return words.today;
-  if (day === today - DAY) return words.yesterday;
+  if (day === yesterday) return words.yesterday;
   return new Date(ms).toLocaleDateString(locale, { weekday: "long", month: "short", day: "numeric" });
 }
 

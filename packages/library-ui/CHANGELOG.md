@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fix: `dateRange`, `dayLabel`, and `dateFilterRange` now share a local-calendar midnight helper (`new Date(y, m, d + deltaDays, 0, 0, 0, 0)`) instead of subtracting fixed 24-hour intervals, so today/yesterday/week/month boundaries and labels stay accurate across DST spring-forward and fall-back transitions while keeping rolling intervals separate.
+
 ## 0.4.0 (unpublished)
 - Fix: the sign-in hook offered cookie import for every platform and the engine refuses all but Instagram. `useJobSignIn` returns `canImportCookies`; show the import controls on it. Written, not compiled.
 - `STANDARD_DELIVERY_WIRE`: the delivery store's wire values. Moved from a host app; additive. Written, not compiled.
