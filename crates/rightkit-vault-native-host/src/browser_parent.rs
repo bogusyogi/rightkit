@@ -414,7 +414,8 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::{
-        linux_browser_path, mac_identities, mac_requirement, verify, windows_publisher, Browser,
+        linux_browser_path, mac_identities, mac_requirement, verify, windows_identity,
+        windows_publisher, Browser,
     };
 
     /// The real check on this machine: a test runner is not a browser, whichever family is claimed.
