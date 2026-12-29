@@ -573,9 +573,9 @@ impl El {
         let k = Cf::string(attr);
         let b = unsafe {
             if v {
-                kCFBooleanTrue
+                CF_BOOLEAN_TRUE
             } else {
-                kCFBooleanFalse
+                CF_BOOLEAN_FALSE
             }
         };
         match unsafe { AXUIElementSetAttributeValue((self.0).0, k.0, b) } {

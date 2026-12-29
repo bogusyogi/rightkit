@@ -265,11 +265,6 @@ impl EffectGate {
             Err(current) => current == GATE_CANCELLED,
         }
     }
-
-    #[allow(dead_code)] // asserted by the unit tests
-    pub(crate) fn issued(&self) -> bool {
-        self.0.load(Ordering::Acquire) == GATE_ISSUED
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -340,12 +335,6 @@ impl Supervisor {
     /// A worker exists and has finished initialising.
     pub(crate) fn worker_ready(&self) -> bool {
         self.running && !self.starting
-    }
-
-    /// A worker exists but is still initialising (not a healthy worker yet).
-    #[allow(dead_code)] // asserted by the unit tests; `Health` reports `worker_ready`
-    pub(crate) fn worker_starting(&self) -> bool {
-        self.running && self.starting
     }
 
     /// True when `token` was minted by the worker that is running now.

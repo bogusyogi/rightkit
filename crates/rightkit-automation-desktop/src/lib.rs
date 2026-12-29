@@ -61,7 +61,7 @@ pub use windows_focus_continuity::{
 
 /// Observers in engine & shell share an OS clock, not a process-local epoch.
 /// Shell coverage must span stop through a recent completed observer pass.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub(crate) fn continuity_window_valid(
     captured_at: u64,
     now: u64,

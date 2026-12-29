@@ -359,7 +359,6 @@ fn resolve_panes(
 /// Synchronous resolution (both halves). Kept for callers that need a complete
 /// binding immediately; stop capture uses [`WezTermPin::begin`] instead.
 #[cfg(windows)]
-#[allow(dead_code)]
 pub fn resolve_singleton(
     policy: &WezTermPolicy,
     hwnd: isize,
@@ -531,7 +530,6 @@ fn filetime_u64(value: &windows_sys::Win32::Foundation::FILETIME) -> u64 {
     ((value.dwHighDateTime as u64) << 32) | value.dwLowDateTime as u64
 }
 
-#[allow(dead_code)]
 /// Validate foreground HWND/PID, then read the exact pane through its bound
 /// socket. Run immediately before and after paste to reject focus/pane swaps.
 pub fn read_bound_pane(

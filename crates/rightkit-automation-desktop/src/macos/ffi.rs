@@ -49,12 +49,12 @@ pub(super) struct ProcBsdInfo {
 
 const _: [(); PROC_BSD_INFO_SIZE as usize] = [(); std::mem::size_of::<ProcBsdInfo>()];
 
-#[allow(non_upper_case_globals)]
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     pub(super) fn AXIsProcessTrusted() -> u8;
     pub(super) fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> u8;
-    pub(super) static kAXTrustedCheckOptionPrompt: CFStringRef;
+    #[link_name = "kAXTrustedCheckOptionPrompt"]
+    pub(super) static AX_TRUSTED_CHECK_OPTION_PROMPT: CFStringRef;
     pub(super) fn AXUIElementCopyParameterizedAttributeValue(
         element: AXUIElementRef,
         attribute: CFStringRef,

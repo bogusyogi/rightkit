@@ -128,11 +128,6 @@ impl<V> PinStore<V> {
         }
     }
 
-    #[allow(dead_code)] // asserted by the unit tests
-    pub(crate) fn len(&self) -> usize {
-        self.map.len()
-    }
-
     /// Token names this store's handle and generation.
     pub(crate) fn owns(&self, token: u64) -> bool {
         token_belongs(token, self.handle, self.generation)

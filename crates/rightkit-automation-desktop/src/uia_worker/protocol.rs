@@ -276,7 +276,6 @@ impl TextProof {
 /// uses) so delivery can bind to a virtual editor even when its Win32 child
 /// HWND is unstable.
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct StopTarget<T> {
     pub target: T,
     /// Foreground window the capture was proven against.

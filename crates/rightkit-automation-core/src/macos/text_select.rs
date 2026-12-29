@@ -47,7 +47,6 @@ use crate::text_select::{
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-#[allow(clashing_extern_declarations)]
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     fn CFStringGetCharacters(s: CFTypeRef, range: CFRange, buffer: *mut u16);

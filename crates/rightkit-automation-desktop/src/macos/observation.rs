@@ -215,27 +215,6 @@ pub(super) fn frontmost_identity_matches(identity: &RunningApplicationIdentity) 
         && app_bundle_path(&frontmost).as_deref() == Some(identity.bundle_path.as_str())
 }
 
-// Kept: source-text contract in
-// src-tauri/tests/mac_focus_pin_contract_tests.rs asserts the identity-check-
-// before-AX-write ordering starting at this signature. Its only production
-// caller (the diagnostic probe) was deleted as dead code (examples/-only);
-// the invariant itself still lives in `set_accessibility_flag_for_identity`.
-#[allow(dead_code)]
-pub(super) unsafe fn set_manual_accessibility_for_identity(
-    pid: i32,
-    bundle_identifier: &str,
-    bundle_path: &str,
-    enabled: bool,
-) -> bool {
-    set_accessibility_flag_for_identity(
-        pid,
-        bundle_identifier,
-        bundle_path,
-        "AXManualAccessibility",
-        enabled,
-    )
-}
-
 /// Set an app-level accessibility flag and confirm it by reading it back.
 /// The read-back matters: ChatGPT/Codex desktop answers the setter with
 /// kAXErrorNotImplemented (-25208) and flips the value anyway, so the return
@@ -539,7 +518,6 @@ impl ChromiumPrewakeObserver {
 /// Pid of the application a `NSWorkspaceDidActivateApplicationNotification`
 /// announces, from `userInfo[NSWorkspaceApplicationKey]`.
 fn activated_application_pid(notification: &NSNotification) -> Option<i32> {
-    #[allow(unused_unsafe)]
     unsafe {
         let user_info = notification.userInfo()?;
         let key: &AnyObject = NSWorkspaceApplicationKey;

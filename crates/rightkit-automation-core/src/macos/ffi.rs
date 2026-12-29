@@ -1,16 +1,6 @@
 //! Raw framework bindings: CoreFoundation, ApplicationServices (AX, CoreGraphics
 //! events and windows), ImageIO, and the Objective-C runtime. No third-party crates.
 
-#![allow(
-    // `super::background` (moved from rightkit-qa-driver) declares some of these with other
-    // Rust types; same ABI. Unifying them is a follow-up.
-    clashing_extern_declarations,
-    non_snake_case,
-    non_upper_case_globals,
-    dead_code,
-    clippy::missing_safety_doc
-)]
-
 use std::ffi::c_void;
 use std::os::raw::{c_char, c_double, c_int, c_long, c_ulong};
 
@@ -83,9 +73,12 @@ extern "C" {
     /// The URL's string form. A Get-rule result: borrowed from the URL, not owned.
     pub fn CFURLGetString(url: CFTypeRef) -> CFTypeRef;
     pub fn CFRunLoopRunInMode(mode: CFTypeRef, secs: c_double, ret: u8) -> c_int;
-    pub static kCFRunLoopDefaultMode: CFTypeRef;
-    pub static kCFBooleanTrue: CFTypeRef;
-    pub static kCFBooleanFalse: CFTypeRef;
+    #[link_name = "kCFRunLoopDefaultMode"]
+    pub static CF_RUN_LOOP_DEFAULT_MODE: CFTypeRef;
+    #[link_name = "kCFBooleanTrue"]
+    pub static CF_BOOLEAN_TRUE: CFTypeRef;
+    #[link_name = "kCFBooleanFalse"]
+    pub static CF_BOOLEAN_FALSE: CFTypeRef;
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -197,14 +190,14 @@ impl Cf {
             Some(Cf(r))
         }
     }
-    /// Retains `r`. The caller guarantees `r` is a live CoreFoundation object or null; a
-    /// null pointer yields `None` and is never dereferenced.
-    #[allow(clippy::not_unsafe_ptr_arg_deref)]
-    pub fn retain(r: CFTypeRef) -> Option<Cf> {
+    /// # Safety
+    ///
+    /// `r` is a live CoreFoundation object or null; null yields `None`.
+    pub unsafe fn retain(r: CFTypeRef) -> Option<Cf> {
         if r.is_null() {
             None
         } else {
-            Some(Cf(unsafe { CFRetain(r) }))
+            Some(Cf(CFRetain(r)))
         }
     }
     pub fn string(s: &str) -> Cf {
@@ -288,11 +281,6 @@ pub unsafe fn msg1(obj: Id, s: &std::ffi::CStr, a: Id) -> Id {
     let f: unsafe extern "C" fn(Id, Sel, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
     f(obj, sel(s), a)
 }
-pub unsafe fn msg2(obj: Id, s: &std::ffi::CStr, a: Id, b: Id) -> Id {
-    let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> Id =
-        std::mem::transmute(objc_msgSend as *const ());
-    f(obj, sel(s), a, b)
-}
 pub unsafe fn msg_i64(obj: Id, s: &std::ffi::CStr) -> i64 {
     let f: unsafe extern "C" fn(Id, Sel) -> i64 = std::mem::transmute(objc_msgSend as *const ());
     f(obj, sel(s))
@@ -356,7 +344,7 @@ pub fn pool<R>(f: impl FnOnce() -> R) -> R {
 /// run loop. A CLI never spins one, so drain pending sources before every read.
 pub fn pump() {
     unsafe {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0);
+        CFRunLoopRunInMode(CF_RUN_LOOP_DEFAULT_MODE, 0.02, 0);
     }
 }
 

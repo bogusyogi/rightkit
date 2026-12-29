@@ -10,9 +10,9 @@ use core_foundation::base::{CFHash, CFType, TCFType};
 
 use super::super::ffi::{
     ax_app_element, ax_copy, ax_copy_with_error, ax_element_pid, ax_set_bool, ax_string,
-    ax_system_element, kAXTrustedCheckOptionPrompt, log_ax_query_failure, proc_pidinfo,
-    AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXUIElementRef,
-    AXUIElementSetMessagingTimeout, ProcBsdInfo, AX_MESSAGING_TIMEOUT_SECONDS, PROC_BSD_INFO_SIZE,
+    ax_system_element, log_ax_query_failure, proc_pidinfo, AXIsProcessTrusted,
+    AXIsProcessTrustedWithOptions, AXUIElementRef, AXUIElementSetMessagingTimeout, ProcBsdInfo,
+    AX_MESSAGING_TIMEOUT_SECONDS, AX_TRUSTED_CHECK_OPTION_PROMPT, PROC_BSD_INFO_SIZE,
     PROC_PIDTBSDINFO,
 };
 use super::super::frontmost::frontmost_pid;
@@ -45,7 +45,7 @@ pub fn accessibility_trusted(prompt: bool) -> bool {
         if !prompt {
             return AXIsProcessTrusted() != 0;
         }
-        let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
+        let key = CFString::wrap_under_get_rule(AX_TRUSTED_CHECK_OPTION_PROMPT);
         let val = CFBoolean::true_value();
         let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), val.as_CFType())]);
         AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) != 0

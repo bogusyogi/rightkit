@@ -667,7 +667,7 @@ fn window_membership(
             return Membership::Unproven(Unproven::Deadline);
         }
         match current.native_hwnd_checked() {
-            Err(()) => return Membership::Unproven(Unproven::HandleUnreadable),
+            Err(_) => return Membership::Unproven(Unproven::HandleUnreadable),
             Ok(Some(handle)) => {
                 return match root_window_of(handle) {
                     Some(root) if root == window_handle => Membership::Member { hwnd: handle },
@@ -684,7 +684,7 @@ fn window_membership(
         match current.parent_checked() {
             Ok(Some(parent)) => current = parent,
             Ok(None) => return Membership::Unproven(Unproven::NoWindowAncestor),
-            Err(()) => return Membership::Unproven(Unproven::ParentUnreadable),
+            Err(_) => return Membership::Unproven(Unproven::ParentUnreadable),
         }
     }
 }

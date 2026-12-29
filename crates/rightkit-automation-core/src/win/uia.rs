@@ -28,6 +28,11 @@ use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GA_ROOT};
 
+/// A UIA read failed, which says nothing about the element.
+#[cfg(feature = "desktop-context")]
+#[derive(Debug)]
+pub struct ReadFailed;
+
 struct Shared<T>(T);
 // SAFETY: UIA objects are created in the MTA and are free-threaded.
 unsafe impl<T> Send for Shared<T> {}
@@ -330,30 +335,28 @@ impl El {
     /// one. `native_hwnd` reports the last two the same way; a caller that must
     /// not treat a failed read as "virtual" uses this.
     #[cfg(feature = "desktop-context")]
-    #[allow(clippy::result_unit_err)]
-    pub fn native_hwnd_checked(&self) -> std::result::Result<Option<isize>, ()> {
-        let h = unsafe { self.0.CurrentNativeWindowHandle() }.map_err(|_| ())?;
+    pub fn native_hwnd_checked(&self) -> std::result::Result<Option<isize>, ReadFailed> {
+        let h = unsafe { self.0.CurrentNativeWindowHandle() }.map_err(|_| ReadFailed)?;
         Ok((!h.0.is_null()).then_some(h.0 as isize))
     }
     /// Tri-state `parent`: `Ok(Some(p))` the parent element; `Ok(None)` the walker
-    /// answered with no parent (the root of the ControlView tree); `Err(())` the
+    /// answered with no parent (the root of the ControlView tree); `Err(ReadFailed)` the
     /// automation instance, the walker or the call failed. The `Ok(None)` case is
     /// recognised by the empty interface result the `windows` crate reports for a
     /// NULL out pointer (`E_POINTER`, or a success code with no element); that
     /// classification is not verified against `windows` 0.62 on a real tree. A
-    /// caller must therefore treat `Ok(None)` and `Err(())` both as "no proof of
+    /// caller must therefore treat `Ok(None)` and `Err(ReadFailed)` both as "no proof of
     /// a parent", differing only in the diagnostic tag.
     #[cfg(feature = "desktop-context")]
-    #[allow(clippy::result_unit_err)]
-    pub fn parent_checked(&self) -> std::result::Result<Option<El>, ()> {
-        let a = automation().ok_or(())?;
-        let walker = unsafe { a.ControlViewWalker() }.map_err(|_| ())?;
+    pub fn parent_checked(&self) -> std::result::Result<Option<El>, ReadFailed> {
+        let a = automation().ok_or(ReadFailed)?;
+        let walker = unsafe { a.ControlViewWalker() }.map_err(|_| ReadFailed)?;
         match unsafe { walker.GetParentElement(&self.0) } {
             Ok(p) => Ok(Some(El(p))),
             Err(e) if e.code().is_ok() || e.code() == windows::Win32::Foundation::E_POINTER => {
                 Ok(None)
             }
-            Err(_) => Err(()),
+            Err(_) => Err(ReadFailed),
         }
     }
     /// Top-level window handle that owns this element.
