@@ -73,8 +73,23 @@ pub enum Source {
     File(PathBuf),
 }
 
+/// Presentation presets for subtitles. Each preset writes all three underlying mpv properties
+/// (`sub-back-color`, `sub-border-size`, `sub-shadow-offset`) so switching presets never leaves
+/// stale styling behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SubtitleStyle {
+    /// Clean white text with drop shadow and outline, no background box.
+    DropShadow,
+    /// Semi-transparent dark backdrop behind subtitle lines.
+    TranslucentBox,
+    /// High-contrast opaque dark backdrop for bright scenes.
+    HighContrastBox,
+}
+
 /// The typed command set. There is no raw mpv command.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Control {
     Pause,
     Resume,
@@ -88,6 +103,20 @@ pub enum Control {
     AudioTrack(i64),
     /// `None` turns subtitles off.
     SubtitleTrack(Option<i64>),
+    /// Attach and select an external subtitle file or HTTPS URL (`sub-add`).
+    AddSubtitle {
+        source: Source,
+        title: Option<String>,
+        lang: Option<String>,
+    },
+    /// Subtitle timing offset in seconds, clamped to `-60.0..=60.0` (non-finite refused).
+    SubtitleDelay(f64),
+    /// Subtitle font scale multiplier, clamped to `0.5..=2.5` (non-finite refused).
+    SubtitleScale(f64),
+    /// Vertical subtitle position (`50..=100`, where `100` is the bottom edge).
+    SubtitlePos(i64),
+    /// Visual presentation preset (sets `sub-back-color`, `sub-border-size`, `sub-shadow-offset`).
+    SubtitleStyle(SubtitleStyle),
     /// Keep mpv's own window above other windows.
     KeepAbove(bool),
     /// mpv's own window, full screen or not.
@@ -253,8 +282,8 @@ impl Mpv {
     }
 
     pub fn control(&self, c: Control) -> Result<(), MpvError> {
-        let command = control_command(c)?;
-        self.send(command)
+        let commands = control_commands(c)?;
+        commands.into_iter().try_for_each(|cmd| self.send(cmd))
     }
 
     /// The latest folded state.
@@ -327,21 +356,81 @@ impl Drop for Mpv {
     }
 }
 
-/// The mpv command of a typed control.
-fn control_command(c: Control) -> Result<Value, MpvError> {
+/// Maximum length of a subtitle track title or language tag passed to `sub-add`.
+const MAX_SUBTITLE_LABEL_CHARS: usize = 128;
+
+fn validate_label(kind: &str, text: &str) -> Result<String, MpvError> {
+    if text.chars().count() > MAX_SUBTITLE_LABEL_CHARS || text.chars().any(char::is_control) {
+        return Err(MpvError::Refused(format!("invalid subtitle {kind}")));
+    }
+    Ok(text.to_owned())
+}
+
+/// The mpv IPC command(s) of a typed control.
+fn control_commands(c: Control) -> Result<Vec<Value>, MpvError> {
     Ok(match c {
-        Control::Pause => ipc::set_property("pause", json!(true)),
-        Control::Resume => ipc::set_property("pause", json!(false)),
-        Control::TogglePause => json!(["cycle", "pause"]),
-        Control::SeekAbsolute(s) => json!(["seek", finite(s)?.max(0.0), "absolute"]),
-        Control::SeekRelative(s) => json!(["seek", finite(s)?, "relative"]),
-        Control::Volume(v) => ipc::set_property("volume", json!(finite(v)?.clamp(0.0, 130.0))),
-        Control::Speed(v) => ipc::set_property("speed", json!(finite(v)?.clamp(0.25, 4.0))),
-        Control::AudioTrack(id) => ipc::set_property("aid", json!(id)),
-        Control::SubtitleTrack(Some(id)) => ipc::set_property("sid", json!(id)),
-        Control::SubtitleTrack(None) => ipc::set_property("sid", json!("no")),
-        Control::KeepAbove(on) => ipc::set_property("ontop", json!(on)),
-        Control::FullScreen(on) => ipc::set_property("fullscreen", json!(on)),
+        Control::Pause => vec![ipc::set_property("pause", json!(true))],
+        Control::Resume => vec![ipc::set_property("pause", json!(false))],
+        Control::TogglePause => vec![json!(["cycle", "pause"])],
+        Control::SeekAbsolute(s) => vec![json!(["seek", finite(s)?.max(0.0), "absolute"])],
+        Control::SeekRelative(s) => vec![json!(["seek", finite(s)?, "relative"])],
+        Control::Volume(v) => vec![ipc::set_property(
+            "volume",
+            json!(finite(v)?.clamp(0.0, 130.0)),
+        )],
+        Control::Speed(v) => vec![ipc::set_property(
+            "speed",
+            json!(finite(v)?.clamp(0.25, 4.0)),
+        )],
+        Control::AudioTrack(id) => vec![ipc::set_property("aid", json!(id))],
+        Control::SubtitleTrack(Some(id)) => vec![ipc::set_property("sid", json!(id))],
+        Control::SubtitleTrack(None) => vec![ipc::set_property("sid", json!("no"))],
+        Control::AddSubtitle {
+            source,
+            title,
+            lang,
+        } => {
+            let target = validate_source(&source)?;
+            let mut args = vec![json!("sub-add"), json!(target), json!("select")];
+            match (title, lang) {
+                (Some(t), Some(l)) => {
+                    args.push(json!(validate_label("title", &t)?));
+                    args.push(json!(validate_label("lang", &l)?));
+                }
+                (Some(t), None) => {
+                    args.push(json!(validate_label("title", &t)?));
+                }
+                (None, Some(l)) => {
+                    args.push(json!(""));
+                    args.push(json!(validate_label("lang", &l)?));
+                }
+                (None, None) => {}
+            }
+            vec![Value::Array(args)]
+        }
+        Control::SubtitleDelay(s) => vec![ipc::set_property(
+            "sub-delay",
+            json!(finite(s)?.clamp(-60.0, 60.0)),
+        )],
+        Control::SubtitleScale(s) => vec![ipc::set_property(
+            "sub-scale",
+            json!(finite(s)?.clamp(0.5, 2.5)),
+        )],
+        Control::SubtitlePos(p) => vec![ipc::set_property("sub-pos", json!(p.clamp(50, 100)))],
+        Control::SubtitleStyle(style) => {
+            let (back, border, shadow) = match style {
+                SubtitleStyle::DropShadow => ("#00000000", 2.5_f64, 2.0_f64),
+                SubtitleStyle::TranslucentBox => ("#A6000000", 1.0_f64, 0.0_f64),
+                SubtitleStyle::HighContrastBox => ("#E6000000", 0.5_f64, 0.0_f64),
+            };
+            vec![
+                ipc::set_property("sub-back-color", json!(back)),
+                ipc::set_property("sub-border-size", json!(border)),
+                ipc::set_property("sub-shadow-offset", json!(shadow)),
+            ]
+        }
+        Control::KeepAbove(on) => vec![ipc::set_property("ontop", json!(on))],
+        Control::FullScreen(on) => vec![ipc::set_property("fullscreen", json!(on))],
     })
 }
 
@@ -797,6 +886,97 @@ mod tests {
         assert!(validate_source(&Source::File(PathBuf::from("/definitely/not/here.mkv"))).is_err());
         let file = tempfile::NamedTempFile::new().unwrap();
         assert!(validate_source(&Source::File(file.path().to_path_buf())).is_ok());
+    }
+
+    // rk-test: pure
+    #[test]
+    fn subtitle_controls_validate_and_emit_separate_ipc_items() {
+        let add = control_commands(Control::AddSubtitle {
+            source: Source::Url("https://subs.example.com/en.vtt".into()),
+            title: Some("English (CC)".into()),
+            lang: Some("eng".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            add,
+            vec![json!([
+                "sub-add",
+                "https://subs.example.com/en.vtt",
+                "select",
+                "English (CC)",
+                "eng"
+            ])]
+        );
+
+        let lang_only = control_commands(Control::AddSubtitle {
+            source: Source::Url("https://subs.example.com/fr.srt".into()),
+            title: None,
+            lang: Some("fre".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            lang_only,
+            vec![json!([
+                "sub-add",
+                "https://subs.example.com/fr.srt",
+                "select",
+                "",
+                "fre"
+            ])]
+        );
+
+        // Refuse bad URLs, control chars, and oversized labels.
+        assert!(control_commands(Control::AddSubtitle {
+            source: Source::Url("file:///etc/passwd".into()),
+            title: None,
+            lang: None,
+        })
+        .is_err());
+        assert!(control_commands(Control::AddSubtitle {
+            source: Source::Url("https://subs.example.com/a.srt".into()),
+            title: Some("bad\nline".into()),
+            lang: None,
+        })
+        .is_err());
+        assert!(control_commands(Control::AddSubtitle {
+            source: Source::Url("https://subs.example.com/a.srt".into()),
+            title: None,
+            lang: Some("a".repeat(MAX_SUBTITLE_LABEL_CHARS + 1)),
+        })
+        .is_err());
+
+        // Refuse NaN and infinity before clamping.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(control_commands(Control::SubtitleDelay(bad)).is_err());
+            assert!(control_commands(Control::SubtitleScale(bad)).is_err());
+        }
+        assert_eq!(
+            control_commands(Control::SubtitleDelay(120.0)).unwrap(),
+            vec![json!(["set_property", "sub-delay", 60.0])]
+        );
+        assert_eq!(
+            control_commands(Control::SubtitleScale(0.1)).unwrap(),
+            vec![json!(["set_property", "sub-scale", 0.5])]
+        );
+        assert_eq!(
+            control_commands(Control::SubtitlePos(10)).unwrap(),
+            vec![json!(["set_property", "sub-pos", 50])]
+        );
+
+        // Every SubtitleStyle writes all three mpv properties so switching back leaves no residue.
+        for style in [
+            SubtitleStyle::DropShadow,
+            SubtitleStyle::TranslucentBox,
+            SubtitleStyle::HighContrastBox,
+        ] {
+            let cmds = control_commands(Control::SubtitleStyle(style)).unwrap();
+            assert_eq!(cmds.len(), 3);
+            let props: Vec<&str> = cmds.iter().filter_map(|v| v[1].as_str()).collect();
+            assert_eq!(
+                props,
+                vec!["sub-back-color", "sub-border-size", "sub-shadow-offset"]
+            );
+        }
     }
 
     fn shared() -> Arc<Shared> {

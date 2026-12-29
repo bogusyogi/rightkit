@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::ipc::{self, Incoming};
 use crate::state::Reducer;
 use crate::{
-    control_command, key_bindings, load_commands, lock, Control, MpvError, PlayerState, Shared,
+    control_commands, key_bindings, load_commands, lock, Control, MpvError, PlayerState, Shared,
     Source, PROTOCOL_WHITELIST, TICK,
 };
 
@@ -170,7 +170,7 @@ fn words(command: &Value) -> Result<Vec<String>, MpvError> {
 fn property_value(name: &str, text: &str) -> Value {
     match name {
         "pause" | "idle-active" | "eof-reached" | "paused-for-cache" => json!(text == "yes"),
-        "time-pos" | "duration" | "volume" | "speed" => text
+        "time-pos" | "duration" | "volume" | "speed" | "sub-delay" => text
             .parse::<f64>()
             .map_or(Value::Null, |number| json!(number)),
         "track-list" | "chapter-list" | "mouse-pos" => {
@@ -369,11 +369,11 @@ impl EmbeddedMpv {
     }
 
     pub fn control(&self, c: Control) -> Result<(), MpvError> {
-        let command = control_command(c)?;
+        let commands = control_commands(c)?;
         if !self.is_alive() {
             return Err(MpvError::NotRunning);
         }
-        self.core.run(&command)
+        commands.iter().try_for_each(|cmd| self.core.run(cmd))
     }
 
     /// The latest folded state.
