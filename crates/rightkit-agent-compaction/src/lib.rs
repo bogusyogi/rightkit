@@ -42,7 +42,6 @@ pub use context_fold::{
     FoldedTrajectory,
 };
 pub use default_compaction::CompactionModelRouteResolver;
-pub use default_compaction::CompactionModelRouteResolver;
 pub use image_eviction::{
     prepare_image_history, prepare_image_history_with_accounting, ImageAccountingBasis,
     ImageBudgetEvidence, ImageBudgetPolicy, ImageProviderProfile, ImageRequestAccounting,
