@@ -38,16 +38,15 @@ use crate::error::AuditError;
 
 mod xcode_targets_part1;
 pub use xcode_targets_part1::{
-    analyze_targets, canonical_command_digest, destination_string, discharge_via_bridge,
-    executed_command_digest, host_expected_context, link_evidence, parse_periphery_json,
-    parse_swift_diagnostics, parse_swiftlint_json, request_for, toolchain_label,
-    validate_xcodebuild_argv, xcodebuild_argv, AppleBridgeResult, AppleOperation,
-    AppleOperationRequest, AppleTargetBridge, CodeSigningPosture, DiagnosticContext,
-    DiagnosticReport, HostEvidenceBinding, HostExecutedEvidence, HostExecutionReceipt, LintFinding,
-    LintReport, ObligationOutcome, OwnerRunRef, PeripheryContext, PeripheryReport, SwiftDiagnostic,
-    SwiftLintPin, SwiftLintRun, UnconfiguredAppleBridge, UnusedCandidate, ADAPTER_ID_BUILD,
-    ADAPTER_ID_TEST, EVIDENCE_BASIS_HOST_EXECUTED, EVIDENCE_BASIS_IMPORTED,
-    HOST_EVIDENCE_FRESH_SECONDS,
+    analyze_targets, canonical_command_digest, destination_string, executed_command_digest,
+    host_expected_context, link_evidence, parse_periphery_json, parse_swift_diagnostics,
+    parse_swiftlint_json, request_for, toolchain_label, validate_xcodebuild_argv, xcodebuild_argv,
+    AppleBridgeResult, AppleOperation, AppleOperationRequest, AppleTargetBridge,
+    CodeSigningPosture, DiagnosticContext, DiagnosticReport, HostEvidenceBinding,
+    HostExecutedEvidence, HostExecutionReceipt, LintFinding, LintReport, ObligationOutcome,
+    OwnerRunRef, PeripheryContext, PeripheryReport, SwiftDiagnostic, SwiftLintPin, SwiftLintRun,
+    UnconfiguredAppleBridge, UnusedCandidate, ADAPTER_ID_BUILD, ADAPTER_ID_TEST,
+    EVIDENCE_BASIS_HOST_EXECUTED, EVIDENCE_BASIS_IMPORTED, HOST_EVIDENCE_FRESH_SECONDS,
 };
 use xcode_targets_part1::{discharge_host_executed, unmet};
 
