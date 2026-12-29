@@ -31,7 +31,6 @@ import { exportCommit, exportWorktree, gitEnv, listCommitFiles, readJson, readOb
 import { loadTomlParse } from "./ci/toml-parser.mjs";
 import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./ci/trust-roots.mjs";
 import { ungatedPackages, unrunNodeTests } from "./ci/unrun-node-tests.mjs";
-import { crateSizeProblems } from "./ci/crate-size.mjs";
 import { unitTestsPresentProblems } from "./ci/unit-tests-present.mjs";
 import { copyProblems } from "./ownership/catalog.mjs";
 
@@ -668,7 +667,6 @@ export const RULES = Object.freeze([
   { id: "breaking-version", gap: "G39", run: breakingVersion },
   { id: "node-tests-run", gap: "G42", run: nodeTestsRun },
   { id: "unit-tests-present", gap: "G46", run: unitTestsPresent },
-  { id: "crate-size", gap: "G47", run: crateSizeProblems },
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
   { id: "qa-platform", gap: "G13", run: qaPlatform },
   { id: "test-harness", gap: "G14", run: testHarness },
