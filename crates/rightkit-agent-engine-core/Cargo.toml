@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-engine-core"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents"
@@ -14,10 +14,9 @@ name = "rightkit_agent_engine_core"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto"}
-rightkit-child-process = {version = "0.5.7", features = ["tokio"], path = "../rightkit-child-process"}
+rightkit-agent-compaction = { version = "0.1.0", path = "../rightkit-agent-compaction" }
+rightkit-agent-turn-recovery = { version = "0.1.0", path = "../rightkit-agent-turn-recovery", default-features = false }
 rightkit-agent-engine-protocol = {version = "0.5.0", path = "../rightkit-agent-engine-protocol"}
-rightkit-cache = {version = "0.2.3", path = "../rightkit-cache"}
 rightkit-fs = {version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs"}
 rightkit-agent-policy = {version = "0.2.6", path = "../rightkit-agent-policy"}
 rightkit-agent-engine-history = {version = "0.1.1", path = "../rightkit-agent-engine-history"}
@@ -29,11 +28,7 @@ rightkit-hooks = {version = "0.5.0", path = "../rightkit-hooks", features = ["ag
 rightkit-agent-host-traits = {version = "0.1.0", path = "../rightkit-agent-host-traits"}
 rightkit-agent-engine-runtime-middleware = {version = "0.1.0", path = "../rightkit-agent-engine-runtime-middleware"}
 rightkit-agent-telemetry = { version = "0.1.0", path = "../rightkit-agent-telemetry" }
-serde = {version = "1", features = ["derive"]}
 serde_json = {version = "1"}
-url = {version = "2.5"}
-toml = {version = "1.1"}
-serde_yaml = {version = "0.9"}
 thiserror = {version = "2"}
 tokio = { workspace = true }
 async-trait = {version = "0.1"}
@@ -44,8 +39,8 @@ tracing = {version = "0.1"}
 [features]
 default = ["host"]
 # The OS credential store for the MCP and provider secrets (implied by `host`). A host without one (an iOS app) leaves it out.
-os-keyring = ["rightkit-agent-coding-tools/os-keyring", "rightkit-mcp/agent_mcp-os-keyring", "rightkit-hooks/agent_hooks-os-keyring"]
-host = ["os-keyring", "rightkit-agent-coding-tools/host", "rightkit-mcp/agent_mcp-host-env", "rightkit-hooks/agent_hooks-host-env", "dep:rquickjs"]
+os-keyring = ["rightkit-agent-turn-recovery/os-keyring", "rightkit-agent-coding-tools/os-keyring", "rightkit-mcp/agent_mcp-os-keyring", "rightkit-hooks/agent_hooks-os-keyring"]
+host = ["os-keyring", "rightkit-agent-turn-recovery/host", "rightkit-agent-coding-tools/host", "rightkit-mcp/agent_mcp-host-env", "rightkit-hooks/agent_hooks-host-env", "dep:rquickjs"]
 # Crash-window fault points for a host's qualification runs: forwards the tools crate's. Never in a release build.
 qualification = ["rightkit-agent-coding-tools/qualification"]
 

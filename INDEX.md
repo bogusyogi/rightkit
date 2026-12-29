@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (309)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -21,6 +21,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-adapt-taste` | crates.io | 0.1.3 | 0.1.3 | ok | adapt-taste, adaptive-learning | Deprecated name of rightkit-adapt (governed behavioural learning: taste and insights); re-exports it unchanged. |
 | `rightkit-agent-alerts` | crates.io | 0.1.1 | 0.1.1 | ok | usage-limit-alerts | Decides when AI provider usage meters cross a threshold, reset or run out. |
 | `rightkit-agent-coding-tools` | crates.io | 0.3.3 | 0.3.3 | ok | agent-coding-tools | The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`. |
+| `rightkit-agent-compaction` | crates.io | 0.1.0 | none recorded | never published |  | Transcript compaction for the RightKit agent engine: summaries, archives, image eviction, and the transcript and model-client types under them |
 | `rightkit-agent-config` | crates.io | 0.2.1 | 0.2.1 | ok | agent-config | Layered TOML configuration for an agent host: defaults, user, workspace, environment and session layers, state root, workspace trust, instructions and presets. |
 | `rightkit-agent-daemon` | crates.io | 0.3.1 | 0.3.1 | ok | agent-daemon | Daemon primitives for an agent host: trusted-source authority gate, daemon settings, live-turn handle and the lifecycle authority behind every operator surface. |
 | `rightkit-agent-demo` | crates.io | 0.4.0 | 0.3.0 | not yet published | agent-demo-mode | Consented agent demo mode for Tauri hosts: an agent drives one catalog app through rightkit-automation while the host records that app's window into a sealed bundle, with an always-visible badge, a kill hotkey and a tray stop item. |
@@ -31,7 +32,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-engine-api-workflows` | crates.io | 0.3.0 | 0.3.0 | ok | agent-api-workflows | Agent engine workflow HTTP API: request/response types, error mapping and OpenAPI fragments |
 | `rightkit-agent-engine-attention` | crates.io | 0.2.7 | 0.2.7 | ok | agent-attention | Agent attention inbox: unread/needs-input items, snooze, density, quiet hours and deep links as axum routes |
 | `rightkit-agent-engine-cli` | crates.io | 0.1.1 | 0.1.1 | ok | agent-cli | Agent engine command-line argument model |
-| `rightkit-agent-engine-core` | crates.io | 0.4.0 | 0.4.0 | ok | agent-engine | Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents |
+| `rightkit-agent-engine-core` | crates.io | 0.4.1 | 0.4.0 | not yet published | agent-engine | Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents |
 | `rightkit-agent-engine-history` | crates.io | 0.1.7 | 0.1.7 | ok | agent-history | Agent engine conversation history store helpers |
 | `rightkit-agent-engine-mobile-runtime` | crates.io | 0.3.1 | 0.3.0 | not yet published | agent-mobile-runtime | Agent engine mobile runtime: in-process engine host for platforms without fork/exec (iOS), with journal, FFI-friendly session API and portable tool profile |
 | `rightkit-agent-engine-protocol` | crates.io | 0.5.1 | 0.5.1 | ok | agent-protocol | Agent engine protocol: events, envelopes, tool calls, trust wrapping and settlement types shared by agent hosts |
@@ -55,6 +56,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-telemetry` | crates.io | 0.1.2 | 0.1.2 | ok | agent-telemetry | Agent runtime telemetry for an agent host: resource metrics, turn latency, round trips, prompt overhead, context ceiling, evidence and repair counters. |
 | `rightkit-agent-tools` | crates.io | 0.5.2 | 0.5.1 | not yet published | agent-tools | One typed tool interface for agents over rightkit-automation, rightkit-browser and each app's engine commands (via rightkit-daemon), plus the `right-ctl <app> <command>` CLI. |
 | `rightkit-agent-transcript` | crates.io | 0.2.0 | 0.2.0 | ok | agent-transcript | Deterministic agent transcript normalizer (TranscriptEventV1): Claude Code and Codex discovery, raw adapters, stable identities, source binding and provenance. |
+| `rightkit-agent-turn-recovery` | crates.io | 0.1.0 | none recorded | never published |  | Turn recovery and verification for the RightKit agent engine: overflow recovery, review and completion gates, verifiers, tool policy and admission |
 | `rightkit-agents` | crates.io | 0.4.1 | 0.4.1 | ok | agent-sessions | Supervised vendor agent sessions for Right Suite apps: shared agent event model, Claude Code stream-json and Codex app-server protocol clients, session lifecycle with approvals and tree teardown, recorded fixtures. No SDK, no HTTP, no MCP. |
 | `rightkit-ai-accounts` | crates.io | 0.1.9 | 0.1.9 | ok | ai-accounts | AI assistant account management for Claude: Desktop login slots and switching, chat sync and mirroring between accounts, command-line account folders, and account names. |
 | `rightkit-ai-keys` | crates.io | 0.1.2 | 0.1.2 | ok | ai-keys | Bring-your-own AI provider keys in the OS credential store: slot storage, save-time validation, live key check and read-state vocabulary. |

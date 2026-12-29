@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.1
+
+- Compaction moved to `rightkit-agent-compaction` and turn recovery, verification and tool policy to `rightkit-agent-turn-recovery`. Every public path and feature is re-exported unchanged. Not compiled.
+
 ## 0.4.0
 
 - Breaking for dependents: needs `rightkit-hooks` 0.5, and types of that crate are in the public API.
