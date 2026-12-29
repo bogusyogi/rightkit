@@ -1,14 +1,3 @@
-#![allow(
-    clippy::int_plus_one,
-    clippy::empty_line_after_doc_comments,
-    clippy::too_many_arguments,
-    clippy::unnecessary_map_or,
-    clippy::derivable_impls,
-    clippy::doc_lazy_continuation,
-    clippy::single_match,
-    clippy::redundant_closure
-)]
-
 //! Transcript compaction for the agent engine: summaries, archives, image eviction, and the
 //! transcript, model-client and usage types they are built on.
 //! `rightkit-agent-engine-core` re-exports every module under its old path.
