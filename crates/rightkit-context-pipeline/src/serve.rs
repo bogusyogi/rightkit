@@ -17,8 +17,6 @@ use tokio_util::sync::CancellationToken;
 
 mod requests;
 pub use requests::inherited_push_control;
-pub use resident_run::run_resident;
-pub use run_entry::run;
 
 thread_local! {
     pub static INHERITED_PUSH_CONTROL: std::cell::RefCell<Option<PushRequestControl>> =

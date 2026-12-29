@@ -17,6 +17,4 @@ use std::path::{Path, PathBuf};
 mod commands;
 pub use commands::emit_stdout_fragment;
 pub use commands::{emit_stdout, read_request_stdin};
-pub use installation_commands::execute_adapt_command;
-pub use installation_commands::run_native_adapt_mine;
 use std::time::{Duration, UNIX_EPOCH};

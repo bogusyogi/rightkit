@@ -12,17 +12,8 @@
 //! push and freshness logic behind `explicit_memory_response`; the
 //! endpoint's ops (`pull`, `push`, `blueprint`, `status`, `hook`) are answered in `service`.
 
-use crate::catalog::ContextCatalog;
-use crate::memdb::MemDb;
-use crate::scope::{normalize_scope, scope_chain};
-use crate::store::{
-    ExternalLifecycleStage, MemoryBatchError, MemoryBatchRequest, MemoryEventContext,
-    MemoryLifecycleInputV1, MemoryLifecycleOperationV1, MemoryStore, VerifiedMemoryActor,
-};
-pub use resident_run::run_resident;
 use rightkit_context_federation::deadline::Deadline;
 use rightkit_fs::digest::sha256_bytes;
-pub use run_entry::run;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
