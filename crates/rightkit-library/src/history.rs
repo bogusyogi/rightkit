@@ -200,6 +200,9 @@ enum PrimarySlot {
     Srt,
 }
 
+/// `(relative parent, stem)` and the primary files that share it, each with its extension.
+type ArtifactFamily = ((PathBuf, String), Vec<(PrimarySlot, PathBuf, String)>);
+
 struct FamilyMember {
     slot: Option<PrimarySlot>,
     ext: String,
@@ -228,7 +231,7 @@ fn rebase_record_artifacts(
     // Group rebaseable primary files by `(relative_parent, original_stem)` so
     // files sharing a stem (`txt`, `md`, `srt` and their derived sidecars)
     // move together as one family if any member or derived sidecar collides.
-    let mut families: Vec<((PathBuf, String), Vec<(PrimarySlot, PathBuf, String)>)> = Vec::new();
+    let mut families: Vec<ArtifactFamily> = Vec::new();
     for (slot, raw) in [
         (PrimarySlot::Txt, rec.txt_path.as_deref()),
         (PrimarySlot::Md, rec.md_path.as_deref()),

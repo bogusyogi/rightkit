@@ -237,7 +237,7 @@ pub(crate) struct Delivery<G> {
 impl<G: GrantCheck> Delivery<G> {
     fn new(display: BTreeMap<PathBuf, PathBuf>, options: WatchOptions, grants: G) -> Self {
         // Lazy bool::then is intentional: disabled reconciliation does no initial stat pass.
-        let known_exists = options.reconcile.then(|| {
+        let known_exists: Option<HashMap<PathBuf, bool>> = options.reconcile.then(|| {
             display
                 .keys()
                 .map(|path| (path.clone(), path.symlink_metadata().is_ok()))
