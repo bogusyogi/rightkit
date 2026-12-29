@@ -18,7 +18,7 @@
 //! name through `LiveApp::command`.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -680,27 +680,7 @@ pub fn has_text(haystack: &str, needle: &str) -> bool {
     haystack.to_lowercase().contains(&needle.to_lowercase())
 }
 
-/// Poll `probe` every 120 ms until it returns `Some`, or panic with `what` and the last error text
-/// at the deadline. A probe that errors is retried.
-pub fn wait_until<T>(
-    what: &str,
-    timeout: Duration,
-    mut probe: impl FnMut() -> Result<Option<T>, String>,
-) -> T {
-    let deadline = Instant::now() + timeout;
-    let mut last = String::from("no reading");
-    loop {
-        match probe() {
-            Ok(Some(value)) => return value,
-            Ok(None) => {}
-            Err(error) => last = error,
-        }
-        if Instant::now() > deadline {
-            panic!("{what}: timed out after {timeout:?}; last: {last}");
-        }
-        std::thread::sleep(Duration::from_millis(120));
-    }
-}
+pub use crate::util::wait_until;
 
 #[cfg(test)]
 mod text_and_file_tests {

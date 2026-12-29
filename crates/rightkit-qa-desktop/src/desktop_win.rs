@@ -188,7 +188,7 @@ pub fn wait_window(
     within: Duration,
     fits: impl Fn(&TopWindow) -> bool,
 ) -> TopWindow {
-    crate::live_app::wait_until(what, within, || match visible_window(pid, title, &fits) {
+    crate::util::wait_until(what, within, || match visible_window(pid, title, &fits) {
         Some(window) => Ok(Some(window)),
         None => Err(format!(
             "windows of {pid}: {}",

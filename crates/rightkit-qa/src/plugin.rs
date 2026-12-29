@@ -80,8 +80,7 @@ pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 pub const ERRORED_MARK: &str = "[errored]";
 /// The environment variable the plugin process finds set to the protocol version.
 pub const ENV_PROTOCOL: &str = "RIGHTKIT_QA_STEP_PLUGIN";
-/// Longest the plugin may take to answer `hello`, unless the spec says otherwise.
-pub const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
+pub use crate::plugin_spec::{PluginSpec, HELLO_TIMEOUT};
 /// Longest one request may stay open, unless the step names `timeout_s`.
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 const SHUTDOWN_REPLY: Duration = Duration::from_secs(10);
@@ -130,27 +129,6 @@ pub fn errored(what: impl Into<String>) -> Error {
 /// caller reports `errored` instead of `failed`.
 pub fn is_errored(e: &Error) -> bool {
     e.0.contains(ERRORED_MARK)
-}
-
-/// How to start an app's plugin.
-#[derive(Debug, Clone)]
-pub struct PluginSpec {
-    pub binary: PathBuf,
-    pub args: Vec<String>,
-    /// Added to the plugin's environment after the world's.
-    pub env: Vec<(String, String)>,
-    pub hello_timeout: Duration,
-}
-
-impl PluginSpec {
-    pub fn new(binary: impl Into<PathBuf>) -> Self {
-        Self {
-            binary: binary.into(),
-            args: Vec::new(),
-            env: Vec::new(),
-            hello_timeout: HELLO_TIMEOUT,
-        }
-    }
 }
 
 /// What a plugin handed back for one request: the step's value and the variables to set. Nothing

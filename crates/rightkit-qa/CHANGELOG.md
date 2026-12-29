@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.1
+
+- Internal split, same public paths and features: modules moved to `rightkit-qa-core`, `rightkit-qa-desktop` and `rightkit-qa-media-browser` and re-exported here. Not compiled.
+
 ## 0.12.0
 
 - Remove the installed stage override & old runners. The recovery-only tool handles pending journals. Use the shared Go runner for new journeys.

@@ -471,7 +471,8 @@ fn children_of(pid: u32) -> Vec<u32> {
 /// Every descendant of `pid` that is running now, as `(pid, image name)`. Best effort: a helper that
 /// cannot answer in time gives an empty list, and the kill goes ahead regardless.
 #[cfg(unix)]
-pub(crate) fn descendant_images(pid: u32) -> Vec<(u32, String)> {
+#[doc(hidden)]
+pub fn descendant_images(pid: u32) -> Vec<(u32, String)> {
     let mut found: Vec<u32> = Vec::new();
     let mut frontier = vec![pid];
     while let Some(p) = frontier.pop() {
@@ -500,7 +501,8 @@ pub(crate) fn descendant_images(pid: u32) -> Vec<(u32, String)> {
 }
 
 #[cfg(windows)]
-pub(crate) fn descendant_images(pid: u32) -> Vec<(u32, String)> {
+#[doc(hidden)]
+pub fn descendant_images(pid: u32) -> Vec<(u32, String)> {
     let script = format!(
         "$p = Get-CimInstance Win32_Process; $t = @{{}}; foreach ($x in $p) {{ $t[[int]$x.ProcessId] = $x.CreationDate }}; \
          $s = @{{}}; $s[[int]{pid}] = 1; $q = New-Object System.Collections.Queue; $q.Enqueue([int]{pid}); \

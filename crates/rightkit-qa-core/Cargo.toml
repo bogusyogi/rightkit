@@ -1,0 +1,29 @@
+[package]
+name = "rightkit-qa-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Base of the rightkit-qa harness: config, control client, snapshot and restore of real app data, run storage, evidence and process ownership."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_qa_core"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-credentials = { version = "0.5.11", path = "../rightkit-credentials" }
+rightkit-daemon = { version = "0.9.2", path = "../rightkit-daemon" }
+rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
+rightkit-child-process = { version = "0.5.9", path = "../rightkit-child-process" }
+rightkit-automation = { version = "0.7.0", path = "../rightkit-automation" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+getrandom = "0.4"
+toml = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

@@ -424,3 +424,25 @@ pub fn secret_leaks(haystack: &[u8], secret: &str) -> Vec<&'static str> {
         .map(|f| f.name)
         .collect()
 }
+
+/// Poll `probe` every 120 ms until it returns `Some`, or panic with `what` and the last error text
+/// at the deadline. A probe that errors is retried.
+pub fn wait_until<T>(
+    what: &str,
+    timeout: Duration,
+    mut probe: impl FnMut() -> Result<Option<T>, String>,
+) -> T {
+    let deadline = std::time::Instant::now() + timeout;
+    let mut last = String::from("no reading");
+    loop {
+        match probe() {
+            Ok(Some(value)) => return value,
+            Ok(None) => {}
+            Err(error) => last = error,
+        }
+        if std::time::Instant::now() > deadline {
+            panic!("{what}: timed out after {timeout:?}; last: {last}");
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}

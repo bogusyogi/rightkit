@@ -326,9 +326,9 @@ const REASON_UNVERIFIABLE: &str = "runner_unverifiable";
 const REASON_REJECTED: &str = "runner_rejected";
 
 /// Refusal codes of the snapshot-store isolation gate (see the module documentation).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg(not(target_os = "macos"))]
 const REASON_UNISOLATED: &str = "snapshot_store_unisolated";
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(target_os = "macos")]
 const REASON_ISOLATION: &str = "isolation_not_established";
 
 /// Refusal code of a second order for an app whose claim another owner process holds (see the
@@ -472,7 +472,6 @@ pub struct WindowsRunnerIdentity {
 /// from a request, the environment or a file the runner can write. A platform with no identity
 /// refuses every order.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)] // each platform reads only its own identity
 pub struct ExpectedRunner {
     mac: Option<MacRunnerIdentity>,
     windows: Option<WindowsRunnerIdentity>,
@@ -545,6 +544,8 @@ impl ExpectedRunner {
 
     /// The policy for the running platform, or `None` when this platform has no expected identity.
     fn policy(&self) -> Option<PeerPolicy> {
+        // Each platform uses only its own identity below.
+        let _ = (self.mac, self.windows);
         #[cfg(target_os = "macos")]
         {
             self.mac.map(|m| {
@@ -831,85 +832,9 @@ fn classify(error: HostIdentityError) -> ServiceError {
 }
 
 #[cfg(windows)]
-fn same_windows_path(a: &Path, b: &Path) -> bool {
-    match (a.to_str(), b.to_str()) {
-        (Some(a), Some(b)) => plain_path(a).eq_ignore_ascii_case(plain_path(b)),
-        _ => false,
-    }
-}
-
-/// SHA-256 of the whole file behind `held`, computed on that handle from offset 0 with a byte cap:
-/// `Ok(Some(digest))`, `Ok(None)` when the file is longer than `cap` (nothing is hashed past it),
-/// `Err` when it cannot be read. The handle is left at offset 0. One handle, no reopen, and the
-/// buffer is a fixed 64 KiB whatever the file size.
+mod windows_image;
 #[cfg(windows)]
-fn held_sha256_capped(held: &fs::File, cap: u64) -> Result<Option<[u8; 32]>, ()> {
-    let mut file: &fs::File = held;
-    file.seek(SeekFrom::Start(0)).map_err(|_| ())?;
-    let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    let mut total: u64 = 0;
-    loop {
-        let read = match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return Err(()),
-        };
-        total = total.checked_add(read as u64).ok_or(())?;
-        if total > cap {
-            return Ok(None);
-        }
-        hasher.update(&buffer[..read]);
-    }
-    file.seek(SeekFrom::Start(0)).map_err(|_| ())?;
-    Ok(Some(hasher.finalize_bytes()))
-}
-
-/// Windows: the image digest, the chain, publisher EKU and revocation checks the daemon's path
-/// check does not make, on one handle that denies write, rename and delete while it is held. The
-/// held file must be the image the OS reports for the peer; its SHA-256, computed on that handle,
-/// must be the qualified runner's ([`WindowsRunnerIdentity::image_sha256`]); and the peer,
-/// identified again afterwards, must be the same process image. A different or over-long image is
-/// `runner_rejected`; an unreadable one is `runner_unverifiable`.
-#[cfg(windows)]
-fn check_windows_publisher(
-    cx: &CallContext,
-    policy: &PeerPolicy,
-    first: &HostProcess,
-    expected: &WindowsRunnerIdentity,
-) -> Result<(), ServiceError> {
-    let options = rightkit_fs::ReadOptions::new().share_read_only(true);
-    let held =
-        rightkit_fs::open_read_nofollow(&first.executable, &options).map_err(|_| unverifiable())?;
-    let held_path = rightkit_fs::final_path(&held).map_err(|_| unverifiable())?;
-    if !same_windows_path(&held_path, &first.executable) {
-        return Err(unverifiable());
-    }
-    match held_sha256_capped(&held, MAX_RUNNER_IMAGE_BYTES) {
-        Ok(Some(digest)) if digest == expected.image_sha256 => {}
-        Ok(_) => return Err(rejected()),
-        Err(()) => return Err(unverifiable()),
-    }
-    let publisher = WindowsPublisherPolicy {
-        common_name: expected.common_name,
-        identity_eku: expected.identity_eku,
-        parent_ca_sha256: expected.parent_ca_sha256,
-        root_ca_sha256: expected.root_ca_sha256,
-    };
-    verify_held_windows_publisher(&held, &publisher).map_err(|error| match error {
-        SignatureError::NotSigned(_) => rejected(),
-        _ => unverifiable(),
-    })?;
-    let second = cx.verify_peer_signed(policy).map_err(classify)?;
-    if second.pid != first.pid
-        || !same_windows_path(&second.executable, &first.executable)
-        || cx.peer_closed()
-    {
-        return Err(unverifiable());
-    }
-    Ok(())
-}
+use windows_image::*;
 
 /// The sender proof of one order. See the module documentation.
 fn prove_runner(cx: &CallContext, expected: &ExpectedRunner) -> Result<(), ServiceError> {
@@ -919,8 +844,9 @@ fn prove_runner(cx: &CallContext, expected: &ExpectedRunner) -> Result<(), Servi
             "no expected runner identity is configured for this platform",
         ));
     };
-    #[cfg_attr(not(windows), allow(unused_variables))]
     let first = cx.verify_peer_signed(&policy).map_err(classify)?;
+    #[cfg(not(windows))]
+    let _ = first;
     #[cfg(windows)]
     {
         let Some(windows) = expected.windows.as_ref() else {
@@ -943,93 +869,7 @@ fn prove_runner(cx: &CallContext, expected: &ExpectedRunner) -> Result<(), Servi
 /// has whoever updates it (see `mac_slot_acl`). A necessary condition of the isolation gate, not a
 /// sufficient one.
 #[cfg(target_os = "macos")]
-mod mac_self {
-    use super::MacAppIdentity;
-    use std::ffi::c_void;
-    use std::ptr::{null, null_mut};
-
-    type OSStatus = i32;
-    /// `kCFStringEncodingUTF8`.
-    const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-
-    #[link(name = "Security", kind = "framework")]
-    extern "C" {
-        fn SecCodeCopySelf(flags: u32, out: *mut *mut c_void) -> OSStatus;
-        fn SecRequirementCreateWithString(
-            text: *const c_void,
-            flags: u32,
-            out: *mut *mut c_void,
-        ) -> OSStatus;
-        fn SecCodeCheckValidity(
-            code: *mut c_void,
-            flags: u32,
-            requirement: *mut c_void,
-        ) -> OSStatus;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFStringCreateWithBytes(
-            alloc: *const c_void,
-            bytes: *const u8,
-            len: isize,
-            encoding: u32,
-            is_external: u8,
-        ) -> *const c_void;
-        fn CFRelease(object: *const c_void);
-    }
-
-    /// The Developer ID requirement of rightkit-daemon 0.9.1 (`mac_developer_id_requirement`).
-    /// The team and identifier are validated by `valid_mac_identity` before they reach here.
-    fn requirement_text(app: &MacAppIdentity) -> String {
-        format!(
-            "anchor apple generic and certificate leaf[subject.OU] = \"{}\" \
-             and identifier \"{}\" \
-             and certificate 1[field.1.2.840.113635.100.6.2.6] \
-             and certificate leaf[field.1.2.840.113635.100.6.1.13]",
-            app.team_id, app.identifier
-        )
-    }
-
-    /// `Ok` only when the running process satisfies the requirement; every other outcome is `Err`.
-    pub(super) fn verify_self(app: &MacAppIdentity) -> Result<(), ()> {
-        let text = requirement_text(app);
-        // SAFETY: every pointer passed is either a live buffer for the call's duration or an
-        // out-pointer to a local; each Core Foundation object created here is released exactly
-        // once on every path.
-        unsafe {
-            let cf_text = CFStringCreateWithBytes(
-                null(),
-                text.as_ptr(),
-                text.len() as isize,
-                CF_STRING_ENCODING_UTF8,
-                0,
-            );
-            if cf_text.is_null() {
-                return Err(());
-            }
-            let mut requirement: *mut c_void = null_mut();
-            let status = SecRequirementCreateWithString(cf_text, 0, &mut requirement);
-            CFRelease(cf_text);
-            if status != 0 || requirement.is_null() {
-                return Err(());
-            }
-            let mut code: *mut c_void = null_mut();
-            let status = SecCodeCopySelf(0, &mut code);
-            let valid =
-                status == 0 && !code.is_null() && SecCodeCheckValidity(code, 0, requirement) == 0;
-            if !code.is_null() {
-                CFRelease(code as *const c_void);
-            }
-            CFRelease(requirement as *const c_void);
-            if valid {
-                Ok(())
-            } else {
-                Err(())
-            }
-        }
-    }
-}
+mod mac_self;
 
 /// macOS: the per-slot access-control proof and the isolated write of the snapshot store, on the
 /// credentials crate's `Store::access_admits_only_self` and `Store::set_isolated` (0.5.11; before
@@ -1045,61 +885,7 @@ mod mac_self {
 /// The per-generation item slots (`g-<generation>-<n>`) are proven at their point of use, in `get`
 /// and `set`, because their names are only known once an order names a generation.
 #[cfg(target_os = "macos")]
-mod mac_slot_acl {
-    use super::{
-        shadow_namespace, Config, OwnerHost, Secret, Store, SHADOW_CURRENT, SHADOW_PENDING,
-    };
-    use rightkit_credentials::macos::AccessProof;
-
-    /// Whether `cur` and `pending`, the two slots every order reads, are absent or proven readable
-    /// by this app only. `false` on any failure to prove, including a missing team identity.
-    pub(super) fn established(host: &OwnerHost) -> bool {
-        let Some(app) = host.snapshot_store.mac_app else {
-            return false;
-        };
-        let Ok(ns) = shadow_namespace(&host.snapshot_store) else {
-            return false;
-        };
-        let store = Store::open(Config::new(ns));
-        [SHADOW_CURRENT, SHADOW_PENDING].iter().all(|account| {
-            matches!(
-                store.access_admits_only_self(account, app.team_id),
-                Ok(AccessProof::Absent | AccessProof::SelfOnly)
-            )
-        })
-    }
-
-    /// Reads `account` only from a slot that is absent or proven self-only; the proof is made again
-    /// after the read when a value came back, so a slot that appeared or was replaced in between
-    /// is never trusted. The value of a slot that fails the second proof is dropped (zeroized).
-    pub(super) fn get(store: &Store, team_id: &str, account: &str) -> Result<Option<Secret>, ()> {
-        match store.access_admits_only_self(account, team_id) {
-            Ok(AccessProof::Absent | AccessProof::SelfOnly) => {}
-            _ => return Err(()),
-        }
-        let value = store.get(account).map_err(|_| ())?;
-        if value.is_some()
-            && !matches!(
-                store.access_admits_only_self(account, team_id),
-                Ok(AccessProof::SelfOnly)
-            )
-        {
-            return Err(());
-        }
-        Ok(value)
-    }
-
-    /// The crate's isolated write: creates the slot with an access that trusts only this process, or
-    /// updates a slot already proven self-only, and refuses any other present slot.
-    pub(super) fn set(
-        store: &Store,
-        team_id: &str,
-        account: &str,
-        value: &Secret,
-    ) -> Result<(), ()> {
-        store.set_isolated(account, value, team_id).map_err(|_| ())
-    }
-}
+mod mac_slot_acl;
 
 /// The isolation gate of the snapshot store: `Ok` only where the process can establish that the
 /// runner cannot read what is kept in it. See the module documentation for what is established on

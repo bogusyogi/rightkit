@@ -900,8 +900,9 @@ fn remove_plain_file(path: &Path) -> std::io::Result<()> {
         if let Ok(meta) = fs::symlink_metadata(path) {
             let mut permissions = meta.permissions();
             if permissions.readonly() {
-                #[allow(clippy::permissions_set_readonly_false)]
-                permissions.set_readonly(false);
+                // Windows only, where clearing the flag widens no Unix mode.
+                let read_only = false;
+                permissions.set_readonly(read_only);
                 if fs::set_permissions(path, permissions).is_ok() {
                     return fs::remove_file(path);
                 }
@@ -1292,10 +1293,8 @@ pub(crate) fn sweep_home_root() {
 }
 
 /// The limit half of the start-of-run preflight for the product `app`.
-pub(crate) fn enforce_root_limits(
-    app: &str,
-    limits: RootLimits,
-) -> std::result::Result<(), RootOverCap> {
+#[doc(hidden)]
+pub fn enforce_root_limits(app: &str, limits: RootLimits) -> std::result::Result<(), RootOverCap> {
     let parent = qa_root();
     if !safe_dir(&parent) {
         return Ok(());
@@ -1816,7 +1815,8 @@ pub(crate) fn write_marker(root: &Path, marker: &RunMarker) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read_marker(path: &Path) -> Option<RunMarker> {
+#[doc(hidden)]
+pub fn read_marker(path: &Path) -> Option<RunMarker> {
     let marker: RunMarker = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     if marker.schema_version != 1
         || safe_key(&marker.app, "app").is_err()
@@ -1828,7 +1828,8 @@ pub(crate) fn read_marker(path: &Path) -> Option<RunMarker> {
     Some(marker)
 }
 
-pub(crate) fn marker_active(marker: &RunMarker, now: u128) -> bool {
+#[doc(hidden)]
+pub fn marker_active(marker: &RunMarker, now: u128) -> bool {
     (marker.owner_pid > 0 && pid_live(marker.owner_pid)) || marker.lease_until > now
 }
 

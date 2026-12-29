@@ -71,10 +71,8 @@ pub fn create_managed(run_id: Option<&str>, app_key: &str) -> Result<QaWorkspace
 
 /// The harness sweeps at construction and checks its limits at its first scenario, so limits set
 /// with `Harness::with_root_cap_bytes` / `with_root_ceiling_bytes` after construction apply.
-pub(crate) fn create_impl_for_harness(
-    managed_root: Option<&Path>,
-    app_key: &str,
-) -> Result<QaWorkspace> {
+#[doc(hidden)]
+pub fn create_impl_for_harness(managed_root: Option<&Path>, app_key: &str) -> Result<QaWorkspace> {
     create_impl(managed_root, None, app_key, Preflight::SweepOnly)
 }
 
@@ -199,7 +197,7 @@ struct ScannedProcess {
 
 /// The process scan's output: `pid<TAB>parent pid<TAB>flags<TAB>name` per process, where flags
 /// holds `C` (the command line names the home) and `E` (the executable is inside it).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn parse_scan(output: &str) -> Vec<ScannedProcess> {
     output
         .lines()

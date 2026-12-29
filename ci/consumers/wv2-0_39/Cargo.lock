@@ -2941,18 +2941,15 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
- "getrandom 0.4.3",
- "libc",
- "png",
  "rightkit-automation",
  "rightkit-child-process",
- "rightkit-credentials",
  "rightkit-daemon",
- "rightkit-ffmpeg",
  "rightkit-fs",
- "rightkit-qa-host",
+ "rightkit-qa-core",
+ "rightkit-qa-desktop",
+ "rightkit-qa-media-browser",
  "rightkit-roots",
  "rightkit-sidecar",
  "serde",
@@ -2962,6 +2959,42 @@ dependencies = [
  "webview2-com",
  "windows 0.61.3",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-qa-core"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-automation",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-roots",
+ "serde",
+ "serde_json",
+ "toml",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-qa-desktop"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+ "rightkit-automation",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-qa-core",
+ "rightkit-qa-host",
+ "rightkit-qa-media-browser",
+ "rightkit-roots",
+ "serde",
+ "serde_json",
  "windows-sys 0.61.2",
  "x11rb",
 ]
@@ -2978,6 +3011,17 @@ dependencies = [
  "serde_json",
  "windows 0.61.3",
  "windows-registry",
+]
+
+[[package]]
+name = "rightkit-qa-media-browser"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "rightkit-ffmpeg",
+ "rightkit-qa-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

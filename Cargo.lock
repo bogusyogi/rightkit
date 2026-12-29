@@ -14557,32 +14557,63 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
- "getrandom 0.4.3",
- "libc 0.2.191",
- "png",
  "rightkit-automation",
  "rightkit-browser",
  "rightkit-child-process",
- "rightkit-credentials",
  "rightkit-daemon",
- "rightkit-ffmpeg",
  "rightkit-fs",
- "rightkit-qa-host",
+ "rightkit-qa-core",
+ "rightkit-qa-desktop",
+ "rightkit-qa-media-browser",
  "rightkit-roots",
  "rightkit-sidecar",
  "serde",
  "serde_json",
  "tauri",
- "tiny-skia",
- "tokio",
  "toml 1.2.0+spec-1.1.0",
- "url",
  "webview2-com 0.38.2",
  "webview2-com 0.39.1",
  "windows 0.61.3",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-qa-core"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-automation",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-roots",
+ "serde",
+ "serde_json",
+ "toml 1.2.0+spec-1.1.0",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-qa-desktop"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc 0.2.191",
+ "rightkit-automation",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-qa-core",
+ "rightkit-qa-host",
+ "rightkit-qa-media-browser",
+ "rightkit-roots",
+ "serde",
+ "serde_json",
+ "tiny-skia",
  "windows-sys 0.61.2",
  "x11rb",
 ]
@@ -14616,6 +14647,20 @@ dependencies = [
  "windows 0.61.3",
  "windows 0.62.2",
  "windows-registry",
+]
+
+[[package]]
+name = "rightkit-qa-media-browser"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "rightkit-browser",
+ "rightkit-ffmpeg",
+ "rightkit-qa-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

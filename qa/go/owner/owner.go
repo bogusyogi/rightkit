@@ -1,5 +1,5 @@
 // Package owner is a Go client of rightkit-qa's owner door, ported from
-// crates/rightkit-qa/src/owner.rs (OwnerApp, Locator, WaitSpec, ClickOpts and the replies),
+// crates/rightkit-qa-desktop/src/owner.rs (OwnerApp, Locator, WaitSpec, ClickOpts and the replies),
 // owner_launch.rs (OwnerLaunch, RunningApp as App, QuitReport) and the scenario/config pieces
 // Pulse's J-001 journey needs (LiveAppConfig, Scenario). PARITY.md maps every Rust item.
 //

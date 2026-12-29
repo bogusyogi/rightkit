@@ -25,13 +25,13 @@ impl Operation {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-// The variant names are the wire values (`cleanup_ok`, ...), so the shared prefix stays.
-#[allow(clippy::enum_variant_names)]
 pub(in crate::snapshot) enum CleanupCode {
-    CleanupOk,
-    CleanupIncomplete,
-    CleanupUnknown,
+    #[serde(rename = "cleanup_ok")]
+    Done,
+    #[serde(rename = "cleanup_incomplete")]
+    Incomplete,
+    #[serde(rename = "cleanup_unknown")]
+    Unknown,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,20 +44,16 @@ pub(in crate::snapshot) struct Cleanup {
 
 impl Cleanup {
     pub(in crate::snapshot) fn is_clean(&self) -> bool {
-        matches!(self.code, CleanupCode::CleanupOk)
+        matches!(self.code, CleanupCode::Done)
             && self.items_not_removed == 0
             && self.generations_pending == 0
     }
 
     fn valid(&self) -> bool {
         match self.code {
-            CleanupCode::CleanupOk => self.is_clean(),
-            CleanupCode::CleanupIncomplete => {
-                self.items_not_removed > 0 || self.generations_pending > 0
-            }
-            CleanupCode::CleanupUnknown => {
-                self.items_not_removed == 0 && self.generations_pending == 0
-            }
+            CleanupCode::Done => self.is_clean(),
+            CleanupCode::Incomplete => self.items_not_removed > 0 || self.generations_pending > 0,
+            CleanupCode::Unknown => self.items_not_removed == 0 && self.generations_pending == 0,
         }
     }
 }
@@ -160,8 +156,8 @@ pub(in crate::snapshot) struct ManifestItem {
     set: usize,
     account: String,
     // Part of the wire shape (`deny_unknown_fields`); not read on every host.
-    #[allow(dead_code)]
-    pub(in crate::snapshot) present: bool,
+    #[serde(rename = "present")]
+    pub(in crate::snapshot) _present: bool,
 }
 
 #[derive(Debug, Deserialize)]

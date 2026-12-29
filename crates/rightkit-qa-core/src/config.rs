@@ -676,7 +676,7 @@ impl QaConfig {
     /// The `[plugin]` of `rightkit-qa.toml` as a spec the qualifying suite starts: the binary for this
     /// platform resolved against the app root. `None` when no `[plugin]` is declared; a declared
     /// `[plugin]` with no binary for this platform, or a hello timeout outside 1 to 60000 ms, is refused.
-    pub fn plugin_spec(&self) -> Result<Option<crate::plugin::PluginSpec>> {
+    pub fn plugin_spec(&self) -> Result<Option<crate::plugin_spec::PluginSpec>> {
         let Some(p) = &self.plugin else {
             return Ok(None);
         };
@@ -687,7 +687,7 @@ impl QaConfig {
         if !(1..=60_000).contains(&timeout) {
             return err("[plugin].hello_timeout_ms must be between 1 and 60000");
         }
-        let mut spec = crate::plugin::PluginSpec::new(self.app_root.join(rel));
+        let mut spec = crate::plugin_spec::PluginSpec::new(self.app_root.join(rel));
         spec.args = p.args.clone();
         spec.hello_timeout = std::time::Duration::from_millis(timeout);
         Ok(Some(spec))

@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (310)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -238,8 +238,11 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-prompt-recipes` | crates.io | 0.3.0 | 0.3.0 | ok | prompt-recipes | Prompt contracts and validator, recipe composer, image workflow catalogue, character and LoRA lock data and video shot-contract templates over embedded JSON; host-supplied brands; optional studio command adapter over rightkit-media-gen. |
 | `rightkit-pty` | crates.io | 0.1.4 | 0.1.4 | ok | managed-pty | Async managed PTY child for Right Suite apps: owned tree, resize, bounded input, EOF, staged cancel, ConPTY and POSIX PTY. |
 | `rightkit-pty-keeper` | crates.io | 0.1.0 | 0.1.0 | ok | pty-session-keeper | Keeps named shell sessions on rightkit-pty in the user's own process so a lost connection can resume them; ConPTY on Windows. |
-| `rightkit-qa` | crates.io | 0.12.0 | 0.12.0 | ok | desktop-qa | Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence. |
+| `rightkit-qa` | crates.io | 0.12.1 | 0.12.0 | not yet published | desktop-qa | Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence. |
+| `rightkit-qa-core` | crates.io | 0.1.0 | none recorded | never published |  | Base of the rightkit-qa harness: config, control client, snapshot and restore of real app data, run storage, evidence and process ownership. |
+| `rightkit-qa-desktop` | crates.io | 0.1.0 | none recorded | never published |  | Desktop surfaces of rightkit-qa: native windows and input, the owner door, window capture, focus guards and the legacy guard. |
 | `rightkit-qa-host` | crates.io | 0.4.1 | 0.4.0 | not yet published | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
+| `rightkit-qa-media-browser` | crates.io | 0.1.0 | none recorded | never published |  | Media evidence of rightkit-qa (loudness, PNG and frame checks, microphone play) and its loopback-scoped Chrome driver. |
 | `rightkit-record` | crates.io | 0.4.3 | 0.4.3 | ok | screen-recording | Per-window screen capture for any app, chosen by window id and pid: ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows. Record lifecycle, session bundles, redaction, verification and frame reader. Never sends input; needs Screen Recording permission. |
 | `rightkit-reddit-reader` | crates.io | 0.1.0 | 0.1.0 | ok | reddit-reader | Reddit thread reader: one anonymous GET of a subreddit listing, checked and stored per channel scope over a host-implemented store port. The host owns the on/off gate, the role gate and the store. |
 | `rightkit-reframe` | crates.io | 0.3.1 | 0.3.1 | ok | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |

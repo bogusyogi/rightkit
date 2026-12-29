@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::live_app::wait_until;
+use crate::util::wait_until;
 
 /// One named observation per step, kept in order and printed when the journey fails (the report
 /// prints in `Drop` while the thread is panicking).

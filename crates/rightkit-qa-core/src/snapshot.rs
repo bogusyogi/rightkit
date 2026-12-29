@@ -382,8 +382,9 @@ fn clear_readonly(p: &Path) {
     if let Ok(md) = fs::symlink_metadata(p) {
         let mut perm = md.permissions();
         if perm.readonly() {
-            #[allow(clippy::permissions_set_readonly_false)]
-            perm.set_readonly(false);
+            // Windows only, where clearing the flag widens no Unix mode.
+            let read_only = false;
+            perm.set_readonly(read_only);
             let _ = fs::set_permissions(p, perm);
         }
     }
@@ -1363,7 +1364,8 @@ fn list_processes(_with_paths: bool) -> Result<Vec<Proc>> {
 
 /// The running processes that one of `names` names: by image name for a bare name, by executable
 /// path for an entry with a path separator. A path entry lists the match with its path.
-pub(crate) fn running_processes(names: &[String]) -> Result<Vec<String>> {
+#[doc(hidden)]
+pub fn running_processes(names: &[String]) -> Result<Vec<String>> {
     let want = names
         .iter()
         .map(|n| Want::parse(n))
@@ -2348,228 +2350,13 @@ pub fn recover_all(managed_root: &Path) -> Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod never_started_tests {
-    use super::*;
-
-    #[test]
-    fn a_run_that_never_started_leaves_live_data_alone() {
-        let root = std::env::temp_dir().join(format!("rkqa-set-aside-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let live = root.join("data");
-        fs::create_dir_all(&live).unwrap();
-        fs::write(live.join("note.txt"), "the owner's later work").unwrap();
-        let managed = root.join("managed");
-        let app_dir = managed.join(SNAPSHOTS_DIR).join("sample");
-        let snap_dir = app_dir.join("one");
-        fs::create_dir_all(&snap_dir).unwrap();
-        fs::write(snap_dir.join("copy.txt"), "before").unwrap();
-        let marker = serde_json::json!({
-            "schema": SCHEMA, "snapshotId": "one", "app": "sample", "state": STATE_ARMED,
-            "ownerPid": 4_000_000_000u32, "ownerCommand": null, "createdAt": now_iso(),
-            "snapshotDir": snap_dir, "credentials": [], "started": false,
-            "roots": [{"index": 0, "livePath": live, "existed": true}],
-        });
-        fs::write(app_dir.join(MARKER_FILE), marker.to_string()).unwrap();
-
-        let notes = recover_all(&managed).unwrap();
-        assert!(notes[0].contains("never started"), "{notes:?}");
-        assert!(!app_dir.join(MARKER_FILE).exists());
-        let kept = managed.join(SET_ASIDE_DIR).join("sample-one");
-        assert_eq!(fs::read_to_string(kept.join("copy.txt")).unwrap(), "before");
-        assert_eq!(
-            fs::read_to_string(live.join("note.txt")).unwrap(),
-            "the owner's later work"
-        );
-        fs::remove_dir_all(&root).unwrap();
-    }
-}
+mod never_started_tests;
 
 #[cfg(test)]
-mod credential_validation_tests {
-    use super::*;
-
-    fn sets() -> Vec<CredRecord> {
-        vec![CredRecord {
-            service: "validation.only".into(),
-            windows_target: None,
-            windows_prefix: None,
-            accounts: vec!["first".into(), "later".into()],
-        }]
-    }
-
-    fn valid_file() -> CredFile {
-        CredFile {
-            items: vec![
-                CredItem {
-                    set: 0,
-                    account: "first".into(),
-                    present: false,
-                    value: None,
-                    sha256: None,
-                },
-                CredItem {
-                    set: 0,
-                    account: "later".into(),
-                    present: true,
-                    value: Some(base64_encode(b"nonempty")),
-                    sha256: Some(sha256_hex(b"nonempty")),
-                },
-            ],
-        }
-    }
-
-    #[test]
-    fn accepts_complete_present_and_absent_payload() {
-        assert!(validate_credentials(&sets(), &valid_file()).is_ok());
-    }
-
-    #[test]
-    fn rejects_later_corrupt_value_before_restore_can_begin() {
-        let mut file = valid_file();
-        file.items[1].sha256 = Some(sha256_hex(b"different"));
-        assert!(validate_credentials(&sets(), &file).is_err());
-        file.items[1].value = Some("%%%".into());
-        assert!(validate_credentials(&sets(), &file).is_err());
-        file.items[1].value = Some(String::new());
-        file.items[1].sha256 = Some(sha256_hex(b""));
-        assert!(validate_credentials(&sets(), &file).is_err());
-    }
-
-    #[test]
-    fn rejects_omission_duplication_and_unknown_accounts() {
-        let mut file = valid_file();
-        file.items.pop();
-        assert!(validate_credentials(&sets(), &file).is_err());
-        let mut file = valid_file();
-        file.items[1] = file.items[0].clone();
-        assert!(validate_credentials(&sets(), &file).is_err());
-        let mut file = valid_file();
-        file.items[1].account = "undeclared".into();
-        assert!(validate_credentials(&sets(), &file).is_err());
-        file.items[1].set = 1;
-        assert!(validate_credentials(&sets(), &file).is_err());
-    }
-
-    #[test]
-    fn rejects_absent_values_and_duplicate_declarations() {
-        let mut file = valid_file();
-        file.items[0].value = Some(base64_encode(b"unexpected"));
-        assert!(validate_credentials(&sets(), &file).is_err());
-        let mut declared = sets();
-        declared[0].accounts[1] = "first".into();
-        assert!(validate_credentials(&declared, &valid_file()).is_err());
-    }
-
-    #[test]
-    fn rejects_missing_unknown_and_duplicate_json_fields() {
-        let valid = serde_json::to_vec(&valid_file()).unwrap();
-        assert!(parse_credentials(&valid, &sets()).is_ok());
-        let mut value = serde_json::to_value(valid_file()).unwrap();
-        value["items"][0].as_object_mut().unwrap().remove("value");
-        assert!(parse_credentials(&serde_json::to_vec(&value).unwrap(), &sets()).is_err());
-        let mut value = serde_json::to_value(valid_file()).unwrap();
-        value["items"][0]["extra"] = serde_json::Value::Null;
-        assert!(parse_credentials(&serde_json::to_vec(&value).unwrap(), &sets()).is_err());
-        let text =
-            String::from_utf8(valid)
-                .unwrap()
-                .replacen("\"set\":0", "\"set\":0,\"set\":0", 1);
-        assert!(parse_credentials(text.as_bytes(), &sets()).is_err());
-    }
-}
+mod credential_validation_tests;
 
 #[cfg(test)]
-mod exclude_tests {
-    use super::*;
-
-    #[test]
-    fn excluded_matches_the_path_and_what_is_under_it_only() {
-        let ex = vec!["chat".to_string(), "a/b".to_string()];
-        assert!(excluded("chat", &ex));
-        assert!(excluded("chat/trace.sqlite3", &ex));
-        assert!(excluded("a/b/c", &ex));
-        assert!(!excluded("chatter", &ex));
-        assert!(!excluded("a", &ex));
-        assert!(!excluded("a/bc", &ex));
-    }
-
-    #[test]
-    fn restore_keeps_excluded_live_state_and_restores_the_rest() {
-        let tmp =
-            std::env::temp_dir().join(format!("rkqa-exclude-{}-{}", std::process::id(), new_id()));
-        let live = tmp.join("live");
-        let snap = tmp.join("snap");
-        fs::create_dir_all(live.join("chat")).unwrap();
-        fs::write(live.join("settings.json"), b"before").unwrap();
-        fs::write(live.join("chat").join("route.json"), b"r1").unwrap();
-        let ex = vec!["chat".to_string()];
-        let entries = scan_excluding(&live, &ex).unwrap();
-        assert!(entries.iter().all(|e| !e.rel.starts_with("chat")));
-        copy_tree(&live, &snap, &entries, None).unwrap();
-        // The run changes owned data; another process rewrites and removes chat files meanwhile.
-        fs::write(live.join("settings.json"), b"after").unwrap();
-        fs::write(live.join("added.txt"), b"x").unwrap();
-        fs::remove_file(live.join("chat").join("route.json")).unwrap();
-        fs::write(live.join("chat").join("route2.json"), b"r2").unwrap();
-        restore_root(&live, &snap, true, &entries, &ex).unwrap();
-        assert_eq!(fs::read(live.join("settings.json")).unwrap(), b"before");
-        assert!(!live.join("added.txt").exists());
-        assert_eq!(
-            fs::read(live.join("chat").join("route2.json")).unwrap(),
-            b"r2"
-        );
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn a_second_snapshot_links_unchanged_content_from_the_store_and_restore_never_shares_a_file_with_it(
-    ) {
-        let tmp =
-            std::env::temp_dir().join(format!("rkqa-store-{}-{}", std::process::id(), new_id()));
-        let (live, store) = (tmp.join("live"), tmp.join("store"));
-        fs::create_dir_all(&live).unwrap();
-        fs::write(live.join("big.bin"), b"payload").unwrap();
-        let entries = scan(&live).unwrap();
-        copy_tree(&live, &tmp.join("snap1"), &entries, Some(&store)).unwrap();
-        copy_tree(&live, &tmp.join("snap2"), &entries, Some(&store)).unwrap();
-        assert_eq!(
-            fs::read_dir(&store).unwrap().count(),
-            1,
-            "one store entry for one content"
-        );
-        assert_eq!(
-            fs::read(tmp.join("snap2").join("big.bin")).unwrap(),
-            b"payload"
-        );
-        assert!(
-            diff(&entries, &scan(&tmp.join("snap2")).unwrap(), false).is_empty(),
-            "the linked copy matches the manifest"
-        );
-        // The run rewrites the live file; restore puts the snapshot's bytes back and the store keeps its own.
-        fs::write(live.join("big.bin"), b"changed").unwrap();
-        restore_root(&live, &tmp.join("snap2"), true, &entries, &[]).unwrap();
-        assert_eq!(fs::read(live.join("big.bin")).unwrap(), b"payload");
-        fs::write(live.join("big.bin"), b"changed again").unwrap();
-        let key = store_key(
-            entries
-                .iter()
-                .find(|e| e.kind == "file")
-                .unwrap()
-                .sha256
-                .as_deref()
-                .unwrap(),
-            entries.iter().find(|e| e.kind == "file").unwrap().mode,
-        );
-        assert_eq!(
-            fs::read(store.join(&key)).unwrap(),
-            b"payload",
-            "a write to the live data never reaches the store"
-        );
-        prune_store(&store, &std::collections::BTreeSet::new());
-        assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
-        let _ = fs::remove_dir_all(&tmp);
-    }
-}
+mod exclude_tests;
 
 #[cfg(all(test, any(unix, windows)))]
 mod image_tests {

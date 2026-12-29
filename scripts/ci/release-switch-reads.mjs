@@ -8,7 +8,7 @@
 // rightkit-daemon only declare RIGHTKIT_SUITE_ROOT). An entry written `NAME=value` selects one value, not the name, and is left to
 // the binary scan. QA tooling never ships in a release build and is not judged: rightkit-qa and rightkit-qa-driver.
 
-export const QA_TOOLING = Object.freeze(["rightkit-qa", "rightkit-qa-driver"]);
+export const QA_TOOLING = Object.freeze(["rightkit-qa", "rightkit-qa-core", "rightkit-qa-desktop", "rightkit-qa-media-browser", "rightkit-qa-driver"]);
 
 const CRATE_SOURCE = /^crates\/([^/]+)\/src\/(.+\.rs)$/;
 const TEST_SOURCE = /(^|\/)(tests?|test_[^/]*|[^/]*_tests?)\.rs$|(^|\/)tests\//;
