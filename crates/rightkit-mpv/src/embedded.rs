@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::ipc::{self, Incoming};
 use crate::state::Reducer;
 use crate::{
-    control_command, key_bindings, load_commands, lock, Control, MpvError, PlayerState, Shared,
+    control_commands, key_bindings, load_commands, lock, Control, MpvError, PlayerState, Shared,
     Source, PROTOCOL_WHITELIST, TICK,
 };
 
@@ -151,7 +151,7 @@ fn c_string(text: &str) -> Result<CString, MpvError> {
     CString::new(text).map_err(|_| MpvError::Refused("text holds a NUL".into()))
 }
 
-/// The words of a command built by [`ipc`] or [`control_command`], as libmpv takes them.
+/// The words of a command built by [`ipc`] or [`control_commands`], as libmpv takes them.
 fn words(command: &Value) -> Result<Vec<String>, MpvError> {
     command
         .as_array()
@@ -170,7 +170,7 @@ fn words(command: &Value) -> Result<Vec<String>, MpvError> {
 fn property_value(name: &str, text: &str) -> Value {
     match name {
         "pause" | "idle-active" | "eof-reached" | "paused-for-cache" => json!(text == "yes"),
-        "time-pos" | "duration" | "volume" | "speed" => text
+        "time-pos" | "duration" | "volume" | "speed" | "sub-delay" => text
             .parse::<f64>()
             .map_or(Value::Null, |number| json!(number)),
         "track-list" | "chapter-list" | "mouse-pos" => {
@@ -369,11 +369,11 @@ impl EmbeddedMpv {
     }
 
     pub fn control(&self, c: Control) -> Result<(), MpvError> {
-        let command = control_command(c)?;
+        let commands = control_commands(c)?;
         if !self.is_alive() {
             return Err(MpvError::NotRunning);
         }
-        self.core.run(&command)
+        commands.iter().try_for_each(|cmd| self.core.run(cmd))
     }
 
     /// The latest folded state.
@@ -567,8 +567,12 @@ mod tests {
 
     #[test]
     fn commands_become_words() {
-        let seek = control_command(Control::SeekRelative(-10.0)).expect("a finite seek");
-        assert_eq!(words(&seek).expect("words"), ["seek", "-10.0", "relative"]);
+        let seek = control_commands(Control::SeekRelative(-10.0)).expect("a finite seek");
+        assert_eq!(seek.len(), 1);
+        assert_eq!(
+            words(&seek[0]).expect("words"),
+            ["seek", "-10.0", "relative"]
+        );
         let pause = ipc::set_property("pause", json!(true));
         assert_eq!(
             words(&pause).expect("words"),
