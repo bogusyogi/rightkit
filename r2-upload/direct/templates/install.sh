@@ -2,6 +2,7 @@
 # rightkit-direct-bootstrap-posix:v1
 # generated contract: generator=rightkit-direct-bootstrap-posix contractSha256-bound
 set -eu
+# shellcheck disable=SC2034 # the contract this installer was made from; nothing below reads it
 CONTRACT_B64='@@CONTRACT@@'
 PRODUCT='@@PRODUCT@@'
 REPOSITORY='@@REPOSITORY@@'
@@ -9,6 +10,7 @@ BOOTSTRAP_VERSION='@@BOOTSTRAP@@'
 INSTALL_SUBDIR='@@ROOT@@'
 DEFAULT_EXEC_PATH='@@PROGRAM@@'
 MACOS_TEAM_ID='@@TEAM@@'
+# shellcheck disable=SC2124 # the name is filled in when the installer is made
 VERSION="${@@VARIABLE@@_VERSION:-}"
 ROOT_ARG=""
 ALLOW_DOWNGRADE=0

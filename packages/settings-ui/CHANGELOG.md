@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.3
+
+- Fix: `./path-lists-logic` (`useBlockedApps`) replaces React 19.2-only `useEffectEvent` with a ref-backed callback updated after commit, restoring React 18 compatibility within the declared `>=18 <21` peer range.
+- Fix: `useBlockedApps` now merges completed `identify()` results against the latest working list instead of a drop-time snapshot, so out-of-order drops, picker additions, and removals during identification are never overwritten.
+
 ## Unreleased
 
 - Additive: `WindowManagementState.displayOff`, the display sleep shortcut.

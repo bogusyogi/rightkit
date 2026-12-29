@@ -338,11 +338,11 @@ fn store_sync_work(
 ) -> Result<usize, String> {
     match work {
         rightkit_google_apis::gmail::SyncWork::Full(r) => {
-            let _ = apply_labels(conn, account_id, &r.labels);
+            apply_labels(conn, account_id, &r.labels)?;
             crate::db::drop_deleted_labels(conn, account_id, &r.labels)?;
             let n = store_messages(conn, account_id, &r.outcome.messages)?;
             if let Some(h) = &r.history_id {
-                let _ = set_history_id(conn, account_id, h);
+                set_history_id(conn, account_id, h)?;
             }
             audit(
                 conn,
@@ -397,7 +397,7 @@ fn store_sync_work(
                     .and(d.latest_history_id.as_ref())
             });
             if let Some(h) = cursor {
-                let _ = set_history_id(conn, account_id, h);
+                set_history_id(conn, account_id, h)?;
             }
             Ok(d.changed.len())
         }

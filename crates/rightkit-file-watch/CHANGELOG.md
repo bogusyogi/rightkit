@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.8
+
+- Fixed (`ChangeCoalescer`, `Delivery`): rename destinations are now tracked distinctly from pre-existing paths (with initial snapshots seeded via `ChangeCoalescer::seed_existing`), so a rename chain `A -> B -> C` where `B` was transient no longer emits a spurious `Delete(B)` while still emitting `Delete(B)` when `B` pre-existed and was overwritten.
+- Fixed (`ChangeCoalescer`): pending rename chains are now indexed by their current destination in a hash map for O(1) lookup and extension instead of O(N) linear scanning, preserving earliest-match collision semantics and deterministic output ordering.
+
 ## 0.4.7
 - **Not compiled:** on Linux one folder the user may not read ended the watch of the whole tree. Such a folder is now left out.
 

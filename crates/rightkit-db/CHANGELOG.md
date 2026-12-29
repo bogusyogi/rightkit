@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.16
+
+- Fixed (both SQLCipher features): several threads making the first opens of a process at once no longer crash it or have a key refused with "An error occurred with PRAGMA key or rekey". SQLite reports itself initialized before SQLCipher's own start has run; every open through this crate, keyed or not, now waits for the first one. An app that also opens SQLite directly should open through this crate first.
+- Fixed (`restore`): initial quarantine failure before moving any file no longer moves the untouched live database to a failed-copy name; quarantine rollback tracks each completed move (including `FsError::ReplacedButPostStepFailed`) and confirms the original store is live before removing the journal or reporting `rolled_back: true`.
+- Fixed (`restore`): rolling back a replacement that failed `RestoreOptions::verify` (or post-quarantine steps) now persists `state=rolling_back` and `failed_copy=` in `<db>.restore-journal` before moving files; `recover_interrupted_restore_locked` honors that phase by resuming set-aside and put-back, retains the journal on any unresolved error, and never returns `InterruptedRestore::KeptPlaced` for a rejected replacement.
+
 ## 0.5.15
 
 - Dependency: `rusqlite` 0.41 -> 0.43 (libsqlite3-sys 0.40, SQLite 3.54.1), with fixes for use-after-free bugs. `sqlcipher-system` now builds SQLCipher 4.20.0, as `sqlcipher-libtomcrypt` already did (RUSTSEC-2026-0502). A consumer that names `rusqlite` types directly moves to 0.43 with this release.

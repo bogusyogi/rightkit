@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Share the web and session types from rightkit-remote-gateway 0.4 with its hosts.
+
 ## 0.3.0
 
 - **Breaking:** built on `rightkit-remote-gateway` 0.3; `agent_tools::run` takes its `Settings`.

@@ -1,6 +1,6 @@
 # rightkit-control
 
-One control service in every Right app (ADR-0005, `docs/design/ADR-0005-one-control-service-in-every-app.md`): a public door for the app's declared product commands and an owner door for QA. The owner door exists only on a computer that holds an owner pass.
+One control service in every Right app: a public door for the app's declared product commands, and an owner door that only an app's unpublished `<app>-dev` entry opens, for QA (`docs/design/SUITE-QA-ARCHITECTURE.md`). The owner pass that once opened the owner door of a shipped app is retired: nothing makes one, so that door stays shut. ADR-0005 is superseded.
 
 Version 0.6.8 adds `native_child_window` on macOS (see "A child's own hidden panel"). Version 0.6.7 adds read-only `native_window_in` on macOS (see "Reading a native window on macOS"). Version 0.6.4 adds the owner door on Linux. Version 0.5.0 adds the service with its two doors. Version 0.5.2 adds `native_input` (see "Input on a native window"). Version 0.4.0 was the owner pass alone.
 
@@ -11,7 +11,7 @@ Version 0.6.8 adds `native_child_window` on macOS (see "A child's own hidden pan
 | Door | Pipe | Who | What | Opened by |
 |---|---|---|---|---|
 | Public | `control-<app>` | `right-ctl`, and each app named with `allow_signed_app` | `health` and the app's declared product commands | always |
-| Owner | `control-<app>-owner` | the QA runner | driving: viewport, focus, pointer, key, type, wait, dom, ax, screenshot, the lease orders | an owner pass on this computer, plus the run's token on every order |
+| Owner | `control-<app>-owner` | the QA runner | driving: viewport, focus, pointer, key, type, wait, dom, ax, screenshot, the lease orders | a `<app>-dev` session (`right-ctl qa open`), plus the run's token on every order |
 
 `allow_signed_app(app, commands, signer)` admits another app to the public door for the listed commands only. Its code signature is checked against `signer` on every call; a name alone admits nothing, and it is never admitted to the owner door.
 
@@ -70,7 +70,9 @@ Only in an authenticated hidden owner session, `ax` still reads through UI Autom
 
 **The app is trusted for the image.** Its view must show only non-sensitive, read-only controls, and `read_png` must read that one window. A read-only text control is accepted; the service does not mask or redact the image and cannot check that it matches the tree.
 
-## The owner pass
+## The owner pass (retired)
+
+Retired on 2026-12-21 and confirmed on 2026-12-27. Make none and ask for none. The check below stays only until the last app has moved to its `<app>-dev` entry, then `pass/` is deleted.
 
 A small JSON record with a detached signature:
 
@@ -105,7 +107,7 @@ The home folder comes from the account database, never from `HOME` or `XDG_*`, s
 
 ### The Linux key (development)
 
-Linux has no security chip to hold a key, so the Linux key is a P-256 key whose private half is given to the QA runner as `RIGHTKIT_OWNER_KEY` (PKCS#8 DER, base64) on the machine or cloud environment that runs QA. Only the runner reads the variable: `rightkit-qa` signs a one-day pass bound to this machine id and user id (`right-ctl-pass mint`, or automatically at an owner-door launch) and starts the app with the variable removed. The app reads no variable of that name, and the check above is the same on all three systems. Without the variable no pass is minted and the door stays shut; a pass copied to another machine or account, an expired pass and a pass signed by any other key are refused by the app itself.
+The Linux key and its variable `RIGHTKIT_OWNER_KEY` are retired with the pass: the runner signs nothing. A launched app still never receives the variable.
 
 While the Linux build is in development the keys compiled in are **development keys** (ruling K12, bogusyogi/orthic#48), not the owner's: `pass::LINUX_DEVELOPMENT_KEYS`, one per cloud lane that runs Linux journeys. `pass::verify` accepts a pass signed by an `OWNER_KEYS` key or, on Linux, by one of these. Three things keep them off released apps:
 

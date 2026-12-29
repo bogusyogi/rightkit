@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2
+
+- Fixed: `CacheBreakpointPlanner::plan_for` now preserves valid existing anchors and fills remaining slots up to `cap` from unselected eligible blocks, so sessions that start with short blocks or a partly full plan still acquire cache breakpoints as eligible blocks grow or are appended.
+
 ## 0.9.1 (unpublished)
 
 - **Breaking:** `BrokerRecord` has a new optional field `store_unreadable`, set when the credential store could not be read; `configured` is unchanged. `TransformTarget` has a new private field: build it with `TransformTarget::new`.

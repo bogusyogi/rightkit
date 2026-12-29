@@ -235,7 +235,8 @@ pub(crate) fn remote_openapi_components() -> Map<String, Value> {
                 "text": {"type": "string"},
                 "source": {"type": ["string", "null"]},
                 "targetKey": {"type": ["string", "null"]},
-                "sessionId": {"type": ["string", "null"]}
+                "sessionId": {"type": ["string", "null"]},
+                "idempotencyKey": {"type": ["string", "null"]}
             },
             "additionalProperties": false
         }),

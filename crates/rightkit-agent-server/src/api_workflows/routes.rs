@@ -856,11 +856,7 @@ async fn create_optimization(
         .candidate_payload(canonical_source, candidate_plan)
         .build()
         .map_err(WorkflowApiError::bad_request)?;
-    let status = match proposal.gate_outcome {
-        rightkit_agent_learning::GateOutcome::Proceed { .. } => "proceed",
-        rightkit_agent_learning::GateOutcome::Block { .. } => "blocked",
-        rightkit_agent_learning::GateOutcome::HoldForReview { .. } => "hold",
-    };
+    let status = proposal.gate_outcome.db_status();
     let proposal_json = serde_json::to_string(&proposal)
         .map_err(|error| WorkflowApiError::bad_request(error.to_string()))?;
     repo.insert_learning_proposal(

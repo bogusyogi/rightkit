@@ -237,19 +237,28 @@ pub(crate) struct Delivery<G> {
 impl<G: GrantCheck> Delivery<G> {
     fn new(display: BTreeMap<PathBuf, PathBuf>, options: WatchOptions, grants: G) -> Self {
         // Lazy bool::then is intentional: disabled reconciliation does no initial stat pass.
-        let known_exists = options.reconcile.then(|| {
+        let known_exists: Option<HashMap<PathBuf, bool>> = options.reconcile.then(|| {
             display
                 .keys()
                 .map(|path| (path.clone(), path.symlink_metadata().is_ok()))
                 .collect()
         });
+        let mut coalescer = ChangeCoalescer::new();
+        if let Some(known) = &known_exists {
+            coalescer.seed_existing(
+                known
+                    .iter()
+                    .filter(|(_, exists)| **exists)
+                    .map(|(path, _)| path.clone()),
+            );
+        }
         Self {
             display,
             directory: None,
             options,
             grants,
             known_exists,
-            coalescer: ChangeCoalescer::new(),
+            coalescer,
             provenance: BTreeMap::new(),
             reconcile_kind: None,
         }
@@ -267,6 +276,14 @@ impl<G: GrantCheck> Delivery<G> {
             None
         };
         let mut state = Self::new(BTreeMap::new(), options, grants);
+        if let Some(known) = &known_exists {
+            state.coalescer.seed_existing(
+                known
+                    .iter()
+                    .filter(|(_, exists)| **exists)
+                    .map(|(path, _)| path.clone()),
+            );
+        }
         state.directory = Some((root, recursive));
         state.known_exists = known_exists;
         Ok(state)
@@ -359,6 +376,9 @@ impl<G: GrantCheck> Delivery<G> {
             let paths: BTreeSet<_> = known.keys().chain(current.keys()).cloned().collect();
             for path in paths {
                 let exists = current.contains_key(&path);
+                if exists && !known.contains_key(&path) {
+                    self.coalescer.seed_existing(std::iter::once(path.clone()));
+                }
                 if known.contains_key(&path) != exists && !reported.contains(&path) {
                     records.push(WatchEventRecord {
                         event: if exists {
@@ -376,6 +396,9 @@ impl<G: GrantCheck> Delivery<G> {
         for path in self.display.keys() {
             let exists = path.symlink_metadata().is_ok();
             let previous = known.insert(path.clone(), exists).unwrap_or(exists);
+            if exists && !previous {
+                self.coalescer.seed_existing(std::iter::once(path.clone()));
+            }
             if previous != exists && !reported.contains(path) {
                 records.push(WatchEventRecord {
                     event: if exists {
@@ -1378,5 +1401,87 @@ mod tests {
         assert_eq!(state.project(record.clone()).len(), 1);
         allowed.store(false, Ordering::Release);
         assert!(state.project(record).is_empty());
+    }
+
+    #[test]
+    fn directory_subscription_rename_chain_distinguishes_transient_and_preexisting_middle() {
+        let rename_kind = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
+
+        // 1. Transient middle path `b` did not exist before the batch: no Delete(b).
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let a = root.join("a.txt");
+            let b = root.join("b.txt");
+            let c = root.join("c.txt");
+            std::fs::write(&a, "alpha").unwrap();
+
+            let state = directory(&root, false, WatchOptions::default());
+            std::fs::rename(&a, &b).unwrap();
+            std::fs::rename(&b, &c).unwrap();
+            let output = collect_directory(
+                state,
+                vec![
+                    Ok(Event::new(rename_kind)
+                        .add_path(a.clone())
+                        .add_path(b.clone())),
+                    Ok(Event::new(rename_kind)
+                        .add_path(b.clone())
+                        .add_path(c.clone())),
+                ],
+                false,
+            );
+            let events: Vec<WatchEvent> = output.into_iter().map(|r| r.event).collect();
+            assert!(
+                events.contains(&WatchEvent::Rename {
+                    from: a.clone(),
+                    to: c.clone()
+                }),
+                "expected collapsed rename a -> c in {events:?}"
+            );
+            assert!(
+                !events.contains(&WatchEvent::Delete(b.clone())),
+                "transient middle path b must not produce Delete(b): {events:?}"
+            );
+        }
+
+        // 2. Pre-existing `b` was overwritten by `a -> b`, then moved to `c`: Delete(b) is kept.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let a = root.join("a.txt");
+            let b = root.join("b.txt");
+            let c = root.join("c.txt");
+            std::fs::write(&a, "alpha").unwrap();
+            std::fs::write(&b, "preexisting-beta").unwrap();
+
+            let state = directory(&root, false, WatchOptions::default());
+            std::fs::rename(&a, &b).unwrap();
+            std::fs::rename(&b, &c).unwrap();
+            let output = collect_directory(
+                state,
+                vec![
+                    Ok(Event::new(rename_kind)
+                        .add_path(a.clone())
+                        .add_path(b.clone())),
+                    Ok(Event::new(rename_kind)
+                        .add_path(b.clone())
+                        .add_path(c.clone())),
+                ],
+                false,
+            );
+            let events: Vec<WatchEvent> = output.into_iter().map(|r| r.event).collect();
+            assert!(
+                events.contains(&WatchEvent::Rename {
+                    from: a.clone(),
+                    to: c.clone()
+                }),
+                "expected collapsed rename a -> c in {events:?}"
+            );
+            assert!(
+                events.contains(&WatchEvent::Delete(b.clone())),
+                "pre-existing overwritten path b must produce Delete(b): {events:?}"
+            );
+        }
     }
 }

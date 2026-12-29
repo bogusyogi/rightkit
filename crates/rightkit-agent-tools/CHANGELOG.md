@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Require terminal snapshot or isolation information at private session close. A boolean alone, pending recovery or running helpers cannot qualify. Pair with rightkit-qa-host 0.3 and keep the previous binary for hosts still on the old protocol.
+
 ## 0.4.17
 
 - Fixed: `right-ctl qa do` exits 1 when a step fails. It printed the failure and exited 0, so a script took a failed journey for a passed one.

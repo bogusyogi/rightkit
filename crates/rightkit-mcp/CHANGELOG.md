@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.2
+
+- Replace the `Notify` wakeup in `SharedMcpPool` with a retained `tokio::sync::watch` completion channel subscribed under the in-flight map lock, and release the flight via a drop guard if the leader is cancelled, preventing lost wakeups and hung followers during concurrent MCP startup.
+
 ## 0.11.1
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Fixed `SourceCache` to track live per-lease entries in memory instead of writing per-object `.pinned` metadata on disk, and to clear any stale `.pinned` file on writable open under the exclusive writer lease so crashed audits never leave permanent cache reservations or trigger quadratic `.pinned` rewrites.
+
 ## 0.2.2
 - **Fixed**: the host's record of known findings is written with retries on Windows. A write refused for a moment left no record, and a findings store deleted later went unnoticed. Private folders two runs create at the same moment are opened again instead of leaving a gap.
 - Changed (not compiled): on Windows the refusal says issuer enrollment is not available there; authenticated artifact evidence is still refused, fail-closed.

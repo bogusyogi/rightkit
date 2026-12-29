@@ -1,5 +1,6 @@
 // The same file-only checks run on every gate route, including ci-only.
 import { checkForeignSymbols } from "./foreign-symbols.mjs";
+import { checkQAMigration } from "./qa-migration.mjs";
 import { unrunTests } from "./unrun-tests.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -59,9 +60,9 @@ export function selectedRange(dir, selected) {
   if (bases[0] === head && isHead) {
     const parent = line(dir, ["rev-parse", "--verify", "HEAD^1^{commit}"]);
     if (!parent) throw new Error("preflight requires the selected main commit's first parent; fetch checkout history and retry");
-    return { commit: selected, parent };
+    return checkQAMigration(dir, { commit: selected, parent });
   }
-  return { commit: selected, parent: bases[0] };
+  return checkQAMigration(dir, { commit: selected, parent: bases[0] });
 }
 
 /** CI starts on the last commit, not on the branch: its plan compares with HEAD's first parent, or with main's side when HEAD merges main. */
@@ -92,7 +93,7 @@ export async function planCommitted(dir, parent, commit) {
   const config = json(dir, "ci/gate.config.json");
   const shards = shardsConfig(json(dir, "ci/shards.json"));
   const all = planFor("linux", ["--universe"]);
-  const universe = { rust: all.rust.test, npm: all.npm.test };
+  const universe = { rust: all.rust.test, go: all.go, npm: all.npm.test };
   const packages = universe.npm.map((name) => ({ ...json(dir, `${name}/package.json`), dir: name }));
   const swiftTests = ["swift/RightKitSwift"].filter((name) => fs.existsSync(path.join(dir, name, "Tests")));
   const { args } = selectionArgs({ event: "workflow_dispatch", request: { kind: "gate" }, parent });
@@ -156,6 +157,12 @@ export function manifestName(dir, file) {
   return /^\[package\][^\[]*?^name\s*=\s*"([^"]+)"/ms.exec(text)?.[1] ?? null;
 }
 
+/** The files of the crates and packages that hold `folders`, whole units only; every file when no folders are named. */
+export function filesOfUnits(files, folders) {
+  if (!folders) return files;
+  const units = new Set(folders.map((folder) => folder.split("/").slice(0, 2).join("/")));
+  return files.filter((file) => units.has(file.split("/").slice(0, 2).join("/")));
+}
 async function managed() {
   const { commit, parent, source } = managedInputs(root, process.env);
   process.env.RK_TOML_PACKAGE_ROOT = source;
@@ -164,13 +171,14 @@ async function managed() {
     throw new Error("repository-preflight must be bound to the selected commit");
   }
   const files = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", commit], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
-  const unlinked = checkForeignSymbols({ root, files });
-  const problems = [...unrunTests({ root, files, parseToml }), ...(unlinked.problems ?? [])];
+  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
+  const judged = filesOfUnits(files, folders);
+  const unlinked = checkForeignSymbols({ root, files: judged });
+  const problems = [...unrunTests({ root, files: judged, parseToml }), ...(unlinked.problems ?? [])];
   if (unlinked.notRun) console.log(`preflight: declared system functions not looked up: ${unlinked.notRun}`);
   for (const problem of problems) console.error(`preflight: ${problem}`);
   if (problems.length) return 1;
   console.log(`preflight: source rules on ${commit}, content base ${parent}; commit-history rules run on the committed CI/release path`);
-  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
   console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
   const code = await main(["--commit", commit], { snapshot: root, folders, sourceBase: parent });
   if (folders) {

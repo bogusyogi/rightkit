@@ -26,10 +26,13 @@ const REMOVED_SWITCHES: &[&str] = &[
 const TOKEN_FILE_NAME: &str = "owner-control.token";
 const HELD_DIR: &str = "held";
 
+/// The retired Linux owner key. A launched app still never receives it.
+const OWNER_KEY_ENV: &str = "RIGHTKIT_OWNER_KEY";
+
 /// Names the launch sets or removes itself; a caller's environment may not carry them.
 const RESERVED_ENV: &[&str] = &[
     token::ENV_AUTH_FILE,
-    crate::pass_mint::OWNER_KEY_ENV,
+    OWNER_KEY_ENV,
     ENV_HIDDEN,
     ENV_MUTE,
     ENV_WINDOW_LABEL,
@@ -330,24 +333,13 @@ pub fn require_installed(binary: &Path, product_dirs: &[String]) -> Result<()> {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn require_pass(app: &str) -> Result<()> {
-    crate::pass_mint::ensure_linux_pass(app)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn require_pass(_app: &str) -> Result<()> {
-    require_pass_files()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn require_pass_files() -> Result<()> {
+fn require_pass() -> Result<()> {
     let dir = rightkit_control::pass::pass_path()
         .ok_or_else(|| Error("this platform has no owner pass location".into()))?;
     for name in ["pass.json", "pass.sig"] {
         if !dir.join(name).is_file() {
             return err(format!(
-                "no owner pass on this machine ({} is missing): run `right-ctl-pass mint --app <name> --days <n>`",
+                "the owner pass is retired, and nothing makes one: drive the app through its `<app>-dev` entry with `right-ctl qa open` (docs/RUNNING-JOURNEYS.md) ({} is missing)",
                 dir.join(name).display()
             ));
         }
@@ -798,12 +790,7 @@ fn spawn(
         cmd.env(key, value);
     }
     cmd.env(token::ENV_AUTH_FILE, token_file);
-    for name in [
-        ENV_HIDDEN,
-        ENV_MUTE,
-        ENV_WINDOW_LABEL,
-        crate::pass_mint::OWNER_KEY_ENV,
-    ] {
+    for name in [ENV_HIDDEN, ENV_MUTE, ENV_WINDOW_LABEL, OWNER_KEY_ENV] {
         cmd.env_remove(name);
     }
     let child = OwnedCommand::from_command(cmd)
@@ -847,7 +834,7 @@ fn await_door(
         }
         if Instant::now() >= deadline {
             return err(format!(
-                "no owner door `control-{}-owner` within {}ms (last: {last}). The door opens only with a valid owner pass for this machine, account and app; log tail: {}",
+                "no owner door `control-{}-owner` within {}ms (last: {last}). The owner door is retired: drive the app through its `<app>-dev` entry with `right-ctl qa open`; log tail: {}",
                 spec.app,
                 spec.startup_timeout.as_millis(),
                 log_tail(log_path)
@@ -924,7 +911,7 @@ impl RunningApp {
             crate::snapshot::require_armed()?;
             require_installed(&spec.binary, &spec.product_dirs)?;
         }
-        require_pass(&spec.app)?;
+        require_pass()?;
         if !spec.run_dir.is_absolute() {
             return err(format!(
                 "the run directory must be absolute: {}",
@@ -1111,7 +1098,7 @@ impl RunningApp {
                 self.token_file.display()
             ));
         }
-        require_pass(&self.spec.app)?;
+        require_pass()?;
         let started = RunningApp::start(
             &self.spec,
             &self.tracker,

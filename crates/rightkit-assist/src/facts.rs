@@ -133,6 +133,47 @@ impl LocalDateTime {
     pub fn day_number(&self) -> Option<i64> {
         self.date_value().map(|d| d.days_since_epoch())
     }
+
+    /// Fixed UTC offset in seconds when `zone` is `"UTC"`/`"Z"` or a `±HH:MM` offset
+    /// (`+05:30` -> `19800`, `-05:00` -> `-18000`), or `None` when absent or a named zone.
+    pub fn utc_offset_secs(&self) -> Option<i64> {
+        let zone = self.zone.as_deref()?;
+        if zone == "UTC" || zone == "Z" || zone == "z" {
+            return Some(0);
+        }
+        let (sign, rest) = if let Some(rest) = zone.strip_prefix('+') {
+            (1i64, rest)
+        } else {
+            (-1i64, zone.strip_prefix('-')?)
+        };
+        let (h, m) = rest.split_once(':')?;
+        if h.len() != 2 || m.len() != 2 {
+            return None;
+        }
+        let hv = digits(h)?;
+        let mv = digits(m)?;
+        if hv > 23 || mv > 59 {
+            return None;
+        }
+        Some(sign * (i64::from(hv) * 3600 + i64::from(mv) * 60))
+    }
+
+    /// Absolute Unix seconds when this value carries a local time and a fixed UTC offset
+    /// (`UTC` or `±HH:MM`), or `None` otherwise.
+    pub fn utc_unix_secs(&self) -> Option<i64> {
+        let day = self.day_number()?;
+        let time = self.time.as_deref()?;
+        if time.len() != 5 || time.get(2..3) != Some(":") {
+            return None;
+        }
+        let hours = i64::from(time.get(0..2).and_then(digits)?);
+        let minutes = i64::from(time.get(3..5).and_then(digits)?);
+        if hours > 23 || minutes > 59 {
+            return None;
+        }
+        let offset = self.utc_offset_secs()?;
+        Some(day * 86_400 + hours * 3600 + minutes * 60 - offset)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

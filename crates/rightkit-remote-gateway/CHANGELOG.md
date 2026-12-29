@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Use rightkit-agent-gateway 0.5 and rightkit-agent-tools 0.5. Callers of the MCP server supply ToolSpec from that line.
+
 ## 0.3.0
 
 - **Breaking:** `Settings` has a new public field, `transcript_archive`, off by default.

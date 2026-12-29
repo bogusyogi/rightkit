@@ -97,7 +97,7 @@ struct IngestSyncAdapter: CloudSyncAdapter {
     /// new account (nothing is purged); the previous account's Mac routing state
     /// is dropped because those requests and Macs belong to another zone.
     func accountDidSwitch(from previous: String, to current: String) async throws {
-        await bridge.accountSwitched()
+        try await bridge.accountSwitched()
     }
 }
 
@@ -143,13 +143,19 @@ final class IngestSyncBridge {
 
     func localTranscripts() throws -> [SyncEntry] {
         guard isLibraryLoaded else { throw IngestSyncLibraryNotLoaded() }
+        let libraryItems = host.syncLibraryItems
         var entries: [SyncEntry] = []
+        entries.reserveCapacity(libraryItems.count)
         var next = ledgerStore.ledger
-        for artifact in host.syncLibraryItems {
-            let known = next.itemID(forArtifact: artifact.id)
+        var reverseIndex = next.artifactToItemID()
+        for artifact in libraryItems {
+            let known = reverseIndex[artifact.id]
             let id = known ?? artifact.id.uuidString.lowercased()
             let version = next.items[id]?.version ?? artifact.createdAt
-            if known == nil { next.items[id] = .init(artifact: artifact.id, version: version) }
+            if known == nil {
+                next.items[id] = .init(artifact: artifact.id, version: version)
+                reverseIndex[artifact.id] = id
+            }
             entries.append(.localTranscript(
                 TranscriptPayload(
                     id: id,
@@ -164,7 +170,7 @@ final class IngestSyncBridge {
                 textURL: artifact.textURL
             ))
         }
-        if next != ledgerStore.ledger { ledgerStore.replace(next) }
+        if next != ledgerStore.ledger { try ledgerStore.replace(next) }
         return entries
     }
 
@@ -205,12 +211,12 @@ final class IngestSyncBridge {
     func finishDeletions(_ items: [IngestSyncLocalDeletions.Item]) {
         guard !items.isEmpty else { return }
         do { try host.clearSyncRecordedDeletions(Set(items.map(\.artifact))) } catch { return }
-        ledgerStore.mutate { for item in items { $0.items[item.id] = nil } }
+        try? ledgerStore.mutate { for item in items { $0.items[item.id] = nil } }
     }
 
     /// Drops the dead mappings and remembers which ids the zone was fetched again for.
     func noteLost(_ ids: Set<String>) {
-        ledgerStore.mutate {
+        try? ledgerStore.mutate {
             for id in ids { $0.items[id] = nil }
             $0.refetched = ids.isEmpty ? nil : ids
         }
@@ -221,7 +227,19 @@ final class IngestSyncBridge {
     func apply(upserts: [SyncItem], deletedIDs: Set<String>) throws {
         guard isLibraryLoaded else { throw IngestSyncLibraryNotLoaded() }
         var ledger = ledgerStore.ledger
-        defer { ledgerStore.replace(ledger) }
+        do {
+            try apply(upserts: upserts, deletedIDs: deletedIDs, to: &ledger)
+        } catch {
+            // What was applied before the failure is in the library: record it, or the next pass saves it twice.
+            if ledger != ledgerStore.ledger { try? ledgerStore.replace(ledger) }
+            throw error
+        }
+        if ledger != ledgerStore.ledger {
+            try ledgerStore.replace(ledger)
+        }
+    }
+
+    private func apply(upserts: [SyncItem], deletedIDs: Set<String>, to ledger: inout IngestSyncLedger) throws {
         for item in upserts {
             switch item {
             case .device(let device):
@@ -240,6 +258,11 @@ final class IngestSyncBridge {
                 // Deleted here but not tombstoned yet: the next pass does that.
                 if let deleted = artifactID(for: transcript.id, in: ledger),
                    host.syncRecordedDeletions.contains(deleted) { continue }
+                // Replay after a failed ledger write: reuse an already-saved artifact with the same id.
+                if let directID = UUID(uuidString: transcript.id), host.hasSyncLibraryItem(directID) {
+                    ledger.items[transcript.id] = .init(artifact: directID, version: transcript.updatedAt)
+                    continue
+                }
                 let saved = try host.saveSynced(transcript)
                 ledger.items[transcript.id] = .init(artifact: saved, version: transcript.updatedAt)
             }
@@ -267,13 +290,15 @@ final class IngestSyncBridge {
             host.completeFromMac(requestID: requestID, itemID: mapped.artifact)
             ledger.requestItem[requestID] = nil
         }
-        ledgerStore.replace(ledger)
+        if ledger != ledgerStore.ledger {
+            try? ledgerStore.replace(ledger)
+        }
     }
 
-    func markSynced() { ledgerStore.mutate { $0.hasSynced = true } }
+    func markSynced() { try? ledgerStore.mutate { $0.hasSynced = true } }
 
-    func accountSwitched() {
-        ledgerStore.mutate {
+    func accountSwitched() throws {
+        try ledgerStore.mutate {
             $0.macs = [:]
             $0.requestItem = [:]
             $0.requestStatus = [:]

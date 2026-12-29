@@ -37,7 +37,7 @@ use rightkit_db::rusqlite::{params, Connection, OptionalExtension};
 
 use crate::model::{occurrence_id, ScheduleSpec};
 use crate::profile::MisfirePolicy;
-use crate::time::cron_matches_local_minute;
+use crate::time::{cron_matches_local_minute, cron_occurrence_at_minute};
 use crate::timezone::{normalize_time_zone, time_zone_offset_minutes_at};
 
 /// A minute this close to the tick (the tick's own minute and the one before it) is on time. An
@@ -47,10 +47,6 @@ pub const ON_TIME_GRACE_MINUTES: i64 = 1;
 /// The longest gap one tick looks back across. A runner that was down longer resumes from
 /// `now - MAX_CATCHUP_MINUTES`; the older minutes are dropped.
 pub const MAX_CATCHUP_MINUTES: i64 = 7 * 24 * 60;
-
-/// How far back to look for the first occurrence of a repeated wall minute (a DST fold is at most
-/// two hours).
-const FOLD_LOOKBACK_MINUTES: i64 = 180;
 
 /// A schedule as the runner needs it.
 #[derive(Clone, Debug)]
@@ -236,9 +232,16 @@ pub fn claim_schedule(
         )
         .optional()?;
     let Some(cursor) = cursor else {
+        let initial = if has_pending_in_minute(&schedule.spec, now_ms, now_minute)
+            .map_err(RunnerError::Spec)?
+        {
+            now_minute - 1
+        } else {
+            now_minute
+        };
         tx.execute(
             "INSERT INTO schedule_cursor (schedule_id, through_minute) VALUES (?1, ?2)",
-            params![schedule.id, now_minute],
+            params![schedule.id, initial],
         )?;
         tx.commit()?;
         return Ok(Vec::new());
@@ -250,7 +253,8 @@ pub fn claim_schedule(
         return Ok(Vec::new());
     }
     let after = cursor.max(now_minute.saturating_sub(MAX_CATCHUP_MINUTES));
-    let due = due_minutes(&schedule.spec, after, now_minute).map_err(RunnerError::Spec)?;
+    let (due, pending_in_now_minute) =
+        due_minutes_at(&schedule.spec, after, now_ms, now_minute).map_err(RunnerError::Spec)?;
     let on_time_from = now_minute.saturating_sub(ON_TIME_GRACE_MINUTES);
     let missed = due.iter().any(|m| *m < on_time_from);
     let mut claimed = Vec::new();
@@ -297,10 +301,20 @@ pub fn claim_schedule(
             }
         }
     }
-    tx.execute(
-        "UPDATE schedule_cursor SET through_minute = ?2 WHERE schedule_id = ?1",
-        params![schedule.id, now_minute],
-    )?;
+    // If a second-specific Once/Interval occurrence sits later inside `now_minute` (`> now_ms`),
+    // hold the cursor at `now_minute - 1` so a later tick in the same minute can still claim it
+    // once its exact due instant arrives.
+    let next_cursor = if pending_in_now_minute {
+        cursor.max(now_minute - 1)
+    } else {
+        now_minute
+    };
+    if next_cursor > cursor {
+        tx.execute(
+            "UPDATE schedule_cursor SET through_minute = ?2 WHERE schedule_id = ?1",
+            params![schedule.id, next_cursor],
+        )?;
+    }
     tx.commit()?;
     Ok(claimed
         .into_iter()
@@ -409,17 +423,37 @@ pub fn interrupt_unfinished(
         .collect())
 }
 
-/// The UTC minutes in `(after, through]` at which `spec` is due, ascending. A monitor is driven by
-/// events, not the clock, so it is never due here.
-fn due_minutes(spec: &ScheduleSpec, after: i64, through: i64) -> Result<Vec<i64>, String> {
+/// Whether `spec` has a second-specific occurrence strictly after `now_ms` within `now_minute`.
+fn has_pending_in_minute(
+    spec: &ScheduleSpec,
+    now_ms: i64,
+    now_minute: i64,
+) -> Result<bool, String> {
+    let (_, pending) = due_minutes_at(spec, now_minute - 1, now_ms, now_minute)?;
+    Ok(pending)
+}
+
+/// The UTC minutes in `(after, now_minute]` whose exact due instant is `<= now_ms`, ascending,
+/// plus whether a second-specific `Once`/`Interval` occurrence still lies later in `now_minute`
+/// (`> now_ms`). A monitor is driven by events, not the clock, so it is never due here.
+fn due_minutes_at(
+    spec: &ScheduleSpec,
+    after: i64,
+    now_ms: i64,
+    now_minute: i64,
+) -> Result<(Vec<i64>, bool), String> {
     match spec {
         ScheduleSpec::Once { at_unix_ms } => {
             let minute = at_unix_ms.div_euclid(60_000);
-            Ok(if minute > after && minute <= through {
-                vec![minute]
+            if minute > after && minute <= now_minute {
+                if *at_unix_ms <= now_ms {
+                    Ok((vec![minute], false))
+                } else {
+                    Ok((Vec::new(), minute == now_minute))
+                }
             } else {
-                Vec::new()
-            })
+                Ok((Vec::new(), false))
+            }
         }
         ScheduleSpec::Interval {
             every_seconds,
@@ -437,42 +471,31 @@ fn due_minutes(spec: &ScheduleSpec, after: i64, through: i64) -> Result<Vec<i64>
                 (lo - start + step - 1) / step
             };
             let mut out = Vec::new();
+            let mut pending_in_now_minute = false;
             loop {
-                let minute = start
-                    .saturating_add(k.saturating_mul(step))
-                    .div_euclid(60_000);
-                if minute > through {
+                let at_ms = start.saturating_add(k.saturating_mul(step));
+                let minute = at_ms.div_euclid(60_000);
+                if minute > now_minute {
                     break;
                 }
-                if out.last() != Some(&minute) {
-                    out.push(minute);
+                if at_ms <= now_ms {
+                    if out.last() != Some(&minute) {
+                        out.push(minute);
+                    }
+                } else if minute == now_minute {
+                    pending_in_now_minute = true;
+                    break;
                 }
                 k += 1;
             }
-            Ok(out)
+            Ok((out, pending_in_now_minute))
         }
         ScheduleSpec::Cron {
             expression,
             time_zone,
-        } => cron_due(expression, time_zone, after, through),
-        ScheduleSpec::Monitor { .. } => Ok(Vec::new()),
+        } => Ok((cron_due(expression, time_zone, after, now_minute)?, false)),
+        ScheduleSpec::Monitor { .. } => Ok((Vec::new(), false)),
     }
-}
-
-/// Whether the wall minute at UTC minute `u` (offset `cur`) already happened once at an earlier
-/// UTC minute: the second pass through a fall-back overlap.
-fn is_second_occurrence(zone: &str, u: i64, cur: i32) -> Result<bool, String> {
-    if time_zone_offset_minutes_at(zone, u - FOLD_LOOKBACK_MINUTES)? <= cur {
-        return Ok(false);
-    }
-    let local = u + i64::from(cur);
-    for back in 1..=FOLD_LOOKBACK_MINUTES {
-        let earlier = u - back;
-        if earlier + i64::from(time_zone_offset_minutes_at(zone, earlier)?) == local {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// The UTC minutes in `(after, through]` at which the cron `expr` is due in `zone`, ascending, with
@@ -488,21 +511,7 @@ pub fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<
     let mut prev = time_zone_offset_minutes_at(&zone, after)?;
     for u in (after + 1)..=through {
         let cur = time_zone_offset_minutes_at(&zone, u)?;
-        if cur > prev {
-            // Clock gap: the wall minutes u+prev .. u+cur-1 do not exist. A cron time in them runs
-            // once, now, at the first minute after the gap (together with the wall minute u+cur).
-            let hit = ((u + i64::from(prev))..=(u + i64::from(cur)))
-                .try_fold(false, |hit, local| {
-                    cron_matches_local_minute(expr, local).map(|m| hit || m)
-                })?;
-            if hit {
-                out.push(u);
-            }
-        } else if (every_hour || !is_second_occurrence(&zone, u, cur)?)
-            && cron_matches_local_minute(expr, u + i64::from(cur))?
-        {
-            // Overlap: the second pass through a repeated wall minute is skipped above, so a set
-            // time that occurs twice runs once, at its first occurrence.
+        if cron_occurrence_at_minute(expr, &zone, every_hour, u, prev, cur)? {
             out.push(u);
         }
         prev = cur;

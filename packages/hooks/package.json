@@ -28,6 +28,9 @@
     "README.md"
   ],
   "sideEffects": false,
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
     "access": "public"

@@ -524,6 +524,8 @@ impl DbOptions {
 
     /// The `PRAGMA key` right-hand side (already quoted), validated against injection.
     fn key_pragma_value(&self) -> Result<Option<Zeroizing<String>>> {
+        #[cfg(feature = "cipher")]
+        cipher_ready()?;
         if let Some(raw) = &self.raw_key {
             #[cfg(not(feature = "cipher"))]
             {
@@ -916,6 +918,26 @@ pub fn write_txn(conn: &mut Connection) -> Result<Transaction<'_>> {
 /// `BEGIN` instead. The transaction rolls back when dropped unless it is committed.
 pub fn write_txn_unchecked(conn: &Connection) -> Result<Transaction<'_>> {
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(Into::into)
+}
+
+/// Makes the first open of the process under a lock, before any other open, keyed or not. SQLite calls itself
+/// initialized before it runs SQLCipher's own start (`SQLITE_EXTRA_INIT`), so an open on another thread meanwhile
+/// crashed the process, or had its key refused with an error that reads like a wrong key. The retry is for a first
+/// open made outside this crate.
+#[cfg(feature = "cipher")]
+fn cipher_ready() -> Result<()> {
+    static READY: Mutex<bool> = Mutex::new(false);
+    let mut ready = READY.lock().unwrap_or_else(|poison| poison.into_inner());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !*ready {
+        let probe = Connection::open_in_memory()?;
+        match probe.execute_batch("PRAGMA key = 'ready';") {
+            Ok(()) => *ready = true,
+            Err(error) if Instant::now() >= deadline => return Err(error.into()),
+            Err(_) => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "cipher")]

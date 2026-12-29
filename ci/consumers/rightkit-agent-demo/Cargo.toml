@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-agent-demo = { version = "=0.3.0" }
+rightkit-agent-demo = { version = "=0.4.0" }

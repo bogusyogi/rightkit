@@ -162,9 +162,11 @@ pub fn merge_history(old_dir: &Path, new_dir: &Path) -> Result<usize, String> {
     // a copy failure keeps the original absolute path so the row stays
     // readable rather than dangling.
     let merged = dest
-        .merge_from_store_with(&source, |row| {
-            rebase_record_artifacts(row, old_dir, new_dir);
-        })
+        .merge_from_store_with_rollback(
+            &source,
+            |row| rebase_record_artifacts(row, old_dir, new_dir),
+            rollback_rebased_artifacts,
+        )
         .map_err(|e| format!("merge history from {}: {e}", old_db.display()))?;
     if merged > 0 {
         eprintln!(
@@ -176,45 +178,231 @@ pub fn merge_history(old_dir: &Path, new_dir: &Path) -> Result<usize, String> {
     Ok(merged)
 }
 
+#[derive(Default)]
+struct RebasedArtifacts {
+    files: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+}
+
+fn rollback_rebased_artifacts(created: RebasedArtifacts) {
+    for file in created.files.into_iter().rev() {
+        let _ = std::fs::remove_file(&file);
+    }
+    for dir in created.dirs.into_iter().rev() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrimarySlot {
+    Txt,
+    Md,
+    Srt,
+}
+
+/// `(relative parent, stem)` and the primary files that share it, each with its extension.
+type ArtifactFamily = ((PathBuf, String), Vec<(PrimarySlot, PathBuf, String)>);
+
+struct FamilyMember {
+    slot: Option<PrimarySlot>,
+    ext: String,
+    src: PathBuf,
+}
+
+const MAX_COLLISION_ATTEMPTS: u32 = 1024;
+
 /// Rebase one merged row's artifact paths from `old_dir` to `new_dir`,
 /// copying each file (and the engine-owned siblings: timed text, sidecars,
 /// `.fit.md`, `_replay/<id>`, slide dirs) into the same relative location
-/// under the new root. `media_path` is deliberately left alone — it lives
-/// in the shared media-download directory, not inside `output_dir`.
-fn rebase_record_artifacts(rec: &mut HistoryRecord, old_dir: &Path, new_dir: &Path) {
-    // Sidecar SOURCE paths must be derived from the row's original absolute
-    // paths: after the primary slots are rebased they already point inside
-    // `new_dir`, so `sibling_path` on them yields new-root names that
-    // `rebase_artifact_file` refuses (not under `old_dir`) — the old-root
-    // sidecars would silently never be copied.
-    let orig_txt = rec.txt_path.clone();
-    let orig_md = rec.md_path.clone();
-    for slot in [&mut rec.txt_path, &mut rec.md_path, &mut rec.srt_path] {
-        if let Some(path) = slot.as_deref() {
-            if let Some(rebased) = rebase_artifact_file(Path::new(path), old_dir, new_dir) {
-                *slot = Some(rebased.to_string_lossy().to_string());
-            }
+/// under the new root. When any destination path owned by an artifact family
+/// (including derived sidecars such as `.timed.txt`, `.json`, `.vtt`,
+/// `.timed.md`, `.fit.md`) is already occupied, a fresh unused stem is chosen
+/// for the whole family and partial copies are rolled back on error so a
+/// merged row never hijacks or deletes pre-existing files. `media_path` is
+/// deliberately left alone — it lives in the shared media-download directory,
+/// not inside `output_dir`.
+fn rebase_record_artifacts(
+    rec: &mut HistoryRecord,
+    old_dir: &Path,
+    new_dir: &Path,
+) -> RebasedArtifacts {
+    let mut created = RebasedArtifacts::default();
+
+    // Group rebaseable primary files by `(relative_parent, original_stem)` so
+    // files sharing a stem (`txt`, `md`, `srt` and their derived sidecars)
+    // move together as one family if any member or derived sidecar collides.
+    let mut families: Vec<ArtifactFamily> = Vec::new();
+    for (slot, raw) in [
+        (PrimarySlot::Txt, rec.txt_path.as_deref()),
+        (PrimarySlot::Md, rec.md_path.as_deref()),
+        (PrimarySlot::Srt, rec.srt_path.as_deref()),
+    ] {
+        let Some(raw) = raw else { continue };
+        let path = Path::new(raw);
+        let Some(rel) = source_file_in_root(path, old_dir) else {
+            continue;
+        };
+        let Some(stem) = rel.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let rel_parent = rel.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
+        let ext = rel
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let key = (rel_parent, stem);
+        if let Some((_, items)) = families.iter_mut().find(|(k, _)| *k == key) {
+            items.push((slot, path.to_path_buf(), ext));
+        } else {
+            families.push((key, vec![(slot, path.to_path_buf(), ext)]));
         }
     }
-    // Engine-owned sidecars travel with their primary file.
-    if let Some(txt) = orig_txt.as_deref() {
-        for ext in ["timed.txt", "json", "vtt"] {
-            if let Some(sib) = sibling_path(txt, ext) {
-                let _ = rebase_artifact_file(&sib, old_dir, new_dir);
+
+    for ((rel_parent, orig_stem), primary_items) in families {
+        let mut members: Vec<FamilyMember> = Vec::new();
+        let mut reserved_exts: Vec<String> = Vec::new();
+        let mut push_reserved = |ext: &str| {
+            if !reserved_exts.iter().any(|existing| existing == ext) {
+                reserved_exts.push(ext.to_string());
+            }
+        };
+
+        let mut orig_txt: Option<PathBuf> = None;
+        let mut orig_md: Option<PathBuf> = None;
+        for (slot, src, ext) in primary_items {
+            match slot {
+                PrimarySlot::Txt => orig_txt = Some(src.clone()),
+                PrimarySlot::Md => orig_md = Some(src.clone()),
+                PrimarySlot::Srt => {}
+            }
+            push_reserved(&ext);
+            members.push(FamilyMember {
+                slot: Some(slot),
+                ext,
+                src,
+            });
+        }
+
+        if let Some(txt) = orig_txt.as_deref() {
+            let txt_str = txt.to_string_lossy();
+            for ext in ["timed.txt", "json", "vtt"] {
+                push_reserved(ext);
+                if let Some(sib) = sibling_path(&txt_str, ext) {
+                    if source_file_in_root(&sib, old_dir).is_some() {
+                        members.push(FamilyMember {
+                            slot: None,
+                            ext: ext.to_string(),
+                            src: sib,
+                        });
+                    }
+                }
             }
         }
-    }
-    if let Some(md) = orig_md.as_deref() {
-        for ext in ["timed.md", "fit.md"] {
-            if let Some(sib) = sibling_path(md, ext) {
-                let _ = rebase_artifact_file(&sib, old_dir, new_dir);
+        if let Some(md) = orig_md.as_deref() {
+            let md_str = md.to_string_lossy();
+            for ext in ["timed.md", "fit.md"] {
+                push_reserved(ext);
+                if let Some(sib) = sibling_path(&md_str, ext) {
+                    if source_file_in_root(&sib, old_dir).is_some() {
+                        members.push(FamilyMember {
+                            slot: None,
+                            ext: ext.to_string(),
+                            src: sib,
+                        });
+                    }
+                }
             }
         }
+
+        for attempt in 0..MAX_COLLISION_ATTEMPTS {
+            let candidate_stem = if attempt == 0 {
+                orig_stem.clone()
+            } else {
+                format!("{orig_stem}-{}", attempt + 1)
+            };
+            let dst_for = |ext: &str| -> PathBuf {
+                let name = if ext.is_empty() {
+                    candidate_stem.clone()
+                } else {
+                    format!("{candidate_stem}.{ext}")
+                };
+                new_dir.join(&rel_parent).join(name)
+            };
+
+            let mut collision = false;
+            let mut fatal = false;
+            for ext in &reserved_exts {
+                let dst = dst_for(ext);
+                match prepare_destination(&dst, new_dir) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        collision = true;
+                        break;
+                    }
+                    Err(_) => {
+                        fatal = true;
+                        break;
+                    }
+                }
+            }
+            if fatal {
+                break;
+            }
+            if collision {
+                continue;
+            }
+
+            let mut copied: Vec<PathBuf> = Vec::with_capacity(members.len());
+            let mut updated_slots: Vec<(PrimarySlot, PathBuf)> = Vec::new();
+            let mut copy_collision = false;
+            let mut copy_fatal = false;
+            for member in &members {
+                let dst = dst_for(&member.ext);
+                match copy_file_new(&member.src, &dst) {
+                    Ok(()) => {
+                        copied.push(dst.clone());
+                        if let Some(slot) = member.slot {
+                            updated_slots.push((slot, dst));
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        copy_collision = true;
+                        break;
+                    }
+                    Err(_) => {
+                        copy_fatal = true;
+                        break;
+                    }
+                }
+            }
+            if copy_collision || copy_fatal {
+                for file in copied.into_iter().rev() {
+                    let _ = std::fs::remove_file(&file);
+                }
+                if copy_fatal {
+                    break;
+                }
+                continue;
+            }
+
+            for (slot, dst) in updated_slots {
+                let text = dst.to_string_lossy().to_string();
+                match slot {
+                    PrimarySlot::Txt => rec.txt_path = Some(text),
+                    PrimarySlot::Md => rec.md_path = Some(text),
+                    PrimarySlot::Srt => rec.srt_path = Some(text),
+                }
+            }
+            created.files.extend(copied);
+            break;
+        }
     }
+
     if let Some(slide_dir) = rec.slide_dir.as_deref() {
         let path = Path::new(slide_dir);
         if let Some(rebased) = rebase_artifact_dir(path, old_dir, new_dir) {
             rec.slide_dir = Some(rebased.to_string_lossy().to_string());
+            created.dirs.push(rebased);
         }
     }
     // `_replay/<id>` is engine-owned per-record scratch the reader may
@@ -223,29 +411,46 @@ fn rebase_record_artifacts(rec: &mut HistoryRecord, old_dir: &Path, new_dir: &Pa
         let replay_src = old_dir.join("_replay").join(&rec.id);
         if source_dir_in_root(&replay_src, old_dir).is_some() {
             let replay_dst = new_dir.join("_replay").join(&rec.id);
-            let _ = copy_dir_recursive(&replay_src, &replay_dst, new_dir);
+            if replay_dst.symlink_metadata().is_err() {
+                if copy_new_dir_recursive(&replay_src, &replay_dst, new_dir).is_ok() {
+                    created.dirs.push(replay_dst);
+                } else {
+                    let _ = std::fs::remove_dir_all(&replay_dst);
+                }
+            }
         }
     }
-}
-
-/// Copy `path` under `old_dir` to the same relative location under
-/// `new_dir`. Returns `None` when the path isn't under the old root or the
-/// copy fails — callers keep the row's original absolute path in that case.
-fn rebase_artifact_file(path: &Path, old_dir: &Path, new_dir: &Path) -> Option<PathBuf> {
-    let rel = safe_relative(path, old_dir)?;
-    source_file_in_root(path, old_dir)?;
-    let dst = new_dir.join(rel);
-    prepare_destination(&dst, new_dir).ok()?;
-    copy_file_new(path, &dst).ok()?;
-    Some(dst)
+    created
 }
 
 fn rebase_artifact_dir(path: &Path, old_dir: &Path, new_dir: &Path) -> Option<PathBuf> {
-    let rel = safe_relative(path, old_dir)?;
-    source_dir_in_root(path, old_dir)?;
-    let dst = new_dir.join(rel);
-    copy_dir_recursive(path, &dst, new_dir).ok()?;
-    Some(dst)
+    let rel = source_dir_in_root(path, old_dir)?;
+    let orig_name = rel.file_name()?.to_string_lossy().into_owned();
+    let rel_parent = rel.parent().unwrap_or_else(|| Path::new(""));
+    for attempt in 0..MAX_COLLISION_ATTEMPTS {
+        let candidate = if attempt == 0 {
+            orig_name.clone()
+        } else {
+            format!("{orig_name}-{}", attempt + 1)
+        };
+        let dst = new_dir.join(rel_parent).join(candidate);
+        match copy_new_dir_recursive(path, &dst, new_dir) {
+            Ok(()) => return Some(dst),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn copy_new_dir_recursive(src: &Path, dst: &Path, new_root: &Path) -> std::io::Result<()> {
+    prepare_destination(dst, new_root)?;
+    std::fs::create_dir(dst)?;
+    if let Err(err) = copy_dir_recursive(src, dst, new_root) {
+        let _ = std::fs::remove_dir_all(dst);
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path, new_root: &Path) -> std::io::Result<()> {
@@ -2520,6 +2725,13 @@ mod merge_history_tests {
         let slide_dir = old.join("slides").join("row-a");
         write_artifact(&slide_dir.join("slide-1.txt"), "slide one");
 
+        // Pre-existing unrelated sidecar in destination sharing `row-a` stem.
+        let pre_existing_timed = new.join("transcripts").join("row-a.timed.txt");
+        write_artifact(
+            &pre_existing_timed,
+            "unrelated destination timed transcript",
+        );
+
         seed_rows(
             &old,
             &[
@@ -2543,9 +2755,19 @@ mod merge_history_tests {
             "txt must be rebased under new root"
         );
         assert!(!new_txt.starts_with(&old));
+        assert_ne!(
+            new_txt,
+            new.join("transcripts").join("row-a.txt"),
+            "family must pick a fresh stem when a destination sidecar collides"
+        );
         assert_eq!(
             std::fs::read_to_string(&new_txt).unwrap(),
             "alpha transcript body"
+        );
+        assert_eq!(
+            read_transcript_variant(row_a, TranscriptVariantKind::TimedText),
+            None,
+            "merged row must not read the pre-existing unrelated sidecar"
         );
 
         let new_slide = PathBuf::from(row_a.slide_dir.as_deref().unwrap());
@@ -2562,10 +2784,68 @@ mod merge_history_tests {
         let row_b = new_rows.iter().find(|r| r.id == "row-b").unwrap();
         assert!(row_b.txt_path.is_none());
 
+        // Deleting the merged row removes its own copied artifacts without
+        // deleting the pre-existing unrelated `row-a.timed.txt`.
+        let settings = merge_settings(&new);
+        delete_transcript(&settings, "row-a").unwrap();
+        clear_tombstone("row-a");
+        assert!(!new_txt.exists());
+        assert_eq!(
+            std::fs::read_to_string(&pre_existing_timed).unwrap(),
+            "unrelated destination timed transcript"
+        );
+
         // Source library is untouched: same rows, same paths, artifacts still there.
         assert_eq!(rows_of(&old), old_before);
         assert!(txt.is_file());
         assert!(slide_dir.join("slide-1.txt").is_file());
+    }
+
+    #[test]
+    fn merge_history_concurrent_destination_insert_rolls_back_copied_artifacts() {
+        let old = temp_merge_root("old-race");
+        let new = temp_merge_root("new-race");
+
+        let txt = old.join("transcripts").join("race-row.txt");
+        write_artifact(&txt, "source body");
+        let timed = old.join("transcripts").join("race-row.timed.txt");
+        write_artifact(&timed, "source timed body");
+        seed_rows(
+            &old,
+            &[merge_row("race-row", "1700000000", Some(&txt), None)],
+        );
+
+        let source = Store::open_read_only(&old.join("history.db")).unwrap();
+        let dest_a = Store::open(&new.join("history.db")).unwrap();
+        let dest_b = Store::open(&new.join("history.db")).unwrap();
+
+        let copied_txt = new.join("transcripts").join("race-row.txt");
+        let copied_timed = new.join("transcripts").join("race-row.timed.txt");
+
+        let inserted = dest_a
+            .merge_from_store_with_rollback(
+                &source,
+                |row| {
+                    let created = rebase_record_artifacts(row, &old, &new);
+                    assert!(copied_txt.is_file());
+                    assert!(copied_timed.is_file());
+                    let mut winning = merge_row("race-row", "1700000999", None, None);
+                    winning.title = Some("destination-winner".into());
+                    dest_b.upsert(&winning).unwrap();
+                    created
+                },
+                rollback_rebased_artifacts,
+            )
+            .unwrap();
+
+        assert_eq!(inserted, 0);
+        let stored = dest_a.get("race-row").unwrap().unwrap();
+        assert_eq!(stored.title.as_deref(), Some("destination-winner"));
+        assert!(!copied_txt.exists(), "losing copy must be rolled back");
+        assert!(
+            !copied_timed.exists(),
+            "losing sidecar copy must be rolled back"
+        );
     }
 
     #[test]

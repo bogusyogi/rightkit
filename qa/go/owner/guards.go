@@ -366,8 +366,8 @@ func RequireArmed() error {
 // ------------------------------------------------------------------------- owner pass
 
 // RequireOwnerPass is require_pass: the owner pass files (pass.json and pass.sig) must exist in the
-// platform's owner-pass folder. Windows and macOS only; Linux mints its own pass (pass_mint) and
-// is not ported.
+// platform's owner-pass folder. Nothing makes a pass any more, so a machine without
+// one is told to use the app's dev entry.
 func RequireOwnerPass(app string) error {
 	_ = app
 	dir, ok := ownerPassDir()
@@ -383,7 +383,7 @@ func requirePassFiles(dir string, found bool, isFile func(string) bool) error {
 	}
 	for _, name := range []string{"pass.json", "pass.sig"} {
 		if !isFile(filepath.Join(dir, name)) {
-			return errf("no owner pass on this machine (%s is missing): run `right-ctl-pass mint --app <name> --days <n>`", filepath.Join(dir, name))
+			return errf("the owner pass is retired, and nothing makes one: drive the app through its `<app>-dev` entry with `right-ctl qa open` (docs/RUNNING-JOURNEYS.md) (%s is missing)", filepath.Join(dir, name))
 		}
 	}
 	return nil

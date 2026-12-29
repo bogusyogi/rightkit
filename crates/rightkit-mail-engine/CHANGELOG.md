@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Use the new rightkit-mail-gateway 0.4 registry consistently with the mail shell.
+
 ## 0.2.0 (unpublished)
 - `AiConfig::OPENAI_BASE_URL` and `OPENAI_MODEL`.
 - Written, not compiled. Added: `AiAction::default_prompt`, the model instruction for each AI action, for `host::AiConfig::prompt`. Moved from MailRight.

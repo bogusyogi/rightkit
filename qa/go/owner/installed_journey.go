@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/bogusyogi/rightkit/qa/go/internal/manifesttoml"
 )
 
 // LaunchHidden launches the installed app of config hidden and muted on the owner's data, once ready is on the page, and
@@ -70,7 +72,7 @@ func InstalledEngine(t testing.TB, root, env string) string {
 		if err != nil {
 			t.Fatalf("read the QA config: %v", err)
 		}
-		config, err := ParseTOML(string(text))
+		config, err := manifesttoml.Parse(string(text))
 		if err != nil {
 			t.Fatalf("parse the QA config: %v", err)
 		}

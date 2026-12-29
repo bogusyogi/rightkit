@@ -432,3 +432,152 @@ unsafe extern "system" fn window_proc(
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Conditions;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::PoisonError;
+
+    #[repr(C)]
+    struct SettingBroadcast {
+        power_setting: GUID,
+        data_length: u32,
+        value: u32,
+    }
+
+    #[test]
+    fn reader_drop_keeps_callback_context_alive_for_in_flight_os_callbacks() {
+        // Regression for 3b331293fb (K-065-18): Reader::drop must leak one Arc<Shared> reference so
+        // any Windows power/session callback already in flight still dereferences a live Shared.
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_hook = Arc::clone(&wakes);
+        let shared = Arc::new(Shared::new(move || {
+            wakes_hook.fetch_add(1, Ordering::SeqCst);
+        }));
+        let context = Arc::as_ptr(&shared) as *const c_void;
+
+        let reader = Reader {
+            shared: Arc::clone(&shared),
+            registrations: Vec::new(),
+            session: None,
+        };
+        assert!(!reader.is_complete());
+        let count_before_drop = Arc::strong_count(&shared);
+        drop(reader);
+
+        assert_eq!(
+            Arc::strong_count(&shared),
+            count_before_drop,
+            "drop releases Reader's Arc while forgetting one extra clone so Shared stays alive"
+        );
+
+        // SAFETY: `context` points to the still-live `Shared` kept alive by the forgotten Arc.
+        let rc =
+            unsafe { suspend_resume_callback(context, PBT_APMRESUMEAUTOMATIC, std::ptr::null()) };
+        assert_eq!(rc, 0);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        let events =
+            std::mem::take(&mut *shared.events.lock().unwrap_or_else(PoisonError::into_inner));
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0], Event::Resumed));
+    }
+
+    #[test]
+    fn setting_callback_decodes_battery_display_saver_and_ignores_malformed_broadcasts() {
+        let shared = Arc::new(Shared::new(|| {}));
+        let context = Arc::as_ptr(&shared) as *const c_void;
+
+        // Null setting and wrong event kind must be ignored without panicking.
+        // SAFETY: `context` is valid; null setting is checked by `setting_callback`.
+        unsafe {
+            assert_eq!(
+                setting_callback(context, PBT_POWERSETTINGCHANGE, std::ptr::null()),
+                0
+            );
+            assert_eq!(setting_callback(context, 0, std::ptr::null()), 0);
+        }
+
+        let short = SettingBroadcast {
+            power_setting: GUID_ACDC_POWER_SOURCE,
+            data_length: 2,
+            value: 1,
+        };
+        // SAFETY: `short` is a valid repr(C) prefix of POWERBROADCAST_SETTING.
+        unsafe {
+            assert_eq!(
+                setting_callback(
+                    context,
+                    PBT_POWERSETTINGCHANGE,
+                    &short as *const SettingBroadcast as *const c_void,
+                ),
+                0
+            );
+        }
+        assert_eq!(
+            *shared
+                .conditions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            Conditions::default()
+        );
+
+        for (guid, value) in [
+            (GUID_ACDC_POWER_SOURCE, 1u32),
+            (GUID_CONSOLE_DISPLAY_STATE, 0u32),
+            (GUID_POWER_SAVING_STATUS, 1u32),
+        ] {
+            let broadcast = SettingBroadcast {
+                power_setting: guid,
+                data_length: 4,
+                value,
+            };
+            // SAFETY: `broadcast` matches POWERBROADCAST_SETTING layout with 4-byte payload.
+            unsafe {
+                assert_eq!(
+                    setting_callback(
+                        context,
+                        PBT_POWERSETTINGCHANGE,
+                        &broadcast as *const SettingBroadcast as *const c_void,
+                    ),
+                    0
+                );
+            }
+        }
+        assert_eq!(
+            *shared
+                .conditions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            Conditions {
+                saver: true,
+                on_battery: true,
+                display_off: true,
+                locked: false,
+            }
+        );
+
+        let dimmed = SettingBroadcast {
+            power_setting: GUID_CONSOLE_DISPLAY_STATE,
+            data_length: 4,
+            value: 2,
+        };
+        // SAFETY: `dimmed` matches POWERBROADCAST_SETTING layout with 4-byte payload.
+        unsafe {
+            setting_callback(
+                context,
+                PBT_POWERSETTINGCHANGE,
+                &dimmed as *const SettingBroadcast as *const c_void,
+            );
+        }
+        assert!(
+            !shared
+                .conditions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .display_off,
+            "dimmed display (2) is not display_off"
+        );
+    }
+}

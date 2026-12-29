@@ -4,9 +4,9 @@
 //! the last newline are a torn write that was never acknowledged, so they are
 //! truncated. A failed write poisons the handle.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -64,7 +64,39 @@ pub enum Event {
     },
 }
 
+struct JournalLock(File);
+
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".lock");
+    PathBuf::from(os)
+}
+
+fn acquire_lock(path: &Path) -> Result<JournalLock> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path(path))?;
+    match file.try_lock() {
+        Ok(()) => Ok(JournalLock(file)),
+        Err(TryLockError::WouldBlock) => Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            format!("journal is already open for writing: {}", path.display()),
+        ))),
+        Err(TryLockError::Error(e)) => Err(Error::Io(e)),
+    }
+}
+
 pub struct Journal {
+    _lock: JournalLock,
     file: File,
     run: String,
     next_seq: u64,
@@ -74,7 +106,11 @@ pub struct Journal {
 impl Journal {
     /// Opens or creates the journal and returns its replayed records. A torn
     /// final line is truncated and reported as absent.
+    ///
+    /// Acquires a non-blocking exclusive writer lock before replaying or
+    /// repairing the journal tail, and holds it until the handle is dropped.
     pub fn open(path: &Path, run: &str) -> Result<(Self, Vec<Record>)> {
+        let lock = acquire_lock(path)?;
         let existed = path.exists();
         let mut bytes = Vec::new();
         if existed {
@@ -122,6 +158,7 @@ impl Journal {
         let next_seq = records.len() as u64 + 1;
         Ok((
             Self {
+                _lock: lock,
                 file,
                 run: run.to_string(),
                 next_seq,

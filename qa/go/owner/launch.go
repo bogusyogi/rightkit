@@ -17,14 +17,14 @@ import (
 	"github.com/bogusyogi/rightkit/qa/go/daemon"
 )
 
-// Environment names of the owner-door launch (owner_launch.rs, control.rs, pass_mint.rs).
+// Environment names of the owner-door launch (owner_launch.rs, control.rs).
 const (
 	EnvHidden      = "RIGHTKIT_QA_HIDDEN"
 	EnvMute        = "RIGHTKIT_QA_MUTE"
 	EnvWindowLabel = "RIGHTKIT_QA_WINDOW_LABEL"
 	// EnvAuthFile names the user-only file that holds the run token (token::ENV_AUTH_FILE).
 	EnvAuthFile = "RIGHTKIT_QA_CONTROL_TOKEN_FILE"
-	// EnvOwnerKey is pass_mint::OWNER_KEY_ENV.
+	// EnvOwnerKey is the retired Linux owner key; a launched app never receives it.
 	EnvOwnerKey = "RIGHTKIT_OWNER_KEY"
 
 	tokenFileName = "owner-control.token"
@@ -683,6 +683,9 @@ func launch(spec OwnerLaunch, tracker *Tracker, g Guards, fx *IsolatedFixture) (
 	if spec.Hidden && !linux && g.StartFocusWatch != nil {
 		focus = g.StartFocusWatch()
 	}
+	if err := snapMarkStarted(); err != nil {
+		return nil, errors.Join(err, removeTokenFile(tokenFile))
+	}
 	st, err := startApp(spec, tracker, token, tokenFile, logPath, focus)
 	if err != nil {
 		return nil, errors.Join(err, removeTokenFile(tokenFile))
@@ -748,7 +751,7 @@ func awaitDoor(spec OwnerLaunch, token string, pid uint32, deadline time.Time, l
 			return nil, errf("%s exited before its owner door came up (pid %d); log tail: %s", spec.App, pid, logTail(logPath))
 		}
 		if !time.Now().Before(deadline) {
-			return nil, errf("no owner door `control-%s-owner` within %dms (last: %v). The door opens only with a valid owner pass for this machine, account and app; log tail: %s",
+			return nil, errf("no owner door `control-%s-owner` within %dms (last: %v). The owner door is retired: drive the app through its `<app>-dev` entry with `right-ctl qa open`; log tail: %s",
 				spec.App, spec.StartupTimeout.Milliseconds(), last, logTail(logPath))
 		}
 		time.Sleep(100 * time.Millisecond)

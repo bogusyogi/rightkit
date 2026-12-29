@@ -80,10 +80,10 @@ public final class ArtifactStore: ObservableObject {
     }
 
     @discardableResult
-    public func save(outcome: JobOutcome, job: Job) throws -> Artifact {
+    public func save(outcome: JobOutcome, job: Job, id: UUID = UUID()) throws -> Artifact {
         guard loadState.isLoaded else { throw ArtifactStoreError.libraryNotLoaded }
         let artifact = Artifact(
-            id: UUID(),
+            id: id,
             title: outcome.title,
             kind: outcome.kind,
             sourceInput: outcome.sourceInput,

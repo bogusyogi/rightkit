@@ -7,7 +7,7 @@
 pub mod accent;
 #[cfg(windows)]
 pub mod canvas;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub mod clock;
 #[cfg(windows)]
 pub mod diag;

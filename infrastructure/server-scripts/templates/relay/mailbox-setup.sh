@@ -114,7 +114,7 @@ systemctl is-active --quiet @UNIT_NAME@ || fail "the relay did not restart"
 code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$RELAY_URL/ping") || code=000
 [[ $code == 200 ]] || fail "the relay answers $code"
 start_mailbox || fail "the mailbox did not restart"
-if journalctl -u "$UNIT" --since "$MAILBOX_SINCE" -o cat --no-pager | grep -Fq 'mailbox.relay.unreachable'; then
+if journalctl -u "$UNIT" --since "$MAILBOX_SINCE" -o cat --no-pager | grep -F 'mailbox.relay.unreachable' >/dev/null; then
   fail "the mailbox cannot reach the relay"
 fi
 

@@ -223,8 +223,23 @@ pub fn recover(
             })
             .map(|e| e.row(false, None))
             .collect();
+        let retry: Vec<Value> = if retry_failed {
+            journal
+                .requests
+                .values()
+                .filter(|e| {
+                    e.state == RequestState::Failed && request_id.is_none_or(|r| e.request_id == r)
+                })
+                .map(|e| e.row(false, None))
+                .collect()
+        } else {
+            Vec::new()
+        };
         return Ok(json!({"dry_run": true, "would": {
-            "command": format!("{}.recover", host.engine_id), "open_requests": open}}));
+            "command": format!("{}.recover", host.engine_id),
+            "open_requests": open,
+            "retry_requests": retry,
+        }}));
     }
     let engine = (host.engine)()?;
     let tools = (host.tools)()?;

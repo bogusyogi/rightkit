@@ -1,10 +1,10 @@
 import { useLatest } from "@rightkit/platform-ui/headless";
 import {
+  forwardRef,
   useEffect,
   useImperativeHandle,
   useRef,
   useState,
-  type Ref,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { EditorState, Plugin, PluginKey, TextSelection } from "prosemirror-state";
@@ -94,24 +94,7 @@ export interface HtmlPropertyAttribute {
   value: string;
 }
 
-export function HtmlSafeBlockEditor({
-  ref,
-  identity,
-  snapshot,
-  visualStyle,
-  onClose,
-  onRichOp,
-  onToolbarStateChange,
-  propertyTargetTag,
-  propertyAttributes,
-  onEditSource,
-  iframeTarget,
-  mountMode,
-  iframeGeneration,
-  onIframeTargetChange,
-}: {
-  /** Parent-facing session controls (the rich-edit session seam). */
-  ref?: Ref<HtmlSafeBlockEditorHandle>;
+export interface HtmlSafeBlockEditorProps {
   identity: BlockDraftIdentity;
   snapshot: BlockDraftSnapshot;
   visualStyle?: HtmlInlineStyle;
@@ -134,7 +117,27 @@ export function HtmlSafeBlockEditor({
   iframeGeneration?: string | number;
   /** Reports an outer target replacement back to HtmlDocument without remounting EditorView. */
   onIframeTargetChange?: (target: HTMLElement) => void;
-}) {
+}
+
+export const HtmlSafeBlockEditor = forwardRef<HtmlSafeBlockEditorHandle, HtmlSafeBlockEditorProps>(
+  function HtmlSafeBlockEditor(
+    {
+      identity,
+      snapshot,
+      visualStyle,
+      onClose,
+      onRichOp,
+      onToolbarStateChange,
+      propertyTargetTag,
+      propertyAttributes,
+      onEditSource,
+      iframeTarget,
+      mountMode,
+      iframeGeneration,
+      onIframeTargetChange,
+    },
+    ref,
+  ) {
   const drafts = useBlockDrafts();
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -1152,4 +1155,4 @@ export function HtmlSafeBlockEditor({
       )}
     </section>
   );
-}
+});

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- Rotate `OutputSpool` segments before writing once `ROTATE_BYTES` is reached so segment layout is independent of write chunk boundaries, and verify existing segment byte length on `AlreadyExists` during `OutputSpool::finish`.
+- Update `Lease` `last_used` timestamp before decrementing the active lease count in `Drop` so `SharedServiceRegistry::evict_idle` cannot immediately evict a newly released long-held lease.
+
 ## 0.1.4
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.

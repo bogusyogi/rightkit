@@ -5,6 +5,8 @@ use rightkit_cache::{Config, DiskCache, Key, PutOutcome};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
 fn temp_root() -> tempfile::TempDir {
@@ -271,4 +273,121 @@ fn default_open_keeps_an_old_foreign_file_in_the_temp_directory() {
         foreign.exists(),
         "open must never delete a file the cache did not create"
     );
+}
+
+#[test]
+fn concurrent_pinned_puts_respect_byte_cap_and_match_reopened_state() {
+    for round in 0..20u32 {
+        let root = temp_root();
+        let cache = DiskCache::open(root.path(), Config::new(8)).unwrap();
+        let barrier = Arc::new(Barrier::new(4));
+        let mut handles = Vec::new();
+        for idx in 0..4u8 {
+            let cache = cache.clone();
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                let key = Key::new(&[&format!("pin-{round}-{idx}")]);
+                let payload = [b'a' + idx; 5];
+                barrier.wait();
+                cache.put_pinned(&key, &payload)
+            }));
+        }
+        let mut stored = 0usize;
+        let mut refused = 0usize;
+        for h in handles {
+            match h.join().unwrap() {
+                Ok(PutOutcome::Stored) => stored += 1,
+                Err(err) if pinned_capacity_error(&err).is_some() => refused += 1,
+                other => panic!("round {round}: unexpected put_pinned outcome {other:?}"),
+            }
+        }
+        assert_eq!(
+            stored, 1,
+            "round {round}: only one 5-byte pin fits in 8 bytes"
+        );
+        assert_eq!(refused, 3, "round {round}: the other three must be refused");
+        let live = cache.stats();
+        assert_eq!(live.entries, 1);
+        assert_eq!(live.bytes, 5);
+        assert_eq!(cache.pinned_bytes(), 5);
+        assert!(
+            tmp_files(root.path()).is_empty(),
+            "round {round}: refused writes must remove their temp files"
+        );
+        let reopened = DiskCache::open_read_only(root.path()).unwrap();
+        assert_eq!(reopened.stats().entries, live.entries);
+        assert_eq!(reopened.stats().bytes, live.bytes);
+        assert_eq!(reopened.pinned_bytes(), cache.pinned_bytes());
+    }
+}
+
+#[test]
+fn concurrent_same_key_puts_keep_live_size_matching_disk_and_reopen() {
+    for round in 0..30u32 {
+        let root = temp_root();
+        let cache = DiskCache::open(root.path(), Config::new(1 << 20)).unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+        let key = Key::new(&["shared-key"]);
+        let small = vec![b's'; 17];
+        let large = vec![b'L'; 4096];
+
+        let t1 = {
+            let cache = cache.clone();
+            let barrier = Arc::clone(&barrier);
+            let key = key.clone();
+            let payload = small.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                cache.put(&key, &payload).unwrap()
+            })
+        };
+        let t2 = {
+            let cache = cache.clone();
+            let barrier = Arc::clone(&barrier);
+            let key = key.clone();
+            let payload = large.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                cache.put(&key, &payload).unwrap()
+            })
+        };
+        assert_eq!(t1.join().unwrap(), PutOutcome::Stored);
+        assert_eq!(t2.join().unwrap(), PutOutcome::Stored);
+
+        let actual = cache.get(&key).expect("entry must exist");
+        assert!(
+            actual == small || actual == large,
+            "round {round}: payload must be one of the two complete writes"
+        );
+        let live = cache.stats();
+        assert_eq!(live.entries, 1);
+        assert_eq!(
+            live.bytes,
+            actual.len() as u64,
+            "round {round}: live byte accounting must match the winning file"
+        );
+        let reopened = DiskCache::open_read_only(root.path()).unwrap();
+        assert_eq!(reopened.stats().entries, 1);
+        assert_eq!(reopened.stats().bytes, live.bytes);
+        assert_eq!(reopened.get(&key).as_deref(), Some(actual.as_slice()));
+    }
+}
+
+#[test]
+fn unpin_all_releases_every_pin_and_persists_across_reopen() {
+    let root = temp_root();
+    let cache = DiskCache::open(root.path(), Config::new(10)).unwrap();
+    let a = Key::new(&["a"]);
+    let b = Key::new(&["b"]);
+    cache.put_pinned(&a, b"aaaa").unwrap();
+    cache.put_pinned(&b, b"bbbb").unwrap();
+    assert_eq!(cache.pinned_bytes(), 8);
+    assert_eq!(cache.unpin_all().unwrap(), 2);
+    assert_eq!(cache.pinned_bytes(), 0);
+    assert_eq!(cache.unpin_all().unwrap(), 0);
+
+    let reopened = DiskCache::open(root.path(), Config::new(10)).unwrap();
+    assert_eq!(reopened.pinned_bytes(), 0);
+    reopened.put(&Key::new(&["c"]), b"cccccc").unwrap();
+    assert!(!reopened.contains(&a));
 }

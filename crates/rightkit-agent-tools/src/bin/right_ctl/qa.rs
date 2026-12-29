@@ -544,6 +544,21 @@ fn last_json(text: &str) -> Option<Value> {
         .find_map(|line| serde_json::from_str(line).ok())
 }
 
+// An isolated tester has no snapshot. Its caller must still prove the owner's
+// roots did not change. A true boolean alone cannot discharge either policy.
+fn terminal_cleanup(report: &Value) -> bool {
+    report["pending"] == json!(false)
+        && match report["mode"].as_str() {
+            Some("snapshot") => {
+                report["restore_required"] == json!(true) && report["verified"] == json!(true)
+            }
+            Some("isolated") => {
+                report["restore_required"] == json!(false) && report.get("verified").is_none()
+            }
+            _ => false,
+        }
+}
+
 fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
     let _alone = alone(&dir)?;
@@ -561,8 +576,10 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let report = last_json(&String::from_utf8_lossy(&output.stdout)).unwrap_or_else(
         || json!({"verified": false, "error": String::from_utf8_lossy(&output.stderr).trim()}),
     );
-    if !output.status.success() || report["verified"] != json!(true) {
-        return Err(failed(format!("the restore is not verified: {report}")));
+    if !output.status.success() || !terminal_cleanup(&report) {
+        return Err(failed(
+            "the session has no verified snapshot or terminal isolation declaration",
+        ));
     }
     // Asked only now: the app's own restore guard is one of its processes and ends with the restore.
     listed?;
@@ -580,7 +597,9 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             Err(e) => return Err(failed(format!("cannot clear {name}: {e}"))),
         }
     }
-    Ok(json!({"closed": true, "log": dir.join("app.log"), "restore": report}))
+    Ok(
+        json!({"closed": true, "helpers_stopped": true, "log": dir.join("app.log"), "restore": report}),
+    )
 }
 
 pub fn run(
@@ -612,6 +631,26 @@ mod tests {
 
     fn args(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn only_terminal_cleanup_answers_can_release_a_session() {
+        let snapshot =
+            json!({"mode":"snapshot","restore_required":true,"pending":false,"verified":true});
+        let isolated = json!({"mode":"isolated","restore_required":false,"pending":false});
+        assert!(terminal_cleanup(&isolated));
+        assert!(terminal_cleanup(&snapshot));
+        for mut report in [isolated, snapshot] {
+            report["pending"] = json!(true);
+            assert!(!terminal_cleanup(&report));
+            report["pending"] = json!(false);
+            report["mode"] = json!("unknown");
+            assert!(!terminal_cleanup(&report));
+        }
+        assert!(!terminal_cleanup(&json!({"verified":true})));
+        assert!(!terminal_cleanup(
+            &json!({"mode":"isolated","restore_required":false,"pending":false,"verified":true})
+        ));
     }
 
     #[test]
@@ -718,7 +757,15 @@ mod tests {
         );
         let refused = run(&suite, &args("close --app heardright"), || None);
         assert!(refused.is_err(), "{refused:?}");
-        script(r#"{"verified":true}"#);
+        for invalid in [
+            r#"{"verified":true}"#,
+            r#"{"verified":true,"mode":"isolated","restore_required":false,"pending":false}"#,
+            r#"{"verified":true,"mode":"snapshot","restore_required":true,"pending":true}"#,
+        ] {
+            script(invalid);
+            assert!(run(&suite, &args("close --app heardright"), || None).is_err());
+        }
+        script(r#"{"verified":true,"mode":"snapshot","restore_required":true,"pending":false}"#);
         let closed = run(&suite, &args("close --app heardright"), || None);
         assert!(closed.is_ok(), "{closed:?}");
         let twice = run(&suite, &args("close --app heardright"), || None);
@@ -749,7 +796,7 @@ mod tests {
     fn dev_app(root: &Path, body: &str) -> PathBuf {
         let exe = root.join("dev-app");
         let text = format!(
-            "#!/bin/sh\ncase \"$1\" in\n--qa-restore) echo '{{\"verified\":true}}'; exit 0;;\n--qa-restart) echo '{{\"restart\":true}}'; exit 0;;\nesac\n{body}\n"
+            "#!/bin/sh\ncase \"$1\" in\n--qa-restore) echo '{{\"mode\":\"snapshot\",\"restore_required\":true,\"pending\":false,\"verified\":true}}'; exit 0;;\n--qa-restart) echo '{{\"restart\":true}}'; exit 0;;\nesac\n{body}\n"
         );
         write_script(&exe, &text);
         exe

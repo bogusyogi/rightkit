@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 use crate::model::{ScheduleSpec, MIN_INTERVAL_SECONDS};
 use crate::profile::MisfirePolicy;
 use crate::rows::{
-    delete_row, get_row, list_rows, misfire_of, misfire_word, upsert_row, ScheduleRow,
+    delete_row, get_row, insert_new_row, misfire_of, misfire_word, upsert_row, upsert_row_if_newer,
+    ScheduleRow,
 };
 use crate::runner::{claim_due, start_cursor, RunnerError, RunnerSchedule, TickOutcome};
 use crate::time::next_due_epoch_minute_in_time_zone;
@@ -286,8 +287,9 @@ pub fn add(
     let spec_text = serde_json::to_string(&spec).map_err(storage)?;
     let digest = digest_of(&id, &spec_text, &shown);
     let shown_text = serde_json::to_string(&shown).map_err(storage)?;
-    let conn = open().map_err(storage)?;
-    let count: i64 = conn
+    let mut conn = open().map_err(storage)?;
+    let tx = rightkit_db::write_txn(&mut conn).map_err(storage)?;
+    let count: i64 = tx
         .query_row("SELECT COUNT(*) FROM schedules", [], |row| row.get(0))
         .map_err(storage)?;
     if count >= MAX_SCHEDULES {
@@ -297,14 +299,8 @@ pub fn add(
         ));
     }
     // A new schedule is never confirmed here, and a schedule that exists is not replaced: remove it first.
-    if get_row(&conn, &id).map_err(storage)?.is_some() {
-        return Err(refuse(
-            "exists",
-            "a schedule with that id exists; remove it first",
-        ));
-    }
-    upsert_row(
-        &conn,
+    let inserted = insert_new_row(
+        &tx,
         &ScheduleRow {
             id: id.clone(),
             label: label.clone(),
@@ -318,6 +314,13 @@ pub fn add(
         },
     )
     .map_err(storage)?;
+    if !inserted {
+        return Err(refuse(
+            "exists",
+            "a schedule with that id exists; remove it first",
+        ));
+    }
+    tx.commit().map_err(storage)?;
     Ok(row_value(
         &id,
         &label,
@@ -398,18 +401,24 @@ pub enum SyncedRow {
 /// Lands one row that arrived through the owner's own encrypted sync, when it is newer than the one held. An `Err` is a database
 /// that could not be read or written. Reach this from the sync engine only: a row carries the owner's confirmation.
 pub fn apply_synced_row(conn: &Connection, row: &ScheduleRow) -> Result<SyncedRow, String> {
-    match get_row(conn, &row.id).map_err(|e| e.to_string())? {
+    let tx = rightkit_db::write_txn_unchecked(conn).map_err(|e| e.to_string())?;
+    match get_row(&tx, &row.id).map_err(|e| e.to_string())? {
         Some(local) if local.updated_ms >= row.updated_ms => return Ok(SyncedRow::Held),
         Some(_) => {}
         None => {
-            let held = list_rows(conn).map_err(|e| e.to_string())?.len();
-            if held as i64 >= MAX_SCHEDULES {
+            let held: i64 = tx
+                .query_row("SELECT COUNT(*) FROM schedules", [], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            if held >= MAX_SCHEDULES {
                 return Ok(SyncedRow::Full);
             }
         }
     }
-    match upsert_row(conn, row) {
-        Ok(_) => Ok(SyncedRow::Held),
+    match upsert_row_if_newer(&tx, row) {
+        Ok(_) => {
+            tx.commit().map_err(|e| e.to_string())?;
+            Ok(SyncedRow::Held)
+        }
         Err(RunnerError::Spec(_)) => Ok(SyncedRow::Refused),
         Err(error) => Err(error.to_string()),
     }
@@ -453,6 +462,8 @@ pub fn open_database(dir: &std::path::Path, file: &str) -> Result<Connection, St
     }
     rightkit_fs::ensure_private_dir(dir).map_err(|e| e.to_string())?;
     let conn = Connection::open(dir.join(file)).map_err(|e| e.to_string())?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| e.to_string())?;
     crate::rows::init_rows_table(&conn).map_err(|e| e.to_string())?;
     crate::runner::init_claim_tables(&conn).map_err(|e| e.to_string())?;
     Ok(conn)
@@ -502,6 +513,8 @@ mod tests {
 
     fn database(dir: &std::path::Path) -> Result<Connection, String> {
         let conn = Connection::open(dir.join("schedules.db")).map_err(|e| e.to_string())?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
         crate::rows::init_rows_table(&conn).map_err(|e| e.to_string())?;
         crate::runner::init_claim_tables(&conn).map_err(|e| e.to_string())?;
         Ok(conn)
@@ -544,13 +557,194 @@ mod tests {
 
     #[test]
     fn a_time_skipped_by_the_clock_on_the_day_of_confirmation_still_runs() {
-        // 2027-03-14: New York goes from 02:00 to 03:00 at 07:00 UTC, so 02:30 runs then. The
-        // first time shown is the next day's.
+        // 2027-03-14: New York goes from 02:00 to 03:00 at 07:00 UTC, so 02:30 runs then.
+        // Preview and runner agree on that 07:00 UTC transition-day run.
         let dir = tempfile::tempdir().expect("tempdir");
         let params =
             json!({ "id": "s", "kind": "daily", "time": "02:30", "zone": "America/New_York" });
-        let (mut conn, _) = confirmed(dir.path(), params, 1_805_000_410_000);
+        let (mut conn, added) = confirmed(dir.path(), params, 1_805_000_410_000);
+        assert_eq!(added["nextRuns"][0], 1_805_007_600_i64);
         assert_eq!(claimed(&mut conn, 1_805_007_630_000), [1_805_007_600 / 60]);
+    }
+
+    #[test]
+    fn fall_back_preview_and_runner_agree_across_repeated_hour() {
+        // 2027-11-07 America/New_York: 01:30 EDT is 05:30 UTC (1_825_565_400); repeated 01:30 EST
+        // is 06:30 UTC (1_825_569_000); next day's 01:30 EST is 1_825_655_400.
+        // Confirming between the two repeated occurrences at 05:45 UTC (1_825_566_300):
+        let dir_between = tempfile::tempdir().expect("tempdir");
+        let params =
+            json!({ "id": "s", "kind": "daily", "time": "01:30", "zone": "America/New_York" });
+        let (mut conn_between, added_between) =
+            confirmed(dir_between.path(), params.clone(), 1_825_566_300_000);
+        assert_eq!(added_between["nextRuns"][0], 1_825_655_400_i64);
+        assert!(claimed(&mut conn_between, 1_825_569_030_000).is_empty());
+        assert_eq!(
+            claimed(&mut conn_between, 1_825_655_430_000),
+            [1_825_655_400 / 60]
+        );
+
+        // Confirming before the first occurrence at 05:00 UTC (1_825_563_600):
+        let dir_before = tempfile::tempdir().expect("tempdir");
+        let (mut conn_before, added_before) =
+            confirmed(dir_before.path(), params, 1_825_563_600_000);
+        assert_eq!(added_before["nextRuns"][0], 1_825_565_400_i64);
+        assert_eq!(added_before["nextRuns"][1], 1_825_655_400_i64);
+        assert_eq!(
+            claimed(&mut conn_before, 1_825_565_410_000),
+            [1_825_565_400 / 60]
+        );
+        assert!(claimed(&mut conn_before, 1_825_569_010_000).is_empty());
+    }
+
+    #[test]
+    fn second_specific_once_and_interval_do_not_fire_early() {
+        // 10:00:00 base (minute boundary: 1_800_000_000 % 60 == 0).
+        // One-off for 10:00:50 confirmed at 10:00:10 must not fire at 10:00:11 or 10:00:49.999,
+        // and must fire once at 10:00:50.
+        let dir_once = tempfile::tempdir().expect("tempdir");
+        let once_params = json!({ "id": "once-50", "kind": "once", "atUnix": 1_800_000_050_i64 });
+        let (mut conn_once, _) = confirmed(dir_once.path(), once_params, 1_800_000_010_000);
+        assert!(claimed(&mut conn_once, 1_800_000_011_000).is_empty());
+        assert!(claimed(&mut conn_once, 1_800_000_049_999).is_empty());
+        assert_eq!(
+            claimed(&mut conn_once, 1_800_000_050_000),
+            [1_800_000_050 / 60]
+        );
+        assert!(claimed(&mut conn_once, 1_800_000_055_000).is_empty());
+
+        // Interval every 60s added at 10:00:40 -> due at 10:01:40, must not fire at 10:01:10.
+        let dir_interval = tempfile::tempdir().expect("tempdir");
+        let interval_params = json!({ "id": "every-60", "kind": "interval", "everySeconds": 60 });
+        let (mut conn_interval, _) =
+            confirmed(dir_interval.path(), interval_params, 1_800_000_040_000);
+        assert!(claimed(&mut conn_interval, 1_800_000_070_000).is_empty());
+        assert_eq!(
+            claimed(&mut conn_interval, 1_800_000_100_000),
+            [1_800_000_100 / 60]
+        );
+    }
+
+    #[test]
+    fn concurrent_adds_and_stale_sync_updates_are_serialized() {
+        use std::sync::{Arc, Barrier};
+
+        // 1. Two independent connections racing `add` on the same ID.
+        let dir_same = tempfile::tempdir().expect("tempdir");
+        // Initialize tables up front so both threads open an initialized database.
+        drop(database(dir_same.path()).expect("init"));
+        let barrier = Arc::new(Barrier::new(2));
+        let path_a = dir_same.path().to_path_buf();
+        let path_b = dir_same.path().to_path_buf();
+        let b1 = Arc::clone(&barrier);
+        let b2 = Arc::clone(&barrier);
+        let t1 = std::thread::spawn(move || {
+            let p = json!({ "id": "shared", "label": "first", "kind": "once", "atUnix": 1_800_000_100_i64 });
+            let c = database(&path_a).expect("open a");
+            b1.wait();
+            add(|| Ok(c), &p, 1_800_000_000_000)
+        });
+        let t2 = std::thread::spawn(move || {
+            let p = json!({ "id": "shared", "label": "second", "kind": "once", "atUnix": 1_800_000_200_i64 });
+            let c = database(&path_b).expect("open b");
+            b2.wait();
+            add(|| Ok(c), &p, 1_800_000_000_000)
+        });
+        let r1 = t1.join().expect("thread 1");
+        let r2 = t2.join().expect("thread 2");
+        let (winner_label, loser_err) = match (r1, r2) {
+            (Ok(ok), Err(err)) => (ok["label"].as_str().unwrap().to_string(), err),
+            (Err(err), Ok(ok)) => (ok["label"].as_str().unwrap().to_string(), err),
+            other => panic!("expected exactly one winner and one exists refusal, got {other:?}"),
+        };
+        assert!(matches!(
+            loser_err,
+            ServiceError::Refused { code: "exists", .. }
+        ));
+        let conn = database(dir_same.path()).expect("reopen");
+        assert_eq!(
+            get_row(&conn, "shared").expect("get").expect("row").label,
+            winner_label
+        );
+
+        // 2. Two independent connections racing `add` for the last available slot.
+        let dir_cap = tempfile::tempdir().expect("tempdir");
+        drop(database(dir_cap.path()).expect("init"));
+        for i in 0..(MAX_SCHEDULES - 1) {
+            let p = json!({
+                "id": format!("slot-{i:02}"),
+                "kind": "once",
+                "atUnix": 1_800_000_100_i64 + i
+            });
+            add(|| database(dir_cap.path()), &p, 1_800_000_000_000).expect("seed");
+        }
+        let barrier = Arc::new(Barrier::new(2));
+        let path_a = dir_cap.path().to_path_buf();
+        let path_b = dir_cap.path().to_path_buf();
+        let b1 = Arc::clone(&barrier);
+        let b2 = Arc::clone(&barrier);
+        let t1 = std::thread::spawn(move || {
+            let p = json!({ "id": "last-a", "kind": "once", "atUnix": 1_800_000_500_i64 });
+            let c = database(&path_a).expect("open a");
+            b1.wait();
+            add(|| Ok(c), &p, 1_800_000_000_000)
+        });
+        let t2 = std::thread::spawn(move || {
+            let p = json!({ "id": "last-b", "kind": "once", "atUnix": 1_800_000_600_i64 });
+            let c = database(&path_b).expect("open b");
+            b2.wait();
+            add(|| Ok(c), &p, 1_800_000_000_000)
+        });
+        let r1 = t1.join().expect("thread 1");
+        let r2 = t2.join().expect("thread 2");
+        let loser_err = match (r1, r2) {
+            (Ok(_), Err(err)) | (Err(err), Ok(_)) => err,
+            other => panic!("expected one winner and one capacity refusal, got {other:?}"),
+        };
+        assert!(matches!(
+            loser_err,
+            ServiceError::Refused {
+                code: "too_many_schedules",
+                ..
+            }
+        ));
+        let conn_cap = database(dir_cap.path()).expect("reopen cap");
+        let total: i64 = conn_cap
+            .query_row("SELECT COUNT(*) FROM schedules", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(total, MAX_SCHEDULES);
+
+        // 3. Stale sync update cannot overwrite a newer stored row (both via service and SQL gate).
+        let newer = ScheduleRow {
+            id: "sync-id".to_string(),
+            label: "newer".to_string(),
+            spec: ScheduleSpec::Once {
+                at_unix_ms: 1_800_000_500_000,
+            },
+            misfire: MisfirePolicy::Skip,
+            shown: vec![1_800_000_500],
+            digest: "d1".to_string(),
+            created_ms: 1_000,
+            confirmed_ms: Some(1_500),
+            updated_ms: 2_000,
+        };
+        let stale = ScheduleRow {
+            label: "older".to_string(),
+            updated_ms: 1_500,
+            ..newer.clone()
+        };
+        assert_eq!(
+            apply_synced_row(&conn, &newer).expect("newer"),
+            SyncedRow::Held
+        );
+        assert_eq!(
+            apply_synced_row(&conn, &stale).expect("stale"),
+            SyncedRow::Held
+        );
+        assert!(!upsert_row_if_newer(&conn, &stale).expect("sql gate"));
+        let stored = get_row(&conn, "sync-id").expect("get").expect("row");
+        assert_eq!(stored.label, "newer");
+        assert_eq!(stored.updated_ms, 2_000);
     }
 }
 

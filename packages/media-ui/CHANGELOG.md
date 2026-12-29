@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.15
+
+- Fixed: `MediaThumbnail` keys its media element and failure state by resolved source and kind so changing a broken URL recovers, and applies `frameAt` updates (including returning to `0`) to an already-loaded video.
+
 ## 0.3.14
 
 - Fixed: `exportImageEdit` falls back to pixel-level adjustment filtering when `CanvasRenderingContext2D.filter` is unsupported or ignored (such as macOS WKWebView), so saved images retain brightness, contrast, saturation, hue, grayscale, sepia and blur edits.

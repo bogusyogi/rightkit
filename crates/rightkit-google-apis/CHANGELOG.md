@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Added `discovery::CalendarEventRecord` and `discovery::events_with_deleted` (querying `showDeleted=true` and preserving Google Calendar's `status == "cancelled"` flag) so callers can retire cancelled calendar events explicitly without inferring deletions from omitted pages.
+- Fixed `gmail::run_delta_sync_typed` to accumulate distinct fetched message IDs incrementally as pages arrive and stop requesting further history pages once `DELTA_FETCH_MAX` is reached at a checkpointable record ID, preserving indivisible first-record progress and using the mailbox head history ID only on true exhaustion.
+
 ## 0.3.0
 
 - **Data loss:** `people::update_contact` writes only the fields that changed, and a phone number or address that stays keeps its label. Saving a contact dropped the labels of all of them. New `people::merge_contacts` carries every field of the duplicates over before it deletes them, and refuses contacts with different birthdays or genders. A change to addresses or numbers is refused when not every one of them was on screen (a list holds 100), and a merge keeps the phonetic name of a duplicate with the same name. A merge keeps both labels of a number or address saved under two, whole notes, and phonetic spellings it cannot put in the name (in the note). A contact changed since it was loaded asks for a reload. Not compiled. (audit 029-1)

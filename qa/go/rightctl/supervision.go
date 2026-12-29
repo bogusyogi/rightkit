@@ -1,0 +1,96 @@
+package rightctl
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
+)
+
+// The runner keeps the write end open while this worker may use the app.
+// Controller death and timeout both close the pipe. Never kill the app's
+// recovery guard. Ask the same session owner to close its own app.
+type supervision struct {
+	stopped atomic.Bool
+	mu      sync.Mutex
+	owned   bool
+}
+
+func (c *supervision) disconnect(config Config) {
+	c.stopped.Store(true)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.owned {
+		c.owned = false
+		if _, err := qa(config, "close", nil, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "session cleanup could not be confirmed after controller loss")
+		}
+	}
+}
+
+func (u *Suite) supervise(file string) error {
+	reset := os.Getenv(observation.ResetEnv)
+	if !filepath.IsAbs(file) || (reset != "verified" && reset != "restart") || u.config.Visible {
+		return errors.New("invalid managed session settings")
+	}
+	if _, err := os.Lstat(file); !os.IsNotExist(err) {
+		return errors.New("session evidence path already exists or cannot be checked")
+	}
+	app, err := observation.Digest(u.config.AppExe)
+	if err != nil {
+		return errors.New("cannot identify the private app")
+	}
+	helper, err := observation.Digest(u.config.RightCtl)
+	if err != nil {
+		return errors.New("cannot identify right-ctl")
+	}
+	u.observation = &observation.Session{Schema: observation.Schema, App: u.config.App, WorkerPID: os.Getpid(), Reset: reset, AppSHA256: app, HelperSHA256: helper}
+	controller := &supervision{}
+	u.config.control = controller
+	go func(config Config) {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		controller.disconnect(config)
+		os.Exit(1)
+	}(u.config)
+	return nil
+}
+
+// BaselineVerified records the successful end of the caller's reset and
+// readback. The reset stays with the app-specific tester. Never call this
+// before checking the baseline. A skipped or failed reset cannot be reused.
+func (s *Session) BaselineVerified() {
+	if s.suite == nil || s.suite.observation == nil {
+		return
+	}
+	s.t.Helper()
+	if !s.open || s.t.Failed() || s.t.Skipped() || s.suite.last != s || s.suite.baseline {
+		s.t.Fatal("a verified baseline needs one live, clean session")
+	}
+	s.RequireHealth()
+	test, _, _ := strings.Cut(s.t.Name(), "/")
+	s.suite.observation.Baselines = append(s.suite.observation.Baselines, test)
+	s.suite.baseline = true
+}
+
+func (u *Suite) complete(file string) error {
+	if u.last == nil || u.last.closeState == "" || u.config.control.stopped.Load() {
+		return errors.New("missing managed session or cleanup")
+	}
+	a := u.observation
+	app, err := observation.Digest(u.config.AppExe)
+	if err != nil || app != a.AppSHA256 {
+		return errors.New("private app changed during the session")
+	}
+	helper, err := observation.Digest(u.config.RightCtl)
+	if err != nil || helper != a.HelperSHA256 {
+		return errors.New("right-ctl changed during the session")
+	}
+	a.Close = u.last.closeState
+	return a.Write(file)
+}

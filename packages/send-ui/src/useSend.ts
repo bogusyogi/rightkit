@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { SendClient } from "./client.js";
+import { createSendSession, type SendSession } from "./session.js";
 import type { SendSnapshot, TrustEntry, TrustState } from "./types.js";
 
 export interface UseSendOptions {
@@ -17,7 +18,7 @@ export interface SendState {
   snapshot: SendSnapshot | null;
   trust: TrustEntry[];
   defaultState: TrustState;
-  /** The last command that failed, as the value it threw. */
+  /** The last command or read failure, as the value it threw. */
   error: unknown;
   /** Runs a command, then reloads. Failures land in `error` and are rethrown. */
   run: <T>(action: (client: SendClient) => Promise<T>) => Promise<T>;
@@ -27,30 +28,28 @@ export interface SendState {
 /** Keeps the snapshot and the trust list current and runs commands against them. */
 export function useSend(client: SendClient, options: UseSendOptions = {}): SendState {
   const { subscribe, pollMs = 2000 } = options;
-  const [snapshot, setSnapshot] = useState<SendSnapshot | null>(null);
-  const [trust, setTrust] = useState<TrustEntry[]>([]);
-  const [defaultState, setDefaultState] = useState<TrustState>("ask");
-  const [error, setError] = useState<unknown>(null);
-  const alive = useRef(true);
+  const sessionRef = useRef<SendSession | null>(null);
+  if (!sessionRef.current) {
+    sessionRef.current = createSendSession(client);
+  }
+  const session = sessionRef.current;
 
-  const reload = useCallback(async () => {
-    try {
-      const [next, list, fallback] = await Promise.all([
-        client.snapshot(),
-        client.trustList(),
-        client.trustDefault(),
-      ]);
-      if (!alive.current) return;
-      setSnapshot(next);
-      setTrust(list);
-      setDefaultState(fallback);
-    } catch (failure) {
-      if (alive.current) setError(failure);
-    }
-  }, [client]);
+  const state = useSyncExternalStore(session.subscribe, session.getState, session.getState);
 
   useEffect(() => {
-    alive.current = true;
+    session.activate();
+    return () => {
+      session.dispose();
+    };
+  }, [session]);
+
+  useEffect(() => {
+    session.setClient(client);
+  }, [session, client]);
+
+  const reload = useCallback(() => session.reload(client), [session, client]);
+
+  useEffect(() => {
     void reload();
     let stop: () => void;
     if (subscribe) {
@@ -60,25 +59,21 @@ export function useSend(client: SendClient, options: UseSendOptions = {}): SendS
       stop = () => clearInterval(timer);
     }
     return () => {
-      alive.current = false;
       stop();
     };
   }, [reload, subscribe, pollMs]);
 
   const run = useCallback(
-    async <T,>(action: (client: SendClient) => Promise<T>): Promise<T> => {
-      try {
-        const result = await action(client);
-        if (alive.current) setError(null);
-        await reload();
-        return result;
-      } catch (failure) {
-        if (alive.current) setError(failure);
-        throw failure;
-      }
-    },
-    [client, reload],
+    <T,>(action: (client: SendClient) => Promise<T>): Promise<T> => session.run(action, client),
+    [session, client],
   );
 
-  return { snapshot, trust, defaultState, error, run, reload };
+  return {
+    snapshot: state.snapshot,
+    trust: state.trust,
+    defaultState: state.defaultState,
+    error: state.error,
+    run,
+    reload,
+  };
 }

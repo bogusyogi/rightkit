@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const HEAD_BYTES: usize = 32 * 1024;
 pub const TAIL_BYTES: usize = 96 * 1024;
 pub const RETAINED_BYTES: usize = HEAD_BYTES + TAIL_BYTES;
-const ROTATE_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const ROTATE_BYTES: usize = 8 * 1024 * 1024;
 static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
 
 /// One bounded preview buffer: first 32 KiB & last 96 KiB of raw output.
@@ -101,18 +101,24 @@ impl OutputSpool {
         self.hasher.update(chunk);
         self.bytes = self.bytes.saturating_add(chunk.len() as u64);
         while !chunk.is_empty() {
+            if self
+                .segments
+                .last()
+                .expect("spool always has a segment")
+                .bytes
+                >= ROTATE_BYTES
+            {
+                self.rotate()?;
+            }
             let segment = self
                 .segments
                 .last_mut()
                 .expect("spool always has a segment");
-            let room = ROTATE_BYTES.saturating_sub(segment.bytes).max(1);
+            let room = ROTATE_BYTES - segment.bytes;
             let take = room.min(chunk.len());
             segment.file.write_all(&chunk[..take])?;
             segment.bytes += take;
             chunk = &chunk[take..];
-            if segment.bytes == ROTATE_BYTES && !chunk.is_empty() {
-                self.rotate()?;
-            }
         }
         Ok(())
     }
@@ -142,7 +148,22 @@ impl OutputSpool {
                 },
             ) {
                 Ok(()) => Ok(()),
-                Err(rightkit_fs::FsError::AlreadyExists(_)) => fs::remove_file(&segment.temp),
+                Err(rightkit_fs::FsError::AlreadyExists(_)) => {
+                    let existing_len = fs::metadata(&published)?.len();
+                    let expected_len = segment.bytes as u64;
+                    if existing_len != expected_len {
+                        let _ = fs::remove_file(&segment.temp);
+                        Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!(
+                                "existing spool segment {} has length {existing_len}, expected {expected_len}",
+                                published.display()
+                            ),
+                        ))
+                    } else {
+                        fs::remove_file(&segment.temp)
+                    }
+                }
                 Err(error) => Err(error.into()),
             };
             if let Err(error) = outcome {

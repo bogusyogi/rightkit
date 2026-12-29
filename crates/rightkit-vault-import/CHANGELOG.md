@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- Fixed: `commit::plan` and `commit::commit` match collections case-insensitively (`trim().to_lowercase()`, preferring exact-case matches and reporting ambiguous matches) to align with `Vault::add_collection`.
+- Fixed: placement, title, origins, collection name, and item metadata validation now runs before counting `to_save`, indexing pending records for deduplication, or creating collections in `FolderMode::Collections`, so preview matches commit and rejected items never mask duplicates or leave empty collections.
+- Additive: `commit::DetailedPlan` and `commit::plan_detailed` expose per-item placement validation failures during preview.
+
 ## 0.2.2
 
 - **Fixed: a 1PUX API credential without its token and an SSH key without its private key are marked and counted like a login without a password; notes, cards and identities are not.** Not compiled.

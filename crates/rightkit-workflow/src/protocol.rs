@@ -47,12 +47,16 @@ pub enum Handshake {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
     Grant {
+        #[serde(default)]
+        run_id: String,
         step: String,
         take: u32,
         fence: u64,
     },
     Discover,
     Perform {
+        #[serde(default)]
+        run_id: String,
         key: String,
         step: String,
         take: u32,
@@ -60,6 +64,8 @@ pub enum Command {
         spec: StepSpec,
     },
     Observe {
+        #[serde(default)]
+        run_id: String,
         key: String,
         step: String,
         take: u32,
@@ -67,6 +73,8 @@ pub enum Command {
         spec: StepSpec,
     },
     Cancel {
+        #[serde(default)]
+        run_id: String,
         key: String,
         step: String,
         take: u32,

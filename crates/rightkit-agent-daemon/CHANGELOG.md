@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: `daemon schedule` with nothing after it panicked. It lists the schedules, as intended.
+
 ## 0.3.0
 
 - Requires `rightkit-agent-engine-protocol` 0.5.0.

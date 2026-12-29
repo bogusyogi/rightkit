@@ -261,8 +261,10 @@ export function createLicenseLifecycleMonitor({
   messages,
 }: LicenseLifecycleMonitorOptions) {
   let snapshot: LicenseLifecycleSnapshot = { kind: 'checking', isPro: false };
-  let checkInFlight: Promise<LicenseLifecycleSnapshot> | null = null;
+  let checkInFlight: { generation: number; promise: Promise<LicenseLifecycleSnapshot> } | null = null;
   let boundaryTimer: number | null = null;
+  let generation = 0;
+  let active = false;
   const listeners = new Set<(next: LicenseLifecycleSnapshot) => void>();
 
   const read = async (): Promise<LicenseLifecycleSnapshot> => snapshotFromLicenseView(await client.status(), messages);
@@ -270,51 +272,77 @@ export function createLicenseLifecycleMonitor({
     try { await work(); } catch { /* Kept natively; never blocks the check. */ }
   };
 
-  function scheduleBoundaryCheck(next: LicenseLifecycleSnapshot): void {
-    if (typeof window === 'undefined') return;
-    if (boundaryTimer !== null) window.clearTimeout(boundaryTimer);
+  function clearBoundaryTimer(): void {
+    if (boundaryTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(boundaryTimer);
+    }
+    boundaryTimer = null;
+  }
+
+  function scheduleBoundaryCheck(next: LicenseLifecycleSnapshot, checkGen: number): void {
+    if (!active || checkGen !== generation || typeof window === 'undefined') return;
+    clearBoundaryTimer();
     const delay = millisecondsUntilLicenseCheck(next, Date.now(), fallbackMs);
     boundaryTimer = window.setTimeout(
-      () => void refresh({ online: true }),
+      () => {
+        if (!active || checkGen !== generation) return;
+        void refresh({ online: true });
+      },
       Math.min(Math.max(delay, 1), fallbackMs),
     );
   }
 
-  function publish(next: LicenseLifecycleSnapshot): LicenseLifecycleSnapshot {
+  function publish(next: LicenseLifecycleSnapshot, checkGen: number): LicenseLifecycleSnapshot {
+    if (checkGen !== generation) return snapshot;
     snapshot = next;
     for (const listener of listeners) listener(next);
-    scheduleBoundaryCheck(next);
+    scheduleBoundaryCheck(next, checkGen);
     return next;
   }
 
   function refresh(options: { online?: boolean } = {}): Promise<LicenseLifecycleSnapshot> {
-    if (checkInFlight) return checkInFlight;
+    const checkGen = generation;
+    if (checkInFlight && checkInFlight.generation === checkGen) return checkInFlight.promise;
 
-    checkInFlight = (async () => {
+    const entry = {
+      generation: checkGen,
+      promise: Promise.resolve(snapshot),
+    };
+    entry.promise = (async () => {
       try {
         // Every pass first retries the server-side releases queued before a local removal. A failure
         // stays queued natively and never blocks local use.
         await quietly(() => client.retryPendingReleases());
+        if (checkGen !== generation) return snapshot;
         let next = await read();
+        if (checkGen !== generation) return snapshot;
         if (shouldRefreshLicenseFromServer(next, options.online === true)) {
           await quietly(() => client.refresh());
+          if (checkGen !== generation) return snapshot;
           next = await read();
+          if (checkGen !== generation) return snapshot;
         }
 
         // Native code already evaluates the new state. The app applies it before the UI is told.
         await afterChange?.(next);
-        return publish(next);
+        if (checkGen !== generation) return snapshot;
+        return publish(next, checkGen);
       } catch (error) {
-        return publish({
-          kind: 'storage_error',
-          isPro: false,
-          message: error instanceof Error ? error.message : String(error),
-        });
+        if (checkGen !== generation) return snapshot;
+        return publish(
+          {
+            kind: 'storage_error',
+            isPro: false,
+            message: error instanceof Error ? error.message : String(error),
+          },
+          checkGen,
+        );
       } finally {
-        checkInFlight = null;
+        if (checkInFlight === entry) checkInFlight = null;
       }
     })();
-    return checkInFlight;
+    checkInFlight = entry;
+    return entry.promise;
   }
 
   return {
@@ -329,7 +357,16 @@ export function createLicenseLifecycleMonitor({
     refresh,
     start(): () => void {
       if (typeof window === 'undefined' || typeof document === 'undefined') return () => undefined;
-      const recheck = () => void refresh({ online: true });
+      generation += 1;
+      active = true;
+      clearBoundaryTimer();
+      const startGen = generation;
+      let stopped = false;
+
+      const recheck = () => {
+        if (stopped || generation !== startGen) return;
+        void refresh({ online: true });
+      };
       const onVisibility = () => {
         if (document.visibilityState === 'visible') recheck();
       };
@@ -340,23 +377,30 @@ export function createLicenseLifecycleMonitor({
       recheck();
 
       // Native licence changes (another window, a background refresh, a removal) re-read at once.
-      let stopped = false;
       let release: (() => void) | undefined;
       void quietly(async () => {
-        const unlisten = await client.onChange?.(() => void refresh());
-        if (stopped) unlisten?.();
+        const unlisten = await client.onChange?.(() => {
+          if (stopped || generation !== startGen) return;
+          void refresh();
+        });
+        if (stopped || generation !== startGen) unlisten?.();
         else release = unlisten;
       });
 
       return () => {
+        if (stopped) return;
         stopped = true;
         release?.();
         release = undefined;
         window.removeEventListener('focus', recheck);
         for (const name of changeEventNames) window.removeEventListener(name, recheck);
         document.removeEventListener('visibilitychange', onVisibility);
-        if (boundaryTimer !== null) window.clearTimeout(boundaryTimer);
-        boundaryTimer = null;
+        if (generation === startGen) {
+          generation += 1;
+          active = false;
+          clearBoundaryTimer();
+          if (checkInFlight?.generation === startGen) checkInFlight = null;
+        }
       };
     },
   };

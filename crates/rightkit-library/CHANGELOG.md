@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- Fixed `history::merge_history` artifact rebasing to check the entire artifact family (primary files and derived sidecars `.timed.txt`, `.json`, `.vtt`, `.timed.md`, `.fit.md`) before copying, choosing a fresh unused stem on any collision and rolling back partial copies on error so merged rows never hijack or delete pre-existing sidecars.
+- Fixed `Store::merge_from_store_with` (and added `Store::insert_if_absent` and `Store::merge_from_store_with_rollback`) to insert conditionally with `ON CONFLICT(id) DO NOTHING`, preserving concurrent destination writes and rolling back losing copied artifacts.
+
 ## 0.3.2
 
 - Security (not compiled): a sign-in inside a link is dropped from the links found in a text.

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-preview"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Embedded preview player for video projects: decoded, composited frames and audio under one clock, the Tauri commands that drive it, and the check on which files the page may be given."

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-learning"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Post-session learning for a coding agent (CodeRight): proposal extraction, evaluation and promotion, instincts, regression detection, evaluation-gated workflow proposals and skill optimisation."

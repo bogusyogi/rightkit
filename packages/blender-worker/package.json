@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/blender-worker",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Blender render worker (Python): job protocol, scene authoring, product review and look development, shipped as source for a host to install.",
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -26,6 +26,9 @@
     "LICENSE"
   ],
   "sideEffects": false,
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
     "access": "public"

@@ -272,17 +272,30 @@ pub enum Settle {
 
 pub fn settle<A: QaApp>(how: Settle) -> i32 {
     A::use_production_data();
+    let keep = matches!(how, Settle::KeepNow);
     let outcome = match how {
         Settle::AfterTheGuard => after_the_guard::<A>(),
         Settle::RestoreNow => restore_now::<A>(),
         Settle::KeepNow => keep_now::<A>(),
     };
+    let state = recovery::<A>();
     let (report, code) = match outcome {
-        Ok(()) => (
-            serde_json::json!({"verified": true, "session_data": recovery::<A>().session_data()}),
+        Ok(()) if state.pending() => (
+            serde_json::json!({"mode":"snapshot", "restore_required":true, "pending":true, "verified":false}),
+            1,
+        ),
+        Ok(()) if keep => (
+            serde_json::json!({"mode":"kept", "pending":false, "verified":false}),
             0,
         ),
-        Err(error) => (serde_json::json!({"verified": false, "error": error}), 1),
+        Ok(()) => (
+            serde_json::json!({"mode":"snapshot", "restore_required":true, "pending":false, "verified":true, "session_data":state.session_data()}),
+            0,
+        ),
+        Err(error) => (
+            serde_json::json!({"mode":"snapshot", "restore_required":true, "pending":state.pending(), "verified":false, "error":error}),
+            1,
+        ),
     };
     println!("{report}");
     code

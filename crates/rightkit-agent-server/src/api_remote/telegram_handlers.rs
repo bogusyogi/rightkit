@@ -85,6 +85,8 @@ struct RemoteChannelFanoutRequest {
     source: Option<String>,
     target_key: Option<String>,
     session_id: Option<String>,
+    #[serde(default, alias = "idempotency_key")]
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize)]

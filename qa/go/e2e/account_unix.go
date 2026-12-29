@@ -9,7 +9,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -29,74 +28,60 @@ func lookupAccount(name string) (*Account, error) {
 	if err != nil {
 		return nil, err
 	}
-	uid, _ := strconv.Atoi(entry.Uid)
-	gid, _ := strconv.Atoi(entry.Gid)
-	return &Account{Name: name, UID: uid, GID: gid, Home: entry.HomeDir}, nil
-}
-
-func currentAccount() (*Account, error) {
-	entry, err := user.Current()
+	uid, err := strconv.Atoi(entry.Uid)
 	if err != nil {
 		return nil, err
 	}
-	uid, _ := strconv.Atoi(entry.Uid)
-	gid, _ := strconv.Atoi(entry.Gid)
-	return &Account{Name: entry.Username, UID: uid, GID: gid, Home: entry.HomeDir}, nil
-}
-
-func accountPool() []string {
-	var names []string
-	for _, name := range strings.Split(os.Getenv(product.AccountsVariable), ",") {
-		if name = strings.TrimSpace(name); name != "" {
-			names = append(names, name)
-		}
+	gid, err := strconv.Atoi(entry.Gid)
+	if err != nil {
+		return nil, err
 	}
-	return names
+	return &Account{Name: name, UID: uid, GID: gid, Home: entry.HomeDir}, nil
 }
 
 func claimAccount(t testing.TB) *Account {
 	t.Helper()
-	pool := accountPool()
-	switched := len(pool) > 0
-	if !switched {
-		current, err := currentAccount()
-		if err != nil {
-			t.Fatalf("current account: %v", err)
+	pool := accountPool(t)
+	accounts := make([]*Account, 0, len(pool))
+	seen := map[int]bool{}
+	for _, name := range pool {
+		a, err := lookupAccount(name)
+		if err != nil || a.UID <= 0 || a.GID < 0 || !filepath.IsAbs(a.Home) || a.Home == "/" {
+			t.Fatalf("BLOCKED: %s must name unprivileged test accounts with a home", product.AccountsVariable)
 		}
-		pool = []string{current.Name}
+		if seen[a.UID] {
+			t.Fatalf("BLOCKED: %s contains the same account twice", product.AccountsVariable)
+		}
+		seen[a.UID] = true
+		a.switched = a.UID != os.Geteuid()
+		if a.switched && os.Geteuid() != 0 {
+			continue
+		}
+		accounts = append(accounts, a)
 	}
-	deadline := time.Now().Add(6 * time.Hour)
+	if len(accounts) == 0 {
+		t.Fatal("BLOCKED: no enrolled test account is available in this session")
+	}
+	deadline := time.Now().Add(2 * time.Minute)
+	if d, ok := t.(interface{ Deadline() (time.Time, bool) }); ok {
+		if end, set := d.Deadline(); set && end.Before(deadline) {
+			deadline = end.Add(-time.Second)
+		}
+	}
 	for {
-		for _, name := range pool {
-			path := filepath.Join(os.TempDir(), product.TempPrefix+"account-"+name+".lock")
-			file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		for _, account := range accounts {
+			file, err := claimSessionLease(filepath.Join(os.TempDir(), product.TempPrefix+"account-"+strconv.Itoa(account.UID)+".lock"))
 			if err != nil {
-				t.Fatalf("open account lock %s: %v", path, err)
-			}
-			if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-				file.Close()
+				if err != syscall.EWOULDBLOCK {
+					t.Fatalf("BLOCKED: lock test account: %v", err)
+				}
 				continue
 			}
-			var account *Account
-			if switched {
-				account, err = lookupAccount(name)
-			} else {
-				account, err = currentAccount()
-			}
-			if err != nil {
-				file.Close()
-				t.Fatalf("account %s: %v", name, err)
-			}
-			if switched && account.UID == 0 {
-				file.Close()
-				t.Fatalf("%s names root (%s); the pool must hold unprivileged accounts", product.AccountsVariable, name)
-			}
-			account.switched = switched
 			account.lock = file
 			return account
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("no test account came free within six hours")
+		if !time.Now().Before(deadline) {
+			t.Fatal("BLOCKED: no test account came free before the lease deadline")
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -172,4 +157,16 @@ func lookupAccountFor(name string) (*Account, error) {
 	}
 	account.switched = true
 	return account, nil
+}
+
+func claimSessionLease(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
 }

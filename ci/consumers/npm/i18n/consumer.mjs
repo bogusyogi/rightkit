@@ -299,6 +299,116 @@ try {
     assert.deepEqual(order, ['ar', 'fr']);
     clean();
 
+    // Two overlapping saves that both fail roll back to the last persisted locale, catalog and dir (08-npm-ui-07).
+    const bothPending = [gate(), gate()];
+    let bothCalls = 0;
+    const bothFail = createI18n({ language: { label: 'Language' } }, {
+      persistence: { load: async () => undefined, save: () => bothPending[bothCalls++].promise },
+      loaders: { ar: () => ({ language: { label: 'اللغة' } }), fr: () => ({ language: { label: 'Langue' } }) },
+      rtlLocales: ['ar'],
+    });
+    let bothApi;
+    const Both = () => {
+      bothApi = bothFail.useI18n();
+      return h('output', { 'data-testid': 'both' }, `${bothApi.locale}:${bothApi.t.language.label}`);
+    };
+    render(h(bothFail.Provider, null, h(Both)));
+    assert.equal(screen.getByTestId('both').textContent, 'en:Language');
+    assert.equal(document.documentElement.dir, 'ltr');
+    let bothFirst; let bothSecond;
+    await act(async () => { bothFirst = bothApi.setLocale('ar').then(() => null, cause => cause); });
+    await waitFor(() => assert.equal(screen.getByTestId('both').textContent, 'ar:اللغة'));
+    await waitFor(() => assert.equal(document.documentElement.dir, 'rtl'));
+    await act(async () => { bothSecond = bothApi.setLocale('fr').then(() => null, cause => cause); });
+    await waitFor(() => assert.equal(screen.getByTestId('both').textContent, 'fr:Langue'));
+    await act(async () => { bothPending[0].reject(new Error('first failed')); assert.ok((await bothFirst) instanceof Error); });
+    assert.equal(screen.getByTestId('both').textContent, 'fr:Langue');
+    await act(async () => { bothPending[1].reject(new Error('second failed')); assert.ok((await bothSecond) instanceof Error); });
+    await waitFor(() => assert.equal(screen.getByTestId('both').textContent, 'en:Language'));
+    assert.equal(document.documentElement.lang, 'en');
+    assert.equal(document.documentElement.dir, 'ltr');
+    assert.equal(bothApi.saveError?.message, 'second failed');
+    clean();
+
+    // When a superseded save succeeds and the newer save fails, rollback restores the superseded saved locale.
+    const mixedPending = [gate(), gate()];
+    let mixedCalls = 0;
+    const mixed = createI18n({ language: { label: 'Language' } }, {
+      persistence: { load: async () => undefined, save: () => mixedPending[mixedCalls++].promise },
+      loaders: { ar: () => ({ language: { label: 'اللغة' } }), fr: () => ({ language: { label: 'Langue' } }) },
+      rtlLocales: ['ar'],
+    });
+    let mixedApi;
+    const Mixed = () => {
+      mixedApi = mixed.useI18n();
+      return h('output', { 'data-testid': 'mixed' }, `${mixedApi.locale}:${mixedApi.t.language.label}`);
+    };
+    render(h(mixed.Provider, null, h(Mixed)));
+    let mixedFirst; let mixedSecond;
+    await act(async () => { mixedFirst = mixedApi.setLocale('ar'); });
+    await waitFor(() => assert.equal(screen.getByTestId('mixed').textContent, 'ar:اللغة'));
+    await act(async () => { mixedSecond = mixedApi.setLocale('fr').then(() => null, cause => cause); });
+    await waitFor(() => assert.equal(screen.getByTestId('mixed').textContent, 'fr:Langue'));
+    await act(async () => { mixedPending[0].resolve(); await mixedFirst; });
+    await act(async () => { mixedPending[1].reject(new Error('second failed')); assert.ok((await mixedSecond) instanceof Error); });
+    await waitFor(() => assert.equal(screen.getByTestId('mixed').textContent, 'ar:اللغة'));
+    await waitFor(() => assert.equal(document.documentElement.dir, 'rtl'));
+    clean();
+
+    // Startup race: initialLocale loader resolving AFTER restored choice cannot overwrite restored locale (08-npm-ui-08).
+    const slowInitial = gate();
+    const fastRestored = gate();
+    const raceAfter = createI18n({ language: { label: 'Language' } }, {
+      persistence: { load: async () => 'ar', save: async () => undefined },
+      loaders: { fr: () => slowInitial.promise, ar: () => fastRestored.promise },
+      rtlLocales: ['ar'],
+    });
+    const RaceAfter = () => {
+      const value = raceAfter.useI18n();
+      return h('output', { 'data-testid': 'race-after' }, `${value.locale}:${value.t.language.label}`);
+    };
+    render(h(raceAfter.Provider, { initialLocale: 'fr' }, h(RaceAfter)));
+    await act(async () => { fastRestored.resolve({ language: { label: 'اللغة' } }); });
+    await waitFor(() => assert.equal(screen.getByTestId('race-after').textContent, 'ar:اللغة'));
+    await act(async () => { slowInitial.resolve({ language: { label: 'Langue' } }); await sleep(20); });
+    assert.equal(screen.getByTestId('race-after').textContent, 'ar:اللغة');
+    assert.equal(document.documentElement.dir, 'rtl');
+    clean();
+
+    // A stored language whose catalog cannot load is reported, and the initial one stays.
+    const badRestore = createI18n({ language: { label: 'Language' } }, {
+      persistence: { load: async () => 'ar', save: async () => undefined },
+      loaders: { fr: () => ({ language: { label: 'Langue' } }), ar: async () => { throw new Error('catalog missing'); } },
+      rtlLocales: ['ar'],
+    });
+    const BadRestore = () => {
+      const value = badRestore.useI18n();
+      return h('output', { 'data-testid': 'bad-restore' }, `${value.locale}:${value.error?.message ?? ''}`);
+    };
+    render(h(badRestore.Provider, { initialLocale: 'fr' }, h(BadRestore)));
+    await waitFor(() => assert.equal(screen.getByTestId('bad-restore').textContent, 'fr:catalog missing'));
+    clean();
+
+    // Reverse startup order: initialLocale resolves BEFORE restored choice, then restored choice wins.
+    const fastInitial = gate();
+    const slowRestore = gate();
+    const raceBefore = createI18n({ language: { label: 'Language' } }, {
+      persistence: { load: () => slowRestore.promise, save: async () => undefined },
+      loaders: { fr: () => fastInitial.promise, ar: () => ({ language: { label: 'اللغة' } }) },
+      rtlLocales: ['ar'],
+    });
+    const RaceBefore = () => {
+      const value = raceBefore.useI18n();
+      return h('output', { 'data-testid': 'race-before' }, `${value.locale}:${value.t.language.label}`);
+    };
+    render(h(raceBefore.Provider, { initialLocale: 'fr' }, h(RaceBefore)));
+    await act(async () => { fastInitial.resolve({ language: { label: 'Langue' } }); });
+    await waitFor(() => assert.equal(screen.getByTestId('race-before').textContent, 'fr:Langue'));
+    await act(async () => { slowRestore.resolve('ar'); });
+    await waitFor(() => assert.equal(screen.getByTestId('race-before').textContent, 'ar:اللغة'));
+    assert.equal(document.documentElement.dir, 'rtl');
+    clean();
+
     // A delayed startup restore cannot overwrite an explicit selection.
     const restore = gate();
     const delayed = createI18n({ language: { label: 'Language' } }, {
@@ -312,7 +422,7 @@ try {
     assert.equal(screen.getByTestId('late').textContent, 'ar');
     await act(async () => { restore.resolve('fr'); await sleep(20); });
     assert.equal(screen.getByTestId('late').textContent, 'ar');
-    return { restored: true, staleTagIgnored: true, saveFailureRollsBack: true, savesOrdered: true, supersededFailureIgnored: true, lateRestoreIgnored: true };
+    return { restored: true, staleTagIgnored: true, saveFailureRollsBack: true, savesOrdered: true, supersededFailureIgnored: true, overlappingFailuresRollBackToPersisted: true, startupPrecedenceHeld: true, lateRestoreIgnored: true };
   });
 
   stage = 'qualification-complete';

@@ -175,3 +175,144 @@ private func makeClient(
     #expect(UpdateClient.safeFileName("..") == "_")
     #expect(UpdateClient.safeFileName("App.dmg") == "App.dmg")
 }
+
+private actor AsyncGate {
+    private var released = false
+    private var arrived = false
+    private var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func enterAndWait() async {
+        arrived = true
+        for waiter in arrivalWaiters { waiter.resume() }
+        arrivalWaiters.removeAll()
+        guard !released else { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiters.append(continuation)
+        }
+    }
+
+    func waitUntilEntered() async {
+        guard !arrived else { return }
+        await withCheckedContinuation { continuation in
+            arrivalWaiters.append(continuation)
+        }
+    }
+
+    func release() {
+        released = true
+        for waiter in releaseWaiters { waiter.resume() }
+        releaseWaiters.removeAll()
+    }
+}
+
+private final class ControlledFeed: UpdateFeed, @unchecked Sendable {
+    private let lock = NSLock()
+    private var handlers: [@Sendable (String?) async throws -> FeedResult]
+    private(set) var etagsSeen: [String?] = []
+
+    init(_ handlers: [@Sendable (String?) async throws -> FeedResult]) {
+        self.handlers = handlers
+    }
+
+    var callCount: Int { lock.withLock { etagsSeen.count } }
+    var seenEtags: [String?] { lock.withLock { etagsSeen } }
+
+    func latest(etag: String?) async throws -> FeedResult {
+        let handler: @Sendable (String?) async throws -> FeedResult = lock.withLock {
+            etagsSeen.append(etag)
+            return handlers.count > 1 ? handlers.removeFirst() : handlers[0]
+        }
+        return try await handler(etag)
+    }
+}
+
+@Test func aNewerCheckWhileWaitingOnCanInstallInvalidatesTheInstall() async throws {
+    let installer = FakeInstaller()
+    let gate = AsyncGate()
+    let feed = FakeFeed([
+        .success(.fresh(release("1.1.0"), etag: "e1")),
+        .success(.fresh(release("1.2.0"), etag: "e2")),
+    ])
+    let (client, _, root) = makeClient(
+        feed: feed,
+        installer: installer,
+        canInstall: {
+            await gate.enterAndWait()
+            return true
+        }
+    )
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    _ = await client.checkOnce(force: true)
+    let handle = try await client.downloadAvailable()
+
+    let installTask = Task {
+        try await client.installStaged(handle)
+    }
+    await gate.waitUntilEntered()
+
+    // While `canInstall` is suspended, a newer forced check supersedes the staged handle.
+    let newerStatus = await client.checkOnce(force: true)
+    #expect(newerStatus == .available(version: "1.2.0", tier: .patch, eligible: true))
+
+    await gate.release()
+    await #expect(throws: UpdateError.staleHandle) {
+        try await installTask.value
+    }
+    #expect(installer.installed.isEmpty)
+    #expect(await client.status == .available(version: "1.2.0", tier: .patch, eligible: true))
+}
+
+@Test func overlappingChecksFinishingInReverseOrderKeepNewestReleaseCacheAndEtag() async {
+    let firstGate = AsyncGate()
+    let feed = ControlledFeed([
+        { _ in
+            await firstGate.enterAndWait()
+            return .fresh(release("1.1.0"), etag: "e1")
+        },
+        { _ in
+            return .fresh(release("1.2.0"), etag: "e2")
+        },
+        { _ in
+            return .unchanged
+        },
+    ])
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("rk-upd-rev-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let client = UpdateClient(
+        currentVersion: "1.0.0",
+        feed: feed,
+        installer: FakeInstaller(),
+        http: HTTPClient(transport: FeedTransport([(200, [:], payload)])),
+        minCheckInterval: 60,
+        workRoot: root
+    )
+
+    // Start slow check 1 (will return 1.1.0 / "e1"), wait until it is inside the feed call.
+    let firstTask = Task { await client.checkOnce(force: true) }
+    await firstGate.waitUntilEntered()
+
+    // Run fast forced check 2 (returns 1.2.0 / "e2") while check 1 is still pending.
+    let secondStatus = await client.checkOnce(force: true)
+    #expect(secondStatus == .available(version: "1.2.0", tier: .patch, eligible: true))
+
+    // Now let slow check 1 finish last: it must NOT clobber status, release, cache, or ETag.
+    await firstGate.release()
+    _ = await firstTask.value
+
+    #expect(await client.status == .available(version: "1.2.0", tier: .patch, eligible: true))
+    #expect(await client.availableRelease?.version == "1.2.0")
+
+    // Next unforced check inside minCheckInterval must receive the cached 1.2.0 result without hitting the feed.
+    let callsBeforeCached = feed.callCount
+    let cachedStatus = await client.checkOnce(force: false)
+    #expect(feed.callCount == callsBeforeCached)
+    #expect(cachedStatus == .available(version: "1.2.0", tier: .patch, eligible: true))
+    #expect(await client.availableRelease?.version == "1.2.0")
+
+    // Next forced check must send ETag "e2" (from check 2), never stale "e1".
+    let unchangedStatus = await client.checkOnce(force: true)
+    #expect(unchangedStatus == .available(version: "1.2.0", tier: .patch, eligible: true))
+    #expect(feed.seenEtags == [nil, nil, "e2"])
+}

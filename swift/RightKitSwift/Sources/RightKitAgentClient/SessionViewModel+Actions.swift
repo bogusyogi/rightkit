@@ -25,7 +25,7 @@ extension SessionViewModel {
         do {
             try await deliver(message)
         } catch DaemonError.transport {
-            await enqueueOutbox(message)
+            await enqueueOutbox(message, triggerDrain: false)
         } catch {
             pendingNonces.remove(nonce)
             reportFailure(labels.sendFailed, error)
@@ -44,20 +44,27 @@ extension SessionViewModel {
         }
     }
 
-    func enqueueOutbox(_ message: OutboxMessage) async {
+    func enqueueOutbox(_ message: OutboxMessage, triggerDrain: Bool = true) async {
         guard let outboxQueue else {
             pendingNonces.remove(message.nonce)
             reportFailure(labels.sendFailed, DaemonError.transport(labels.outboxUnavailable))
             return
         }
         do {
-            try await outboxQueue.enqueue(message)
+            try await outboxQueue.enqueue(message, now: outboxNow())
         } catch {
             pendingNonces.remove(message.nonce)
             reportFailure(labels.sendFailed, DaemonError.transport(labels.outboxNotSaved))
             return
         }
         await refreshOutbox()
+        if triggerDrain, connectionState.isOnline, !outboxPaused, !outboxStopped {
+            if outboxDraining {
+                outboxDrainPending = true
+            } else {
+                Task { [weak self] in await self?.drainOutbox() }
+            }
+        }
     }
 
     func refreshOutbox() async {
@@ -68,7 +75,15 @@ extension SessionViewModel {
     public func setOutboxPaused(_ paused: Bool) {
         outboxPaused = paused
         saveOutboxControls()
-        if !paused { Task { [weak self] in await self?.drainOutbox() } }
+        if paused {
+            cancelOutboxWake()
+        } else if !outboxStopped {
+            if outboxDraining {
+                outboxDrainPending = true
+            } else {
+                Task { [weak self] in await self?.drainOutbox() }
+            }
+        }
     }
 
     @discardableResult
@@ -86,35 +101,122 @@ extension SessionViewModel {
         MessageOutbox.save(OutboxControls(paused: outboxPaused, removed: outboxRemoved), for: draftScope)
     }
 
+    func cancelOutboxWake() {
+        outboxWakeTask?.cancel()
+        outboxWakeTask = nil
+    }
+
+    private func scheduleOutboxWake(for earliestLeaseUntil: Date) {
+        cancelOutboxWake()
+        guard connectionState.isOnline, !outboxPaused, !outboxStopped else { return }
+        let delay = max(0, earliestLeaseUntil.timeIntervalSince(outboxNow()))
+        let sleep = outboxSleep
+        outboxWakeTask = Task { @MainActor [weak self] in
+            do {
+                try await sleep(delay)
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.outboxWakeTask = nil
+            guard self.connectionState.isOnline, !self.outboxPaused, !self.outboxStopped else { return }
+            await self.drainOutbox()
+        }
+    }
+
     func drainOutbox() async {
         await refreshOutbox()
-        guard let outboxQueue, !outboxDraining else { return }
+        guard let outboxQueue else { return }
+        guard !outboxDraining else {
+            outboxDrainPending = true
+            return
+        }
         outboxDraining = true
+        cancelOutboxWake()
         defer { outboxDraining = false }
-        while !outboxPaused, connectionState.isOnline {
-            guard let job = try? await outboxQueue.claim(leaseSeconds: MessageOutbox.claimLeaseSeconds) else { break }
-            await refreshOutbox()
-            if outboxRemoved.contains(job.payload.nonce) {
-                try? await outboxQueue.fail(job.id, reason: "removed", retry: false)
-                continue
+
+        var stoppedWithNoClaimableJob = false
+        repeat {
+            outboxDrainPending = false
+            stoppedWithNoClaimableJob = false
+            while !outboxPaused, !outboxStopped, connectionState.isOnline {
+                let claimed: JobRecord<OutboxMessage>?
+                do {
+                    claimed = try await outboxQueue.claim(
+                        now: outboxNow(),
+                        leaseSeconds: MessageOutbox.claimLeaseSeconds
+                    )
+                } catch {
+                    reportFailure(labels.sendFailed, DaemonError.transport(labels.outboxNotSaved))
+                    break
+                }
+                guard let job = claimed, let token = job.claimToken else {
+                    stoppedWithNoClaimableJob = true
+                    break
+                }
+                await refreshOutbox()
+                if outboxRemoved.contains(job.payload.nonce) {
+                    do {
+                        try await outboxQueue.fail(job.id, token: token, reason: "removed", retry: false)
+                    } catch {
+                        reportFailure(labels.sendFailed, DaemonError.transport(labels.outboxNotSaved))
+                        break
+                    }
+                    continue
+                }
+                let deliveryError: Error?
+                do {
+                    try await deliver(job.payload)
+                    deliveryError = nil
+                } catch {
+                    deliveryError = error
+                }
+                if let error = deliveryError {
+                    if case DaemonError.transport = error {
+                        do {
+                            try await outboxQueue.fail(job.id, token: token, reason: "unreachable", retry: true)
+                        } catch {
+                            reportFailure(labels.sendFailed, DaemonError.transport(labels.outboxNotSaved))
+                        }
+                        break
+                    }
+                    pendingNonces.remove(job.payload.nonce)
+                    do {
+                        try await outboxQueue.fail(job.id, token: token, reason: failureDetail(error), retry: false)
+                    } catch {
+                        reportFailure(labels.sendFailed, DaemonError.transport(labels.outboxNotSaved))
+                        reportFailure(labels.sendFailed, error)
+                        break
+                    }
+                    reportFailure(labels.sendFailed, error)
+                } else {
+                    do {
+                        try await outboxQueue.complete(job.id, token: token)
+                    } catch {
+                        reportFailure(labels.sendFailed, DaemonError.transport(labels.outboxNotSaved))
+                        break
+                    }
+                }
             }
             do {
-                try await deliver(job.payload)
-                try? await outboxQueue.complete(job.id)
-            } catch DaemonError.transport {
-                try? await outboxQueue.fail(job.id, reason: "unreachable", retry: true)
-                break
+                _ = try await outboxQueue.purgeFinished()
             } catch {
-                pendingNonces.remove(job.payload.nonce)
-                try? await outboxQueue.fail(job.id, reason: failureDetail(error), retry: false)
-                reportFailure(labels.sendFailed, error)
+                reportFailure(labels.sendFailed, DaemonError.transport(labels.outboxNotSaved))
             }
-        }
-        try? await outboxQueue.purgeFinished()
-        let stored = Set(await outboxQueue.all.map { $0.payload.nonce })
-        outboxRemoved.formIntersection(stored)
-        saveOutboxControls()
-        await refreshOutbox()
+            let remaining = await outboxQueue.all
+            let stored = Set(remaining.map { $0.payload.nonce })
+            outboxRemoved.formIntersection(stored)
+            saveOutboxControls()
+            outbox = MessageOutbox.entries(remaining, removing: outboxRemoved)
+            if !outboxDrainPending,
+               stoppedWithNoClaimableJob,
+               connectionState.isOnline,
+               !outboxPaused,
+               !outboxStopped,
+               let earliestLeaseUntil = MessageOutbox.earliestLeaseExpiry(remaining) {
+                scheduleOutboxWake(for: earliestLeaseUntil)
+            }
+        } while outboxDrainPending && !outboxPaused && !outboxStopped && connectionState.isOnline
     }
 
     public func resolveToolApproval(

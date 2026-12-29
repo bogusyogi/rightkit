@@ -206,3 +206,12 @@ test("a .gate.toml with the same table twice is refused with both lines; arrays,
   assert.deepEqual(repeatedGateTables(fine), []);
   assert.deepEqual(repeatedGateTables(fs.readFileSync(path.join(root, ".gate.toml"), "utf8")), []);
 });
+
+test("the owner pass stays retired: no live prompt or document tells anyone to make one (29 December 2026)", () => {
+  const retired = [/right-ctl-pass/, /opens only (?:for|with) (?:an|a valid) owner pass/i, /mint(?:s|ed)? (?:the|an|a) owner pass/i];
+  const history = /^(docs\/(audits|archive|plans)\/|docs\/design\/ADR-0005|docs\/design\/SUITE-QA-ARCHITECTURE\.md$|ci\/consumers\/|scripts\/ci\/reported-failures\.test\.mjs$)|CHANGELOG\.md$/;
+  const told = (text) => retired.some((pattern) => pattern.test(text));
+  assert.ok(told("run `right-ctl-pass mint --app pulse --days 7`") && told("The door opens only with a valid owner pass"));
+  const files = execFileSync("git", ["-C", root, "ls-files", "-z", "*.md", "*.rs", "*.go", "*.toml", "*.swift", "*.mjs"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter((file) => file && !history.test(file) && fs.existsSync(path.join(root, file)));
+  assert.deepEqual(files.filter((file) => told(fs.readFileSync(path.join(root, file), "utf8"))), []);
+});

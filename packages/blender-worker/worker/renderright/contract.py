@@ -79,10 +79,11 @@ def normalize_job(job, worker_root):
     if source:
         source_real = os.path.realpath(source)
         try:
-            if os.path.commonpath([outdir, source_real]) == outdir:
-                raise ContractError("output_dir cannot contain source GLB")
-        except ValueError:
-            pass
+            shared = os.path.commonpath([outdir, source_real])
+        except ValueError:  # different drives share no path
+            shared = None
+        if shared == outdir:
+            raise ContractError("output_dir cannot contain source GLB")
     params = job.get("params", {})
     if not isinstance(params, dict):
         raise ContractError("params must be an object")

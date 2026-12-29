@@ -166,6 +166,8 @@ struct RawEvent {
     #[serde(default)]
     id: String,
     #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
     summary: Option<String>,
     #[serde(default)]
     description: Option<String>,
@@ -503,6 +505,29 @@ pub async fn list_events(
         .map_err(String::from)
 }
 
+fn event_list_query(
+    time_min: &str,
+    time_max: &str,
+    show_deleted: bool,
+) -> Vec<(&'static str, String)> {
+    let mut query = vec![
+        ("timeMin", time_min.to_string()),
+        ("timeMax", time_max.to_string()),
+        ("singleEvents", "true".to_string()),
+        ("orderBy", "startTime".to_string()),
+        ("maxResults", "2500".to_string()),
+    ];
+    if show_deleted {
+        query.push(("showDeleted", "true".to_string()));
+    }
+    query
+}
+
+fn parse_event_with_cancelled(e: RawEvent, calendar_id: &str) -> (CalEvent, bool) {
+    let cancelled = e.status.as_deref() == Some("cancelled");
+    (parse_event(e, calendar_id), cancelled)
+}
+
 /// List events in a calendar within [time_min, time_max] (RFC3339) through a client the caller
 /// built (for example [`Google::with_store`]), following `nextPageToken` up to `cap`. Expands
 /// recurring events (singleEvents=true), ordered by startTime. `calendar_id` is escaped for
@@ -518,18 +543,37 @@ pub async fn list_events_with(
         "{BASE}/calendars/{}/events",
         rightkit_http::percent_encode_component(calendar_id)
     );
-    let query: &[(&str, String)] = &[
-        ("timeMin", time_min.to_string()),
-        ("timeMax", time_max.to_string()),
-        ("singleEvents", "true".to_string()),
-        ("orderBy", "startTime".to_string()),
-        ("maxResults", "2500".to_string()),
-    ];
-    read_pages(g, &url, query, cap, |resp: EventListResp| {
+    let query = event_list_query(time_min, time_max, false);
+    read_pages(g, &url, &query, cap, |resp: EventListResp| {
         let items = resp
             .items
             .into_iter()
             .map(|e| parse_event(e, calendar_id))
+            .collect();
+        (items, resp.next_page_token)
+    })
+    .await
+}
+
+/// Like [`list_events_with`], also requesting `showDeleted=true` so Google returns cancelled
+/// event stubs alongside live instances, paired with whether each event has `status == "cancelled"`.
+pub(crate) async fn list_events_with_deleted(
+    g: &Google,
+    calendar_id: &str,
+    time_min: &str,
+    time_max: &str,
+    cap: PageCap,
+) -> Result<Paged<(CalEvent, bool)>, GoogleError> {
+    let url = format!(
+        "{BASE}/calendars/{}/events",
+        rightkit_http::percent_encode_component(calendar_id)
+    );
+    let query = event_list_query(time_min, time_max, true);
+    read_pages(g, &url, &query, cap, |resp: EventListResp| {
+        let items = resp
+            .items
+            .into_iter()
+            .map(|e| parse_event_with_cancelled(e, calendar_id))
             .collect();
         (items, resp.next_page_token)
     })

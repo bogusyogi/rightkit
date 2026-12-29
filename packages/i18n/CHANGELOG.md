@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Fix: `Provider` now tracks the last successfully persisted locale separately (updated in save-chain order even for superseded saves), so overlapping failed `setLocale` writes always roll back locale, catalog and document direction to the actual stored choice instead of an unsaved intermediate selection.
+- Fix: `Provider` now resolves startup precedence between an uncached `initialLocale` load and `persistence.load()`, so a slower `initialLocale` fetch completing after a restored choice cannot overwrite the restored locale.
+
 ## 0.2.2
 
 - `useLocaleChoice` (with `settled`), `followedChoice` and `dateLocale`, listed under 0.2.1, are first published here: 0.2.1 on npm lacks them.

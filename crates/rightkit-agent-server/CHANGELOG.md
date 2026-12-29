@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+- Preserve untracked diffs and counts when an untracked file is edited again by checking Git index membership for `WorkspaceMutationKind::Modified` in `DaemonRunChangesSink::record_mutations`.
+- Prevent slice panics and zero-window loops in `/run-changes/diff-body` (`diff_body_checked`, which replaces `diff_body`): reject `window == 0` with `400 Bad Request`, bind cursors to `<rev>:<offset>` (signaling `409 Conflict` on revision change), clamp offsets, and use saturating addition.
+- Truncate multi-byte UTF-8 diffs at valid character boundaries (`floor_char_boundary`) in `RunChangeStore::inventory` and at the common storage boundary.
+- Enforce `MAX_DIFF_BYTES` while streaming Git diff stdout and at the `RunChangeStore` persistence boundary while preserving full addition/deletion counts, and refuse single-hunk apply on truncated entries.
+- Store `"pending_review"` instead of `"hold"` for `GateOutcome::HoldForReview` workflow optimization proposals so `ProposalStore::list_pending_review` returns workflow-created holds.
+- Add optional `idempotencyKey` (or `Idempotency-Key` header) support to `POST /remote/channels/{id}/fanout` with durable deduplication via `machine_request_idempotency` so redelivered remote updates return the prior sequence without submitting a duplicate turn.
+
 ## 0.6.0
 
 - Breaking for dependents: needs `rightkit-context-protocol` 0.4, `rightkit-hooks` 0.5, `rightkit-agent-orchestration` 0.3, `rightkit-agent-engine-core` 0.4, `rightkit-memory-client` 0.4, `rightkit-github` 0.4, and types of at least one of them are in the public API.

@@ -43,7 +43,7 @@ export class AgentRpc extends EventEmitter {
   abort(): Promise<{ aborting: boolean }>;
   ping(): Promise<Record<string, never>>;
   shutdown(): Promise<{ exitCode: number }>;
-  close(): Promise<number | null>;
+  close(options?: number | { timeoutMs?: number }): Promise<number | null>;
   on(event: 'event', listener: (params: Record<string, unknown>) => void): this;
   on(event: 'approval-request', listener: (params: ApprovalRequest) => void): this;
   on(event: 'approval-expired', listener: (params: { toolCallId: string; reason: string }) => void): this;

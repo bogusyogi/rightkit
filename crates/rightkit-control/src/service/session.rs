@@ -123,15 +123,21 @@ pub fn verify_caller(
     }
 }
 
+/// What to do instead, ending every refusal for want of an owner pass: the pass is retired and nothing makes one.
+const USE_DEV_ENTRY: &str = "the owner pass is retired, and nothing makes one: drive the app through its `<app>-dev` entry with `right-ctl qa open`";
+
 pub fn verify_pass(app: &str) -> Result<(), String> {
-    let dir = pass::pass_path().ok_or("no owner pass location on this platform")?;
-    let record =
-        std::fs::read(dir.join(PASS_RECORD)).map_err(|_| "no owner pass on this machine")?;
-    let signature = std::fs::read(dir.join(PASS_SIGNATURE))
-        .map_err(|_| "no owner pass signature on this machine")?;
+    let dir = pass::pass_path()
+        .ok_or_else(|| format!("{USE_DEV_ENTRY} (this platform has no owner pass location)"))?;
+    let read = |name: &str| {
+        std::fs::read(dir.join(name))
+            .map_err(|_| format!("{USE_DEV_ENTRY} ({name} is missing on this machine)"))
+    };
+    let record = read(PASS_RECORD)?;
+    let signature = read(PASS_SIGNATURE)?;
     let facts = pass::machine_facts().map_err(|e| format!("machine facts: {e:?}"))?;
     pass::verify(&record, &signature, &facts, app, SystemTime::now())
-        .map_err(|e| format!("owner pass refused: {e:?}"))?;
+        .map_err(|e| format!("{USE_DEV_ENTRY} (this machine's old pass was refused: {e:?})"))?;
     Ok(())
 }
 
