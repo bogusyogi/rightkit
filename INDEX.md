@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (310)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -283,7 +283,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-sysmem` | crates.io | 0.1.1 | 0.1.1 | ok | sysmem | Safe API over the platform memory calls: return free allocator pages to the OS, read physical memory on Windows, and find a window's monitor colour profile. |
 | `rightkit-system-monitor` | crates.io | 0.3.7 | 0.3.7 | ok | system-monitor | Live system monitoring: CPU, memory pressure, hang-proof disk listing, per-process footprint/disk I/O/GPU rows, process groups and inspection, network counters, GPU temperature and drive health. |
 | `rightkit-tauri-shell` | crates.io | 0.10.0 | 0.10.0 | ok | desktop-shell | Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring. |
-| `rightkit-terminal-ui` | crates.io | 0.3.0 | 0.3.0 | ok | terminal-ui | Terminal UI for agent sessions: ratatui chat transcript, composer, approvals, diffs and status widgets |
+| `rightkit-terminal-ui` | crates.io | 0.4.0 | 0.3.0 | not yet published | terminal-ui | Terminal UI for agent sessions: ratatui chat transcript, composer, approvals, diffs and status widgets |
 | `rightkit-text-gate` | crates.io | 0.1.0 | 0.1.0 | ok | text-gate | Text gate over rightkit-review: versioned per-scope policy, claim citation and number rules, stored verdict records and one pass-or-refuse call for publishers. |
 | `rightkit-text-polish` | crates.io | 0.1.6 | 0.1.6 | ok | text-polish | Transcript polish: deterministic L0 cleanup (numbers, dates, inline edits, formatting, casing), spoken control and AI-transform command parsing, vocabulary replacements and learning. |
 | `rightkit-theme` | crates.io | 0.1.2 | 0.1.2 | ok | theme-tokens | Resolved theme tokens for non-web UIs: the @rightkit/theme brand resolver (derived dark accent, WCAG contrast repair) in Rust, emitting per-mode W3C design-token JSON. |
@@ -295,6 +295,9 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-tts` | crates.io | 0.3.4 | 0.3.3 | not yet published | text-to-speech | Shared local text-to-speech for Right Suite apps: OS voices (say / SAPI) and a Qwen3-TTS QTS worker client |
 | `rightkit-tts-qwen` | crates.io | 0.3.1 | 0.3.1 | ok | text-to-speech | Qwen3 TTS inference (GGUF + GGML), vendored from yet-another-ai/qts v0.2.0 for RightKit |
 | `rightkit-tts-qwen-sys` | crates.io | 0.1.5 | 0.1.5 | ok | text-to-speech | Low-level FFI bindings to ggml (CPU, Metal, Vulkan, BLAS) for rightkit-tts-qwen, vendored from yet-another-ai/qts v0.2.0 |
+| `rightkit-tui-composer` | crates.io | 0.1.0 | none recorded | never published |  | Multi-line prompt composer for terminal UIs: textarea, Vim keymap, history, drafts and completion popups |
+| `rightkit-tui-markdown` | crates.io | 0.1.0 | none recorded | never published |  | Markdown, syntax highlighting, math and Mermaid rendering for terminal transcripts |
+| `rightkit-tui-terminal` | crates.io | 0.1.0 | none recorded | never published |  | Terminal host control, components, navigation pickers and text wrapping for rightkit-terminal-ui |
 | `rightkit-typeset` | crates.io | 0.1.2 | 0.1.2 | ok | typeset | Typst rendering for titles, captions and math, with mitex LaTeX input, for Right Suite applications; no file access, no package fetching, explicit fonts |
 | `rightkit-vad` | crates.io | 0.2.1 | 0.2.1 | ok | voice-activity-detection | Product-neutral voice activity detection: Silero scorer, hysteresis/padding/chunking policy, streaming frame carry |
 | `rightkit-vault` | crates.io | 0.3.1 | 0.3.1 | ok | secret-vault | Split-key secret sync for Right Suite apps: a small secret map sealed under a random data key, the key wrapped under a server-held wrapping key combined with a client-held secret, the blob kept in the user's own cloud app folder. |

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** `terminal::history::insert` takes the screen as one `ratatui::layout::Size` instead of a width and a height. Not compiled.
+- The crate is split: terminal substrate, Markdown rendering and the composer now live in `rightkit-tui-terminal`, `rightkit-tui-markdown` and `rightkit-tui-composer`, and are re-exported here at the same paths. Not compiled.
+- Removed the lint waivers in the moved files. A cell is skipped by `CellDiffOption::Skip` only; the deprecated `Cell::skip` flag is no longer read. Not compiled.
+
 ## 0.3.0
 
 - **Breaking:** `composer::completion::CompletionPopup` is removed. It was a second, unused type with the same name; the composer uses `command_popup::CompletionPopup`. Not compiled.

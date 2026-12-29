@@ -1,0 +1,35 @@
+[package]
+name = "rightkit-tui-markdown"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Markdown, syntax highlighting, math and Mermaid rendering for terminal transcripts"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "assets/**", "NOTICE", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_tui_markdown"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-tui-terminal = { version = "0.1.0", path = "../rightkit-tui-terminal" }
+rightkit-theme = { version = "0.1.1", path = "../rightkit-theme" }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-widget-ref", "unstable-rendered-line-info", "unstable-backend-writer", "scrolling-regions"] }
+tokio = { workspace = true, features = ["test-util"] }
+unicode-width = { version = "0.2" }
+unicode-segmentation = { version = "1" }
+regex = { version = "1" }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+itertools = { version = "0.15" }
+textwrap = { version = "0.16" }
+url = { version = "2" }
+syntect = { version = "5", default-features = false, features = ["parsing", "plist-load", "regex-onig"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
+tracing = { version = "0.1", features = ["log"] }
+supports-color = { version = "3" }
+
+[dev-dependencies]
+tempfile = { version = "3" }
+tokio = { workspace = true, features = ["test-util"] }
