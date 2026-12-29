@@ -197,7 +197,8 @@ async fn run_hook_process(
     // Both pipes are drained concurrently with the wait: an unread pipe
     // can deadlock the child, and capture is bounded so a runaway hook
     // cannot grow daemon memory without limit. After the hook exits the readers get a short
-    // grace, so a process it left in the background holding a pipe cannot stall the turn.
+    // grace, so a process it left in the background holding a pipe cannot stall the turn; an answer
+    // that is not complete by then is an error (`into_stdout`).
     let stdout_read = child.take_stdout().map(read_capped);
     let stderr_read = child.take_stderr().map(read_capped);
     let code = child
@@ -211,6 +212,7 @@ async fn run_hook_process(
         task.abort();
     }
     let (stdout, stderr) = tokio::join!(finish_capped(stdout_read), finish_capped(stderr_read));
+    let stdout = stdout.into_stdout(code)?;
     // `ManagedChild::wait` returns a bare exit code, but Unix
     // `ExitStatus::from_raw` expects a *wait status* — the raw waitpid
     // word in which a normal exit encodes `code << 8`. Passing the code
@@ -230,7 +232,7 @@ async fn run_hook_process(
     Ok(std::process::Output {
         status,
         stdout,
-        stderr,
+        stderr: stderr.bytes,
     })
 }
 
@@ -3590,6 +3592,10 @@ fn is_engine_isolation_worktree(workspace: &std::path::Path) -> bool {
 #[cfg(test)]
 mod hook_launch_tests {
     async fn run_local(command: String, stdin: Vec<u8>) -> std::process::Output {
+        try_local(command, stdin).await.expect("hook runs")
+    }
+
+    async fn try_local(command: String, stdin: Vec<u8>) -> Result<std::process::Output, String> {
         let workspace = tempfile::tempdir().expect("workspace");
         let context = rightkit_sandbox::execution::ProcessLaunchContext {
             workspace_root: workspace.path().to_string_lossy().into_owned(),
@@ -3607,7 +3613,6 @@ mod hook_launch_tests {
         )
         .await
         .expect("hook finishes")
-        .expect("hook runs")
     }
 
     #[tokio::test]
@@ -3619,9 +3624,22 @@ mod hook_launch_tests {
         };
         let event = b"{\"tool_name\":\"write_file\"}\n".to_vec();
         let output = run_local(echo.to_string(), event).await;
-        assert!(String::from_utf8_lossy(&output.stdout).contains("\"tool_name\":\"write_file\""));
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("\"tool_name\":\"write_file\""),
+            "{output:?}"
+        );
         let output = run_local("exit 2".to_string(), vec![b'x'; 1024 * 1024]).await;
-        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_daemon_hook_whose_answer_comes_after_its_exit_is_an_error() {
+        let late = r#"(sleep 4; echo '{"decision":"deny"}') & exit 0"#;
+        let error = try_local(late.to_string(), Vec::new())
+            .await
+            .expect_err("the denial was not read");
+        assert!(error.contains("may be incomplete"), "{error}");
     }
 
     #[cfg(windows)]
