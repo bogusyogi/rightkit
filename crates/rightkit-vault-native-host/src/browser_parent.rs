@@ -193,8 +193,7 @@ mod platform {
     };
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
     use super::{windows_publisher, Browser, ParentRefusal};
@@ -302,9 +301,7 @@ mod platform {
             return false;
         };
         let cmd = PathBuf::from(OsString::from_wide(folder)).join("cmd.exe");
-        image
-            .as_os_str()
-            .eq_ignore_ascii_case(cmd.as_os_str())
+        image.as_os_str().eq_ignore_ascii_case(cmd.as_os_str())
     }
 }
 
@@ -378,7 +375,10 @@ mod tests {
         for (browser, path) in [
             (Browser::Chromium, "/opt/google/chrome/chrome"),
             (Browser::Firefox, "/usr/lib/firefox/firefox"),
-            (Browser::Firefox, "/snap/firefox/4173/usr/lib/firefox/firefox"),
+            (
+                Browser::Firefox,
+                "/snap/firefox/4173/usr/lib/firefox/firefox",
+            ),
         ] {
             assert!(linux_browser_path(browser, path), "{path}");
         }
@@ -387,7 +387,10 @@ mod tests {
             (Browser::Chromium, "/usr/bin/bash"),
             (Browser::Chromium, "/tmp/chrome"),
             (Browser::Firefox, "/snap/firefox/x/usr/lib/firefox/firefox"),
-            (Browser::Firefox, "/home/u/snap/firefox/1/usr/lib/firefox/firefox"),
+            (
+                Browser::Firefox,
+                "/home/u/snap/firefox/1/usr/lib/firefox/firefox",
+            ),
         ] {
             assert!(!linux_browser_path(browser, path), "{path}");
         }
