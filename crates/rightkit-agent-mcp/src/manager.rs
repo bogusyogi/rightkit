@@ -19,9 +19,7 @@ fn canonical_read_tool(tool: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-use crate::server_mode::{
-    McpServedInvocationAudit, McpServerModePolicy, McpServerToolSummary,
-};
+use crate::server_mode::{McpServedInvocationAudit, McpServerModePolicy, McpServerToolSummary};
 use crate::transport::McpTransport;
 use crate::types::{
     McpChannelPermissions, McpResourceContent, McpResourceDef, McpServerOptions, McpToolDef,
@@ -51,9 +49,7 @@ enum ListingOutcome {
 impl ListingOutcome {
     fn of_error(error: &McpError) -> Self {
         match error {
-            McpError::Transport(message)
-                if message.starts_with(crate::transport::UNAUTHORIZED) =>
-            {
+            McpError::Transport(message) if message.starts_with(crate::transport::UNAUTHORIZED) => {
                 Self::NeedsAuth
             }
             _ => Self::Failed,
@@ -390,9 +386,9 @@ impl McpManager {
             .transports
             .keys()
             .filter(|server| {
-                self.server_runtime.get(*server).is_some_and(|runtime| {
-                    runtime.expose == crate::types::McpExpose::Direct
-                })
+                self.server_runtime
+                    .get(*server)
+                    .is_some_and(|runtime| runtime.expose == crate::types::McpExpose::Direct)
             })
             .cloned()
             .collect();

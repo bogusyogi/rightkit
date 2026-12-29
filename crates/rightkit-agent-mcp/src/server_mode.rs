@@ -205,7 +205,9 @@ pub trait RightKitMcpBackend: Send + Sync {
 
     fn tools(&self) -> Vec<ToolDescriptor>;
 
-    fn list_tools<'a>(&'a self) -> Pin<Box<dyn Future<Output = rightkit_mcp_core::Result<Value>> + Send + 'a>> {
+    fn list_tools<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = rightkit_mcp_core::Result<Value>> + Send + 'a>> {
         Box::pin(async { Ok(json!({"tools": self.tools()})) })
     }
 

@@ -25,15 +25,9 @@ use std::sync::Arc;
 
 use crate::manager::McpManager;
 #[cfg(feature = "agent_mcp-os-keyring")]
-use crate::oauth::{
-    load_stored_oauth_tokens, refresh_oauth_tokens, McpOAuthCredentialStore,
-};
-use crate::transport::{
-    HttpTransport, McpTransport, SseTransport, StdioTransport, StubTransport,
-};
-use crate::trust_gate::{
-    default_trust_store_path, gate_workspace_stdio_servers, load_trust_store,
-};
+use crate::oauth::{load_stored_oauth_tokens, refresh_oauth_tokens, McpOAuthCredentialStore};
+use crate::transport::{HttpTransport, McpTransport, SseTransport, StdioTransport, StubTransport};
+use crate::trust_gate::{default_trust_store_path, gate_workspace_stdio_servers, load_trust_store};
 use crate::types::{
     HttpConfig, McpConfigFile, McpServerConfig, McpServerOptions, McpTrustPolicy, StdioConfig,
 };

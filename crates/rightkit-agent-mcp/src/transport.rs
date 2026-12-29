@@ -15,9 +15,7 @@ pub type ElicitationHandler = Arc<
 >;
 
 use crate::error::McpError;
-use crate::types::{
-    McpPromptDef, McpResourceContent, McpResourceDef, McpToolDef, McpToolResult,
-};
+use crate::types::{McpPromptDef, McpResourceContent, McpResourceDef, McpToolDef, McpToolResult};
 
 use rightkit_mcp_core::{
     CallOptions, CancellationToken, ClientExtensions, ClientOptions, EndpointOriginPolicy,
@@ -124,7 +122,8 @@ impl ClientAdapter {
                 },
                 connect_timeout: None,
                 auth: access_token.map(|token| {
-                    Arc::new(BearerToken(rightkit_mcp_core::Secret::new(token))) as Arc<dyn rightkit_mcp_core::AuthProvider>
+                    Arc::new(BearerToken(rightkit_mcp_core::Secret::new(token)))
+                        as Arc<dyn rightkit_mcp_core::AuthProvider>
                 }),
                 client_name: crate::client_name().into(),
                 client_version: crate::client_version().into(),
@@ -277,7 +276,9 @@ impl ClientAdapter {
                 .get(&context.session_id)
                 .cloned();
             let (server_name, handler) = registration.ok_or_else(|| {
-                rightkit_mcp_core::McpError::Protocol("elicitation has no registered session".into())
+                rightkit_mcp_core::McpError::Protocol(
+                    "elicitation has no registered session".into(),
+                )
             })?;
             // RightKit owns wire IDs. the host app uses its own UI correlation ID;
             // it never rewrites or replies to the JSON-RPC request itself.

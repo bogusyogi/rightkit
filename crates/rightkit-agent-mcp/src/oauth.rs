@@ -161,10 +161,7 @@ impl McpOAuthTokens {
 
     /// The address to revoke the token at: the config's, only while that config also names the
     /// resource and token endpoint the token came from and lies on that endpoint's origin.
-    pub fn revocation_url<'a>(
-        &self,
-        oauth: &'a crate::types::McpOAuthConfig,
-    ) -> Option<&'a str> {
+    pub fn revocation_url<'a>(&self, oauth: &'a crate::types::McpOAuthConfig) -> Option<&'a str> {
         oauth.revocation_url.as_deref().filter(|url| {
             self.may_refresh_with(&oauth.resource, &oauth.token_url)
                 && same_origin(url, &oauth.token_url)
