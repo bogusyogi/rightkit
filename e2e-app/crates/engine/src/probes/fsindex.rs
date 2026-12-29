@@ -3,7 +3,9 @@
 //! Windows: the backend is Windows Search, which only sees folders the service indexes and has no change feed or
 //! hard-link/clone accounting, so the probe needs the scratch folder to be indexed.
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::time::Instant;
 
 use rightkit_fsindex::{Config, EntryKind, Hit, Index, SearchOptions};
 use serde_json::{json, Value};

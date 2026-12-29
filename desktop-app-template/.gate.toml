@@ -1,0 +1,15 @@
+include_go = false
+
+[workspace.qa-go]
+dir = "qa/go"
+kind = "go"
+toolchain = "go1.27.5"
+extra_reads = ["journeys.toml"]
+build = [
+  { cmd = "go build ./..." },
+  { systems = ["macos"], cmd = "go test -c -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/qa-engine\" ./engine", outputs = ["qa-engine{exe}"] },
+  { systems = ["macos"], cmd = "go test -c -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/qa-desktop\" ./desktop", outputs = ["qa-desktop{exe}"] },
+  { systems = ["windows"], cmd = "go test -c -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\qa-engine.exe\" ./engine", outputs = ["qa-engine{exe}"] },
+  { systems = ["windows"], cmd = "go test -c -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\qa-desktop.exe\" ./desktop", outputs = ["qa-desktop{exe}"] },
+]
+tests = ["go vet ./...", "go test ./..."]

@@ -87,7 +87,6 @@ rightkit-fs = { path = "../../../crates/rightkit-fs", features = ["fs", "lock", 
 rightkit-http = { path = "../../../crates/rightkit-http" }
 rightkit-license = { path = "../../../crates/rightkit-license", default-features = false, features = ["client"] }
 rightkit-logs = { path = "../../../crates/rightkit-logs" }
-rightkit-qa = { path = "../../../crates/rightkit-qa" }
 rightkit-tauri-shell = { path = "../../../crates/rightkit-tauri-shell" }
 
 [target.'cfg(target_os = "android")'.dependencies]

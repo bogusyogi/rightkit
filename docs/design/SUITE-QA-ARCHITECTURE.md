@@ -1,8 +1,8 @@
 # Suite QA Architecture: Thin Dev App, Agent-Tested, Owner-Released
 
-- **Status:** Locked owner direction, 2026-12-21. Canonical authority for desktop QA across all Orthic apps once validated by the HeardRight pilot.
+- **Status** — Shared desktop QA route locked on 2026-12-29. HeardRight is the first app pilot. App qualification is tracked separately.
 - **Decision authority:** Adrian.
-- **Scope:** Suite-wide across all Orthic owned desktop apps (**HeardRight, ViewRight, Pulse, CodeRight, MailRight**, and every future app). HeardRight is the first pilot; after HeardRight proves the design, it rolls out to all apps, the shared dev-only QA host package becomes a **mandatory RightKit package** (alongside `rightkit-agent-tools` / `right-ctl`), and this document becomes the binding authority across RightKit docs and enforcement.
+- **Scope** — All Orthic desktop apps. Each app owner migrates and qualifies their app. Follow [Running journeys](../RUNNING-JOURNEYS.md) for current commands.
 - **Supersedes:**
   - **ADR-0001 (external `rightkit-qa` runner):** Superseded because an external runner process cannot read app-owned macOS Keychain items (`SecAccessRef` ACLs), requires runner enrollment and Touch ID approval ceremony, and duplicates orchestration that belongs to the testing agent.
   - **ADR-0005 (in-production control service & owner pass):** Superseded because shipping an owner QA door inside production binaries forced P-256 chip keys, `linux-owner-key`, S8 switch exemptions, and banned `--rightkit-qa-credentials`—creating an unresolvable contradiction with macOS Keychain snapshotting.
@@ -35,7 +35,7 @@ Lock in **who owns what** rather than forcing premature abstractions:
 - **The app owns QA:** The tester drives the real app through a thin private entry point (`<app>-dev`) inside the app's existing workspace. Start with HeardRight. Extract shared door/session plumbing into a dev-only `rightkit-qa-host` crate **only when a second app needs the same plumbing**—at which point it becomes a **mandatory RightKit dev-only package** across the suite. Keep app-specific journeys, data handling, and recovery **inside each app**, not in the shared crate. Do **not** build a generic Keychain snapshot engine.
 - **`right-ctl qa open` admits the session; the tester judges it; the owner decides what ships:** Production signing, notarization, and publication on **every channel** (not just R2) refuse any build containing the private QA entry point. That is a packaging/distribution check, never a QA pass gate. If any journey or evidence helpers survive, **never** move them into `@rightkit/release`.
 
-### Current RightKit Inventory vs. Target State
+### Historical inventory before migration
 
 | Component Today | Where It Lives | What It Actually Does Today | Target State |
 |---|---|---|---|
@@ -143,7 +143,7 @@ Each QA session produces one human- and agent-readable report in the existing re
 
 ## 8. Deletion Ledger (Old Architecture to Retire)
 
-All deletions are **staged per app**—HeardRight proves the design first; shared legacy code is deleted only after its last consumer among **HeardRight, ViewRight, Pulse, CodeRight and MailRight** migrates off it (keeping the separate Linux K9/K12 ruling intact until separately replaced and qualified):
+Retire shared execution routes at the shared cutover. App owners remove local runners, pins and scripts as they migrate. Pending journal recovery must remain available without launching an app. A missing dev entry or incomplete recovery blocks that journey. Never fall back to installed software.
 
 1. **Delete `crates/rightkit-qa-driver`** (already deprecated and unpublished).
 2. **Delete the standalone `crates/rightkit-qa` runner product:** `[[bin]] rightkit-qa`, `[[bin]] right-ctl-pass`, runner enrollment (`rightkit.qa-runners/1`), Touch ID runner approval (`approve-runner --host`), and external `--credential-owner` launcher.
@@ -181,7 +181,7 @@ Using existing release qualification tests in isolation, prove:
 | Q-2 | Broken dev build restores local data poorly | Restore is hash-verified against the journalled pre-session snapshot; mismatches are reported prominently and block the next QA session until resolved. |
 | Q-3 | External side effects (cloud sync, license rotation, paid API calls, OS permissions) | Explicitly out of scope for local restore; require explicit owner approval before running and flag in QA reports. |
 | Q-4 | Local door admission scope | Opens only for the admitted `right-ctl qa open` session bound to app, process, and user (reusing the existing admission mechanism), closes on session end, and `<app>-dev` is hard-rejected at Mac notarization, Win prod signing, and every publication channel. |
-| Q-5 | Existing journeys across HeardRight, ViewRight, Pulse, CodeRight and MailRight need porting | Migrated one app at a time starting with HeardRight; each app keeps its current path until migrated. |
+| Q-5 | Existing journeys need migration | Start with HeardRight. Report unavailable journeys as blocked until each private entry is qualified. |
 | Q-6 | No automated step exercises the customer installer once release ignores QA | The report's customer-installer section (section 7); the owner decides what weight to give it. |
 
 ## 11. Change note
