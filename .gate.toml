@@ -740,6 +740,7 @@ extra_reads = [
   "crates/rightkit-signal-worker",
   "crates/rightkit-vault-sync-worker",
   "crates/rightkit-vault-sync-server",
+  "crates/rightkit-vault-sync-server-core",
   "crates/rightkit-vault-sync",
 ]
 build = [

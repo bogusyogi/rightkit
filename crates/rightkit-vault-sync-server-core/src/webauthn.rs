@@ -394,8 +394,8 @@ pub async fn verify_webauthn_assertion<V: Ed25519Verifier>(
     Ok(ok.then_some(counter))
 }
 
-#[cfg(test)]
-pub(crate) fn encode_der_p256(raw: &[u8; 64]) -> Vec<u8> {
+#[doc(hidden)]
+pub fn encode_der_p256(raw: &[u8; 64]) -> Vec<u8> {
     let (r_in, s_in) = raw.split_at(32);
     let encode_int = |bytes: &[u8]| -> Vec<u8> {
         let mut trimmed = bytes;
