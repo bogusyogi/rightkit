@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Accept Cloudflare Realtime's live `POST /realtime/turn_keys` HTTP 201 `"secret"` field (retaining `"apiToken"` as an alias).
+- Distinguish Cloudflare API JSON envelope result schema mismatches from non-JSON responses in `parse_cf_envelope_with_info`.
+
 ## 0.1.0
 
 - Initial release of `rightkit-cloudflare-setup`: shared direct Cloudflare multi-Worker setup crate over `rightkit-oauth` and `rightkit-http` (OAuth PKCE loopback + refresh, SHA-256 verified prebuilt bundles, D1/R2/Durable Objects migrations, in-place var updates, ownership tags, TURN key lifecycle, and free-plan guard).

@@ -704,7 +704,9 @@ impl CloudflareApiClient {
         #[derive(Deserialize)]
         struct RawCreatedTurn {
             uid: String,
-            #[serde(rename = "apiToken")]
+            /// Cloudflare's live `POST /realtime/turn_keys` (HTTP 201) returns `"secret"`;
+            /// accept `"apiToken"` as an alias for older schemas/mocks.
+            #[serde(rename = "secret", alias = "apiToken")]
             api_token: String,
         }
         let body = json!({ "name": key_name });
@@ -906,18 +908,22 @@ fn parse_cf_envelope_with_info<T: for<'de> Deserialize<'de>>(
     operation: &str,
 ) -> Result<(T, Option<CfResultInfo>), SetupError> {
     let status = resp.status;
-    let envelope: Option<CfEnvelope<T>> = serde_json::from_slice(&resp.body).ok();
+    let envelope: Option<CfEnvelope<Value>> = serde_json::from_slice(&resp.body).ok();
     let ok_http = (200..300).contains(&status);
 
     if let Some(env) = envelope {
         let cf_success = env.success.unwrap_or(ok_http);
         if ok_http && cf_success {
-            if let Some(result) = env.result {
-                return Ok((result, env.result_info));
-            }
-            if let Ok(null_val) = serde_json::from_value(Value::Null) {
-                return Ok((null_val, env.result_info));
-            }
+            let raw_result = env.result.unwrap_or(Value::Null);
+            let typed: T = serde_json::from_value(raw_result).map_err(|_| {
+                classify_cf_error(
+                    operation,
+                    status,
+                    None,
+                    format!("unexpected Cloudflare result shape (HTTP {status})"),
+                )
+            })?;
+            return Ok((typed, env.result_info));
         }
         let first_err = env.errors.as_deref().and_then(|list| list.first());
         let code = first_err.and_then(|e| e.code);
