@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "control",
-      "summary": "One control service in every Right app: a public door for product commands and an owner door for QA, opened only by an owner pass signed in this computer's security chip.; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "One control service in every Right app: a public door for product commands and an owner door for QA, opened only by the app's unpublished <app>-dev entry (right-ctl qa open).; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

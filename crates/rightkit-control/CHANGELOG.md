@@ -3,6 +3,7 @@
 ## 0.7.1
 
 - Documentation: the owner pass is retired and nothing makes one. The owner door opens only for an app's `<app>-dev` entry.
+- Changed: a refusal for want of an owner pass names the way that works, the app's `<app>-dev` entry with `right-ctl qa open`.
 
 ## 0.7.0
 
