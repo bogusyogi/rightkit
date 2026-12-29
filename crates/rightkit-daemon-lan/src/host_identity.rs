@@ -152,6 +152,24 @@ pub struct HostIdentityError {
     pub reason: HostIdentityReason,
 }
 
+impl HostIdentityError {
+    /// For the refusals `rightkit-daemon` decides itself.
+    #[doc(hidden)]
+    pub fn new(
+        expected: Vec<PathBuf>,
+        found_pid: Option<u32>,
+        found_executable: Option<PathBuf>,
+        reason: HostIdentityReason,
+    ) -> Self {
+        Self {
+            expected,
+            found_pid,
+            found_executable,
+            reason,
+        }
+    }
+}
+
 impl fmt::Display for HostIdentityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(

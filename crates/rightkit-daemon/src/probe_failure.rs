@@ -68,6 +68,9 @@ impl ProbeFailure {
             ConnectError::Service(e) if e.code == ERROR_TIMEOUT => ProbeFailure::Timeout("connect"),
             ConnectError::Service(e) => ProbeFailure::Connect { code: e.code },
             ConnectError::HostIdentity(_) => ProbeFailure::HostIdentity,
+            other => ProbeFailure::Connect {
+                code: other.into_service_error().code,
+            },
         }
     }
 }
