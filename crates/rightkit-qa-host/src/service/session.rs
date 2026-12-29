@@ -1,6 +1,7 @@
 use super::token;
 use super::OwnerSession;
 use rightkit_daemon::{CallContext, HostExpectation};
+use rightkit_roots::{Suite, SuiteError};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -10,6 +11,8 @@ pub struct Opened {
     pub window_label: Option<String>,
     /// Bound by explicit dev entry admission.
     pub tester: Option<HostExpectation>,
+    /// The suite folder of a private session, from the launch file and never from the environment.
+    pub suite: Option<PathBuf>,
 }
 
 static OPENED: OnceLock<Option<Opened>> = OnceLock::new();
@@ -80,6 +83,15 @@ fn engine_in(
     }
 }
 
+/// The suite folder this launch hosts its doors under. Only an admitted session that was opened with a folder of its own
+/// leaves the user's; any other launch, a shipped app's included, cannot.
+pub(super) fn suite(session: Option<&Opened>) -> Result<Suite, SuiteError> {
+    match session.and_then(|opened| opened.suite.as_ref()) {
+        Some(root) => Suite::at(root),
+        None => Suite::resolve(),
+    }
+}
+
 fn opened(launch: token::Launch) -> Opened {
     Opened {
         session: OwnerSession {
@@ -89,6 +101,7 @@ fn opened(launch: token::Launch) -> Opened {
         token: launch.token,
         window_label: launch.window_label,
         tester: None,
+        suite: launch.suite,
     }
 }
 
@@ -140,6 +153,24 @@ mod tests {
         assert!(run(Some(&root), Some(root.to_str().unwrap()))
             .is_err_and(|e| e.starts_with("no engine at ")));
         assert_eq!(run(Some(&root), Some(file)), Ok(here.clone()));
+    }
+
+    #[test]
+    fn a_session_hosts_under_its_own_folder_only_when_the_launch_file_names_one() {
+        let own = std::env::temp_dir();
+        let session =
+            |line: &str| token::parse(&format!("{}\n{line}", "a1".repeat(32))).map(opened);
+        let users = Suite::resolve().unwrap();
+        let private = session(&format!("suite={}\n", own.display())).unwrap();
+        assert_eq!(suite(Some(&private)).unwrap().root(), own);
+        std::env::set_var(SUITE_ROOT_ENV, &own);
+        assert_eq!(
+            suite(Some(&session("").unwrap())).unwrap().root(),
+            users.root()
+        );
+        assert_eq!(suite(None).unwrap().root(), users.root());
+        std::env::remove_var(SUITE_ROOT_ENV);
+        assert!(session("suite=relative\n").is_err());
     }
 
     // One test: the environment and the process-wide session are shared by every test here.

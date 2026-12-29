@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed: an admitted private session hosts its doors under the suite folder its launch file names. It used the user's own folder and met the installed app. Pair with right-ctl from rightkit-agent-tools 0.5.2. A shipped app, and any session without such a folder, still uses the user's own.
+
 ## 0.4.0
 
 - Own private session admission, owner verification, native controls and live-window tests.

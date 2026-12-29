@@ -297,6 +297,12 @@ fn open_log(path: &Path, flag: &str) -> std::io::Result<std::fs::File> {
     std::fs::File::create(path)
 }
 
+/// The suite folder of a private session: the one named with `--suite-root`, `None` when it is the user's own.
+fn private_suite(suite: &Suite) -> Result<Option<&Path>, ToolError> {
+    let users = Suite::resolve().map_err(|e| failed(format!("no suite folder: {e}")))?;
+    Ok((suite.root() != users.root()).then(|| suite.root()))
+}
+
 /// Starts the dev app detached and with no handle of ours but its log, which takes both its outputs. On Windows a plain spawn
 /// also hands down this program's own output pipe, so a caller that captures the output of
 /// `qa open` would wait until the dev app ends.
@@ -304,6 +310,7 @@ fn start_app(
     exe: &Path,
     flag: &str,
     token_file: &Path,
+    own_suite: Option<&Path>,
     log: std::fs::File,
 ) -> std::io::Result<OwnedChild> {
     let printed = log.try_clone()?;
@@ -312,6 +319,9 @@ fn start_app(
         .arg(flag)
         .env(TOKEN_ENV, token_file)
         .stdin(Stdio::null());
+    if let Some(root) = own_suite {
+        command.env("RIGHTKIT_SUITE_ROOT", root);
+    }
     #[cfg(not(windows))]
     {
         command.stdout(printed).stderr(log);
@@ -379,15 +389,18 @@ fn launch(
     let tester = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|e| failed(format!("cannot name this program: {e}")))?;
+    let own_suite = private_suite(suite)?;
+    let suite_line =
+        own_suite.map_or_else(String::new, |root| format!("suite={}\n", root.display()));
     let launch = format!(
-        "{token}\nhidden={hidden}\nmute=1\ntester={}\n",
+        "{token}\nhidden={hidden}\nmute=1\ntester={}\n{suite_line}",
         tester.display()
     );
     write_private_text(&token_file, &launch)
         .map_err(|e| failed(format!("cannot write the launch token: {e}")))?;
     let log = dir.join("app.log");
     let sink = open_log(&log, flag).map_err(|e| failed(format!("cannot open the log: {e}")))?;
-    let mut child = start_app(exe, flag, &token_file, sink)
+    let mut child = start_app(exe, flag, &token_file, own_suite, sink)
         .map_err(|e| failed(format!("cannot start {}: {e}", exe.display())))?;
     let started = NonZeroU32::new(child.id())
         .and_then(|pid| AdoptedIdentity::capture(pid).ok().flatten())
