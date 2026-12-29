@@ -511,8 +511,8 @@ impl VerifiedMemoryActor {
             return Err("verified actor fields contain invalid tokens".into());
         }
         Ok(Self {
-            actor,
-            authority,
+            actor: actor.into(),
+            authority: authority.into(),
             origin: origin.into(),
             session_id: session_id.into(),
             trace_id: trace_id.into(),
