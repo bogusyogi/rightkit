@@ -107,6 +107,22 @@ struct WindowsConfirmation {
 
 #[cfg(any(target_os = "windows", test))]
 impl WindowsConfirmation {
+    // Only a legacy terminal with an unknown outcome gets a new grace period.
+    // A successful UIA read cannot reset the platform clipboard deadline.
+    fn restore_deadline(
+        self,
+        posted: Instant,
+        now: Instant,
+        receipt_ms: u64,
+        legacy_grace_ms: u64,
+    ) -> Instant {
+        if self.platform {
+            posted + std::time::Duration::from_millis(receipt_ms)
+        } else {
+            now + std::time::Duration::from_millis(legacy_grace_ms)
+        }
+    }
+
     fn initial_wait(self, receipt_ms: u64, poll_ms: u64) -> std::time::Duration {
         windows_initial_wait(self.platform && !self.baseline, receipt_ms, poll_ms)
     }
@@ -2231,11 +2247,17 @@ pub fn insert_transcript_tracked(
             // Leave the staged contents alone unless a receipt arrives.
             let mut receipt_seen = receipt_seen;
             if await_late_receipt && !receipt_seen {
-                let late_deadline = Instant::now() + Duration::from_millis(host.config.late_receipt_wait_ms);
-                while Instant::now() < late_deadline
-                    && !restore_gate::is_superseded(generation)
-                {
-                    let late = promised.wait_for_receipt(Duration::from_millis(host.config.late_receipt_poll_ms));
+                let late_deadline = check.restore_deadline(
+                    paste_started, Instant::now(), host.config.paste_receipt_timeout_ms,
+                    host.config.late_receipt_wait_ms,
+                );
+                while !restore_gate::is_superseded(generation) {
+                    let remaining = late_deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    let poll = Duration::from_millis(host.config.late_receipt_poll_ms).min(remaining);
+                    let late = promised.wait_for_receipt(poll);
                     if late.observed() {
                         receipt_seen = true;
                         break;
@@ -2492,6 +2514,68 @@ pub fn write_clipboard_text(_text: &str) -> Result<(), CopyFallbackReason> {
 #[cfg(test)]
 mod confirmation_tests {
     use super::*;
+
+    #[test]
+    fn editor_proof_does_not_restart_the_posted_clipboard_budget() {
+        use std::time::Duration;
+        let editor = WindowsConfirmation {
+            platform: true,
+            baseline: true,
+            submit: true,
+        };
+        let posted = Instant::now();
+        let deadline = posted + Duration::from_millis(1500);
+        for spent in [0, 401, 1499, 1501] {
+            let now = posted + Duration::from_millis(spent);
+            assert_eq!(editor.restore_deadline(posted, now, 1500, 5000), deadline);
+        }
+        let legacy = WindowsConfirmation {
+            platform: false,
+            baseline: false,
+            submit: false,
+        };
+        assert_eq!(
+            legacy.restore_deadline(posted, deadline, 1500, 5000),
+            deadline + Duration::from_secs(5)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn editor_must_show_the_new_command_content_before_send() {
+        use rightkit_automation::desktop::uia_worker::{Rules, TextProof};
+        use rightkit_transcript_library::delivery::{
+            insertion_attributable, terminal_grid_insertion_attributable,
+            web_area_editor_is_bindable,
+        };
+        let rules = Rules {
+            collapse_line_break_runs: rightkit_automation::desktop::collapse_line_break_runs,
+            insertion_attributable,
+            terminal_grid_insertion_attributable,
+            web_area_editor_is_bindable,
+        };
+        let document = |s: &str| TextProof {
+            value: Some(String::new()),
+            document: Some(s.into()),
+            terminal_rows: None,
+            terminal_scope_runtime_id: None,
+            terminal_scope_native_window_handle: None,
+        };
+        let before = document("Draft: ");
+        let send = WindowsConfirmation {
+            platform: true,
+            baseline: true,
+            submit: true,
+        };
+        let needle = "Testing 1, 2, 3.";
+        for value in ["Draft: ", "Draft: Testing", "Draft: other text"] {
+            let proof = before.confirms(&document(value), needle, &rules);
+            assert!(send.finish(true, proof).is_err());
+        }
+        let proof = before.confirms(&document("Draft: Testing 1, 2, 3."), needle, &rules);
+        assert!(send.finish(true, proof).is_ok());
+        assert!(send.finish(false, proof).is_ok());
+    }
 
     #[test]
     fn dell_readable_editor_can_prove_one_paste_without_a_render_receipt() {
