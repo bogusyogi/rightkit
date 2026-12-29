@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,7 +38,7 @@ func (c *supervision) disconnect(config Config) {
 
 func (u *Suite) supervise(file string) error {
 	reset := os.Getenv(observation.ResetEnv)
-	if !filepath.IsAbs(file) || (reset != "verified" && reset != "restart") || u.config.Visible {
+	if !filepath.IsAbs(file) || (reset != "verified" && reset != "restart") || u.config.Visible && os.Getenv(observation.SurfaceEnv) != "native" {
 		return errors.New("invalid managed session settings")
 	}
 	if _, err := os.Lstat(file); !os.IsNotExist(err) {
@@ -51,7 +52,10 @@ func (u *Suite) supervise(file string) error {
 	if err != nil {
 		return errors.New("cannot identify right-ctl")
 	}
-	u.observation = &observation.Session{Schema: observation.Schema, App: u.config.App, WorkerPID: os.Getpid(), Reset: reset, AppSHA256: app, HelperSHA256: helper}
+	u.observation = &observation.Session{Schema: observation.Schema, App: u.config.App, WorkerPID: os.Getpid(), Reset: reset, AppSHA256: app, HelperSHA256: helper, Profile: u.config.profile()}
+	if u.observation.Beside, err = observation.Beside(u.config.AppExe); err != nil {
+		return errors.New("cannot identify the programs beside the private app")
+	}
 	if runtime.GOOS == "darwin" {
 		// A signature added after the build changes only app_sha256. An app this cannot read must match Gate's file exactly.
 		u.observation.AppCodeSHA256, _ = observation.CodeDigest(u.config.AppExe)
@@ -112,6 +116,17 @@ func (u *Suite) complete(file string) error {
 	if err != nil || helper != a.HelperSHA256 {
 		return errors.New("right-ctl changed during the session")
 	}
-	a.Close = u.last.closeState
-	return a.Write(file)
+	beside, err := observation.Beside(u.config.AppExe)
+	if err != nil || !maps.Equal(beside, a.Beside) {
+		return errors.New("a program beside the private app changed during the session")
+	}
+	a.HelpersEnded = u.last.helpers
+	a.Close, a.Restore, a.Phases.CloseMS = u.last.closeState, u.last.restoreState, u.last.closeTook.Milliseconds()
+	// The product is never started on data whose restore is unknown.
+	a.Reopen = observation.NotChecked
+	var reopened error
+	if a.Unqualified() == "" {
+		reopened = u.reopen()
+	}
+	return errors.Join(reopened, a.Write(file))
 }

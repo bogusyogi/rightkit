@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/bogusyogi/rightkit/qa/go/eventlog"
+	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
 	"github.com/bogusyogi/rightkit/qa/go/proc"
 )
 
@@ -67,15 +68,21 @@ type Config struct {
 	// CloseMargin, when set, closes the session this long before go test's -timeout would end the program, which closes
 	// nothing.
 	CloseMargin time.Duration
+	// Reopen starts the normal product on its restored data, reads something back that only that data can give, and quits it.
+	// A Suite under qa-journeys calls it after a verified restore, never for an isolated session. Without it the receipt says
+	// not-checked.
+	Reopen func(context.Context) error
 }
 
 // Session is one tester session. A failed step ends the test.
 type Session struct {
-	before     [32]byte
-	observed   bool
-	closeState string
-	pid        int
-	suite      *Suite
+	before                   [32]byte
+	observed                 bool
+	closeState, restoreState string
+	closeTook                time.Duration
+	helpers                  int
+	pid                      int
+	suite                    *Suite
 
 	t        testing.TB
 	config   Config
@@ -255,8 +262,8 @@ func (s *Session) launch() error {
 	if err := json.Unmarshal(opened, &report); err != nil {
 		return fmt.Errorf("read the report of qa open: %w", err)
 	}
-	if s.config.control != nil && (!report.Open || !report.Hidden || report.PID <= 0) {
-		return errors.New("expected a hidden private session with a process identity")
+	if s.config.control != nil && (!report.Open || report.Hidden == s.config.Visible || report.PID <= 0) {
+		return errors.New("expected a private session, hidden unless its journey is native, with a process identity")
 	}
 	s.pid = report.PID
 	s.log = report.Log
@@ -300,9 +307,32 @@ func (s *Session) Restart() {
 	s.t.Helper()
 	// Revoked first: a restart that fails part way must not leave an old Proof good.
 	s.Revoke()
-	if _, err := qa(s.config, "restart", nil, nil); err != nil {
+	if err := s.restart(); err != nil {
 		s.t.Fatal(err)
 	}
+}
+
+// restart starts the app again and notes its new process.
+func (s *Session) restart() error {
+	began := time.Now()
+	answer, err := qa(s.config, "restart", nil, nil)
+	if s.suite == nil || s.suite.observation == nil {
+		return err
+	}
+	a := s.suite.observation
+	a.Phases.RestartMS += time.Since(began).Milliseconds()
+	if err != nil {
+		return err
+	}
+	var report struct {
+		PID int `json:"pid"`
+	}
+	if json.Unmarshal(answer, &report) != nil || report.PID <= 0 {
+		return errors.New("the restarted app has no process identity")
+	}
+	s.pid = report.PID
+	a.Restarts = append(a.Restarts, report.PID)
+	return nil
 }
 
 // leftOver is how right-ctl refuses a close whose restore is verified while the app's helpers still run.
@@ -318,7 +348,7 @@ func (s *Session) Close() json.RawMessage {
 		s.t.Errorf("%v", err)
 		return report
 	}
-	s.t.Logf("closed: %s", s.closeState)
+	s.t.Logf("closed: restore %s", s.restoreState)
 	return report
 }
 
@@ -333,9 +363,15 @@ func (s *Session) finish() (json.RawMessage, error) {
 		}
 		c.owned = false
 	}
+	s.closeState, s.restoreState = observation.Unsuccessful, observation.Unsuccessful
+	began := time.Now()
 	report, err := qa(s.config, "close", nil, nil)
+	s.closeTook = time.Since(began)
 	if err != nil {
 		if left := leftOver.FindStringSubmatch(err.Error()); left != nil {
+			if s.config.Isolation == nil {
+				s.restoreState = observation.Verified
+			}
 			return nil, fmt.Errorf("restored, but still running: %s; end them, then close the session again", left[1])
 		}
 		return nil, fmt.Errorf("NOT RESTORED: %w", err)
