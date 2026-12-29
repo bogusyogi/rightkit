@@ -141,9 +141,8 @@ pub fn load_file_state(tx: &Connection, path: &str) -> rusqlite::Result<Option<F
     .optional()
 }
 
-/// Mirrors `updateFileState`: upsert one `file_state` row.
-/// One `file_state` row.
-pub struct FileStateRow<'a> {
+/// The columns one `file_state` upsert writes.
+pub struct FileStateWrite<'a> {
     pub path: &'a str,
     pub digest: &'a str,
     pub source_clock: i64,
@@ -153,8 +152,9 @@ pub struct FileStateRow<'a> {
     pub event_seq: Option<i64>,
 }
 
-pub fn update_file_state(tx: &Connection, row: FileStateRow<'_>) -> rusqlite::Result<()> {
-    let FileStateRow {
+/// Mirrors `updateFileState`: upsert one `file_state` row.
+pub fn update_file_state(tx: &Connection, row: FileStateWrite<'_>) -> rusqlite::Result<()> {
+    let FileStateWrite {
         path,
         digest,
         source_clock,

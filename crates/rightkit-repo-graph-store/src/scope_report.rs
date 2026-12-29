@@ -1,5 +1,7 @@
 //! The analysis scope as an answer reports it, with the skip counts the store holds.
-use crate::analysis_scope::{RepositoryExclude, SECRET_ALLOW_PATTERNS, SECRET_DENY_PATTERNS};
+use crate::analysis_scope::{
+    RepositoryExclude, REPOSITORY_EXCLUDE_FILE, SECRET_ALLOW_PATTERNS, SECRET_DENY_PATTERNS,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 

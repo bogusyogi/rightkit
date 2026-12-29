@@ -346,7 +346,7 @@ use crate::store_delta::{
     read_clock, read_manifest, read_source_observation, refresh_dependencies,
     refresh_manifest_counts, reseal_generation_identity_delta, root_digest_tx, select_fact_owners,
     set_clock, unresolve_edges_targeting, update_file_state, upsert_parsed_edge,
-    upsert_parsed_node, FactOwnerRow, FileStateRow,
+    upsert_parsed_node, FactOwnerRow, FileStateWrite,
 };
 use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
@@ -976,7 +976,7 @@ fn apply_file_delta_tx(
         }
         update_file_state(
             tx,
-            FileStateRow {
+            FileStateWrite {
                 path: &new_path,
                 digest: content_digest_value.as_deref().unwrap_or_default(),
                 source_clock: applied_clock,
@@ -1017,7 +1017,7 @@ fn apply_file_delta_tx(
         if !matches!(delta.event_kind, EventKind::Delete) {
             update_file_state(
                 tx,
-                FileStateRow {
+                FileStateWrite {
                     path: &new_path,
                     digest: content_digest_value.as_deref().unwrap_or_default(),
                     source_clock: applied_clock,
