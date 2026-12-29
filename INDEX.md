@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (310)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -282,7 +282,10 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-sys` | crates.io | 0.1.1 | 0.1.1 | ok | sys | Safe functions over small platform calls: tagged heap accounting, process and thread calls, console and stop signals, Windows windows, events and tokens, and macOS notifications, polling and permissions. |
 | `rightkit-sysmem` | crates.io | 0.1.1 | 0.1.1 | ok | sysmem | Safe API over the platform memory calls: return free allocator pages to the OS, read physical memory on Windows, and find a window's monitor colour profile. |
 | `rightkit-system-monitor` | crates.io | 0.3.7 | 0.3.7 | ok | system-monitor | Live system monitoring: CPU, memory pressure, hang-proof disk listing, per-process footprint/disk I/O/GPU rows, process groups and inspection, network counters, GPU temperature and drive health. |
-| `rightkit-tauri-shell` | crates.io | 0.10.0 | 0.10.0 | ok | desktop-shell | Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring. |
+| `rightkit-tauri-daemon-bridge` | crates.io | 0.1.0 | none recorded | never published |  | The Tauri side of a loopback daemon or resident engine: command policy, typed daemon calls, event forwarding, attach and companion tie. |
+| `rightkit-tauri-domain-bridges` | crates.io | 0.1.0 | none recorded | never published |  | Optional Tauri commands for one product domain each: Agent Room and vendor CLI accounts. |
+| `rightkit-tauri-shell` | crates.io | 0.10.1 | 0.10.0 | not yet published | desktop-shell | Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring. |
+| `rightkit-tauri-updater` | crates.io | 0.1.0 | none recorded | never published |  | Background update checks for Tauri apps: native scheduling around tauri-plugin-updater. |
 | `rightkit-terminal-ui` | crates.io | 0.3.0 | 0.3.0 | ok | terminal-ui | Terminal UI for agent sessions: ratatui chat transcript, composer, approvals, diffs and status widgets |
 | `rightkit-text-gate` | crates.io | 0.1.0 | 0.1.0 | ok | text-gate | Text gate over rightkit-review: versioned per-scope policy, claim citation and number rules, stored verdict records and one pass-or-refuse call for publishers. |
 | `rightkit-text-polish` | crates.io | 0.1.6 | 0.1.6 | ok | text-polish | Transcript polish: deterministic L0 cleanup (numbers, dates, inline edits, formatting, casing), spoken control and AI-transform command parsing, vocabulary replacements and learning. |
