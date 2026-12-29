@@ -1,7 +1,8 @@
 //! Safe Antigravity hook registration in `~/.gemini/config/hooks.json`.
 
-use std::path::Path;
-use std::path::PathBuf;
+use super::{Change, Harness};
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
 
 pub const PRODUCT: &str = "antigravity";
 

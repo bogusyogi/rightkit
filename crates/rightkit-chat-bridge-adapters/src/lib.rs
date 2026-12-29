@@ -12,8 +12,6 @@
 //! The host app installs a [`chat::brand::Brand`] and a `rightkit_app_host::AppHost` once at
 //! start; until then the bridge answers with neutral names and no state folder.
 
-pub use rightkit_chat_bridge_core::*;
-
 pub mod chat;
 
 pub mod claude_chats;

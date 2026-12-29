@@ -51,7 +51,6 @@ use super::codex_hook;
 pub use rightkit_chat_bridge_core::chat::deliver_claude::*;
 use serde_json::Value;
 use serde_json::json;
-use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;

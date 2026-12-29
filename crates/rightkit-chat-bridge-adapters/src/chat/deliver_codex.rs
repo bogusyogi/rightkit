@@ -95,7 +95,6 @@ use super::deliver_claude::shim;
 use super::store::Store;
 pub use rightkit_chat_bridge_core::chat::deliver_codex::*;
 use serde_json::Value;
-use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
 use std::time::Instant;
