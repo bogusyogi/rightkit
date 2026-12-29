@@ -1,4 +1,6 @@
-fn execution_workspace_record_path(
+use super::*;
+
+pub(super) fn execution_workspace_record_path(
     workspace_root: &std::path::Path,
     record: &ExecutionWorkspaceRecord,
 ) -> Result<PathBuf, String> {
@@ -17,7 +19,7 @@ fn execution_workspace_record_path(
     Ok(path)
 }
 
-fn load_execution_backend_settings(
+pub(super) fn load_execution_backend_settings(
     workspace_root: &std::path::Path,
 ) -> Result<Option<ExecutionBackendDefaultsRecord>, ExecutionError> {
     let path = execution_backend_default_store_path(workspace_root);
@@ -31,7 +33,9 @@ fn load_execution_backend_settings(
     Ok(Some(record))
 }
 
-fn default_execution_backend_settings(default_backend: &str) -> ExecutionBackendDefaultsRecord {
+pub(super) fn default_execution_backend_settings(
+    default_backend: &str,
+) -> ExecutionBackendDefaultsRecord {
     ExecutionBackendDefaultsRecord {
         default_backend: default_backend.to_string(),
         backend_overrides: Vec::new(),
@@ -40,7 +44,7 @@ fn default_execution_backend_settings(default_backend: &str) -> ExecutionBackend
     }
 }
 
-fn validate_resource_limits(
+pub(super) fn validate_resource_limits(
     limits: &rightkit_sandbox::execution::ResourceLimits,
 ) -> Result<(), ExecutionError> {
     if limits.cpu == Some(0) || limits.memory_mb == Some(0) || limits.disk_mb == Some(0) {
@@ -51,7 +55,7 @@ fn validate_resource_limits(
     Ok(())
 }
 
-fn validate_network_profile(
+pub(super) fn validate_network_profile(
     registry: &rightkit_sandbox::execution::ExecutionBackendRegistry,
     network_profile: Option<&Option<String>>,
 ) -> Result<(), ExecutionError> {
@@ -72,7 +76,7 @@ fn validate_network_profile(
     Err(ExecutionError::bad_request("unknown network profile"))
 }
 
-fn upsert_execution_network_profile_override(
+pub(super) fn upsert_execution_network_profile_override(
     record: &mut ExecutionBackendDefaultsRecord,
     profile: rightkit_sandbox::execution::NetworkProfile,
 ) {
@@ -87,7 +91,7 @@ fn upsert_execution_network_profile_override(
     record.network_profile_overrides.push(profile);
 }
 
-fn clean_network_profile_id(value: &str) -> Result<String, ExecutionError> {
+pub(super) fn clean_network_profile_id(value: &str) -> Result<String, ExecutionError> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(ExecutionError::bad_request(
@@ -105,7 +109,9 @@ fn clean_network_profile_id(value: &str) -> Result<String, ExecutionError> {
     Ok(trimmed.to_string())
 }
 
-fn normalize_network_profile_hosts(values: Vec<String>) -> Result<Vec<String>, ExecutionError> {
+pub(super) fn normalize_network_profile_hosts(
+    values: Vec<String>,
+) -> Result<Vec<String>, ExecutionError> {
     let mut hosts = Vec::new();
     for value in values {
         let host = value.trim();
@@ -128,7 +134,7 @@ fn normalize_network_profile_hosts(values: Vec<String>) -> Result<Vec<String>, E
     Ok(hosts)
 }
 
-fn upsert_execution_backend_override(
+pub(super) fn upsert_execution_backend_override(
     record: &mut ExecutionBackendDefaultsRecord,
     backend_id: &str,
     request: &UpdateExecutionBackendRequest,
@@ -162,14 +168,14 @@ fn upsert_execution_backend_override(
         });
 }
 
-fn normalize_network_profile(network_profile: Option<String>) -> Option<String> {
+pub(super) fn normalize_network_profile(network_profile: Option<String>) -> Option<String> {
     network_profile.and_then(|value| {
         let trimmed = value.trim().to_string();
         (!trimmed.is_empty()).then_some(trimmed)
     })
 }
 
-fn save_execution_backend_settings(
+pub(super) fn save_execution_backend_settings(
     workspace_root: &std::path::Path,
     record: &ExecutionBackendDefaultsRecord,
 ) -> Result<(), ExecutionError> {

@@ -16,42 +16,44 @@
 // version we ship to. The const-eval path here proves the manifest is well
 // sized; the test proves it is well named.
 
-#[path = "endpoints/group_01.rs"]
-mod group_01;
-#[path = "endpoints/group_02.rs"]
-mod group_02;
-#[path = "endpoints/group_03.rs"]
-mod group_03;
-#[path = "endpoints/group_04.rs"]
-mod group_04;
-#[path = "endpoints/group_05.rs"]
-mod group_05;
-#[path = "endpoints/group_06.rs"]
-mod group_06;
-#[path = "endpoints/group_07.rs"]
-mod group_07;
-#[path = "endpoints/group_08.rs"]
-mod group_08;
-#[path = "endpoints/group_09.rs"]
-mod group_09;
-#[path = "endpoints/group_10.rs"]
-mod group_10;
-#[path = "endpoints/group_11_run_changes.rs"]
-mod group_11;
-#[path = "endpoints/group_12_desktop.rs"]
-mod group_12;
-#[path = "endpoints/group_13_drivers.rs"]
-mod group_13;
-#[path = "endpoints/group_14_inference.rs"]
-mod group_14;
-#[path = "endpoints/group_15_cloud.rs"]
-mod group_15;
-#[path = "endpoints/group_16_optional.rs"]
-mod group_16;
-#[path = "endpoints/group_17_served.rs"]
-mod group_17;
+use super::*;
 
-const EMPTY_API_ENDPOINT: ApiEndpoint = ApiEndpoint {
+#[path = "endpoints/group_01.rs"]
+pub(super) mod group_01;
+#[path = "endpoints/group_02.rs"]
+pub(super) mod group_02;
+#[path = "endpoints/group_03.rs"]
+pub(super) mod group_03;
+#[path = "endpoints/group_04.rs"]
+pub(super) mod group_04;
+#[path = "endpoints/group_05.rs"]
+pub(super) mod group_05;
+#[path = "endpoints/group_06.rs"]
+pub(super) mod group_06;
+#[path = "endpoints/group_07.rs"]
+pub(super) mod group_07;
+#[path = "endpoints/group_08.rs"]
+pub(super) mod group_08;
+#[path = "endpoints/group_09.rs"]
+pub(super) mod group_09;
+#[path = "endpoints/group_10.rs"]
+pub(super) mod group_10;
+#[path = "endpoints/group_11_run_changes.rs"]
+pub(super) mod group_11;
+#[path = "endpoints/group_12_desktop.rs"]
+pub(super) mod group_12;
+#[path = "endpoints/group_13_drivers.rs"]
+pub(super) mod group_13;
+#[path = "endpoints/group_14_inference.rs"]
+pub(super) mod group_14;
+#[path = "endpoints/group_15_cloud.rs"]
+pub(super) mod group_15;
+#[path = "endpoints/group_16_optional.rs"]
+pub(super) mod group_16;
+#[path = "endpoints/group_17_served.rs"]
+pub(super) mod group_17;
+
+pub(super) const EMPTY_API_ENDPOINT: ApiEndpoint = ApiEndpoint {
     method: "",
     path: "",
     summary: "",
@@ -62,7 +64,7 @@ const EMPTY_API_ENDPOINT: ApiEndpoint = ApiEndpoint {
 /// automatically resizes the manifest — there is no separate integer to keep
 /// in sync. The sum is a `const` expression, not a `pub` constant, so callers
 /// always go through the typed slice below.
-const DAEMON_API_ENDPOINT_COUNT: usize = const {
+pub(super) const DAEMON_API_ENDPOINT_COUNT: usize = const {
     group_01::ENDPOINT_GROUP_01.len()
         + group_02::ENDPOINT_GROUP_02.len()
         + group_03::ENDPOINT_GROUP_03.len()
@@ -84,14 +86,14 @@ const DAEMON_API_ENDPOINT_COUNT: usize = const {
 /// Endpoints concatenated in group order. Group order is observable from the
 /// public contract (the `endpoints` array in `GET /api/contract`); reordering
 /// groups is a contract change and must be intentional.
-static DAEMON_API_ENDPOINT_ARRAY: [ApiEndpoint; DAEMON_API_ENDPOINT_COUNT] =
+pub(super) static DAEMON_API_ENDPOINT_ARRAY: [ApiEndpoint; DAEMON_API_ENDPOINT_COUNT] =
     build_daemon_api_endpoints();
 
 pub(crate) const DAEMON_API_ENDPOINTS: &[ApiEndpoint] = &DAEMON_API_ENDPOINT_ARRAY;
 
 /// Put `group` into `list` right before the endpoint `anchor` (method, path), or at the end when
 /// the anchor is not there.
-fn insert_endpoints_before(
+pub(super) fn insert_endpoints_before(
     list: &mut Vec<ApiEndpoint>,
     anchor: (&str, &str),
     group: &[ApiEndpoint],
@@ -141,7 +143,7 @@ pub(crate) fn mounts_workflows(state: &DaemonState) -> bool {
 
 /// [`daemon_api_endpoints`], without the workflow router's routes on a daemon that did not mount
 /// it (rightkit#2385).
-fn mounted_api_endpoints(workflows: bool) -> &'static [ApiEndpoint] {
+pub(super) fn mounted_api_endpoints(workflows: bool) -> &'static [ApiEndpoint] {
     static WITHOUT_WORKFLOWS: std::sync::OnceLock<Vec<ApiEndpoint>> = std::sync::OnceLock::new();
     if workflows {
         return daemon_api_endpoints();
@@ -157,12 +159,12 @@ fn mounted_api_endpoints(workflows: bool) -> &'static [ApiEndpoint] {
 /// a host can turn off. The list is `data/option-gated-routes.json`, the file that also names the
 /// routes [`crate::api_router::build_router`] mounts under each option (see
 /// `option_gated_routes.rs`), so the two cannot drift.
-fn removed_by_options(endpoint: &ApiEndpoint) -> bool {
+pub(super) fn removed_by_options(endpoint: &ApiEndpoint) -> bool {
     crate::option_gated_routes::removed_by_options(endpoint.method, endpoint.path)
 }
 
 /// Whether only the workflow router (`api_workflows::build_router`) serves `path`.
-fn workflow_router_path(path: &str) -> bool {
+pub(super) fn workflow_router_path(path: &str) -> bool {
     path.starts_with("/workflow")
         || path == "/runs"
         || path.starts_with("/runs/")
@@ -186,7 +188,7 @@ pub(crate) fn declared_endpoints() -> Vec<ApiEndpoint> {
     list
 }
 
-const fn copy_endpoint_group<const N: usize, const M: usize>(
+pub(super) const fn copy_endpoint_group<const N: usize, const M: usize>(
     mut endpoints: [ApiEndpoint; N],
     group: [ApiEndpoint; M],
     offset: usize,
@@ -199,7 +201,7 @@ const fn copy_endpoint_group<const N: usize, const M: usize>(
     endpoints
 }
 
-const fn build_daemon_api_endpoints() -> [ApiEndpoint; DAEMON_API_ENDPOINT_COUNT] {
+pub(super) const fn build_daemon_api_endpoints() -> [ApiEndpoint; DAEMON_API_ENDPOINT_COUNT] {
     // Offsets are derived from the prefix sums of group sizes. The previous
     // hand-typed offsets (0, 28, 61, 89, 117, 148, 176, 204, 225, 233) drifted
     // when endpoints were added/removed; this sum chain makes every offset a

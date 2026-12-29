@@ -1,32 +1,34 @@
+use super::*;
+
 #[derive(Debug)]
-struct ExecutionError {
-    status: StatusCode,
-    message: String,
+pub(super) struct ExecutionError {
+    pub(super) status: StatusCode,
+    pub(super) message: String,
 }
 
 impl ExecutionError {
-    fn bad_request(message: impl Into<String>) -> Self {
+    pub(super) fn bad_request(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
             message: message.into(),
         }
     }
 
-    fn not_found(message: impl Into<String>) -> Self {
+    pub(super) fn not_found(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::NOT_FOUND,
             message: message.into(),
         }
     }
 
-    fn conflict(message: impl Into<String>) -> Self {
+    pub(super) fn conflict(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::CONFLICT,
             message: message.into(),
         }
     }
 
-    fn internal(message: impl Into<String>) -> Self {
+    pub(super) fn internal(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: message.into(),
@@ -34,21 +36,23 @@ impl ExecutionError {
     }
 }
 
-fn enforce_execution_trusted_source_authority(headers: &HeaderMap) -> Result<(), ExecutionError> {
+pub(super) fn enforce_execution_trusted_source_authority(
+    headers: &HeaderMap,
+) -> Result<(), ExecutionError> {
     enforce_trusted_source_authority(headers).map_err(|status| ExecutionError {
         status,
         message: "source is not authorized for execution control-plane mutations".to_string(),
     })
 }
 
-fn enforce_execution_backend_license(state: &DaemonState) -> Result<(), ExecutionError> {
+pub(super) fn enforce_execution_backend_license(state: &DaemonState) -> Result<(), ExecutionError> {
     require_license_feature(state, "execution_backends").map_err(|status| ExecutionError {
         status,
         message: "execution backends require a Pro license".to_string(),
     })
 }
 
-fn allows_free_terminal_control(process: &ExecutionProcessRow) -> bool {
+pub(super) fn allows_free_terminal_control(process: &ExecutionProcessRow) -> bool {
     process.kind == "terminalSession" && process.backend_id == "local"
 }
 
@@ -62,37 +66,37 @@ impl IntoResponse for ExecutionError {
     }
 }
 
-fn execution_workspace_root(query: &ExecutionWorkspaceQuery) -> PathBuf {
+pub(super) fn execution_workspace_root(query: &ExecutionWorkspaceQuery) -> PathBuf {
     optional_workspace_root(query.workspace_root.as_deref())
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
-fn optional_workspace_root(value: Option<&str>) -> Option<PathBuf> {
+pub(super) fn optional_workspace_root(value: Option<&str>) -> Option<PathBuf> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
-fn execution_workspace_store_path(workspace_root: &std::path::Path) -> PathBuf {
+pub(super) fn execution_workspace_store_path(workspace_root: &std::path::Path) -> PathBuf {
     workspace_root
         .join(rightkit_agent_config::state_dir_name())
         .join("execution-workspaces.json")
 }
 
-fn execution_backend_default_store_path(workspace_root: &std::path::Path) -> PathBuf {
+pub(super) fn execution_backend_default_store_path(workspace_root: &std::path::Path) -> PathBuf {
     workspace_root
         .join(rightkit_agent_config::state_dir_name())
         .join("execution-backends.json")
 }
 
-fn execution_process_store_path(workspace_root: &std::path::Path) -> PathBuf {
+pub(super) fn execution_process_store_path(workspace_root: &std::path::Path) -> PathBuf {
     workspace_root
         .join(rightkit_agent_config::state_dir_name())
         .join("execution-processes.json")
 }
 
-fn apply_execution_backend_default_override(
+pub(super) fn apply_execution_backend_default_override(
     workspace_root: &std::path::Path,
     registry: &mut rightkit_sandbox::execution::ExecutionBackendRegistry,
 ) -> Result<(), ExecutionError> {

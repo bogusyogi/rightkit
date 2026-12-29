@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn command_skills(state: &DaemonState) -> CommandResult {
     command_ok(render_skills_command(&state.skill_dirs))
 }
@@ -56,7 +58,7 @@ pub(crate) async fn command_plugins(
 /// `/plugins ui [slot-id]`: the TUI surface of the `uiSlots` a plugin declares. Bare lists the
 /// slots of every enabled plugin; an id shows that slot's title and, when it names a command,
 /// the text the command produces (run like any plugin command, in the session's workspace).
-async fn command_plugin_ui(
+pub(super) async fn command_plugin_ui(
     state: &crate::api::DaemonState,
     slot_id: Option<&str>,
     session_id: Option<&str>,
@@ -211,7 +213,7 @@ pub(crate) async fn command_terminal_bench(
     }
 }
 
-fn command_terminal_bench_tasks() -> CommandResult {
+pub(super) fn command_terminal_bench_tasks() -> CommandResult {
     let tasks = rightkit_agent_orchestration::coding::TbenchCatalog::all_tasks();
     let mut output = format!(
         "**{} Internal Tasks:** {} available\nSuite: {}",

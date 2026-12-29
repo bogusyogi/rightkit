@@ -1,4 +1,6 @@
-async fn update_schedule_timezone_handler(
+use super::*;
+
+pub(super) async fn update_schedule_timezone_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -36,7 +38,7 @@ async fn update_schedule_timezone_handler(
     })))
 }
 
-async fn run_schedule_now_handler(
+pub(super) async fn run_schedule_now_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -74,7 +76,7 @@ async fn run_schedule_now_handler(
         .map_err(|s| message(s, "the scheduled run could not be submitted".into()))
 }
 
-async fn run_schedule_now_inner(
+pub(super) async fn run_schedule_now_inner(
     state: &DaemonState,
     root: &std::path::Path,
     id: String,
@@ -136,7 +138,7 @@ async fn run_schedule_now_inner(
     })))
 }
 
-async fn pause_schedule_handler(
+pub(super) async fn pause_schedule_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -147,7 +149,7 @@ async fn pause_schedule_handler(
     update_schedule_paused(&state, id, q, true)
 }
 
-async fn resume_schedule_handler(
+pub(super) async fn resume_schedule_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -158,7 +160,7 @@ async fn resume_schedule_handler(
     update_schedule_paused(&state, id, q, false)
 }
 
-fn update_schedule_paused(
+pub(super) fn update_schedule_paused(
     state: &DaemonState,
     id: String,
     q: ScheduleWorkspaceQuery,
@@ -208,7 +210,7 @@ pub(crate) fn schedule_entry_json(entry: &ScheduleEntry) -> serde_json::Value {
     })
 }
 
-fn schedule_patch_changed_fields(req: &PatchScheduleRequest) -> Vec<&'static str> {
+pub(super) fn schedule_patch_changed_fields(req: &PatchScheduleRequest) -> Vec<&'static str> {
     let mut fields = Vec::new();
     if req.cron_expr.is_some() {
         fields.push("cronExpr");
@@ -249,7 +251,7 @@ fn schedule_patch_changed_fields(req: &PatchScheduleRequest) -> Vec<&'static str
     fields
 }
 
-fn schedule_admin_audit_details(
+pub(super) fn schedule_admin_audit_details(
     entry: &ScheduleEntry,
     extra: Option<serde_json::Value>,
 ) -> serde_json::Value {
@@ -282,7 +284,7 @@ fn schedule_admin_audit_details(
     details
 }
 
-fn record_schedule_admin_audit(
+pub(super) fn record_schedule_admin_audit(
     root: &FsPath,
     schedule_id: &str,
     action: &str,

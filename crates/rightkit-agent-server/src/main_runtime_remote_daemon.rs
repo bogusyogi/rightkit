@@ -1,4 +1,6 @@
-async fn cli_remote_smoke(
+use super::*;
+
+pub(super) async fn cli_remote_smoke(
     timeout_seconds: u64,
     poll_interval_seconds: u64,
     require_chat: bool,
@@ -71,7 +73,7 @@ async fn cli_remote_smoke(
     }
 }
 
-fn telegram_live_smoke_payload(
+pub(super) fn telegram_live_smoke_payload(
     test_payload: &serde_json::Value,
     require_chat: bool,
     timed_out: bool,
@@ -128,7 +130,7 @@ fn telegram_live_smoke_payload(
     })
 }
 
-fn telegram_live_smoke_next_steps(
+pub(super) fn telegram_live_smoke_next_steps(
     readiness_passed: bool,
     chat_passed: bool,
     telegram_token_configured: bool,
@@ -178,7 +180,7 @@ fn telegram_live_smoke_next_steps(
     ]
 }
 
-async fn daemon_remote_json(label: &str, path: &str) -> i32 {
+pub(super) async fn daemon_remote_json(label: &str, path: &str) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -209,7 +211,7 @@ async fn daemon_remote_json(label: &str, path: &str) -> i32 {
     }
 }
 
-fn print_json_value(value: serde_json::Value) {
+pub(super) fn print_json_value(value: serde_json::Value) {
     println!(
         "{}",
         serde_json::to_string_pretty(&value).unwrap_or_default()

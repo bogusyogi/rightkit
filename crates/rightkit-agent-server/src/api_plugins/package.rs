@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn plugin_source_sha256(source_path: &FsPath) -> Result<String, String> {
     let source = source_path
         .canonicalize()
@@ -26,7 +28,10 @@ pub(crate) fn plugin_source_sha256(source_path: &FsPath) -> Result<String, Strin
     Ok(hasher.finalize())
 }
 
-fn collect_plugin_source_files(dir: &FsPath, files: &mut Vec<PathBuf>) -> Result<(), String> {
+pub(super) fn collect_plugin_source_files(
+    dir: &FsPath,
+    files: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
@@ -100,7 +105,7 @@ fn unpack_plugin_entries(bytes: &[u8], destination: &FsPath) -> Result<(), Strin
     Ok(())
 }
 
-fn find_packaged_plugin_root(destination: &FsPath) -> Result<PathBuf, String> {
+pub(super) fn find_packaged_plugin_root(destination: &FsPath) -> Result<PathBuf, String> {
     if destination.join("plugin.json").exists() {
         return Ok(destination.to_path_buf());
     }

@@ -1,3 +1,5 @@
+use super::*;
+
 /// The headless exit classes (headless-cli.md section 2.5, R9). The process
 /// exit is one of the suite codes 0 to 3; the cause is the stable
 /// `error.code` string, which is fixed per contract version.
@@ -125,7 +127,7 @@ pub(crate) fn run_exit_code_for_event(
     }
 }
 
-fn run_exit_code_from_failure_kind(kind: &str, error: &str) -> RunExitCode {
+pub(super) fn run_exit_code_from_failure_kind(kind: &str, error: &str) -> RunExitCode {
     match kind {
         "auth" => RunExitCode::ProviderAuthFailure,
         "permission" => RunExitCode::ToolDenied,

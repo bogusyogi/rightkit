@@ -1,3 +1,5 @@
+use super::*;
+
 pub async fn fire_schedule_by_id(
     state: &DaemonState,
     root: &Path,
@@ -18,7 +20,10 @@ pub async fn fire_schedule_by_id(
     Ok(())
 }
 
-fn scheduled_prompt(entry: &ScheduleEntry, rendered_recipe_prompt: Option<&str>) -> String {
+pub(super) fn scheduled_prompt(
+    entry: &ScheduleEntry,
+    rendered_recipe_prompt: Option<&str>,
+) -> String {
     let mut lines = vec![
         format!("[Scheduled prompt: {}]", entry.id),
         format!("Cron: {}", entry.cron_expr),
@@ -82,7 +87,7 @@ fn scheduled_prompt(entry: &ScheduleEntry, rendered_recipe_prompt: Option<&str>)
     lines.join("\n")
 }
 
-fn clean_skill_ids(skills: &[String]) -> Vec<String> {
+pub(super) fn clean_skill_ids(skills: &[String]) -> Vec<String> {
     let mut cleaned = Vec::new();
     for skill in skills {
         let skill = skill.trim();
@@ -93,7 +98,7 @@ fn clean_skill_ids(skills: &[String]) -> Vec<String> {
     cleaned
 }
 
-fn clean_optional_string(value: Option<&str>) -> Option<String> {
+pub(super) fn clean_optional_string(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -102,15 +107,15 @@ fn clean_optional_string(value: Option<&str>) -> Option<String> {
 
 /// One scheduled-job span: the middleware phase and status it records, the span it nests under,
 /// the message shown with it, and the extra attributes merged into it.
-struct ScheduledJobSpan<'a> {
-    phase: MiddlewarePhase,
-    status: &'a str,
-    parent_id: Option<&'a str>,
-    message: Option<&'a str>,
-    extra: serde_json::Value,
+pub(super) struct ScheduledJobSpan<'a> {
+    pub(super) phase: MiddlewarePhase,
+    pub(super) status: &'a str,
+    pub(super) parent_id: Option<&'a str>,
+    pub(super) message: Option<&'a str>,
+    pub(super) extra: serde_json::Value,
 }
 
-fn record_scheduled_job_span(
+pub(super) fn record_scheduled_job_span(
     state: &DaemonState,
     session_id: &str,
     root: &Path,
@@ -179,7 +184,10 @@ fn record_scheduled_job_span(
     Some(id)
 }
 
-fn merge_json_objects(mut base: serde_json::Value, extra: serde_json::Value) -> serde_json::Value {
+pub(super) fn merge_json_objects(
+    mut base: serde_json::Value,
+    extra: serde_json::Value,
+) -> serde_json::Value {
     if let (Some(base), Some(extra)) = (base.as_object_mut(), extra.as_object()) {
         for (key, value) in extra {
             base.insert(key.clone(), value.clone());
@@ -188,7 +196,7 @@ fn merge_json_objects(mut base: serde_json::Value, extra: serde_json::Value) -> 
     base
 }
 
-fn schedule_phase_key(phase: MiddlewarePhase) -> &'static str {
+pub(super) fn schedule_phase_key(phase: MiddlewarePhase) -> &'static str {
     match phase {
         MiddlewarePhase::ScheduledJobStart => "scheduledJobStart",
         MiddlewarePhase::ScheduledJobEnd => "scheduledJobEnd",
@@ -196,7 +204,7 @@ fn schedule_phase_key(phase: MiddlewarePhase) -> &'static str {
     }
 }
 
-pub(super) fn record_schedule_failure(
+pub(in super::super) fn record_schedule_failure(
     root: &Path,
     entry: &ScheduleEntry,
     session_id: &str,
@@ -228,7 +236,7 @@ pub(super) fn record_schedule_failure(
     }
 }
 
-pub(super) fn schedule_run_event(
+pub(in super::super) fn schedule_run_event(
     entry: &ScheduleEntry,
     epoch_minute: i64,
     status: &str,
@@ -269,11 +277,11 @@ pub(super) fn schedule_run_event(
     }
 }
 
-pub(super) fn mark_local_execution_resolved(event: &mut ScheduleRunEvent) {
+pub(in super::super) fn mark_local_execution_resolved(event: &mut ScheduleRunEvent) {
     event.resolved_execution_backend = Some("local".to_string());
 }
 
-fn apply_script_only_execution_audit(
+pub(super) fn apply_script_only_execution_audit(
     event: &mut ScheduleRunEvent,
     audit: ScriptOnlyExecutionAudit,
 ) {
@@ -285,7 +293,7 @@ fn apply_script_only_execution_audit(
     event.resource_limits = audit.resource_limits;
 }
 
-pub(super) fn sanitize_id(id: &str) -> String {
+pub(in super::super) fn sanitize_id(id: &str) -> String {
     id.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()

@@ -1,4 +1,6 @@
-async fn daemon_export(session_id: &str, as_json: bool) -> i32 {
+use super::*;
+
+pub(super) async fn daemon_export(session_id: &str, as_json: bool) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -51,7 +53,7 @@ async fn daemon_export(session_id: &str, as_json: bool) -> i32 {
     0
 }
 
-async fn daemon_review_findings(session_id: &str, as_json: bool) -> i32 {
+pub(super) async fn daemon_review_findings(session_id: &str, as_json: bool) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -131,7 +133,10 @@ async fn daemon_review_findings(session_id: &str, as_json: bool) -> i32 {
     0
 }
 
-fn review_findings_body(session_id: &str, findings: Vec<serde_json::Value>) -> serde_json::Value {
+pub(super) fn review_findings_body(
+    session_id: &str,
+    findings: Vec<serde_json::Value>,
+) -> serde_json::Value {
     serde_json::json!({
         "schema_version": crate::host_identity::schema("cli.review_findings.v1"),
         "sessionId": session_id,
@@ -141,7 +146,7 @@ fn review_findings_body(session_id: &str, findings: Vec<serde_json::Value>) -> s
     })
 }
 
-fn render_review_findings_markdown(body: &serde_json::Value) -> String {
+pub(super) fn render_review_findings_markdown(body: &serde_json::Value) -> String {
     let session_id = body["sessionId"].as_str().unwrap_or("");
     let findings = body["findings"].as_array().cloned().unwrap_or_default();
     if findings.is_empty() {
@@ -166,7 +171,7 @@ fn render_review_findings_markdown(body: &serde_json::Value) -> String {
     out
 }
 
-fn render_cli_transcript_markdown(
+pub(super) fn render_cli_transcript_markdown(
     session_id: &str,
     messages: &serde_json::Value,
     message_count: usize,
@@ -206,7 +211,10 @@ fn render_cli_transcript_markdown(
 }
 
 /// POST to the daemon and return the raw JSON response (no pretty-print).
-async fn daemon_post_raw(path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+pub(super) async fn daemon_post_raw(
+    path: &str,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let (base_url, token) = crate::cli_presence::resolve_daemon_or_autostart()
         .await
         .ok_or_else(no_daemon_message)?;

@@ -21,7 +21,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// Writes `bytes` to the state file at `path` (see the module notes for symlinks and hard links).
-pub(crate) fn write_store_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_store_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = link_target(path)?;
     if hard_linked(&target) {
         return write_in_place(&target, bytes);
@@ -38,7 +38,7 @@ const STORE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// The lock also excludes other threads of this process and is not reentrant: `update` must not
 /// take it again. It is held only for the file work. A lock still busy after
 /// [`STORE_LOCK_WAIT`] is an error for the caller, never a skipped write.
-pub(crate) fn with_store_lock<T>(
+pub fn with_store_lock<T>(
     path: &Path,
     label: &str,
     update: impl FnOnce() -> T,
@@ -48,7 +48,7 @@ pub(crate) fn with_store_lock<T>(
 }
 
 /// The lock of [`with_store_lock`], held until the returned value is dropped.
-pub(crate) fn lock_store(path: &Path, label: &str) -> Result<rightkit_fs::lock::FileLock, String> {
+pub fn lock_store(path: &Path, label: &str) -> Result<rightkit_fs::lock::FileLock, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -89,7 +89,7 @@ fn remember_shared_store_base(path: &Path, base: Option<serde_json::Value>) {
 /// [`load_or_set_aside`] for a store that several processes of the host write (see
 /// [`write_shared_store`]): also remembers what was read, so a later save can tell what this
 /// process changed.
-pub(crate) fn load_shared_store<T>(path: &Path) -> Option<T>
+pub fn load_shared_store<T>(path: &Path) -> Option<T>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
 {
@@ -116,7 +116,7 @@ where
 /// A file that no longer parses is set aside first, as at load. A lock still busy after
 /// [`STORE_LOCK_WAIT`], a file that cannot be read and changes that cannot be merged are errors, and
 /// nothing is written.
-pub(crate) fn write_shared_store<T>(path: &Path, label: &str, value: &T) -> Result<(), String>
+pub fn write_shared_store<T>(path: &Path, label: &str, value: &T) -> Result<(), String>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
 {
@@ -370,7 +370,7 @@ fn hard_linked(_path: &Path) -> bool {
 /// (a torn write leaves one): it is set aside and logged like any other, never read as "no data" again and again
 /// (storage contract rule 14). A missing path, or one that is not a regular file, is left alone. Returns the new path
 /// when a file was set aside. Best effort: a failed rename is logged, and the caller carries on with its default.
-pub(crate) fn set_aside_damaged(path: &Path) -> Option<PathBuf> {
+pub fn set_aside_damaged(path: &Path) -> Option<PathBuf> {
     if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()) {
         return None;
     }
@@ -404,7 +404,7 @@ pub(crate) fn set_aside_damaged(path: &Path) -> Option<PathBuf> {
 /// file that exists but cannot be read, is empty, or does not parse is damaged: it is logged and set aside by
 /// [`set_aside_damaged`] before `None` is returned, so the default the caller starts with is never saved over the
 /// only copy of the data and is never silently empty.
-pub(crate) fn load_or_set_aside<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+pub fn load_or_set_aside<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     let raw = match std::fs::read(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
@@ -428,7 +428,7 @@ pub(crate) fn load_or_set_aside<T: serde::de::DeserializeOwned>(path: &Path) -> 
 /// `<state root>/traces/<id>.jsonl` trace. Run-change records are removed through the run-change
 /// store. A missing path is fine; any other failure is logged and does not undo the deletion.
 /// The retained `pre-v*.bak` database backups are the documented exception.
-pub(crate) fn remove_session_files(state_root: &Path, session_id: &str) {
+pub fn remove_session_files(state_root: &Path, session_id: &str) {
     let folder = state_root
         .join("sessions")
         .join(rightkit_agent_coding_tools::output_compaction::session_store_dir_name(session_id));
@@ -451,7 +451,7 @@ pub(crate) fn remove_session_files(state_root: &Path, session_id: &str) {
 
 /// The instinct store at `path`: empty when the file is missing; when it exists but does not parse it is set aside
 /// first (see [`set_aside_damaged`]), so the empty store is never saved over the only copy.
-pub(crate) fn load_instincts(path: &Path) -> rightkit_agent_learning::InstinctStore {
+pub fn load_instincts(path: &Path) -> rightkit_agent_learning::InstinctStore {
     match rightkit_agent_learning::InstinctStore::load_from_json(&path.to_string_lossy()) {
         Ok(store) => store,
         Err(_) => {

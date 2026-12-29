@@ -11,10 +11,7 @@
 // (`AgentRegistry::with_prompt`). `DaemonState::spawn` consumes this full
 // resolved binding for built-in role-pack children.
 
-use rightkit_agent_orchestration::coding::personas::PersonaRegistry;
-use rightkit_agent_orchestration::coding::role_pack::{
-    self, RolePackCatalogEntry, RolePackError as SpawnRolePackError,
-};
+use super::*;
 
 /// The live model catalog adapted for role-pack resolution. `ModelCapability`
 /// (`rightkit_llm::agent_providers::model_metadata::table()`, the same static roster
@@ -88,7 +85,7 @@ pub fn resolve_builtin_role_pack_for_single_model_spawn(
     .map(Some)
 }
 
-fn builtin_role_pack_source(role: &str) -> Option<&'static str> {
+pub(super) fn builtin_role_pack_source(role: &str) -> Option<&'static str> {
     match role {
         "orchestrator" => Some(include_str!("../../data/role-packs/orchestrator.v1.toml")),
         "coder" => Some(include_str!("../../data/role-packs/coder.v1.toml")),

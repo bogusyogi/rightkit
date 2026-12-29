@@ -1,4 +1,6 @@
-fn verification_event_spec_evidence(
+use super::*;
+
+pub(in super::super) fn verification_event_spec_evidence(
     session: &crate::api::LiveSession,
     tasks: &[FeatureTask],
     session_bound_to_spec: bool,

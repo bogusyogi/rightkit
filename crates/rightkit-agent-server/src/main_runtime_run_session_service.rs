@@ -1,5 +1,7 @@
+use super::*;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RunOutputMode {
+pub(in super::super::super) enum RunOutputMode {
     Text,
     Print,
     Json,
@@ -14,63 +16,65 @@ pub(super) enum RunOutputMode {
 }
 
 impl RunOutputMode {
-    fn is_machine(self) -> bool {
+    pub(in super::super) fn is_machine(self) -> bool {
         matches!(self, Self::Json | Self::StreamJson | Self::SchemaJson)
     }
 }
 
 /// What a run says when its turn spent the round budget before the work was done.
-const TURN_LIMIT_MESSAGE: &str =
+pub(in super::super) const TURN_LIMIT_MESSAGE: &str =
     "the run reached its turn limit (--max-turns) before the work was finished; the answer is a summary of what was done so far";
 
 #[derive(Debug, Default)]
-pub(super) struct RunOutputState {
-    assistant_deltas: String,
+pub(in super::super::super) struct RunOutputState {
+    pub(in super::super) assistant_deltas: String,
     /// Text mode: the answer text printed so far for this run's current assistant message, from
     /// live deltas. Compared with the completed message, because deltas are a live projection and
     /// can be missed (a subscriber that attaches after the first ones, or one that falls behind).
-    text_printed: String,
-    assistant_message: Option<String>,
+    pub(in super::super) text_printed: String,
+    pub(in super::super) assistant_message: Option<String>,
     /// The run's own turn spent its round budget (`--max-turns`) and ended on the cut-off summary.
-    turn_limit_reached: bool,
-    output_error: Option<RunExitCode>,
-    deferred_error: Option<String>,
-    final_output_emitted: bool,
+    pub(in super::super) turn_limit_reached: bool,
+    pub(in super::super) output_error: Option<RunExitCode>,
+    pub(in super::super) deferred_error: Option<String>,
+    pub(in super::super) final_output_emitted: bool,
     /// `--schema-retries`: follow-ups still allowed after an answer that breaks the schema.
-    schema_retries_left: u32,
+    pub(in super::super) schema_retries_left: u32,
     /// The follow-up message to send as a new turn instead of failing the run.
-    schema_retry_prompt: Option<String>,
+    pub(in super::super) schema_retry_prompt: Option<String>,
     /// Set when Membrane context was unavailable and the run is degraded.
-    context_degraded: Option<String>,
+    pub(in super::super) context_degraded: Option<String>,
     /// R26: who hosts Membrane's resident, when this host takes part (`membrane_resident_host`).
-    context_host: Option<String>,
+    pub(in super::super) context_host: Option<String>,
     /// The text of the failure that ended the run, for the stderr error object of `--json`.
-    failure_message: Option<String>,
+    pub(in super::super) failure_message: Option<String>,
     /// The last `final` assistant answer. `--json` reports it as `terminal_event` when the
     /// turn ends on `sessionTurnFinished` (issue 450), so the envelope keeps the reply.
-    final_assistant_event: Option<serde_json::Value>,
+    pub(in super::super) final_assistant_event: Option<serde_json::Value>,
     /// The last assistant answer of any phase: the fallback when no `final` answer came.
-    last_assistant_event: Option<serde_json::Value>,
+    pub(in super::super) last_assistant_event: Option<serde_json::Value>,
     /// The text of those two answers, for the flat `result` field of the JSON result.
-    final_result_text: Option<String>,
-    last_result_text: Option<String>,
+    pub(in super::super) final_result_text: Option<String>,
+    pub(in super::super) last_result_text: Option<String>,
     /// Totals over this run's own session, for the JSON result: provider responses, token counts
     /// and the session's cumulative cost (`None` while unpriced or not yet reported).
-    turns: u32,
-    input_tokens: i64,
-    cached_input_tokens: i64,
-    output_tokens: i64,
-    reasoning_tokens: i64,
-    cost_usd: Option<f64>,
+    pub(in super::super) turns: u32,
+    pub(in super::super) input_tokens: i64,
+    pub(in super::super) cached_input_tokens: i64,
+    pub(in super::super) output_tokens: i64,
+    pub(in super::super) reasoning_tokens: i64,
+    pub(in super::super) cost_usd: Option<f64>,
     /// Every priced request carried the provider's own charge (`cost_source` "provider").
-    cost_billed: bool,
+    pub(in super::super) cost_billed: bool,
 }
 
 /// Set by `run --verbose`: each model response, retry and the final status print one line on stderr.
-pub(super) static RUN_VERBOSE: std::sync::atomic::AtomicBool =
+pub(in super::super::super) static RUN_VERBOSE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-fn verbose_event_line(event: &rightkit_agent_engine_protocol::ProtocolEvent) -> Option<String> {
+pub(in super::super) fn verbose_event_line(
+    event: &rightkit_agent_engine_protocol::ProtocolEvent,
+) -> Option<String> {
     use rightkit_agent_engine_protocol::ProtocolEvent;
     match event {
         ProtocolEvent::TurnUsage {
@@ -104,12 +108,13 @@ fn verbose_event_line(event: &rightkit_agent_engine_protocol::ProtocolEvent) -> 
 }
 
 /// When this process first saw a run event: the start of `duration_ms` in the JSON result.
-static RUN_FIRST_EVENT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+pub(in super::super) static RUN_FIRST_EVENT: std::sync::OnceLock<std::time::Instant> =
+    std::sync::OnceLock::new();
 
 /// What the unattended policy (headless-cli R8) did with one interaction
 /// event of a headless run.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum UnattendedInteraction {
+pub(in super::super::super) enum UnattendedInteraction {
     /// Not an interaction event: the run goes on.
     Continue,
     /// An approval was denied at once as `unattended`; the run goes on and
@@ -123,7 +128,7 @@ pub(super) enum UnattendedInteraction {
 
 /// The request id an approval event names: the nested `call.id`, else the
 /// flat `toolCallId` / `requestId`.
-pub(super) fn approval_call_id(event: &serde_json::Value) -> Option<String> {
+pub(in super::super::super) fn approval_call_id(event: &serde_json::Value) -> Option<String> {
     event
         .pointer("/call/id")
         .or_else(|| event.get("toolCallId"))
@@ -133,7 +138,7 @@ pub(super) fn approval_call_id(event: &serde_json::Value) -> Option<String> {
 }
 
 /// The body that denies an approval at once (headless R8): never a wait.
-pub(super) fn unattended_denial_body(tool_call_id: &str) -> serde_json::Value {
+pub(in super::super::super) fn unattended_denial_body(tool_call_id: &str) -> serde_json::Value {
     serde_json::json!({
         "toolCallId": tool_call_id,
         "approved": false,
@@ -143,7 +148,7 @@ pub(super) fn unattended_denial_body(tool_call_id: &str) -> serde_json::Value {
 
 /// The body that answers an approval the run raised under `--approval-callback`: the daemon's
 /// `ResolveApproval` (camelCase). `remember` and `reason` are omitted when absent.
-pub(super) fn approval_response_body(
+pub(in super::super::super) fn approval_response_body(
     tool_call_id: &str,
     approved: bool,
     remember: Option<&str>,
@@ -163,7 +168,7 @@ pub(super) fn approval_response_body(
 }
 
 /// The body that denies an open callback approval when its client is gone (input ended).
-pub(super) fn detached_denial_body(tool_call_id: &str) -> serde_json::Value {
+pub(in super::super::super) fn detached_denial_body(tool_call_id: &str) -> serde_json::Value {
     serde_json::json!({
         "toolCallId": tool_call_id,
         "approved": false,
@@ -173,7 +178,7 @@ pub(super) fn detached_denial_body(tool_call_id: &str) -> serde_json::Value {
 
 /// The answers payload that declines an `ask_user` question at once
 /// (headless R8; wire form `declined: true`, reason `unattended`).
-pub(super) fn unattended_decline_answers() -> serde_json::Value {
+pub(in super::super::super) fn unattended_decline_answers() -> serde_json::Value {
     serde_json::json!({ "declined": true, "reason": "unattended" })
 }
 
@@ -181,8 +186,8 @@ pub(super) fn unattended_decline_answers() -> serde_json::Value {
 /// denied at once as `unattended`, an `ask_user` is declined at once, and a
 /// plan card ends the run. Nothing waits on a timer. A resolve error means the
 /// engine already answered the same request, so it is not a run failure.
-pub(super) async fn apply_unattended_policy(
-    host: &super::SessionExecutionHost,
+pub(in super::super::super) async fn apply_unattended_policy(
+    host: &super::super::SessionExecutionHost,
     session_id: &str,
     event: &serde_json::Value,
     approvals_unattended: bool,
@@ -217,7 +222,10 @@ pub(super) async fn apply_unattended_policy(
 /// an unattended denial is `tool_denied`. A completed plan-mode run exits 0
 /// with the plan as its result; only an unanswerable plan approval card ends
 /// a run with `interaction_required` (headless R8, section 2.5).
-pub(super) fn unattended_exit_code(code: RunExitCode, denied_unattended: bool) -> RunExitCode {
+pub(in super::super::super) fn unattended_exit_code(
+    code: RunExitCode,
+    denied_unattended: bool,
+) -> RunExitCode {
     if denied_unattended && code == RunExitCode::Generic {
         return RunExitCode::ToolDenied;
     }
@@ -229,7 +237,7 @@ pub(super) fn unattended_exit_code(code: RunExitCode, denied_unattended: bool) -
 /// `--output-format stream-json`, or `--input-format stream-json` driving a
 /// stream) cannot also be one `--output-format json` envelope or a
 /// `--output-schema` result.
-pub(super) fn conflicting_output_flags(args: &RunArgs) -> Option<String> {
+pub(in super::super::super) fn conflicting_output_flags(args: &RunArgs) -> Option<String> {
     if args.approval_callback && !matches!(args.input_format, InputFormat::StreamJson) {
         return Some("--approval-callback needs --input-format stream-json".to_string());
     }
@@ -259,7 +267,7 @@ pub(super) fn conflicting_output_flags(args: &RunArgs) -> Option<String> {
     None
 }
 
-pub(super) fn validate_run_options(args: &RunArgs) -> Result<(), String> {
+pub(in super::super::super) fn validate_run_options(args: &RunArgs) -> Result<(), String> {
     if let Some(message) = conflicting_output_flags(args) {
         return Err(message);
     }
@@ -284,7 +292,7 @@ pub(super) fn validate_run_options(args: &RunArgs) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn select_run_output_mode(
+pub(in super::super::super) fn select_run_output_mode(
     args: &RunArgs,
     schema: Option<&OutputSchema>,
 ) -> RunOutputMode {
@@ -309,14 +317,14 @@ pub(super) fn select_run_output_mode(
 
 /// R15: an interrupt settles into exactly one outcome: exit 1, `interrupted`.
 /// The settle wait that can instead end as exit 3 `unknown` lives in the host.
-pub(super) fn interrupted_exit(mode: RunOutputMode) -> i32 {
+pub(in super::super::super) fn interrupted_exit(mode: RunOutputMode) -> i32 {
     run_error_exit(mode, RunExitCode::UserAbort, "run interrupted")
 }
 
 /// R15: the instant by which a sent interrupt must have settled, or `None`
 /// while no interrupt is pending. The clock starts when the interrupt was first
 /// seen as sent and restarts for a later turn (`interrupt_sent` reset).
-pub(super) fn interrupt_settle_deadline(
+pub(in super::super::super) fn interrupt_settle_deadline(
     interrupt_sent: bool,
     interrupt_at: &mut Option<tokio::time::Instant>,
     now: tokio::time::Instant,
@@ -332,7 +340,7 @@ pub(super) fn interrupt_settle_deadline(
 /// The exit code of a run that ended on a terminal event. R10: in `--json` mode a failure also prints the
 /// stderr object `{"error":{code,message,retryable}}` (the envelope on stdout carries the event, not the
 /// stable code), so a caller reads the class of the failure from one place in every mode.
-pub(super) fn exit_code_with_failure_object(
+pub(in super::super::super) fn exit_code_with_failure_object(
     mode: RunOutputMode,
     state: &RunOutputState,
     code: RunExitCode,
@@ -347,14 +355,20 @@ pub(super) fn exit_code_with_failure_object(
     code.as_i32()
 }
 
-pub(super) fn run_error_exit(mode: RunOutputMode, code: RunExitCode, message: &str) -> i32 {
+pub(in super::super::super) fn run_error_exit(
+    mode: RunOutputMode,
+    code: RunExitCode,
+    message: &str,
+) -> i32 {
     if matches!(mode, RunOutputMode::Silent) {
         return code.as_i32();
     }
     run_error_exit_on_stderr(mode.is_machine(), code, message)
 }
 
-fn daemon_event_error_message(event: &rightkit_agent_engine_protocol::ProtocolEvent) -> &str {
+pub(in super::super) fn daemon_event_error_message(
+    event: &rightkit_agent_engine_protocol::ProtocolEvent,
+) -> &str {
     match event {
         rightkit_agent_engine_protocol::ProtocolEvent::RunFailed { error, .. } => error.as_str(),
         rightkit_agent_engine_protocol::ProtocolEvent::RunInterrupted { reason, .. } => {
@@ -374,7 +388,7 @@ fn daemon_event_error_message(event: &rightkit_agent_engine_protocol::ProtocolEv
     }
 }
 
-fn emit_final_print_output(state: &mut RunOutputState) {
+pub(in super::super) fn emit_final_print_output(state: &mut RunOutputState) {
     if state.final_output_emitted {
         return;
     }
@@ -392,7 +406,10 @@ fn emit_final_print_output(state: &mut RunOutputState) {
     state.final_output_emitted = true;
 }
 
-fn write_last_message(path: &str, state: &RunOutputState) -> Result<(), String> {
+pub(in super::super) fn write_last_message(
+    path: &str,
+    state: &RunOutputState,
+) -> Result<(), String> {
     let text = state
         .assistant_message
         .as_deref()
@@ -402,7 +419,10 @@ fn write_last_message(path: &str, state: &RunOutputState) -> Result<(), String> 
         .map_err(|error| format!("could not write final assistant message to {path}: {error}"))
 }
 
-fn emit_schema_output(state: &mut RunOutputState, schema: Option<&OutputSchema>) {
+pub(in super::super) fn emit_schema_output(
+    state: &mut RunOutputState,
+    schema: Option<&OutputSchema>,
+) {
     if state.final_output_emitted {
         return;
     }
@@ -440,12 +460,12 @@ fn emit_schema_output(state: &mut RunOutputState, schema: Option<&OutputSchema>)
 }
 
 /// Set by `run --fork`: the session being run is a fresh fork, which adopts the caller's folder.
-pub(super) static RUN_FORKED_SESSION: std::sync::atomic::AtomicBool =
+pub(in super::super::super) static RUN_FORKED_SESSION: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// The usage error for resuming a stored session whose workspace folder no longer exists, or
 /// `None` when the session's folder is there (or is the folder the run is in).
-fn missing_session_workspace_message(
+pub(in super::super) fn missing_session_workspace_message(
     row: &serde_json::Value,
     workspace_root: &str,
 ) -> Option<String> {
@@ -459,18 +479,18 @@ fn missing_session_workspace_message(
 }
 
 /// How many schema corrections this process may ask for (`run --schema-retries`).
-pub(super) static SCHEMA_RETRIES: std::sync::atomic::AtomicU32 =
+pub(in super::super::super) static SCHEMA_RETRIES: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
 /// The follow-up that asks the model to fix an answer that broke the schema.
-fn schema_retry_prompt(error: &str) -> String {
+pub(in super::super) fn schema_retry_prompt(error: &str) -> String {
     format!(
         "Your answer did not match the schema: {error}. Reply with only JSON that matches the schema."
     )
 }
 
 /// Set once the unpriced-model warning has been printed (PROV-13).
-static UNPRICED_MODEL_WARNED: std::sync::atomic::AtomicBool =
+pub(in super::super) static UNPRICED_MODEL_WARNED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// Parse, render, & record one raw daemon event. An invalid payload records a
@@ -479,7 +499,7 @@ static UNPRICED_MODEL_WARNED: std::sync::atomic::AtomicBool =
 /// holds text the deltas did not deliver, print it: the missing end when what was printed is the
 /// start of the answer, otherwise the whole answer after a note on stderr (text already written to
 /// stdout cannot be taken back). Text that only differs in other ways is left as printed.
-fn print_unstreamed_answer_text(printed: &str, complete: &str) {
+pub(in super::super) fn print_unstreamed_answer_text(printed: &str, complete: &str) {
     use std::io::Write as _;
     let (printed_text, complete_text) = (printed.trim(), complete.trim());
     if complete_text.len() <= printed_text.len() {
@@ -497,7 +517,7 @@ fn print_unstreamed_answer_text(printed: &str, complete: &str) {
     let _ = std::io::stdout().flush();
 }
 
-fn process_daemon_event_with_mode(
+pub(in super::super) fn process_daemon_event_with_mode(
     event: &Value,
     session_id: &str,
     mode: RunOutputMode,
@@ -773,7 +793,7 @@ fn process_daemon_event_with_mode(
     }
 }
 
-fn daemon_event_run_exit_code(event: &Value) -> Option<RunExitCode> {
+pub(in super::super) fn daemon_event_run_exit_code(event: &Value) -> Option<RunExitCode> {
     serde_json::from_value::<rightkit_agent_engine_protocol::ProtocolEvent>(event.clone())
         .map(|event| run_exit_code_for_event(&event))
         .unwrap_or(Some(RunExitCode::SchemaViolation))
@@ -782,7 +802,7 @@ fn daemon_event_run_exit_code(event: &Value) -> Option<RunExitCode> {
 /// An explicit session id is an opt-in resume. Every default invocation mints
 /// a distinct sortable identity so unrelated automation cannot accidentally
 /// append to the shared historical `cli` session.
-fn resolve_run_session_id(explicit: Option<String>) -> String {
+pub(in super::super) fn resolve_run_session_id(explicit: Option<String>) -> String {
     explicit.unwrap_or_else(|| format!("cli-{}", rightkit_agent_engine_protocol::uuid_v7()))
 }
 

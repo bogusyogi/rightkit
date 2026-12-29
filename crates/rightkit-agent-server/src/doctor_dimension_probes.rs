@@ -8,6 +8,8 @@
 // `unknown` is reserved for dimensions where no client-configurable accessor
 // is reachable from the doctor CLI yet — never a fake pass.
 
+use super::*;
+
 /// Probe the policy ABAC layer availability.
 ///
 /// The in-code default-constructible PDP proves the ABAC engine is linked from

@@ -1,5 +1,7 @@
+use super::*;
+
 /// The manifest metadata as a client reads it: the host's block keyed by the host slug.
-fn skill_metadata_json(
+pub(super) fn skill_metadata_json(
     metadata: &rightkit_agent_skills::manifest::SkillPackageMetadata,
 ) -> serde_json::Value {
     let mut keyed = serde_json::Map::new();
@@ -10,7 +12,7 @@ fn skill_metadata_json(
     serde_json::Value::Object(keyed)
 }
 
-fn skill_item_json(item: &SkillItem) -> serde_json::Value {
+pub(super) fn skill_item_json(item: &SkillItem) -> serde_json::Value {
     serde_json::json!({
         "slug": item.slug,
         "name": item.name,
@@ -44,7 +46,7 @@ fn skill_item_json(item: &SkillItem) -> serde_json::Value {
     })
 }
 
-fn skill_effects_summary(effects: &SkillEffects) -> Option<String> {
+pub(super) fn skill_effects_summary(effects: &SkillEffects) -> Option<String> {
     let mut parts = Vec::new();
     if !effects.execution_mode.trim().is_empty() {
         parts.push(format!("executionMode={}", effects.execution_mode.trim()));
@@ -71,7 +73,7 @@ fn skill_effects_summary(effects: &SkillEffects) -> Option<String> {
     }
 }
 
-fn normalize_skill_slug(slug: &str) -> Option<String> {
+pub(super) fn normalize_skill_slug(slug: &str) -> Option<String> {
     let slug = slug.trim();
     if slug.is_empty()
         || slug.contains("..")
@@ -86,12 +88,12 @@ fn normalize_skill_slug(slug: &str) -> Option<String> {
     Some(slug.to_string())
 }
 
-fn has_frontmatter_marker(content: &str) -> bool {
+pub(super) fn has_frontmatter_marker(content: &str) -> bool {
     let trimmed = content.trim_start_matches(['\n', '\r', ' ']);
     trimmed.starts_with("---") || trimmed.starts_with("+++")
 }
 
-fn fallback_skill_description(content: &str) -> String {
+pub(super) fn fallback_skill_description(content: &str) -> String {
     content
         .lines()
         .map(str::trim)
@@ -101,7 +103,7 @@ fn fallback_skill_description(content: &str) -> String {
         .unwrap_or_else(|| format!("Local {} skill", rightkit_agent_config::app_name()))
 }
 
-fn skill_prompt_body(content: &str) -> String {
+pub(super) fn skill_prompt_body(content: &str) -> String {
     let trimmed = content.trim_start_matches(['\n', '\r', ' ']);
     for delimiter in ["---", "+++"] {
         let Some(after_open) = trimmed.strip_prefix(delimiter) else {
@@ -122,7 +124,7 @@ fn skill_prompt_body(content: &str) -> String {
     content.trim().to_string()
 }
 
-fn limit_chars(text: &str, max_chars: usize) -> String {
+pub(super) fn limit_chars(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }
@@ -131,7 +133,10 @@ fn limit_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn review_skill_provenance(source_url: &str, content: &str) -> SkillProvenanceReviewResponse {
+pub(super) fn review_skill_provenance(
+    source_url: &str,
+    content: &str,
+) -> SkillProvenanceReviewResponse {
     let mut findings = Vec::new();
     let normalized_source_url =
         match rightkit_agent_skills::normalize_skill_pack_github_url(source_url) {
@@ -220,7 +225,7 @@ fn review_skill_provenance(source_url: &str, content: &str) -> SkillProvenanceRe
     }
 }
 
-fn render_installed_skill(slug: &str, body: InstallSkillRequest) -> String {
+pub(super) fn render_installed_skill(slug: &str, body: InstallSkillRequest) -> String {
     let name = body
         .name
         .as_deref()
@@ -261,7 +266,7 @@ fn render_installed_skill(slug: &str, body: InstallSkillRequest) -> String {
     )
 }
 
-fn toml_escape(value: &str) -> String {
+pub(super) fn toml_escape(value: &str) -> String {
     value
         .replace('\\', "\\\\")
         .replace('"', "\\\"")

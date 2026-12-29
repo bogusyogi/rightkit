@@ -1,3 +1,5 @@
+use super::*;
+
 #[derive(Subcommand, Debug, PartialEq)]
 pub enum RemoteCommand {
     /// Print secret-redacted Telegram remote setup and runtime status.

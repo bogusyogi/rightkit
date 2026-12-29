@@ -21,40 +21,126 @@ use rightkit_daemon::loopback::{LoopbackRecord, RecordLabels};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-include!("main_runtime_interactive_session.rs");
-include!("main_runtime_entry.rs");
-include!("main_runtime_cli_management.rs");
-include!("main_runtime_cli_extras.rs");
-include!("main_runtime_mcp_catalog.rs");
-include!("main_runtime_cli_controls.rs");
-include!("main_runtime_diagnostics.rs");
-include!("main_runtime_specs.rs");
-include!("main_runtime_recipes.rs");
-include!("main_runtime_recipes_plan.rs");
-include!("main_runtime_remote_setup.rs");
-include!("main_runtime_remote_daemon.rs");
-include!("main_runtime_skills.rs");
-include!("main_runtime_learning.rs");
-mod headless_input {
-    include!("main_runtime_input.rs");
-}
-include!("main_runtime_run_input_format.rs");
-include!("main_runtime_cli_tools.rs");
-include!("main_runtime_run_types.rs");
-include!("main_runtime_run_exit_code.rs");
-include!("main_runtime_daemon_session_client.rs");
-include!("main_runtime_run_session.rs");
-include!("main_runtime_run_output_schema.rs");
-include!("main_runtime_output.rs");
-include!("main_runtime_vendor_turn.rs");
-include!("main_runtime_daemon_resolve.rs");
-include!("main_runtime_daemon_status.rs");
-include!("main_runtime_daemon_sessions.rs");
-include!("main_runtime_daemon_streams.rs");
-include!("main_runtime_daemon_actions.rs");
-include!("main_runtime_daemon_exports.rs");
-include!("main_runtime_server.rs");
-include!("main_runtime_config.rs");
+use crate::api::lock_recover;
+use axum::extract::{Path as AxumPath, Query as AxumQuery, State as AxumState};
+use axum::http::HeaderMap;
+use axum::response::Json as AxumJson;
+use clap::ValueEnum;
+use futures_util::{Stream, StreamExt};
+use hosted_run_session::{run_error_exit, select_run_output_mode, RunOutputMode};
+use rightkit_agent_engine_core::conduit::{
+    seq_of, ConduitReceive, ConduitReplay, ConduitSubscription,
+};
+use rightkit_agent_engine_protocol::TrustEnvelope;
+use rightkit_agent_engine_protocol::{ProtocolEvent, ToolCall};
+use rightkit_agents::driver_host::vendor_cli::{detect, VendorCli};
+use rightkit_agents::driver_host::{
+    agy_harness, apply_claude_account_env, parse_claude_stream_events, ClaudeAccountIdentity,
+    ClaudeAccountLaunch, ClaudeLaunchOptions, NormalizedEvent, NormalizedEventKind,
+};
+use rightkit_bot_messaging::daemon::event_seq;
+use rightkit_terminal_ui::transcript::timeline::{DaemonEvent, ToolStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::pin::Pin;
+use std::sync::{Mutex, OnceLock};
+
+#[path = "main_runtime_interactive_session.rs"]
+mod main_runtime_interactive_session;
+use main_runtime_interactive_session::*;
+#[path = "main_runtime_entry.rs"]
+mod main_runtime_entry;
+pub use main_runtime_entry::*;
+#[path = "main_runtime_cli_management.rs"]
+mod main_runtime_cli_management;
+use main_runtime_cli_management::*;
+#[path = "main_runtime_cli_extras.rs"]
+mod main_runtime_cli_extras;
+use main_runtime_cli_extras::*;
+#[path = "main_runtime_mcp_catalog.rs"]
+mod main_runtime_mcp_catalog;
+use main_runtime_mcp_catalog::*;
+#[path = "main_runtime_cli_controls.rs"]
+mod main_runtime_cli_controls;
+pub(crate) use main_runtime_cli_controls::*;
+#[path = "main_runtime_diagnostics.rs"]
+mod main_runtime_diagnostics;
+pub(crate) use main_runtime_diagnostics::*;
+#[path = "main_runtime_specs.rs"]
+mod main_runtime_specs;
+use main_runtime_specs::*;
+#[path = "main_runtime_recipes.rs"]
+mod main_runtime_recipes;
+use main_runtime_recipes::*;
+#[path = "main_runtime_recipes_plan.rs"]
+mod main_runtime_recipes_plan;
+use main_runtime_recipes_plan::*;
+#[path = "main_runtime_remote_setup.rs"]
+mod main_runtime_remote_setup;
+use main_runtime_remote_setup::*;
+#[path = "main_runtime_remote_daemon.rs"]
+mod main_runtime_remote_daemon;
+use main_runtime_remote_daemon::*;
+#[path = "main_runtime_skills.rs"]
+mod main_runtime_skills;
+use main_runtime_skills::*;
+#[path = "main_runtime_learning.rs"]
+mod main_runtime_learning;
+use main_runtime_learning::*;
+#[path = "main_runtime_input.rs"]
+mod headless_input;
+#[path = "main_runtime_run_input_format.rs"]
+mod main_runtime_run_input_format;
+pub use main_runtime_run_input_format::*;
+#[path = "main_runtime_cli_tools.rs"]
+mod main_runtime_cli_tools;
+pub(crate) use main_runtime_cli_tools::*;
+#[path = "main_runtime_run_types.rs"]
+mod main_runtime_run_types;
+pub(crate) use main_runtime_run_types::*;
+#[path = "main_runtime_run_exit_code.rs"]
+mod main_runtime_run_exit_code;
+pub use main_runtime_run_exit_code::*;
+#[path = "main_runtime_daemon_session_client.rs"]
+mod main_runtime_daemon_session_client;
+pub(crate) use main_runtime_daemon_session_client::*;
+#[path = "main_runtime_run_session.rs"]
+mod main_runtime_run_session;
+pub(crate) use main_runtime_run_session::*;
+#[path = "main_runtime_run_output_schema.rs"]
+mod main_runtime_run_output_schema;
+pub(crate) use main_runtime_run_output_schema::*;
+#[path = "main_runtime_output.rs"]
+mod main_runtime_output;
+pub(crate) use main_runtime_output::*;
+#[path = "main_runtime_vendor_turn.rs"]
+mod main_runtime_vendor_turn;
+pub(crate) use main_runtime_vendor_turn::*;
+#[path = "main_runtime_daemon_resolve.rs"]
+mod main_runtime_daemon_resolve;
+pub(crate) use main_runtime_daemon_resolve::*;
+#[path = "main_runtime_daemon_status.rs"]
+mod main_runtime_daemon_status;
+use main_runtime_daemon_status::*;
+#[path = "main_runtime_daemon_sessions.rs"]
+mod main_runtime_daemon_sessions;
+use main_runtime_daemon_sessions::*;
+#[path = "main_runtime_daemon_streams.rs"]
+mod main_runtime_daemon_streams;
+pub use main_runtime_daemon_streams::*;
+#[path = "main_runtime_daemon_actions.rs"]
+mod main_runtime_daemon_actions;
+use main_runtime_daemon_actions::*;
+#[path = "main_runtime_daemon_exports.rs"]
+mod main_runtime_daemon_exports;
+use main_runtime_daemon_exports::*;
+#[path = "main_runtime_server.rs"]
+mod main_runtime_server;
+pub(crate) use main_runtime_server::*;
+#[path = "main_runtime_config.rs"]
+mod main_runtime_config;
+pub(crate) use main_runtime_config::*;
 
 #[cfg(test)]
 #[path = "main_runtime_vendor_initialize_tests.rs"]

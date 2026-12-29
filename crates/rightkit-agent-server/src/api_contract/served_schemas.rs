@@ -5,41 +5,43 @@
 // handler can omit is left out of `required`, and no schema closes `additionalProperties` unless
 // the handler's own type does (`deny_unknown_fields`).
 
-fn sv_str() -> Value {
+use super::*;
+
+pub(super) fn sv_str() -> Value {
     json!({"type": "string"})
 }
 
-fn sv_str_or_null() -> Value {
+pub(super) fn sv_str_or_null() -> Value {
     json!({"type": ["string", "null"]})
 }
 
-fn sv_int() -> Value {
+pub(super) fn sv_int() -> Value {
     json!({"type": "integer"})
 }
 
-fn sv_int_or_null() -> Value {
+pub(super) fn sv_int_or_null() -> Value {
     json!({"type": ["integer", "null"]})
 }
 
-fn sv_bool() -> Value {
+pub(super) fn sv_bool() -> Value {
     json!({"type": "boolean"})
 }
 
-fn sv_object(required: &[&str], properties: Value) -> Value {
+pub(super) fn sv_object(required: &[&str], properties: Value) -> Value {
     json!({"type": "object", "required": required, "properties": properties})
 }
 
-fn sv_start_upload_request() -> Value {
+pub(super) fn sv_start_upload_request() -> Value {
     json!({"type": "object", "required": ["size", "sha256", "mimeType"],
         "properties": {"size": sv_int(), "sha256": sv_str(), "mimeType": sv_str()},
         "additionalProperties": false})
 }
 
-fn sv_upload_chunk_request() -> Value {
+pub(super) fn sv_upload_chunk_request() -> Value {
     json!({"type": "string", "format": "binary"})
 }
 
-fn sv_upload_status_response() -> Value {
+pub(super) fn sv_upload_status_response() -> Value {
     sv_object(
         &["uploadId", "size", "offset", "committed", "chunkMaxBytes"],
         json!({"uploadId": sv_str(), "size": sv_int(), "offset": sv_int(),
@@ -47,7 +49,7 @@ fn sv_upload_status_response() -> Value {
     )
 }
 
-fn sv_upload_abort_response() -> Value {
+pub(super) fn sv_upload_abort_response() -> Value {
     sv_object(
         &["uploadId", "aborted"],
         json!({"uploadId": sv_str(), "aborted": sv_bool()}),
@@ -55,27 +57,27 @@ fn sv_upload_abort_response() -> Value {
 }
 
 /// A body-less route: the handler reads no body and the route answers 204 No Content.
-fn sv_no_content_response() -> Value {
+pub(super) fn sv_no_content_response() -> Value {
     json!({"type": "object", "description": "No body: the route answers 204 No Content."})
 }
 
 /// A POST that reads no body: the request schema is an empty object.
-fn sv_empty_request() -> Value {
+pub(super) fn sv_empty_request() -> Value {
     json!({"type": "object"})
 }
 
-fn sv_ok_response() -> Value {
+pub(super) fn sv_ok_response() -> Value {
     sv_object(&["ok"], json!({"ok": {"type": "boolean"}}))
 }
 
-fn sv_items_response(item: Value) -> Value {
+pub(super) fn sv_items_response(item: Value) -> Value {
     sv_object(
         &["items"],
         json!({"items": {"type": "array", "items": item}}),
     )
 }
 
-fn sv_paged_items_response(item: Value, cursor: Value) -> Value {
+pub(super) fn sv_paged_items_response(item: Value, cursor: Value) -> Value {
     sv_object(
         &["items", "nextCursor"],
         json!({"items": {"type": "array", "items": item}, "nextCursor": cursor}),
@@ -84,7 +86,7 @@ fn sv_paged_items_response(item: Value, cursor: Value) -> Value {
 
 // ---- accounts (`api_accounts.rs`) ----
 
-fn sv_account_view() -> Value {
+pub(super) fn sv_account_view() -> Value {
     sv_object(
         &[
             "id",
@@ -114,28 +116,28 @@ fn sv_account_view() -> Value {
     )
 }
 
-fn sv_accounts_list_response() -> Value {
+pub(super) fn sv_accounts_list_response() -> Value {
     sv_object(
         &["accounts"],
         json!({"accounts": {"type": "array", "items": sv_account_view()}}),
     )
 }
 
-fn sv_add_api_key_account_request() -> Value {
+pub(super) fn sv_add_api_key_account_request() -> Value {
     sv_object(
         &["label", "provider", "apiKey"],
         json!({"label": sv_str(), "provider": sv_str(), "apiKey": sv_str()}),
     )
 }
 
-fn sv_add_api_key_account_response() -> Value {
+pub(super) fn sv_add_api_key_account_response() -> Value {
     json!({
         "type": "object", "required": ["account"],
         "properties": {"account": {"oneOf": [sv_account_view(), {"type": "null"}]}}
     })
 }
 
-fn sv_account_selection_response() -> Value {
+pub(super) fn sv_account_selection_response() -> Value {
     sv_object(
         &["accountId", "source", "from", "account", "unavailable"],
         json!({
@@ -148,7 +150,7 @@ fn sv_account_selection_response() -> Value {
     )
 }
 
-fn sv_session_account_request() -> Value {
+pub(super) fn sv_session_account_request() -> Value {
     sv_object(
         &[],
         json!({
@@ -158,7 +160,7 @@ fn sv_session_account_request() -> Value {
     )
 }
 
-fn sv_project_default_account_request() -> Value {
+pub(super) fn sv_project_default_account_request() -> Value {
     sv_object(
         &["project"],
         json!({"project": sv_str(), "accountId": sv_str_or_null()}),
@@ -167,7 +169,7 @@ fn sv_project_default_account_request() -> Value {
 
 // ---- client presence (`api_clients.rs`) ----
 
-fn sv_attach_client_request() -> Value {
+pub(super) fn sv_attach_client_request() -> Value {
     sv_object(
         &["kind", "pid"],
         json!({
@@ -179,14 +181,14 @@ fn sv_attach_client_request() -> Value {
     )
 }
 
-fn sv_attach_client_response() -> Value {
+pub(super) fn sv_attach_client_response() -> Value {
     sv_object(
         &["clientId", "heartbeatSeconds", "expirySeconds"],
         json!({"clientId": sv_str(), "heartbeatSeconds": sv_int(), "expirySeconds": sv_int()}),
     )
 }
 
-fn sv_clients_list_response() -> Value {
+pub(super) fn sv_clients_list_response() -> Value {
     sv_object(
         &["clients"],
         json!({"clients": {"type": "array", "items": sv_object(
@@ -202,22 +204,22 @@ fn sv_clients_list_response() -> Value {
 
 // ---- file-system watches (`api_fs_watch.rs`) ----
 
-fn sv_fs_watch_request() -> Value {
+pub(super) fn sv_fs_watch_request() -> Value {
     sv_object(
         &["watchId", "path"],
         json!({"watchId": sv_str(), "path": sv_str(), "recursive": sv_bool()}),
     )
 }
 
-fn sv_fs_watch_response() -> Value {
+pub(super) fn sv_fs_watch_response() -> Value {
     sv_object(&["path"], json!({"path": sv_str()}))
 }
 
-fn sv_fs_unwatch_response() -> Value {
+pub(super) fn sv_fs_unwatch_response() -> Value {
     json!({"type": "object", "properties": {}})
 }
 
-fn sv_fs_watch_poll_response() -> Value {
+pub(super) fn sv_fs_watch_poll_response() -> Value {
     sv_object(
         &["events"],
         json!({"events": {"type": "array", "items": sv_object(
@@ -229,7 +231,7 @@ fn sv_fs_watch_poll_response() -> Value {
 
 // ---- single routes ----
 
-fn sv_adapt_proposal_request() -> Value {
+pub(super) fn sv_adapt_proposal_request() -> Value {
     let evidence = json!({"type": "array", "items": sv_object(
         &["kind", "reference"],
         json!({
@@ -291,7 +293,7 @@ fn sv_adapt_proposal_request() -> Value {
     )
 }
 
-fn sv_adapt_application_receipt_response() -> Value {
+pub(super) fn sv_adapt_application_receipt_response() -> Value {
     sv_object(
         &["receipt_id", "proposal_id", "surface", "subject", "outcome"],
         json!({
@@ -307,7 +309,7 @@ fn sv_adapt_application_receipt_response() -> Value {
     )
 }
 
-fn sv_delegation_request() -> Value {
+pub(super) fn sv_delegation_request() -> Value {
     json!({
         "type": "object",
         "required": ["correlationId", "idempotencyId", "principal", "workspaceRoot", "intent", "effectCeiling"],
@@ -336,7 +338,7 @@ fn sv_delegation_request() -> Value {
     })
 }
 
-fn sv_delegation_receipt_response() -> Value {
+pub(super) fn sv_delegation_receipt_response() -> Value {
     sv_object(
         &[
             "schemaVersion",
@@ -383,14 +385,14 @@ fn sv_delegation_receipt_response() -> Value {
     )
 }
 
-fn sv_qualification_matrix_request() -> Value {
+pub(super) fn sv_qualification_matrix_request() -> Value {
     sv_object(
         &["sessionId"],
         json!({"sessionId": sv_str(), "capabilities": {"type": "array", "items": sv_str()}}),
     )
 }
 
-fn sv_qualification_matrix_response() -> Value {
+pub(super) fn sv_qualification_matrix_response() -> Value {
     sv_object(
         &[
             "schema",
@@ -424,7 +426,7 @@ fn sv_qualification_matrix_response() -> Value {
     )
 }
 
-fn sv_denials_response() -> Value {
+pub(super) fn sv_denials_response() -> Value {
     sv_object(
         &["denials", "total", "limit", "offset"],
         json!({
@@ -437,7 +439,7 @@ fn sv_denials_response() -> Value {
     )
 }
 
-fn sv_capability_discovery_response() -> Value {
+pub(super) fn sv_capability_discovery_response() -> Value {
     sv_object(
         &[
             "schemaVersion",
@@ -466,7 +468,7 @@ fn sv_capability_discovery_response() -> Value {
     )
 }
 
-fn sv_push_event_response() -> Value {
+pub(super) fn sv_push_event_response() -> Value {
     sv_object(
         &[
             "eventId",
@@ -483,7 +485,7 @@ fn sv_push_event_response() -> Value {
     )
 }
 
-fn sv_provider_extensions_response() -> Value {
+pub(super) fn sv_provider_extensions_response() -> Value {
     json!({"type": "array", "items": sv_object(
         &["id", "displayName", "version", "source", "endpointOrigin", "protocol", "authResolver", "authDeclaration", "models", "health", "healthProbe"],
         json!({
@@ -498,7 +500,7 @@ fn sv_provider_extensions_response() -> Value {
 
 // ---- execution terminal lease (`api_execution/process_handlers.rs`) ----
 
-fn sv_lease_properties() -> Value {
+pub(super) fn sv_lease_properties() -> Value {
     json!({
         "leaseEpoch": {"type": "integer", "minimum": 0},
         "nextInputSequence": {"type": "integer", "minimum": 0},
@@ -506,14 +508,14 @@ fn sv_lease_properties() -> Value {
     })
 }
 
-fn sv_attach_execution_process_request() -> Value {
+pub(super) fn sv_attach_execution_process_request() -> Value {
     sv_object(
         &[],
         json!({"reconcileUnacknowledgedInput": {"type": ["string", "null"], "enum": ["delivered", "lost", null]}}),
     )
 }
 
-fn sv_attach_execution_process_response() -> Value {
+pub(super) fn sv_attach_execution_process_response() -> Value {
     let mut properties = sv_lease_properties();
     properties["process"] = json!({"$ref": "#/components/schemas/ExecutionProcessRow"});
     properties["unacknowledgedInput"] = json!({});
@@ -529,7 +531,7 @@ fn sv_attach_execution_process_response() -> Value {
     )
 }
 
-fn sv_execution_lease_response() -> Value {
+pub(super) fn sv_execution_lease_response() -> Value {
     let mut properties = sv_lease_properties();
     properties["processId"] = sv_str();
     properties["attached"] = sv_bool();
@@ -544,7 +546,7 @@ fn sv_execution_lease_response() -> Value {
     )
 }
 
-fn sv_ack_execution_process_request() -> Value {
+pub(super) fn sv_ack_execution_process_request() -> Value {
     sv_object(
         &["leaseEpoch", "sequence"],
         json!({"leaseEpoch": {"type": "integer", "minimum": 0}, "sequence": {"type": "integer", "minimum": 0}}),
@@ -553,14 +555,14 @@ fn sv_ack_execution_process_request() -> Value {
 
 // ---- workflow control plane (`api_workflows/routes.rs`; rows are `rightkit-agent-engine-storage`) ----
 
-fn sv_wf_definition() -> Value {
+pub(super) fn sv_wf_definition() -> Value {
     sv_object(
         &["id", "name", "sourceKind", "createdAt", "updatedAt"],
         json!({"id": sv_str(), "name": sv_str(), "sourceKind": sv_str(), "createdAt": sv_str(), "updatedAt": sv_str()}),
     )
 }
 
-fn sv_wf_version() -> Value {
+pub(super) fn sv_wf_version() -> Value {
     sv_object(
         &[
             "id",
@@ -584,7 +586,7 @@ fn sv_wf_version() -> Value {
     )
 }
 
-fn sv_wf_run_summary() -> Value {
+pub(super) fn sv_wf_run_summary() -> Value {
     sv_object(
         &[
             "id",
@@ -603,7 +605,7 @@ fn sv_wf_run_summary() -> Value {
     )
 }
 
-fn sv_wf_run() -> Value {
+pub(super) fn sv_wf_run() -> Value {
     let mut run = sv_wf_run_summary();
     run["properties"]["terminalFailureClass"] = sv_str_or_null();
     run["required"] = json!([
@@ -619,7 +621,7 @@ fn sv_wf_run() -> Value {
     run
 }
 
-fn sv_wf_trigger_row() -> Value {
+pub(super) fn sv_wf_trigger_row() -> Value {
     sv_object(
         &[
             "id",
@@ -650,7 +652,7 @@ fn sv_wf_trigger_row() -> Value {
     )
 }
 
-fn sv_wf_occurrence_row() -> Value {
+pub(super) fn sv_wf_occurrence_row() -> Value {
     sv_object(
         &[
             "id",
@@ -674,7 +676,7 @@ fn sv_wf_occurrence_row() -> Value {
     )
 }
 
-fn sv_wf_approval_row() -> Value {
+pub(super) fn sv_wf_approval_row() -> Value {
     sv_object(
         &[
             "id",
@@ -711,7 +713,7 @@ fn sv_wf_approval_row() -> Value {
     )
 }
 
-fn sv_wf_effect_row() -> Value {
+pub(super) fn sv_wf_effect_row() -> Value {
     sv_object(
         &[
             "id",
@@ -748,7 +750,7 @@ fn sv_wf_effect_row() -> Value {
     )
 }
 
-fn sv_wf_attempt_row() -> Value {
+pub(super) fn sv_wf_attempt_row() -> Value {
     sv_object(
         &[
             "id",
@@ -768,7 +770,7 @@ fn sv_wf_attempt_row() -> Value {
     )
 }
 
-fn sv_wf_evidence_row() -> Value {
+pub(super) fn sv_wf_evidence_row() -> Value {
     sv_object(
         &[
             "id",
@@ -786,7 +788,7 @@ fn sv_wf_evidence_row() -> Value {
     )
 }
 
-fn sv_wf_node_state_row() -> Value {
+pub(super) fn sv_wf_node_state_row() -> Value {
     sv_object(
         &[
             "run_id",
@@ -809,7 +811,7 @@ fn sv_wf_node_state_row() -> Value {
     )
 }
 
-fn sv_wf_import_row() -> Value {
+pub(super) fn sv_wf_import_row() -> Value {
     sv_object(
         &[
             "id",
@@ -832,7 +834,7 @@ fn sv_wf_import_row() -> Value {
     )
 }
 
-fn sv_wf_promotion_receipt_row() -> Value {
+pub(super) fn sv_wf_promotion_receipt_row() -> Value {
     sv_object(
         &[
             "proposal_id",
@@ -853,7 +855,7 @@ fn sv_wf_promotion_receipt_row() -> Value {
     )
 }
 
-fn sv_wf_journal_item() -> Value {
+pub(super) fn sv_wf_journal_item() -> Value {
     sv_object(
         &[
             "runId",
@@ -871,7 +873,7 @@ fn sv_wf_journal_item() -> Value {
     )
 }
 
-fn sv_wf_inbox_item() -> Value {
+pub(super) fn sv_wf_inbox_item() -> Value {
     sv_object(
         &[
             "id",
@@ -898,7 +900,7 @@ fn sv_wf_inbox_item() -> Value {
     )
 }
 
-fn sv_wf_mcp_task() -> Value {
+pub(super) fn sv_wf_mcp_task() -> Value {
     sv_object(
         &[
             "taskId",
@@ -917,14 +919,14 @@ fn sv_wf_mcp_task() -> Value {
     )
 }
 
-fn sv_wf_create_request() -> Value {
+pub(super) fn sv_wf_create_request() -> Value {
     sv_object(
         &["name"],
         json!({"name": sv_str(), "definition": {"type": "object", "description": "The workflow authoring source; nodes and edges."}}),
     )
 }
 
-fn sv_wf_create_response() -> Value {
+pub(super) fn sv_wf_create_response() -> Value {
     sv_object(
         &[
             "id",
@@ -941,14 +943,14 @@ fn sv_wf_create_response() -> Value {
     )
 }
 
-fn sv_wf_start_run_request() -> Value {
+pub(super) fn sv_wf_start_run_request() -> Value {
     sv_object(
         &[],
         json!({"version_id": sv_str_or_null(), "input": {"description": "Any JSON value, passed to the run."}}),
     )
 }
 
-fn sv_wf_start_run_response() -> Value {
+pub(super) fn sv_wf_start_run_response() -> Value {
     sv_object(
         &[
             "id",
@@ -965,7 +967,7 @@ fn sv_wf_start_run_response() -> Value {
     )
 }
 
-fn sv_wf_validate_version_response() -> Value {
+pub(super) fn sv_wf_validate_version_response() -> Value {
     sv_object(
         &["workflowId", "versionId", "valid", "diagnostics"],
         json!({
@@ -976,14 +978,14 @@ fn sv_wf_validate_version_response() -> Value {
     )
 }
 
-fn sv_wf_publish_version_response() -> Value {
+pub(super) fn sv_wf_publish_version_response() -> Value {
     sv_object(
         &["workflowId", "versionId", "publicationState", "publishedAt"],
         json!({"workflowId": sv_str(), "versionId": sv_str(), "publicationState": sv_str(), "publishedAt": sv_str()}),
     )
 }
 
-fn sv_wf_run_command_response() -> Value {
+pub(super) fn sv_wf_run_command_response() -> Value {
     sv_object(
         &[
             "id",
@@ -999,7 +1001,7 @@ fn sv_wf_run_command_response() -> Value {
     )
 }
 
-fn sv_wf_trigger_request() -> Value {
+pub(super) fn sv_wf_trigger_request() -> Value {
     sv_object(
         &["kind"],
         json!({
@@ -1016,32 +1018,32 @@ fn sv_wf_trigger_request() -> Value {
     )
 }
 
-fn sv_wf_trigger_patch_request() -> Value {
+pub(super) fn sv_wf_trigger_patch_request() -> Value {
     sv_object(&["enabled"], json!({"enabled": sv_bool()}))
 }
 
-fn sv_wf_trigger_patch_response() -> Value {
+pub(super) fn sv_wf_trigger_patch_response() -> Value {
     sv_object(
         &["id", "enabled", "updatedAt"],
         json!({"id": sv_str(), "enabled": sv_bool(), "updatedAt": sv_str()}),
     )
 }
 
-fn sv_wf_occurrence_admission_response() -> Value {
+pub(super) fn sv_wf_occurrence_admission_response() -> Value {
     sv_object(
         &["occurrence", "runId", "duplicate"],
         json!({"occurrence": sv_wf_occurrence_row(), "runId": sv_str_or_null(), "duplicate": sv_bool()}),
     )
 }
 
-fn sv_wf_inbox_decision_request() -> Value {
+pub(super) fn sv_wf_inbox_decision_request() -> Value {
     sv_object(
         &["decision"],
         json!({"decision": {"type": "string", "enum": ["approved", "denied"]}}),
     )
 }
 
-fn sv_wf_inbox_decision_response() -> Value {
+pub(super) fn sv_wf_inbox_decision_response() -> Value {
     sv_object(
         &["id", "approvalId", "decision", "state", "decidedAt"],
         json!({
@@ -1053,7 +1055,7 @@ fn sv_wf_inbox_decision_response() -> Value {
     )
 }
 
-fn sv_wf_import_request() -> Value {
+pub(super) fn sv_wf_import_request() -> Value {
     sv_object(
         &["rawArtifactRef", "package"],
         json!({
@@ -1081,7 +1083,7 @@ fn sv_wf_import_request() -> Value {
     )
 }
 
-fn sv_wf_import_response() -> Value {
+pub(super) fn sv_wf_import_response() -> Value {
     sv_object(
         &["id", "state", "signatureStatus", "reason"],
         json!({
@@ -1092,21 +1094,21 @@ fn sv_wf_import_response() -> Value {
     )
 }
 
-fn sv_wf_import_review_request() -> Value {
+pub(super) fn sv_wf_import_review_request() -> Value {
     sv_object(
         &["reviewer", "reason"],
         json!({"reviewer": sv_str(), "reason": sv_str()}),
     )
 }
 
-fn sv_wf_import_review_response() -> Value {
+pub(super) fn sv_wf_import_review_response() -> Value {
     sv_object(
         &["id", "state", "reviewed"],
         json!({"id": sv_str(), "state": sv_str(), "reviewed": sv_bool()}),
     )
 }
 
-fn sv_wf_optimization_request() -> Value {
+pub(super) fn sv_wf_optimization_request() -> Value {
     sv_object(
         &[
             "workflowId",
@@ -1144,7 +1146,7 @@ fn sv_wf_optimization_request() -> Value {
     )
 }
 
-fn sv_wf_optimization_response() -> Value {
+pub(super) fn sv_wf_optimization_response() -> Value {
     sv_object(
         &["id", "workflowId", "status", "contentHash", "benchmarkId"],
         json!({
@@ -1155,28 +1157,28 @@ fn sv_wf_optimization_response() -> Value {
     )
 }
 
-fn sv_wf_optimization_promote_request() -> Value {
+pub(super) fn sv_wf_optimization_promote_request() -> Value {
     sv_object(
         &["benchmarkId", "rollbackId", "monitoringId"],
         json!({"benchmarkId": sv_str(), "rollbackId": sv_str(), "monitoringId": sv_str()}),
     )
 }
 
-fn sv_wf_optimization_monitor_request() -> Value {
+pub(super) fn sv_wf_optimization_monitor_request() -> Value {
     sv_object(
         &["monitoring_id", "passed", "reason"],
         json!({"monitoring_id": sv_str(), "passed": sv_bool(), "reason": sv_str()}),
     )
 }
 
-fn sv_wf_optimization_state_response() -> Value {
+pub(super) fn sv_wf_optimization_state_response() -> Value {
     sv_object(
         &["id", "state"],
         json!({"id": sv_str(), "state": {"type": "string", "enum": ["active", "rolled_back"]}}),
     )
 }
 
-fn sv_wf_mcp_task_create_request() -> Value {
+pub(super) fn sv_wf_mcp_task_create_request() -> Value {
     sv_object(
         &["workflowId"],
         json!({
@@ -1186,7 +1188,7 @@ fn sv_wf_mcp_task_create_request() -> Value {
     )
 }
 
-fn sv_wf_mcp_task_update_request() -> Value {
+pub(super) fn sv_wf_mcp_task_update_request() -> Value {
     sv_object(
         &["action"],
         json!({"action": {"type": "string", "enum": ["cancel", "pause", "resume"]}}),

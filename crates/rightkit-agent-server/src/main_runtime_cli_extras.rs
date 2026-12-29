@@ -5,13 +5,15 @@
 
 // ── login / logout ───────────────────────────────────────────────────────────
 
+use super::*;
+
 /// `{app} login PROVIDER [--with-api-key]`.
 ///
 /// `github` is the device flow. `PROVIDER --with-api-key` reads the key from
 /// stdin and stores it exactly as `provider set-key` does (a dry run without
 /// `--yes`, like every other write). Without the flag a provider signs in the
 /// way `provider login` does (OAuth, or a vendor CLI's own sign-in).
-async fn cli_login(provider: &str, with_api_key: bool, yes: bool) -> i32 {
+pub(super) async fn cli_login(provider: &str, with_api_key: bool, yes: bool) -> i32 {
     let provider = provider.trim();
     if provider.eq_ignore_ascii_case("github") {
         if with_api_key {
@@ -66,7 +68,7 @@ async fn cli_login(provider: &str, with_api_key: bool, yes: bool) -> i32 {
 
 /// `{app} logout PROVIDER`: GitHub's sign-in, or what `provider logout`
 /// removes (an OAuth sign-in, or the stored API key).
-async fn cli_logout(provider: &str) -> i32 {
+pub(super) async fn cli_logout(provider: &str) -> i32 {
     let provider = provider.trim();
     if provider.eq_ignore_ascii_case("github") {
         return match crate::github_signin::sign_out() {
@@ -98,7 +100,7 @@ async fn cli_logout(provider: &str) -> i32 {
 /// The name a `--worktree` flag asks for: the given word, or a generated one
 /// when the flag had no value. A word with spaces is a prompt in the wrong
 /// place, so it is refused with the way out.
-fn run_worktree_name(given: &str, now_secs: u64) -> Result<String, String> {
+pub(super) fn run_worktree_name(given: &str, now_secs: u64) -> Result<String, String> {
     let given = given.trim();
     if given.is_empty() {
         return Ok(format!("run-{now_secs}"));
@@ -121,7 +123,7 @@ fn run_worktree_name(given: &str, now_secs: u64) -> Result<String, String> {
 
 /// Where the worktrees of `run --worktree` live: `<repo>/<state dir>/worktrees`
 /// (the folder the engine already keeps out of `git status`).
-fn run_worktrees_root(repo_top: &std::path::Path) -> std::path::PathBuf {
+pub(super) fn run_worktrees_root(repo_top: &std::path::Path) -> std::path::PathBuf {
     repo_top
         .join(rightkit_agent_config::state_dir_name())
         .join("worktrees")
@@ -129,7 +131,7 @@ fn run_worktrees_root(repo_top: &std::path::Path) -> std::path::PathBuf {
 
 /// The top folder of the repository of `workspace`: the one whose `.git` is nearest above it. A
 /// config that names another (`core.worktree`) is refused, so nothing is done there.
-fn repository_top(workspace: &std::path::Path) -> Result<std::path::PathBuf, String> {
+pub(super) fn repository_top(workspace: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let workspace = workspace
         .canonicalize()
         .map_err(|error| error.to_string())?;
@@ -153,7 +155,10 @@ fn repository_top(workspace: &std::path::Path) -> Result<std::path::PathBuf, Str
 /// from HEAD and return the directory the run should use as its workspace (the
 /// same sub-folder of the worktree when `workspace` is below the repository
 /// root). The caller has already refused an untrusted workspace.
-fn prepare_run_worktree(workspace: &str, name: &str) -> Result<std::path::PathBuf, String> {
+pub(super) fn prepare_run_worktree(
+    workspace: &str,
+    name: &str,
+) -> Result<std::path::PathBuf, String> {
     let workspace_path = std::path::Path::new(workspace)
         .canonicalize()
         .map_err(|error| format!("workspace {workspace}: {error}"))?;
@@ -195,7 +200,7 @@ fn prepare_run_worktree(workspace: &str, name: &str) -> Result<std::path::PathBu
 }
 
 /// The worktree `apply` means: the named one, or the newest under the root.
-fn pick_run_worktree(
+pub(super) fn pick_run_worktree(
     root: &std::path::Path,
     name: Option<&str>,
 ) -> Result<std::path::PathBuf, String> {
@@ -235,7 +240,7 @@ fn pick_run_worktree(
 /// new files; the state folder's bookkeeping left out) to this checkout. The
 /// checkout is checked first and changed only when the whole diff applies;
 /// nothing is committed or staged.
-fn cli_apply_worktree(name: Option<&str>, workspace: Option<&str>) -> i32 {
+pub(super) fn cli_apply_worktree(name: Option<&str>, workspace: Option<&str>) -> i32 {
     let workspace = workspace
         .map(str::to_string)
         .unwrap_or_else(default_cli_workspace);
@@ -310,21 +315,21 @@ fn cli_apply_worktree(name: Option<&str>, workspace: Option<&str>) -> i32 {
 
 /// One chat read from another tool's files.
 #[derive(Debug, Clone, PartialEq)]
-struct ImportedChat {
-    source_id: String,
-    title: String,
-    cwd: String,
-    started: Option<String>,
+pub(super) struct ImportedChat {
+    pub(super) source_id: String,
+    pub(super) title: String,
+    pub(super) cwd: String,
+    pub(super) started: Option<String>,
     /// `(role, text, timestamp)`, role `user` or `assistant`.
-    messages: Vec<(&'static str, String, Option<String>)>,
+    pub(super) messages: Vec<(&'static str, String, Option<String>)>,
 }
 
 /// Biggest transcript file the importer reads.
-const IMPORT_MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) const IMPORT_MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The text of one Claude Code message: a string, or the `text` blocks of a
 /// content array (tool calls, tool results and thinking are not text).
-fn claude_code_message_text(content: &serde_json::Value) -> String {
+pub(super) fn claude_code_message_text(content: &serde_json::Value) -> String {
     match content {
         serde_json::Value::String(text) => text.trim().to_string(),
         serde_json::Value::Array(blocks) => blocks
@@ -343,7 +348,7 @@ fn claude_code_message_text(content: &serde_json::Value) -> String {
 /// or `assistant`, `message.role`, `message.content`, `cwd`, `sessionId`, `timestamp`).
 /// Side-chain, meta and compaction-summary lines are skipped; consecutive turns of one role
 /// are merged. `None` when the file holds no text turn.
-fn parse_claude_code_transcript(file_stem: &str, text: &str) -> Option<ImportedChat> {
+pub(super) fn parse_claude_code_transcript(file_stem: &str, text: &str) -> Option<ImportedChat> {
     let mut chat = ImportedChat {
         source_id: String::new(),
         title: String::new(),
@@ -420,14 +425,14 @@ fn parse_claude_code_transcript(file_stem: &str, text: &str) -> Option<ImportedC
 }
 
 /// `~/.claude/projects`, where Claude Code keeps one folder per project.
-fn claude_code_projects_dir() -> Option<std::path::PathBuf> {
+pub(super) fn claude_code_projects_dir() -> Option<std::path::PathBuf> {
     rightkit_agent_config::os_home_dir().map(|home| home.join(".claude").join("projects"))
 }
 
 /// The chats of one workspace found under `projects`: every `<project>/<session>.jsonl`
 /// whose recorded `cwd` is the workspace or below it. Symlinks and files over
 /// [`IMPORT_MAX_FILE_BYTES`] are skipped.
-fn collect_claude_code_chats(
+pub(super) fn collect_claude_code_chats(
     projects: &std::path::Path,
     workspace: &std::path::Path,
 ) -> Vec<ImportedChat> {
@@ -472,7 +477,7 @@ fn collect_claude_code_chats(
 }
 
 /// The session id one imported chat gets: stable, so a second import finds the first.
-fn imported_session_id(source: ImportSource, source_id: &str) -> String {
+pub(super) fn imported_session_id(source: ImportSource, source_id: &str) -> String {
     let safe: String = source_id
         .chars()
         .map(|c| {
@@ -496,7 +501,7 @@ fn imported_session_id(source: ImportSource, source_id: &str) -> String {
 /// the daemon (`POST /sessions/import`): the text of each turn only, no model call.
 /// The workspace must be trusted: reading another tool's chats is the trust gate's
 /// business. Importing the same chat twice is a no-op (`already_imported`).
-async fn cli_import(
+pub(super) async fn cli_import(
     source: ImportSource,
     dry_run: bool,
     json: bool,

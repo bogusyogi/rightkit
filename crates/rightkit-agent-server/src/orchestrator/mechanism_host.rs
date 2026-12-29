@@ -9,12 +9,9 @@
 // not: a conductor child that resolves `Completed` still falls through to the
 // model with its receipt.
 
-use rightkit_agent_orchestration::coding::mechanism::{
-    CapabilityDescriptor, CapabilitySource, MechanismDecision, MechanismRequest, MechanismResolver,
-    StaticCapabilitySource, StructuredSignals,
-};
+use super::*;
 
-fn conductor_capability_source() -> StaticCapabilitySource {
+pub(super) fn conductor_capability_source() -> StaticCapabilitySource {
     let capabilities = rightkit_agent_coding_tools::default_tool_capabilities();
     let descriptors = capabilities
         .iter()
@@ -49,7 +46,7 @@ fn conductor_capability_source() -> StaticCapabilitySource {
 /// Unknown goals remain `Insufficient`, which is the only outcome permitted
 /// to enter model routing. Any terminal decision is handled by caller without
 /// falling through to a model worker.
-async fn resolve_conductor_mechanism(session_id: &str, goal: &str) -> MechanismDecision {
+pub(super) async fn resolve_conductor_mechanism(session_id: &str, goal: &str) -> MechanismDecision {
     let capabilities = conductor_capability_source();
     let mut request = MechanismRequest::root(
         format!("conductor-mechanism-{session_id}"),
@@ -62,7 +59,7 @@ async fn resolve_conductor_mechanism(session_id: &str, goal: &str) -> MechanismD
         .await
 }
 
-async fn resolve_conductor_child_mechanism(
+pub(super) async fn resolve_conductor_child_mechanism(
     session_id: &str,
     task: &WorkerTask,
     parent: &MechanismDecision,
@@ -124,7 +121,7 @@ pub(crate) fn parse_explicit_mechanism_goal(
     Ok(Some((name.to_string(), input)))
 }
 
-async fn resolve_explicit_tool_mechanism(
+pub(super) async fn resolve_explicit_tool_mechanism(
     session_id: &str,
     goal: &str,
     tool: &str,
@@ -142,7 +139,7 @@ async fn resolve_explicit_tool_mechanism(
         .await
 }
 
-fn publish_mechanism_execution_receipt(
+pub(super) fn publish_mechanism_execution_receipt(
     session: &LiveSession,
     session_id: &str,
     receipt: &serde_json::Value,
@@ -283,13 +280,17 @@ impl DaemonState {
 }
 
 /// Largest artifact `meta` a mechanism receipt may carry.
-const MECHANISM_RECEIPT_META_BYTES: usize = 2048;
+pub(super) const MECHANISM_RECEIPT_META_BYTES: usize = 2048;
 
 /// The artifact `meta` for a serialized mechanism receipt (audit C15). Clients
 /// parse it, so it is always valid JSON: the whole receipt when it fits,
 /// otherwise a small summary that names the receipt's size and content hash.
 /// It is never a receipt cut off in the middle of an array or string.
-fn mechanism_receipt_meta(receipt_json: &str, content_hash: &str, reason: &str) -> String {
+pub(super) fn mechanism_receipt_meta(
+    receipt_json: &str,
+    content_hash: &str,
+    reason: &str,
+) -> String {
     if receipt_json.len() <= MECHANISM_RECEIPT_META_BYTES {
         return receipt_json.to_string();
     }
@@ -302,7 +303,7 @@ fn mechanism_receipt_meta(receipt_json: &str, content_hash: &str, reason: &str) 
     .to_string()
 }
 
-fn publish_conductor_mechanism_receipt(
+pub(super) fn publish_conductor_mechanism_receipt(
     session: &LiveSession,
     session_id: &str,
     parent_decision_fingerprint: Option<&str>,
@@ -339,11 +340,11 @@ fn publish_conductor_mechanism_receipt(
 /// The child request inherits its parent's decision fingerprint. Terminal
 /// results never reach `SpawnWorker`; a deterministic executor host is
 /// required before `Completed` can become a successful child result.
-struct ConductorMechanismWorker {
-    inner: Arc<dyn Worker>,
-    state: DaemonState,
-    session_id: String,
-    root_decision: MechanismDecision,
+pub(super) struct ConductorMechanismWorker {
+    pub(super) inner: Arc<dyn Worker>,
+    pub(super) state: DaemonState,
+    pub(super) session_id: String,
+    pub(super) root_decision: MechanismDecision,
 }
 
 #[async_trait::async_trait]
@@ -401,13 +402,13 @@ impl Worker for ConductorMechanismWorker {
 /// falls through to the model, with the decision receipt already published and
 /// bound into the task payload, until a child executor host can run the bound
 /// mechanism.
-fn mechanism_decision_is_terminal(decision: &MechanismDecision) -> bool {
+pub(super) fn mechanism_decision_is_terminal(decision: &MechanismDecision) -> bool {
     use rightkit_agent_orchestration::coding::mechanism::MechanismOutcome;
     decision.outcome == MechanismOutcome::Denied
         || (!decision.needs_model() && decision.outcome != MechanismOutcome::Completed)
 }
 
-fn mechanism_receipt_failure(task: &WorkerTask, error: String) -> WorkerResult {
+pub(super) fn mechanism_receipt_failure(task: &WorkerTask, error: String) -> WorkerResult {
     WorkerResult {
         task_id: task.task_id.clone(),
         agent: task.agent.clone(),
@@ -425,7 +426,10 @@ fn mechanism_receipt_failure(task: &WorkerTask, error: String) -> WorkerResult {
     }
 }
 
-fn mechanism_terminal_result(task: &WorkerTask, decision: &MechanismDecision) -> WorkerResult {
+pub(super) fn mechanism_terminal_result(
+    task: &WorkerTask,
+    decision: &MechanismDecision,
+) -> WorkerResult {
     WorkerResult {
         task_id: task.task_id.clone(),
         agent: task.agent.clone(),

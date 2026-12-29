@@ -1,4 +1,6 @@
-fn clean_remote_source_label(value: &str) -> String {
+use super::*;
+
+pub(super) fn clean_remote_source_label(value: &str) -> String {
     value
         .trim()
         .chars()
@@ -16,7 +18,7 @@ fn clean_remote_source_label(value: &str) -> String {
         .collect::<String>()
 }
 
-fn opaque_remote_target_key(channel_id: &str, target_key: &str) -> String {
+pub(super) fn opaque_remote_target_key(channel_id: &str, target_key: &str) -> String {
     let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
     hasher.update(channel_id.as_bytes());
     hasher.update(b":");
@@ -24,7 +26,7 @@ fn opaque_remote_target_key(channel_id: &str, target_key: &str) -> String {
     format!("sha256:{}", hasher.finalize())
 }
 
-fn redacted_remote_target(channel_id: &str, opaque_target_key: &str) -> String {
+pub(super) fn redacted_remote_target(channel_id: &str, opaque_target_key: &str) -> String {
     let suffix = opaque_target_key
         .strip_prefix("sha256:")
         .unwrap_or(opaque_target_key)
@@ -34,7 +36,7 @@ fn redacted_remote_target(channel_id: &str, opaque_target_key: &str) -> String {
     format!("{channel_id}:target-{suffix}")
 }
 
-fn status_timestamp() -> String {
+pub(super) fn status_timestamp() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -42,7 +44,7 @@ fn status_timestamp() -> String {
     format!("unix:{secs}")
 }
 
-fn resolve_configured_telegram_token(
+pub(super) fn resolve_configured_telegram_token(
     env_vars: &std::collections::HashMap<String, String>,
 ) -> Option<String> {
     let loader = rightkit_agent_config::ConfigLoader::new();
@@ -56,7 +58,7 @@ fn resolve_configured_telegram_token(
         .map(str::to_string)
 }
 
-async fn telegram_sql_binding_count(state: &DaemonState) -> Option<usize> {
+pub(super) async fn telegram_sql_binding_count(state: &DaemonState) -> Option<usize> {
     let storage = state.storage.as_ref()?;
     let store = storage.lock().await;
     store
@@ -65,7 +67,7 @@ async fn telegram_sql_binding_count(state: &DaemonState) -> Option<usize> {
         .ok()
 }
 
-fn telegram_status_payload(
+pub(super) fn telegram_status_payload(
     state: &DaemonState,
     sql_binding_count: Option<usize>,
 ) -> serde_json::Value {
@@ -112,7 +114,7 @@ fn telegram_status_payload(
     })
 }
 
-async fn remote_binding_count(state: &DaemonState, channel_id: &str) -> Option<usize> {
+pub(super) async fn remote_binding_count(state: &DaemonState, channel_id: &str) -> Option<usize> {
     let storage = state.storage.as_ref()?;
     let store = storage.lock().await;
     store
@@ -121,7 +123,7 @@ async fn remote_binding_count(state: &DaemonState, channel_id: &str) -> Option<u
         .ok()
 }
 
-async fn stored_remote_channels(
+pub(super) async fn stored_remote_channels(
     state: &DaemonState,
 ) -> Vec<rightkit_agent_engine_storage::RemoteChannelRow> {
     let Some(storage) = &state.storage else {
@@ -131,7 +133,7 @@ async fn stored_remote_channels(
     store.list_remote_channels().unwrap_or_default()
 }
 
-async fn recent_remote_channel_deliveries(
+pub(super) async fn recent_remote_channel_deliveries(
     state: &DaemonState,
     channel_ids: &[&str],
 ) -> std::collections::BTreeMap<String, Vec<rightkit_bot_messaging::RemoteChannelDeliverySummary>> {
@@ -152,7 +154,7 @@ async fn recent_remote_channel_deliveries(
     deliveries
 }
 
-fn remote_delivery_summary(
+pub(super) fn remote_delivery_summary(
     row: rightkit_agent_engine_storage::RemoteDeliveryRow,
 ) -> rightkit_bot_messaging::RemoteChannelDeliverySummary {
     rightkit_bot_messaging::RemoteChannelDeliverySummary {
@@ -166,7 +168,7 @@ fn remote_delivery_summary(
     }
 }
 
-fn remote_channels_payload(
+pub(super) fn remote_channels_payload(
     state: &DaemonState,
     sql_telegram_binding_count: Option<usize>,
     stored_channels: &[rightkit_agent_engine_storage::RemoteChannelRow],

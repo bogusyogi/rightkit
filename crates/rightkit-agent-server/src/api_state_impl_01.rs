@@ -1,3 +1,5 @@
+use super::*;
+
 impl DaemonState {
     pub fn new(token: impl Into<String>) -> Self {
         let team_store_path = default_team_store_path();
@@ -383,15 +385,15 @@ impl DaemonState {
 }
 
 pub(crate) struct StoredCliLaunchContexts {
-    storage: crate::api::SharedStorage,
-    contexts: std::sync::RwLock<HashMap<String, ScopedCliLaunchContext>>,
+    pub(super) storage: crate::api::SharedStorage,
+    pub(super) contexts: std::sync::RwLock<HashMap<String, ScopedCliLaunchContext>>,
 }
 
 #[derive(Clone)]
-struct ScopedCliLaunchContext {
-    session_id: String,
-    agent_id: String,
-    context: rightkit_agents::driver_host::cli_runtime::CliExecutorLaunchContext,
+pub(super) struct ScopedCliLaunchContext {
+    pub(super) session_id: String,
+    pub(super) agent_id: String,
+    pub(super) context: rightkit_agents::driver_host::cli_runtime::CliExecutorLaunchContext,
 }
 
 impl StoredCliLaunchContexts {
@@ -546,7 +548,8 @@ impl rightkit_agents::driver_host::cli_runtime::CliExecutorLaunchContextProvider
 /// The default execution registry. rightkit-sandbox's local backend names its workspace root
 /// `<default state folder>/workspaces/{workspaceId}`; the host's on-disk execution workspaces live
 /// under its own state folder, so the root is set here to that folder's name.
-fn default_execution_registry() -> rightkit_sandbox::execution::ExecutionBackendRegistry {
+pub(super) fn default_execution_registry() -> rightkit_sandbox::execution::ExecutionBackendRegistry
+{
     let mut registry = rightkit_sandbox::execution::ExecutionBackendRegistry::default();
     for backend in &mut registry.backends {
         if backend.id == "local" {

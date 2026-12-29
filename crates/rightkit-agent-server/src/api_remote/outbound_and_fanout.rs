@@ -1,4 +1,6 @@
-async fn post_remote_channel_outbound_handler(
+use super::*;
+
+pub(super) async fn post_remote_channel_outbound_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -151,7 +153,7 @@ async fn post_remote_channel_outbound_handler(
     )
 }
 
-async fn post_remote_channel_fanout_handler(
+pub(super) async fn post_remote_channel_fanout_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -460,7 +462,7 @@ async fn post_remote_channel_fanout_handler(
     )
 }
 
-async fn record_remote_outbound_delivery(
+pub(super) async fn record_remote_outbound_delivery(
     storage: &crate::api::SharedStorage,
     record: &rightkit_bot_messaging::RemoteDeliveryRecord,
 ) {
@@ -484,7 +486,7 @@ async fn record_remote_outbound_delivery(
     }
 }
 
-async fn record_remote_fanout_delivery(
+pub(super) async fn record_remote_fanout_delivery(
     storage: &crate::api::SharedStorage,
     channel_id: &str,
     binding: &rightkit_agent_engine_storage::RemoteBindingRow,
@@ -532,9 +534,9 @@ async fn record_remote_fanout_delivery(
     }
 }
 
-const MAX_FANOUT_IDEMPOTENCY_KEY_BYTES: usize = 256;
+pub(super) const MAX_FANOUT_IDEMPOTENCY_KEY_BYTES: usize = 256;
 
-fn resolve_fanout_idempotency_key(
+pub(super) fn resolve_fanout_idempotency_key(
     body_key: Option<&str>,
     headers: &HeaderMap,
 ) -> Result<Option<String>, &'static str> {
@@ -560,7 +562,7 @@ fn resolve_fanout_idempotency_key(
     }
 }
 
-fn fanout_request_digest(
+pub(super) fn fanout_request_digest(
     channel_id: &str,
     binding_id: &str,
     session_id: &str,

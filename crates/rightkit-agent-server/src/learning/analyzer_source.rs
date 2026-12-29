@@ -1,5 +1,7 @@
-struct DaemonAnalyzerSource<'a> {
-    state: &'a crate::api::DaemonState,
+use super::*;
+
+pub(super) struct DaemonAnalyzerSource<'a> {
+    pub(super) state: &'a crate::api::DaemonState,
 }
 
 impl rightkit_agent_learning::AnalyzerSource for DaemonAnalyzerSource<'_> {
@@ -44,7 +46,7 @@ impl rightkit_agent_learning::AnalyzerSource for DaemonAnalyzerSource<'_> {
 /// Validated execution observations are descriptive learning evidence only.
 /// They never carry attributes into learning, never alter outcome/error counts,
 /// & enter existing proposal flow as candidate context rather than authority.
-fn execution_observation_evidence<'a>(
+pub(super) fn execution_observation_evidence<'a>(
     observations: impl Iterator<Item = &'a rightkit_agent_engine_runtime_middleware::RuntimeObservation>,
 ) -> Vec<String> {
     observations
@@ -86,7 +88,7 @@ fn execution_observation_evidence<'a>(
         .collect()
 }
 
-fn session_summary_from_events(
+pub(super) fn session_summary_from_events(
     session_id: &str,
     status: &str,
     events: &[rightkit_agent_engine_storage::EventRow],
@@ -199,7 +201,7 @@ fn session_summary_from_events(
     }
 }
 
-fn extract_text(value: &serde_json::Value, pointers: &[&str]) -> Option<String> {
+pub(super) fn extract_text(value: &serde_json::Value, pointers: &[&str]) -> Option<String> {
     pointers.iter().find_map(|pointer| {
         value
             .pointer(pointer)
