@@ -106,6 +106,6 @@ fn host_public<R: Runtime>(
             eprintln!("rightkit-control: the public door of {app} did not start: {e}");
             Ok(())
         }
-        Err(e) => Err(Box::new(e)),
+        Err(e) => Err(e),
     }
 }

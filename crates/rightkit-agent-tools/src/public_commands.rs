@@ -163,12 +163,11 @@ where
 /// Host only health and product commands on the existing control service name.
 /// Callers own the returned host's lifetime. Signed callers are checked again
 /// against their command list and executable identity on every command.
-#[allow(clippy::result_large_err)]
 pub fn serve_public_commands<F>(
     suite: &Suite,
     spec: PublicCommands,
     handler: F,
-) -> Result<Hosted, HostError>
+) -> Result<Hosted, Box<HostError>>
 where
     F: Fn(&CallContext, &str, Value) -> Result<PublicCommandResponse, ServiceError>
         + Send
@@ -187,7 +186,7 @@ where
         spec.version.as_str(),
         allow,
     );
-    host(suite, cfg, Arc::new(PublicDoor { spec, handler }))
+    host(suite, cfg, Arc::new(PublicDoor { spec, handler })).map_err(Box::new)
 }
 
 #[cfg(test)]
