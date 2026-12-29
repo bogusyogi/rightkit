@@ -5,11 +5,8 @@ use super::{
 };
 use crate::caller_path::{is_network_or_device, REFUSED};
 use rightkit_local_gen::{
-    commands,
-    paths::{self, EnvValues},
-    profiles, settings,
-    store::JobState,
-    LocalImagePaths, LocalImageService, ServiceOptions,
+    commands, profiles, settings, store::JobState, LocalImagePaths, LocalImageService,
+    ServiceOptions,
 };
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -17,6 +14,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+#[cfg(test)]
+use rightkit_local_gen::paths::EnvValues;
+pub use rightkit_media_gen_core::local_paths::engine_paths;
+#[cfg(test)]
+use rightkit_media_gen_core::local_paths::paths_for;
 
 pub const ID: &str = "local-image";
 
@@ -49,38 +52,6 @@ pub fn user_model_root() -> PathBuf {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| root.join("local-image").join("models"))
-}
-
-/// Matches desktop resolution: env, saved model root, bundled binary, app-data fallback.
-pub fn engine_paths() -> LocalImagePaths {
-    paths_for(
-        &crate::host::app_data_root(),
-        &EnvValues::from_process(),
-        &exe_dirs(),
-    )
-}
-
-/// Every local-image path under app data root `root`, resolved by the shared rules in
-/// `rightkit_local_gen::paths`. Reads the saved settings; writes nothing.
-fn paths_for(root: &Path, env: &EnvValues, exe_dirs: &[PathBuf]) -> LocalImagePaths {
-    let saved = settings::read(root);
-    let content = paths::content_root(env);
-    paths::local_image(
-        root,
-        &content,
-        saved.model_root.as_deref().map(Path::new),
-        env,
-        exe_dirs,
-    )
-}
-
-/// The folder of this process's executable: where `sd-server` is looked for first.
-fn exe_dirs() -> Vec<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .into_iter()
-        .collect()
 }
 
 fn error(message: String) -> ProviderError {

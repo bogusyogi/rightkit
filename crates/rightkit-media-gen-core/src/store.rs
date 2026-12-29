@@ -32,7 +32,7 @@ pub struct Db {
 }
 
 impl Db {
-    pub(crate) fn spend(&self) -> &crate::ledger::SpendHandle {
+    pub fn spend(&self) -> &crate::ledger::SpendHandle {
         &self.spend
     }
 }

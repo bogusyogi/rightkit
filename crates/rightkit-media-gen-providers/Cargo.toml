@@ -1,0 +1,25 @@
+[package]
+name = "rightkit-media-gen-providers"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Cloud provider adapters of rightkit-media-gen (fal, WaveSpeed, Veo/Gemini, OpenAI Images, ElevenLabs, HeyGen, EvoLink, Higgsfield, Muapi, NanoBanana, Replicate) and the fal upload path"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_media_gen_providers"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-media-gen-core = { version = "0.1.0", path = "../rightkit-media-gen-core" }
+serde_json = { version = "1.0" }
+rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
+time = { version = "0.3", features = ["formatting", "macros"] }
+rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+
+[dev-dependencies]
+rightkit-media-gen-core = { version = "0.1.0", path = "../rightkit-media-gen-core", features = ["test-support"] }

@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (310)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -195,10 +195,13 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-measure` | crates.io | 0.1.0 | 0.1.0 | ok | measure | An application's own performance record: tiered JSONL windows of process, operation and gauge figures, and the reports over them. |
 | `rightkit-media-control` | crates.io | 0.1.4 | 0.1.4 | ok | media-session-control | Session-owned pause and resume of other media players while a recording runs: explicit pause only for players observed playing, explicit play only for players this session paused (GSMTC on Windows; other platforms through a host-installed backend). |
 | `rightkit-media-fetch` | crates.io | 0.3.0 | 0.3.0 | ok | media-fetch | Media fetch: yt-dlp download and 16 kHz mono WAV normalize, playlist expansion, and a pure URL/file job classifier with a shared media-type table. |
-| `rightkit-media-gen` | crates.io | 0.3.0 | 0.3.0 | ok | generative-media | Generative media providers (fal, WaveSpeed, Veo/Gemini, OpenAI Images, ElevenLabs, HeyGen, EvoLink, Higgsfield, Muapi, NanoBanana, Replicate, Wan2GP, Blender, local), model catalogue and facts, routing, durable generation jobs, result descriptors, library and spend ledger |
+| `rightkit-media-gen` | crates.io | 0.3.1 | 0.3.0 | not yet published | generative-media | Generative media providers (fal, WaveSpeed, Veo/Gemini, OpenAI Images, ElevenLabs, HeyGen, EvoLink, Higgsfield, Muapi, NanoBanana, Replicate, Wan2GP, Blender, local), model catalogue and facts, routing, durable generation jobs, result descriptors, library and spend ledger |
 | `rightkit-media-gen-approvals` | crates.io | 0.2.0 | 0.2.0 | ok | media-gen-approvals | Media-generation approvals on the rightkit-approvals core: launch-secret approval tokens minted by the app shell and verified by the engine, parent binding, host-registered draft kinds, the Blender finish confirmation and the human-eyes release of assets. |
 | `rightkit-media-gen-client` | crates.io | 0.1.4 | 0.1.3 | not yet published | media-gen-client | Client of the generation engine contract: drive an installed media-generation engine (submit, follow, import) with a crash-safe journal and recovery, model catalog checks and generated-source import, over rightkit-engine-host's engine call. |
+| `rightkit-media-gen-core` | crates.io | 0.1.0 | none recorded | never published |  | Shared core of rightkit-media-gen: provider contract, model catalogue, credentials, durable job store, spend ledger, library and result descriptors |
+| `rightkit-media-gen-local` | crates.io | 0.1.0 | none recorded | never published |  | On-device provider adapters of rightkit-media-gen (sd.cpp, Blender, lip-sync, Wan2GP, MusicGen, Real-ESRGAN, QTS) |
 | `rightkit-media-gen-models` | crates.io | 0.2.0 | 0.2.0 | ok | media-gen-models | Local model management for the media-generation engine: hardware fit, installs through the rightkit-models store, a memory-aware governor for heavy local models, per-capability routes and the studio.models.* commands |
+| `rightkit-media-gen-providers` | crates.io | 0.1.0 | none recorded | never published |  | Cloud provider adapters of rightkit-media-gen (fal, WaveSpeed, Veo/Gemini, OpenAI Images, ElevenLabs, HeyGen, EvoLink, Higgsfield, Muapi, NanoBanana, Replicate) and the fal upload path |
 | `rightkit-media-library` | crates.io | 0.1.1 | 0.1.0 | not yet published | media-library | Media library on SQLite: opened-history, watchlist, playback progress and unified search with optional TMDB watch providers. |
 | `rightkit-media-pipeline` | crates.io | 0.3.0 | 0.3.0 | ok | media-production-pipelines | Named production pipelines on rightkit-media-gen: compose, dubbing with retiming, translation with terminology, fan-out multi-job steps, finishing hand-off and the campaign production stack |
 | `rightkit-media-services` | crates.io | 0.3.2 | 0.3.1 | not yet published | media-services | Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play. |

@@ -227,7 +227,7 @@ fn job_facts(ctx: &Context, job: &Job) -> crate::host::asset_facts::AssetFacts {
 /// `scope_json` column). Best effort: the library record and `facts.json` already carry the
 /// scope, so a failure here never fails the job; the row then keeps a null scope, never a guess.
 fn carry_scope_to_local_image(path: &Path, scope: &Value) {
-    let database = crate::providers::local_image::engine_paths().database_path;
+    let database = crate::local_paths::engine_paths().database_path;
     if !database.is_file() {
         return;
     }

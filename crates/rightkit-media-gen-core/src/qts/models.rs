@@ -134,7 +134,7 @@ pub fn find_onnxruntime() -> Option<PathBuf> {
 }
 
 /// [`find_onnxruntime`], keeping why no runtime could be configured.
-pub(crate) fn configure_onnxruntime() -> Result<PathBuf, String> {
+pub fn configure_onnxruntime() -> Result<PathBuf, String> {
     use rightkit_onnx::{RuntimeCandidate, RuntimeError};
     let selected = resolve_onnxruntime()?;
     match rightkit_onnx::configure_runtime([RuntimeCandidate::new(selected.path, selected.source)])

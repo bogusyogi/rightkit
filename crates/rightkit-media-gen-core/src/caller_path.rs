@@ -50,10 +50,25 @@ pub fn caller_or_own(ctx: &Context, raw: &str) -> GenResult<PathBuf> {
     judged
 }
 
+/// A local reference: `file://` URL or an absolute path (POSIX, drive letter, or a Windows
+/// UNC or verbatim path such as `\\?\D:\x.png`). [`Upload::of`] refuses a UNC one unread.
+/// `http://` and `https://` values are never local.
+pub fn local_path(u: &str) -> Option<PathBuf> {
+    if u.starts_with("http://") || u.starts_with("https://") {
+        return None;
+    }
+    let p = u.strip_prefix("file://").unwrap_or(u);
+    let abs = p.starts_with('/')
+        || p.starts_with("\\\\")
+        || (p.len() > 2
+            && p.as_bytes()[1] == b':'
+            && (p.as_bytes()[2] == b'/' || p.as_bytes()[2] == b'\\'));
+    abs.then(|| PathBuf::from(p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn a_network_or_device_path_is_refused_in_every_slash_form() {
@@ -100,42 +115,10 @@ mod tests {
         assert!(caller_or_own(&ctx, "//server/other/a.png").is_err());
     }
 
-    /// Every command refuses the path by its text: a look at the disk would answer "not found".
     #[test]
-    fn commands_refuse_a_network_path_before_the_disk() {
-        let ctx = crate::Context::new(std::env::temp_dir().join("rightkit-caller-path-unused"));
-        let net = "//server/share/a.wav";
-        let voices = crate::voices::handle;
-        let answers = [
-            crate::import::import_asset_command(
-                &ctx,
-                &json!({"path": net, "origin": "supplied"}),
-                true,
-            ),
-            crate::library::delete_asset_command(&ctx, &json!({"path": net})),
-            voices(
-                &ctx,
-                "studio.voices.import_voiceright",
-                &json!({"source_dir": net}),
-            ),
-            voices(
-                &ctx,
-                "studio.voices.clone_local",
-                &json!({"consent": true, "name": "A", "audio_path": net}),
-            ),
-            voices(
-                &ctx,
-                "studio.voices.clone_elevenlabs",
-                &json!({"consent": true, "name": "A", "audio_path": net}),
-            ),
-            voices(
-                &ctx,
-                "studio.voices.export",
-                &json!({"format": "wav", "path": net}),
-            ),
-        ];
-        for (n, answer) in answers.into_iter().enumerate() {
-            assert_eq!(answer.unwrap_err().message, REFUSED, "command {n}");
-        }
+    fn only_absolute_local_values_are_local_paths() {
+        assert_eq!(local_path("file:///a/b"), Some("/a/b".into()));
+        assert_eq!(local_path("https://example.com/a"), None);
+        assert_eq!(local_path("a/b"), None);
     }
 }

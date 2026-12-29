@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 pub use rightkit_fs::digest::sha256_bytes as sha256_hex;
-pub(crate) use rightkit_fs::digest::sha256_file_with_len;
+pub use rightkit_fs::digest::sha256_file_with_len;
 use rightkit_fs::digest::Sha256Hasher;
 
 use crate::store::io_err;
@@ -120,7 +120,7 @@ pub fn adopt_path_asset(
     // A worker's artifact must sit in its own job folder: the Blender worker's under the data dir,
     // or Wan2GP's under its jobs root (`<organisation root>/wan2gp-jobs`).
     let mut owned_roots = vec![ctx.data_dir.join("blender-jobs").join(job_id)];
-    if let Some(jobs) = crate::providers::local_wan2gp::jobs_dir() {
+    if let Some(jobs) = crate::local_paths::wan2gp_jobs_dir() {
         owned_roots.push(jobs.join(job_id));
     }
     let canonical_roots: Vec<PathBuf> = owned_roots
@@ -418,7 +418,7 @@ pub(crate) const PAIR_FILE: &str = "pair.json";
 /// Content root of local-image outputs (`<content>/<content subdir>/local-images`): the only
 /// place a paired gallery file may live and be deleted from.
 pub fn local_images_root() -> PathBuf {
-    crate::providers::local_image::engine_paths().output_root
+    crate::local_paths::engine_paths().output_root
 }
 
 fn plain_asset_id(asset_id: &str) -> bool {
@@ -959,7 +959,7 @@ fn remove_gallery_item(root: &Path, file: &Path) -> GenResult<bool> {
 /// conversation card cannot point at a missing file. Matches the exact recorded path (local-image
 /// writes forward slashes). No local-image database means no rows to drop.
 fn forget_local_image_outputs(paths: &[String]) -> GenResult<()> {
-    let database = crate::providers::local_image::engine_paths().database_path;
+    let database = crate::local_paths::engine_paths().database_path;
     if paths.is_empty() || !database.is_file() {
         return Ok(());
     }

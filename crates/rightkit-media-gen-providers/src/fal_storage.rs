@@ -4,7 +4,7 @@
 //! Callers: character reference lock (the host character module, flag
 //! `upload`), character LoRA training (dataset zip), and NanoBanana
 //! reference images (KDP Colour Thumbnail, Image Studio image-to-image and the
-//! Production hero frame all reach it through [`crate::api::generate_with`]).
+//! Production hero frame all reach it through `rightkit_media_gen::api::generate_with`).
 //!
 //! The destination is always the user's fal account, under the user's fal key
 //! (`credentials` provider `fal`): `POST {rest}/storage/upload/initiate`, then a
@@ -361,21 +361,7 @@ fn upload_file(ctx: &Context, key: &str, path: &Path, approved: &str) -> GenResu
 // NanoBanana references: local file -> user's fal storage
 // ---------------------------------------------------------------------------
 
-/// A local reference: `file://` URL or an absolute path (POSIX, drive letter, or a Windows
-/// UNC or verbatim path such as `\\?\D:\x.png`). [`Upload::of`] refuses a UNC one unread.
-/// `http://` and `https://` values are never local.
-pub fn local_path(u: &str) -> Option<PathBuf> {
-    if u.starts_with("http://") || u.starts_with("https://") {
-        return None;
-    }
-    let p = u.strip_prefix("file://").unwrap_or(u);
-    let abs = p.starts_with('/')
-        || p.starts_with("\\\\")
-        || (p.len() > 2
-            && p.as_bytes()[1] == b':'
-            && (p.as_bytes()[2] == b'/' || p.as_bytes()[2] == b'\\'));
-    abs.then(|| PathBuf::from(p))
-}
+pub use rightkit_media_gen_core::caller_path::local_path;
 
 /// One entry of `params.image_urls` that is a local file.
 #[derive(Debug, Clone, PartialEq)]

@@ -625,9 +625,9 @@ mod tests {
     const KEY: &str = concat!("ev", "o-secret-KEY-123");
 
     #[test]
-    fn registered_with_models_and_env_var() {
-        let all = super::super::registry();
-        let p = all.iter().find(|p| p.id() == "evolink").unwrap();
+    fn declares_models_and_env_var() {
+        let p = Evolink::new(BASE);
+        assert_eq!(p.id(), "evolink");
         let ids: Vec<_> = p.models().iter().map(|m| m.model).collect();
         assert_eq!(ids, ["gpt-image-2", "mj-v7"]);
         assert!(crate::credentials::ENV_VARS

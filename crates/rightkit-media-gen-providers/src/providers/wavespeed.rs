@@ -349,7 +349,7 @@ static MODELS: [ModelInfo; 15] = [
 ];
 
 /// True for a model defined in the Rust table above (catalogue entries cannot redefine it).
-pub(crate) fn is_builtin(model: &str) -> bool {
+pub fn is_builtin(model: &str) -> bool {
     SPECS.iter().any(|s| s.id == model)
 }
 

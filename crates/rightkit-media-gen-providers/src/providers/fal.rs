@@ -306,7 +306,7 @@ static MODELS: [ModelInfo; 18] = [
 ];
 
 /// True for a model defined in the Rust table above (catalogue entries cannot redefine it).
-pub(crate) fn is_builtin(model: &str) -> bool {
+pub fn is_builtin(model: &str) -> bool {
     MODELS.iter().any(|m| m.model == model)
 }
 

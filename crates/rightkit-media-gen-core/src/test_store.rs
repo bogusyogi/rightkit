@@ -12,7 +12,7 @@ use crate::credentials::CredentialSource;
 
 /// The temp dir with links resolved off Windows: on macOS `/var` is a link, which
 /// `StateDir::open_shared` refuses.
-pub(crate) fn test_temp_dir() -> std::path::PathBuf {
+pub fn test_temp_dir() -> std::path::PathBuf {
     let dir = std::env::temp_dir();
     if cfg!(windows) {
         dir
@@ -22,7 +22,7 @@ pub(crate) fn test_temp_dir() -> std::path::PathBuf {
 }
 
 /// `request` with a token that this program's consent check accepts.
-pub(crate) fn approved(mut request: serde_json::Value) -> serde_json::Value {
+pub fn approved(mut request: serde_json::Value) -> serde_json::Value {
     let _ = crate::host::approval::set_consent_check(|_, _, _, _, request| {
         if request["approval_token"] == "good" {
             return Ok(());
@@ -80,7 +80,7 @@ impl Backend for MemBackend {
 }
 
 /// A credential source over one in-memory store (service: the host app identifier).
-pub(crate) struct MemCreds {
+pub struct MemCreds {
     store: Store,
 }
 
@@ -90,8 +90,9 @@ impl std::fmt::Debug for MemCreds {
     }
 }
 
+#[allow(clippy::new_without_default)]
 impl MemCreds {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let ns = Namespace::new(crate::credentials::service()).expect("fixed service");
         Self {
             store: Store::open(Config::new(ns).backend(Arc::new(MemBackend::default()))),
