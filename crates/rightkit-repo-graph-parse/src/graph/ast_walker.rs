@@ -13,7 +13,7 @@ use super::language_tables::{
 };
 use super::{
     declarator_name, edge_record, fallback_declaration_name, import_edge, normalize_path,
-    symbol_node, ConfidenceTier, FileRecord, GraphError, NON_CALL_KEYWORDS,
+    symbol_node, ConfidenceTier, FileRecord, GraphError, SymbolSpan, NON_CALL_KEYWORDS,
 };
 use crate::api::CancellationToken;
 use crate::model::{GraphEdge, GraphNode};
@@ -639,11 +639,13 @@ impl<'a, 't> Walker<'a, 't> {
         let end = node.end_position().row + 1;
         let symbol = symbol_node(
             self.file,
-            kind,
-            name,
-            &qualified,
-            start,
-            end,
+            SymbolSpan {
+                kind,
+                name,
+                qualified: &qualified,
+                start,
+                end,
+            },
             labels,
             "tree-sitter",
             ConfidenceTier::ExactResolution,

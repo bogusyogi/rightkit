@@ -126,7 +126,6 @@ pub struct Seed {
 
 /// AtomicEvidencePath-shaped output. Mirrors the object built by `makePath`.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct AtomicPath {
     pub id: String,
     pub seed_id: String,
@@ -1047,7 +1046,6 @@ fn decide_lane(
 /// `path`/`qualifiedName` substring match (`bounded_lexical`) — the last
 /// three allow-many only when `allow_ambiguous && anchors.is_empty()`,
 /// exactly like legacy.
-#[allow(clippy::too_many_arguments)]
 pub fn resolve_seeds_native(
     nodes: &[GraphNode],
     seed_ids: &[String],
@@ -1073,7 +1071,6 @@ pub fn resolve_seeds_native(
 /// lanes take matches in node-id order, so on free-text tasks a symbol that
 /// happens to be named after a generic word, or the alphabetically first
 /// substring hit, became the seed.
-#[allow(clippy::too_many_arguments)]
 pub fn resolve_seeds_native_ranked(
     nodes: &[GraphNode],
     seed_ids: &[String],

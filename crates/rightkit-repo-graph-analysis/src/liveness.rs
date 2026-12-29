@@ -193,8 +193,6 @@ pub fn build_liveness_projection(generation: &Generation, options: &LivenessOpti
     struct ReachedState<'a> {
         parent: Option<String>,
         edge: Option<&'a Value>,
-        #[allow(dead_code)]
-        root: String,
     }
 
     let mut reached: HashMap<String, ReachedState> = HashMap::new();
@@ -214,7 +212,6 @@ pub fn build_liveness_projection(generation: &Generation, options: &LivenessOpti
                     ReachedState {
                         parent: None,
                         edge: None,
-                        root: id.to_string(),
                     },
                 );
             }
@@ -224,10 +221,6 @@ pub fn build_liveness_projection(generation: &Generation, options: &LivenessOpti
         if hops >= max_hops {
             continue;
         }
-        let root = reached
-            .get(&current_id)
-            .map(|s| s.root.clone())
-            .unwrap_or_else(|| current_id.clone());
         if let Some(rows) = adjacency.get(current_id.as_str()) {
             for edge in rows {
                 let target = match edge.get("target").and_then(Value::as_str) {
@@ -242,7 +235,6 @@ pub fn build_liveness_projection(generation: &Generation, options: &LivenessOpti
                     ReachedState {
                         parent: Some(current_id.clone()),
                         edge: Some(edge),
-                        root: root.clone(),
                     },
                 );
                 queue.push_back((target, hops + 1));

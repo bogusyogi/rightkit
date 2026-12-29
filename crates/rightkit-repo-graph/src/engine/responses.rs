@@ -381,7 +381,16 @@ pub(super) fn status(
     let building = is_build_seed(source_observation.as_ref());
     if building && live_construction_holder(db_path)?.is_none() {
         return Ok(status_value(
-            request, root, db_path, "missing", None, None, None, None,
+            StatusTarget {
+                request,
+                root,
+                db_path,
+            },
+            "missing",
+            None,
+            None,
+            None,
+            None,
         ));
     }
     let state = match freshness.get("freshness").and_then(Value::as_str) {
@@ -392,9 +401,11 @@ pub(super) fn status(
         _ => "unavailable",
     };
     Ok(status_value(
-        request,
-        root,
-        db_path,
+        StatusTarget {
+            request,
+            root,
+            db_path,
+        },
         state,
         Some(&generation),
         source_observation.as_ref(),
@@ -416,9 +427,31 @@ pub(super) fn status_before_seed(
 ) -> Value {
     let building = matches!(live_construction_holder(db_path), Ok(Some(_)));
     if building {
-        status_value(request, root, db_path, "building", None, None, None, None)
+        status_value(
+            StatusTarget {
+                request,
+                root,
+                db_path,
+            },
+            "building",
+            None,
+            None,
+            None,
+            None,
+        )
     } else {
-        status_value(request, root, db_path, state, None, None, detail, None)
+        status_value(
+            StatusTarget {
+                request,
+                root,
+                db_path,
+            },
+            state,
+            None,
+            None,
+            detail,
+            None,
+        )
     }
 }
 
@@ -500,17 +533,26 @@ pub(super) fn graph_metadata_from_envelope(
     ))
 }
 
-#[allow(clippy::too_many_arguments)] // flat status fields feed one JSON object; a wrapper struct would not simplify callers
+/// The request a status answers and the store it reads.
+pub(super) struct StatusTarget<'a> {
+    pub(super) request: &'a BlueprintRequest,
+    pub(super) root: &'a Path,
+    pub(super) db_path: &'a Path,
+}
+
 pub(super) fn status_value(
-    request: &BlueprintRequest,
-    root: &Path,
-    db_path: &Path,
+    target: StatusTarget<'_>,
     state: &str,
     generation: Option<&GraphGeneration>,
     source_observation: Option<&Value>,
     detail: Option<String>,
     freshness: Option<Value>,
 ) -> Value {
+    let StatusTarget {
+        request,
+        root,
+        db_path,
+    } = target;
     // The indexed revision and the current HEAD, read from the receipt (never from rows), so a
     // caller can say what the graph was built from and what the repository is at now.
     let indexed_revision = freshness

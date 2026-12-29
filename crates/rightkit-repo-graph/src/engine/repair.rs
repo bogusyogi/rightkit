@@ -246,10 +246,12 @@ pub(super) fn repair_pending_dependents(
                 facts_by_path.remove(path),
                 source_files_by_path.get(path.as_str()).copied(),
                 Vec::new(),
-                source_clock,
-                &source_hash,
-                config_digest.clone(),
-                observation.clone(),
+                DeltaStamp {
+                    source_clock,
+                    source_hash: &source_hash,
+                    config_digest: config_digest.clone(),
+                    observation: observation.clone(),
+                },
                 request,
             )?;
             if stamp == RepairStamp::Stored {
@@ -433,17 +435,22 @@ pub(super) fn stored_source_aggregate(
     Ok(crate::refresh_view::SourceAggregate::from_files(&files))
 }
 
-#[allow(clippy::too_many_arguments)] // the refresh request context, passed through as the caller holds it
+/// The stored generation a refresh starts from.
+pub(super) struct RefreshBase {
+    pub(super) view: RefreshView,
+    pub(super) stored: StoredEnvelope,
+}
+
 pub(super) fn incremental_partial(
     request: &BlueprintRequest,
     context: &RequestContext,
     root: &Path,
     db_path: &Path,
-    view: RefreshView,
-    stored: StoredEnvelope,
+    base: RefreshBase,
     change: Change,
     mode: RefreshMode<'_>,
 ) -> Result<Value, BlueprintError> {
+    let RefreshBase { view, stored } = base;
     let batched = matches!(mode, RefreshMode::Staged(_));
     let pending_report: Vec<Value> = match &change {
         Change::Explicit(pending) => pending.clone(),
@@ -725,10 +732,12 @@ pub(super) fn incremental_partial(
                 None,
                 observed.get(path),
                 Vec::new(),
-                source_clock,
-                &source_hash,
-                config_digest.clone(),
-                observation.clone(),
+                DeltaStamp {
+                    source_clock,
+                    source_hash: &source_hash,
+                    config_digest: config_digest.clone(),
+                    observation: observation.clone(),
+                },
                 request,
             )?);
         }
@@ -1487,10 +1496,12 @@ pub(super) fn incremental_partial(
             facts_by_path.remove(target),
             target_file,
             provider_batches,
-            source_clock,
-            &source_hash,
-            config_digest.clone(),
-            observation.clone(),
+            DeltaStamp {
+                source_clock,
+                source_hash: &source_hash,
+                config_digest: config_digest.clone(),
+                observation: observation.clone(),
+            },
             request,
         )?;
         delta.surface_hash = surface_snapshots
@@ -1509,10 +1520,12 @@ pub(super) fn incremental_partial(
             None,
             observed.get(path),
             Vec::new(),
-            source_clock,
-            &source_hash,
-            config_digest.clone(),
-            observation.clone(),
+            DeltaStamp {
+                source_clock,
+                source_hash: &source_hash,
+                config_digest: config_digest.clone(),
+                observation: observation.clone(),
+            },
             request,
         )?);
     }
@@ -1736,19 +1749,29 @@ pub(super) fn delta_source_observation(
     json!({"sourceClock": request.input.get("sourceClock"), "eventKind": request.input.get("eventKind"), "paths": request.input.get("paths"), "head": observation.map(|value| value.head.clone()), "dirty": observation.map(|value| value.dirty), "statusDigest": observation.map(|value| value.status_digest.clone()), "sealedAtUnixMs": now_unix_ms()})
 }
 
-#[allow(clippy::too_many_arguments)] // mirrors the delta record fields; a wrapper struct would not simplify callers
+/// What every delta of one batch is stamped with.
+pub(super) struct DeltaStamp<'a> {
+    pub(super) source_clock: i64,
+    pub(super) source_hash: &'a str,
+    pub(super) config_digest: Option<String>,
+    pub(super) observation: Option<crate::git_source_observation::GitSourceObservation>,
+}
+
 pub(super) fn file_delta_from_graph(
     path: &str,
     event_kind: EventKind,
     facts: Option<graph::FileFacts>,
     file: Option<&graph::FileRecord>,
     provider_batches: Vec<FactBatch>,
-    source_clock: i64,
-    source_hash: &str,
-    config_digest: Option<String>,
-    observation: Option<crate::git_source_observation::GitSourceObservation>,
+    stamp: DeltaStamp<'_>,
     request: &BlueprintRequest,
 ) -> Result<FileDelta, BlueprintError> {
+    let DeltaStamp {
+        source_clock,
+        source_hash,
+        config_digest,
+        observation,
+    } = stamp;
     let mut delta = FileDelta {
         path: path.to_owned(),
         event_kind,

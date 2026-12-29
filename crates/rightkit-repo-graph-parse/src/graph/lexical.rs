@@ -357,11 +357,13 @@ pub(super) fn lexical_facts(
         for symbol in crate::schema_extractors::extract_schema_symbols(&file.path, text) {
             nodes.push(symbol_node(
                 file,
-                "symbol",
-                &symbol.name,
-                &symbol.name,
-                symbol.start_line,
-                symbol.end_line,
+                SymbolSpan {
+                    kind: "symbol",
+                    name: &symbol.name,
+                    qualified: &symbol.name,
+                    start: symbol.start_line,
+                    end: symbol.end_line,
+                },
                 std::slice::from_ref(&symbol.label),
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
@@ -396,11 +398,13 @@ pub(super) fn lexical_facts(
         for found in language_extractors::extract_symbols(&ext, &lines) {
             nodes.push(symbol_node(
                 file,
-                found.kind,
-                &found.name,
-                &found.qualified,
-                found.start,
-                found.end,
+                SymbolSpan {
+                    kind: found.kind,
+                    name: &found.name,
+                    qualified: &found.qualified,
+                    start: found.start,
+                    end: found.end,
+                },
                 &found.labels,
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
@@ -426,11 +430,13 @@ pub(super) fn lexical_facts(
             let q = name.clone();
             let node = symbol_node(
                 file,
-                "class",
-                &name,
-                &q,
-                line_no,
-                end,
+                SymbolSpan {
+                    kind: "class",
+                    name: &name,
+                    qualified: &q,
+                    start: line_no,
+                    end,
+                },
                 &["Class".into(), language_label(language, line)],
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
@@ -450,11 +456,13 @@ pub(super) fn lexical_facts(
                 .join(".");
             let node = symbol_node(
                 file,
-                "class",
-                &name,
-                &q,
-                line_no,
-                end,
+                SymbolSpan {
+                    kind: "class",
+                    name: &name,
+                    qualified: &q,
+                    start: line_no,
+                    end,
+                },
                 &["Class".into()],
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
@@ -489,11 +497,13 @@ pub(super) fn lexical_facts(
             };
             nodes.push(symbol_node(
                 file,
-                "symbol",
-                &name,
-                &qualified,
-                line_no,
-                end,
+                SymbolSpan {
+                    kind: "symbol",
+                    name: &name,
+                    qualified: &qualified,
+                    start: line_no,
+                    end,
+                },
                 &[label.into()],
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
@@ -507,11 +517,13 @@ pub(super) fn lexical_facts(
         ) {
             nodes.push(symbol_node(
                 file,
-                "symbol",
-                &name,
-                &name,
-                line_no,
-                block_end(&lines, index),
+                SymbolSpan {
+                    kind: "symbol",
+                    name: &name,
+                    qualified: &name,
+                    start: line_no,
+                    end: block_end(&lines, index),
+                },
                 &["Function".into()],
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
@@ -522,11 +534,13 @@ pub(super) fn lexical_facts(
         if let Some(name) = capture_re!(line, r"^\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\b") {
             nodes.push(symbol_node(
                 file,
-                "symbol",
-                &name,
-                &name,
-                line_no,
-                line_no,
+                SymbolSpan {
+                    kind: "symbol",
+                    name: &name,
+                    qualified: &name,
+                    start: line_no,
+                    end: line_no,
+                },
                 &["Const".into()],
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
@@ -539,11 +553,13 @@ pub(super) fn lexical_facts(
         ) {
             nodes.push(symbol_node(
                 file,
-                "symbol",
-                &name,
-                &name,
-                line_no,
-                line_no,
+                SymbolSpan {
+                    kind: "symbol",
+                    name: &name,
+                    qualified: &name,
+                    start: line_no,
+                    end: line_no,
+                },
                 &["Type".into()],
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
@@ -562,11 +578,13 @@ pub(super) fn lexical_facts(
         if let Some(name) = capture_re!(line, r#"^\s*test\s*\(\s*["']([^"']+)"#) {
             nodes.push(symbol_node(
                 file,
-                "symbol",
-                &name,
-                &name,
-                line_no,
-                block_end(&lines, index),
+                SymbolSpan {
+                    kind: "symbol",
+                    name: &name,
+                    qualified: &name,
+                    start: line_no,
+                    end: block_end(&lines, index),
+                },
                 &["Test".into()],
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,

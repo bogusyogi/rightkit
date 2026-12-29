@@ -146,7 +146,6 @@ impl fmt::Display for BlueprintError {
 impl std::error::Error for BlueprintError {}
 
 /// Mirrors `export function fail(code, message, details) { throw new BlueprintError(...); }`.
-#[allow(clippy::result_large_err)] // BlueprintError is the crate-wide public error type
 pub fn fail(
     code: impl Into<String>,
     message: impl Into<String>,

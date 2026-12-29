@@ -159,16 +159,18 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
             let Some(target) = candidates.first() else {
                 let ordinal = next_ordinal(&mut ordinals, "BP002", &path, "", spec);
                 findings.push(make_finding(
-                    "BP002",
-                    &path,
-                    line,
-                    "",
-                    spec,
+                    FindingFacts {
+                        rule: "BP002",
+                        path: &path,
+                        line,
+                        name: "",
+                        spec,
+                        evidence: vec![path.clone()],
+                        message: "resolves to no file in the repository",
+                        ordinal,
+                    },
                     &id,
-                    vec![path.clone()],
                     &hashes,
-                    "resolves to no file in the repository",
-                    ordinal,
                 ));
                 continue;
             };
@@ -225,16 +227,18 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
             };
             let ordinal = next_ordinal(&mut ordinals, rule, &path, name, spec);
             findings.push(make_finding(
-                rule,
-                &path,
-                line,
-                name,
-                spec,
+                FindingFacts {
+                    rule,
+                    path: &path,
+                    line,
+                    name,
+                    spec,
+                    evidence: vec![path.clone(), target.clone()],
+                    message: &msg,
+                    ordinal,
+                },
                 &id,
-                vec![path.clone(), target.clone()],
                 &hashes,
-                &msg,
-                ordinal,
             ));
         }
     }
@@ -578,19 +582,33 @@ fn next_ordinal(
     ordinal
 }
 
-#[allow(clippy::too_many_arguments)] // flat finding fields feed one JSON object; a wrapper struct would not simplify callers
-fn make_finding(
-    rule: &str,
-    path: &str,
+/// What one finding says, apart from the generation and file hashes it is read against.
+struct FindingFacts<'a> {
+    rule: &'a str,
+    path: &'a str,
     line: u64,
-    name: &str,
-    spec: &str,
-    generation: &str,
+    name: &'a str,
+    spec: &'a str,
     evidence: Vec<String>,
-    hashes: &BTreeMap<String, String>,
-    message: &str,
+    message: &'a str,
     ordinal: usize,
+}
+
+fn make_finding(
+    facts: FindingFacts<'_>,
+    generation: &str,
+    hashes: &BTreeMap<String, String>,
 ) -> Value {
+    let FindingFacts {
+        rule,
+        path,
+        line,
+        name,
+        spec,
+        evidence,
+        message,
+        ordinal,
+    } = facts;
     let key = format!("{rule} {path} {name} {spec}");
     let key = if ordinal == 0 {
         key
@@ -813,16 +831,18 @@ mod fingerprint_tests {
 
     fn fingerprint(ordinal: usize) -> String {
         let finding = make_finding(
-            "BP001",
-            "a.ts",
-            3,
-            "x",
-            "./m",
+            FindingFacts {
+                rule: "BP001",
+                path: "a.ts",
+                line: 3,
+                name: "x",
+                spec: "./m",
+                evidence: Vec::new(),
+                message: "msg",
+                ordinal,
+            },
             "gen",
-            Vec::new(),
             &BTreeMap::new(),
-            "msg",
-            ordinal,
         );
         finding["fingerprint"]
             .as_str()

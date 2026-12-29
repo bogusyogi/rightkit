@@ -243,8 +243,7 @@ pub(super) fn incremental_refresh_locked(
             context,
             root,
             db_path,
-            view,
-            stored,
+            RefreshBase { view, stored },
             Change::Explicit(pending.clone()),
             RefreshMode::Whole,
         );
@@ -259,8 +258,7 @@ pub(super) fn incremental_refresh_locked(
                 context,
                 root,
                 db_path,
-                view,
-                stored,
+                RefreshBase { view, stored },
                 Change::Discovered {
                     paths: changed,
                     files,
@@ -317,8 +315,7 @@ pub(super) fn incremental_refresh_locked(
             context,
             root,
             db_path,
-            view,
-            stored,
+            RefreshBase { view, stored },
             Change::Discovered {
                 paths: changed,
                 files: scan.files,
@@ -908,8 +905,7 @@ pub(super) fn stage_batches(
                     context,
                     root,
                     db_path,
-                    view,
-                    stored,
+                    RefreshBase { view, stored },
                     Change::Discovered {
                         paths,
                         files: files.to_vec(),

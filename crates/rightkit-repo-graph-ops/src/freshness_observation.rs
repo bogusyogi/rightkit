@@ -16,7 +16,7 @@
 
 use crate::git_command::{plain_path, run_git};
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -720,6 +720,3 @@ pub fn observe_repository_freshness(
         reason: None,
     }
 }
-
-#[allow(dead_code)]
-fn _unused_pathbuf_hint(_p: PathBuf) {}

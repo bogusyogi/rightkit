@@ -187,9 +187,12 @@ pub fn analytics_digest(algorithm: &str, input_generation_id: &str, params: &Val
     hasher.finalize()[..16].to_owned()
 }
 
-#[allow(clippy::manual_clamp)] // max/min maps NaN to 0.0; f64::clamp would propagate NaN
+/// Within 0..=1, with NaN read as 0.0.
 fn clamp01(value: f64) -> f64 {
-    value.max(0.0).min(1.0)
+    if value.is_nan() {
+        return 0.0;
+    }
+    value.clamp(0.0, 1.0)
 }
 
 pub struct RiskInput {

@@ -354,18 +354,29 @@ pub(super) fn resolve_edges(
     resolve_edges_with_index(edges, &symbol_index(nodes.iter().chain(extra.iter())))
 }
 
-#[allow(clippy::too_many_arguments)] // positional symbol attributes; a wrapper struct would not simplify callers
+/// The kind, names and lines of one symbol.
+pub(super) struct SymbolSpan<'a> {
+    pub(super) kind: &'a str,
+    pub(super) name: &'a str,
+    pub(super) qualified: &'a str,
+    pub(super) start: usize,
+    pub(super) end: usize,
+}
+
 pub(super) fn symbol_node(
     file: &FileRecord,
-    kind: &str,
-    name: &str,
-    qualified: &str,
-    start: usize,
-    end: usize,
+    span: SymbolSpan<'_>,
     labels: &[String],
     provider: &str,
     tier: ConfidenceTier,
 ) -> GraphNode {
+    let SymbolSpan {
+        kind,
+        name,
+        qualified,
+        start,
+        end,
+    } = span;
     GraphNode {
         id: format!("symbol:{}::{}", file.path, qualified),
         kind: kind.into(),
