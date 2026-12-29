@@ -245,15 +245,11 @@ impl<'a> TextWalk<'a, '_> {
         let state = walk_stream(
             &stream,
             &Content { operations },
-            self.page,
-            "",
-            &scope.fonts,
-            &scope.ext_gstates,
+            (self.page, ""),
+            (&scope.fonts, &scope.ext_gstates),
             state,
-            &mut glyphs,
-            &mut Vec::new(),
-            &mut rejections,
-            &mut spacing,
+            (&mut glyphs, &mut Vec::new()),
+            (&mut rejections, &mut spacing),
         )?;
         self.out.incomplete |= !rejections.is_empty();
         for glyph in &glyphs {
