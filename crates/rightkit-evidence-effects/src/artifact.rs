@@ -1,10 +1,14 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
 use crate::error::EffectError;
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+const TEMP_ATTEMPTS: u32 = 64;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ArtifactRecord {
@@ -37,18 +41,39 @@ impl ArtifactWriter {
         &self.root
     }
     pub fn write_immutable(&self, path: &str, bytes: &[u8]) -> Result<ArtifactRecord, EffectError> {
+        self.write_immutable_with(path, bytes, |file, data| {
+            file.write_all(data)?;
+            file.sync_all()
+        })
+    }
+
+    fn write_immutable_with(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        write_temp: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
+    ) -> Result<ArtifactRecord, EffectError> {
         validate_path(path)?;
         let target = self.root.join(path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(io_message)?;
+        let file_name = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| EffectError::ArtifactFailed("artifact path has no file name".into()))?;
+        let parent = target
+            .parent()
+            .ok_or_else(|| EffectError::ArtifactFailed("artifact path has no parent".into()))?;
+        fs::create_dir_all(parent).map_err(io_message)?;
+        let (temp, mut file) = create_sibling_temp(parent, file_name).map_err(io_message)?;
+        let write_result = write_temp(&mut file, bytes);
+        drop(file);
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&temp);
+            return Err(io_message(error));
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-            .map_err(io_message)?;
-        file.write_all(bytes).map_err(io_message)?;
-        file.sync_all().map_err(io_message)?;
+        if let Err(error) = publish_no_replace(&temp, &target) {
+            let _ = fs::remove_file(&temp);
+            return Err(io_message(error));
+        }
         let digest = format!("sha256:{}", hex_encode(&Sha256::digest(bytes)));
         Ok(ArtifactRecord {
             path: path.into(),
@@ -63,6 +88,47 @@ impl ArtifactSink for ArtifactWriter {
     fn write(&self, path: &str, bytes: &[u8]) -> Result<ArtifactRecord, EffectError> {
         self.write_immutable(path, bytes)
     }
+}
+
+fn create_sibling_temp(parent: &Path, file_name: &str) -> io::Result<(PathBuf, fs::File)> {
+    let pid = std::process::id();
+    let mut last_exists = None;
+    for _ in 0..TEMP_ATTEMPTS {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = parent.join(format!(".{file_name}.tmp-{pid}-{seq}"));
+        match OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Ok(file) => return Ok((temp, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                last_exists = Some(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last_exists.unwrap_or_else(|| io::Error::other("temp file name collisions")))
+}
+
+#[cfg(windows)]
+fn publish_no_replace(temp: &Path, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+
+    let mut wide_from: Vec<u16> = temp.as_os_str().encode_wide().collect();
+    wide_from.push(0);
+    let mut wide_to: Vec<u16> = target.as_os_str().encode_wide().collect();
+    wide_to.push(0);
+    // SAFETY: both slices are NUL-terminated UTF-16 buffers that outlive the call.
+    let ok = unsafe { MoveFileExW(wide_from.as_ptr(), wide_to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn publish_no_replace(temp: &Path, target: &Path) -> io::Result<()> {
+    fs::hard_link(temp, target)?;
+    let _ = fs::remove_file(temp);
+    Ok(())
 }
 
 fn validate_path(path: &str) -> Result<(), EffectError> {
@@ -92,6 +158,26 @@ fn hex_encode(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "rightkit-evidence-effects-{label}-{}-{seq}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).expect("create test dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn nested_relative_paths_are_accepted() {
         assert!(validate_path("request-1/stdout").is_ok());
@@ -111,5 +197,49 @@ mod tests {
         assert!(validate_path("..\\x").is_err());
         assert!(validate_path("C:x").is_err());
         assert!(validate_path("\\\\server\\share\\x").is_err());
+    }
+
+    #[test]
+    fn partial_write_failure_cleans_up_temp_and_retry_succeeds() {
+        let dir = TestDir::new("partial-retry");
+        let writer = ArtifactWriter::new(&dir.0);
+        let payload = b"complete-artifact-payload";
+
+        let err = writer
+            .write_immutable_with("req-1/stdout", payload, |file, data| {
+                file.write_all(&data[..8])?;
+                Err(io::Error::other("simulated disk failure"))
+            })
+            .expect_err("partial write must fail");
+        assert!(matches!(err, EffectError::ArtifactFailed(_)));
+        assert!(!dir.0.join("req-1/stdout").exists());
+        assert_eq!(fs::read_dir(dir.0.join("req-1")).unwrap().count(), 0);
+
+        let record = writer
+            .write_immutable("req-1/stdout", payload)
+            .expect("retry after transient failure must succeed");
+        assert_eq!(record.path, "req-1/stdout");
+        assert_eq!(record.bytes, payload.len());
+        assert!(record.immutable);
+        assert_eq!(fs::read(dir.0.join("req-1/stdout")).unwrap(), payload);
+        assert_eq!(fs::read_dir(dir.0.join("req-1")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn existing_different_record_is_not_overwritten_and_leaves_no_temp() {
+        let dir = TestDir::new("no-replace");
+        let writer = ArtifactWriter::new(&dir.0);
+        let original = b"original-evidence-record";
+        let replacement = b"different-evidence-record";
+
+        writer
+            .write_immutable("req-2/stdout", original)
+            .expect("initial publish");
+        let err = writer
+            .write_immutable("req-2/stdout", replacement)
+            .expect_err("existing immutable artifact must not be overwritten");
+        assert!(matches!(err, EffectError::ArtifactFailed(_)));
+        assert_eq!(fs::read(dir.0.join("req-2/stdout")).unwrap(), original);
+        assert_eq!(fs::read_dir(dir.0.join("req-2")).unwrap().count(), 1);
     }
 }

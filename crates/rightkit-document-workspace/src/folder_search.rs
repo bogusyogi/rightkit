@@ -18,9 +18,10 @@
 //! Results arrive in batches through the `emit` callback, which returns `false` to stop. `cancel`
 //! stops the search from another thread. Budgets are constants in this file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -54,6 +55,8 @@ pub const MAX_SHOWN_CHARS: usize = 240;
 pub const REGEX_SIZE_LIMIT: usize = 10 * 1024 * 1024;
 /// Leading bytes checked for a NUL byte before a file is treated as binary.
 const BINARY_PROBE_BYTES: usize = 8 * 1024;
+/// Check the cancellation flag every this many loop steps within a single line (power of two).
+const CANCEL_CHECK_INTERVAL: usize = 4096;
 /// Folder names pruned from the walk (hidden names are pruned separately).
 const SKIPPED_DIR_NAMES: [&str; 2] = ["node_modules", "target"];
 /// Extensions of text formats. PDF and Word files are deliberately absent.
@@ -342,8 +345,10 @@ fn hit_path(asked: &str, root: &Path, canon: &Path, real: String) -> String {
 /// Literal text or a compiled pattern.
 enum Matcher {
     Literal {
-        /// Folded when match case is off.
-        needle: Vec<char>,
+        /// Exact query string for case-sensitive search.
+        needle_str: String,
+        /// Folded characters for case-insensitive search.
+        needle_folded: Vec<char>,
         match_case: bool,
         whole_word: bool,
     },
@@ -375,70 +380,162 @@ impl Matcher {
                 })?;
             return Ok(Matcher::Pattern(regex));
         }
-        let chars: Vec<char> = req.query.chars().collect();
-        let needle = if req.match_case {
-            chars
+        let needle_folded = if req.match_case {
+            Vec::new()
         } else {
-            chars.iter().map(|c| fold(*c)).collect()
+            req.query.chars().map(fold).collect()
         };
         Ok(Matcher::Literal {
-            needle,
+            needle_str: req.query.clone(),
+            needle_folded,
             match_case: req.match_case,
             whole_word: req.whole_word,
         })
     }
 
-    /// Character-offset spans of every non-empty match in one line. `chars` is the line's
-    /// characters; `folded` is the folded line, filled only for literal, match-case-off search.
-    fn spans(&self, line: &str, chars: &[char], folded: &[char], out: &mut Vec<(usize, usize)>) {
+    /// Stream non-empty match byte spans `(start_byte, end_byte)` in `line`, stopping as soon as
+    /// `on_span` breaks or `cancel` is set.
+    fn visit_spans(
+        &self,
+        line: &str,
+        cancel: &AtomicBool,
+        on_span: &mut impl FnMut(usize, usize) -> ControlFlow<()>,
+    ) -> ScanEnd {
         match self {
             Matcher::Literal {
-                needle,
+                needle_str,
+                needle_folded,
                 match_case,
                 whole_word,
             } => {
-                let n = needle.len();
-                let hay: &[char] = if *match_case { chars } else { folded };
-                if n == 0 {
-                    return;
-                }
-                let mut i = 0usize;
-                while i + n <= hay.len() {
-                    if &hay[i..i + n] == needle.as_slice()
-                        && (!*whole_word || word_bounded(chars, i, n))
-                    {
-                        out.push((i, i + n));
-                        i += n;
-                    } else {
-                        i += 1;
+                if *match_case {
+                    if needle_str.is_empty() {
+                        return ScanEnd::Done;
                     }
+                    let mut pos = 0usize;
+                    let mut steps = 0usize;
+                    while pos < line.len() {
+                        if steps & (CANCEL_CHECK_INTERVAL - 1) == 0
+                            && cancel.load(Ordering::Relaxed)
+                        {
+                            return ScanEnd::Cancelled;
+                        }
+                        steps += 1;
+                        let Some(rel) = line[pos..].find(needle_str.as_str()) else {
+                            break;
+                        };
+                        let start = pos + rel;
+                        let end = start + needle_str.len();
+                        if !*whole_word || word_bounded_str(line, start, end) {
+                            if on_span(start, end).is_break() {
+                                return ScanEnd::Limit;
+                            }
+                            pos = end;
+                        } else {
+                            let step = line[start..].chars().next().map_or(1, char::len_utf8);
+                            pos = start + step;
+                        }
+                    }
+                    ScanEnd::Done
+                } else {
+                    let n = needle_folded.len();
+                    if n == 0 {
+                        return ScanEnd::Done;
+                    }
+                    let mut prev_char: Option<char> = None;
+                    let mut win: VecDeque<(usize, usize, char, char)> =
+                        VecDeque::with_capacity(n + 1);
+                    let mut steps = 0usize;
+                    for (byte_start, ch) in line.char_indices() {
+                        if steps & (CANCEL_CHECK_INTERVAL - 1) == 0
+                            && cancel.load(Ordering::Relaxed)
+                        {
+                            return ScanEnd::Cancelled;
+                        }
+                        steps += 1;
+                        win.push_back((byte_start, byte_start + ch.len_utf8(), ch, fold(ch)));
+                        if win.len() == n + 1 {
+                            let matched = win
+                                .iter()
+                                .take(n)
+                                .zip(needle_folded.iter())
+                                .all(|((_, _, _, fc), nc)| fc == nc);
+                            let bounded = !*whole_word
+                                || (!prev_char.is_some_and(is_word) && !is_word(win[n].2));
+                            if matched && bounded {
+                                let start = win[0].0;
+                                let end = win[n - 1].1;
+                                if on_span(start, end).is_break() {
+                                    return ScanEnd::Limit;
+                                }
+                                for _ in 0..n {
+                                    if let Some((_, _, popped, _)) = win.pop_front() {
+                                        prev_char = Some(popped);
+                                    }
+                                }
+                            } else if let Some((_, _, popped, _)) = win.pop_front() {
+                                prev_char = Some(popped);
+                            }
+                        }
+                    }
+                    while win.len() >= n {
+                        if steps & (CANCEL_CHECK_INTERVAL - 1) == 0
+                            && cancel.load(Ordering::Relaxed)
+                        {
+                            return ScanEnd::Cancelled;
+                        }
+                        steps += 1;
+                        let matched = win
+                            .iter()
+                            .take(n)
+                            .zip(needle_folded.iter())
+                            .all(|((_, _, _, fc), nc)| fc == nc);
+                        let after_char = win.get(n).map(|x| x.2);
+                        let bounded = !*whole_word
+                            || (!prev_char.is_some_and(is_word)
+                                && !after_char.is_some_and(is_word));
+                        if matched && bounded {
+                            let start = win[0].0;
+                            let end = win[n - 1].1;
+                            if on_span(start, end).is_break() {
+                                return ScanEnd::Limit;
+                            }
+                            for _ in 0..n {
+                                if let Some((_, _, popped, _)) = win.pop_front() {
+                                    prev_char = Some(popped);
+                                }
+                            }
+                        } else if let Some((_, _, popped, _)) = win.pop_front() {
+                            prev_char = Some(popped);
+                        }
+                    }
+                    ScanEnd::Done
                 }
             }
             Matcher::Pattern(regex) => {
-                // Byte offsets to character offsets, built once and only if a match exists.
-                let mut byte_to_char: Option<Vec<usize>> = None;
+                let mut steps = 0usize;
+                let mut last_cancel_byte = 0usize;
                 for m in regex.find_iter(line) {
+                    if (steps & (CANCEL_CHECK_INTERVAL - 1) == 0
+                        || m.start().saturating_sub(last_cancel_byte) >= CANCEL_CHECK_INTERVAL)
+                        && cancel.load(Ordering::Relaxed)
+                    {
+                        return ScanEnd::Cancelled;
+                    }
+                    if m.start().saturating_sub(last_cancel_byte) >= CANCEL_CHECK_INTERVAL {
+                        last_cancel_byte = m.start();
+                    }
+                    steps += 1;
                     if m.start() == m.end() {
                         continue;
                     }
-                    let map = byte_to_char
-                        .get_or_insert_with(|| line.char_indices().map(|(b, _)| b).collect());
-                    let s = map.binary_search(&m.start()).unwrap_or_else(|i| i);
-                    let e = map.binary_search(&m.end()).unwrap_or_else(|i| i);
-                    out.push((s, e));
+                    if on_span(m.start(), m.end()).is_break() {
+                        return ScanEnd::Limit;
+                    }
                 }
+                ScanEnd::Done
             }
         }
-    }
-
-    fn needs_folded(&self) -> bool {
-        matches!(
-            self,
-            Matcher::Literal {
-                match_case: false,
-                ..
-            }
-        )
     }
 }
 
@@ -490,13 +587,15 @@ impl Batcher {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScanEnd {
     Done,
     Cancelled,
     Limit,
 }
 
-/// Find every match in `text`, one row per occurrence. Stops at `budget` matches.
+/// Find every match in `text`, one row per occurrence. Stops at `budget` matches (plus one
+/// lookahead match to detect whether more matches exist).
 fn scan_text(
     text: &str,
     matcher: &Matcher,
@@ -505,46 +604,56 @@ fn scan_text(
     out: &mut Vec<FolderMatch>,
 ) -> ScanEnd {
     let mut found: u32 = 0;
-    let mut spans: Vec<(usize, usize)> = Vec::new();
     for (index, raw) in text.split('\n').enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return ScanEnd::Cancelled;
         }
         let line = raw.strip_suffix('\r').unwrap_or(raw);
-        let chars: Vec<char> = line.chars().collect();
-        let folded: Vec<char> = if matcher.needs_folded() {
-            chars.iter().map(|c| fold(*c)).collect()
-        } else {
-            Vec::new()
-        };
-        spans.clear();
-        matcher.spans(line, &chars, &folded, &mut spans);
         let line_no = u32::try_from(index + 1).unwrap_or(u32::MAX);
-        for &(start, end) in &spans {
+        let end = matcher.visit_spans(line, cancel, &mut |start_byte, end_byte| {
             if found >= budget {
-                return ScanEnd::Limit;
+                return ControlFlow::Break(());
             }
-            out.push(window(line_no, &chars, start, end));
+            out.push(window(line_no, line, start_byte, end_byte));
             found += 1;
+            ControlFlow::Continue(())
+        });
+        if end != ScanEnd::Done {
+            return end;
         }
     }
     ScanEnd::Done
 }
 
-/// One match with up to [`SHOWN_CONTEXT_CHARS`] characters of lead-in, at most
-/// [`MAX_SHOWN_CHARS`] characters in all, and the highlight offsets relative to that text.
-fn window(line: u32, chars: &[char], start: usize, end: usize) -> FolderMatch {
-    let from = start.saturating_sub(SHOWN_CONTEXT_CHARS);
-    let mut to = (from + MAX_SHOWN_CHARS).min(chars.len());
-    if to < end {
-        to = end;
+/// One match with up to [`SHOWN_CONTEXT_CHARS`] characters of lead-in, strictly capped at
+/// [`MAX_SHOWN_CHARS`] characters in all, and highlight offsets clipped to the displayed slice.
+fn window(line_no: u32, line: &str, start_byte: usize, end_byte: usize) -> FolderMatch {
+    let match_chars = line[start_byte..end_byte].chars().count();
+    let max_lead = SHOWN_CONTEXT_CHARS.min(MAX_SHOWN_CHARS.saturating_sub(match_chars));
+    let mut from_byte = start_byte;
+    let mut lead_chars = 0usize;
+    for (idx, _) in line[..start_byte].char_indices().rev() {
+        if lead_chars >= max_lead {
+            break;
+        }
+        from_byte = idx;
+        lead_chars += 1;
     }
-    let text: String = chars[from..to].iter().collect();
+    let mut to_byte = line.len();
+    let mut shown_chars = 0usize;
+    for (idx, _) in line[from_byte..].char_indices() {
+        if shown_chars == MAX_SHOWN_CHARS {
+            to_byte = from_byte + idx;
+            break;
+        }
+        shown_chars += 1;
+    }
+    let shown_match_chars = match_chars.min(MAX_SHOWN_CHARS - lead_chars);
     FolderMatch {
-        line,
-        text,
-        start: (start - from) as u32,
-        end: (end - from) as u32,
+        line: line_no,
+        text: line[from_byte..to_byte].to_string(),
+        start: lead_chars as u32,
+        end: (lead_chars + shown_match_chars) as u32,
     }
 }
 
@@ -558,9 +667,9 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-fn word_bounded(chars: &[char], start: usize, len: usize) -> bool {
-    let before = start == 0 || !is_word(chars[start - 1]);
-    let after = start + len >= chars.len() || !is_word(chars[start + len]);
+fn word_bounded_str(line: &str, start: usize, end: usize) -> bool {
+    let before = !line[..start].chars().next_back().is_some_and(is_word);
+    let after = !line[end..].chars().next().is_some_and(is_word);
     before && after
 }
 
@@ -609,5 +718,108 @@ mod tests {
             hit_path("/share", root, hit, "/share/sub/a.md".into()),
             "/share/sub/a.md"
         );
+    }
+
+    fn req(query: &str, match_case: bool, whole_word: bool, pattern: bool) -> FolderSearchRequest {
+        FolderSearchRequest {
+            root: String::new(),
+            query: query.to_string(),
+            match_case,
+            whole_word,
+            pattern,
+        }
+    }
+
+    #[test]
+    fn dense_8mib_line_streams_with_bounded_work_and_cancellation() {
+        let dense = "a".repeat(8 * 1024 * 1024);
+        let cancel = AtomicBool::new(false);
+
+        for (match_case, pattern) in [(true, false), (false, false), (false, true)] {
+            let matcher = Matcher::new(&req("a", match_case, false, pattern)).unwrap();
+            let mut visited = 0usize;
+            let end = matcher.visit_spans(&dense, &cancel, &mut |_, _| {
+                visited += 1;
+                if visited > 5 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            });
+            assert_eq!(end, ScanEnd::Limit);
+            assert_eq!(visited, 6, "stops at budget + 1 lookahead");
+
+            let mut out = Vec::new();
+            let scan_end = scan_text(&dense, &matcher, &cancel, 5, &mut out);
+            assert_eq!(scan_end, ScanEnd::Limit);
+            assert_eq!(out.len(), 5);
+        }
+
+        // Mid-line cancellation triggers periodically inside the matching loop.
+        let mid_cancel = AtomicBool::new(false);
+        let matcher = Matcher::new(&req("a", false, false, false)).unwrap();
+        let mut seen = 0usize;
+        let end = matcher.visit_spans(&dense, &mid_cancel, &mut |_, _| {
+            seen += 1;
+            if seen == 2 {
+                mid_cancel.store(true, Ordering::Relaxed);
+            }
+            ControlFlow::Continue(())
+        });
+        assert_eq!(end, ScanEnd::Cancelled);
+        assert!(seen <= CANCEL_CHECK_INTERVAL + 2);
+    }
+
+    #[test]
+    fn window_enforces_max_shown_chars_for_long_literal_and_unicode_regex() {
+        // 256-char Unicode literal after 80 prefix chars.
+        let literal_query = "é".repeat(MAX_QUERY_CHARS);
+        let line_lit = format!("{}{}{}", "α".repeat(80), literal_query, "β".repeat(80));
+        let matcher_lit = Matcher::new(&req(&literal_query, true, false, false)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut lit_out = Vec::new();
+        assert_eq!(
+            scan_text(&line_lit, &matcher_lit, &cancel, 10, &mut lit_out),
+            ScanEnd::Done
+        );
+        assert_eq!(lit_out.len(), 1);
+        let m = &lit_out[0];
+        let shown_len = m.text.chars().count();
+        assert_eq!(shown_len, MAX_SHOWN_CHARS);
+        assert_eq!((m.start, m.end), (0, MAX_SHOWN_CHARS as u32));
+        assert_eq!(m.text, "é".repeat(MAX_SHOWN_CHARS));
+
+        // 1000-char Unicode regex match after 80 prefix chars.
+        let line_rx = format!(
+            "{}{}{}",
+            "中".repeat(80),
+            "🎉".repeat(1000),
+            "文".repeat(80)
+        );
+        let matcher_rx = Matcher::new(&req("🎉+", true, false, true)).unwrap();
+        let mut rx_out = Vec::new();
+        assert_eq!(
+            scan_text(&line_rx, &matcher_rx, &cancel, 10, &mut rx_out),
+            ScanEnd::Done
+        );
+        assert_eq!(rx_out.len(), 1);
+        let r = &rx_out[0];
+        assert_eq!(r.text.chars().count(), MAX_SHOWN_CHARS);
+        assert_eq!((r.start, r.end), (0, MAX_SHOWN_CHARS as u32));
+        assert_eq!(r.text, "🎉".repeat(MAX_SHOWN_CHARS));
+
+        // 200-char match shrinks leading context from 60 to 40 so the full match fits in 240 chars.
+        let mid_query = "é".repeat(200);
+        let line_mid = format!("{}{}{}", "α".repeat(80), mid_query, "β".repeat(80));
+        let matcher_mid = Matcher::new(&req(&mid_query, true, false, false)).unwrap();
+        let mut mid_out = Vec::new();
+        assert_eq!(
+            scan_text(&line_mid, &matcher_mid, &cancel, 10, &mut mid_out),
+            ScanEnd::Done
+        );
+        assert_eq!(mid_out.len(), 1);
+        let mid = &mid_out[0];
+        assert_eq!(mid.text.chars().count(), MAX_SHOWN_CHARS);
+        assert_eq!((mid.start, mid.end), (40, MAX_SHOWN_CHARS as u32));
     }
 }

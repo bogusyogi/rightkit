@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- Fixed `folder_search` to stream match spans directly without accumulating full-line match vectors, stopping at the remaining budget plus one lookahead and checking cancellation periodically within a line.
+- Fixed `folder_search::window` to enforce the `MAX_SHOWN_CHARS` (240) cap strictly by shrinking leading context first and clipping highlight offsets to the displayed slice.
+
 ## 0.5.0
 
 - Breaking: needs `rightkit-tauri-shell` 0.10 and tauri 2.13. No other change. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.

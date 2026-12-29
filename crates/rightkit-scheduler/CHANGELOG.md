@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed `time::next_due_epoch_minute_in_time_zone` and `runner::cron_due` to share a single DST-aware occurrence stepper so previews (`service::next_runs`) and execution agree across spring-forward gaps and fall-back repeated hours.
+- Fixed `runner::claim_schedule` to verify exact due timestamps (`due_ms <= now_ms`) for second-specific `Once` and `Interval` schedules and hold cursor advancement at `now_minute - 1` until the occurrence is due, preventing up to 59-second early firing.
+- Fixed `service::add` and `service::apply_synced_row` to run inside `BEGIN IMMEDIATE` transactions with insert-only `ON CONFLICT(id) DO NOTHING` for `add` and SQL timestamp-gated `WHERE excluded.updated_ms > schedules.updated_ms` upserts for sync updates.
+
 ## 0.4.0
 
 - Additive, moved from a host, not compiled: `service::job_error` (feature `jobs`).

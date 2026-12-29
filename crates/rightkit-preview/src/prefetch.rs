@@ -42,25 +42,106 @@ pub(crate) struct PrefetchShared {
 /// worker (which admits frame requests) and the render workers (which pop
 /// them in deadline order). `queued` covers admitted *and in-flight* frames,
 /// so an in-flight frame is never admitted again; it is released on success
-/// or failure.
+/// or failure via [`InFlightGuard`] only when its admission generation still
+/// matches the queue's current generation.
 struct FrameQueue {
     sched: FrameScheduler,
     queued: std::collections::HashSet<i64>,
     failed: std::collections::HashMap<i64, u32>,
+    generation: u64,
+}
+
+/// RAII completion guard for one popped frame request. Every exit path from a
+/// render worker (including cache hits, staleness drops and panics) retires
+/// the in-flight marker for the popped generation, never leaving ghost entries
+/// and never clearing a newer post-seek generation's marker.
+struct InFlightGuard {
+    queue: Arc<Mutex<FrameQueue>>,
+    frame: i64,
+    generation: u64,
+    ok: bool,
+    finished: bool,
+}
+
+impl InFlightGuard {
+    fn finish(mut self, ok: bool) {
+        self.ok = ok;
+        self.complete();
+    }
+
+    fn complete(&mut self) {
+        if !self.finished {
+            self.finished = true;
+            self.queue.lock().unwrap_or_else(|e| e.into_inner()).finish(
+                self.frame,
+                self.generation,
+                self.ok,
+            );
+        }
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.complete();
+    }
 }
 
 impl FrameQueue {
-    fn pop(&mut self) -> Option<FrameRequest> {
-        let req = self.sched.next();
-        // Release frames the scheduler dropped as expired so they may be
-        // re-admitted or forgotten, never stuck as ghost "in-flight" work.
-        for f in self.sched.take_dropped() {
-            self.queued.remove(&f);
+    fn new(
+        capacity: usize,
+        identity: rightkit_compose::native::snapshot::SnapshotIdentity,
+    ) -> Self {
+        Self {
+            sched: FrameScheduler::new(capacity, identity),
+            queued: std::collections::HashSet::new(),
+            failed: std::collections::HashMap::new(),
+            generation: 0,
         }
-        req
     }
 
-    fn finish(&mut self, frame: i64, ok: bool) {
+    fn admit(&mut self, req: FrameRequest) -> bool {
+        let frame = req.key.frame;
+        if self.queued.contains(&frame) || self.failed.get(&frame).copied().unwrap_or(0) >= 3 {
+            return false;
+        }
+        match self.sched.request(req) {
+            Ok(()) => {
+                self.queued.insert(frame);
+                true
+            }
+            Err(e) => {
+                eprintln!("request f={frame} rejected: {e}");
+                false
+            }
+        }
+    }
+
+    fn pop(queue: &Arc<Mutex<Self>>) -> Option<(FrameRequest, InFlightGuard)> {
+        let (req, generation) = {
+            let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+            let req = q.sched.next();
+            // Release frames the scheduler dropped as expired so they may be
+            // re-admitted or forgotten, never stuck as ghost "in-flight" work.
+            for f in q.sched.take_dropped() {
+                q.queued.remove(&f);
+            }
+            (req?, q.generation)
+        };
+        let guard = InFlightGuard {
+            queue: Arc::clone(queue),
+            frame: req.key.frame,
+            generation,
+            ok: true,
+            finished: false,
+        };
+        Some((req, guard))
+    }
+
+    fn finish(&mut self, frame: i64, generation: u64, ok: bool) {
+        if generation != self.generation {
+            return;
+        }
         if ok {
             self.failed.remove(&frame);
         } else {
@@ -70,6 +151,7 @@ impl FrameQueue {
     }
 
     fn cancel_all(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.sched.cancel_all();
         self.queued.clear();
         self.failed.clear();
@@ -113,14 +195,10 @@ impl Prefetch {
             spawns,
         });
         let cache = Arc::new(Mutex::new(FrameCache::new(FRAME_CACHE_BUDGET)));
-        let queue = Arc::new(Mutex::new(FrameQueue {
-            sched: FrameScheduler::new(
-                (PREFETCH_AHEAD_PLAY + 8) as usize,
-                snapshot.identity.clone(),
-            ),
-            queued: std::collections::HashSet::new(),
-            failed: std::collections::HashMap::new(),
-        }));
+        let queue = Arc::new(Mutex::new(FrameQueue::new(
+            (PREFETCH_AHEAD_PLAY + 8) as usize,
+            snapshot.identity.clone(),
+        )));
         let context = Worker {
             snapshot,
             ffmpeg,
@@ -333,14 +411,7 @@ fn decode_worker(context: Worker) {
                 },
             };
             let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
-            if !q.queued.contains(&f) && q.failed.get(&f).copied().unwrap_or(0) < 3 {
-                match q.sched.request(req) {
-                    Ok(()) => {
-                        q.queued.insert(f);
-                    }
-                    Err(e) => eprintln!("request f={f} rejected: {e}"),
-                }
-            }
+            q.admit(req);
         }
         thread::sleep(Duration::from_millis(3));
     }
@@ -379,8 +450,7 @@ fn render_worker(context: Worker) {
         decoder.register_title(id, filters);
     }
     while !shared.stop.load(Ordering::Relaxed) {
-        let req = queue.lock().unwrap_or_else(|e| e.into_inner()).pop();
-        let Some(req) = req else {
+        let Some((req, guard)) = FrameQueue::pop(&queue) else {
             thread::sleep(Duration::from_millis(3));
             continue;
         };
@@ -389,6 +459,7 @@ fn render_worker(context: Worker) {
             .unwrap_or_else(|e| e.into_inner())
             .contains(&req.key);
         if cached {
+            // Dropping `guard` retires the in-flight marker for this generation.
             continue;
         }
         // Drop work that cannot finish before it is due: a compose costs
@@ -396,10 +467,6 @@ fn render_worker(context: Worker) {
         // only starve the frontier. Workers render the leading edge so
         // completed frames reach the cache before the playhead needs them.
         if req.key.frame < head_frame(&snapshot, &shared) + RENDER_LEAD {
-            queue
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .finish(req.key.frame, true);
             continue;
         }
         let ok =
@@ -421,9 +488,106 @@ fn render_worker(context: Worker) {
                     false
                 }
             };
-        queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .finish(req.key.frame, ok);
+        guard.finish(ok);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_compose::native::snapshot::SnapshotIdentity;
+
+    fn test_identity() -> SnapshotIdentity {
+        SnapshotIdentity {
+            project: "test-project".to_string(),
+            revision: 1,
+            timeline_blake3: "abc123".to_string(),
+        }
+    }
+
+    fn test_request(identity: &SnapshotIdentity, frame: i64) -> FrameRequest {
+        FrameRequest {
+            key: FrameKey {
+                identity: identity.clone(),
+                frame,
+                width: 64,
+                height: 64,
+                quality_scale: 1.0,
+            },
+            deadline: FrameDeadline {
+                present_by: Instant::now() + Duration::from_secs(1),
+                priority: FramePriority::Interactive,
+            },
+        }
+    }
+
+    #[test]
+    fn cache_fill_between_admission_and_pop_releases_in_flight_marker() {
+        let identity = test_identity();
+        let queue = Arc::new(Mutex::new(FrameQueue::new(16, identity.clone())));
+        let mut cache: FrameCache<Arc<Vec<u8>>> = FrameCache::new(64);
+        let req = test_request(&identity, 10);
+        let key = req.key.clone();
+
+        assert!(queue.lock().unwrap().admit(req.clone()));
+        assert!(queue.lock().unwrap().queued.contains(&10));
+
+        // Synchronous fallback populates the cache before a render worker pops the frame.
+        cache.insert(FrameResource {
+            key: key.clone(),
+            byte_len: 32,
+            payload: Arc::new(vec![1u8; 32]),
+        });
+
+        {
+            let (popped, _guard) = FrameQueue::pop(&queue).expect("admitted request");
+            assert_eq!(popped.key.frame, 10);
+            // Worker sees the cache hit and skips rendering; dropping `_guard` retires it.
+            assert!(cache.contains(&popped.key));
+        }
+
+        assert!(!queue.lock().unwrap().queued.contains(&10));
+        // Evicting frame 10 from the cache allows clean re-admission.
+        cache.insert(FrameResource {
+            key: test_request(&identity, 11).key,
+            byte_len: 64,
+            payload: Arc::new(vec![2u8; 64]),
+        });
+        assert!(!cache.contains(&key));
+        assert!(queue.lock().unwrap().admit(req));
+    }
+
+    #[test]
+    fn stale_worker_finishing_after_seek_does_not_clear_new_generation_marker() {
+        let identity = test_identity();
+        let queue = Arc::new(Mutex::new(FrameQueue::new(16, identity.clone())));
+        let req = test_request(&identity, 10);
+
+        assert!(queue.lock().unwrap().admit(req.clone()));
+        let (popped_old, guard_old) = FrameQueue::pop(&queue).expect("gen-0 pop");
+        assert_eq!(popped_old.key.frame, 10);
+
+        // Seek cancels generation 0 and advances the queue generation, then re-admits frame 10.
+        {
+            let mut q = queue.lock().unwrap();
+            q.cancel_all();
+            assert!(q.admit(req.clone()));
+            assert!(q.queued.contains(&10));
+        }
+
+        // Pre-seek worker finishes (even with a failure) and must not disturb generation 1.
+        guard_old.finish(false);
+        {
+            let mut q = queue.lock().unwrap();
+            assert!(q.queued.contains(&10));
+            assert!(q.failed.is_empty());
+            assert!(!q.admit(req));
+        }
+
+        // The generation-1 worker pops and retires frame 10 normally.
+        let (popped_new, guard_new) = FrameQueue::pop(&queue).expect("gen-1 pop");
+        assert_eq!(popped_new.key.frame, 10);
+        guard_new.finish(true);
+        assert!(!queue.lock().unwrap().queued.contains(&10));
     }
 }

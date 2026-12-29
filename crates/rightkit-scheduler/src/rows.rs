@@ -222,6 +222,72 @@ pub fn upsert_row(conn: &Connection, row: &ScheduleRow) -> Result<bool, RunnerEr
     Ok(true)
 }
 
+/// Insert a brand-new schedule row without replacing an existing row with the same id.
+/// Returns `true` when inserted, `false` when a row with `row.id` already existed.
+pub(crate) fn insert_new_row(conn: &Connection, row: &ScheduleRow) -> Result<bool, RunnerError> {
+    validate(row)?;
+    let spec =
+        serde_json::to_string(&row.spec).map_err(|_| bad("the schedule spec cannot be written"))?;
+    let shown =
+        serde_json::to_string(&row.shown).map_err(|_| bad("the run list cannot be written"))?;
+    let changed = conn.execute(
+        "INSERT INTO schedules (id, label, spec, misfire, shown, digest, created_ms, confirmed_ms, updated_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(id) DO NOTHING",
+        params![
+            row.id,
+            row.label,
+            spec,
+            misfire_word(row.misfire),
+            shown,
+            row.digest,
+            row.created_ms,
+            row.confirmed_ms,
+            row.updated_ms
+        ],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Insert or update a synced row only when no row exists or `row.updated_ms` is strictly newer
+/// than the stored row's `updated_ms`. Preserves the oldest `created_ms` atomically in SQL.
+pub(crate) fn upsert_row_if_newer(
+    conn: &Connection,
+    row: &ScheduleRow,
+) -> Result<bool, RunnerError> {
+    validate(row)?;
+    let spec =
+        serde_json::to_string(&row.spec).map_err(|_| bad("the schedule spec cannot be written"))?;
+    let shown =
+        serde_json::to_string(&row.shown).map_err(|_| bad("the run list cannot be written"))?;
+    let changed = conn.execute(
+        "INSERT INTO schedules (id, label, spec, misfire, shown, digest, created_ms, confirmed_ms, updated_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(id) DO UPDATE SET
+             label = excluded.label,
+             spec = excluded.spec,
+             misfire = excluded.misfire,
+             shown = excluded.shown,
+             digest = excluded.digest,
+             created_ms = MIN(schedules.created_ms, excluded.created_ms),
+             confirmed_ms = excluded.confirmed_ms,
+             updated_ms = excluded.updated_ms
+         WHERE excluded.updated_ms > schedules.updated_ms",
+        params![
+            row.id,
+            row.label,
+            spec,
+            misfire_word(row.misfire),
+            shown,
+            row.digest,
+            row.created_ms,
+            row.confirmed_ms,
+            row.updated_ms
+        ],
+    )?;
+    Ok(changed == 1)
+}
+
 /// Delete a schedule row and the runner's cursor and claims for it, so the same id added again starts
 /// fresh. Returns whether a row was there. The claim tables are cleared only if they exist.
 pub fn delete_row(conn: &Connection, id: &str) -> Result<bool, RunnerError> {

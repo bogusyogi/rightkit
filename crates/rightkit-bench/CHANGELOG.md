@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Fixed `timing::percentile_ms` to use nearest-rank `ceil(n * p).saturating_sub(1).min(n - 1)` instead of rounding `(n - 1) * p`, and sort samples once across `p50`/`p95`/`max` in `measure_many` and `load::summarize`.
+
 ## 0.2.2
 
 - Requires rightkit-qa 0.11.0, which drops modules this crate never used; no source change.
