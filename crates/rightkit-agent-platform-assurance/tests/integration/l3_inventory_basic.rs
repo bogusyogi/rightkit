@@ -1,6 +1,6 @@
 //! Cross-module smoke tests for the composite L3 inventory entry points.
 
-use rightkit_agent_orchestration::l3_inventory::{components, journeys, product_targets, stacks};
+use rightkit_agent_platform_assurance::l3_inventory::{components, journeys, product_targets, stacks};
 use serde_json::json;
 
 #[test]

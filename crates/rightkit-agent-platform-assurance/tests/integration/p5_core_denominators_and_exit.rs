@@ -1,6 +1,6 @@
 //! Integration tests for denominator reconciliation and exit codes.
 
-use rightkit_agent_orchestration::p5_core::{
+use rightkit_agent_platform_assurance::p5_core::{
     exit_code_for_report, reconcile_denominator, Exit, ExitReport,
 };
 

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rightkit_agent_orchestration::p6_inventory::artifacts::{
+use rightkit_agent_platform_assurance::p6_inventory::artifacts::{
     digest_bytes, safe_artifact_path, ArtifactPathError,
 };
 

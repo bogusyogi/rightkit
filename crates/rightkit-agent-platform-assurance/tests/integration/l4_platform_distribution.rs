@@ -1,6 +1,6 @@
 //! Integration coverage for `l4_platform::distribution`.
 
-use rightkit_agent_orchestration::l4_platform::distribution::{
+use rightkit_agent_platform_assurance::l4_platform::distribution::{
     build_notice_inventory, build_release_manifest, generate_claims,
     generate_claims_from_qualification, generate_sboms, inventory_distribution,
     inventory_runtime_dependencies, reconcile_distribution_contents, render_notices,

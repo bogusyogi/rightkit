@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use rightkit_agent_orchestration::p5_core::{
+use rightkit_agent_platform_assurance::p5_core::{
     bound_packet_evidence, escape_for_reasoning, read_ecosystem_manifests,
     untrusted_evidence_envelope, validate_lenses, verification_digest, verification_receipt,
     EvidenceInput, LensRecord,

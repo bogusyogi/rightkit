@@ -1,7 +1,7 @@
 //! Pairwise coverage and constraints.
 
-use rightkit_agent_orchestration::p5_core::controls_scenarios::{pairwise, Constraint};
-use rightkit_agent_orchestration::p5_core::controls_support::Value;
+use rightkit_agent_platform_assurance::p5_core::controls_scenarios::{pairwise, Constraint};
+use rightkit_agent_platform_assurance::p5_core::controls_support::Value;
 use std::collections::BTreeMap;
 
 #[test]

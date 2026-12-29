@@ -1,13 +1,13 @@
 //! Control and pack validation, source ingest, and config merge and validation.
 
-use rightkit_agent_orchestration::p5_core::config_core::{
+use rightkit_agent_platform_assurance::p5_core::config_core::{
     merge_config, validate_config, CONFIG_SCHEMA_VERSION,
 };
-use rightkit_agent_orchestration::p5_core::controls_contracts::{control_digest, validate_pack};
-use rightkit_agent_orchestration::p5_core::controls_sources::{
+use rightkit_agent_platform_assurance::p5_core::controls_contracts::{control_digest, validate_pack};
+use rightkit_agent_platform_assurance::p5_core::controls_sources::{
     ingest_source, IngestItem, IngestSource,
 };
-use rightkit_agent_orchestration::p5_core::controls_support::Value;
+use rightkit_agent_platform_assurance::p5_core::controls_support::Value;
 
 fn sample_control() -> Value {
     Value::object([

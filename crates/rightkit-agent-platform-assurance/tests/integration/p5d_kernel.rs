@@ -1,6 +1,6 @@
 //! Integration tests for the `p5_core::kernel_*` modules through the crate's public entry points.
 
-use rightkit_agent_orchestration::p5_core::{
+use rightkit_agent_platform_assurance::p5_core::{
     bind_run_identity, digest_content, mint_id, negotiate_capabilities, now_millis, random_entropy,
     validate_execution_task_id, validate_id, ArtifactStore, EventStore, JsonlJournal, LaneContext,
     LaneNode, LaneScheduler, OperationRegistry, TaskLifecycle,

@@ -1,12 +1,6 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::result_large_err)] // errors carry structured diagnostic context (field, unit, evidence) by design
 
-/// Lowercase hex SHA-256 of `bytes`.
-pub(crate) fn hex_digest(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    hex::encode(Sha256::digest(bytes))
-}
-
 pub mod budget;
 #[cfg(feature = "coding-core")]
 pub mod coding;
@@ -15,10 +9,10 @@ pub mod engine;
 pub mod error;
 pub mod escalation;
 pub mod grant;
-pub mod l3_inventory;
-pub mod l4_platform;
-pub mod p5_core;
-pub mod p7_host;
+pub use rightkit_agent_platform_assurance::l3_inventory;
+pub use rightkit_agent_platform_assurance::l4_platform;
+pub use rightkit_agent_platform_assurance::p5_core;
+pub use rightkit_agent_platform_assurance::p7_host;
 pub mod plan;
 pub mod profile;
 pub mod route;
@@ -46,6 +40,6 @@ pub use scheduler::{
 pub use task::{validate_task, ContextRequest};
 
 // LEG-026 owns validation.rs; this declaration is intentionally reserved.
-pub mod p6_inventory;
+pub use rightkit_agent_platform_assurance::p6_inventory;
 pub mod validation;
 pub mod workplan;

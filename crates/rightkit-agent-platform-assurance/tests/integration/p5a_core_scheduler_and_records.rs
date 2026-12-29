@@ -1,6 +1,6 @@
 //! Integration tests for the `p5_core` scheduler and record API, from outside the crate.
 
-use rightkit_agent_orchestration::p5_core::{
+use rightkit_agent_platform_assurance::p5_core::{
     achieved_claim_level, build_judgment_packet, reconcile_claim, required_stages_for,
     reviewer_policy, run_layout, schedule_providers, JudgmentPacketInput, ScheduleMode,
     ScheduleOptions, SchedulerProvider, CLAIM_LEVELS, PLANNING_STAGE_IDS,

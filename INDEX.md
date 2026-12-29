@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (309)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -20,6 +20,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-adapt` | crates.io | 0.2.2 | 0.2.2 | ok | adapt, governed-behavioral-learning | Governed behavioural learning from agent transcripts (Pulse's Membrane Adapt): taste preferences and insights, deterministic and model-free. |
 | `rightkit-adapt-taste` | crates.io | 0.1.3 | 0.1.3 | ok | adapt-taste, adaptive-learning | Deprecated name of rightkit-adapt (governed behavioural learning: taste and insights); re-exports it unchanged. |
 | `rightkit-agent-alerts` | crates.io | 0.1.1 | 0.1.1 | ok | usage-limit-alerts | Decides when AI provider usage meters cross a threshold, reset or run out. |
+| `rightkit-agent-coding-orchestrator` | crates.io | 0.1.0 | none recorded | never published |  | Multi-agent orchestration for coding agents: registry, router, conductor, jury, governance, teams, recovery and repository map |
 | `rightkit-agent-coding-tools` | crates.io | 0.3.3 | 0.3.3 | ok | agent-coding-tools | The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`. |
 | `rightkit-agent-config` | crates.io | 0.2.1 | 0.2.1 | ok | agent-config | Layered TOML configuration for an agent host: defaults, user, workspace, environment and session layers, state root, workspace trust, instructions and presets. |
 | `rightkit-agent-daemon` | crates.io | 0.3.1 | 0.3.0 | not yet published | agent-daemon | Daemon primitives for an agent host: trusted-source authority gate, daemon settings, live-turn handle and the lifecycle authority behind every operator surface. |
@@ -43,8 +44,9 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-host-traits` | crates.io | 0.1.3 | 0.1.3 | ok | agent-host-traits | Host traits for agent runtimes: a skill catalog the host implements and installs, so RightKit agent crates never load skills themselves. |
 | `rightkit-agent-learning` | crates.io | 0.2.1 | 0.2.0 | not yet published | post-session-agent-learning | Post-session learning for a coding agent (CodeRight): proposal extraction, evaluation and promotion, instincts, regression detection, evaluation-gated workflow proposals and skill optimisation. |
 | `rightkit-agent-local-models` | crates.io | 0.1.8 | 0.1.8 | ok | agent-local-models | Local model primitives for an agent host: hardware report, runtime detection, local model catalog and fit, provider route suggestion and a bounded local inference seam. |
-| `rightkit-agent-orchestration` | crates.io | 0.3.0 | 0.3.0 | ok | agent-orchestration | Agent orchestration runtime: plans, routes, tasks, budgets, grants, escalation, scheduling, delivery, inventories and platform layers |
+| `rightkit-agent-orchestration` | crates.io | 0.3.1 | 0.3.0 | not yet published | agent-orchestration | Agent orchestration runtime: plans, routes, tasks, budgets, grants, escalation, scheduling, delivery, inventories and platform layers |
 | `rightkit-agent-orchestration-handoff` | crates.io | 0.1.4 | 0.1.4 | ok | agent-orchestration-handoff | Agent handoff packets, continuity gate and live state |
+| `rightkit-agent-platform-assurance` | crates.io | 0.1.0 | none recorded | never published |  | Agent platform assurance: execution contracts and controls, inventories, host adapters and platform release layers |
 | `rightkit-agent-plugins` | crates.io | 0.2.1 | 0.2.1 | ok | agent-plugins | Agent plugin manifests, discovery and loader |
 | `rightkit-agent-policy` | crates.io | 0.2.6 | 0.2.6 | ok | agent-policy | Agent tool-use policy: permission modes, command classification, path and network rules for agent hosts |
 | `rightkit-agent-recipes` | crates.io | 0.1.5 | 0.1.5 | ok | agent-recipes | Agent recipes: reusable, parameterised task recipes with validation |

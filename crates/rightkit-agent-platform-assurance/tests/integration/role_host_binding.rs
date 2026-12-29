@@ -1,4 +1,4 @@
-use rightkit_agent_orchestration::p7_host::host_adapters::codex_descriptor;
+use rightkit_agent_platform_assurance::p7_host::host_adapters::codex_descriptor;
 
 #[test]
 fn codex_roles_and_plugin_surfaces_have_native_configuration() {

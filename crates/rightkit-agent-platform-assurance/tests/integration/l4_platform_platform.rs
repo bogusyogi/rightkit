@@ -1,21 +1,21 @@
 //! Integration coverage for the `l4_platform` platform surface.
 
-use rightkit_agent_orchestration::l4_platform::artifact_sanitize::sanitize_produced_artifact;
-use rightkit_agent_orchestration::l4_platform::contracts::{
+use rightkit_agent_platform_assurance::l4_platform::artifact_sanitize::sanitize_produced_artifact;
+use rightkit_agent_platform_assurance::l4_platform::contracts::{
     capability_receipt, sha256_bytes, terminal_scenario_receipt,
 };
-use rightkit_agent_orchestration::l4_platform::external::{
+use rightkit_agent_platform_assurance::l4_platform::external::{
     validate_external_evidence, ExpectedEvidence,
 };
-use rightkit_agent_orchestration::l4_platform::faults::{
+use rightkit_agent_platform_assurance::l4_platform::faults::{
     orchestrate_fault, validate_fault_injection, FaultAdapter,
 };
-use rightkit_agent_orchestration::l4_platform::journeys::{run_journey, JourneyAdapter};
-use rightkit_agent_orchestration::l4_platform::lifecycle::{
+use rightkit_agent_platform_assurance::l4_platform::journeys::{run_journey, JourneyAdapter};
+use rightkit_agent_platform_assurance::l4_platform::lifecycle::{
     run_lifecycle_action, LifecycleAdapter,
 };
-use rightkit_agent_orchestration::l4_platform::promotion_equivalence::promotion_equivalence;
-use rightkit_agent_orchestration::l4_platform::release_candidate::{
+use rightkit_agent_platform_assurance::l4_platform::promotion_equivalence::promotion_equivalence;
+use rightkit_agent_platform_assurance::l4_platform::release_candidate::{
     create_release_candidate, verify_candidate_artifact,
 };
 use serde_json::{json, Value};
