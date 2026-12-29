@@ -2,7 +2,7 @@
 
 ## 0.4.14
 
-- Catalog: the crates split out of rightkit-job-queue, rightkit-automation, rightkit-asr, rightkit-sync, rightkit-remote-gateway, rightkit-mcp, rightkit-terminal-ui, rightkit-vault-sync-server, rightkit-daemon, rightkit-llm, rightkit-chat-bridge, rightkit-pdf and rightkit-agent-orchestration, rightkit-media-gen, rightkit-agent-engine-core, rightkit-tauri-shell, rightkit-repo-graph. (bogusyogi/rightkit#2960)
+- Catalog: the crates split out of rightkit-job-queue, rightkit-automation, rightkit-asr, rightkit-sync, rightkit-remote-gateway, rightkit-mcp, rightkit-terminal-ui, rightkit-vault-sync-server, rightkit-daemon, rightkit-llm, rightkit-chat-bridge, rightkit-pdf and rightkit-agent-orchestration, rightkit-media-gen, rightkit-agent-engine-core, rightkit-tauri-shell, rightkit-repo-graph, rightkit-agent-server. (bogusyogi/rightkit#2960)
 
 ## 0.4.13
 
