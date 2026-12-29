@@ -3368,9 +3368,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f48fb61b1b3a73659d66e77bab1c73da3fcfd330bfaa94ae6e2de8a67cae5de"
+checksum = "96bf8098618d65d8ff0dcfc9329cb26900e9e38ebbe3fd7ea3c5bd7b332d4e6b"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -3678,9 +3678,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a526d01aeac43f8615c32f4b79555ab3adf06598fa58bd25a761a0bb4f3e731a"
+checksum = "70181ba0286b5fd060a85a2388ed127ca5d83284b55abc1a20106298ca61adcc"
 dependencies = [
  "blake3",
  "cairo-rs",
