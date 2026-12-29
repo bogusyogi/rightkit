@@ -949,30 +949,29 @@ pub fn synthesize(
     }
 
     // Bounded DFS; no repeated candidate in one path.
-    let mut raws: Vec<Raw> = Vec::new();
-    let mut visited = 0usize;
-    let mut budget_hit = false;
-    let mut hop_capped = BTreeSet::new();
+    let search = Search {
+        cands: &cands,
+        adjacency: &adjacency,
+        registry,
+        model: &model,
+        bounds,
+    };
+    let mut walk = Walk::default();
     for &s in &starters {
-        if budget_hit {
+        if walk.budget_hit {
             break;
         }
-        let mut members = vec![s];
-        let mut edges = Vec::new();
-        dfs(
-            &cands,
-            &adjacency,
-            registry,
-            &model,
-            bounds,
-            &mut members,
-            &mut edges,
-            &mut raws,
-            &mut visited,
-            &mut budget_hit,
-            &mut hop_capped,
-        );
+        walk.members = vec![s];
+        walk.edges = Vec::new();
+        dfs(&search, &mut walk);
     }
+    let Walk {
+        out: mut raws,
+        visited,
+        budget_hit,
+        hop_capped,
+        ..
+    } = walk;
     if budget_hit {
         gaps.push(gap(
             "visit-budget-exhausted",
@@ -1061,53 +1060,59 @@ pub fn synthesize(
     document(bounds, inputs, coverage, kept, gaps, visited)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn dfs(
-    cands: &[Candidate],
-    adjacency: &[Vec<Edge>],
-    registry: &Registry,
-    model: &Model,
-    bounds: &Bounds,
-    members: &mut Vec<usize>,
-    edges: &mut Vec<Edge>,
-    out: &mut Vec<Raw>,
-    visited: &mut usize,
-    budget_hit: &mut bool,
-    hop_capped: &mut BTreeSet<String>,
-) {
-    let last = *members.last().expect("non-empty path");
-    if members.len() >= 2 {
-        if let Some((obj, effect)) = objective_hit(registry, model, &cands[last]) {
-            out.push(Raw {
-                members: members.clone(),
-                edges: edges.clone(),
+/// The fixed inputs of one path search.
+struct Search<'a> {
+    cands: &'a [Candidate],
+    adjacency: &'a [Vec<Edge>],
+    registry: &'a Registry,
+    model: &'a Model,
+    bounds: &'a Bounds,
+}
+
+/// The path being walked and what the search has found so far.
+#[derive(Default)]
+struct Walk {
+    members: Vec<usize>,
+    edges: Vec<Edge>,
+    out: Vec<Raw>,
+    visited: usize,
+    budget_hit: bool,
+    hop_capped: BTreeSet<String>,
+}
+
+fn dfs(search: &Search<'_>, walk: &mut Walk) {
+    let last = *walk.members.last().expect("non-empty path");
+    if walk.members.len() >= 2 {
+        if let Some((obj, effect)) =
+            objective_hit(search.registry, search.model, &search.cands[last])
+        {
+            walk.out.push(Raw {
+                members: walk.members.clone(),
+                edges: walk.edges.clone(),
                 objective: (obj.id.clone(), obj.priority.clone()),
                 target_effect: effect,
             });
         }
     }
-    for edge in &adjacency[last] {
-        if members.contains(&edge.to) {
+    for edge in &search.adjacency[last] {
+        if walk.members.contains(&edge.to) {
             continue;
         }
-        if edges.len() >= bounds.max_hops {
-            hop_capped.insert(cands[last].id.clone());
+        if walk.edges.len() >= search.bounds.max_hops {
+            walk.hop_capped.insert(search.cands[last].id.clone());
             break;
         }
-        if *visited >= bounds.max_visited_paths {
-            *budget_hit = true;
+        if walk.visited >= search.bounds.max_visited_paths {
+            walk.budget_hit = true;
             return;
         }
-        *visited += 1;
-        members.push(edge.to);
-        edges.push(edge.clone());
-        dfs(
-            cands, adjacency, registry, model, bounds, members, edges, out, visited, budget_hit,
-            hop_capped,
-        );
-        members.pop();
-        edges.pop();
-        if *budget_hit {
+        walk.visited += 1;
+        walk.members.push(edge.to);
+        walk.edges.push(edge.clone());
+        dfs(search, walk);
+        walk.members.pop();
+        walk.edges.pop();
+        if walk.budget_hit {
             return;
         }
     }
