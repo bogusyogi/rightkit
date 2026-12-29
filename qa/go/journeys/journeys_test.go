@@ -435,7 +435,7 @@ func TestRunRefusesBeforeAnythingStarts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			failed := bytes.Replace(record, []byte(`{"qa-go":{"build_status":"pass"`), []byte(`{"qa-go":{"build_status":"fail"`), 1)
+			failed := bytes.Replace(record, []byte(`"qa-go":{"build_status":"pass"`), []byte(`"qa-go":{"build_status":"fail"`), 1)
 			if bytes.Equal(failed, record) {
 				t.Fatal("the record has no build status")
 			}
@@ -444,11 +444,11 @@ func TestRunRefusesBeforeAnythingStarts(t *testing.T) {
 			}
 		}},
 		"changed program": {says: "hashes to", change: func(t *testing.T, f fixture) {
-			files, err := filepath.Glob(filepath.Join(f.root, "bin", "*"))
-			if err != nil || len(files) != 1 {
-				t.Fatal(files, err)
+			name := "made-up"
+			if Platform() == "windows" {
+				name += ".exe"
 			}
-			if err := os.WriteFile(files[0], []byte("changed"), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(f.root, "bin", name), []byte("changed"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 		}},
