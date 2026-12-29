@@ -14,7 +14,6 @@ use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngin
 use serde::Serialize;
 use serde_json::{json, Value};
 mod lifecycle;
-#[allow(unused_imports)]
 pub use lifecycle::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

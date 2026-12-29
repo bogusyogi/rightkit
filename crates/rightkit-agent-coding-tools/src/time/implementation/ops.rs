@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 pub(crate) fn current_time(args: &Value) -> ToolResult {

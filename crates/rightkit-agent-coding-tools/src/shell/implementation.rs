@@ -8,22 +8,16 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 mod host_options;
-#[allow(unused_imports)]
 pub use host_options::*;
 mod tools;
-#[allow(unused_imports)]
 pub use tools::*;
 mod execution_helpers;
-#[allow(unused_imports)]
 pub use execution_helpers::*;
 mod result_sandbox;
-#[allow(unused_imports)]
 pub use result_sandbox::*;
 mod terminal_stream;
-#[allow(unused_imports)]
 pub use terminal_stream::*;
 mod change_diff;
-#[allow(unused_imports)]
 pub use change_diff::*;
 #[cfg(unix)]
 #[path = "parent_death.rs"]

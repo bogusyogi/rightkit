@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 /// Per-session scratch directory for shell commands, exported as `TMPDIR` (and `TEMP`/`TMP`) when

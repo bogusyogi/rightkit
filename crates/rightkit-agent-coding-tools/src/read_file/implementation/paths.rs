@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 /// Lexically normalize a path, resolving `.` and `..` components without

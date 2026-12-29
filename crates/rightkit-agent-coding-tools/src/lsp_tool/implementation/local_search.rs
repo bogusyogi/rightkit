@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 /// Hard bound on how many code files the local fallback scanner will walk.

@@ -40,10 +40,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 mod proxy;
-#[allow(unused_imports)]
 pub use proxy::*;
 mod tools;
-#[allow(unused_imports)]
 pub use tools::*;
 
 /// Per-the host app-session map of live browser sessions, keyed by the id handed back

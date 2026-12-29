@@ -14,8 +14,6 @@ use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngin
 use serde_json::{json, Value};
 use std::path::PathBuf;
 mod patching;
-#[allow(unused_imports)]
 pub use patching::*;
 mod tool;
-#[allow(unused_imports)]
 pub use tool::*;

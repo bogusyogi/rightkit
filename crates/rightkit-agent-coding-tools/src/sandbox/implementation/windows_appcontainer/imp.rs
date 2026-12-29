@@ -25,7 +25,6 @@
         STARTUPINFOW_FLAGS,
     };
 mod profile;
-#[allow(unused_imports)]
 pub use profile::*;
 
     #[link(name = "kernel32")]

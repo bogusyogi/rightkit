@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 // The shell tool's change record, used when the host has turned on `set_shell_change_diff`.

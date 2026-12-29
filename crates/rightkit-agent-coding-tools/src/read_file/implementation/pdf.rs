@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 /// Most characters of a PDF's text one call returns.

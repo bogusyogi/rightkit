@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 // A stream with no newline is flushed in chunks of this size, not buffered whole.

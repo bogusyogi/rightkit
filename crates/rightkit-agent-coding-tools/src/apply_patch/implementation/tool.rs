@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 /// The worked example both descriptions end with (bogusyogi/coderight#554): it changes one line

@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 /// Record a foreground process after it has exited, timed out, or been

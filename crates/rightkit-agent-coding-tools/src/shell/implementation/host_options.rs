@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 // Once-per-process host options for the shell tool and the native launch adapter.

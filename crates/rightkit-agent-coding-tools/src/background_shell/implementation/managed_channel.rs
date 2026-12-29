@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 // Channel-aware continuation of the existing background process inventory.

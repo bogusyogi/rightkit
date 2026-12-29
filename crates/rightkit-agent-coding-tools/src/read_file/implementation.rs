@@ -8,14 +8,10 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 mod hashline;
-#[allow(unused_imports)]
 pub use hashline::*;
 mod tool_and_rich_readers;
-#[allow(unused_imports)]
 pub use tool_and_rich_readers::*;
 mod pdf;
-#[allow(unused_imports)]
 pub use pdf::*;
 mod paths;
-#[allow(unused_imports)]
 pub use paths::*;

@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 // ENG-91 — Terminal-idle detection & stream sanitization.

@@ -21,17 +21,12 @@ use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWrite;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 mod process_model;
-#[allow(unused_imports)]
 pub use process_model::*;
 mod typed_line;
-#[allow(unused_imports)]
 pub use typed_line::*;
 mod spawn;
-#[allow(unused_imports)]
 pub use spawn::*;
 mod managed_channel;
-#[allow(unused_imports)]
 pub use managed_channel::*;
 mod foreground_tools;
-#[allow(unused_imports)]
 pub use foreground_tools::*;

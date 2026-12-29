@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use super::*;
 
 // The destructive guard for what the agent types into a running process. It judges text, it does

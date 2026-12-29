@@ -13,16 +13,12 @@ use rightkit_mcp::agent_mcp::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-#[allow(unused_imports)]
 use super::workspace_manager;
 mod tool_bridge;
-#[allow(unused_imports)]
 pub use tool_bridge::*;
 mod config_status;
-#[allow(unused_imports)]
 pub use config_status::*;
 mod local_search;
-#[allow(unused_imports)]
 pub use local_search::*;
 
 #[cfg(all(test, unix))]
