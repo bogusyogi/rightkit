@@ -296,7 +296,10 @@ mod tests {
 
     const KEY: &str = concat!("sk", "-openai-secret-123");
 
-    fn mock(code: u16, out: String) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+    /// Every request the mock server saw, as two strings.
+    type Requests = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn mock(code: u16, out: String) -> (String, Requests) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));

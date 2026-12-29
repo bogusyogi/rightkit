@@ -693,8 +693,9 @@ mod engine {
 
         // Raw generated codes per codebook; index t holds codes sampled at
         // step t. Delay pattern applied when building decoder inputs.
-        let mut codes: Vec<Vec<i64>> =
-            vec![Vec::with_capacity(opts.frames + NUM_CODEBOOKS); NUM_CODEBOOKS];
+        let mut codes: Vec<Vec<i64>> = (0..NUM_CODEBOOKS)
+            .map(|_| Vec::with_capacity(opts.frames + NUM_CODEBOOKS))
+            .collect();
         // KV cache: `present.*` outputs feed `past_key_values.*` inputs on the
         // next step. DynValue is a refcounted handle — kept owned here and
         // bound by reference through IoBinding each step.
@@ -707,12 +708,12 @@ mod engine {
             // Step 0 is the start-token column (all PAD).
             let mut col = Vec::with_capacity(rows);
             for _b in 0..batch {
-                for k in 0..NUM_CODEBOOKS {
+                for (k, row) in codes.iter().enumerate() {
                     let idx = step as isize - 1 - k as isize;
                     col.push(if idx < 0 {
                         PAD_ID
                     } else {
-                        codes[k].get(idx as usize).copied().unwrap_or(PAD_ID)
+                        row.get(idx as usize).copied().unwrap_or(PAD_ID)
                     });
                 }
             }
@@ -786,8 +787,8 @@ mod engine {
         // for shifted codebooks; real frames are the first `frames` samples.
         let t = opts.frames;
         let mut flat = Vec::with_capacity(NUM_CODEBOOKS * t);
-        for k in 0..NUM_CODEBOOKS {
-            flat.extend_from_slice(&codes[k][..t]);
+        for row in &codes {
+            flat.extend_from_slice(&row[..t]);
         }
 
         // EnCodec decode: input [1, K, T] int64 → audio [1, 1, T*320] f32.

@@ -552,7 +552,7 @@ pub enum Resolved {
     Applied,
     /// RightKit refused with `illegal_transition` because the job had already been settled (the
     /// runner's outcome was stored first). Nothing was changed; this is the job as it stands.
-    AlreadySettled(Job),
+    AlreadySettled(Box<Job>),
 }
 
 /// The note returned with [`Resolved::AlreadySettled`].
@@ -580,7 +580,7 @@ pub fn resolve(db: &Db, job_id: &str, how: &Resolution) -> GenResult<Resolved> {
         Err(e) if e.code == "illegal_transition" => {
             let job = get_job(db, job_id)?;
             if job.is_terminal() {
-                Ok(Resolved::AlreadySettled(job))
+                Ok(Resolved::AlreadySettled(Box::new(job)))
             } else {
                 Err(GenError::new("not_outcome_unknown", e.message))
             }

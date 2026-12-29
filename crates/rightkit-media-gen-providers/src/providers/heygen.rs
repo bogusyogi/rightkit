@@ -544,7 +544,10 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
-    fn mock<F>(handler: F) -> (String, Arc<Mutex<Vec<(String, String, String)>>>)
+    /// Every request the mock server saw, as three strings.
+    type Requests = Arc<Mutex<Vec<(String, String, String)>>>;
+
+    fn mock<F>(handler: F) -> (String, Requests)
     where
         F: Fn(&str, &str) -> (u16, &'static str, Vec<u8>) + Send + 'static,
     {

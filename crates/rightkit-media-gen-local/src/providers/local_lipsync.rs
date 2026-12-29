@@ -286,13 +286,13 @@ fn stft_mag(y: &[f32]) -> Vec<Vec<f32>> {
         for n in 0..N_FFT {
             frame[n] = padded.get(off + n).copied().unwrap_or(0.0) * w[n];
         }
-        for k in 0..BINS {
+        for (k, row) in mags.iter_mut().enumerate() {
             let (mut re, mut im) = (0.0f64, 0.0f64);
             for n in 0..N_FFT {
                 re += frame[n] as f64 * cos[k * N_FFT + n] as f64;
                 im += frame[n] as f64 * sin[k * N_FFT + n] as f64;
             }
-            mags[k][t] = (re * re + im * im).sqrt() as f32;
+            row[t] = (re * re + im * im).sqrt() as f32;
         }
     }
     mags
