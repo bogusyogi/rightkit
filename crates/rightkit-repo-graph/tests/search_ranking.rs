@@ -73,7 +73,7 @@ fn build(root: &Path) {
         "ranking-build",
         Operation::Build,
         root.to_string_lossy().into_owned(),
-        None,
+        Some(60_000),
     );
     assert!(built.ok, "build failed: {:?}", built.error);
 }

@@ -138,7 +138,7 @@ fn pins_notices_and_env_keys_reach_impact_and_the_federated_bridge() {
             format!("pin-build-{label}"),
             Operation::Build,
             root.to_string_lossy().into_owned(),
-            None,
+            Some(60_000),
         );
         assert!(built.ok, "build of {label} failed: {:?}", built.error);
     }

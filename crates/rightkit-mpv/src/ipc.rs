@@ -20,6 +20,7 @@ pub const OBSERVED: &[(u64, &str)] = &[
     (11, "paused-for-cache"),
     (12, "chapter-list"),
     (13, "mouse-pos"),
+    (14, "sub-delay"),
 ];
 
 /// One request line (newline-terminated JSON) carrying `request_id`.

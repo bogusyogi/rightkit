@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Added: setup gives the Cloudflare OAuth access token back when it finishes, fails or is reset. It waits at most five seconds for the answer. A pasted API token is left alone.
+- Added `authMethod` (`"oauth"`, `"token"` or `null`) to `CloudflareSetupState`.
+
 ## 0.6.0
 
 - Breaking (`WASM_ABI_VERSION = 6`): requires `rightkit-vault-wasm` 0.4.0.

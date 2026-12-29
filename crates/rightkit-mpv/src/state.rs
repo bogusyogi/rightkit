@@ -42,6 +42,7 @@ pub struct Chapter {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct PlayerState {
     /// Bumped by every `load`. Hosts drop states whose session is older than the one they started.
     pub session: u64,
@@ -54,6 +55,8 @@ pub struct PlayerState {
     pub title: Option<String>,
     pub audio_tracks: Vec<Track>,
     pub subtitle_tracks: Vec<Track>,
+    /// Subtitle timing offset in seconds (`sub-delay`).
+    pub sub_delay: f64,
     pub chapters: Vec<Chapter>,
     /// The last key, click or pointer move in the picture, by the browser's key name. `input_count` grows with each.
     pub input: String,
@@ -77,6 +80,7 @@ impl Default for PlayerState {
             title: None,
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
+            sub_delay: 0.0,
             chapters: Vec::new(),
             input: String::new(),
             input_count: 0,
@@ -220,6 +224,12 @@ impl Reducer {
             "speed" => {
                 if let Some(v) = data.as_f64() {
                     self.state.speed = v;
+                }
+                return Publish::Now;
+            }
+            "sub-delay" => {
+                if let Some(v) = data.as_f64() {
+                    self.state.sub_delay = v;
                 }
                 return Publish::Now;
             }

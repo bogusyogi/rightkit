@@ -152,6 +152,14 @@ impl TicketSlot {
                 Err(FsError::Locked { .. } | FsError::LockTimeout { .. }) => return Ok(false),
                 // Lockable: its owner is gone.
                 Ok(dead) => remove_locked(&path, dead),
+                // A waiter that leaves deletes its ticket without the queue mutex, and Windows refuses
+                // to open a file while its delete is pending. The caller asks again on its next turn.
+                #[cfg(windows)]
+                Err(FsError::Io { source, .. })
+                    if source.kind() == std::io::ErrorKind::PermissionDenied =>
+                {
+                    return Ok(false)
+                }
                 Err(error) => return Err(lock_error(error)),
             }
         }
@@ -214,5 +222,38 @@ fn take_mutex_once(dir: &Path) -> JobResult<Option<FileLock>> {
         Ok(lock) => Ok(Some(lock)),
         Err(FsError::Locked { .. } | FsError::LockTimeout { .. }) => Ok(None),
         Err(error) => Err(lock_error(error)),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn a_ticket_whose_delete_is_pending_is_asked_about_again() {
+        const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        const SHARE_ALL: u32 = 7;
+        let dir = tempfile::tempdir().unwrap();
+        let ahead = dir.path().join("00000000000000000001-4242.ticket");
+        std::fs::write(&ahead, b"").unwrap();
+        let mut open = std::fs::OpenOptions::new();
+        open.read(true).share_mode(SHARE_ALL);
+        let keeps_it_pending = open.open(&ahead).unwrap();
+        drop(
+            open.clone()
+                .custom_flags(DELETE_ON_CLOSE)
+                .open(&ahead)
+                .unwrap(),
+        );
+        let refused = std::fs::File::open(&ahead).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let Joined::Slot(slot) = TicketSlot::join(dir.path(), None, &|| false).unwrap() else {
+            panic!("no ticket taken");
+        };
+        assert!(!slot.is_head().unwrap());
+        drop(keeps_it_pending);
+        assert!(slot.is_head().unwrap());
     }
 }
