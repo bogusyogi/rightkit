@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use data_encoding::HEXLOWER;
 use rightkit_vault_sync::{
     chain_link, Action, DeviceId, DeviceKeys, Hash, OpDraft, OpKind, PairingProof, Roster,

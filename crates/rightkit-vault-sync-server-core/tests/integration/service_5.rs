@@ -1,4 +1,5 @@
 use crate::support::*;
+use async_trait::async_trait;
 use data_encoding::BASE64;
 use rightkit_vault_sync::{DeviceKeys, RosterEntry};
 use rightkit_vault_sync_server_core::service::*;
