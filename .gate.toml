@@ -291,6 +291,9 @@ extra_tests = [
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/context -args \"%GATE_TARGET_DIR%\"" },
 ]
 
+[workspace.rightkit-context-pipeline]
+features = "llmlingua-onnx"
+
 [workspace.rightkit-context-runtime]
 features = "llmlingua-onnx"
 
