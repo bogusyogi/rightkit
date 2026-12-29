@@ -169,6 +169,21 @@ repository and `FOLDER/winget` as `microsoft/winget-pkgs`. `listings/testdata/ri
   is the path from there.
 - `winget` is a setup file of Tauri's, installed for one person. winget does not put a program inside the app on the PATH: the setup must.
 
+# Open apps
+
+Every public app installs and updates the same way:
+
+- **Source.** Its GitHub release `v<version>` holds the `.dmg`, the `.app.tar.gz`, the `-setup.exe` and `latest.json`, which carries the
+  signatures. It is a draft until every system is in it. GitHub gives each file's hash, so there is no `SHA256SUMS`.
+- **Install.** The release itself, a Homebrew cask and winget. A command-line tool has a Homebrew formula, and on Windows its own
+  `install.ps1`; it keeps its own release route. Scoop is not used.
+- **Update.** In the app, from `https://github.com/<repository>/releases/latest/download/latest.json`: `GitHubUpdates` of `rightkit-tauri-shell`,
+  or the endpoint in `tauri.conf.json` for an app that uses Tauri's updater directly.
+- **CI.** The app's `build-release.yml` builds only what ships and puts it in the draft `built-<commit>`. RightKit's `release-app.yml` signs,
+  packs and uploads it. `right-listings` then writes the Homebrew and winget files.
+
+A private app stays on R2.
+
 # In CI
 
 `.github/workflows/release-app.yml` runs both tools on a Mac and a Windows runner. It compiles no app: build it anywhere, Linux included, and
