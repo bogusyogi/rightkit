@@ -290,6 +290,26 @@ fn token_matches(token: &str, digest: &str) -> bool {
             == 0
 }
 
+/// The token part of `hello`: the pairing's stored digest against what the caller sent.
+fn check_token(digest: Option<&str>, token: Option<&str>) -> JobResult<()> {
+    let Some(digest) = digest else {
+        return Err(refuse(
+            "re_pair_required",
+            "this pairing has no capability token: pair it again",
+        ));
+    };
+    let Some(token) = token else {
+        return Err(refuse(
+            "token_required",
+            "hello needs the capability token the pairing issued",
+        ));
+    };
+    if !token_matches(token, digest) {
+        return Err(denied());
+    }
+    Ok(())
+}
+
 fn is_ident(text: &str, max: usize) -> bool {
     !text.is_empty()
         && text.len() <= max
@@ -2170,21 +2190,7 @@ impl AgentEngine {
             }
             // The program and the OS user are shared by every agent of this user, so the token is what says which
             // principal this is. Checked after them: a wrong program learns nothing about the pairing.
-            let Some(digest) = rec.token_sha256.as_deref() else {
-                return Err(refuse(
-                    "re_pair_required",
-                    "this pairing has no capability token: pair it again",
-                ));
-            };
-            let Some(token) = token else {
-                return Err(refuse(
-                    "token_required",
-                    "hello needs the capability token the pairing issued",
-                ));
-            };
-            if !token_matches(token, digest) {
-                return Err(denied());
-            }
+            check_token(rec.token_sha256.as_deref(), token)?;
             bind(inner, caller.conn, &rec.id)?;
             Ok(json!({
                 "principal_id": rec.id,
@@ -3781,6 +3787,21 @@ mod tests {
         assert_eq!(old.token_sha256, None);
         assert!(serde_json::to_value(&old)?.get("token_sha256").is_none());
         Ok(())
+    }
+
+    #[test]
+    fn hello_refuses_a_missing_or_wrong_token_and_a_pairing_without_one() {
+        let digest = token_digest("at_right");
+        let code = |digest: Option<&str>, token| check_token(digest, token).map_err(|e| e.code);
+        assert_eq!(code(Some(&digest), None), Err("token_required".to_string()));
+        assert_eq!(
+            code(Some(&digest), Some("at_wrong")),
+            Err("denied".to_string())
+        );
+        for token in [None, Some("at_right")] {
+            assert_eq!(code(None, token), Err("re_pair_required".to_string()));
+        }
+        assert_eq!(code(Some(&digest), Some("at_right")), Ok(()));
     }
 
     #[test]
