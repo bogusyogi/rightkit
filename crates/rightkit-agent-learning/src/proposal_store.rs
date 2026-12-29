@@ -103,6 +103,8 @@ mod tests {
 
     #[test]
     fn list_pending_review_returns_both_pending_review_and_legacy_hold_rows() {
+        // `ProposalStore` takes an `Arc`, though the SQLite connection stays on one thread.
+        #[allow(clippy::arc_with_non_send_sync)]
         let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
         let store = ProposalStore::new(Arc::clone(&storage));
 

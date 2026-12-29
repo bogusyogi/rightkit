@@ -513,9 +513,8 @@ impl Matcher {
                 }
             }
             Matcher::Pattern(regex) => {
-                let mut steps = 0usize;
                 let mut last_cancel_byte = 0usize;
-                for m in regex.find_iter(line) {
+                for (steps, m) in regex.find_iter(line).enumerate() {
                     if (steps & (CANCEL_CHECK_INTERVAL - 1) == 0
                         || m.start().saturating_sub(last_cancel_byte) >= CANCEL_CHECK_INTERVAL)
                         && cancel.load(Ordering::Relaxed)
@@ -525,7 +524,6 @@ impl Matcher {
                     if m.start().saturating_sub(last_cancel_byte) >= CANCEL_CHECK_INTERVAL {
                         last_cancel_byte = m.start();
                     }
-                    steps += 1;
                     if m.start() == m.end() {
                         continue;
                     }
@@ -640,13 +638,8 @@ fn window(line_no: u32, line: &str, start_byte: usize, end_byte: usize) -> Folde
         lead_chars += 1;
     }
     let mut to_byte = line.len();
-    let mut shown_chars = 0usize;
-    for (idx, _) in line[from_byte..].char_indices() {
-        if shown_chars == MAX_SHOWN_CHARS {
-            to_byte = from_byte + idx;
-            break;
-        }
-        shown_chars += 1;
+    if let Some((idx, _)) = line[from_byte..].char_indices().nth(MAX_SHOWN_CHARS) {
+        to_byte = from_byte + idx;
     }
     let shown_match_chars = match_chars.min(MAX_SHOWN_CHARS - lead_chars);
     FolderMatch {

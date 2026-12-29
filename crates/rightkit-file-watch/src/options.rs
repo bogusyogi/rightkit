@@ -248,7 +248,8 @@ impl<G: GrantCheck> Delivery<G> {
             coalescer.seed_existing(
                 known
                     .iter()
-                    .filter_map(|(path, exists)| exists.then(|| path.clone())),
+                    .filter(|(_, exists)| **exists)
+                    .map(|(path, _)| path.clone()),
             );
         }
         Self {
@@ -279,7 +280,8 @@ impl<G: GrantCheck> Delivery<G> {
             state.coalescer.seed_existing(
                 known
                     .iter()
-                    .filter_map(|(path, exists)| exists.then(|| path.clone())),
+                    .filter(|(_, exists)| **exists)
+                    .map(|(path, _)| path.clone()),
             );
         }
         state.directory = Some((root, recursive));
