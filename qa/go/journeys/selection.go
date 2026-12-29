@@ -85,10 +85,10 @@ func (j *Journey) readPolicy(table map[string]any) error {
 	if (j.Batch == "") != (j.Reset == "") {
 		return fmt.Errorf("a batch must name its reset policy")
 	}
-	if j.Batch != "" && (j.Surface == "" || table["go"] == nil || j.Declared || slices.Contains(j.Tokens, "focus") || j.Class == "external" || j.Class == "physical" || j.Class == "manual") {
-		return fmt.Errorf("a batch needs a compatible, runnable, headless surface")
+	if j.Batch != "" && (j.Surface == "" || table["go"] == nil || j.Declared || (slices.Contains(j.Tokens, "focus") && j.Surface != "native") || j.Class == "external" || j.Class == "physical" || j.Class == "manual") {
+		return fmt.Errorf("a batch needs a compatible, runnable surface, headless unless it is native")
 	}
-	if (j.Reset == "verified" || j.Reset == "restart") && j.Surface != "dev" {
+	if (j.Reset == "verified" || j.Reset == "restart") && !slices.Contains([]string{"dev", "native"}, j.Surface) {
 		return fmt.Errorf("a verified reset or restart needs a dev session")
 	}
 	if j.Reset == "read-only" && !slices.Contains([]string{"engine", "package", "sdk"}, j.Surface) {

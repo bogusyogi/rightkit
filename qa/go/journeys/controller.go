@@ -16,9 +16,9 @@ const cleanupBudget = 6 * time.Minute
 
 // Only the test worker is ours. Its private app has an independent recovery
 // guard. Never signal a process group, installer, or other user's application.
-func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file, reset string) (error, string) {
+func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file string, policy Journey) (error, string) {
 	managed := file != ""
-	cmd.Env = append(os.Environ(), observation.FileEnv+"="+file, observation.ResetEnv+"="+reset)
+	cmd.Env = append(os.Environ(), observation.FileEnv+"="+file, observation.ResetEnv+"="+policy.Reset, observation.SurfaceEnv+"="+policy.Surface)
 	cmd.WaitDelay = 5 * time.Second
 	var r, w *os.File
 	if managed {
@@ -49,6 +49,11 @@ func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file,
 	defer idle.Stop()
 	defer current.Stop()
 	reason := ""
+	stop := func(why string) {
+		// What the tests report once their controller is gone is not an outcome.
+		transcript.freeze()
+		reason = why
+	}
 	for reason == "" {
 		select {
 		case err := <-done:
@@ -58,11 +63,11 @@ func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file,
 		case <-transcript.cases:
 			current.Reset(20 * time.Minute)
 		case <-idle.C:
-			reason = "program startup or progress deadline expired"
+			stop("program startup or progress deadline expired")
 		case <-total.C:
-			reason = "program deadline expired"
+			stop("program deadline expired")
 		case <-current.C:
-			reason = "test case deadline expired"
+			stop("test case deadline expired")
 		}
 	}
 	if managed {
@@ -78,6 +83,11 @@ func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file,
 	return <-done, reason
 }
 
+// managed says whether a journey drives the private app through a supervised session. A native journey may; a dev one must.
+func managed(j Journey) bool {
+	return (j.Surface == "dev" || j.Surface == "native") && (j.Reset == "verified" || j.Reset == "restart")
+}
+
 func sessionPath(out string, index int, policy Journey) (string, error) {
 	if policy.Surface == "dev" && policy.Reset != "verified" && policy.Reset != "restart" {
 		return "", errors.New("a desktop journey requires a managed session")
@@ -85,7 +95,7 @@ func sessionPath(out string, index int, policy Journey) (string, error) {
 	if policy.Reset == "" || policy.Reset == "read-only" {
 		return "", nil
 	}
-	if policy.Surface != "dev" {
+	if !managed(policy) {
 		return "", errors.New("a managed reset requires a dev session")
 	}
 	return filepath.Abs(filepath.Join(out, fmt.Sprintf("session-%03d.json", index)))
