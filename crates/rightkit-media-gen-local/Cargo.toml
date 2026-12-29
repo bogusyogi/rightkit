@@ -1,0 +1,30 @@
+[package]
+name = "rightkit-media-gen-local"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "On-device provider adapters of rightkit-media-gen (sd.cpp, Blender, lip-sync, Wan2GP, MusicGen, Real-ESRGAN, QTS)"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_media_gen_local"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-media-gen-core = { version = "0.1.0", path = "../rightkit-media-gen-core" }
+rightkit-local-gen = { version = "0.1.0", path = "../rightkit-local-gen" }
+serde_json = { version = "1.0" }
+rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
+uuid = { version = "1", features = ["v4"] }
+time = { version = "0.3", features = ["formatting", "macros"] }
+rightkit-onnx = { version = "0.3.4", features = ["half", "session"], path = "../rightkit-onnx" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+
+[dev-dependencies]
+rightkit-media-gen-core = { version = "0.1.0", path = "../rightkit-media-gen-core", features = ["test-support"] }

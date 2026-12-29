@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Split into `rightkit-media-gen-core`, `-providers` and `-local` 0.1.0; every public path is re-exported here, so callers do not change. Items those crates share are now public. Compiled and tested on Linux.
+
 ## 0.3.0
 
 - Fixed: Nano Banana refuses an unlisted `aspect` (e.g. 16:10) with `invalid_request` instead of sending 1:1; the `17:22` alias is gone. Not compiled.
