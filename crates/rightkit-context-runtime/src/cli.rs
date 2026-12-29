@@ -1,14 +1,8 @@
-//! Membrane durable-memory and context operations.
-//!
-//! One-shot commands run in-process against the stores and never load the embedding model. The
-//! resident (`membrane serve`) answers the same questions through the `op_*` functions below, so
-//! both paths share one implementation. `membrane memory <command>` forwards to the
-//! durable-memory command set defined here.
-
 use crate::scope::normalize_scope;
 use crate::store::{ExternalOutcome, ExternalRecord};
 use crate::{CheckpointV1, MemDb, MemoryStore};
 use clap::{Parser, Subcommand};
+pub use rightkit_context_signals::cli::*;
 use rightkit_db::rusqlite;
 use rightkit_fs::digest::{sha256_bytes, Sha256Hasher};
 use serde::{Deserialize, Serialize};
@@ -33,24 +27,20 @@ mod commands;
 mod entry;
 mod installation_commands;
 use commands::{
-    acquire_owner_lock, caller_scope, emit_stdout_fragment, grant_profile_areas, hygiene_report,
-    insight_admission_requests, open, profile_access, repository_for_scope, resolve_db,
-    revoke_profile_areas, run_skill_read, session_caller, skill_library_source,
-    skill_workspace_root, storage_hygiene_report, visible_hits, visible_ids,
+    acquire_owner_lock, caller_scope, grant_profile_areas, hygiene_report, open, profile_access,
+    repository_for_scope, resolve_db, revoke_profile_areas, run_skill_read, session_caller,
+    skill_library_source, skill_workspace_root, storage_hygiene_report, visible_hits, visible_ids,
 };
 pub use commands::{
-    adapt_observation_in_process, adapt_operator_in_process, blueprint_args, blueprint_query_value,
-    blueprint_verb_writes, blueprint_write_one_shot, canonical_write_scope, cortex_db_path,
-    delete_memory_in_process, explain_memory, get_memory_in_process, list_memories_in_process,
-    memory_info_in_process, memory_scopes_in_process, memory_search_as, op_blueprint,
-    op_memory_delete, op_memory_search, op_pull, purge_memory_in_process, push_memory,
-    push_memory_into, push_memory_request, scope_slug, search_memory_in_process, state_root,
-    status_value, transcript_tip_in_process, validate_memory_name, write_scope_for,
+    adapt_observation_in_process, adapt_operator_in_process, blueprint_verb_writes,
+    blueprint_write_one_shot, canonical_write_scope, delete_memory_in_process, explain_memory,
+    get_memory_in_process, list_memories_in_process, memory_info_in_process,
+    memory_scopes_in_process, memory_search_as, op_blueprint, op_memory_delete, op_memory_search,
+    op_pull, purge_memory_in_process, push_memory, push_memory_into, push_memory_request,
+    scope_slug, search_memory_in_process, status_value, transcript_tip_in_process,
+    validate_memory_name, write_scope_for,
 };
-pub(crate) use commands::{
-    current_deployed_runtime, emit_stderr, emit_stdout, memory_tier_from_name, owner_lock,
-    read_request_stdin,
-};
+pub(crate) use commands::{emit_stderr, memory_tier_from_name, owner_lock};
 pub use entry::{run_cli, run_cli_from, run_cortex_durable_cli_from};
 use entry::{run_main_with_argv, secret_value_looks_credible};
 pub(crate) use installation_commands::execute_adapt_command;
@@ -64,95 +54,11 @@ use installation_commands::{
 };
 use std::time::{Duration, UNIX_EPOCH};
 
-#[derive(Debug)]
-pub(crate) struct DeployedRuntime {
-    semantic_adjudicator_trust: PathBuf,
-}
-
 pub const SERVING_REFUSAL: &str = concat!(
     "membrane is serving: this write must go through the resident, or quit ",
     env!("RIGHTKIT_CONTEXT_HOST_TITLE"),
     " first"
 );
-
-const BLUEPRINT_VERBS: &[&str] = &[
-    "status",
-    "search",
-    "resolve",
-    "recall",
-    "expand",
-    "impact",
-    "path",
-    "architecture",
-    "export",
-    "documentTruth",
-    "changes",
-    "build",
-    "refresh",
-    "federate",
-    "generate-docs",
-    "doctor",
-    "findings",
-    "docs",
-    "languages",
-    "rules",
-    "repair",
-    "neighborhood",
-    "traverse",
-    "candidates",
-    "grep",
-    "read",
-    "outline",
-    "explore",
-];
-
-const FRESHNESS_SUBVERBS: &[&str] = &["observe", "barrier", "reconcile", "overlay"];
-
-const PHASE2_SUBVERBS: &[&str] = &["plan", "verify", "seal"];
-
-const DB_SUBVERBS: &[&str] = &["open", "migrate", "status"];
-
-const GRANT_SUBVERBS: &[&str] = &["issue", "check"];
-
-const HYGIENE_SUBVERBS: &[&str] = &["status", "refresh"];
-
-const GRAPH_SUBVERBS: &[&str] = &["manifest", "schema", "mermaid", "audit", "audit-projection"];
-
-const GRAPH_READING_VERBS: &[&str] = &[
-    "search",
-    "resolve",
-    "recall",
-    "expand",
-    "impact",
-    "path",
-    "architecture",
-    "export",
-    "documentTruth",
-    "changes",
-    "docs",
-    "snapshot_list",
-    "snapshot_get",
-    "findings.get",
-    "findings.explain",
-    "findings.sarif",
-    "findings.evidence_pack",
-    "findings.baseline.capture",
-    "findings.baseline.list",
-    "neighborhood",
-    "traverse",
-    "candidates",
-    "outline",
-    "explore",
-    "phase2_plan",
-    "phase2_verify",
-    "phase2_seal",
-    "grant_issue",
-    "grant_check",
-    "graph_manifest",
-    "graph_mermaid",
-    "graph_audit",
-    "graph_audit_projection",
-];
 
 /// Most results one `memory search` returns.
 pub const MEMORY_SEARCH_MAX_LIMIT: usize = 100;
@@ -233,139 +139,6 @@ enum HygieneCmd {
     Clean {
         #[arg(long)]
         plan: bool,
-    },
-}
-
-#[derive(Debug, Clone, Subcommand, Serialize, Deserialize)]
-#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum AdaptCmd {
-    /// Inspect live Adapt progress. Requires the active installed daemon.
-    Status {
-        #[arg(long, default_value = "global")]
-        scope: String,
-    },
-    /// Inspect persisted report-only Insight issues without changing lifecycle.
-    InspectIssues {
-        #[arg(long, default_value = "workspace")]
-        scope: String,
-        #[arg(long, default_value_t = 16)]
-        limit: usize,
-    },
-    /// Evaluate a bounded candidate comparison; never applies its winner.
-    Compare {
-        #[arg(long)]
-        input: PathBuf,
-    },
-    /// Evaluate learned guard rollout eligibility; never grants host permission.
-    GuardEligibility {
-        #[arg(long)]
-        input: PathBuf,
-    },
-    /// Execute one sealed model-proposal lifecycle transition. This never
-    /// writes durable knowledge; Apply remains separate admission authority.
-    ProposalPlan {
-        #[arg(long)]
-        store: PathBuf,
-        #[arg(long)]
-        input: PathBuf,
-    },
-    /// Normalize transcripts & mine deterministic Taste/Insights evidence.
-    Mine {
-        #[arg(required = true)]
-        transcripts: Vec<PathBuf>,
-        #[arg(long)]
-        host: Option<String>,
-        #[arg(long, default_value = "workspace")]
-        scope: String,
-        #[arg(long, default_value_t = 2)]
-        min_recurrence: u32,
-    },
-    /// Mine committed agent-server session events from the absorbed stream —
-    /// the native Lane-C source. Reads `absorbed_events` rows per session,
-    /// normalizes the stream host's `<host>_event_v1` payloads (`coderight_event_v1`
-    /// for CodeRight) through the same pipeline as
-    /// file transcripts, and emits the same response/taste_review shape.
-    /// Requires the resident store; routes through the installed daemon.
-    MineSession {
-        #[arg(required = true)]
-        session_ids: Vec<String>,
-        #[arg(long, default_value = "workspace")]
-        scope: String,
-        #[arg(long, default_value_t = 2)]
-        min_recurrence: u32,
-    },
-    /// Review mined Insight issues from a MineResponse JSON document.
-    Review {
-        #[arg(long)]
-        input: PathBuf,
-        #[arg(long = "issue")]
-        issue_ids: Vec<String>,
-    },
-    /// Build an evidence-bound pending Taste manifest from native mine output.
-    ReviewTaste {
-        #[arg(long)]
-        input: PathBuf,
-        #[arg(long)]
-        installation_id: String,
-        #[arg(long)]
-        canonical_pool_sha256: Option<String>,
-        #[arg(long)]
-        created_at: String,
-    },
-    /// Bind complete independent semantic decisions to a pending Taste manifest.
-    AdjudicateTaste {
-        #[arg(long)]
-        manifest: PathBuf,
-        #[arg(long)]
-        decisions: PathBuf,
-        #[arg(long)]
-        validated_at: String,
-    },
-    /// Validate & atomically admit accepted Taste records through Cortex.
-    Apply {
-        #[arg(long)]
-        manifest: PathBuf,
-        #[arg(long)]
-        dry_run: bool,
-    },
-    /// Verify sealed Insight issues & atomically request Cortex admission.
-    ApplyInsights {
-        #[arg(long)]
-        input: PathBuf,
-        #[arg(long)]
-        installation_id: String,
-        #[arg(long)]
-        dry_run: bool,
-    },
-    /// Recall the active, applicable Taste records whose rule shares a word with the query.
-    Recall {
-        query: String,
-        #[arg(short, default_value_t = 6)]
-        k: usize,
-        #[arg(long, default_value = "global")]
-        scope: String,
-        #[arg(long = "dimension", value_name = "KEY=VALUE")]
-        dimensions: Vec<String>,
-    },
-    /// Aggregate mitigation outcomes from a ReportRequest JSON document.
-    Report {
-        #[arg(long)]
-        input: PathBuf,
-    },
-    /// Score detectors from a BenchmarkRequest JSON document.
-    Benchmark {
-        #[arg(long)]
-        input: PathBuf,
-    },
-    /// Validate issue/episode integrity from a DoctorRequest JSON document.
-    Doctor {
-        #[arg(long)]
-        input: Option<PathBuf>,
-    },
-    /// Analyze supplied trusted-host billing observations; does not discover provider bills.
-    ContextCost {
-        #[arg(long)]
-        input: PathBuf,
     },
 }
 
@@ -682,62 +455,6 @@ struct Imported {
     joined: usize,
     /// Differs in a detail from a memory it is close to: kept in quarantine for a person.
     in_quarantine: usize,
-}
-
-const TASTE_REVIEW_INPUT_CONTRACT: &str = "adapt.taste-review-input.v1";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct TasteReviewSourceV1 {
-    /// Canonical absolute path for file sources; empty only when
-    /// `stream_id` binds an absorbed-stream source instead.
-    path: PathBuf,
-    #[serde(default)]
-    host: Option<String>,
-    /// File sources: the parser prefix receipt digest. Stream sources: the
-    /// committed stream tip `prefixDigest` at `tip_seq`.
-    prefix_digest: String,
-    /// Absorbed-stream identity (the CodeRight session id). Present only on
-    /// `MineSession` output; when set the source is reverified against the
-    /// committed stream tip at `tip_seq`, never the filesystem.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stream_id: Option<String>,
-    /// The stream position the mine was bound to; reverification replays
-    /// exactly `1..=tip_seq` so later appends cannot move the reviewed set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    tip_seq: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct TasteReviewInputV1 {
-    contract: String,
-    scope: String,
-    sources: Vec<TasteReviewSourceV1>,
-    candidate_set_sha256: String,
-}
-
-/// Hub-safe input for native Adapt mining. Caller-selected transcript files
-/// are the only Taste source; source binding is established by the parser
-/// prefix receipt and rechecked during review.
-#[derive(Debug, Clone)]
-pub struct NativeAdaptMineRequest {
-    pub transcripts: Vec<PathBuf>,
-    pub host: Option<String>,
-    pub scope: String,
-    pub min_recurrence: u32,
-}
-
-impl AdaptCmd {
-    pub(crate) fn requires_canonical_store(&self) -> bool {
-        !matches!(
-            self,
-            Self::Mine { .. }
-                | Self::Review { .. }
-                | Self::Report { .. }
-                | Self::Benchmark { .. }
-                | Self::ContextCost { .. }
-                | Self::Doctor { input: Some(_) }
-        )
-    }
 }
 
 #[derive(Debug, Deserialize)]

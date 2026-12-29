@@ -1,4 +1,5 @@
 use super::*;
+use crate::checkpoint::CheckpointStore;
 
 pub(super) fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
     let cli = match Cli::try_parse_from(&argv) {

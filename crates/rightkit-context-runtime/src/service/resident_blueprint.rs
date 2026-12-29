@@ -6,13 +6,6 @@ pub(super) fn set_supervisor_stage(stage: &Arc<Mutex<String>>, value: &str) {
     }
 }
 
-pub(super) fn supervisor_stage(stage: &Arc<Mutex<String>>) -> String {
-    stage
-        .lock()
-        .map(|current| current.clone())
-        .unwrap_or_else(|_| "unknown".to_owned())
-}
-
 pub(super) fn retry_cooldown(attempts: u32) -> Duration {
     let policy = rightkit_sync::BackoffPolicy {
         base_secs: 900.0,
@@ -1392,16 +1385,6 @@ pub(super) fn mark_registry_error(state: &Arc<Mutex<ResidentBlueprintState>>, er
     }
 }
 
-pub(super) fn drain_resident_repositories(state: &Arc<Mutex<ResidentBlueprintState>>) {
-    if let Ok(mut state) = state.lock() {
-        for repo in state.repos.drain(..) {
-            if let Err(error) = repo.service.drain() {
-                stderr_line!("resident Blueprint drain failed: {error:?}");
-            }
-        }
-    }
-}
-
 pub(super) fn stop_resident_blueprint() -> Result<(), String> {
     let Some(slot) = RESIDENT_BLUEPRINT.get() else {
         return Ok(());
@@ -1417,46 +1400,6 @@ pub(super) fn stop_resident_blueprint() -> Result<(), String> {
     }
     current.take();
     Ok(())
-}
-
-pub(super) fn wait_for_thread_exit(
-    thread: &std::thread::JoinHandle<()>,
-    timeout: Duration,
-) -> bool {
-    let deadline = std::time::Instant::now() + timeout;
-    while !thread.is_finished() {
-        if std::time::Instant::now() >= deadline {
-            return false;
-        }
-        rightkit_wait::named("resident thread exit").settle(Duration::from_millis(5));
-    }
-    true
-}
-
-pub(crate) fn resident_blueprint_service(repo_root: &Path) -> Option<Arc<NativeService>> {
-    let slot = RESIDENT_BLUEPRINT.get()?;
-    let current = slot.lock().ok()?;
-    let resident = current.as_ref()?;
-    let state = resident.state.lock().ok()?;
-    let wanted = std::fs::canonicalize(repo_root)
-        .map(|path| path.to_string_lossy().to_lowercase())
-        .unwrap_or_else(|_| repo_root.to_string_lossy().to_lowercase());
-    state
-        .repos
-        .iter()
-        .find(|repo| {
-            if repo
-                .root
-                .eq_ignore_ascii_case(repo_root.to_string_lossy().as_ref())
-            {
-                return true;
-            }
-            std::fs::canonicalize(&repo.root)
-                .map(|path| path.to_string_lossy().to_lowercase() == wanted)
-                .unwrap_or(false)
-        })
-        .filter(|repo| repo.watched())
-        .map(|repo| Arc::clone(&repo.service))
 }
 
 /// Actual resident watcher state for health and Hub composition.
@@ -1550,14 +1493,6 @@ pub fn install_lifecycle_control(control: LifecycleControl) -> Result<(), String
     Ok(())
 }
 
-pub fn lifecycle_control() -> LifecycleControl {
-    LIFECYCLE_CONTROL
-        .get_or_init(|| RwLock::new(LifecycleControl::default()))
-        .read()
-        .map(|control| control.clone())
-        .unwrap_or_default()
-}
-
 pub(super) fn coverage_report_json(state: &ResidentBlueprintState) -> serde_json::Value {
     let watched = state.repos.iter().filter(|repo| repo.watched()).count();
     let bound = state.enrolled_repo_count as usize + state.skipped_roots.len();
@@ -1642,33 +1577,6 @@ pub(crate) fn install_resident_store(store: crate::MemoryStore) -> Result<(), St
     Ok(())
 }
 
-pub(crate) fn replace_resident_store(store: crate::MemoryStore) {
-    *RESIDENT_STORE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(store);
-}
-
-pub(crate) fn release_resident_store(
-    unloaded: &crate::MemoryStore,
-    busy: impl FnOnce() -> bool,
-) -> bool {
-    let mut held = RESIDENT_STORE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if busy() {
-        return false;
-    }
-    *held = Some(unloaded.clone());
-    true
-}
-
-pub(crate) fn resident_store() -> Option<crate::MemoryStore> {
-    RESIDENT_STORE
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
-
 pub(crate) fn resident_store_for_db(path: &Path) -> Option<crate::MemoryStore> {
     let store = resident_store()?;
     let exe = std::env::current_exe().ok()?;
@@ -1680,130 +1588,6 @@ pub(crate) fn resident_store_for_db(path: &Path) -> Option<crate::MemoryStore> {
     } else {
         None
     }
-}
-
-pub(crate) fn open_installed_store() -> Result<crate::MemoryStore, String> {
-    if let Some(store) = resident_store() {
-        return Ok(store);
-    }
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let runtime = runtime_from_installed_exe(&exe)?;
-    if let Some(parent) = runtime.db.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    crate::MemoryStore::try_open(
-        crate::MemDb::open(&runtime.db).map_err(|error| error.to_string())?,
-    )
-}
-
-pub(crate) fn emit_lifecycle(event: &str, reason: Option<&str>) {
-    let mut value = serde_json::json!({
-        "event": event,
-        "pid": std::process::id(),
-        "observedAtUnixMs": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis() as u64)
-            .unwrap_or_default(),
-    });
-    if let Some(reason) = reason {
-        value["reason"] = serde_json::Value::String(reason.to_owned());
-    }
-    crate::lifecycle_log::emit(value);
-}
-
-/// Foreground hook owner. Opens persisted Cortex rows without loading the
-/// optional embedding runtime; callers use its lexical read-only arm.
-pub(crate) fn open_installed_lexical_store() -> Result<crate::MemoryStore, String> {
-    if let Some(store) = resident_store() {
-        return Ok(store);
-    }
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let runtime = runtime_from_installed_exe(&exe)?;
-    // Hook startup is a read-only bounded path.  In particular, do not create
-    // an absent store here: missing sealed state must become a typed omission.
-    crate::MemoryStore::try_open_lexical(
-        crate::MemDb::open_read_only(&runtime.db).map_err(|error| error.to_string())?,
-    )
-}
-
-pub(crate) fn shared_runtime_root() -> Option<PathBuf> {
-    let kind = crate::paths::SHARED_RUNTIME_DIR.filter(|kind| !kind.is_empty())?;
-    let state = crate::paths::state_root();
-    let vendor = state.parent()?.parent()?;
-    Some(vendor.join("shared").join("tools").join(kind))
-}
-
-#[cfg(unix)]
-pub(super) fn not_writable_by_others(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o022 == 0)
-}
-
-#[cfg(not(unix))]
-pub(super) fn not_writable_by_others(_path: &Path) -> bool {
-    true
-}
-
-pub(super) fn shared_runtime_version_dir(exe: &Path) -> Option<PathBuf> {
-    let root = std::fs::canonicalize(shared_runtime_root()?).ok()?;
-    let real = std::fs::canonicalize(exe).ok()?;
-    let version_dir = real.parent()?;
-    let named = version_dir.file_name().is_some_and(|name| !name.is_empty());
-    if named
-        && version_dir.parent() == Some(root.as_path())
-        && not_writable_by_others(version_dir)
-        && not_writable_by_others(&real)
-    {
-        Some(version_dir.to_path_buf())
-    } else {
-        None
-    }
-}
-
-/// The host app's layout (C1): the binary sits in `Helpers/` (`Contents/Helpers` on the Mac), beside
-/// the engine binary in a Linux install, or in a shared runtime copy, and state lives in the shared
-/// state root (`paths::state_root`). A binary anywhere else is a development build and resolves only
-/// when `RIGHTKIT_CONTEXT_STATE_ROOT` names the state it may touch.
-pub(crate) fn runtime_from_installed_exe(exe: &Path) -> Result<Runtime, String> {
-    let helpers = exe
-        .parent()
-        .ok_or_else(|| "executable has no parent".to_string())?;
-    let in_helpers = helpers.file_name().is_some_and(|name| name == "Helpers");
-    let in_linux_install = cfg!(target_os = "linux")
-        && crate::paths::ENGINE_BINARY
-            .filter(|name| !name.is_empty())
-            .is_some_and(|name| helpers.join(name).is_file());
-    let shared = if in_helpers || in_linux_install {
-        None
-    } else {
-        shared_runtime_version_dir(exe)
-    };
-    let pinned = crate::qa_env::state_root().is_some_and(|value| !value.is_empty());
-    if !in_helpers && !in_linux_install && shared.is_none() && !pinned {
-        return Err(if cfg!(target_os = "linux") {
-            concat!(
-                "executable is not in a ",
-                env!("RIGHTKIT_CONTEXT_HOST_TITLE"),
-                " install: not under Helpers, no engine binary beside it and not a shared runtime copy"
-            )
-            .into()
-        } else {
-            concat!(
-                "executable is not under ",
-                env!("RIGHTKIT_CONTEXT_HOST_TITLE"),
-                " Helpers and is not a shared runtime copy"
-            )
-            .into()
-        });
-    }
-    let helpers = shared.as_deref().unwrap_or(helpers);
-    let state = crate::paths::state_root();
-    Ok(Runtime {
-        db: crate::cli::cortex_db_path(),
-        workspace_root: state,
-        stable_current: Some(helpers.to_path_buf()),
-        version_root: Some(helpers.to_path_buf()),
-    })
 }
 
 /// Projection used only by explicit native enrollment (`membrane init`, non-dry-run). It derives
@@ -1828,10 +1612,6 @@ pub fn installed_binding_projection() -> Result<serde_json::Value, String> {
         "startupGeneration": identity.startup_generation,
         "serviceInstanceId": identity.current_service_instance_id,
     }))
-}
-
-pub(crate) fn resident_service_id() -> Option<&'static str> {
-    RESIDENT_SERVICE_ID.get().map(String::as_str)
 }
 
 /// Start the sole resident engine; `serve` calls this once. The owner lock is the first

@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (311)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -104,9 +104,13 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-context-client` | crates.io | 0.3.0 | 0.3.0 | ok | context-client | Transport-injected client for canonical context v1 operation envelopes. |
 | `rightkit-context-core` | crates.io | 0.4.0 | 0.4.0 | ok | context-budget | Context budget and lane reconciliation: one cross-provider attention budget whose explicit lanes reconcile every receipt's selected and delivered tokens. |
 | `rightkit-context-federation` | crates.io | 0.4.0 | 0.4.0 | ok | context-federation | Context federation coordinator: immutable provider registry, fan-out of context operations across providers, and skill ranking. |
+| `rightkit-context-ledger` | crates.io | 0.1.0 | none recorded | never published |  | Ledger layer of the context runtime: document navigation, provenance, authorization, catalog and checkpoints. |
+| `rightkit-context-pipeline` | crates.io | 0.1.0 | none recorded | never published |  | Pull and reduction layer of the context runtime: federation, selection, compression, delivery and recovery. |
 | `rightkit-context-protocol` | crates.io | 0.4.0 | 0.4.0 | ok | context-protocol | Context protocol contract: typed scope-grant, candidate-set, packet, receipt and knowledge-emission shapes, their canonical JSON Schemas, and the canonical byte/digest contract. |
 | `rightkit-context-provider-sdk` | crates.io | 0.3.0 | 0.3.0 | ok | context-provider-sdk | Context provider SDK: the typed Provider trait, the canonical Fixture shape and the run_conformance harness for adapters implementing context operations. |
-| `rightkit-context-runtime` | crates.io | 0.3.1 | 0.3.0 | not yet published | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
+| `rightkit-context-runtime` | crates.io | 0.4.0 | 0.3.0 | not yet published | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
+| `rightkit-context-signals` | crates.io | 0.1.0 | none recorded | never published |  | Signals layer of the context runtime: adapt, background review, blueprint delivery, freshness and sensors. |
+| `rightkit-context-store` | crates.io | 0.1.0 | none recorded | never published |  | Durable memory store layer of the context runtime: records, admission, recall, lifecycle and host paths. |
 | `rightkit-contracts` | crates.io | 0.1.11 | 0.1.11 | ok | content-contracts | Versioned content-pipeline contracts for the Right Suite: content brief, delivery envelope, record session and event, demo plan and daemon API. JSON Schema validation, serde types, and major-version negotiation. |
 | `rightkit-contrast` | crates.io | 0.1.1 | 0.1.1 | ok | color-contrast | Colour contrast owner: WCAG relative luminance, contrast ratio, readable ink and OKLCH conversion for sRGB colours; std only unless the engine commands are enabled. |
 | `rightkit-control` | crates.io | 0.7.2 | 0.7.0 | not yet published | control | Temporary compatibility exports for the RightKit control split. |

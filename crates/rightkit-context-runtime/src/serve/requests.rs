@@ -31,10 +31,6 @@ pub fn with_inherited_push_control<T>(
     dispatch()
 }
 
-pub(crate) fn inherited_push_control() -> Option<PushRequestControl> {
-    INHERITED_PUSH_CONTROL.with(|slot| slot.borrow().clone())
-}
-
 pub(super) fn str_list(v: &serde_json::Value, key: &str) -> Vec<String> {
     v.get(key)
         .and_then(|x| x.as_array())

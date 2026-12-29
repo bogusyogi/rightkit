@@ -1,6 +1,4 @@
-//! Console-free Windows entrypoint for the installed resident service. No shell wrapper or
-//! visible console host sits between its lifecycle owner and the resident service.
-
+pub use rightkit_context_pipeline::service::*;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,222 +8,12 @@ use std::time::{Duration, Instant};
 use rightkit_repo_graph::{CancellationToken, NativeService, Operation, ServiceConfig};
 
 mod resident_blueprint;
-use resident_blueprint::{
-    build_info, drain_resident_repositories, ledger_status_json, stop_resident_blueprint,
-    supervisor_stage, wait_for_thread_exit,
-};
-pub(crate) use resident_blueprint::{
-    emit_lifecycle, install_resident_store, open_installed_lexical_store, open_installed_store,
-    release_resident_store, replace_resident_store, resident_blueprint_service,
-    resident_service_id, resident_store, resident_store_for_db, runtime_from_installed_exe,
-};
+use resident_blueprint::{build_info, ledger_status_json, stop_resident_blueprint};
 pub use resident_blueprint::{
-    install_lifecycle_control, installed_binding_projection, lifecycle_control,
-    resident_blueprint_status, start_endpoint, start_resident_blueprint, start_resident_engine,
+    install_lifecycle_control, installed_binding_projection, resident_blueprint_status,
+    start_endpoint, start_resident_blueprint, start_resident_engine,
 };
-
-const RESIDENT_SUPERVISOR_STOP_TIMEOUT: Duration = Duration::from_secs(5);
-
-struct BackgroundCancellationEpoch {
-    blueprint: CancellationToken,
-    ledger: tokio_util::sync::CancellationToken,
-}
-
-impl BackgroundCancellationEpoch {
-    fn fresh() -> Self {
-        Self {
-            blueprint: CancellationToken::new(),
-            ledger: tokio_util::sync::CancellationToken::new(),
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct LifecycleControl {
-    admission_open: Arc<AtomicBool>,
-    background_authority: Arc<AtomicBool>,
-    shutdown_requested: Arc<AtomicBool>,
-    background_cancellation: Arc<Mutex<BackgroundCancellationEpoch>>,
-    shutdown_cancellation: tokio_util::sync::CancellationToken,
-    command: Arc<Mutex<Option<String>>>,
-    failure: Arc<Mutex<Option<String>>>,
-    /// Waits that a drain must cut short (see `new_wake`).
-    wakes: Arc<Mutex<Vec<crate::wake::Wake>>>,
-}
-
-impl Default for LifecycleControl {
-    fn default() -> Self {
-        Self {
-            admission_open: Arc::new(AtomicBool::new(true)),
-            background_authority: Arc::new(AtomicBool::new(false)),
-            shutdown_requested: Arc::new(AtomicBool::new(false)),
-            background_cancellation: Arc::new(Mutex::new(BackgroundCancellationEpoch::fresh())),
-            shutdown_cancellation: tokio_util::sync::CancellationToken::new(),
-            command: Arc::new(Mutex::new(None)),
-            failure: Arc::new(Mutex::new(None)),
-            wakes: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-}
-
-impl LifecycleControl {
-    /// A wait that `request_drain` closes, so a loop blocked on it stops at once instead of
-    /// waiting out its backstop. Already closed when the drain has begun.
-    pub(crate) fn new_wake(&self) -> crate::wake::Wake {
-        let wake = crate::wake::Wake::new();
-        if let Ok(mut wakes) = self.wakes.lock() {
-            // Drop wakes whose loop has ended (only this list still holds them).
-            wakes.retain(|held| held.is_shared());
-            wakes.push(wake.clone());
-        }
-        if self.shutdown_requested() {
-            wake.close();
-        }
-        wake
-    }
-
-    pub fn admission_open(&self) -> bool {
-        self.admission_open.load(Ordering::Acquire)
-    }
-
-    pub fn shutdown_requested(&self) -> bool {
-        self.shutdown_requested.load(Ordering::Acquire)
-    }
-
-    /// Descendant work observes engine drain without owning engine lifetime.
-    pub(crate) fn cancellation_token(&self) -> tokio_util::sync::CancellationToken {
-        self.shutdown_cancellation.child_token()
-    }
-
-    /// Background work (watcher, refresh, indexers) is authorized for the
-    /// whole life of the resident and drains only with the engine.
-    pub fn background_authority_open(&self) -> bool {
-        if self.background_cancellation.is_poisoned() {
-            self.background_authority.store(false, Ordering::Release);
-            return false;
-        }
-        self.background_authority.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn background_cancellation_token(&self) -> tokio_util::sync::CancellationToken {
-        self.background_cancellation
-            .lock()
-            .map(|epoch| epoch.ledger.child_token())
-            .unwrap_or_else(|_| {
-                let token = tokio_util::sync::CancellationToken::new();
-                token.cancel();
-                token
-            })
-    }
-
-    pub(crate) fn background_blueprint_cancellation_token(&self) -> CancellationToken {
-        self.background_cancellation
-            .lock()
-            .map(|epoch| epoch.blueprint.clone())
-            .unwrap_or_else(|_| {
-                let token = CancellationToken::new();
-                token.cancel();
-                token
-            })
-    }
-
-    pub fn grant_background(&self, reason: &str) {
-        if self.shutdown_requested() {
-            return;
-        }
-        let Ok(mut token) = self.background_cancellation.lock() else {
-            self.background_authority.store(false, Ordering::Release);
-            return;
-        };
-        if self.shutdown_requested() {
-            return;
-        }
-        let was_open = self.background_authority.load(Ordering::Acquire);
-        if !was_open {
-            *token = BackgroundCancellationEpoch::fresh();
-            self.background_authority.store(true, Ordering::Release);
-            emit_lifecycle("background_authority_granted", Some(reason));
-            drop(token);
-            self.notify_wakes();
-        }
-    }
-
-    pub fn drain_background(&self, reason: &str) {
-        let Ok(token) = self.background_cancellation.lock() else {
-            self.background_authority.store(false, Ordering::Release);
-            return;
-        };
-        let was_open = self.background_authority.swap(false, Ordering::AcqRel);
-        if was_open {
-            token.blueprint.cancel();
-            token.ledger.cancel();
-            emit_lifecycle("background_authority_drained", Some(reason));
-            drop(token);
-            self.notify_wakes();
-        }
-    }
-
-    /// Signals every registered wait that authority changed, so it re-evaluates now.
-    fn notify_wakes(&self) {
-        if let Ok(wakes) = self.wakes.lock() {
-            for wake in wakes.iter() {
-                wake.notify();
-            }
-        }
-    }
-
-    pub fn request_drain(&self, command: Option<&str>) {
-        if let Some(command) = command {
-            if let Ok(mut current) = self.command.lock() {
-                if current.is_none() {
-                    *current = Some(command.to_string());
-                }
-            }
-        }
-        self.admission_open.store(false, Ordering::Release);
-        let first_drain = !self.shutdown_requested.swap(true, Ordering::AcqRel);
-        match self.background_cancellation.lock() {
-            Ok(token) => {
-                self.background_authority.store(false, Ordering::Release);
-                token.blueprint.cancel();
-                token.ledger.cancel();
-            }
-            Err(_) => self.background_authority.store(false, Ordering::Release),
-        }
-        self.shutdown_cancellation.cancel();
-        if let Ok(wakes) = self.wakes.lock() {
-            for wake in wakes.iter() {
-                wake.close();
-            }
-        }
-        if first_drain {
-            let reason = self
-                .command()
-                .or_else(|| self.failure())
-                .unwrap_or_else(|| "unspecified".to_string());
-            emit_lifecycle("drain_requested", Some(&reason));
-        }
-    }
-
-    pub fn fail(&self, reason: impl Into<String>) {
-        if let Ok(mut failure) = self.failure.lock() {
-            if failure.is_none() {
-                *failure = Some(reason.into());
-            }
-        }
-        self.request_drain(None);
-    }
-
-    pub fn failure(&self) -> Option<String> {
-        self.failure.lock().ok().and_then(|value| value.clone())
-    }
-
-    pub fn command(&self) -> Option<String> {
-        self.command.lock().ok().and_then(|value| value.clone())
-    }
-}
-
-static LIFECYCLE_CONTROL: OnceLock<RwLock<LifecycleControl>> = OnceLock::new();
+pub(crate) use resident_blueprint::{install_resident_store, resident_store_for_db};
 static RESIDENT_ENGINE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 const RESIDENT_SNAPSHOT_MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -235,35 +23,6 @@ const RESIDENT_SNAPSHOT_INTERVAL_MS: u64 = 5_000;
 const RESIDENT_HEALTHY_SNAPSHOT_INTERVAL_MS: u64 = 30_000;
 
 const RESIDENT_REFRESH_DEFERRED: &str = "blueprint_incremental_deferred_memory_budget";
-
-struct ResidentRepo {
-    root: String,
-    service: Arc<NativeService>,
-    generation_id: String,
-    generation_complete: bool,
-    rebuild_due: bool,
-}
-
-impl ResidentRepo {
-    fn watched(&self) -> bool {
-        !self.rebuild_due && self.service.status() == ServiceStatus::Running
-    }
-}
-
-struct ResidentBlueprintState {
-    repos: Vec<ResidentRepo>,
-    enrolled_repo_count: u64,
-    registry_error: Option<String>,
-    cancellation: CancellationToken,
-    build_failures: std::collections::HashMap<String, (u32, Instant)>,
-    build_failure_reasons: std::collections::HashMap<String, String>,
-    oversized: std::collections::HashMap<String, (u64, String)>,
-    skipped_roots: std::collections::BTreeMap<String, String>,
-    initialization_completed: bool,
-    supervisor_stage: Arc<Mutex<String>>,
-    watcher_panics: u64,
-    last_watcher_panic: Option<String>,
-}
 
 /// On-disk Blueprint retry memory (#435). A relaunch used to forget every failing and
 /// over-limit root, so each start repeated a full read and digest of each one. Wall-clock times
@@ -298,15 +57,6 @@ type RetryMaps = (
     std::collections::HashMap<String, String>,
     std::collections::HashMap<String, (u64, String)>,
 );
-
-struct ResidentBlueprint {
-    state: Arc<Mutex<ResidentBlueprintState>>,
-    lifecycle: LifecycleControl,
-    supervisor: Option<std::thread::JoinHandle<()>>,
-    ledger_supervisor: Option<std::thread::JoinHandle<()>>,
-}
-
-static RESIDENT_BLUEPRINT: OnceLock<Mutex<Option<ResidentBlueprint>>> = OnceLock::new();
 
 const RESIDENT_SUPERVISE_MIN: Duration = Duration::from_millis(250);
 const RESIDENT_SUPERVISE_MAX: Duration = Duration::from_secs(1);
@@ -345,62 +95,6 @@ struct LedgerPasses {
 }
 
 static LEDGER_PASSES: OnceLock<Mutex<LedgerPasses>> = OnceLock::new();
-
-impl Drop for ResidentBlueprint {
-    fn drop(&mut self) {
-        if let Err(error) = self.stop_bounded(RESIDENT_SUPERVISOR_STOP_TIMEOUT) {
-            stderr_line!("resident Blueprint stop failed: {error}");
-        }
-    }
-}
-
-impl ResidentBlueprint {
-    fn stop_bounded(&mut self, timeout: Duration) -> Result<(), String> {
-        if let Ok(state) = self.state.lock() {
-            state.cancellation.cancel();
-        }
-        self.lifecycle.request_drain(Some("resident_runtime_exit"));
-        if let Some(supervisor) = self.supervisor.as_ref() {
-            if !wait_for_thread_exit(supervisor, timeout) {
-                let stage = match self.state.lock() {
-                    Ok(state) => supervisor_stage(&state.supervisor_stage),
-                    Err(_) => "state_unavailable".to_owned(),
-                };
-                crate::lifecycle_log::emit(serde_json::json!({
-                    "event": "resident_blueprint_supervisor_stop_timeout",
-                    "stage": stage,
-                    "timeoutMs": timeout.as_millis() as u64,
-                }));
-                return Err(format!(
-                    "resident Blueprint supervisor drain timeout; singleton retained (supervisor stage at timeout: {stage})"
-                ));
-            }
-        }
-        if let Some(supervisor) = self.supervisor.take() {
-            supervisor
-                .join()
-                .map_err(|_| "resident Blueprint supervisor panicked while draining".to_string())?;
-        }
-        if let Some(ledger) = self.ledger_supervisor.as_ref() {
-            if !wait_for_thread_exit(ledger, timeout) {
-                crate::lifecycle_log::emit(serde_json::json!({
-                    "event": "resident_ledger_maintenance_stop_timeout",
-                    "timeoutMs": timeout.as_millis() as u64,
-                }));
-                return Err(
-                    "resident Ledger maintenance drain timeout; singleton retained".to_owned(),
-                );
-            }
-        }
-        if let Some(ledger) = self.ledger_supervisor.take() {
-            ledger
-                .join()
-                .map_err(|_| "resident Ledger maintenance panicked while draining".to_string())?;
-        }
-        drain_resident_repositories(&self.state);
-        Ok(())
-    }
-}
 
 struct ResidentEngineClaim;
 
@@ -464,21 +158,9 @@ impl Drop for EngineOwner {
     }
 }
 
-static RESIDENT_STORE: RwLock<Option<crate::MemoryStore>> = RwLock::new(None);
-
-/// The resident's paths: its state root, the Cortex database inside it, and where the binary
-/// was found (`Helpers/` in an installed the host app).
-pub(crate) struct Runtime {
-    pub(crate) workspace_root: PathBuf,
-    pub(crate) db: PathBuf,
-    pub(crate) stable_current: Option<PathBuf>,
-    pub(crate) version_root: Option<PathBuf>,
-}
-
 // Installed ownership lasts until OS process exit, including any blocking
 // tasks left behind by Tokio shutdown_timeout. Never unlock beneath a writer.
 static INSTALLED_ENGINE_OWNER: OnceLock<EngineOwner> = OnceLock::new();
-static RESIDENT_SERVICE_ID: OnceLock<String> = OnceLock::new();
 
 /// What `membrane serve` holds for the life of the resident: the identity claim, the
 /// environment the engine reads, the Blueprint supervisor, and the lifecycle control that
