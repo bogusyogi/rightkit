@@ -2,9 +2,6 @@ package journeys
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,7 +18,7 @@ import (
 )
 
 // Schema names the form of result.json.
-const Schema = "rightkit.journeys.go/1"
+const Schema = "rightkit.journeys.go/2"
 
 // The states of a journey and of a test. Only Passed is a pass. A journey has the first state of this list that one of its tests has.
 const (
@@ -36,6 +33,12 @@ var worstFirst = []string{Failed, Blocked, Missing, Skipped, Passed}
 
 // Outcome is what one journey did.
 type Outcome struct {
+	Expected      string        `json:"expected"`
+	Actual        string        `json:"actual"`
+	Surface       string        `json:"surface,omitempty"`
+	Batch         string        `json:"batch,omitempty"`
+	Tokens        []string      `json:"tokens,omitempty"`
+	Reset         string        `json:"reset,omitempty"`
 	ID            string        `json:"id"`
 	Status        string        `json:"status"`
 	Reason        string        `json:"reason,omitempty"`
@@ -57,15 +60,22 @@ type TestOutcome struct {
 
 // Result is result.json. Commit is the commit the gate built the programs from.
 type Result struct {
-	Schema         string    `json:"schema"`
-	App            string    `json:"app"`
-	Platform       string    `json:"platform"`
-	Commit         string    `json:"commit"`
-	ManifestSHA256 string    `json:"manifest_sha256"`
-	StartedAt      time.Time `json:"started_at"`
-	EndedAt        time.Time `json:"ended_at"`
-	Verdict        string    `json:"verdict"`
-	Journeys       []Outcome `json:"journeys"`
+	Tree           string      `json:"tree"`
+	BuildDigest    string      `json:"build_digest,omitempty"`
+	TestDigest     string      `json:"test_digest,omitempty"`
+	RunnerSHA256   string      `json:"runner_sha256"`
+	Toolchain      string      `json:"toolchain"`
+	Excluded       []Exclusion `json:"not_selected,omitempty"`
+	Programs       []Attempt   `json:"programs"`
+	Schema         string      `json:"schema"`
+	App            string      `json:"app"`
+	Platform       string      `json:"platform"`
+	Commit         string      `json:"commit"`
+	ManifestSHA256 string      `json:"manifest_sha256"`
+	StartedAt      time.Time   `json:"started_at"`
+	EndedAt        time.Time   `json:"ended_at"`
+	Verdict        string      `json:"verdict"`
+	Journeys       []Outcome   `json:"journeys"`
 }
 
 const usage = `usage:
@@ -113,15 +123,19 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return refuse(fmt.Errorf("journeys.toml: %w", err))
 	}
 	if args[0] == "check" {
-		var inGo, declared int
+		var inGo, declared, groups int
 		for _, j := range m.Journeys {
 			if j.Go != nil {
 				inGo++
 			} else if j.Declared {
 				declared++
+			} else if len(j.Members) != 0 {
+				groups++
+			} else {
+				return refuse(fmt.Errorf("journey %s has no Go test", j.ID))
 			}
 		}
-		fmt.Fprintf(stdout, "%d journeys: %d in Go, %d only declared, %d without a Go test\n", len(m.Journeys), inGo, declared, len(m.Journeys)-inGo-declared)
+		fmt.Fprintf(stdout, "%d journeys: %d in Go, %d only declared, %d groups\n", len(m.Journeys), inGo, declared, groups)
 		return 0
 	}
 	if commit == "" || stored == "" || out == "" {
@@ -135,42 +149,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(err)
 	}
-	// Every program is found before the first journey starts.
-	programs := map[string]gateoutput.Resolved{}
-	for _, j := range picked {
-		if j.Go == nil {
-			continue
-		}
-		if programs[j.ID], err = resolve(record, commit, j.Go.Output); err != nil {
-			return refuse(fmt.Errorf("journey %s: %w", j.ID, err))
-		}
-	}
-	if err := os.Mkdir(out, 0o700); err != nil {
-		return refuse(err)
-	}
-	sum := sha256.Sum256(text)
-	r := Result{Schema: Schema, App: m.App, Platform: Platform(), Commit: commit, ManifestSHA256: hex.EncodeToString(sum[:]), StartedAt: time.Now().UTC(), Verdict: Passed}
-	for _, j := range picked {
-		o := runJourney(*root, out, j, programs[j.ID])
-		if o.Status != Passed {
-			r.Verdict = Failed
-		}
-		fmt.Fprintln(stdout, strings.TrimSpace(fmt.Sprintf("%-8s %s  %s", o.Status, o.ID, o.Reason)))
-		r.Journeys = append(r.Journeys, o)
-	}
-	r.EndedAt = time.Now().UTC()
-	data, err := json.MarshalIndent(r, "", "  ")
-	if err == nil {
-		err = os.WriteFile(filepath.Join(out, "result.json"), append(data, '\n'), 0o600)
-	}
-	if err != nil {
-		fmt.Fprintln(stderr, "qa-journeys: the result is not written:", err)
-		return 1
-	}
-	if r.Verdict != Passed {
-		return 1
-	}
-	return 0
+	return execute(*root, stored, out, text, commit, record, m, picked, stdout, stderr)
 }
 
 func readRecord(file string, stdin io.Reader) (gateoutput.Record, error) {
@@ -190,51 +169,6 @@ func resolve(record gateoutput.Record, commit, output string) (gateoutput.Resolv
 		output += ".exe"
 	}
 	return gateoutput.Resolve(record, commit, output, func(p string) (io.ReadCloser, error) { return os.Open(p) })
-}
-
-// runJourney runs a journey's tests one after another, each in a program of its own. It waits without a limit: a journey stopped from
-// outside could not put the owner's data back.
-func runJourney(root, out string, j Journey, program gateoutput.Resolved) Outcome {
-	o := Outcome{ID: j.ID, StartedAt: time.Now().UTC()}
-	if j.Go == nil {
-		o.Status, o.Reason = Missing, "the entry names no Go test"
-		return o
-	}
-	o.Program, o.ProgramSHA256 = program.Workspace+"/"+program.Name, program.SHA256
-	worst := len(worstFirst)
-	for i, test := range j.Go.Tests {
-		t := runTest(program.Path, filepath.Join(root, filepath.FromSlash(j.Go.Dir)), test, out, fmt.Sprintf("%s.%d.log", j.ID, i+1))
-		if at := slices.Index(worstFirst, t.Status); at < worst {
-			worst, o.Status, o.Reason = at, t.Status, t.Reason
-		}
-		o.Tests = append(o.Tests, t)
-	}
-	o.DurationMS = time.Since(o.StartedAt).Milliseconds()
-	return o
-}
-
-func runTest(program, dir, test, out, logName string) TestOutcome {
-	file := filepath.Join(out, logName)
-	runErr := runProgram(program, dir, test, file)
-	log, err := os.ReadFile(file)
-	if err != nil {
-		return TestOutcome{Test: test, Status: Failed, Reason: errors.Join(runErr, err).Error()}
-	}
-	sum := sha256.Sum256(log)
-	t := TestOutcome{Test: test, Log: logName, LogSHA256: hex.EncodeToString(sum[:])}
-	t.Status, t.Reason = judge(log, test, runErr)
-	return t
-}
-
-func runProgram(program, dir, test, logFile string) error {
-	log, err := os.OpenFile(logFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	// test2json marks the test program's own report lines with a control byte, so a line a journey prints is not taken for one.
-	cmd := exec.Command(program, "-test.run=^"+test+"$", "-test.v=test2json", "-test.timeout=0", "-test.paniconexit0")
-	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, log, log
-	return errors.Join(cmd.Run(), log.Close())
 }
 
 var (

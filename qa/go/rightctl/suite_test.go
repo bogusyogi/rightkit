@@ -25,7 +25,7 @@ func TestASuiteCopiesAndRestoresOnceAndRestartsAfterAFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(calls, sent)
-	t.Setenv(answer, `{"log":"`+filepath.ToSlash(log)+`","restore":{"verified":true}}`)
+	t.Setenv(answer, `{"log":"`+filepath.ToSlash(log)+`","closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`)
 	suite := NewSuite(Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: folder})
 	one := func(name string, fails bool) (fresh bool, said string) {
 		run, done := &journey{TB: t}, make(chan struct{})

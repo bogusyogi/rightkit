@@ -4,16 +4,65 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/bogusyogi/rightkit/qa/go/proc"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"crypto/sha256"
 )
 
 // The made-up journeys: this test program, started again by the runner, with the switch set. Without the switch they do nothing.
 const madeUp = "QA_JOURNEYS_MADE_UP"
+
+func TestSafeReasons(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"BLOCKED: the previous session has no verified baseline or cleanup", "the previous session has no verified baseline or cleanup"},
+		{"blocked: the engine's data root is not the disposable folder; nothing was written", "the engine's data root is not the disposable folder; nothing was written"},
+		{"BLOCKED: the engine's data root is not the disposable folder; nothing was written /private/secret", ""},
+		{"BLOCKED: password=secret", ""},
+		{"--- PASS: TestOther (0.00s)", ""},
+	} {
+		if got := safeBlockedReason(tc.input); got != tc.want {
+			t.Errorf("safeBlockedReason(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestReconcileRequiresNamedControlEvents(t *testing.T) {
+	for _, log := range []string{
+		"=== RUN   TestOne\n--- PASS: TestOne (0.00s)\nPASS\n",
+		"\x16=== RUN   TestOther\n\x16--- PASS: TestOther (0.00s)\n\x16PASS\n",
+		"\x16=== RUN   TestOne\n\x16--- PASS: TestOther (0.00s)\n\x16PASS\n",
+		"\x16=== RUN   TestOne\n\x16--- SKIP: TestOne (0.00s)\n\x16--- PASS: TestOne (0.00s)\n\x16PASS\n",
+	} {
+		if _, err := reconcile([]byte(log), []string{"TestOne"}, nil); err == nil {
+			t.Errorf("accepted invalid events: %q", log)
+		}
+	}
+}
+
+func TestMadeUpSafeBlocked(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Fatal("BLOCKED: the previous session has no verified baseline or cleanup")
+	}
+}
+
+func TestMadeUpSensitiveBlocked(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Skip("BLOCKED: password=secret")
+	}
+}
+
+func TestMadeUpSafeBlockedSkip(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Skip("BLOCKED: the engine's data root is not the disposable folder; nothing was written")
+	}
+}
 
 func TestMadeUpPass(t *testing.T) {
 	if os.Getenv(madeUp) != "" {
@@ -122,9 +171,7 @@ func TestMadeUpQuietExit(t *testing.T) {
 	}
 }
 
-const testCommit = "0123456789abcdef0123456789abcdef01234567"
-
-type fixture struct{ root, stored, out string }
+type fixture struct{ root, stored, out, commit string }
 
 // app makes an app folder with journeys.toml and the gate's record of this test program.
 func app(t *testing.T, manifest string) fixture {
@@ -142,28 +189,51 @@ func app(t *testing.T, manifest string) fixture {
 		t.Fatal(err)
 	}
 	f := fixture{root: t.TempDir()}
-	f.stored, f.out = filepath.Join(f.root, "stored.json"), filepath.Join(f.root, "out")
+	evidence := t.TempDir()
+	f.stored, f.out = filepath.Join(evidence, "stored.json"), filepath.Join(evidence, "out")
 	// The gate names a Windows program with .exe.
 	bin, name := filepath.Join(f.root, "bin"), "made-up"
 	if Platform() == "windows" {
 		name += ".exe"
-	}
-	record, err := json.Marshal(map[string]any{"commit": testCommit, "to": "build", "class_a": "pass", "build_status": "pass",
-		"tests_status": "pass", "tree": testCommit, "workspaces": map[string]any{"qa-go": map[string]any{"build_status": "pass", "not_stored": []string{}, "stored": []any{map[string]any{
-			"step": "build:1", "class": "build", "folder": bin, "sha256": map[string]string{name: fmt.Sprintf("%x", sha256.Sum256(program))}}}}}})
-	if err != nil {
-		t.Fatal(err)
 	}
 	for _, dir := range []string{bin, filepath.Join(f.root, "qa")} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for file, data := range map[string][]byte{filepath.Join(bin, name): program, f.stored: record,
+	for file, data := range map[string][]byte{filepath.Join(bin, name): program,
 		filepath.Join(f.root, "qa", "made_up_test.go"): source, filepath.Join(f.root, "journeys.toml"): []byte(manifest)} {
 		if err := os.WriteFile(file, data, 0o700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	git := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = f.root
+		cmd.SysProcAttr = proc.PlainSysProcAttr()
+		data, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("prepare source for %s: %v", args[0], err)
+		}
+		return strings.TrimSpace(string(data))
+	}
+	git("init", "--quiet")
+	git("add", "--", "journeys.toml", "qa")
+	// The stored binary is a build output, separate from the source tree.
+	if err := os.WriteFile(filepath.Join(f.root, ".git", "info", "exclude"), []byte("/bin/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("-c", "user.name=Fixture", "-c", "user.email=journey@example.invalid", "commit", "-qm", "Journey fixture")
+	f.commit = git("rev-parse", "HEAD")
+	tree := git("rev-parse", "HEAD^{tree}")
+	record, err := json.Marshal(map[string]any{"commit": f.commit, "to": "build", "class_a": "pass", "status": "pass", "build_digest": strings.Repeat("b", 64), "test_digest": strings.Repeat("c", 64), "build_status": "pass",
+		"tests_status": "pass", "tree": tree, "workspaces": map[string]any{"qa-go": map[string]any{"build_status": "pass", "not_stored": []string{}, "stored": []any{map[string]any{
+			"step": "build:1", "class": "build", "folder": bin, "sha256": map[string]string{name: fmt.Sprintf("%x", sha256.Sum256(program))}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.stored, record, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	return f
 }
@@ -180,7 +250,7 @@ func goEntry(id, test string) string {
 
 func (f fixture) run(more ...string) (int, string) {
 	var out, errs bytes.Buffer
-	code := Main(append([]string{"run", "--root", f.root, "--commit", testCommit, "--stored", f.stored, "--out", f.out}, more...), nil, &out, &errs)
+	code := Main(append([]string{"run", "--root", f.root, "--commit", f.commit, "--stored", f.stored, "--out", f.out}, more...), nil, &out, &errs)
 	return code, out.String() + errs.String()
 }
 
@@ -218,7 +288,7 @@ func TestOnlyAPassIsAPass(t *testing.T) {
 				t.Fatalf("%+v", o)
 			}
 			log, err := os.ReadFile(filepath.Join(f.out, o.Tests[0].Log))
-			if err != nil || fmt.Sprintf("%x", sha256.Sum256(log)) != o.Tests[0].LogSHA256 || o.ProgramSHA256 == "" || r.Commit != testCommit {
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(log)) != o.Tests[0].LogSHA256 || o.ProgramSHA256 == "" || r.Commit != f.commit {
 				t.Fatalf("the result does not name its log, program and commit: %v %+v", err, r)
 			}
 		})
@@ -241,15 +311,47 @@ func TestAJourneyIsAsGoodAsItsWorstTest(t *testing.T) {
 	}
 }
 
-func TestAJourneyWithoutAGoTestIsMissing(t *testing.T) {
+func TestBatchReasonsStayWithTheirTests(t *testing.T) {
 	t.Setenv(madeUp, "1")
-	f := app(t, head+goEntry("J-001", "TestMadeUpPass")+entry("J-002", "")+entry("J-003", "state = \"declared\""))
+	names := `["TestMadeUpSensitiveBlocked", "TestMadeUpSafeBlocked", "TestMadeUpSafeBlockedSkip", "TestMadeUpSkip"]`
+	f := app(t, head+strings.Replace(goEntry("J-001", "NAMES"), `"NAMES"`, names, 1))
 	if code, text := f.run(); code != 1 {
 		t.Fatalf("exit %d: %s", code, text)
 	}
 	r := f.result(t)
-	if len(r.Journeys) != 2 || r.Journeys[0].Status != Passed || r.Journeys[1].Status != Missing || r.Verdict != Failed {
-		t.Fatalf("%+v", r)
+	want := map[string]struct{ status, reason string }{
+		"TestMadeUpSafeBlocked":      {Blocked, "the previous session has no verified baseline or cleanup"},
+		"TestMadeUpSafeBlockedSkip":  {Blocked, "the engine's data root is not the disposable folder; nothing was written"},
+		"TestMadeUpSensitiveBlocked": {Blocked, "a test prerequisite was unavailable"},
+		"TestMadeUpSkip":             {Skipped, "a test or subtest skipped"},
+	}
+	for _, test := range r.Journeys[0].Tests {
+		expected, ok := want[test.Test]
+		if !ok || test.Status != expected.status || test.Reason != expected.reason {
+			t.Errorf("unexpected outcome: %+v", test)
+		}
+		delete(want, test.Test)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing outcomes: %+v", want)
+	}
+	if o := r.Journeys[0]; o.Status != Blocked || o.Reason != "the previous session has no verified baseline or cleanup" {
+		t.Errorf("journey lost its attributed blocked reason: %+v", o)
+	}
+	data, err := os.ReadFile(filepath.Join(f.out, "result.json"))
+	if err != nil || bytes.Contains(data, []byte("password=secret")) {
+		t.Fatalf("unsafe result or read failure: %v", err)
+	}
+}
+
+func TestAJourneyWithoutAGoTestIsMissing(t *testing.T) {
+	t.Setenv(madeUp, "1")
+	f := app(t, head+goEntry("J-001", "TestMadeUpPass")+entry("J-002", "")+entry("J-003", "state = \"declared\""))
+	if code, text := f.run(); code != 2 || !strings.Contains(text, "J-002") {
+		t.Fatalf("unbound leaf should stop the entire selection before launch: %d %s", code, text)
+	}
+	if _, err := os.Stat(f.out); !os.IsNotExist(err) {
+		t.Fatalf("a missing test started a partial run: %v", err)
 	}
 }
 
@@ -333,6 +435,8 @@ func TestCheckRefusesABadManifest(t *testing.T) {
 	good := goEntry("J-001", "TestMadeUpPass")
 	for name, c := range map[string]struct{ text, says string }{
 		"good":             {head + good, ""},
+		"no binding":       {head + entry("J-002", ""), "J-002 has no Go test"},
+		"group":            {head + good + entry("J-003", `members = ["J-001"]`), ""},
 		"no journey":       {head, "no [[journey]]"},
 		"version":          {strings.Replace(head, "1", "2", 1) + good, "version must be 1"},
 		"same id":          {head + good + good, "listed twice"},
@@ -357,5 +461,177 @@ func TestCheckRefusesABadManifest(t *testing.T) {
 				t.Fatalf("exit %d: %s%s", code, out.String(), errs.String())
 			}
 		})
+	}
+}
+
+func TestRefuseAmbiguousAndStaleRoutesBeforeLaunch(t *testing.T) {
+	good := goEntry("J-001", "TestMadeUpPass")
+	for key, text := range map[string]string{
+		"stale selector":    good + "runner = \"scenario\"\n",
+		"unknown surface":   good + "surface = \"prod\"\n",
+		"unknown token":     good + "tokens = [\"anything\"]\n",
+		"unknown tier":      good + "tier = \"hidden\"\n",
+		"repeated host":     strings.Replace(good, "\"linux\"", "\"windows\"", 1),
+		"duplicate mapping": good + goEntry("J-002", "TestMadeUpPass"),
+		"empty group":       entry("J-release", "members = []"),
+		"unknown member":    good + entry("J-release", "members = [\"J-099\"]"),
+		"unbound selector":  good + entry("J-002", "surface = \"dev\""),
+		"unsafe batch":      good + "batch = \"same\"\n",
+	} {
+		t.Run(key, func(t *testing.T) {
+			f := app(t, head+text)
+			if code, output := f.run(); code != 2 {
+				t.Fatalf("expected early refusal, got %d %s", code, output)
+			}
+			if _, err := os.Stat(f.out); !os.IsNotExist(err) {
+				t.Fatalf("touched output %s: %v", f.out, err)
+			}
+		})
+	}
+}
+
+func TestMadeUpOther(t *testing.T) {
+	if os.Getenv(madeUp) == "" {
+		return
+	}
+	t.Log("the other journey")
+}
+
+func TestMadeUpDiagnostic(t *testing.T) {
+	if os.Getenv(madeUp) == "" {
+		return
+	}
+	fmt.Println("path and private customer words do not belong in evidence")
+}
+
+func TestCompatibleLeavesShareOneProgramAndNeverDoubleCountAGroup(t *testing.T) {
+	t.Setenv(madeUp, "1")
+	batch := "surface = \"engine\"\nbatch = \"read-only\"\nreset = \"read-only\"\n"
+	classes := goEntry("J-001", "TestMadeUpPass") + batch + goEntry("J-002", "TestMadeUpOther") + batch
+	for _, ids := range [][]string{nil, {"--id", "J-release"}, {"--id", "J-002", "--id", "J-001"}} {
+		f := app(t, head+classes+entry("J-release", "members = [\"J-001\", \"J-002\"]"))
+		if code, text := f.run(ids...); code != 0 {
+			t.Fatalf("%v: %d %s", ids, code, text)
+		}
+		r := f.result(t)
+		if len(r.Journeys) != 2 || r.Journeys[0].Tests[0].Log != r.Journeys[1].Tests[0].Log {
+			t.Fatalf("want two leaves from one process, got %+v", r.Journeys)
+		}
+	}
+}
+
+func TestNoPrivateDiagnosticsInReceiptOrTestLog(t *testing.T) {
+	t.Setenv(madeUp, "1")
+	f := app(t, head+goEntry("J-001", "TestMadeUpDiagnostic"))
+	if code, text := f.run(); code != 0 {
+		t.Fatalf("%d %s", code, text)
+	}
+	for _, file := range []string{"result.json", f.result(t).Journeys[0].Tests[0].Log} {
+		data, err := os.ReadFile(filepath.Join(f.out, file))
+		if err != nil || bytes.Contains(data, []byte("private customer words")) {
+			t.Fatalf("%s retained private output or could not be read: %v", file, err)
+		}
+	}
+}
+
+func TestRefusePartialBuildAndStaleOutput(t *testing.T) {
+	for key, old := range map[string]string{"build_status": "pass", "tests_status": "pass", "to": "build"} {
+		f := app(t, head+goEntry("J-001", "TestMadeUpPass"))
+		record, err := os.ReadFile(f.stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record = bytes.Replace(record, []byte(fmt.Sprintf("%q:%q", key, old)), []byte(fmt.Sprintf("%q:\"fail\"", key)), 1)
+		if err := os.WriteFile(f.stored, record, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, output := f.run(); code != 2 {
+			t.Errorf("%s was accepted: %s", key, output)
+		}
+	}
+}
+
+func TestBatchRejectsPartialOrExtraTestEvents(t *testing.T) {
+	const run = "\x16=== RUN   TestA\n"
+	const done = "\x16--- PASS: TestA (0.00s)\n"
+	const end = "\x16PASS\n"
+	for _, log := range []string{run + done, done + end, run + run + done + end, run + done + done + end, run + done + run + done + end, run + done + "\x16=== RUN   TestZ\n" + end, run + "\x16=== RUN   TestA/sub\n" + done + end, run + done + end + end, run + done + end + "\x16=== RUN   TestZ", run + done + "\x16PASS", run + done + "\x16FAIL\n"} {
+		if _, err := reconcile([]byte(log), []string{"TestA"}, nil); err == nil {
+			t.Fatalf("accepted %q", log)
+		}
+	}
+	if _, err := reconcile([]byte(run+done+end), []string{"TestA"}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSourceThatMovedAfterBuildIsRefused(t *testing.T) {
+	f := app(t, head+goEntry("J-001", "TestMadeUpPass"))
+	if err := os.WriteFile(filepath.Join(f.root, "journeys.toml"), []byte(head+goEntry("J-001", "TestMadeUpOther")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, text := f.run(); code != 2 || !strings.Contains(text, "checkout") {
+		t.Fatalf("changed source ran: %d %s", code, text)
+	}
+	if _, err := os.Stat(f.out); !os.IsNotExist(err) {
+		t.Fatal("a stale checkout created evidence")
+	}
+}
+
+func TestAProgramWithoutAResetObservationCannotShareASession(t *testing.T) {
+	t.Setenv(madeUp, "1")
+	f := app(t, head+goEntry("J-001", "TestMadeUpPass")+"surface = \"dev\"\nbatch = \"hidden\"\nreset = \"verified\"\n")
+	if code, text := f.run(); code == 0 {
+		t.Fatalf("program without any session observations qualified: %d %s", code, text)
+	}
+}
+
+func TestWorkerDeadlinesAndControllerDisconnect(t *testing.T) {
+	const mark = "RK_JOURNEY_TEST_WAIT"
+	if os.Getenv(mark) == "1" {
+		if os.Getenv("RIGHTKIT_JOURNEY_SESSION_FILE") != "" {
+			if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile("settled", []byte("closed"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		time.Sleep(2 * time.Minute)
+		return
+	}
+	t.Setenv(mark, "1")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, managed := range []bool{false, true} {
+		dir := t.TempDir()
+		file := ""
+		if managed {
+			file = filepath.Join(dir, "session.json")
+		}
+		cmd := exec.Command(exe, "-test.run=^TestWorkerDeadlinesAndControllerDisconnect$")
+		cmd.Dir = dir
+		cmd.SysProcAttr = proc.PlainSysProcAttr()
+		start := time.Now()
+		_, reason := runWorker(cmd, &transcript{}, 400*time.Millisecond, file, "verified")
+		if reason == "" || time.Since(start) > 12*time.Second {
+			t.Fatalf("deadline not enforced: %s", reason)
+		}
+		if managed {
+			if got, err := os.ReadFile(filepath.Join(dir, "settled")); err != nil || string(got) != "closed" {
+				t.Fatalf("worker did not receive the disconnect: %v", err)
+			}
+		}
+	}
+}
+
+func TestTranscriptDrainsExcessWithoutKeepingIt(t *testing.T) {
+	var b transcript
+	data := bytes.Repeat([]byte("test"), maxTranscript/4+2)
+	if n, err := b.Write(data); n != len(data) || err != nil || !b.overflow || b.buf.Len() != maxTranscript {
+		t.Fatalf("drain %d: %v", n, err)
 	}
 }

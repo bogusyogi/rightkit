@@ -1,5 +1,6 @@
 // The same file-only checks run on every gate route, including ci-only.
 import { checkForeignSymbols } from "./foreign-symbols.mjs";
+import { checkQAMigration } from "./qa-migration.mjs";
 import { unrunTests } from "./unrun-tests.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -59,9 +60,9 @@ export function selectedRange(dir, selected) {
   if (bases[0] === head && isHead) {
     const parent = line(dir, ["rev-parse", "--verify", "HEAD^1^{commit}"]);
     if (!parent) throw new Error("preflight requires the selected main commit's first parent; fetch checkout history and retry");
-    return { commit: selected, parent };
+    return checkQAMigration(dir, { commit: selected, parent });
   }
-  return { commit: selected, parent: bases[0] };
+  return checkQAMigration(dir, { commit: selected, parent: bases[0] });
 }
 
 /** CI starts on the last commit, not on the branch: its plan compares with HEAD's first parent, or with main's side when HEAD merges main. */

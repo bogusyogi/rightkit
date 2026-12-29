@@ -4,13 +4,14 @@ package rightctl
 // itself again as a child, which opens a session, changes something and kills itself; the parent closes that session.
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func RunKilled(t *testing.T, config Config, run KilledRun, state any) {
 	// Also after a failed check: the data goes back whatever happened.
 	t.Cleanup(closeOnce)
 
-	theirs = someoneElses(runChild(t, report, run))
+	theirs = runChild(t, report, run)
 	half, _ := readKilled(t, report)
 	if !half.Killing {
 		t.Fatalf("the killed half did not get as far as its kill")
@@ -116,36 +117,49 @@ func RunKilled(t *testing.T, config Config, run KilledRun, state any) {
 	closeOnce()
 }
 
-// runChild runs the child to its death and returns what it printed. It writes to a file, not a pipe: the app it leaves
-// running could hold a pipe open and the wait would never end.
-func runChild(t *testing.T, report string, run KilledRun) string {
+// Preserve only the ownership decision across writes. Child output can contain
+// private UI text. Never retain it in a file, error, report or test log.
+type ownershipNotice struct {
+	tail  string
+	other bool
+}
+
+func (n *ownershipNotice) Write(p []byte) (int, error) {
+	if !n.other {
+		said := n.tail + string(p)
+		n.other = someoneElses(said)
+		n.tail = said[max(0, len(said)-32):]
+	}
+	return len(p), nil
+}
+
+func runChild(t *testing.T, report string, run KilledRun) bool {
 	t.Helper()
-	limit := time.Duration(0)
+	limit := 90 * time.Minute
 	if end, set := t.Deadline(); set {
-		if limit = time.Until(end) - run.Keep; limit <= 0 {
-			t.Fatalf("not started: too little is left before go test's deadline; run with a longer -timeout, such as -timeout 90m")
+		limit = min(limit, time.Until(end)-max(run.Keep, 5*time.Second))
+		if limit <= 0 {
+			t.Fatalf("too little time left for cleanup")
 		}
 	}
 	program, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	output, err := os.Create(report + ".log")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer output.Close()
-	cmd := exec.Command(program, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout="+limit.String())
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.v", "-test.timeout="+limit.String())
 	cmd.SysProcAttr = proc.PlainSysProcAttr()
 	cmd.Env = append(append(os.Environ(), run.Env...), run.ReportEnv+"="+report)
-	cmd.Stdout, cmd.Stderr = output, output
+	// Do not let an inherited descriptor keep the parent waiting indefinitely.
+	cmd.WaitDelay = 2 * time.Second
+	var notice ownershipNotice
+	cmd.Stdout, cmd.Stderr = &notice, &notice
 	ended := cmd.Run()
-	printed, err := os.ReadFile(output.Name())
-	if err != nil {
-		t.Fatal(err)
+	if ctx.Err() != nil || ended == nil || cmd.ProcessState == nil {
+		t.Error("child did not terminate as an intentional crash")
 	}
-	t.Logf("the killed half ended with %v and printed:\n%s", ended, printed)
-	return string(printed)
+	return notice.other
 }
 
 // closeLeft ends the app a killed test program left running and restores its data. A child that failed before its
@@ -158,6 +172,6 @@ func closeLeft(t testing.TB, config Config, mustBeOpen bool) {
 	case err != nil:
 		t.Errorf("NOT RESTORED: close the killed half's session: %v", err)
 	case !restored(report):
-		t.Errorf("NOT RESTORED: %s", bytes.TrimSpace(report))
+		t.Errorf("NOT RESTORED: no verified snapshot after disconnect")
 	}
 }

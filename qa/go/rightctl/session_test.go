@@ -207,7 +207,7 @@ func TestOnlyAVerifiedRestoreIsAGoodClose(t *testing.T) {
 		how, reply string
 		says       string
 	}{
-		"verified":     {answer, `{"restore":{"verified":true}}`, "closed: "},
+		"verified":     {answer, `{"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`, "closed: "},
 		"not verified": {answer, `{"restore":{"verified":false}}`, "NOT RESTORED: "},
 		"no word":      {answer, `{}`, "NOT RESTORED: "},
 		"not JSON":     {answer, "restored", "NOT RESTORED: "},
@@ -237,7 +237,7 @@ func TestTheEndClosesWhatWasOpenedAndNothingElse(t *testing.T) {
 		how, reply string
 		closes     int
 	}{
-		"opened":            {answer, `{"restore":{"verified":true}}`, 1},
+		"opened":            {answer, `{"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`, 1},
 		"failed half way":   {failure, "the app did not start", 1},
 		"of someone else":   {failure, "a session is already recorded", 0},
 		"another one opens": {failure, "another qa open is at work", 0},
@@ -295,6 +295,63 @@ func TestLogIsTheFileThatOpenNamed(t *testing.T) {
 		<-done
 		if got != want || run.failed != (want == "") {
 			t.Errorf("Log() after %s: %q, failed: %t, said: %s", reply, got, run.failed, &run.said)
+		}
+	}
+}
+
+func TestAnIsolationClaimCannotPretendToHaveRestoredOwnerData(t *testing.T) {
+	for _, reply := range []string{
+		`{"restore":{"verified":true,"restored":"nothing: this copy has its own data folder and key store"}}`,
+		`{"restore":{"verified":true,"mode":"isolated","owner_unchanged":false}}`,
+		`{"restore":{"verified":true,"mode":"snapshot","pending":true}}`,
+		`{"restore":{"verified":true,"mode":"unknown"}}`,
+		`{"restore":{"verified":false,"verified":true}}`,
+	} {
+		if restored([]byte(reply)) {
+			t.Errorf("accepted an unproved close: %s", reply)
+		}
+	}
+}
+
+func TestIsolatedSessionChecksActualOwnerData(t *testing.T) {
+	owner, scratch := t.TempDir(), t.TempDir()
+	target := filepath.Join(owner, "state")
+	if err := os.WriteFile(target, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	policy := &Isolation{OwnerRoots: []string{owner}, ScratchRoots: []string{scratch}}
+	before, err := policy.observe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := []byte(`{"closed":true,"helpers_stopped":true,"restore":{"mode":"isolated","restore_required":false,"pending":false}}`)
+	s := Session{config: Config{Isolation: policy}, before: before, observed: true}
+	if err := s.verifyClose(reply); err != nil || s.closeState != "isolated" {
+		t.Fatalf("unchanged owner data: %v", err)
+	}
+	if err := os.WriteFile(target, []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.verifyClose(reply); err == nil {
+		t.Fatal("same-length edit to owner data was accepted")
+	}
+	policy.ScratchRoots = []string{filepath.Join(owner, "run-scratch")}
+	if _, err := policy.observe(); err == nil {
+		t.Fatal("overlapping roots accepted")
+	}
+	if restored(reply) {
+		t.Fatal("isolation counted as snapshot recovery")
+	}
+}
+
+func TestMissingHelperOrPendingRecoveryIsNeverTerminal(t *testing.T) {
+	const good = `{"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`
+	if !restored([]byte(good)) {
+		t.Fatal("complete typed close refused")
+	}
+	for _, update := range [][2]string{{"pending\":false", "pending\":true"}, {"helpers_stopped\":true", "helpers_stopped\":false"}, {"verified\":true", "verified\":false,\"verified\":true"}, {"mode\":\"snapshot", "mode\":\"isolated"}, {"restore_required\":true", "restore_required\":false"}} {
+		if restored([]byte(strings.Replace(good, update[0], update[1], 1))) {
+			t.Errorf("invalid terminal event accepted for %s", update[0])
 		}
 	}
 }

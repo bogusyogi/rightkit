@@ -46,7 +46,7 @@ func TestAKilledRestoreRunsTheChildClosesItsSessionAndChecks(t *testing.T) {
 	}
 	orders := filepath.Join(t.TempDir(), "calls")
 	t.Setenv(calls, orders)
-	t.Setenv(answer, `{"restore":{"verified":true}}`)
+	t.Setenv(answer, `{"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`)
 	t.Setenv("RK_TEST_KILL", "1")
 	reads := 0
 	var checked []bool
@@ -101,5 +101,18 @@ func TestAKilledRestoreThatChangedNothingFails(t *testing.T) {
 	}
 	if half, found := readKilled(t, report); !found || half.Killing {
 		t.Errorf("the report says the kill began: %v %+v", found, half)
+	}
+}
+
+func TestOwnershipRefusalSplitAcrossWrites(t *testing.T) {
+	var notice ownershipNotice
+	for _, text := range []string{strings.Repeat("private", 4000), "another qa op", "en", strings.Repeat("other output", 300)} {
+		n, err := notice.Write([]byte(text))
+		if err != nil || n != len(text) {
+			t.Fatal("child output not drained")
+		}
+	}
+	if !notice.other || len(notice.tail) > 32 {
+		t.Fatal("lost ownership decision or retained output")
 	}
 }

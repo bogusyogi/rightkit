@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Run exact selections with bounded workers, explicit reset policies, checked Gate outputs and redacted v2 evidence. Reject a missing account pool. Require independent isolation or a verified snapshot at session close.
+
+
 
 ## Unreleased (RightPass port)
 

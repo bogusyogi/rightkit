@@ -5,7 +5,11 @@ package journeys
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -13,14 +17,18 @@ import (
 	"strings"
 
 	"github.com/bogusyogi/rightkit/qa/go/gateoutput"
-	"github.com/bogusyogi/rightkit/qa/go/owner"
+	"github.com/bogusyogi/rightkit/qa/go/internal/manifesttoml"
 )
 
-// Journey is one [[journey]] of journeys.toml. Keys this package does not use are left alone.
+// Journey is one leaf, a group of leaves or an explicit declaration.
 type Journey struct {
-	ID        string
-	Title     string
-	Platforms []string
+	ID                   string
+	Title                string
+	Platforms            []string
+	Surface, Tier, Class string
+	Tokens, Members      []string
+	Batch, Reset         string
+	ReleaseCritical      bool // Descriptive only. This value never controls release admission.
 	// Declared is state = "declared": the feature is not built, so there is nothing to run.
 	Declared bool
 	// Go is nil when the entry names no Go test.
@@ -42,20 +50,34 @@ type Manifest struct {
 
 var (
 	idForm   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
-	testForm = regexp.MustCompile(`^Test[A-Za-z0-9_]*$`)
+	testForm = regexp.MustCompile(`^Test(?:[A-Z0-9_][A-Za-z0-9_]*)?$`)
 )
 
 // ReadManifest reads the text of root's journeys.toml. It refuses a bad entry, a repeated id and a Go test that is not in its folder.
 func ReadManifest(root, text string) (*Manifest, error) {
-	doc, err := owner.ParseTOML(text)
+	doc, err := manifesttoml.Parse(text)
 	if err != nil {
 		return nil, err
 	}
 	if doc["version"] != int64(1) {
 		return nil, fmt.Errorf("version must be 1, found %v", doc["version"])
 	}
+	for key := range doc {
+		switch key {
+		case "app", "version", "journey", "tests":
+		default:
+			return nil, fmt.Errorf("unsupported manifest key %q", key)
+		}
+	}
+	if baseline, exists := doc["tests"]; exists {
+		settings, ok := baseline.(map[string]any)
+		n, number := settings["untagged_baseline"].(int64)
+		if !ok || len(settings) != 1 || !number || n < 0 {
+			return nil, fmt.Errorf("tests must contain only a non-negative untagged_baseline")
+		}
+	}
 	m := &Manifest{}
-	if m.App, _ = doc["app"].(string); m.App == "" {
+	if m.App, _ = doc["app"].(string); !idForm.MatchString(m.App) {
 		return nil, fmt.Errorf("app is missing")
 	}
 	entries, _ := doc["journey"].([]any)
@@ -76,6 +98,9 @@ func ReadManifest(root, text string) (*Manifest, error) {
 		}
 		m.Journeys = append(m.Journeys, j)
 	}
+	if err := m.validateMappings(); err != nil {
+		return nil, err
+	}
 	return m, nil
 }
 
@@ -93,6 +118,9 @@ func readJourney(root string, table map[string]any) (Journey, error) {
 		if !slices.Contains([]string{"macos", "windows", "linux", "ios", "android"}, name) {
 			return j, fmt.Errorf("unknown platform %v", p)
 		}
+		if slices.Contains(j.Platforms, name) {
+			return j, fmt.Errorf("platform %s is listed twice", name)
+		}
 		j.Platforms = append(j.Platforms, name)
 	}
 	if len(j.Platforms) == 0 {
@@ -105,9 +133,18 @@ func readJourney(root string, table map[string]any) (Journey, error) {
 	default:
 		return j, fmt.Errorf("state must be runnable or declared, found %v", table["state"])
 	}
+	if err := j.readPolicy(table); err != nil {
+		return j, err
+	}
 	spec, has := table["go"]
 	if !has {
+		if !j.Declared && len(j.Members) == 0 && j.Surface != "" {
+			return j, fmt.Errorf("no Go test for %s", j.ID)
+		}
 		return j, nil
+	}
+	if len(j.Members) > 0 {
+		return j, fmt.Errorf("a group cannot also run a Go test")
 	}
 	if j.Declared {
 		return j, fmt.Errorf("a declared journey has nothing to run, but names a Go test")
@@ -152,23 +189,50 @@ func readGoTest(root string, spec any) (*GoTest, error) {
 	if len(g.Tests) == 0 {
 		return nil, fmt.Errorf("go: test is missing")
 	}
-	if !filepath.IsLocal(filepath.FromSlash(g.Dir)) {
+	if !filepath.IsLocal(filepath.FromSlash(g.Dir)) || strings.ContainsAny(g.Dir, "\\:") || path.Clean(g.Dir) != g.Dir {
 		return nil, fmt.Errorf("go: dir %q is not inside the app", g.Dir)
 	}
-	files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(g.Dir), "*_test.go"))
+	dir, err := testFolder(root, g.Dir)
 	if err != nil {
 		return nil, err
 	}
-	var source []byte
-	for _, file := range files {
-		data, err := os.ReadFile(file)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("go: test source must be a regular file")
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, entry.Name()), nil, parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
 		}
-		source = append(append(source, data...), '\n')
+		for _, decl := range file.Decls {
+			f, ok := decl.(*ast.FuncDecl)
+			if !ok || f.Recv != nil || f.Type.TypeParams != nil || f.Type.Results != nil || f.Type.Params.NumFields() != 1 || f.Body == nil {
+				continue
+			}
+			arg, ok := f.Type.Params.List[0].Type.(*ast.StarExpr)
+			if !ok {
+				continue
+			}
+			typ, ok := arg.X.(*ast.SelectorExpr)
+			if !ok || typ.Sel.Name != "T" {
+				continue
+			}
+			pkg, ok := typ.X.(*ast.Ident)
+			if ok && pkg.Name == "testing" {
+				found[f.Name.Name] = true
+			}
+		}
 	}
 	for _, test := range g.Tests {
-		if !regexp.MustCompile(`(?m)^func ` + test + `\(\w+ \*testing\.T\)`).Match(source) {
+		if !found[test] {
 			return nil, fmt.Errorf("go: no %s in %s", test, g.Dir)
 		}
 	}
@@ -183,34 +247,23 @@ func Platform() string {
 	return runtime.GOOS
 }
 
-// Select picks the journeys of ids, or every journey of the platform that is not only declared. It refuses an id that is unknown,
-// repeated, only declared or not for the platform, and an empty choice.
-func (m *Manifest) Select(ids []string, platform string) ([]Journey, error) {
-	var picked []Journey
-	if len(ids) == 0 {
-		for _, j := range m.Journeys {
-			if !j.Declared && slices.Contains(j.Platforms, platform) {
-				picked = append(picked, j)
-			}
-		}
-		if len(picked) == 0 {
-			return nil, fmt.Errorf("no journey can run on %s", platform)
-		}
-		return picked, nil
+// testFolder rejects a redirected package before the process can inherit it as its working directory.
+func testFolder(root, dir string) (string, error) {
+	base, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
 	}
-	for i, id := range ids {
-		at := slices.IndexFunc(m.Journeys, func(j Journey) bool { return j.ID == id })
-		switch {
-		case slices.Contains(ids[:i], id):
-			return nil, fmt.Errorf("journey %s is asked for twice", id)
-		case at < 0:
-			return nil, fmt.Errorf("journey %s is not in journeys.toml", id)
-		case m.Journeys[at].Declared:
-			return nil, fmt.Errorf("journey %s is only declared: there is nothing to run", id)
-		case !slices.Contains(m.Journeys[at].Platforms, platform):
-			return nil, fmt.Errorf("journey %s is not for %s", id, platform)
-		}
-		picked = append(picked, m.Journeys[at])
+	base, err = filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", err
 	}
-	return picked, nil
+	want := filepath.Join(base, filepath.FromSlash(dir))
+	got, err := filepath.EvalSymlinks(want)
+	if err != nil {
+		return "", err
+	}
+	if want != got {
+		return "", fmt.Errorf("go: dir %q redirects outside its selected package", dir)
+	}
+	return got, nil
 }

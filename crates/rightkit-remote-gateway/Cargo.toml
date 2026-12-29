@@ -71,7 +71,7 @@ rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-job-queue = { version = "0.6.8", path = "../rightkit-job-queue", default-features = false, features = ["store"], optional = true }
 rightkit-sys = { version = "0.1.1", path = "../rightkit-sys", optional = true }
 rightkit-mcp = { version = "0.11.0", default-features = false, path = "../rightkit-mcp", optional = true }
-rightkit-agent-tools = { version = "0.4.10", default-features = false, path = "../rightkit-agent-tools", optional = true }
+rightkit-agent-tools = { version = "0.5.0", default-features = false, path = "../rightkit-agent-tools", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -8,11 +8,12 @@
 //
 // A journey may type a password or read a private page. So an error about an order names the order, its
 // selector and the few values in harmless, never what was typed, compared with or answered.
-// A test binary that is killed, by its own -test.timeout too, closes nothing: run it without a timeout.
+// The journey controller reserves cleanup time separately from the test deadline.
 package rightctl
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +34,10 @@ import (
 
 // Config is what a session needs from its caller. Every path must be absolute and must exist.
 type Config struct {
+	// Isolation names independently checked owner and scratch roots. Without it a verified snapshot is mandatory.
+	Isolation *Isolation
+	control   *supervision
+
 	// App is the app's id for `right-ctl qa --app`.
 	App string
 	// RightCtl is the right-ctl executable.
@@ -62,6 +67,12 @@ type Config struct {
 
 // Session is one tester session. A failed step ends the test.
 type Session struct {
+	before     [32]byte
+	observed   bool
+	closeState string
+	pid        int
+	suite      *Suite
+
 	t        testing.TB
 	config   Config
 	evidence string
@@ -80,14 +91,43 @@ type Session struct {
 const longestOrder = 50 * time.Second
 
 func qa(config Config, verb string, extra []string, steps any) (json.RawMessage, error) {
+	if config.control != nil && verb != "close" && config.control.stopped.Load() {
+		return nil, errors.New("journey controller disconnected")
+	}
 	return rightCtl(config.RightCtl, append([]string{"qa", verb, "--app", config.App}, extra...), steps)
 }
 
+type replyBuffer struct {
+	data     bytes.Buffer
+	overflow bool
+}
+
+func (b *replyBuffer) Write(p []byte) (int, error) {
+	n := min(len(p), (8<<20)-b.data.Len())
+	b.overflow = b.overflow || n != len(p)
+	b.data.Write(p[:n])
+	return len(p), nil
+}
+func (b *replyBuffer) Bytes() []byte  { return b.data.Bytes() }
+func (b *replyBuffer) String() string { return b.data.String() }
+
 func rightCtl(program string, args []string, steps any) (json.RawMessage, error) {
 	what := "right-ctl " + strings.Join(args[:min(2, len(args))], " ")
-	cmd := exec.Command(program, args...)
+	limit := 90 * time.Second
+	if len(args) > 1 {
+		switch args[1] {
+		case "open", "restart":
+			limit = 3 * time.Minute
+		case "close":
+			limit = 5 * time.Minute
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = proc.PlainSysProcAttr()
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr replyBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if steps != nil {
 		input, err := json.Marshal(steps)
@@ -96,7 +136,14 @@ func rightCtl(program string, args []string, steps any) (json.RawMessage, error)
 		}
 		cmd.Stdin = bytes.NewReader(input)
 	}
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("%s: deadline expired", what)
+	}
+	if stdout.overflow || stderr.overflow {
+		return nil, fmt.Errorf("%s: reply exceeds size limit", what)
+	}
+	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			if steps != nil {
@@ -143,6 +190,21 @@ func begin(t testing.TB, config Config, journey string) *Session {
 
 // launch sends `qa open`. After an error s.open says whether there can be something to close.
 func (s *Session) launch() error {
+	if s.config.Isolation != nil {
+		var err error
+		s.before, err = s.config.Isolation.observe()
+		if err != nil {
+			return err
+		}
+		s.observed = true
+	}
+	if c := s.config.control; c != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.stopped.Load() {
+			return errors.New("controller disconnected before open")
+		}
+	}
 	args := []string{"--exe", s.config.AppExe}
 	if s.config.Visible {
 		args = append(args, "--visible")
@@ -154,15 +216,25 @@ func (s *Session) launch() error {
 	}
 	// An open that failed later can have started the app and copied the data: it is closed too.
 	s.open = true
+	if c := s.config.control; c != nil {
+		c.owned = true
+	}
 	if err != nil {
 		return err
 	}
 	var report struct {
-		Log string `json:"log"`
+		Log    string `json:"log"`
+		PID    int    `json:"pid"`
+		Open   bool   `json:"open"`
+		Hidden bool   `json:"hidden"`
 	}
 	if err := json.Unmarshal(opened, &report); err != nil {
 		return fmt.Errorf("read the report of qa open: %w", err)
 	}
+	if s.config.control != nil && (!report.Open || !report.Hidden || report.PID <= 0) {
+		return errors.New("expected a hidden private session with a process identity")
+	}
+	s.pid = report.PID
 	s.log = report.Log
 	return nil
 }
@@ -222,13 +294,21 @@ func (s *Session) Close() json.RawMessage {
 		s.t.Errorf("%v", err)
 		return report
 	}
-	s.t.Logf("closed: %s", bytes.TrimSpace(report))
+	s.t.Logf("closed: %s", s.closeState)
 	return report
 }
 
 func (s *Session) finish() (json.RawMessage, error) {
 	s.open = false
 	s.run++
+	if c := s.config.control; c != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.owned {
+			return nil, errors.New("no owned session to close")
+		}
+		c.owned = false
+	}
 	report, err := qa(s.config, "close", nil, nil)
 	if err != nil {
 		if left := leftOver.FindStringSubmatch(err.Error()); left != nil {
@@ -236,25 +316,12 @@ func (s *Session) finish() (json.RawMessage, error) {
 		}
 		return nil, fmt.Errorf("NOT RESTORED: %w", err)
 	}
-	if !restored(report) {
-		return report, fmt.Errorf("NOT RESTORED: %s", report)
-	}
-	return report, nil
+	return report, s.verifyClose(report)
 }
 
 // someoneElses says whether what right-ctl said of an open is that another session is open: not ours to close.
 func someoneElses(said string) bool {
 	return strings.Contains(said, "is already recorded") || strings.Contains(said, "another qa open")
-}
-
-// restored says whether the report of `qa close` says that the data is back.
-func restored(report []byte) bool {
-	var said struct {
-		Restore struct {
-			Verified bool `json:"verified"`
-		} `json:"restore"`
-	}
-	return json.Unmarshal(report, &said) == nil && said.Restore.Verified
 }
 
 // Command runs a product command of the app under test, `right-ctl <app> <args>`, such as

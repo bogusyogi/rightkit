@@ -11551,7 +11551,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.17"
+version = "0.5.0"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -14613,7 +14613,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "rightkit-child-process",
