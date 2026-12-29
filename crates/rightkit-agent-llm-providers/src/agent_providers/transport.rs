@@ -721,7 +721,8 @@ impl RequestShaping {
 /// tool-argument bytes, or a terminal event). Keepalive comments, empty
 /// frames and unknown events reset the per-chunk idle timer but NOT this one,
 /// so a provider that only pings cannot hold a turn open forever.
-pub(crate) const SEMANTIC_PROGRESS_SECS: u64 = 120;
+#[doc(hidden)]
+pub const SEMANTIC_PROGRESS_SECS: u64 = 120;
 
 #[doc(hidden)]
 pub fn semantic_progress_error(limit: std::time::Duration) -> ProviderError {
