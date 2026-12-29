@@ -872,6 +872,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 b = ["node -e \"import('./index.js')\""]
+tests = ["pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-blender-worker.tgz\"", outputs = ["rightkit-blender-worker.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-blender-worker.tgz\"", outputs = ["rightkit-blender-worker.tgz"] },
@@ -919,6 +920,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 b = ["node -e \"import('./lib/runtime.mjs')\""]
+tests = ["pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-hooks.tgz\"", outputs = ["rightkit-hooks.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-hooks.tgz\"", outputs = ["rightkit-hooks.tgz"] },
@@ -1002,7 +1004,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-qa-chrome.tgz\"", outputs = ["rightkit-qa-chrome.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-qa-chrome.tgz\"", outputs = ["rightkit-qa-chrome.tgz"] },
@@ -1317,7 +1319,7 @@ setup = [{ cmd = "pnpm --dir crates/rightkit-signal-worker install --frozen-lock
 dir = "packages/issues-tracker"
 kind = "node"
 b = ["node --check tracker.mjs", "node --check cli/right-issues.mjs"]
-tests = ["node cli/right-issues.mjs --version"]
+tests = ["node cli/right-issues.mjs --version", "node --test test/*.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-issues-tracker.tgz\"", outputs = ["rightkit-issues-tracker.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-issues-tracker.tgz\"", outputs = ["rightkit-issues-tracker.tgz"] },
@@ -1361,7 +1363,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/social-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-social-ui.tgz\"", outputs = ["rightkit-social-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-social-ui.tgz\"", outputs = ["rightkit-social-ui.tgz"] },
