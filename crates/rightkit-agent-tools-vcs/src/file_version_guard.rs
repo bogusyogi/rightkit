@@ -1,4 +1,3 @@
-#![allow(clippy::result_large_err)]
 
 //! Guarded-save API for ENG-109 ("version-guarded in-app file editing").
 //!
