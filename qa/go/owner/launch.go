@@ -340,9 +340,6 @@ type Guards struct {
 	// RequireInstalled refuses a binary that is not under an installed-apps location
 	// (require_installed). Required outside Linux.
 	RequireInstalled func(binary string, productDirs []string) error
-	// RequirePass refuses unless the owner pass for this machine, account and app exists
-	// (require_pass). Required.
-	RequirePass func(app string) error
 	// HoldDataRoots moves the live data aside for a fresh start (hold_data_roots). Required only
 	// when OwnerLaunch.FreshStart is set outside Linux.
 	HoldDataRoots func() error

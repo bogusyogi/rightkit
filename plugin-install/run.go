@@ -111,6 +111,7 @@ func RunHostOperation(specs []HostSpec, env HostEnv, op string, opts HostOperati
 		}
 	}
 	result.Hosts = HostStatuses(selected, env)
+	askCodexTrustAgain(result.Steps, result.Hosts, env.Product)
 	if opts.Confirm && op != OpUninstall {
 		unconfirmed := unconfirmedHosts(result.Steps, result.Hosts)
 		result.Problems = append(result.Problems, unconfirmed...)

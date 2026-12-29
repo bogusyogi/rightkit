@@ -1,4 +1,4 @@
-// The control door's page probe (crates/rightkit-control/src/page_probe.js) in a real Chrome, run the way the door
+// The control door's page probe (crates/rightkit-qa-host/src/page_probe.js) in a real Chrome, run the way the door
 // runs it on Windows. Skips with a message when Chrome for Testing is not installed on this computer.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -7,8 +7,8 @@ import test from "node:test";
 import { connectCdp } from "../dist/cdp.js";
 import { findChromeForTesting, launchChromeForTesting } from "../dist/chrome.js";
 
-const PROBE = readFileSync(new URL("../../../crates/rightkit-control/src/page_probe.js", import.meta.url), "utf8").trimEnd();
-const DOOR = readFileSync(new URL("../../../crates/rightkit-control/src/service/probe.rs", import.meta.url), "utf8");
+const PROBE = readFileSync(new URL("../../../crates/rightkit-qa-host/src/page_probe.js", import.meta.url), "utf8").trimEnd();
+const DOOR = readFileSync(new URL("../../../crates/rightkit-qa-host/src/service/probe.rs", import.meta.url), "utf8");
 const SECRET = /const SECRET_SELECTORS: &str = "([^"]+)"/.exec(DOOR)[1];
 const PIXELS = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');
 const PAGE = `<!doctype html><title>probe</title>

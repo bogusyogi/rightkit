@@ -145,28 +145,6 @@ fn create_impl(
 }
 
 impl QaWorkspace {
-    /// Persist an app-produced artifact before hashing it into managed evidence.
-    pub(crate) fn preserve_artifact(&self, path: &Path) -> Result<PathBuf> {
-        let Ok(relative) = path.strip_prefix(&self.home) else {
-            return Ok(path.to_path_buf());
-        };
-        if relative
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
-        {
-            return crate::util::err("app artifact escapes QA app home");
-        }
-        let target = if let Ok(p) = relative.strip_prefix("captures") {
-            self.capture_dir.join(p)
-        } else {
-            self.evidence_dir
-                .join("app")
-                .join(relative.strip_prefix("evidence").unwrap_or(relative))
-        };
-        storage::copy_tree(path, &target)?;
-        Ok(target)
-    }
-
     /// Record the run kind in the run marker (see [`storage::RunKind`]).
     pub fn set_kind(&self, kind: storage::RunKind) -> Result<()> {
         storage::set_run_kind(&self.root, kind)

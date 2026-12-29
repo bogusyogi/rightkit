@@ -69,6 +69,8 @@ pub struct ChatStatus {
     /// `chats_here` is not known yet.
     scanning: bool,
     links: Vec<ChatLink>,
+    /// Codex works in its chats and does not run the hook; null while it does.
+    codex_hook_trouble: Option<chat::codex_health::HookTrouble>,
 }
 
 pub fn chat_status(host: &dyn ServeHost) -> Result<ChatStatus, String> {
@@ -107,6 +109,7 @@ pub fn chat_status(host: &dyn ServeHost) -> Result<ChatStatus, String> {
         chats_here: sessions.len(),
         scanning: chats.snapshot().is_none(),
         links,
+        codex_hook_trouble: chat::codex_health::hook_trouble(),
     })
 }
 

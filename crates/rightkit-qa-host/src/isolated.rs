@@ -63,7 +63,7 @@ pub fn or_exit<T>(program: &str, taken: Result<T, String>) -> T {
 pub fn admit_or_exit(program: &str) -> OwnerSession {
     or_exit(
         program,
-        rightkit_control::admit_dev_entry()
+        crate::admit_dev_entry()
             .map_err(|error| format!("{error}; open it with `right-ctl qa open`")),
     )
 }

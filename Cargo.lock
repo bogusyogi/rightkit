@@ -11551,7 +11551,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -11917,10 +11917,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-bench"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "rightkit-db",
- "rightkit-qa",
  "scraper",
  "serde",
  "serde_json",
@@ -12023,7 +12022,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12429,32 +12428,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
- "cairo-rs",
- "gdk-sys",
- "gtk",
- "gtk-sys",
- "javascriptcore-rs-sys",
- "libc 0.2.191",
- "rightkit-agent-tools",
- "rightkit-automation",
- "rightkit-daemon",
- "rightkit-fs",
- "rightkit-roots",
- "ring",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tempfile",
- "webkit2gtk",
- "webkit2gtk-sys",
- "webview2-com 0.38.2",
- "webview2-com 0.39.1",
- "windows 0.61.3",
- "windows 0.62.2",
- "windows-registry",
+ "rightkit-qa-host",
 ]
 
 [[package]]
@@ -14589,11 +14565,11 @@ dependencies = [
  "rightkit-automation",
  "rightkit-browser",
  "rightkit-child-process",
- "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
  "rightkit-ffmpeg",
  "rightkit-fs",
+ "rightkit-qa-host",
  "rightkit-roots",
  "rightkit-sidecar",
  "serde",
@@ -14613,16 +14589,33 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "blake3",
+ "cairo-rs",
+ "gdk-sys",
+ "gtk",
+ "gtk-sys",
+ "javascriptcore-rs-sys",
+ "libc 0.2.191",
+ "rightkit-agent-tools",
+ "rightkit-automation",
  "rightkit-child-process",
- "rightkit-control",
+ "rightkit-daemon",
  "rightkit-db",
  "rightkit-fs",
+ "rightkit-roots",
  "serde",
  "serde_json",
+ "tauri",
  "tempfile",
+ "webkit2gtk",
+ "webkit2gtk-sys",
+ "webview2-com 0.38.2",
+ "webview2-com 0.39.1",
+ "windows 0.61.3",
+ "windows 0.62.2",
+ "windows-registry",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-// The runner the 26a and 26b scenarios share: one PASS or FAIL line per scenario, a summary, and a
+// The runner the 26b scenarios share: one PASS or FAIL line per scenario, a summary, and a
 // non-zero exit when any scenario failed. A scenario that cannot run says why and fails; it is never
 // skipped. TempDir is the scratch folder a scenario writes into, removed when it is dropped.
 use std::fmt::Debug;

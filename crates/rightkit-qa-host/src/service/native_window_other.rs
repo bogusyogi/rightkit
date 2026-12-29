@@ -22,3 +22,13 @@ pub fn ax(t: &NativeTarget) -> Result<Value, Box<ServiceError>> {
 pub fn screenshot(t: &NativeTarget, _: &Path) -> Result<(Vec<u8>, u64), Box<ServiceError>> {
     match *t {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_window_lookup_refuses_an_unregistered_target() {
+        assert!(lookup(&[], "unregistered").is_err());
+    }
+}

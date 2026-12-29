@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- Retire the service implementation. Existing callers temporarily resolve to QA host exports.
+
 ## 0.7.1
 
 - Documentation: the owner pass is retired and nothing makes one. The owner door opens only for an app's `<app>-dev` entry.

@@ -374,6 +374,10 @@ impl<H: HostHooks> Host<H> {
                 object.insert(name.into(), json!(on));
             }
         }
+        object.insert(
+            "codexHookTrouble".into(),
+            json!(super::codex_health::hook_trouble()),
+        );
         if let Some(error) = self.hooks.blocked() {
             object.insert("lastError".into(), json!(error));
         }

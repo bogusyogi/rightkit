@@ -363,3 +363,34 @@ test("an existing legacy dependency can disappear but cannot move or return", (t
   const revived = save({ devDependencies: pin });
   assert.throws(() => selectedRange(dir, revived), /retired QA/);
 });
+
+test("a legacy QA check cannot become a retired run under the same key", (t) => {
+  for (const [file, before, after] of [
+    ["package.json", '{"scripts":{"qa":"pnpm exec rightkit-qa journeys check"}}',
+      '{"scripts":{"qa":"pnpm exec rightkit-qa journeys run"}}'],
+    ["package.json", '{"scripts":{"qa":"rightkit-qa help"}}',
+      '{"scripts":{"qa":"rightkit-qa run-tests"}}'],
+    [".gate.toml", '[[check]]\nid = "qa"\ncmd = "rightkit-qa journeys check"\n',
+      '[[check]]\nid = "qa"\ncmd = "rightkit-qa journeys run"\n'],
+    ["tools/tasks.toml", '[scripts]\nqa = "rightkit-qa help"\n',
+      '[scripts]\nqa = "rightkit-qa run-tests"\n'],
+    ["tools/run.sh", 'rightkit-qa journeys check\n', 'rightkit-qa journeys run\n'],
+    ["Cargo.toml", '[package.metadata.scripts]\nqa = "rightkit-qa help"\n',
+      '[package.metadata.scripts]\nqa = "rightkit-qa run-tests"\n'],
+  ]) {
+    const { dir, git } = history(t);
+    const target = path.join(dir, file);
+    const save = text => {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, text);
+      git("add", "--", file);
+      return git("write-tree");
+    };
+    save(before);
+    git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "-qm", "existing check");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    const candidate = save(after);
+    assert.throws(() => selectedRange(dir, candidate), /retired QA/, file);
+  }
+});

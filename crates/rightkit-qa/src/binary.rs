@@ -599,9 +599,9 @@ impl LaunchRefusal {
         match self {
             LaunchRefusal::NotARegularFile { .. }
             | LaunchRefusal::Unreadable { .. }
-            | LaunchRefusal::HashMismatch { .. } => crate::journeys::code::ARTIFACT_MISMATCH,
-            LaunchRefusal::Installed { .. } => crate::journeys::code::ARTIFACT_NOT_FROM_BUILD,
-            LaunchRefusal::MarkerMissing { .. } => crate::journeys::code::QA_MARKER_MISSING,
+            | LaunchRefusal::HashMismatch { .. } => "artifact_mismatch",
+            LaunchRefusal::Installed { .. } => "artifact_not_from_build",
+            LaunchRefusal::MarkerMissing { .. } => "qa_marker_missing",
         }
     }
 }

@@ -1,4 +1,4 @@
-use rightkit_qa_host::{enter, Launch, QaApp};
+use rightkit_qa_host::{enter, isolated, Launch, QaApp};
 use std::path::{Path, PathBuf};
 
 struct Sample;
@@ -32,7 +32,34 @@ impl QaApp for Sample {
 }
 
 fn main() {
+    std::env::remove_var("RIGHTKIT_QA_CONTROL_TOKEN_FILE");
     assert!(matches!(enter::<Sample>(), Launch::Plain));
+    assert!(rightkit_qa_host::owner_session().is_none());
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    {
+        assert!(rightkit_qa_host::admit_dev_entry().is_err());
+        assert!(rightkit_qa_host::owner_session().is_none());
+    }
     assert!(!folder().exists());
-    println!("rightkit-qa-host consumer: ok");
+    assert_eq!(
+        isolated::run_folder("sample", "SAMPLE_RUN", Some("run-one".into())).unwrap(),
+        "sample/run-one"
+    );
+    for bad in ["../outside", "run-../outside", "run-", "run-one-"] {
+        assert!(isolated::run_folder("sample", "SAMPLE_RUN", Some(bad.into())).is_err());
+    }
+    assert!(isolated::restore_answer(["--other".to_string()]).is_none());
+    assert_eq!(
+        isolated::restore_answer(["--qa-restore".to_string()]),
+        Some(isolated::RESTORE_ANSWER)
+    );
+    let policy = rightkit_qa_host::PeerPolicy::signed_by(
+        rightkit_qa_host::SigningIdentity::MacTeamId("ABCDEFGHIJ".into()),
+    )
+    .or_signed_by(rightkit_qa_host::SigningIdentity::WindowsCommonName(
+        "Example".into(),
+    ));
+    assert_eq!(policy.signers().len(), 2);
+    assert!(rightkit_qa_host::PeerPolicy::default().signers().is_empty());
+    println!("rightkit-qa-host registry consumer: no-session and isolation checks passed");
 }

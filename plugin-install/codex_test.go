@@ -83,3 +83,33 @@ func TestCodexOldLegionHooksAreEmptiedInPlace(t *testing.T) {
 		t.Fatalf("still found %+v", found)
 	}
 }
+
+func TestCodexIsAskedToTrustAgainOnlyAfterItsCopyWasReplaced(t *testing.T) {
+	f := newHostFixture(t, "codex")
+	f.codexHooks(`{"Stop":[{"hooks":[{"type":"command","command":"a"}]}]}`)
+	f.codexConfig(f.current, "true")
+	config := filepath.Join(f.home, ".codex", "config.toml")
+	raw, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, config, string(raw)+"\n[hooks.state.\"legion@legion:core/hooks/codex.json:stop:0:0\"]\ntrusted_hash = \"sha256:x\"\n")
+	files := []string{".codex-plugin/plugin.json", "hooks.json", "core/hooks/codex.json"}
+	cache := filepath.Join(f.home, ".codex", "plugins", "cache", "legion", "legion", "1.0.1")
+	f.runner.effect = func([]string) { f.copyPlugin(cache, files...) } // Codex keeps the approvals it has recorded
+	install := func() HostStatus {
+		t.Helper()
+		res, err := RunHostOperation(DefaultHosts(), f.env, OpInstall, HostOperationOptions{Only: []string{"codex"}, Confirm: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Hosts[0]
+	}
+	if got := install(); len(f.runner.calls) == 0 || got.Approval != ApprovalPending || got.Notice == "" {
+		t.Fatalf("after `codex plugin add`: %+v, calls %v", got, f.runner.calls)
+	}
+	f.runner.calls = nil
+	if got := install(); len(f.runner.calls) != 0 || got.Approval != ApprovalGiven {
+		t.Fatalf("Codex already has these files: %+v, calls %v", got, f.runner.calls)
+	}
+}

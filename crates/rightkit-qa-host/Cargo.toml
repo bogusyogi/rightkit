@@ -1,32 +1,71 @@
 [package]
 name = "rightkit-qa-host"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
-include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "tests/live_window/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [features]
-default = []
-# `app_data::newest_delivery`; the app picks the SQLCipher provider on rightkit-db.
 history = ["dep:rightkit-db"]
+default = ["service", "wv2-0_39"]
+service = ["dep:tauri", "dep:rightkit-daemon", "dep:rightkit-roots", "dep:rightkit-automation", "dep:rightkit-agent-tools", "dep:webkit2gtk", "dep:gtk", "dep:gtk-sys", "dep:gdk-sys", "dep:cairo-rs", "dep:javascriptcore-rs-sys", "dep:webkit2gtk-sys"]
+wv2-0_38 = ["service", "dep:webview2_com_038"]
+wv2-0_39 = ["service", "dep:windows_062", "dep:webview2_com_039"]
+
+# For an app that puts more than one page in a window (tauri/unstable, `Window::add_child`): the window's
+# own page is still found once a second one is attached.
+multiwebview = ["service", "tauri/unstable"]
+# Only for tests/live_window, in this repository. The one file it compiles is in the package, so the
+# published feature builds; the test itself is not.
+live-window-test = ["multiwebview"]
 
 [dependencies]
+tauri = { version = "2", optional = true }
+rightkit-daemon = { version = "0.9.2", path = "../rightkit-daemon", optional = true }
+rightkit-roots = { version = "0.3.0", path = "../rightkit-roots", optional = true }
+rightkit-automation = { version = "0.7.12", path = "../rightkit-automation", default-features = false, optional = true }
+rightkit-agent-tools = { version = "0.5.1", path = "../rightkit-agent-tools", default-features = false, optional = true }
 blake3 = "1"
 rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process" }
-rightkit-control = { version = "0.7.0", path = "../rightkit-control" }
 rightkit-fs = { version = "0.5.5", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false, optional = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_UI_Shell", "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+webview2_com_038 = { package = "webview2-com", version = "0.38", optional = true }
+windows_062 = { package = "windows", version = "0.62", optional = true }
+webview2_com_039 = { package = "webview2-com", version = "0.39", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+webkit2gtk = { version = "3", optional = true }
+gtk = { version = "0.19", optional = true }
+gtk-sys = { version = "0.19", optional = true }
+gdk-sys = { version = "0.19", optional = true }
+cairo-rs = { version = "0.22", features = ["png"], optional = true }
+javascriptcore-rs-sys = { version = "2", optional = true }
+webkit2gtk-sys = { version = "3", features = ["v2_22"], optional = true }
+
 [dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 tempfile = "3"
 rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false, features = ["sqlcipher-libtomcrypt"] }
 
 [package.metadata.rightkit]
 continuous = false
 continuous_reason = "one guard process per session, which ends when the session is restored"
+
+[[test]]
+name = "live_window"
+harness = false
+required-features = ["live-window-test"]

@@ -10,7 +10,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use rightkit_control::live::{eval, order, Page};
+    use rightkit_qa_host::live::{eval, order, Page};
     use serde_json::{json, Value};
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::time::{Duration, Instant};

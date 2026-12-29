@@ -57,7 +57,7 @@ pub fn pending<A: QaApp>() -> bool {
     recovery::<A>().pending()
 }
 
-pub fn begin<A: QaApp>() -> Result<rightkit_control::OwnerSession, String> {
+pub fn begin<A: QaApp>() -> Result<crate::OwnerSession, String> {
     A::use_production_data();
     refuse_if_running::<A>()?;
     if pending::<A>() {
@@ -65,7 +65,7 @@ pub fn begin<A: QaApp>() -> Result<rightkit_control::OwnerSession, String> {
     }
     A::ready()?;
     let instance = A::hold_single_instance()?;
-    let session = rightkit_control::admit_dev_entry()?;
+    let session = crate::admit_dev_entry()?;
     start_guard()?;
     recovery::<A>().snapshot(&A::data_roots(), key_print::<A>()?, &A::newest_work)?;
     drop(instance);
@@ -74,7 +74,7 @@ pub fn begin<A: QaApp>() -> Result<rightkit_control::OwnerSession, String> {
 
 /// Starts the app again inside the open session: no new snapshot, and the session's guard, which has
 /// waited since the last app ended, takes this process over before the data is opened.
-pub fn resume<A: QaApp>() -> Result<rightkit_control::OwnerSession, String> {
+pub fn resume<A: QaApp>() -> Result<crate::OwnerSession, String> {
     A::use_production_data();
     let recovery = recovery::<A>();
     if !recovery.pending() || !recovery.restart_asked() {
@@ -85,7 +85,7 @@ pub fn resume<A: QaApp>() -> Result<rightkit_control::OwnerSession, String> {
     }
     wait_for_helpers::<A>()?;
     let instance = A::hold_single_instance()?;
-    let session = rightkit_control::admit_dev_entry()?;
+    let session = crate::admit_dev_entry()?;
     let own = std::process::id();
     recovery.offer_app(own)?;
     let deadline = Instant::now() + ACCEPT_WAIT;

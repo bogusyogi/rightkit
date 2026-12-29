@@ -132,9 +132,6 @@ func (g Guards) Missing() []string {
 	if g.RequireInstalled == nil {
 		missing = append(missing, "Guards.RequireInstalled (require_installed, the installed-location rule)")
 	}
-	if g.RequirePass == nil {
-		missing = append(missing, "Guards.RequirePass (require_pass, the owner pass for this machine, account and app)")
-	}
 	if g.StartFocusWatch == nil {
 		missing = append(missing, "Guards.StartFocusWatch (FocusWatch, without which QuitReport.Focus is nil and focus.owned_never_frontmost cannot be proven)")
 	}

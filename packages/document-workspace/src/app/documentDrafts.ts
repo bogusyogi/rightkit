@@ -67,22 +67,115 @@ export interface FileDraft {
   base: string;
   text: string;
 }
+
+export interface StampedFileDraft extends FileDraft {
+  updatedAt: number;
+}
+
+/** Upper bound on total chars mirrored into SQLite `view_meta` so large logs stay lightweight. */
+export const MAX_DURABLE_FILE_DRAFT_CHARS = 512 * 1024;
+
+export interface FileDraftDurability {
+  persist: (path: string, draft: StampedFileDraft) => void;
+  clear: (path: string, clearedAt: number) => void;
+}
+
+let durableSink: FileDraftDurability | null = null;
+let lastDraftStamp = 0;
+
+function nextDraftStamp(): number {
+  const now = Date.now();
+  lastDraftStamp = now > lastDraftStamp ? now : lastDraftStamp + 1;
+  return lastDraftStamp;
+}
+
+/** Register the host's durable SQLite draft mirror (owned by useViewState). Returns cleanup. */
+export function registerFileDraftDurability(sink: FileDraftDurability): () => void {
+  durableSink = sink;
+  return () => {
+    if (durableSink === sink) durableSink = null;
+  };
+}
+
+function parseStampedDraft(raw: unknown): { base: string; text: string; updatedAt: number | null } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const d = raw as { base?: unknown; text?: unknown; updatedAt?: unknown };
+  if (typeof d.base !== "string" || typeof d.text !== "string") return null;
+  const updatedAt = typeof d.updatedAt === "number" && Number.isFinite(d.updatedAt) ? d.updatedAt : null;
+  return { base: d.base, text: d.text, updatedAt };
+}
+
+function readDurableFileDraft(viewMeta: unknown): { base: string; text: string; updatedAt: number | null } | null {
+  if (!viewMeta || typeof viewMeta !== "object") return null;
+  return parseStampedDraft((viewMeta as { fileDraft?: unknown }).fileDraft);
+}
+
+function readDraftClearedAt(viewMeta: unknown): number | null {
+  if (!viewMeta || typeof viewMeta !== "object") return null;
+  const v = (viewMeta as { draftClearedAt?: unknown }).draftClearedAt;
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
 const fileDraftKey = (path: string) => `vr.filedraft.${path}`;
-export function readFileDraft(path: string): FileDraft | null {
+
+function readLocalDraftRecord(path: string): { base: string; text: string; updatedAt: number | null } | null {
   try {
     const raw = localStorage.getItem(fileDraftKey(path));
     if (!raw) return null;
-    const d = JSON.parse(raw) as { base?: unknown; text?: unknown };
-    if (typeof d.base === "string" && typeof d.text === "string") {
-      return { base: d.base, text: d.text };
-    }
-    return null;
+    return parseStampedDraft(JSON.parse(raw));
   } catch {
     return null;
   }
 }
+
+export function readFileDraft(path: string): FileDraft | null {
+  const parsed = readLocalDraftRecord(path);
+  return parsed ? { base: parsed.base, text: parsed.text } : null;
+}
+
+/** Reconcile localStorage and SQLite `view_meta` copies of a file draft on open. */
+export function resolveFileDraft(path: string, viewMeta?: unknown): FileDraft | null {
+  const local = readLocalDraftRecord(path);
+  const durable = readDurableFileDraft(viewMeta);
+  const clearedAt = readDraftClearedAt(viewMeta);
+
+  if (durable && local) {
+    const durableAt = durable.updatedAt ?? 0;
+    const localAt = local.updatedAt ?? 0;
+    const winner = localAt > durableAt ? local : durable;
+    return { base: winner.base, text: winner.text };
+  }
+  if (durable) {
+    // WebView2 localStorage lost an unflushed write on hard stop; restore from SQLite & re-mirror.
+    const stamped = { base: durable.base, text: durable.text, ...(durable.updatedAt !== null ? { updatedAt: durable.updatedAt } : {}) };
+    persistDraft(path, () => localStorage.setItem(fileDraftKey(path), JSON.stringify(stamped)));
+    return { base: durable.base, text: durable.text };
+  }
+  if (local) {
+    if (clearedAt !== null && clearedAt >= (local.updatedAt ?? 0)) {
+      // Draft was durably cleared in SQLite; scrub the stale unflushed localStorage entry.
+      try {
+        localStorage.removeItem(fileDraftKey(path));
+      } catch {
+        /* ignore */
+      }
+      return null;
+    }
+    return { base: local.base, text: local.text };
+  }
+  return null;
+}
+
 export function writeFileDraft(path: string, draft: FileDraft): void {
-  persistDraft(path, () => localStorage.setItem(fileDraftKey(path), JSON.stringify(draft)));
+  const stamped: StampedFileDraft = {
+    base: draft.base,
+    text: draft.text,
+    updatedAt: nextDraftStamp(),
+  };
+  persistDraft(path, () => localStorage.setItem(fileDraftKey(path), JSON.stringify(stamped)));
+  if (stamped.base.length + stamped.text.length <= MAX_DURABLE_FILE_DRAFT_CHARS) {
+    durableSink?.persist(path, stamped);
+  }
 }
 export function clearFileDraft(path: string): void {
   outdatedDraftBases.delete(path);
@@ -91,7 +184,12 @@ export function clearFileDraft(path: string): void {
     clearTimeout(pending.timer);
     fileDraftPending.delete(path);
   }
-  localStorage.removeItem(fileDraftKey(path));
+  try {
+    localStorage.removeItem(fileDraftKey(path));
+  } catch {
+    /* ignore */
+  }
+  durableSink?.clear(path, nextDraftStamp());
 }
 
 export function writeDraftDebounced(path: string, text: string): void {

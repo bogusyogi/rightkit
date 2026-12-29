@@ -1,19 +1,15 @@
-pub mod pass;
-
-pub const PROTOCOL: u32 = 2;
-#[cfg(feature = "service")]
-mod service;
-
-#[cfg(feature = "service")]
-pub use rightkit_daemon::{PeerPolicy, SigningIdentity};
+//! Transitional compatibility exports. New product hosts use rightkit-agent-tools and
+//! private dev entries use rightkit-qa-host. Removed with the last legacy consumer.
+#[cfg(all(target_os = "macos", feature = "live-window-test"))]
+#[doc(hidden)]
+pub use rightkit_qa_host::live;
+pub use rightkit_qa_host::PROTOCOL;
 #[cfg(all(
     feature = "service",
     any(windows, target_os = "macos", target_os = "linux")
 ))]
-pub use service::{admit_dev_entry, isolated_engine};
+pub use rightkit_qa_host::{admit_dev_entry, isolated_engine};
 #[cfg(feature = "service")]
-pub use service::{builder, owner_session, CommandError, Control, OwnerSession};
-
-#[cfg(all(target_os = "macos", feature = "live-window-test"))]
-#[doc(hidden)]
-pub use service::live;
+pub use rightkit_qa_host::{
+    builder, owner_session, CommandError, Control, OwnerSession, PeerPolicy, SigningIdentity,
+};

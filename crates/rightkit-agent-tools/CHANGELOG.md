@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Host public commands with signed caller and per-command allowlists outside the dev session.
+
 ## 0.5.0
 
 - Require terminal snapshot or isolation information at private session close. A boolean alone, pending recovery or running helpers cannot qualify. Pair with rightkit-qa-host 0.3 and keep the previous binary for hosts still on the old protocol.

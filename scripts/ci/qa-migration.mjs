@@ -8,8 +8,11 @@ import retired from "./retired-qa.json" with { type: "json" };
 
 const retiredRust = new Set(retired.legacyCrates);
 if (!/^[a-z]+(?:-[a-z]+)+$/.test(retired.ownerPassCommand)) throw new Error("Invalid retired command name");
-const source = /\.(?:[cm]?[jt]sx?|rs|go|swift|sh|ps1|cmd|ya?ml|py)$/i;
+const source = /\.(?:[cm]?[jt]sx?|rs|go|swift|sh|ps1|cmd|ya?ml|py|toml)$/i;
 const executable = new RegExp(String.raw`(?:^|[^\w-])(?:rightkit-qa(?:-journeys)?|${retired.ownerPassCommand}|qa-native|--credential-owner|approve-runner)(?![\w-])|@rightkit\/qa(?![\w-])|\brightkit_(?:qa|control)::`, "g");
+// Compare the operation too. Keeping only the executable name would let
+// an existing check or help command turn into a retired run at the same key.
+const retiredInvocation = /\brightkit-qa(?:\.exe|\.cmd)?["']?\s+(?:["']?journeys["']?\s+["']?run|["']?run-tests)(?![\w-])/gi;
 const manifests = new Set(["Cargo.toml", "Cargo.lock", "package.json", ".gate.toml", "journeys.toml", "rightkit-qa.toml"]);
 
 // Skip whole comment lines only. In particular, quoted arguments and inline
@@ -33,6 +36,10 @@ function routes(file, text) {
   const controlManifest = /^crates\/(?:rightkit-control|rightkit-qa-host)\/Cargo\.toml$/.test(file);
   const commands = (value, key) => {
     if (typeof value === "string") {
+      for (const match of value.matchAll(retiredInvocation)) {
+        const operation = /run-tests/i.test(match[0]) ? "run-tests" : "journeys run";
+        found.push(key + " retired invocation " + operation);
+      }
       for (const match of value.matchAll(executable)) {
         if (file === "crates/rightkit-qa/src/bin/rightkit-recover-journal.rs"
             && match[0] === "rightkit_qa::"
@@ -67,6 +74,8 @@ function routes(file, text) {
     }
     if (Object.hasOwn(doc.features ?? {}, "qa-native")) found.push("features.qa-native");
     commands(doc.bin, "bin");
+    commands(doc.scripts, "scripts");
+    commands(doc.package?.metadata?.scripts, "package.metadata.scripts");
   } else if (name === "Cargo.lock") {
     for (const pkg of loadTomlParse()(text).package ?? []) {
       if (retiredRust.has(pkg.name)) found.push("locked " + pkg.name);
@@ -83,6 +92,8 @@ function routes(file, text) {
     commands(doc.build, "build");
   } else if (name === ".gate.toml") {
     commands(loadTomlParse()(text), "gate");
+  } else if (name.endsWith(".toml")) {
+    commands(loadTomlParse()(text), "toml");
   } else {
     // Lock keys, workflow command lines, imports & direct calls. Deliberate
     // refusal fixtures in unit tests are never executable application routes.
