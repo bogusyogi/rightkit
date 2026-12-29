@@ -47,7 +47,7 @@ fn build(root: &Path) {
         Operation::Build,
         root.to_string_lossy().into_owned(),
     );
-    request.deadline_ms = 60_000;
+    request.deadline_ms = rightkit_repo_graph::model::MAX_DEADLINE_MS;
     let response = native_blueprint_operation().dispatch(request, CancellationToken::new());
     assert!(response.ok, "build failed: {:?}", response.error);
     assert!(graph_dir(root).join("graph.db").is_file());
