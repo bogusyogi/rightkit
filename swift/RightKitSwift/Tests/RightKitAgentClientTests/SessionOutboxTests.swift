@@ -148,6 +148,15 @@ final class SessionOutboxTests: XCTestCase {
         return model
     }
 
+    /// The queue writes real files, so a count of yields is no bound: wait for the state itself.
+    @MainActor
+    private func waitUntil(_ reached: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !reached(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
     func testReopenedClaimedJobWakesAtLeaseExpiryAndDeliversWithoutNewConnectivityEvent() async throws {
         let queueURL = tempDir.appendingPathComponent("outbox.json")
         let t0 = Date(timeIntervalSince1970: 10_000)
@@ -170,16 +179,12 @@ final class SessionOutboxTests: XCTestCase {
         XCTAssertTrue(client.sentMessages.isEmpty)
         XCTAssertEqual(model.outbox.count, 1)
         XCTAssertEqual(model.outbox.first?.inFlight, true)
-        for _ in 0..<20 where clock.activeWaiterCount == 0 {
-            await Task.yield()
-        }
+        try await waitUntil { clock.activeWaiterCount > 0 }
         XCTAssertEqual(clock.activeWaiterCount, 1)
 
         // Advance the test clock past lease expiry (no new connectivity event).
         clock.advance(by: 8.5)
-        for _ in 0..<50 where client.sentMessages.isEmpty || !model.outbox.isEmpty {
-            await Task.yield()
-        }
+        try await waitUntil { !client.sentMessages.isEmpty && model.outbox.isEmpty }
 
         XCTAssertEqual(client.sentMessages.map(\.text), ["from previous run"])
         XCTAssertTrue(model.outbox.isEmpty)
@@ -197,9 +202,7 @@ final class SessionOutboxTests: XCTestCase {
 
         model.setConnectionState(.online)
         await model.enqueueOutbox(OutboxMessage(nonce: "n2", text: "queued while online"))
-        for _ in 0..<50 where client.sentMessages.isEmpty || !model.outbox.isEmpty {
-            await Task.yield()
-        }
+        try await waitUntil { !client.sentMessages.isEmpty && model.outbox.isEmpty }
         XCTAssertEqual(client.sentMessages.map(\.text), ["queued while online"])
         XCTAssertTrue(model.outbox.isEmpty)
 
@@ -207,18 +210,14 @@ final class SessionOutboxTests: XCTestCase {
         _ = try await queue.enqueue(OutboxMessage(nonce: "n3", text: "held"), now: clock.now)
         _ = try await queue.claim(now: clock.now, leaseSeconds: MessageOutbox.claimLeaseSeconds)
         await model.drainOutbox()
-        for _ in 0..<20 where clock.activeWaiterCount == 0 {
-            await Task.yield()
-        }
+        try await waitUntil { clock.activeWaiterCount > 0 }
         XCTAssertEqual(clock.activeWaiterCount, 1)
 
         model.stop()
-        for _ in 0..<20 where clock.activeWaiterCount > 0 {
-            await Task.yield()
-        }
+        try await waitUntil { clock.activeWaiterCount == 0 }
         XCTAssertEqual(clock.activeWaiterCount, 0)
         clock.advance(by: 20)
-        await Task.yield()
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(client.sentMessages.map(\.text), ["queued while online"])
     }
 
