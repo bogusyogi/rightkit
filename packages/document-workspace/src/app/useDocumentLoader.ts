@@ -24,7 +24,7 @@ import { recordRecent, type FileEntry } from "../state/library.js";
 import type { DocumentTabs } from "./useDocumentTabs.js";
 import { clearImageEditSnapshot } from "@rightkit/media-ui";
 import { discardDocxExports } from "@rightkit/docx-editor/documents/docx/docxExports";
-import { readFileDraft, clearFileDraft, keepDraftBase, noteReload } from "./documentDrafts.js";
+import { resolveFileDraft, clearFileDraft, keepDraftBase, noteReload } from "./documentDrafts.js";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { logError, logEvent, logPerf } from "@rightkit/document-core/state/diagnostics";
 import { hostAppName } from "../appName.js";
@@ -157,7 +157,9 @@ export function useDocumentLoader({
         // drafted in useDocumentCreation). Unsaved edits from the last session come back as edits. If
         // the file changed on disk meanwhile, the user picks a version in the conflict dialog; until
         // then the source hash is one no file has, so a save cannot replace the newer file unasked.
-        const draft = capabilitiesFor(loaded.format).canReplace ? readFileDraft(path) : null;
+        const draft = capabilitiesFor(loaded.format).canReplace
+          ? resolveFileDraft(path, loaded.viewMeta)
+          : null;
         const restored = draft && draft.text !== loaded.content ? draft : null;
         const staleDraft = restored !== null && restored.base !== loaded.content;
         if (staleDraft) loaded.sourceSha256 = "stale-draft";

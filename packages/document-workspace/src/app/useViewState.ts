@@ -2,7 +2,18 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { saveViewState } from "../state/library.js";
 import { isUntitled, type LoadedDocument, type ViewMeta, type ViewMode } from "@rightkit/document-core/documents/types";
 import { resolveDocumentDrafts } from "./draftResolution.js";
+import {
+  flushDraft,
+  flushDrafts,
+  registerFileDraftDurability,
+  type StampedFileDraft,
+} from "./documentDrafts.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
+
+type StoredViewMeta = ViewMeta & {
+  fileDraft?: StampedFileDraft;
+  draftClearedAt?: number;
+};
 
 /** The longest a flush waits for the backend to answer. */
 const FLUSH_LIMIT_MS = 1000;
@@ -48,6 +59,8 @@ export function useViewState(
 
   const flushViewMeta = useCallback(
     async (path?: string): Promise<void> => {
+      if (path === undefined) flushDrafts();
+      else flushDraft(path);
       const pending = pendingSaveRef.current;
       if (pending && (path === undefined || pending.path === path)) {
         clearTimeout(pending.timer);
@@ -89,6 +102,37 @@ export function useViewState(
     },
     [commitViewMeta],
   );
+
+  // Mirror file-backed text drafts into SQLite `view_meta` immediately so edits survive an abrupt
+  // Windows WebView2 stop inside Chromium's ~5 s localStorage LevelDB flush window.
+  useLayoutEffect(() => {
+    return registerFileDraftDurability({
+      persist: (path, draft) => {
+        if (isUntitled(path)) return;
+        const current = (viewMetaRef.current[path] ?? {}) as StoredViewMeta;
+        const next: StoredViewMeta = { ...current, fileDraft: draft };
+        delete next.draftClearedAt;
+        viewMetaRef.current[path] = next;
+        if (pendingSaveRef.current?.path === path) {
+          clearTimeout(pendingSaveRef.current.timer);
+          pendingSaveRef.current = null;
+        }
+        void commitViewMeta(path);
+      },
+      clear: (path, clearedAt) => {
+        if (isUntitled(path)) return;
+        const current = (viewMetaRef.current[path] ?? {}) as StoredViewMeta;
+        const next: StoredViewMeta = { ...current, draftClearedAt: clearedAt };
+        delete next.fileDraft;
+        viewMetaRef.current[path] = next;
+        if (pendingSaveRef.current?.path === path) {
+          clearTimeout(pendingSaveRef.current.timer);
+          pendingSaveRef.current = null;
+        }
+        void commitViewMeta(path);
+      },
+    });
+  }, [commitViewMeta]);
 
   useEffect(() => {
     const onPageHide = () => {
