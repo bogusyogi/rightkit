@@ -8,6 +8,7 @@ use std::fmt;
 use rightkit_mcp::ToolResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 /// The status of a tool call: the CLI output contract of `04_Agent_Access.md` section 6, plus the
 /// outcomes only a connector call can have.
@@ -221,6 +222,20 @@ pub struct SessionDeclaration {
     pub principal_id: String,
     /// The agent harness, for the owner's approval dialog. Never authority.
     pub harness: Option<String>,
+    token: Option<CapabilityToken>,
+}
+
+/// The environment variable the server reads the capability token from. Never an argument: every process of the
+/// user can read a command line.
+pub const TOKEN_ENV: &str = "RIGHTKIT_VAULT_MCP_TOKEN";
+
+#[derive(Clone, PartialEq, Eq)]
+struct CapabilityToken(Zeroizing<String>);
+
+impl fmt::Debug for CapabilityToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
 }
 
 impl SessionDeclaration {
@@ -228,7 +243,19 @@ impl SessionDeclaration {
         SessionDeclaration {
             principal_id: principal_id.to_string(),
             harness: harness.map(str::to_string),
+            token: None,
         }
+    }
+
+    /// With the capability token the pairing issued. The engine refuses the session without it.
+    #[must_use]
+    pub fn with_token(mut self, token: &str) -> SessionDeclaration {
+        self.token = Some(CapabilityToken(Zeroizing::new(token.to_string())));
+        self
+    }
+
+    pub(crate) fn token(&self) -> Option<&str> {
+        self.token.as_ref().map(|t| t.0.as_str())
     }
 
     pub fn check(&self) -> Result<(), crate::VaultMcpError> {
@@ -237,14 +264,16 @@ impl SessionDeclaration {
             .harness
             .as_deref()
             .is_none_or(|h| crate::schema::is_ident(h, 64));
-        if id_ok && harness_ok {
+        let token_ok = self.token().is_none_or(|t| crate::schema::is_ident(t, 128));
+        if id_ok && harness_ok && token_ok {
             Ok(())
         } else {
             Err(crate::VaultMcpError::Declaration)
         }
     }
 
-    /// The launch arguments of the server process: `--principal <id> [--harness <name>]`.
+    /// The launch arguments of the server process: `--principal <id> [--harness <name>]`. The token is not one: it
+    /// goes in [`TOKEN_ENV`].
     pub fn to_args(&self) -> Vec<String> {
         let mut args = vec!["--principal".to_string(), self.principal_id.clone()];
         if let Some(harness) = &self.harness {
@@ -287,6 +316,7 @@ impl SessionDeclaration {
         let declaration = SessionDeclaration {
             principal_id: principal.ok_or(crate::VaultMcpError::Declaration)?,
             harness,
+            token: None,
         };
         declaration.check()?;
         Ok(declaration)

@@ -91,6 +91,8 @@ pub(crate) fn classify(error: &ServiceError) -> EngineFailure {
         }
         ERROR_RATE_LIMITED => EngineFailure::RateLimited,
         "halted" => EngineFailure::Halted,
+        "token_required" => EngineFailure::TokenRequired,
+        "re_pair_required" => EngineFailure::RePairRequired,
         "approval_required" => EngineFailure::ApprovalRequired,
         "expired" => EngineFailure::Expired,
         "locked" | "no_vault" | "agent_unavailable" | "agent_state" | ERROR_UNAVAILABLE => {

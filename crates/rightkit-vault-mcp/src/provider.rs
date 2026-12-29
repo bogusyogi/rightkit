@@ -90,6 +90,8 @@ fn engine_outcome(failure: EngineFailure) -> ToolOutcome {
         EngineFailure::SessionLost => (ToolStatus::Unavailable, "session_lost"),
         EngineFailure::Halted => (ToolStatus::Denied, "halted"),
         EngineFailure::RateLimited => (ToolStatus::Unavailable, "rate_limited"),
+        EngineFailure::TokenRequired => (ToolStatus::Denied, "token_required"),
+        EngineFailure::RePairRequired => (ToolStatus::Denied, "re_pair_required"),
     };
     ToolOutcome::failure(status, code)
 }
@@ -265,6 +267,7 @@ impl VaultToolProvider {
             METHOD_HELLO,
             json!({
                 "principal_id": self.declaration.principal_id,
+                "principal_token": self.declaration.token(),
                 "harness": self.declaration.harness,
                 "client": concat!("rightkit-vault-mcp/", env!("CARGO_PKG_VERSION")),
             }),
