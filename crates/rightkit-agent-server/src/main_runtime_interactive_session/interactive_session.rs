@@ -14,6 +14,6 @@ use engine_turn_host_impl::*;
 
 #[path = "persistence_failed_notice.rs"]
 mod persistence_failed_notice;
-pub(super) use persistence_failed_notice::*;
+pub(in super::super) use persistence_failed_notice::*;
 
 use crate::tui_host::TurnHost as _;

@@ -1,12 +1,12 @@
 use super::*;
 
 /// Interactive prompt shown before each turn: `{app}> `.
-pub(super) fn prompt() -> String {
+pub(in super::super) fn prompt() -> String {
     format!("{}> ", crate::host_identity::app())
 }
 
 /// Banner printed once at session start.
-pub(super) fn print_banner() {
+pub(in super::super) fn print_banner() {
     println!(
         "{} interactive session. Type a prompt and press Enter.",
         rightkit_agent_config::app_name()
@@ -23,7 +23,7 @@ pub(super) fn print_banner() {
 /// admission, tool scope, and the canonical Membrane caller all see the
 /// selected repository instead of re-deriving scope from the
 /// process-global current directory.
-pub(super) fn build_turn_args(
+pub(in super::super) fn build_turn_args(
     prompt: String,
     session_id: &str,
     provider: &str,
@@ -92,7 +92,7 @@ pub(super) fn build_turn_args(
 
 /// True when the TUI was launched outside any project: the user's home
 /// folder or a filesystem root. Everywhere else it opens straight in.
-pub(super) fn launch_needs_project_home() -> bool {
+pub(in super::super) fn launch_needs_project_home() -> bool {
     let Ok(cwd) = std::env::current_dir() else {
         return true;
     };
@@ -115,7 +115,7 @@ pub(super) fn launch_needs_project_home() -> bool {
 /// (`inline_host_init`) -- a turn that starts after warm-up already
 /// succeeded observes `Ready` immediately instead of re-driving a slow
 /// native connect.
-pub(super) async fn ensure_inline_context_ready(
+pub(in super::super) async fn ensure_inline_context_ready(
     readiness_tx: &tokio::sync::watch::Sender<crate::tui_host::HostReadiness>,
 ) -> Result<(), String> {
     let mut degraded: Option<String> = None;
@@ -133,7 +133,7 @@ pub(super) async fn ensure_inline_context_ready(
     result
 }
 
-pub(super) async fn publish_context_readiness(
+pub(in super::super) async fn publish_context_readiness(
     readiness_tx: &tokio::sync::watch::Sender<crate::tui_host::HostReadiness>,
     warm: impl std::future::Future<Output = Result<(), String>>,
 ) -> Result<(), String> {
@@ -156,7 +156,7 @@ pub(super) async fn publish_context_readiness(
 
 /// One resolved input line from the REPL loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ReplLine {
+pub(in super::super) enum ReplLine {
     /// A non-empty prompt to submit to the engine.
     Prompt(String),
     /// Blank line — re-prompt without submitting a turn.
@@ -187,7 +187,7 @@ pub(super) enum ReplLine {
 /// [`crate::cli::command_registry::CommandRouter`], the same registry
 /// the CLI and `/help` render from, so there is exactly one place that
 /// knows a line typed `/q` means `/quit`.
-pub(super) fn classify_line(raw: Option<&str>) -> ReplLine {
+pub(in super::super) fn classify_line(raw: Option<&str>) -> ReplLine {
     let Some(raw) = raw else {
         return ReplLine::Eof;
     };
@@ -228,7 +228,9 @@ pub(super) fn classify_line(raw: Option<&str>) -> ReplLine {
 /// Read one line of input, returning `None` on EOF. `rustyline`-free by
 /// design — this is the minimal line-oriented REPL the lane spec calls
 /// for, not a full editor/history TUI (follow-up scope).
-pub(super) fn read_line<R: std::io::BufRead>(reader: &mut R) -> std::io::Result<Option<String>> {
+pub(in super::super) fn read_line<R: std::io::BufRead>(
+    reader: &mut R,
+) -> std::io::Result<Option<String>> {
     let mut buf = String::new();
     let bytes_read = reader.read_line(&mut buf)?;
     if bytes_read == 0 {
@@ -239,7 +241,7 @@ pub(super) fn read_line<R: std::io::BufRead>(reader: &mut R) -> std::io::Result<
 
 // ── Repository scope selection (1C) ──────────────────────────────────
 
-pub(super) type SelectedRepository =
+pub(in super::super) type SelectedRepository =
     rightkit_memory_client::backend::repository_scope::CanonicalRepositoryScope;
 
 /// Initialize the selected repository from the launch directory. The cwd
@@ -247,7 +249,7 @@ pub(super) type SelectedRepository =
 /// repository scope resolves; an unenrolled or unresolvable launch
 /// directory starts with no repository selected (never a silently
 /// enrolled home directory, never a direct-mode fallback).
-pub(super) fn resolve_launch_repository() -> Result<Option<SelectedRepository>, String> {
+pub(in super::super) fn resolve_launch_repository() -> Result<Option<SelectedRepository>, String> {
     let cwd = std::env::current_dir()
         .map_err(|error| format!("launch directory is unavailable: {error}"))?;
     resolve_repository(&cwd)
@@ -255,7 +257,7 @@ pub(super) fn resolve_launch_repository() -> Result<Option<SelectedRepository>, 
 
 /// Resolve `root` to its registry binding. Enrolment is Pulse's concern;
 /// The host never runs `membrane init`.
-pub(super) fn resolve_repository(
+pub(in super::super) fn resolve_repository(
     root: &std::path::Path,
 ) -> Result<Option<SelectedRepository>, String> {
     use rightkit_memory_client::backend::repository_scope::resolve_canonical_repository_scope;
@@ -265,11 +267,14 @@ pub(super) fn resolve_repository(
 /// The selected canonical repository, else (D18: context unavailable runs
 /// visibly degraded, never refused) the launch folder — except the home
 /// folder or a filesystem root, which are never a workspace.
-pub(super) fn turn_workspace(selected: Option<String>, launch: Option<String>) -> Option<String> {
+pub(in super::super) fn turn_workspace(
+    selected: Option<String>,
+    launch: Option<String>,
+) -> Option<String> {
     selected.or_else(|| launch.filter(|root| is_workspace_candidate(std::path::Path::new(root))))
 }
 
-pub(super) fn is_workspace_candidate(root: &std::path::Path) -> bool {
+pub(in super::super) fn is_workspace_candidate(root: &std::path::Path) -> bool {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -278,22 +283,22 @@ pub(super) fn is_workspace_candidate(root: &std::path::Path) -> bool {
     root.is_dir() && root.parent().is_some() && home.as_deref() != Some(root.as_path())
 }
 
-pub(super) fn fresh_interactive_session_id() -> String {
+pub(in super::super) fn fresh_interactive_session_id() -> String {
     format!("interactive-{}", rightkit_agent_engine_protocol::uuid_v7())
 }
 
 #[derive(Debug, Clone)]
-pub(in super::super) struct LaunchSession {
-    pub(in super::super) id: String,
-    pub(in super::super) workspace: Option<String>,
-    pub(in super::super) provider: Option<String>,
-    pub(in super::super) model: Option<String>,
-    pub(in super::super) effort: Option<String>,
+pub(in super::super::super) struct LaunchSession {
+    pub(in super::super::super) id: String,
+    pub(in super::super::super) workspace: Option<String>,
+    pub(in super::super::super) provider: Option<String>,
+    pub(in super::super::super) model: Option<String>,
+    pub(in super::super::super) effort: Option<String>,
 }
 
 /// The session `--resume` or `--continue` names. With `within`, `--continue` takes the newest
 /// session of that workspace only.
-pub(in super::super) async fn resolve_launch_session(
+pub(in super::super::super) async fn resolve_launch_session(
     launch: &super::super::LaunchCli,
     within: Option<&str>,
 ) -> Result<Option<LaunchSession>, String> {
@@ -352,14 +357,14 @@ pub(in super::super) async fn resolve_launch_session(
     }))
 }
 
-pub(super) fn row_is_in_workspace(row: &serde_json::Value, workspace: &str) -> bool {
+pub(in super::super) fn row_is_in_workspace(row: &serde_json::Value, workspace: &str) -> bool {
     row.get("workspaceRoot")
         .or_else(|| row.get("workspace"))
         .and_then(serde_json::Value::as_str)
         .is_some_and(|root| crate::api::same_path(root, std::path::Path::new(workspace)))
 }
 
-pub(in super::super) async fn resolve_launch_route_state(
+pub(in super::super::super) async fn resolve_launch_route_state(
     launch: &super::super::LaunchCli,
     session: Option<&LaunchSession>,
 ) -> Result<(String, String), String> {
@@ -406,7 +411,7 @@ pub(in super::super) async fn resolve_launch_route_state(
     Ok(route)
 }
 
-pub(super) fn resolve_launch_effort(
+pub(in super::super) fn resolve_launch_effort(
     launch: &super::super::LaunchCli,
     session: Option<&LaunchSession>,
 ) -> Result<Option<String>, String> {
@@ -423,7 +428,9 @@ pub(super) fn resolve_launch_effort(
 /// registry resolver. Unenrolled roots fail with a typed
 /// setup/degradation answer — never an enrollment, index, or silent
 /// context switch.
-pub(super) fn resolve_repository_selection(path_arg: &str) -> Result<SelectedRepository, String> {
+pub(in super::super) fn resolve_repository_selection(
+    path_arg: &str,
+) -> Result<SelectedRepository, String> {
     let trimmed = path_arg.trim();
     if trimmed.is_empty() {
         return Err("usage: /repo [path]".to_string());
@@ -445,17 +452,17 @@ pub(super) fn resolve_repository_selection(path_arg: &str) -> Result<SelectedRep
 /// an absent durable value, and a missing/invalid root is a typed
 /// failure, never a silent keep of the previous session's scope.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct RestoredSessionRoute {
-    pub(super) workspace_root: Option<String>,
-    pub(super) provider_id: Option<String>,
-    pub(super) model: Option<String>,
-    pub(super) effort: Option<String>,
+pub(in super::super) struct RestoredSessionRoute {
+    pub(in super::super) workspace_root: Option<String>,
+    pub(in super::super) provider_id: Option<String>,
+    pub(in super::super) model: Option<String>,
+    pub(in super::super) effort: Option<String>,
 }
 
 /// Project the durable route fields out of one session snapshot row.
 /// Pure: the row is the only input, so restoration semantics are
 /// unit-testable without a host or store.
-pub(super) fn session_snapshot_route(row: &serde_json::Value) -> RestoredSessionRoute {
+pub(in super::super) fn session_snapshot_route(row: &serde_json::Value) -> RestoredSessionRoute {
     let string = |key: &str| {
         row.get(key)
             .and_then(serde_json::Value::as_str)
@@ -475,7 +482,7 @@ pub(super) fn session_snapshot_route(row: &serde_json::Value) -> RestoredSession
 /// `(model, provider, effort)`. `Some` wins over the stored field;
 /// `None` preserves it — an effort-only or model-only selection must
 /// never overwrite the other pending fields with empties.
-pub(super) fn merge_pending_route(
+pub(in super::super) fn merge_pending_route(
     pending: Option<(String, String, Option<String>)>,
     model: Option<String>,
     provider: Option<String>,
@@ -494,7 +501,10 @@ pub(super) fn merge_pending_route(
 /// catalog names exactly ONE selectable provider for the model.
 /// Ambiguity or absence returns `None` — callers turn that into a typed
 /// refusal; the previous session's provider is never a guess.
-pub(super) fn unique_route_provider(catalog: &[CatalogRoute], model: &str) -> Option<String> {
+pub(in super::super) fn unique_route_provider(
+    catalog: &[CatalogRoute],
+    model: &str,
+) -> Option<String> {
     let providers: std::collections::BTreeSet<&str> = catalog
         .iter()
         .filter(|route| route.model == model && route.selectable)
@@ -515,7 +525,7 @@ pub(super) fn unique_route_provider(catalog: &[CatalogRoute], model: &str) -> Op
 /// replaces this projection when Stage 3 lands — the content contract
 /// (one canonical root per row, current marked) is what callers and
 /// tests pin down.
-pub(super) fn format_repo_picker(roots: &[String], current: Option<&str>) -> String {
+pub(in super::super) fn format_repo_picker(roots: &[String], current: Option<&str>) -> String {
     use std::fmt::Write as _;
     let mut out =
         String::from("Select the repository for new turns — `/repo <path>` or `/repo <n>`:\n");
@@ -540,7 +550,7 @@ pub(super) fn format_repo_picker(roots: &[String], current: Option<&str>) -> Str
 /// indexed here. A registry-wide enumeration is a parent-owned seam (the
 /// bin has no `membrane_runtime` dependency and `SessionExecutionHost`
 /// exposes no root listing yet).
-pub(super) fn known_repository_roots(
+pub(in super::super) fn known_repository_roots(
     session_roots: &std::collections::HashMap<String, String>,
     current: Option<&str>,
 ) -> Vec<String> {
@@ -559,7 +569,7 @@ pub(super) fn known_repository_roots(
 /// shared `SessionExecutionHost::ensure_session` authority — the same
 /// session-create body admission uses, so the new session is canonical
 /// before any local state points at it.
-pub(super) async fn ensure_root_session(
+pub(in super::super) async fn ensure_root_session(
     session_id: &str,
     workspace_root: &str,
     provider: &str,
@@ -595,7 +605,7 @@ pub(super) async fn ensure_root_session(
 /// Generic CLI titles carry no searchable identity. Project the first
 /// admitted prompt from canonical history without renaming the session
 /// or making a provider request merely to populate a picker.
-pub(super) async fn session_picker_label(row: &serde_json::Value) -> Option<String> {
+pub(in super::super) async fn session_picker_label(row: &serde_json::Value) -> Option<String> {
     let title = row
         .get("title")
         .and_then(serde_json::Value::as_str)
@@ -637,22 +647,22 @@ pub(super) async fn session_picker_label(row: &serde_json::Value) -> Option<Stri
 /// are never read — `configured`/`available_model_ids` are the only
 /// signals this host consumes.
 #[derive(Debug, Clone, Default)]
-pub(super) struct ProviderAuthStatus {
+pub(in super::super) struct ProviderAuthStatus {
     /// The broker resolved some configured credential source.
-    pub(super) configured: bool,
+    pub(in super::super) configured: bool,
     /// The configured source is the provider's subscription OAuth
     /// (`source == "supported_subscription_oauth"`).
-    pub(super) oauth: bool,
+    pub(in super::super) oauth: bool,
     /// Provider-scoped models the subscription flow reported (broker
     /// account lists or the live catalog fetch). Empty means the account
     /// proved no per-model list — never treated as a catalog.
-    pub(super) available_models: Vec<crate::api_provider_auth::CatalogModel>,
+    pub(in super::super) available_models: Vec<crate::api_provider_auth::CatalogModel>,
 }
 
 /// Read one provider's broker status. Providers the broker does not
 /// register (custom) fall back to presence-only keychain/env
 /// checks — the same substrate onboarding inspects.
-pub(super) async fn provider_auth_status(provider_id: &str) -> ProviderAuthStatus {
+pub(in super::super) async fn provider_auth_status(provider_id: &str) -> ProviderAuthStatus {
     let status = match crate::api_provider_auth::terminal_status(provider_id).await {
         Ok(record) => ProviderAuthStatus {
             configured: record
@@ -719,18 +729,18 @@ pub(super) async fn provider_auth_status(provider_id: &str) -> ProviderAuthStatu
 /// `moonshotai/kimi-k2.6`), and its canonical capability row when the
 /// shared `model_metadata` table knows it.
 #[derive(Debug, Clone)]
-pub(super) struct CatalogRoute {
-    pub(super) provider: String,
-    pub(super) model: String,
-    pub(super) display_name: String,
+pub(in super::super) struct CatalogRoute {
+    pub(in super::super) provider: String,
+    pub(in super::super) model: String,
+    pub(in super::super) display_name: String,
     /// `false` = a typed-unavailable row: shown (with `availability_note`)
     /// so the picker displays reality, but selecting it errors at the
     /// route authority instead of pretending to be a valid choice.
-    pub(super) selectable: bool,
-    pub(super) availability_note: Option<String>,
+    pub(in super::super) selectable: bool,
+    pub(in super::super) availability_note: Option<String>,
     /// The session-configured default pin (renders `(default)`).
-    pub(super) is_default: bool,
-    pub(super) capability:
+    pub(in super::super) is_default: bool,
+    pub(in super::super) capability:
         Option<&'static rightkit_llm::agent_providers::model_metadata::ModelCapability>,
 }
 
@@ -740,7 +750,7 @@ pub(super) struct CatalogRoute {
 /// through `provider_model_id`/prefix-stripping. Aggregator-unknown
 /// routes (custom) have no canonical projection — only
 /// committed/configured pins are authoritative there.
-pub(super) fn canonical_models_for_provider(
+pub(in super::super) fn canonical_models_for_provider(
     provider_id: &str,
 ) -> Vec<(
     String,
@@ -773,7 +783,7 @@ pub(super) fn canonical_models_for_provider(
 /// lookup (covers `vendor/model` ids and the tested `gpt-6.1-sol`
 /// native alias), then the provider-prefixed slug, then the provider's
 /// id translation over the canonical table.
-pub(super) fn capability_for_route(
+pub(in super::super) fn capability_for_route(
     provider_id: &str,
     model_id: &str,
 ) -> Option<&'static rightkit_llm::agent_providers::model_metadata::ModelCapability> {
@@ -799,7 +809,7 @@ pub(super) fn capability_for_route(
 /// explicit supported_efforts metadata. Reasoning depth never implies effort. `None` means the model has no canonical capability row:
 /// callers may keep the already-committed effort but must never invent
 /// a level.
-pub(super) fn supported_effort_ids(
+pub(in super::super) fn supported_effort_ids(
     capability: Option<&rightkit_llm::agent_providers::model_metadata::ModelCapability>,
 ) -> Option<Vec<&'static str>> {
     const LEVELS: [&str; 3] = ["low", "medium", "high"];
@@ -824,7 +834,7 @@ pub(super) fn supported_effort_ids(
 /// capability permits only the already-committed level, labelled so the
 /// picker does not invent modes. An empty result means the model takes
 /// no effort step (commits directly) or `/effort` reports unavailable.
-pub(super) fn effort_choices(
+pub(in super::super) fn effort_choices(
     capability: Option<&rightkit_llm::agent_providers::model_metadata::ModelCapability>,
     committed_effort: Option<&str>,
 ) -> Vec<rightkit_terminal_ui::nav::EffortChoice> {
@@ -862,7 +872,7 @@ pub(super) fn effort_choices(
 /// pre-validated `(provider_id, model)` pairs — unresolvable rows
 /// never arrive here). `statuses` maps provider id → broker status
 /// (absent = unconfigured).
-pub(super) fn build_route_catalog(
+pub(in super::super) fn build_route_catalog(
     committed: Option<(&str, &str)>,
     configured: Option<(&str, &str)>,
     statuses: &std::collections::HashMap<String, ProviderAuthStatus>,
@@ -1018,7 +1028,7 @@ pub(super) fn build_route_catalog(
 /// second broker round-trip. `committed`/`configured` are
 /// `(model, provider)` authority pins (committed route state,
 /// session-configured default).
-pub(super) async fn route_catalog_with_statuses(
+pub(in super::super) async fn route_catalog_with_statuses(
     committed: Option<(&str, &str)>,
     configured: Option<(&str, &str)>,
 ) -> (
@@ -1055,7 +1065,7 @@ pub(super) async fn route_catalog_with_statuses(
     (catalog, statuses)
 }
 
-pub(super) fn append_vendor_routes(
+pub(in super::super) fn append_vendor_routes(
     catalog: &mut Vec<CatalogRoute>,
     provider: &str,
     models: &[(String, String)],
@@ -1079,7 +1089,7 @@ pub(super) fn append_vendor_routes(
     }
 }
 
-pub(super) async fn route_catalog(
+pub(in super::super) async fn route_catalog(
     committed: Option<(&str, &str)>,
     configured: Option<(&str, &str)>,
 ) -> Vec<CatalogRoute> {
@@ -1094,7 +1104,7 @@ pub(super) async fn route_catalog(
 /// canonical projection so visibility can be managed before
 /// credentials exist. Pure: picker composition is unit-testable
 /// without a session host.
-pub(super) fn group_catalog_by_provider(
+pub(in super::super) fn group_catalog_by_provider(
     catalog: &[CatalogRoute],
     statuses: &std::collections::HashMap<String, ProviderAuthStatus>,
     visibility: &std::collections::BTreeMap<String, Vec<String>>,
@@ -1287,7 +1297,7 @@ pub(crate) async fn cli_models(provider_arg: Option<String>, json: bool) -> i32 
 }
 
 /// `--json` output of `models`: one tagged object (headless R12, D12).
-pub(in super::super) fn models_json(provider: &str, ids: &[String]) -> String {
+pub(in super::super::super) fn models_json(provider: &str, ids: &[String]) -> String {
     serde_json::json!({
         "schema_version": crate::host_identity::schema("cli.models.v1"),
         "provider": provider,
@@ -1298,7 +1308,7 @@ pub(in super::super) fn models_json(provider: &str, ids: &[String]) -> String {
 
 /// The model ids one provider can serve: the vendor catalog, the live
 /// account catalog of a sign-in provider, or the canonical table.
-pub(super) async fn models_for_provider(provider: &str) -> Result<Vec<String>, String> {
+pub(in super::super) async fn models_for_provider(provider: &str) -> Result<Vec<String>, String> {
     let provider = provider.to_string();
     if let Some(kind) =
         rightkit_agents::driver_host::vendor_cli::VendorCli::from_provider_id(&provider)
@@ -1358,7 +1368,7 @@ pub(super) async fn models_for_provider(provider: &str) -> Result<Vec<String>, S
 /// Look up a model id in the shared catalog projection. Selectable rows
 /// resolve; a typed-unavailable row resolves to its provider so callers
 /// can report the real reason rather than "unknown model".
-pub(super) fn catalog_route_for_model<'a>(
+pub(in super::super) fn catalog_route_for_model<'a>(
     catalog: &'a [CatalogRoute],
     model_id: &str,
 ) -> Option<&'a CatalogRoute> {
@@ -1370,7 +1380,7 @@ pub(super) fn catalog_route_for_model<'a>(
 /// native model id is served by more than one provider — the bare id
 /// cannot name one route, and collapsing to "first match" silently
 /// picks a provider the user did not choose.
-pub(super) const ROUTE_SELECTION_SEP: &str = "::";
+pub(in super::super) const ROUTE_SELECTION_SEP: &str = "::";
 
 /// The picker-facing selection id for one catalog row: the bare native
 /// model id when no other provider offers that model, else the opaque
@@ -1378,7 +1388,7 @@ pub(super) const ROUTE_SELECTION_SEP: &str = "::";
 /// under collision — the effort picker locates the committed model's
 /// effort rows by that id, and re-affirming the current route resolves
 /// deterministically to the committed provider.
-pub(super) fn route_selection_id(
+pub(in super::super) fn route_selection_id(
     catalog: &[CatalogRoute],
     route: &CatalogRoute,
     committed: Option<(&str, &str)>,
@@ -1402,7 +1412,7 @@ pub(super) fn route_selection_id(
 /// same-named model under distinct providers is a typed ambiguity,
 /// never a first-match guess. Unresolvable input reports the real
 /// reason (unavailable note where one exists).
-pub(super) fn resolve_catalog_route<'a>(
+pub(in super::super) fn resolve_catalog_route<'a>(
     catalog: &'a [CatalogRoute],
     selection: &str,
 ) -> Result<std::borrow::Cow<'a, CatalogRoute>, String> {
@@ -1461,7 +1471,7 @@ pub(super) fn resolve_catalog_route<'a>(
 /// COMMITTED route resolves to the committed provider's row (the
 /// committed row keeps its bare picker id; re-affirming the current
 /// route is not an ambiguity). Typed commands stay strict.
-pub(super) fn resolve_picker_route<'a>(
+pub(in super::super) fn resolve_picker_route<'a>(
     catalog: &'a [CatalogRoute],
     selection: &str,
     committed: Option<(&str, &str)>,
@@ -1490,7 +1500,7 @@ pub(super) fn resolve_picker_route<'a>(
 /// intersected with explicit supported-effort metadata. Unknown capability
 /// permits only the already-committed value — typed unavailable, no
 /// invented mode.
-pub(super) fn validate_effort_for_route(
+pub(in super::super) fn validate_effort_for_route(
     model_id: &str,
     capability: Option<&rightkit_llm::agent_providers::model_metadata::ModelCapability>,
     committed_effort: Option<&str>,
@@ -1512,13 +1522,13 @@ pub(super) fn validate_effort_for_route(
 
 /// What the interactive loop starts from: the session id and provider, and the model,
 /// workspace, effort and first prompt the launch supplied.
-pub(super) struct InteractiveLaunch<'a> {
-    pub(super) session_id: &'a str,
-    pub(super) provider: &'a str,
-    pub(super) initial_model: Option<&'a str>,
-    pub(super) initial_workspace: Option<String>,
-    pub(super) initial_effort: Option<String>,
-    pub(super) initial_prompt: Option<String>,
+pub(in super::super) struct InteractiveLaunch<'a> {
+    pub(in super::super) session_id: &'a str,
+    pub(in super::super) provider: &'a str,
+    pub(in super::super) initial_model: Option<&'a str>,
+    pub(in super::super) initial_workspace: Option<String>,
+    pub(in super::super) initial_effort: Option<String>,
+    pub(in super::super) initial_prompt: Option<String>,
 }
 
 /// Drive the interactive loop over the given reader/writer pair. Returns
@@ -1526,7 +1536,7 @@ pub(super) struct InteractiveLaunch<'a> {
 /// `run_turn` once; kept generic over the turn function so the loop
 /// control-flow (blank/quit/EOF/prompt) is unit-testable without
 /// spinning up a real engine session.
-pub(super) async fn run_loop<R, F, Fut>(
+pub(in super::super) async fn run_loop<R, F, Fut>(
     mut reader: R,
     launch: InteractiveLaunch<'_>,
     mut run_turn: F,
@@ -1956,7 +1966,7 @@ pub(crate) async fn run(launch: super::super::LaunchCli) -> i32 {
 /// of entering a session (onboarding cancelled or failed and nothing
 /// is configured); `None` means proceed -- either nothing was needed,
 /// or onboarding just completed successfully.
-pub(super) async fn run_onboarding_if_needed() -> Option<i32> {
+pub(in super::super) async fn run_onboarding_if_needed() -> Option<i32> {
     use crate::main_runtime::onboarding::detect_from_config_with_native_auth;
     let config = super::super::load_current_merged_config();
     let backend = rightkit_llm::agent_providers::OsKeyStore;
@@ -1979,17 +1989,20 @@ pub(super) async fn run_onboarding_if_needed() -> Option<i32> {
 
 /// Set when no provider is configured at launch; consumed once to open
 /// the `/providers` screen instead of the old onboarding prompts.
-pub(super) static FIRST_RUN_PROVIDER_SCREEN: std::sync::atomic::AtomicBool =
+pub(in super::super) static FIRST_RUN_PROVIDER_SCREEN: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// First-run rule, pure: no credential and no remembered selection.
-pub(super) fn first_run_needs_provider_screen(has_credential: bool, has_selection: bool) -> bool {
+pub(in super::super) fn first_run_needs_provider_screen(
+    has_credential: bool,
+    has_selection: bool,
+) -> bool {
     !has_credential && !has_selection
 }
 
 /// A command name in the slash form the shared parser requires. Specs such
 /// as `resume` and `session list` carry bare canonical names.
-pub(in super::super) fn slash_form(name: &str) -> String {
+pub(in super::super::super) fn slash_form(name: &str) -> String {
     if name.starts_with('/') {
         name.to_string()
     } else {
@@ -1999,7 +2012,7 @@ pub(in super::super) fn slash_form(name: &str) -> String {
 
 /// The permission mode a `/ask` `/accept-edits` `/auto` `/yolo` slash
 /// command selects (registry-canonical names).
-pub(super) fn permission_mode_for_command(
+pub(in super::super) fn permission_mode_for_command(
     name: &str,
 ) -> Option<rightkit_agent_policy::PermissionMode> {
     rightkit_agent_policy::PermissionMode::from_user_name(name.strip_prefix('/')?)
@@ -2009,23 +2022,23 @@ pub(super) fn permission_mode_for_command(
 /// system prompt. A chat keeps one system prompt and one tool set for its whole life (the
 /// prefix stays cacheable, sessions rule 39), so `/preset` hands these to the next new chat.
 #[derive(Clone, Default)]
-pub(super) struct PresetChatParts {
-    pub(super) tools: Vec<String>,
-    pub(super) exclude_tools: Vec<String>,
-    pub(super) no_mcp: bool,
-    pub(super) system_prompt: Option<String>,
+pub(in super::super) struct PresetChatParts {
+    pub(in super::super) tools: Vec<String>,
+    pub(in super::super) exclude_tools: Vec<String>,
+    pub(in super::super) no_mcp: bool,
+    pub(in super::super) system_prompt: Option<String>,
 }
 
 /// Parts waiting for the next new chat.
-pub(super) static PENDING_PRESET_PARTS: std::sync::Mutex<Option<PresetChatParts>> =
+pub(in super::super) static PENDING_PRESET_PARTS: std::sync::Mutex<Option<PresetChatParts>> =
     std::sync::Mutex::new(None);
 
 /// Parts a chat was created with, by session id.
-pub(super) static CHAT_PRESET_PARTS: std::sync::Mutex<Vec<(String, PresetChatParts)>> =
+pub(in super::super) static CHAT_PRESET_PARTS: std::sync::Mutex<Vec<(String, PresetChatParts)>> =
     std::sync::Mutex::new(Vec::new());
 
 /// Tie the waiting preset parts (if any) to a chat that was just created.
-pub(super) fn bind_pending_preset_parts(session_id: &str) {
+pub(in super::super) fn bind_pending_preset_parts(session_id: &str) {
     let taken = PENDING_PRESET_PARTS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -2039,7 +2052,10 @@ pub(super) fn bind_pending_preset_parts(session_id: &str) {
 }
 
 /// Replace a turn's tool filter and appended prompt with those of the preset its chat was made under.
-pub(super) fn apply_chat_preset_parts(session_id: &str, args: &mut super::super::RunArgs) -> bool {
+pub(in super::super) fn apply_chat_preset_parts(
+    session_id: &str,
+    args: &mut super::super::RunArgs,
+) -> bool {
     let parts = CHAT_PRESET_PARTS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -2058,7 +2074,7 @@ pub(super) fn apply_chat_preset_parts(session_id: &str, args: &mut super::super:
 
 /// Cards raised for the `!{cmd}` commands of a typed prompt, by request id: the answer the
 /// card gets reaches `resolve_approval`, which hands it to the expansion that is waiting.
-pub(super) static INLINE_SHELL_APPROVALS: std::sync::Mutex<
+pub(in super::super) static INLINE_SHELL_APPROVALS: std::sync::Mutex<
     Vec<(
         String,
         tokio::sync::oneshot::Sender<rightkit_agent_engine_protocol::ReviewDecision>,
@@ -2066,13 +2082,13 @@ pub(super) static INLINE_SHELL_APPROVALS: std::sync::Mutex<
 > = std::sync::Mutex::new(Vec::new());
 
 /// The typed prompt the next `spawn_turn` expands (set by the TUI for a prompt the user typed).
-pub(super) static STAGED_INLINE_PROMPT: std::sync::Mutex<Option<String>> =
+pub(in super::super) static STAGED_INLINE_PROMPT: std::sync::Mutex<Option<String>> =
     std::sync::Mutex::new(None);
 
-pub(super) static INLINE_SHELL_CARD_SEQ: std::sync::atomic::AtomicU64 =
+pub(in super::super) static INLINE_SHELL_CARD_SEQ: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-pub(super) fn take_inline_shell_approval(
+pub(in super::super) fn take_inline_shell_approval(
     request_id: &str,
 ) -> Option<tokio::sync::oneshot::Sender<rightkit_agent_engine_protocol::ReviewDecision>> {
     let mut waiting = INLINE_SHELL_APPROVALS
@@ -2085,7 +2101,7 @@ pub(super) fn take_inline_shell_approval(
 /// Run one `!{cmd}` of a typed prompt under the shell permission policy: `Allow` runs, `Deny`
 /// refuses, `Ask` raises the usual approval card and waits for the answer. `None` means the
 /// turn was cancelled while the card was open.
-pub(super) async fn run_inline_shell_command(
+pub(in super::super) async fn run_inline_shell_command(
     command: &str,
     mode: rightkit_agent_policy::PermissionMode,
     trust: rightkit_agent_policy::WorkspaceTrust,
@@ -2149,7 +2165,7 @@ pub(super) async fn run_inline_shell_command(
 
 /// Replace every `!{cmd}` of a typed prompt with its command's output (see
 /// `run_inline_shell_command`). A refused or failed command leaves a visible bracketed note.
-pub(super) async fn expand_typed_prompt_inline(
+pub(in super::super) async fn expand_typed_prompt_inline(
     template: &str,
     mode: rightkit_agent_policy::PermissionMode,
     trust: rightkit_agent_policy::WorkspaceTrust,
@@ -2182,7 +2198,9 @@ pub(super) async fn expand_typed_prompt_inline(
 }
 
 /// A preset's `permission_mode` text: the slash-command names plus `plan` and the launch-flag spellings.
-pub(super) fn preset_permission_mode(text: &str) -> Option<rightkit_agent_policy::PermissionMode> {
+pub(in super::super) fn preset_permission_mode(
+    text: &str,
+) -> Option<rightkit_agent_policy::PermissionMode> {
     use rightkit_agent_policy::PermissionMode;
     match text.trim().to_ascii_lowercase().as_str() {
         "accept-edits" | "acceptedits" => Some(PermissionMode::AcceptEdits),
@@ -2198,7 +2216,7 @@ pub(super) fn preset_permission_mode(text: &str) -> Option<rightkit_agent_policy
 /// (ambiguity and unavailable routes are typed errors, exactly like
 /// `/model`). Picker numbers are not accepted — they are positional in
 /// an interactive picker, meaningless on a command line.
-pub(super) fn resolve_launch_selection(
+pub(in super::super) fn resolve_launch_selection(
     catalog: &[CatalogRoute],
     requested: &str,
 ) -> Result<ModelSelection, String> {
@@ -2237,7 +2255,7 @@ pub(crate) async fn resolve_launch_route(requested: &str) -> Result<(String, Str
 /// Startup layout flags are intentionally parsed at the interactive entry
 /// point so the TUI host receives the same explicit authority as its
 /// environment fallback. Unknown arguments remain owned by the outer CLI.
-pub(super) fn interactive_layout_flags<I>(args: I) -> (bool, bool)
+pub(in super::super) fn interactive_layout_flags<I>(args: I) -> (bool, bool)
 where
     I: IntoIterator,
     I::Item: AsRef<std::ffi::OsStr>,
@@ -2260,9 +2278,9 @@ where
 /// that owns it. Unknown ids never reach the route authority — a
 /// resolved selection is always a catalog route.
 #[derive(Debug)]
-pub(super) struct ModelSelection {
-    pub(super) provider: String,
-    pub(super) model: String,
+pub(in super::super) struct ModelSelection {
+    pub(in super::super) provider: String,
+    pub(in super::super) model: String,
 }
 
 /// Resolve a `/model <rest>` argument against the SHARED catalog
@@ -2273,7 +2291,7 @@ pub(super) struct ModelSelection {
 /// typed-unavailable row reports its real reason, and anything else —
 /// including plausible-looking literals — is a typed error, never a
 /// guess at a model the route authority may not know.
-pub(super) fn resolve_model_selection(
+pub(in super::super) fn resolve_model_selection(
     catalog: &[CatalogRoute],
     rest: &str,
 ) -> Result<ModelSelection, String> {
@@ -2401,7 +2419,7 @@ pub(super) fn resolve_model_selection(
 /// interactive surface — CR-24's fourth-surface requirement: any help
 /// text this host renders must be a projection of the one registry, not
 /// a hand-maintained list. `--all` adds the Advanced group.
-pub(super) fn render_registry_help(include_advanced: bool) -> String {
+pub(in super::super) fn render_registry_help(include_advanced: bool) -> String {
     use crate::cli::command_registry::{entries_in_group, HelpGroup};
     use std::fmt::Write as _;
     let groups: &[HelpGroup] = if include_advanced {

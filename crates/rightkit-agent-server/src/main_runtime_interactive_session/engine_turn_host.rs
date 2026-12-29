@@ -16,111 +16,115 @@ use super::*;
 /// (`crate::cli::command_registry`) exactly as `classify_line` used to
 /// hand-match, so a slash command typed into the TUI and one typed into
 /// this file's own test harness resolve identically.
-pub(super) struct EngineTurnHost {
-    pub(super) session_id: String,
-    pub(super) provider: String,
-    pub(super) plain_output: bool,
-    pub(super) reduced_motion: bool,
-    pub(super) turn_model: std::sync::Mutex<rightkit_agent_orchestration::coding::SessionTurnModel>,
+pub(in super::super) struct EngineTurnHost {
+    pub(in super::super) session_id: String,
+    pub(in super::super) provider: String,
+    pub(in super::super) plain_output: bool,
+    pub(in super::super) reduced_motion: bool,
+    pub(in super::super) turn_model:
+        std::sync::Mutex<rightkit_agent_orchestration::coding::SessionTurnModel>,
     /// Exclusive-pause handshake shared with the TUI input reader.
     /// `/onboard` requests it and BLOCKS until the reader has exited
     /// poll/read and acknowledged (P1-10), so the flow's line-based
     /// prompts own the tty instead of racing the crossterm reader.
-    pub(super) input_pause_handle:
+    pub(in super::super) input_pause_handle:
         std::sync::Mutex<Option<std::sync::Arc<crate::tui_host::InputPause>>>,
     /// One-shot "a blocking command paused input; the drive loop must drop
     /// queued events when the command returns" (see `take_input_drain`).
-    pub(super) input_drain_pending: std::sync::atomic::AtomicBool,
+    pub(in super::super) input_drain_pending: std::sync::atomic::AtomicBool,
     /// Lazily-resolved feed connection for explicit ServiceHost sessions.
     /// InlineHost never resolves or reuses a daemon connection.
-    pub(super) daemon: std::sync::Mutex<Option<std::sync::Arc<super::super::DaemonSessionClient>>>,
-    pub(super) service_context_reason: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    pub(in super::super) daemon:
+        std::sync::Mutex<Option<std::sync::Arc<super::super::DaemonSessionClient>>>,
+    pub(in super::super) service_context_reason: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// R26: who the daemon says hosts Membrane's resident, for the footer under an
     /// explicit ServiceHost. Read at start and again every 30 s while the option is on.
-    pub(super) service_context_host: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    pub(in super::super) service_context_host: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// Base URL + token captured when the daemon client resolves, so the
     /// P2-5 scrollback pager can call the shared page helper directly.
-    pub(super) stream_endpoint: std::sync::Mutex<Option<(String, String)>>,
+    pub(in super::super) stream_endpoint: std::sync::Mutex<Option<(String, String)>>,
     /// The session this host's turns target. Switched by `switch_session`
     /// (P1-5 sideways movement) without touching the session being left.
-    pub(super) active_session_id: std::sync::Mutex<String>,
-    pub(super) turn_cancellation:
+    pub(in super::super) active_session_id: std::sync::Mutex<String>,
+    pub(in super::super) turn_cancellation:
         std::sync::Mutex<Option<std::sync::Arc<super::super::RunCancellation>>>,
     /// The turn of a sub-agent chat, which runs beside the root turn's control.
-    pub(super) agent_turn: std::sync::Mutex<Option<std::sync::Arc<super::super::RunCancellation>>>,
+    pub(in super::super) agent_turn:
+        std::sync::Mutex<Option<std::sync::Arc<super::super::RunCancellation>>>,
     /// #132: tool/model overrides of the custom command whose expanded
     /// prompt the next matching turn submits.
-    pub(super) pending_command_turn:
+    pub(in super::super) pending_command_turn:
         std::sync::Mutex<Option<crate::custom_commands::TurnOverrides>>,
     /// Live projection deltas drained from the turn's live stream, held
     /// until the durable cursor reaches their anchor seq so they render
     /// after the committed facts they follow (EVT-002).
-    pub(super) live_pending: std::sync::Mutex<Vec<(std::time::Instant, serde_json::Value)>>,
+    pub(in super::super) live_pending:
+        std::sync::Mutex<Vec<(std::time::Instant, serde_json::Value)>>,
     /// Last-seen event sequence per VIEWED agent (P1-5 live transcript).
     /// Seeded by `fetch_agent_transcript` on Descend, advanced by
     /// `poll_agent_transcript`; a session switch drops the view and a
     /// later Descend re-seeds from scratch.
-    pub(super) viewed_cursors: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+    pub(in super::super) viewed_cursors: std::sync::Mutex<std::collections::HashMap<String, i64>>,
     /// Last raw daemon sequence folded into each active-session S:I3
     /// timeline. Kept apart from viewed-agent cursors: one is semantic
     /// session state, one is a display-only agent excerpt.
-    pub(super) timeline_cursors: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+    pub(in super::super) timeline_cursors: std::sync::Mutex<std::collections::HashMap<String, i64>>,
     /// Where the replay of a session just switched to begins: the oldest seq of its newest stored page and
     /// whether nothing older is stored. Taken once by the view (`take_resume_floor`), which pages older
     /// history from there in the transcript reader.
-    pub(super) resume_floor: std::sync::Mutex<Option<(i64, bool)>>,
+    pub(in super::super) resume_floor: std::sync::Mutex<Option<(i64, bool)>>,
     /// Failure backoff for the service-host branch of `poll_timeline_events`.
-    pub(super) timeline_poll_backoff: std::sync::Mutex<TimelinePollBackoff>,
+    pub(in super::super) timeline_poll_backoff: std::sync::Mutex<TimelinePollBackoff>,
     /// KRN defect #4: real InlineHost startup/context readiness, shared
     /// between the background warm-up kicked off at TUI start and every
     /// turn's pre-admission wait. `drive` renders it via `readiness()`.
-    pub(super) readiness_tx: tokio::sync::watch::Sender<crate::tui_host::HostReadiness>,
+    pub(in super::super) readiness_tx: tokio::sync::watch::Sender<crate::tui_host::HostReadiness>,
     /// 1C: the canonical repository scope this host's turns run against.
     /// `None` is a valid no-repo state (auth/model/help still work); a
     /// scoped turn requires a selection. Set once from the launch cwd
     /// when it resolves, thereafter only by `/repo`.
-    pub(super) selected_repository: std::sync::Mutex<Option<SelectedRepository>>,
+    pub(in super::super) selected_repository: std::sync::Mutex<Option<SelectedRepository>>,
     /// Captured launch root for explicitly requested direct mode only.
-    pub(super) launch_workspace: Option<String>,
+    pub(in super::super) launch_workspace: Option<String>,
     /// Why no repository is selected at startup (resolution failure or
     /// unenrolled cwd), so `/repo` can report the real reason.
-    pub(super) repository_notice: std::sync::Mutex<Option<String>>,
+    pub(in super::super) repository_notice: std::sync::Mutex<Option<String>>,
     /// Root session id -> selected repository root, for sessions this
     /// host created or observed. Backs resume only until the durable
     /// session row is readable — `session_snapshot` is authoritative.
-    pub(super) session_roots: std::sync::Mutex<std::collections::HashMap<String, String>>,
+    pub(in super::super) session_roots: std::sync::Mutex<std::collections::HashMap<String, String>>,
     /// 1E: validated `/effort` selection awaiting commit at the next
     /// turn's admission (session-create body). Cleared when consumed.
-    pub(super) selected_effort: std::sync::Mutex<Option<String>>,
+    pub(in super::super) selected_effort: std::sync::Mutex<Option<String>>,
     /// Route state as last committed by the authority (update_route
     /// response or session-create admission). Pending selections never
     /// write here — `pending_route` carries them until commit.
-    pub(super) committed_route_state: std::sync::Mutex<crate::tui_host::CommittedRoute>,
+    pub(in super::super) committed_route_state: std::sync::Mutex<crate::tui_host::CommittedRoute>,
     /// The provider half of the committed route tuple. `CommittedRoute`
     /// (the shared trait projection) carries only model+effort, so the
     /// provider the authority committed is tracked here — pairing the
     /// committed model with the turn model's provider would silently
     /// mislabel a route switch.
-    pub(super) committed_provider: std::sync::Mutex<Option<String>>,
+    pub(in super::super) committed_provider: std::sync::Mutex<Option<String>>,
     /// A route selection made with no durable session bound (no-repo
     /// mode): (model_id, provider_id, effort). Committed at the next
     /// turn's admission; rendered as `pending` until then.
-    pub(super) pending_route: std::sync::Mutex<Option<(String, String, Option<String>)>>,
+    pub(in super::super) pending_route: std::sync::Mutex<Option<(String, String, Option<String>)>>,
     /// One-shot picker request from a bare `/model`, `/effort`, or
     /// `/repo` command; the drive loop consumes it via
     /// `take_picker_request`.
-    pub(super) picker_request: std::sync::Mutex<Option<crate::tui_host::PickerRequest>>,
+    pub(in super::super) picker_request: std::sync::Mutex<Option<crate::tui_host::PickerRequest>>,
     /// R41: the startup gates (provider screen, model picker, Home),
     /// kept in priority order (providers, model, Home). The drive loop
     /// takes them one at a time through `take_startup_picker`, so the
     /// gates that do not win the first slot are queued, never dropped.
-    pub(super) startup_pickers: std::sync::Mutex<Vec<crate::tui_host::PickerRequest>>,
+    pub(in super::super) startup_pickers: std::sync::Mutex<Vec<crate::tui_host::PickerRequest>>,
     /// Command output queued for the renderer (`poll_timeline_events`
     /// drains it into `DaemonEvent::System` transcript entries). This is
     /// the render-owner path for command/help/picker text: nothing is
     /// printed around raw mode while the viewport is active. Bounded —
     /// a flood of stale output is dropped rather than grown forever.
-    pub(super) host_events: std::sync::Arc<
+    pub(in super::super) host_events: std::sync::Arc<
         std::sync::Mutex<
             std::collections::VecDeque<rightkit_terminal_ui::transcript::timeline::DaemonEvent>,
         >,
@@ -131,23 +135,23 @@ pub(super) struct EngineTurnHost {
     /// or `--conversation` (agy). In-memory only — a restarted TUI opens
     /// a fresh vendor conversation; the host transcript remains the
     /// durable continuity surface.
-    pub(super) vendor_conversations:
+    pub(in super::super) vendor_conversations:
         std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     /// The live session permission mode: the launch flag's mode, then
     /// `/ask` `/accept-edits` `/auto` `/yolo` and Shift+Tab. Every turn's
     /// `RunArgs.permission_mode` is read from here; the engine adopts it
     /// at the start of the turn. Workspace trust is evaluated separately,
     /// so `Bypass` never overrides a `Locked` workspace.
-    pub(super) permission_mode: std::sync::Mutex<rightkit_agent_policy::PermissionMode>,
+    pub(in super::super) permission_mode: std::sync::Mutex<rightkit_agent_policy::PermissionMode>,
     /// Cached goal projection for the footer; refreshed through the canonical session API.
-    pub(super) goal_chip: std::sync::Mutex<Option<String>>,
-    pub(super) followup_prompt: std::sync::Mutex<Option<String>>,
+    pub(in super::super) goal_chip: std::sync::Mutex<Option<String>>,
+    pub(in super::super) followup_prompt: std::sync::Mutex<Option<String>>,
 }
 
 impl EngineTurnHost {
     /// A070: the live inline background shell `id` (the PTY process the
     /// TUI attaches to), searched across this host's live sessions.
-    pub(super) fn live_pty_shell(
+    pub(in super::super) fn live_pty_shell(
         &self,
         id: &str,
     ) -> Result<std::sync::Arc<rightkit_agent_coding_tools::background_shell::BgShell>, String>
@@ -176,7 +180,7 @@ impl EngineTurnHost {
 
     /// Map the view's placeholder `"local"` session to the active turn's
     /// real session (as approvals do); any other id passes through.
-    pub(super) fn resolve_turn_session(&self, session_id: &str) -> String {
+    pub(in super::super) fn resolve_turn_session(&self, session_id: &str) -> String {
         if session_id != "local" {
             return session_id.to_string();
         }
@@ -191,7 +195,7 @@ impl EngineTurnHost {
     }
 
     /// The session the TUI is currently viewing (rewind target).
-    pub(super) fn rewind_session_id(&self) -> String {
+    pub(in super::super) fn rewind_session_id(&self) -> String {
         let id = self
             .active_session_id
             .lock()
@@ -203,7 +207,7 @@ impl EngineTurnHost {
         }
     }
 
-    pub(super) fn new(
+    pub(in super::super) fn new(
         session_id: String,
         provider: String,
         plain_output: bool,
@@ -282,7 +286,9 @@ impl EngineTurnHost {
         }
     }
 
-    pub(super) fn current_permission_mode(&self) -> rightkit_agent_policy::PermissionMode {
+    pub(in super::super) fn current_permission_mode(
+        &self,
+    ) -> rightkit_agent_policy::PermissionMode {
         *self
             .permission_mode
             .lock()
@@ -292,7 +298,7 @@ impl EngineTurnHost {
     /// Queue a startup gate. Priority when several are due: the provider
     /// screen, then the model picker, then Home. A gate already queued is
     /// not queued twice.
-    pub(super) fn queue_startup_picker(&self, request: crate::tui_host::PickerRequest) {
+    pub(in super::super) fn queue_startup_picker(&self, request: crate::tui_host::PickerRequest) {
         use crate::tui_host::PickerRequest;
         let rank = |request: &PickerRequest| match request {
             PickerRequest::Providers => 0,
@@ -314,7 +320,10 @@ impl EngineTurnHost {
         queue.insert(at, request);
     }
 
-    pub(super) fn store_permission_mode(&self, mode: rightkit_agent_policy::PermissionMode) {
+    pub(in super::super) fn store_permission_mode(
+        &self,
+        mode: rightkit_agent_policy::PermissionMode,
+    ) {
         *self
             .permission_mode
             .lock()
@@ -327,7 +336,7 @@ impl EngineTurnHost {
     /// grow without bound. One command's output is enqueued a line per
     /// event with no drain in between, so the cap sits far above any
     /// single report (git diff output alone is capped at 100 KB).
-    pub(super) fn push_host_event(
+    pub(in super::super) fn push_host_event(
         &self,
         event: rightkit_terminal_ui::transcript::timeline::DaemonEvent,
     ) {
@@ -344,7 +353,7 @@ impl EngineTurnHost {
     /// display payload; the renderer projects them verbatim.
     /// Start on an explicit model (the remembered selection), or with none:
     /// then the model picker opens at launch and turns wait for a choice.
-    pub(super) fn seed_initial_model(&self, model: &str) {
+    pub(in super::super) fn seed_initial_model(&self, model: &str) {
         let model = model.trim();
         if model.is_empty() {
             self.queue_startup_picker(crate::tui_host::PickerRequest::Model);
@@ -379,7 +388,7 @@ impl EngineTurnHost {
     /// unavailable) the root recorded for the active session when it is
     /// a real project folder, else the launch folder — never home or a
     /// filesystem root.
-    pub(super) fn active_workspace_root(&self) -> Option<String> {
+    pub(in super::super) fn active_workspace_root(&self) -> Option<String> {
         let selected = self
             .selected_repository
             .lock()
@@ -410,7 +419,7 @@ impl EngineTurnHost {
         turn_workspace(recorded, self.launch_workspace.clone())
     }
 
-    pub(super) fn set_initial_workspace(&self, workspace: &str) -> Result<(), String> {
+    pub(in super::super) fn set_initial_workspace(&self, workspace: &str) -> Result<(), String> {
         let path = std::path::PathBuf::from(workspace);
         let scope = match resolve_repository(&path) {
             Ok(Some(scope)) => scope,
@@ -460,7 +469,7 @@ impl EngineTurnHost {
 
     /// True when no model has been chosen yet (nothing remembered, nothing
     /// picked this session, nothing pending).
-    pub(super) fn no_model_selected(&self) -> bool {
+    pub(in super::super) fn no_model_selected(&self) -> bool {
         let pending = self
             .pending_route
             .lock()
@@ -476,7 +485,7 @@ impl EngineTurnHost {
                 .is_empty()
     }
 
-    pub(super) fn enqueue_text(&self, text: &str) {
+    pub(in super::super) fn enqueue_text(&self, text: &str) {
         for line in text.lines() {
             self.push_host_event(
                 rightkit_terminal_ui::transcript::timeline::DaemonEvent::System {
@@ -495,7 +504,7 @@ impl EngineTurnHost {
     /// `ensure_session` authority — prior session history and tool
     /// authority are never retargeted — and is rejected while work is
     /// admitted or an approval is pending.
-    pub(super) async fn execute_repo_command(&self, rest: &str) {
+    pub(in super::super) async fn execute_repo_command(&self, rest: &str) {
         let arg = rest.trim();
         let current_root = self
             .selected_repository
@@ -568,7 +577,7 @@ impl EngineTurnHost {
     /// resolve the canonical scope, materialize a fresh durable root
     /// session under it through `ensure_session`, and only then point
     /// this host at the new session. On failure nothing retargets.
-    pub(super) async fn select_repository_root(
+    pub(in super::super) async fn select_repository_root(
         &self,
         path_arg: &str,
     ) -> Result<SelectedRepository, String> {
@@ -589,7 +598,7 @@ impl EngineTurnHost {
 
     /// Create a fresh durable root session under `scope` and retarget
     /// this host at it; shared by `/repo` and `/new`.
-    pub(super) async fn start_session_in_scope(
+    pub(in super::super) async fn start_session_in_scope(
         &self,
         scope: SelectedRepository,
     ) -> Result<(SelectedRepository, String), String> {
@@ -603,7 +612,7 @@ impl EngineTurnHost {
     /// enrolled repository when one exists; `None` (D18: context
     /// unavailable) starts an unscoped session in that folder and never
     /// invents a repository identity locally.
-    pub(super) async fn start_session_at_root(
+    pub(in super::super) async fn start_session_at_root(
         &self,
         root: String,
         scope: Option<SelectedRepository>,
@@ -672,7 +681,7 @@ impl EngineTurnHost {
     /// applies the preset: model and effort go through the same route path as the pickers,
     /// the permission mode through the one Shift+Tab sets, and the tool filter and prompt wait
     /// for the next new chat (see `PresetChatParts`).
-    pub(super) async fn execute_preset_command(&self, rest: &str) {
+    pub(in super::super) async fn execute_preset_command(&self, rest: &str) {
         use crate::tui_host::TurnHost as _;
         let workspace = self
             .active_workspace_root()
@@ -822,7 +831,7 @@ impl EngineTurnHost {
     /// live engine on the chat's own request prefix (`POST /sessions/{id}/side-question`) and
     /// queued for this view. Nothing is written: no transcript entry, no tool call is run, no
     /// fork, and the workspace and session store are unchanged.
-    pub(super) async fn execute_side_command(&self, rest: &str) {
+    pub(in super::super) async fn execute_side_command(&self, rest: &str) {
         let question = rest.trim();
         if question.is_empty() {
             self.enqueue_text("usage: /side <question>");
@@ -874,7 +883,7 @@ impl EngineTurnHost {
         });
     }
 
-    pub(super) fn current_session_id(&self) -> String {
+    pub(in super::super) fn current_session_id(&self) -> String {
         let id = self
             .active_session_id
             .lock()
@@ -892,14 +901,17 @@ impl EngineTurnHost {
     /// route offers the model — a same-named model under distinct
     /// providers is `None` (callers turn that into "unknown", never a
     /// guessed provider).
-    pub(super) fn provider_for_model(catalog: &[CatalogRoute], model_id: &str) -> Option<String> {
+    pub(in super::super) fn provider_for_model(
+        catalog: &[CatalogRoute],
+        model_id: &str,
+    ) -> Option<String> {
         unique_route_provider(catalog, model_id)
     }
 
     /// The committed route's provider, exactly as the authority
     /// committed it — never the turn model's provider, which can still
     /// hold the PREVIOUS route after a switch.
-    pub(super) fn committed_provider_id(&self) -> String {
+    pub(in super::super) fn committed_provider_id(&self) -> String {
         self.committed_provider
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -918,7 +930,9 @@ impl EngineTurnHost {
 
     /// A new repository inherits the committed next-turn choice, including
     /// a model switch not yet consumed by prompt admission.
-    pub(super) fn next_repository_route(&self) -> (String, Option<String>, Option<String>) {
+    pub(in super::super) fn next_repository_route(
+        &self,
+    ) -> (String, Option<String>, Option<String>) {
         let (pending_model, pending_provider, pending_effort) = self
             .pending_route
             .lock()
@@ -945,7 +959,7 @@ impl EngineTurnHost {
     /// session-configured provider/model default). Every model surface
     /// — picker, `/model <n>`, `/model <id>`, select_* — projects from
     /// this one build, so numbering and resolution never disagree.
-    pub(super) async fn current_route_catalog(&self) -> Vec<CatalogRoute> {
+    pub(in super::super) async fn current_route_catalog(&self) -> Vec<CatalogRoute> {
         let (committed_model, committed_provider) = {
             let committed = crate::tui_host::TurnHost::committed_route(self);
             (committed.model, self.committed_provider_id())
@@ -972,7 +986,7 @@ impl EngineTurnHost {
     /// to patch: the selection is held as an explicit pending route that
     /// the next admitted turn's session-create body commits, and this
     /// returns Ok with the pending marker set — never a false "set".
-    pub(super) async fn apply_route_selection(
+    pub(in super::super) async fn apply_route_selection(
         &self,
         model_id: &str,
         provider_id: Option<&str>,
@@ -997,7 +1011,7 @@ impl EngineTurnHost {
         Ok(())
     }
 
-    pub(super) async fn apply_route_selection_inner(
+    pub(in super::super) async fn apply_route_selection_inner(
         &self,
         model_id: &str,
         provider_id: Option<&str>,
@@ -1161,7 +1175,7 @@ impl EngineTurnHost {
     /// block for minutes on a cold worker) runs off the first turn's
     /// critical path. A no-op under explicit ServiceHost selection,
     /// which owns no such InlineHost lifecycle.
-    pub(super) fn spawn_context_warmup(&self) {
+    pub(in super::super) fn spawn_context_warmup(&self) {
         if crate::main_runtime::service_host_explicitly_selected() {
             let _ = self
                 .readiness_tx
@@ -1204,7 +1218,7 @@ impl EngineTurnHost {
     /// Resolve the feed connection only after explicit ServiceHost selection.
     /// Every feed consumer passes this gate, including startup navigation,
     /// maintenance, commands and history. Hold no lock across an await.
-    pub(super) async fn daemon_client(
+    pub(in super::super) async fn daemon_client(
         &self,
     ) -> Result<std::sync::Arc<super::super::DaemonSessionClient>, String> {
         if !crate::main_runtime::service_host_explicitly_selected() {
@@ -1232,7 +1246,7 @@ impl EngineTurnHost {
         Ok(client)
     }
 
-    pub(super) async fn execute_github_sign_in(&self, open_browser: bool) {
+    pub(in super::super) async fn execute_github_sign_in(&self, open_browser: bool) {
         let flow =
             match tokio::task::spawn_blocking(crate::github_signin::begin_device_sign_in).await {
                 Ok(Ok(flow)) => flow,
@@ -1279,7 +1293,7 @@ impl EngineTurnHost {
     }
 }
 
-pub(super) fn elapsed_since_epoch_ns(started_at_ns: u128) -> String {
+pub(in super::super) fn elapsed_since_epoch_ns(started_at_ns: u128) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
@@ -1291,7 +1305,7 @@ pub(super) fn elapsed_since_epoch_ns(started_at_ns: u128) -> String {
     }
 }
 
-pub(super) fn elapsed_since_created(created_at: &str) -> String {
+pub(in super::super) fn elapsed_since_created(created_at: &str) -> String {
     created_at
         .strip_prefix("unix:")
         .and_then(|value| value.parse::<u64>().ok())
@@ -1313,13 +1327,13 @@ pub(super) fn elapsed_since_created(created_at: &str) -> String {
 /// 5 s with +/- 25 percent jitter, so daemon discovery runs at most once
 /// per window instead of once per tick.
 #[derive(Default)]
-pub(super) struct TimelinePollBackoff {
-    pub(super) failures: u32,
-    pub(super) not_before: Option<std::time::Instant>,
+pub(in super::super) struct TimelinePollBackoff {
+    pub(in super::super) failures: u32,
+    pub(in super::super) not_before: Option<std::time::Instant>,
 }
 
 impl TimelinePollBackoff {
-    pub(super) fn note_failure(&mut self) {
+    pub(in super::super) fn note_failure(&mut self) {
         self.failures = self.failures.saturating_add(1);
         let exponent = (self.failures - 1).min(5);
         let base_ms = (200u64 << exponent).min(5_000);
@@ -1333,12 +1347,12 @@ impl TimelinePollBackoff {
             Some(std::time::Instant::now() + std::time::Duration::from_millis(delay_ms));
     }
 
-    pub(super) fn note_success(&mut self) {
+    pub(in super::super) fn note_success(&mut self) {
         self.failures = 0;
         self.not_before = None;
     }
 
-    pub(super) fn blocked(&self) -> bool {
+    pub(in super::super) fn blocked(&self) -> bool {
         self.not_before
             .is_some_and(|not_before| std::time::Instant::now() < not_before)
     }
@@ -1347,13 +1361,16 @@ impl TimelinePollBackoff {
 /// Run one slash command through the same dispatch as
 /// `TurnHost::execute_command` and return its output only on success.
 /// Nothing is printed.
-pub(super) async fn engine_host_slash_output(host: &EngineTurnHost, input: &str) -> Option<String> {
+pub(in super::super) async fn engine_host_slash_output(
+    host: &EngineTurnHost,
+    input: &str,
+) -> Option<String> {
     engine_host_slash_output_in(host, input, None).await
 }
 
 /// [`engine_host_slash_output`] with the folder the session's turns run
 /// in, for a plugin command run before the session is stored.
-pub(super) async fn engine_host_slash_output_in(
+pub(in super::super) async fn engine_host_slash_output_in(
     host: &EngineTurnHost,
     input: &str,
     workspace_root: Option<&str>,

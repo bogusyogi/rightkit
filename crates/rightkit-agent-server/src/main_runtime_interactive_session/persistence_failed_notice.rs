@@ -1,7 +1,7 @@
 use super::*;
 
 /// Clear system line for the live-only persistence latch event.
-pub(super) fn persistence_failed_notice(event: &serde_json::Value) -> String {
+pub(in super::super) fn persistence_failed_notice(event: &serde_json::Value) -> String {
     let reason = event
         .get("reason")
         .and_then(serde_json::Value::as_str)
@@ -14,9 +14,10 @@ pub(super) fn persistence_failed_notice(event: &serde_json::Value) -> String {
 
 /// ISO start time of the last turn this TUI started; the lower bound
 /// `/diff turn` passes to the run-changes store.
-pub(super) static LAST_TURN_START: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub(in super::super) static LAST_TURN_START: std::sync::Mutex<Option<String>> =
+    std::sync::Mutex::new(None);
 
-pub(in super::super) fn daemon_event_to_timeline_event(
+pub(in super::super::super) fn daemon_event_to_timeline_event(
     event: &serde_json::Value,
 ) -> Option<rightkit_terminal_ui::transcript::timeline::DaemonEvent> {
     use rightkit_terminal_ui::transcript::timeline::{
@@ -666,7 +667,7 @@ pub(in super::super) fn daemon_event_to_timeline_event(
 /// one batch, move such reasoning back ahead of the first answer event of
 /// its segment (a segment ends at a user message, tool call, or notice) so
 /// a replayed turn reads thought, then answer, as it happened.
-pub(super) fn reasoning_before_answer(
+pub(in super::super) fn reasoning_before_answer(
     events: Vec<rightkit_terminal_ui::transcript::timeline::DaemonEvent>,
 ) -> Vec<rightkit_terminal_ui::transcript::timeline::DaemonEvent> {
     use rightkit_terminal_ui::transcript::timeline::DaemonEvent;
@@ -701,7 +702,7 @@ pub(super) fn reasoning_before_answer(
 
 /// Preserve every durable sequence even when its event has no display text.
 /// A nonempty tool-only page is not end-of-history.
-pub(super) fn history_page_entries(
+pub(in super::super) fn history_page_entries(
     events: &[serde_json::Value],
 ) -> Vec<crate::tui_host::HistoryPageEntry> {
     events
@@ -716,7 +717,7 @@ pub(super) fn history_page_entries(
 /// Render one daemon event as a transcript display line, labelling its kind
 /// and clipping long text at a character (not byte) boundary. `None` for
 /// events with no renderable text.
-pub(super) fn agent_event_display_line(event: &serde_json::Value) -> Option<String> {
+pub(in super::super) fn agent_event_display_line(event: &serde_json::Value) -> Option<String> {
     let kind = event
         .get("$kind")
         .or_else(|| event.get("kind"))
@@ -756,12 +757,13 @@ pub(super) fn agent_event_display_line(event: &serde_json::Value) -> Option<Stri
 }
 
 /// Longest a live delta waits for the committed facts it is anchored to.
-pub(super) const LIVE_PROJECTION_HOLD: std::time::Duration = std::time::Duration::from_millis(100);
+pub(in super::super) const LIVE_PROJECTION_HOLD: std::time::Duration =
+    std::time::Duration::from_millis(100);
 
 /// Take the viewed session's deltas that are due out of `pending`; those of another session
 /// are dropped. `next` is the newest durable seq already shown: a delta anchored past it waits
 /// for those facts, so it renders after them, but never longer than the hold.
-pub(super) fn ready_projections(
+pub(in super::super) fn ready_projections(
     pending: &mut Vec<(std::time::Instant, serde_json::Value)>,
     session_id: &str,
     next: i64,
@@ -785,7 +787,7 @@ pub(super) fn ready_projections(
 
 /// Deny every approval, decline every question and stop on a plan that a turn raises after
 /// `seen`, and say so. For a turn whose cards nobody can see: it never ends.
-pub(super) async fn refuse_unseen_cards(
+pub(in super::super) async fn refuse_unseen_cards(
     host: &super::super::SessionExecutionHost,
     session_id: &str,
     mut seen: i64,
@@ -826,7 +828,7 @@ pub(super) async fn refuse_unseen_cards(
 /// Interleave live projections with committed facts. A projection carries
 /// the newest durable seq allocated when it was emitted, so it renders
 /// after the fact with that seq and before the next one.
-pub(super) fn merge_live_projections(
+pub(in super::super) fn merge_live_projections(
     durable: Vec<serde_json::Value>,
     live: Vec<serde_json::Value>,
 ) -> Vec<serde_json::Value> {
@@ -848,7 +850,7 @@ pub(super) fn merge_live_projections(
 
 /// The new last-seen cursor after consuming `events`: the highest sequence
 /// present, never moving backwards over an empty or seq-less batch.
-pub(super) fn advance_agent_cursor(current: i64, events: &[serde_json::Value]) -> i64 {
+pub(in super::super) fn advance_agent_cursor(current: i64, events: &[serde_json::Value]) -> i64 {
     events
         .iter()
         .map(daemon_event_seq_of)
@@ -858,7 +860,7 @@ pub(super) fn advance_agent_cursor(current: i64, events: &[serde_json::Value]) -
 /// Events strictly AFTER `cursor` — the increment a poll delivers, so a
 /// viewed agent's transcript is built cursor-first instead of replaying
 /// history from 0 every time.
-pub(super) fn fresh_agent_events(
+pub(in super::super) fn fresh_agent_events(
     events: &[serde_json::Value],
     cursor: i64,
 ) -> Vec<serde_json::Value> {
@@ -871,7 +873,7 @@ pub(super) fn fresh_agent_events(
 
 /// The newest `cap` events of `events`, order preserved. Bounded so one poll
 /// can never flood the view regardless of how much the worker produced.
-pub(super) fn newest_agent_events(
+pub(in super::super) fn newest_agent_events(
     events: &[serde_json::Value],
     cap: usize,
 ) -> Vec<&serde_json::Value> {
@@ -883,7 +885,7 @@ pub(super) fn newest_agent_events(
 /// tree. The daemon is the owner of state, model, and clocks; this only
 /// translates, never infers. `status` is `running|done|failed|cancelled`;
 /// `WaitingApproval` has no roster source today, so nothing fabricates it.
-pub(super) fn agent_node_from_roster(
+pub(in super::super) fn agent_node_from_roster(
     row: &serde_json::Value,
     sub_id: String,
 ) -> rightkit_terminal_ui::nav::AgentNode {
@@ -943,7 +945,7 @@ pub(super) fn agent_node_from_roster(
 /// Hard bound on agent-tree depth: the ancestor guard already terminates
 /// cyclic rosters, but a non-cyclic pathological hierarchy must also stay
 /// finite — deeper levels are simply not expanded.
-pub(super) const AGENT_TREE_MAX_DEPTH: usize = 16;
+pub(in super::super) const AGENT_TREE_MAX_DEPTH: usize = 16;
 
 /// Recursively fold a sub-agent's roster into its node so the TUI agent tree
 /// spans the full daemon hierarchy — for either host kind through the
@@ -952,7 +954,7 @@ pub(super) const AGENT_TREE_MAX_DEPTH: usize = 16;
 /// own descendant) terminates instead of recursing forever; depth is
 /// additionally capped by [`AGENT_TREE_MAX_DEPTH`]. The host is the owner
 /// of structure; this only reads and translates.
-pub(super) async fn build_agent_subtree(
+pub(in super::super) async fn build_agent_subtree(
     host: &super::super::SessionExecutionHost,
     sub_session_id: &str,
     seen: &mut Vec<String>,
@@ -1006,7 +1008,7 @@ impl EngineTurnHost {
     /// the OS keychain and never prints them (guarded by onboarding's own
     /// tests). Outcome reporting below only names provider/model/errors,
     /// never secrets.
-    pub(super) fn run_onboarding_inline(&self) {
+    pub(in super::super) fn run_onboarding_inline(&self) {
         use crate::main_runtime::onboarding::{
             detect_from_config_with_native_auth, load_current_config, run_onboarding,
             ConfigPersister, OnboardOutcome, PromptIo, RealReadinessRunner, TerminalIo,
@@ -1120,7 +1122,7 @@ impl EngineTurnHost {
 
     /// Take the exclusive tty with a bounded acknowledgement. A dead
     /// reader must degrade interaction rather than freezing TUI forever.
-    pub(super) fn pause_input(&self) {
+    pub(in super::super) fn pause_input(&self) {
         if let Ok(handle) = self.input_pause_handle.lock() {
             if let Some(pause) = handle.as_ref() {
                 if !pause.request_with_deadline(std::time::Duration::from_secs(2)) {
@@ -1140,7 +1142,7 @@ impl EngineTurnHost {
 
     /// Release the acknowledged pause; the TUI reader resumes on its next
     /// cycle.
-    pub(super) fn resume_input(&self) {
+    pub(in super::super) fn resume_input(&self) {
         if let Ok(handle) = self.input_pause_handle.lock() {
             if let Some(pause) = handle.as_ref() {
                 pause.resume();
@@ -1151,7 +1153,7 @@ impl EngineTurnHost {
 
 /// Picker row metadata from one session-list row: age from `updatedAt`,
 /// workspace short name from `workspaceRoot`, first-message `preview`.
-pub(super) fn session_picker_detail(
+pub(in super::super) fn session_picker_detail(
     row: &serde_json::Value,
     now_secs: i64,
 ) -> rightkit_terminal_ui::nav::SessionDetail {
@@ -1180,7 +1182,7 @@ pub(super) fn session_picker_detail(
 }
 
 /// Human age such as `3h ago`; `None` when the timestamp does not parse.
-pub(super) fn session_age_label(updated_at: &str, now_secs: i64) -> Option<String> {
+pub(in super::super) fn session_age_label(updated_at: &str, now_secs: i64) -> Option<String> {
     let then = rfc3339_utc_secs(updated_at)?;
     let delta = (now_secs - then).max(0);
     Some(match delta {
@@ -1193,7 +1195,7 @@ pub(super) fn session_age_label(updated_at: &str, now_secs: i64) -> Option<Strin
 
 /// Unix seconds for an RFC 3339 timestamp (optional fraction, then `Z` or a `+hh:mm`/`-hh:mm`
 /// offset); `None` when it does not parse.
-pub(super) fn rfc3339_utc_secs(ts: &str) -> Option<i64> {
+pub(in super::super) fn rfc3339_utc_secs(ts: &str) -> Option<i64> {
     rightkit_time::DateTime::parse_rfc3339(ts).map(|parsed| parsed.unix_seconds())
 }
 
@@ -1288,7 +1290,10 @@ mod session_view_tests {
 }
 
 impl EngineTurnHost {
-    pub(super) fn spawn_turn_inner(&self, prompt: String) -> tokio::task::JoinHandle<i32> {
+    pub(in super::super) fn spawn_turn_inner(
+        &self,
+        prompt: String,
+    ) -> tokio::task::JoinHandle<i32> {
         // 1C: a scoped turn admits only with a selected canonical
         // repository scope, and runs against THAT root — not the
         // process cwd. Refuse before any cancellation state is
@@ -1572,7 +1577,7 @@ impl EngineTurnHost {
         })
     }
 
-    pub(super) async fn execute_command_inner(&self, name: &str, rest: &str) -> bool {
+    pub(in super::super) async fn execute_command_inner(&self, name: &str, rest: &str) -> bool {
         if name == "login" || name == "logout" {
             if !matches!(rest.trim(), "github" | "github --open") {
                 self.enqueue_text("usage: /login github [--open] | /logout github");
@@ -1921,7 +1926,7 @@ impl EngineTurnHost {
         false
     }
 
-    pub(super) async fn refresh_nav_inner(
+    pub(in super::super) async fn refresh_nav_inner(
         &self,
         nav: &mut rightkit_terminal_ui::nav::NavView,
         turn_in_flight: bool,
@@ -2147,7 +2152,7 @@ impl EngineTurnHost {
         });
     }
 
-    pub(super) async fn switch_session_inner(
+    pub(in super::super) async fn switch_session_inner(
         &self,
         id: &rightkit_terminal_ui::nav::SessionId,
     ) -> Result<(), String> {

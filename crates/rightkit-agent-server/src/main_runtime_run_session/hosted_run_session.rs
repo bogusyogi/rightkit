@@ -4,7 +4,7 @@ use super::*;
 // file no longer contains an executable daemon-only run loop.
 #[path = "../main_runtime_run_session_service.rs"]
 mod main_runtime_run_session_service;
-pub(super) use main_runtime_run_session_service::*;
+pub(in super::super) use main_runtime_run_session_service::*;
 
 /// Wait before reopening the event stream: 250 ms, doubled for each further attempt.
 fn reconnect_delay(reconnects: u8) -> std::time::Duration {
@@ -14,7 +14,10 @@ fn reconnect_delay(reconnects: u8) -> std::time::Duration {
 /// Canonical Refactor-1 run path. Both InlineHost and ServiceHost enter the
 /// same prompt normalization, output projection, semantic event handling,
 /// resync, terminal disposition, and exit-code logic here.
-pub(super) async fn run_hosted(args: super::RunArgs, control: Arc<RunCancellation>) -> i32 {
+pub(in super::super) async fn run_hosted(
+    args: super::RunArgs,
+    control: Arc<RunCancellation>,
+) -> i32 {
     run_hosted_with(args, control, super::SessionExecutionHost::select_for_call).await
 }
 

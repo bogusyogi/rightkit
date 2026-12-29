@@ -2320,12 +2320,12 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
 
 /// How many events a transcript excerpt/poll renders at most: always the
 /// NEWEST window, never an unbounded dump.
-pub(super) const AGENT_TRANSCRIPT_WINDOW: usize = 40;
+pub(in super::super) const AGENT_TRANSCRIPT_WINDOW: usize = 40;
 
 /// Per-event text clip length for display lines.
-pub(super) const AGENT_EVENT_CLIP_CHARS: usize = 500;
+pub(in super::super) const AGENT_EVENT_CLIP_CHARS: usize = 500;
 
-pub(super) fn daemon_event_seq_of(event: &serde_json::Value) -> i64 {
+pub(in super::super) fn daemon_event_seq_of(event: &serde_json::Value) -> i64 {
     event
         .get("seq")
         .and_then(serde_json::Value::as_i64)
@@ -2336,7 +2336,7 @@ pub(super) fn daemon_event_seq_of(event: &serde_json::Value) -> i64 {
 /// remain explicit system entries rather than masquerading as assistant
 /// prose, so future daemon additions cannot silently flatten timeline
 /// semantics.
-pub(super) fn project_owned_interaction(
+pub(in super::super) fn project_owned_interaction(
     event: rightkit_terminal_ui::transcript::timeline::DaemonEvent,
     can_respond: bool,
 ) -> rightkit_terminal_ui::transcript::timeline::DaemonEvent {
@@ -2363,12 +2363,12 @@ pub(super) fn project_owned_interaction(
 }
 
 /// Set once the unpriced-model notice has been shown in the transcript (PROV-13).
-pub(super) static UNPRICED_MODEL_NOTED: std::sync::atomic::AtomicBool =
+pub(in super::super) static UNPRICED_MODEL_NOTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// One-line, user-facing notice for an UNEXPECTED prompt-cache break
 /// (expected ones are suppressed; the durable event and `/usage` keep them).
-pub(super) fn prompt_cache_break_notice(event: &serde_json::Value) -> String {
+pub(in super::super) fn prompt_cache_break_notice(event: &serde_json::Value) -> String {
     let lost = event
         .get("tokensLost")
         .and_then(serde_json::Value::as_i64)
@@ -2393,7 +2393,7 @@ pub(super) fn prompt_cache_break_notice(event: &serde_json::Value) -> String {
 }
 
 /// A hook that failed without blocking (`hookError`): one line naming the event and the cause.
-pub(super) fn hook_error_notice(event: &serde_json::Value) -> String {
+pub(in super::super) fn hook_error_notice(event: &serde_json::Value) -> String {
     let hook_event = event
         .get("hookEvent")
         .and_then(serde_json::Value::as_str)
