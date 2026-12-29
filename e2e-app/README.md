@@ -31,3 +31,5 @@ run & pass `--root e2e-app`. Pipe the output of
 Choose a new evidence directory outside the checkout. The worker verifies
 the private entry, engine & controller against their stored SHA-256 digests
 before opening a session. Missing or stale outputs block the run.
+Set `RKE2E_EVIDENCE` to an existing folder to keep the pictures of a passing run;
+without it only a failed run keeps them.
