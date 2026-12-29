@@ -10,6 +10,7 @@ exclude = [
   "crates/rightkit-tauri-shell/example-app",
   "desktop-app-template",
   "docs/gate-acceptance",
+  "e2e-app",
   "spikes",
 ]
 env = [
