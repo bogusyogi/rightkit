@@ -170,6 +170,12 @@ jobs:
             grep -qE '^error' "$file" || continue
             echo "== $(basename "$file")"; grep -A14 -E '^error' "$file" | head -400 || true
           done
+          # Cargo writes the test build's errors as JSON lines on standard output.
+          for file in "$dir"/*tests-build.out; do
+            [ -f "$file" ] || continue
+            echo "== $(basename "$file")"
+            jq -Rr 'fromjson? | select(.reason == "compiler-message" and .message.level == "error") | .message.rendered' "$file" | head -600 || true
+          done
           for file in "$dir"/*.out; do
             grep -qE '^test result: FAILED|^failures:' "$file" || continue
             echo "== $(basename "$file")"; sed -n '/^failures:/,$p' "$file" | head -300 || true
