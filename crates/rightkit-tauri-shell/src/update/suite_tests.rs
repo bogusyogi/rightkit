@@ -19,9 +19,7 @@ fn the_check_host_and_the_artifact_hosts_are_allowed_for_the_app() {
         "https://api.orthiclabs.com/v1/apps/coderight/releases/latest.json",
         "https://api.orthiclabs.com/v1/apps/coderight/releases/status.json",
         &format!("https://{GATED}/coderight/updates/windows/current/CodeRight_x64-setup.exe"),
-        &format!(
-            "https://{PUBLIC}/coderight/installers/windows/current/CodeRight_x64-setup.exe"
-        ),
+        &format!("https://{PUBLIC}/coderight/installers/windows/current/CodeRight_x64-setup.exe"),
     ] {
         assert!(hosts.allows(&url(allowed)), "{allowed}");
     }
@@ -162,8 +160,7 @@ fn release_status_without_a_url_or_with_a_disallowed_host_is_unsupported_and_nev
         "http://api.orthiclabs.com/v1/apps/viewright/releases/status.json",
         "https://evil.example/status.json",
     ] {
-        let (h, seen2) =
-            host(UpdatePolicy::new(hosts.clone()).release_status_url(url(refused)));
+        let (h, seen2) = host(UpdatePolicy::new(hosts.clone()).release_status_url(url(refused)));
         assert_eq!(h.release_status().unwrap_err(), unsupported, "{refused}");
         assert!(seen2.lock().unwrap().is_empty(), "{refused} was read");
     }
@@ -174,10 +171,7 @@ fn release_status_without_a_url_or_with_a_disallowed_host_is_unsupported_and_nev
 fn a_transport_without_release_status_fails_closed() {
     struct Plain;
     impl UpdateTransport for Plain {
-        fn check(
-            &self,
-            _: &RequestAuthorizer<'_>,
-        ) -> Result<Option<ReleaseInfo>, TransportError> {
+        fn check(&self, _: &RequestAuthorizer<'_>) -> Result<Option<ReleaseInfo>, TransportError> {
             Ok(None)
         }
         fn download(
@@ -188,10 +182,7 @@ fn a_transport_without_release_status_fails_closed() {
         ) -> Result<StagedArtifact, TransportError> {
             Err(TransportError::Failed)
         }
-        fn staged_identity(
-            &self,
-            _: &StagedArtifact,
-        ) -> Result<StagedIdentity, TransportError> {
+        fn staged_identity(&self, _: &StagedArtifact) -> Result<StagedIdentity, TransportError> {
             Err(TransportError::Failed)
         }
         fn install(&self, _: StagedArtifact) -> Result<(), TransportError> {

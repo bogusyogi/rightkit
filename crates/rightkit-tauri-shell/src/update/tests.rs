@@ -150,10 +150,7 @@ impl FakeTransport {
 struct Shared(Arc<FakeTransport>);
 
 impl UpdateTransport for Shared {
-    fn check(
-        &self,
-        auth: &RequestAuthorizer<'_>,
-    ) -> Result<Option<ReleaseInfo>, TransportError> {
+    fn check(&self, auth: &RequestAuthorizer<'_>) -> Result<Option<ReleaseInfo>, TransportError> {
         auth.authorize(&Url::parse("https://updates.example.com/latest.json").unwrap())
             .map_err(TransportError::Refused)?;
         Ok(self.0.release.lock().unwrap().clone())
@@ -194,10 +191,7 @@ impl UpdateTransport for Shared {
         })
     }
 
-    fn staged_identity(
-        &self,
-        _staged: &StagedArtifact,
-    ) -> Result<StagedIdentity, TransportError> {
+    fn staged_identity(&self, _staged: &StagedArtifact) -> Result<StagedIdentity, TransportError> {
         Ok(self.0.staged.lock().unwrap().clone())
     }
 
@@ -800,8 +794,7 @@ fn an_install_that_panics_ends_as_failed_and_a_new_check_works() {
         panic!("poison");
     }));
     assert!(poison.is_err());
-    let install =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| r.host.install(&id)));
+    let install = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| r.host.install(&id)));
     assert!(install.is_err());
     assert!(!r.host.install_completed());
     let status = r.host.status();

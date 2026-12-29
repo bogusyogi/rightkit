@@ -547,6 +547,10 @@ features = "engine-commands"
 
 [workspace.rightkit-tauri-shell]
 features = "app-lock,background-update,companion,crash,daemon-host,dictation,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-free,update-license,workspace-tools"
+[workspace.rightkit-tauri-daemon-bridge]
+features = "companion,daemon-host,daemon-stream,license,resident-attach"
+[workspace.rightkit-tauri-domain-bridges]
+features = "agent-room,cli-accounts"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 

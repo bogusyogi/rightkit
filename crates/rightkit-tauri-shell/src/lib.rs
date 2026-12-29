@@ -25,14 +25,14 @@ pub use rightkit_presence::presence;
 /// Cross-process wake-up signals (Darwin notifications, Windows named events) for a native companion
 /// (#867): `post`, `Watcher`, `Lease`, `LeaseMonitor`.
 pub use rightkit_signal as signal;
-#[cfg(feature = "agent-room")]
-pub use rightkit_tauri_domain_bridges::agent_room;
 pub use rightkit_tauri_daemon_bridge::b64;
+#[cfg(feature = "daemon-stream")]
+pub use rightkit_tauri_daemon_bridge::stream_transport_connect_command;
 pub use rightkit_tauri_daemon_bridge::{
     command_capabilities, competing_results_command, device_link_commands,
 };
-#[cfg(feature = "daemon-stream")]
-pub use rightkit_tauri_daemon_bridge::stream_transport_connect_command;
+#[cfg(feature = "agent-room")]
+pub use rightkit_tauri_domain_bridges::agent_room;
 #[cfg(feature = "background-update")]
 pub use rightkit_tauri_updater::background_update;
 #[cfg(feature = "background-update")]
