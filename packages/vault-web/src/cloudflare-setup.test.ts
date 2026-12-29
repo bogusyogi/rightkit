@@ -668,6 +668,7 @@ test("OAuth scopes omit offline_access and OAuth token is revoked on completion,
     removeItem: (k: string) => { storageMap.delete(k); },
   };
   const revoked: Array<{ token: string; clientId: string }> = [];
+  const signals: Array<AbortSignal | null | undefined> = [];
   let failSubdomain = false;
   let navigatedUrl = "";
 
@@ -679,6 +680,7 @@ test("OAuth scopes omit offline_access and OAuth token is revoked on completion,
     }
     if (url === "https://dash.cloudflare.com/oauth2/revoke") {
       const params = new URLSearchParams(String(init?.body ?? ""));
+      signals.push(init?.signal);
       revoked.push({ token: params.get("token") ?? "", clientId: params.get("client_id") ?? "" });
       return new Response("", { status: 200 });
     }
@@ -709,7 +711,8 @@ test("OAuth scopes omit offline_access and OAuth token is revoked on completion,
     throw new Error(`unexpected fetch ${method} ${url}`);
   };
 
-  const makeSetup = () => createCloudflareSetup({
+  const makeSetup = (prepareOwnerClaim?: () => Promise<typeof OWNER_CLAIM>) => createCloudflareSetup({
+    ...(prepareOwnerClaim ? { prepareOwnerClaim } : {}),
     oauthClientId: "test-oauth-client",
     redirectUri: "https://example.test/setup",
     appId: "app",
@@ -762,4 +765,19 @@ test("OAuth scopes omit offline_access and OAuth token is revoked on completion,
   assert.equal(s4.getState().authMethod, "token");
   await s4.provisionAndClaim(OWNER_CLAIM);
   assert.equal(revoked.length, 0);
+
+  // 5. With prepareOwnerClaim, a failure on either side of the hand-over revokes the token once.
+  for (const prepare of [async () => OWNER_CLAIM, async () => { throw new Error("no owner key"); }]) {
+    revoked.length = 0;
+    failSubdomain = true;
+    const s5 = makeSetup(prepare);
+    await s5.connect();
+    const state5 = new URL(navigatedUrl).searchParams.get("state")!;
+    await s5.finishCallback(`https://example.test/setup?code=code5&state=${state5}`);
+    assert.equal(s5.getState().step, "failed");
+    assert.equal(revoked.length, 1);
+  }
+
+  // A revocation that Cloudflare never answers must not hold up setup, so each one can time out.
+  assert.ok(signals.length > 0 && signals.every((signal) => signal instanceof AbortSignal));
 });

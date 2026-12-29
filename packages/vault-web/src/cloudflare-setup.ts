@@ -21,6 +21,8 @@ const CF_AUTHORIZE_URL = "https://dash.cloudflare.com/oauth2/auth";
 const CF_TOKEN_URL = "https://dash.cloudflare.com/oauth2/token";
 const CF_REVOKE_URL = "https://dash.cloudflare.com/oauth2/revoke";
 const CF_TOKEN_TEMPLATE_BASE = "https://dash.cloudflare.com/profile/api-tokens";
+/** Setup waits this long for Cloudflare to take a token back, then goes on. */
+const REVOKE_TIMEOUT_MS = 5_000;
 const PKCE_STORAGE_KEY = "rk.cf_setup.pkce.v1";
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 
@@ -321,6 +323,7 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
           client_id: options.oauthClientId,
         }).toString(),
         redirect: "error",
+        signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
       });
     } catch {
       // Best-effort revocation: never fail an already-finished setup or leak token details.
@@ -701,14 +704,16 @@ export function createCloudflareSetup(options: CloudflareSetupOptions): Cloudfla
     account: CloudflareAccountChoice,
   ): Promise<void> {
     if (options.prepareOwnerClaim) {
+      let handedOver = false; // provisionAccount revokes the token itself
       try {
         const ownerClaim = await options.prepareOwnerClaim();
+        handedOver = true;
         await provisionAccount(token, method, account, ownerClaim);
       } catch (err) {
         pendingToken = null;
         pendingAuthMethod = null;
         selectedAccount = null;
-        await revokeOAuthToken(token, method);
+        if (!handedOver) await revokeOAuthToken(token, method);
         if (state.getState().step !== "failed") {
           state.set({
             step: "failed",
