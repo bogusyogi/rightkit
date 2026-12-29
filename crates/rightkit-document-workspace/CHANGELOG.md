@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Requires `rightkit-pdf` 0.5.0, which is split into `rightkit-pdf-core`. (bogusyogi/rightkit#2960)
+
 ## 0.5.1
 
 - Fixed `folder_search` to stream match spans directly without accumulating full-line match vectors, stopping at the remaining budget plus one lookahead and checking cancellation periodically within a line.
