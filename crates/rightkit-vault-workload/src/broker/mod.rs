@@ -432,8 +432,8 @@ fn pair_principals(
         }
         let paired = local(commands, "vault.agent.pair", Value::Object(params))?;
         let id = text_of(&paired, "principal_id").ok_or("the pairing did not name the agent")?;
-        let token = text_of(&paired, "principal_token")
-            .map(|t| AgentSecret(Zeroizing::new(t.to_string())));
+        let token =
+            text_of(&paired, "principal_token").map(|t| AgentSecret(Zeroizing::new(t.to_string())));
         ids.push((id.to_string(), token));
     }
     Ok(ids)
