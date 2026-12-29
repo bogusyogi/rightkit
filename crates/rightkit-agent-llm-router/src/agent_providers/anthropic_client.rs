@@ -647,8 +647,8 @@ impl AnthropicCompatClient {
             }) => {
                 let partial = CompletedTurn {
                     text: partial_text,
-                    reasoning: partial_reasoning,
-                    tool_calls: partial_tool_calls,
+                    reasoning: partial_reasoning.map(Into::into),
+                    tool_calls: partial_tool_calls.into_vec(),
                     prompt_tokens,
                     completion_tokens,
                     cache_read_tokens,

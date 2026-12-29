@@ -271,8 +271,8 @@ pub fn incomplete_output_error(
 ) -> ProviderError {
     ProviderError::IncompleteOutput {
         partial_text: turn.text.clone(),
-        partial_reasoning: turn.reasoning.clone(),
-        partial_tool_calls: turn.tool_calls.clone(),
+        partial_reasoning: turn.reasoning.clone().map(Into::into),
+        partial_tool_calls: turn.tool_calls.clone().into(),
         prompt_tokens: turn.prompt_tokens,
         completion_tokens: turn.completion_tokens,
         cache_read_tokens: turn.cache_read_tokens,
@@ -282,7 +282,7 @@ pub fn incomplete_output_error(
             .clone()
             .unwrap_or_else(|| "output_limit".into()),
         continuation_attempted,
-        continuation_error,
+        continuation_error: continuation_error.map(Into::into),
     }
 }
 

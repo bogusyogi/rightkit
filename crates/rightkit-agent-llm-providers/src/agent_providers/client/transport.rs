@@ -693,8 +693,8 @@ impl OpenAiCompatClient {
             }) => {
                 let partial = CompletedTurn {
                     text: partial_text,
-                    reasoning: partial_reasoning,
-                    tool_calls: partial_tool_calls,
+                    reasoning: partial_reasoning.map(Into::into),
+                    tool_calls: partial_tool_calls.into_vec(),
                     prompt_tokens,
                     completion_tokens,
                     cache_read_tokens,
@@ -867,7 +867,7 @@ impl OpenAiCompatClient {
             let prepared = prepare_actual_chat_request(self, &body, metadata, continuation)?;
             let url = format!("{}/codex/responses", self.base_url().trim_end_matches('/'));
             let mut physical = crate::agent_providers::transport::PhysicalAttemptCounter::default();
-            let physical_attempt = physical.next();
+            let physical_attempt = physical.advance();
             let result = self
                 .send_request(
                     with_headers(
@@ -1207,7 +1207,7 @@ impl OpenAiCompatClient {
         let mut connection_attempt = 0u32;
         let mut physical = crate::agent_providers::transport::PhysicalAttemptCounter::default();
         let resp = loop {
-            let physical_attempt = physical.next();
+            let physical_attempt = physical.advance();
             let result = self
                 .send_request(
                     self.request_builder(&url)
@@ -1370,8 +1370,10 @@ impl OpenAiCompatClient {
                         }
                         return Err(ProviderError::IncompleteOutput {
                             partial_text: accum.text,
-                            partial_reasoning: Some(accum.reasoning).filter(|r| !r.is_empty()),
-                            partial_tool_calls: Vec::new(),
+                            partial_reasoning: Some(accum.reasoning)
+                                .filter(|r| !r.is_empty())
+                                .map(Into::into),
+                            partial_tool_calls: Box::default(),
                             prompt_tokens: accum.prompt_tokens,
                             completion_tokens: accum.completion_tokens,
                             cache_read_tokens: accum.cache_read_tokens,
@@ -1555,7 +1557,7 @@ impl OpenAiCompatClient {
         // chat/Anthropic ladders, or an authorized federated request leaves no
         // provider-boundary evidence row.
         let mut physical = crate::agent_providers::transport::PhysicalAttemptCounter::default();
-        let physical_attempt = physical.next();
+        let physical_attempt = physical.advance();
         let result = self
             .send_request(
                 with_headers(

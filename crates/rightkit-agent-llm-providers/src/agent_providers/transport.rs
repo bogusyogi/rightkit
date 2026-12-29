@@ -158,7 +158,7 @@ pub struct PhysicalAttemptCounter(u32);
 
 impl PhysicalAttemptCounter {
     #[doc(hidden)]
-    pub fn next(&mut self) -> u32 {
+    pub fn advance(&mut self) -> u32 {
         self.0 = self
             .0
             .checked_add(1)
@@ -195,7 +195,7 @@ pub async fn send_observed_stream_request_with_retry(
     // credit is exhausted) is the exception: it is surfaced as `QuotaExceeded` at once, since the
     // same account cannot succeed.
     loop {
-        let attempt = physical.next();
+        let attempt = physical.advance();
         let result = crate::agent_providers::http::send(http, build()).await;
         observer(observe_stream_establishment_attempt(
             prepared,
@@ -489,15 +489,15 @@ pub enum ProviderError {
     #[error("provider output incomplete ({finish_reason}); continuation_attempted={continuation_attempted}")]
     IncompleteOutput {
         partial_text: String,
-        partial_reasoning: Option<String>,
-        partial_tool_calls: Vec<ToolCall>,
+        partial_reasoning: Option<Box<str>>,
+        partial_tool_calls: Box<[ToolCall]>,
         prompt_tokens: u32,
         completion_tokens: u32,
         cache_read_tokens: u32,
         cache_creation_tokens: u32,
         finish_reason: String,
         continuation_attempted: bool,
-        continuation_error: Option<String>,
+        continuation_error: Option<Box<str>>,
     },
 }
 
