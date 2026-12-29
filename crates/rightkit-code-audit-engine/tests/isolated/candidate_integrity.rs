@@ -1,5 +1,3 @@
-use crate::isolated_path;
-
 use std::{
     collections::BTreeMap,
     fs,

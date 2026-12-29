@@ -1,6 +1,5 @@
 //! The `code.*` providers source their own evidence from the frozen
 //! denominator. No test here depends on any external tool being installed.
-use crate::isolated_path;
 
 use rightkit_code_audit_engine::{
     native_providers::code::{evidence::EvidenceLimits, ProviderExecutorAdapter},

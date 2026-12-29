@@ -4,8 +4,6 @@
 //! fixtures; no process runs and no installed-behavior or production
 //! qualification is claimed. Root owns execution & verification.
 
-use crate::isolated_path;
-
 use rightkit_code_audit_engine::{
     artifact_evidence::{EvidenceOutcome, ImportKind, ImportedEvidenceRecord, RetainedArtifact},
     native_providers::code::{

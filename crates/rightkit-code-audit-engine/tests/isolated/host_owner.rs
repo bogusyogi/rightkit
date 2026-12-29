@@ -3,8 +3,6 @@
 //! not run it). Confinement tests are macOS-only (Seatbelt).
 #![cfg(unix)]
 
-use crate::isolated_path;
-
 use std::{
     fs,
     os::unix::fs::PermissionsExt,

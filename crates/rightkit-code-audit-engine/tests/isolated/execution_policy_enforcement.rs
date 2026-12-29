@@ -2,8 +2,6 @@
 //! concurrency-key limits, bounded retry, breakers, frozen fallbacks with
 //! declared proof equivalence, least context, and proof-state serde compat.
 
-use crate::isolated_path;
-
 use std::{
     collections::BTreeMap,
     fs,

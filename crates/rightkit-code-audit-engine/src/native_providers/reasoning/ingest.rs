@@ -48,8 +48,12 @@ pub(super) use ingest_part1::expected_request_id;
 use ingest_part1::{
     array_field, parse_packet, part_packet_files, string_field, string_list, verify_review_binding,
 };
+#[cfg(test)]
+use ingest_part1::{ensure_variant_anchor_in_scope, packet_coverage};
 pub use ingest_part1::{ingest_lens_result, IngestedLens};
 mod ingest_part2;
+#[cfg(test)]
+use ingest_part2::merge_parts;
 use ingest_part2::{
     breadth_drafts, bundle_share_bp, draft_readiness_gap, load_receipts, part_index,
     stage_readiness_gap, tier_rank, work_readiness_gap, SeatDraft,
@@ -67,6 +71,13 @@ pub(crate) use ingest_part2::{
 };
 mod ingest_part3;
 pub(crate) use ingest_part3::validate_runtime_prerequisites;
+#[cfg(test)]
+use ingest_part3::{
+    derive_provider_scope, provider_ids_in_plan_order, reject_provider_universe_execution_plan,
+    set_derived_provider_coverage, unique_visual_result_index,
+    verify_precompile_provider_selection, verify_provider_universe_binding,
+    visual_result_index_for_unbound_plan,
+};
 pub use ingest_part3::{
     frozen_reasoning_basis, lens_coverage_claims, recompute_run, write_lens_dispatch,
     write_lens_packets,

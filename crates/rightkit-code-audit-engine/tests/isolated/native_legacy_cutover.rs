@@ -3,8 +3,6 @@
 //! These tests exercise the exact registry route and the filesystem-owned
 //! implementations.  They do not invoke Node, a shell, or a project tool.
 
-use crate::isolated_path;
-
 use std::{
     collections::BTreeMap,
     fs,

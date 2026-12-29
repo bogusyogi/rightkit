@@ -2,8 +2,6 @@
 //! engine. The engine is driven through the ambient run (the seam the CLI uses)
 //! so library callers without a run directory stay unaffected.
 
-use crate::isolated_path;
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

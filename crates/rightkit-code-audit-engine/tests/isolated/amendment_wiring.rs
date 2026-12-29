@@ -2,8 +2,6 @@
 //! ledger paths: generation chains verify, forgeries are refused, follow-up
 //! generations are signed with the parent key, and the ledger is required.
 
-use crate::isolated_path;
-
 use std::collections::BTreeMap;
 
 use rightkit_code_audit_engine::amendment::{

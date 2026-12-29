@@ -1,8 +1,6 @@
 //! The architecture-family providers self-source their input from the frozen
 //! denominator when the host injects none, and keep host input authoritative.
 
-use crate::isolated_path;
-
 use rightkit_code_audit_engine::{
     execute, native_providers::availability::unavailable_reason, AuditPlan, AuditProvider,
     FilesystemInventorySource, FrozenPlan, InventoryEnvelope, InventorySource,

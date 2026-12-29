@@ -2,8 +2,6 @@
 //! rather than failed, a clean verdict is reachable, and reasoning lenses are
 //! counted separately from deterministic lens tags (`pending-host` work).
 
-use crate::isolated_path;
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

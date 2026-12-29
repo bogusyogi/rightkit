@@ -3,8 +3,6 @@
 //! MAC-verified receipts, and every finding needs a verbatim code anchor that
 //! matches the file bytes at the frozen revision.
 
-use crate::isolated_path;
-
 use std::{
     collections::BTreeMap,
     fs,
@@ -28,8 +26,6 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-use crate::budget;
-use crate::negative;
 use crate::receipts;
 use receipts::authenticate;
 
