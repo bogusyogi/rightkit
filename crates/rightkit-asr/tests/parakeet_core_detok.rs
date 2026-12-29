@@ -66,19 +66,62 @@ fn ios_legacy_mode_does_not_secretly_add_at60_repair() {
 }
 
 #[test]
-fn um_is_a_word_unless_the_speech_is_known_to_be_english() {
-    let pieces: Vec<DecodedPiece> = ["\u{2581}uh", "\u{2581}um", "\u{2581}fünf", "\u{2581}Um", "."]
-        .iter()
-        .enumerate()
-        .map(|(i, piece)| DecodedPiece {
-            token_id: i,
-            piece: (*piece).into(),
-            start: i as f32,
-            end: i as f32 + 1.0,
-        })
-        .collect();
-    let timed = assemble_timed_pieces(&pieces, DetokPolicy::canonical_rust());
-    assert_eq!(timed.text, "um fünf Um.");
+fn um_is_a_filler_unless_the_speech_is_known_to_be_non_english() {
+    let decoded = |words: &[&str]| -> Vec<DecodedPiece> {
+        words
+            .iter()
+            .enumerate()
+            .map(|(i, piece)| DecodedPiece {
+                token_id: i,
+                piece: (*piece).into(),
+                start: i as f32,
+                end: i as f32 + 1.0,
+            })
+            .collect()
+    };
+    let english = DetokPolicy::canonical_rust();
+    let other = DetokPolicy {
+        keep_um: true,
+        ..english
+    };
+
+    let and_um = decoded(&["\u{2581}and", "\u{2581}um", "\u{2581}then"]);
+    assert_eq!(assemble_timed_pieces(&and_um, english).text, "and then");
+    let hello = decoded(&["\u{2581}Um", ",", "\u{2581}hello"]);
+    assert_eq!(assemble_timed_pieces(&hello, english).text, "hello");
+
+    let german = decoded(&[
+        "\u{2581}Ich",
+        "\u{2581}uh",
+        "\u{2581}treffe",
+        "\u{2581}dich",
+        "\u{2581}um",
+        "\u{2581}fünf",
+    ]);
+    assert_eq!(
+        assemble_timed_pieces(&german, other).text,
+        "Ich treffe dich um fünf"
+    );
+    assert_eq!(
+        assemble_timed_pieces(&german, english).text,
+        "Ich treffe dich fünf"
+    );
+
+    let declared = |code| english.for_language(code);
+    assert_eq!(
+        assemble_timed_pieces(&german, declared(Some("de"))).text,
+        "Ich treffe dich um fünf"
+    );
+    assert_eq!(
+        assemble_timed_pieces(&german, declared(Some("pt-BR"))).text,
+        "Ich treffe dich um fünf"
+    );
+    for unknown_or_english in [None, Some(""), Some("en"), Some("EN-us")] {
+        assert_eq!(
+            assemble_timed_pieces(&german, declared(unknown_or_english)).text,
+            "Ich treffe dich fünf"
+        );
+    }
 
     assert_eq!(strip_mandatory_fillers_text("uh um homem"), "um homem");
     assert_eq!(strip_mandatory_fillers_text_for("Uh, um, hello", false), "um, hello");
