@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.14
+
+- The embedded catalog lists the crates split out of `rightkit-agent-coding-tools`.
+
 ## 0.4.13
 
 - Added `tests/fixtures/appkit-autorelease/**` to package `include` so packaged unit tests carry the fixtures embedded by `src/autorelease.rs`.

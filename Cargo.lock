@@ -14472,7 +14472,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",

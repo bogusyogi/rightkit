@@ -1,6 +1,8 @@
 //! The `Tool` trait, `ToolContext` and the state the coding tools share (workspace file service, sandbox, process records).
 //!
 //! Part of `rightkit-agent-coding-tools`, which re-exports everything here; use that crate.
+// Waived crate-wide by the crate this one was split from; its error types are part of the public API.
+#![allow(clippy::result_large_err)]
 
 // Once-per-process host options (see `shell/host_options.rs` and `tool_options.rs`): a bool that is
 // `false` until the host sets it, set at most once, the first call winning.
