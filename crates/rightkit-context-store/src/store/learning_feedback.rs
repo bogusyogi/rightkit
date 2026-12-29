@@ -1511,7 +1511,7 @@ impl MemoryStore {
             &content_hash(&format!("{subject_id}:{}:{effective_at}", replacement.id))[..32]
         );
         let event = MemoryLifecycleEventV1::superseded(crate::store::SupersededArgs {
-            event_id: event_id.clone().into(),
+            event_id: event_id.clone(),
             subject_id: subject_id.into(),
             replacement_id: (&replacement.id).into(),
             scope_id: (&replacement.scope_id).into(),

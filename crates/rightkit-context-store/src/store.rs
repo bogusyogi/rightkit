@@ -511,8 +511,8 @@ impl VerifiedMemoryActor {
             return Err("verified actor fields contain invalid tokens".into());
         }
         Ok(Self {
-            actor: actor.into(),
-            authority: authority.into(),
+            actor,
+            authority,
             origin: origin.into(),
             session_id: session_id.into(),
             trace_id: trace_id.into(),
@@ -594,16 +594,16 @@ impl MemoryLifecycleEventV1 {
             origin_event_uid,
         } = args;
         Self {
-            event_id: event_id.into(),
+            event_id,
             kind: MemoryLifecycleKind::Superseded,
-            subject_id: subject_id.into(),
-            replacement_id: replacement_id.into(),
-            scope_id: scope_id.into(),
+            subject_id,
+            replacement_id,
+            scope_id,
             effective_at_ms,
-            actor: actor.into(),
-            authority: authority.into(),
-            reason_ref: reason_ref.into(),
-            origin_event_uid: origin_event_uid.into(),
+            actor,
+            authority,
+            reason_ref,
+            origin_event_uid,
         }
     }
 }

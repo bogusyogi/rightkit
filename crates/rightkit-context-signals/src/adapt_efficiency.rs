@@ -220,7 +220,7 @@ fn coverage(args: CoverageArgs<'_>) -> DetectorCoverageV1 {
         missing_fields,
         findings,
         qualified_metrics,
-        honesty_limit: honesty_limit.into(),
+        honesty_limit,
     }
 }
 
