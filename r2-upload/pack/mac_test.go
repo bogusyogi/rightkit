@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	r2upload "github.com/bogusyogi/rightkit/r2-upload"
 	"github.com/bogusyogi/rightkit/r2-upload/sign"
 )
 
@@ -198,5 +199,28 @@ func TestPackagesAnAppWithoutUpdates(t *testing.T) {
 	}
 	if got := namesIn(t, job.Out); len(got) != 2 || filepath.Ext(got[0]) != ".dmg" || got[1] != "release-manifest.json" {
 		t.Errorf("the package holds %v", got)
+	}
+}
+
+func TestUnsignedImageSaysSoAndIsNeverUploaded(t *testing.T) {
+	job, _ := sample(t, "")
+	before := treeOf(t, job.App)
+	if err := job.UnsignedImage(); err != nil {
+		t.Fatal(err)
+	}
+	if treeOf(t, job.App) != before {
+		t.Error("the built app was changed")
+	}
+	names := namesIn(t, job.Out)
+	if len(names) != 2 || !strings.HasSuffix(names[0], "-unsigned.dmg") || names[1] != "release-manifest.json" {
+		t.Fatalf("made %v", names)
+	}
+	if out, err := exec.Command("/usr/bin/hdiutil", "verify", filepath.Join(job.Out, names[0])).CombinedOutput(); err != nil {
+		t.Fatalf("hdiutil verify: %s", out)
+	}
+	for _, tier := range []r2upload.Tier{r2upload.Patch, r2upload.Update} {
+		if _, err := r2upload.NewPlan(job.Out, tier, "", ""); err == nil || !strings.Contains(err.Error(), "unsigned") {
+			t.Errorf("%s: %v", tier, err)
+		}
 	}
 }
