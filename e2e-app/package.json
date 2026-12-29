@@ -13,8 +13,6 @@
     "typecheck": "tsc --noEmit",
     "brand:sync": "rightkit-theme generate assets/brand/brand.json --out src/brand.css --format tailwind",
     "brand:check": "rightkit-theme generate assets/brand/brand.json --out src/brand.css --format tailwind --check",
-    "test": "pnpm run test:e2e",
-    "test:e2e": "pnpm run build && rightkit-qa journeys run",
     "probes": "rke2e-engine probe all"
   },
   "dependencies": {
@@ -47,8 +45,6 @@
     "@rightkit/hooks": "link:../packages/hooks",
     "@rightkit/issues-tracker": "link:../packages/issues-tracker",
     "@rightkit/outdated": "link:../packages/outdated",
-    "@rightkit/qa": "link:../packages/qa",
-    "@rightkit/qa-chrome": "link:../packages/qa-chrome",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/cli": "^2.13.1",
     "@types/react": "^19.3.0",

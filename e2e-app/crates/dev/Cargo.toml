@@ -1,0 +1,15 @@
+[package]
+name = "rke2e-dev"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+publish = false
+
+[dependencies]
+rke2e = { path = "../../src-tauri", features = ["custom-protocol"] }
+rke2e-protocol = { path = "../protocol" }
+rightkit-qa-host = { path = "../../../crates/rightkit-qa-host", version = "0.4.0" }
+rightkit-daemon = { path = "../../../crates/rightkit-daemon" }
+rightkit-tauri-shell = { path = "../../../crates/rightkit-tauri-shell" }
+rightkit-credentials = { path = "../../../crates/rightkit-credentials" }
+tauri = { version = "2" }

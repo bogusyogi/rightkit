@@ -10,7 +10,6 @@ exclude = [
   "crates/rightkit-tauri-shell/example-app",
   "desktop-app-template",
   "docs/gate-acceptance",
-  "e2e-app",
   "spikes",
 ]
 env = [
@@ -256,7 +255,7 @@ extra_build = [
   "cargo build -p rightkit-agent-tools --locked --release --features demo",
   { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 -run ^TestDemo ./programs/rightctl -args \"$GATE_TARGET_DIR\"" },
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 -run TestDemo ./programs/rightctl -args \"%GATE_TARGET_DIR%\"" },
-  "cargo build -p rightkit-agent-tools --locked --release",
+  { cmd = "cargo build -p rightkit-agent-tools --locked --release --features file-commands,grants-sqlite,rightkit-db/bundled", outputs = ["release/right-ctl{exe}"] },
 ]
 extra_tests = [
   { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 -run ^TestDefault ./programs/rightctl -args \"$GATE_TARGET_DIR\"" },
@@ -1503,3 +1502,36 @@ workspace = "qa-owner-go"
 systems = ["macos"]
 cmd = "python3 -B qa/go/measure/test_resources.py"
 reads = ["qa/go/measure"]
+
+# RkE2E is an unpublished fixture. Its dev entry and journey executable are
+# stored for the Go runner; the shipped shell has no QA feature.
+[workspace.e2e-app-node]
+dir = "e2e-app"
+kind = "node"
+extra_reads = ["packages", "e2e-app/package.json", "e2e-app/pnpm-lock.yaml", "e2e-app/pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["e2e-app/package.json", "e2e-app/pnpm-lock.yaml", "e2e-app/pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck"]
+
+[workspace.e2e-app]
+dir = "e2e-app"
+kind = "cargo"
+systems = ["macos", "windows"]
+extra_reads = ["e2e-app", "packages"]
+build = [
+  { cmd = "pnpm exec vite build", reads = ["e2e-app", "packages"] },
+  { cmd = "cargo build --locked -p rke2e-dev -p rke2e-engine", outputs = ["debug/rke2e-dev{exe}", "debug/rke2e-engine{exe}"] },
+]
+tests = ["cargo test --locked -p rke2e-protocol -p rke2e-engine -p rke2e"]
+
+[workspace.e2e-app-qa]
+dir = "e2e-app/qa/go"
+kind = "go"
+toolchain = "go1.27.5"
+systems = ["macos", "windows"]
+extra_reads = ["qa/go", "e2e-app/journeys.toml"]
+build = [
+  { cmd = "go build ./..." },
+  { systems = ["macos"], cmd = "go test -c -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/rke2e-journeys\" .", outputs = ["rke2e-journeys{exe}"] },
+  { systems = ["windows"], cmd = "go test -c -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\rke2e-journeys.exe\" .", outputs = ["rke2e-journeys{exe}"] },
+]
+tests = ["go vet ./...", "go test ./..."]
