@@ -36,6 +36,8 @@ func safeBlockedReason(message string) string {
 	return ""
 }
 
+// reconcile reads what each selected test reported. With an incomplete stream it returns no outcomes. When every test reported but the
+// program then failed, as in its clean-up, it returns the outcomes and an error: the tests keep theirs and the program does not pass.
 func reconcile(data []byte, selected []string, runErr error) (map[string]TestOutcome, error) {
 	invalid := errors.New("missing, repeated, unexpected or incomplete Go test event")
 	if len(selected) == 0 || !bytes.HasSuffix(data, []byte("\n")) {
@@ -125,8 +127,9 @@ func reconcile(data []byte, selected []string, runErr error) (map[string]TestOut
 		return nil, invalid
 	}
 	var exit *exec.ExitError
+	var outside error
 	if (failed && (!errors.As(runErr, &exit) || exit.ExitCode() != 1)) || (!failed && runErr != nil) || bytes.Contains(data, []byte("panic: ")) {
-		return nil, errors.New("program failed outside its named assertions or during cleanup")
+		outside = errors.New("program failed outside its named assertions or during cleanup")
 	}
 	result := map[string]TestOutcome{}
 	for test, section := range sections {
@@ -144,5 +147,5 @@ func reconcile(data []byte, selected []string, runErr error) (map[string]TestOut
 		}
 		result[test] = TestOutcome{Test: test, Status: status, Reason: reason}
 	}
-	return result, nil
+	return result, outside
 }

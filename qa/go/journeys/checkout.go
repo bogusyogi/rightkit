@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 // A stored program can only attest to its own sources. Check the checkout,
 // including tracked worktree changes and files not yet known to Git. Nothing
 // is staged, fetched, built or overwritten. Keep the report outside the app.
-func checkCheckout(root, stored string, record gateoutput.Record) error {
+func checkCheckout(root string, stored []string, record gateoutput.Record) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	git := func(args ...string) ([]byte, error) {
@@ -55,16 +56,23 @@ func checkCheckout(root, stored string, record gateoutput.Record) error {
 	if err != nil {
 		return bad
 	}
-	allowed, err := filepath.Abs(stored)
-	if err != nil {
-		return bad
+	var allowed []string
+	for _, file := range stored {
+		if file == "-" {
+			continue
+		}
+		p, err := filepath.Abs(file)
+		if err != nil {
+			return bad
+		}
+		allowed = append(allowed, p)
 	}
 	for _, f := range bytes.Split(files, []byte{0}) {
 		if len(f) == 0 {
 			continue
 		}
 		p, err := filepath.Abs(filepath.Join(root, filepath.FromSlash(string(f))))
-		if err != nil || stored == "-" || allowed != p {
+		if err != nil || !slices.Contains(allowed, p) {
 			return bad
 		}
 	}

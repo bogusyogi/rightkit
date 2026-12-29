@@ -772,7 +772,21 @@ package = [
 dir = "packages/agent-ui-core"
 kind = "node"
 # Its tests compare the daemon client, events and sandbox switches with these sources outside the package.
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "crates/rightkit-agent-server", "crates/rightkit-agent-engine-protocol", "crates/rightkit-agent-coding-tools", "packages/agent-ui-web/src"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+  "crates/rightkit-agent-server/data/option-gated-routes.json",
+  "crates/rightkit-agent-server/src/api_contract.rs",
+  "crates/rightkit-agent-server/src/api_contract",
+  "crates/rightkit-agent-server/src/api_session_config_messages_title.rs",
+  "crates/rightkit-agent-server/src/api_sessions/lifecycle.rs",
+  "crates/rightkit-agent-engine-protocol/src/event/protocol_event.rs",
+  "crates/rightkit-agent-coding-tools/src/background_shell.rs",
+  "crates/rightkit-agent-coding-tools/src/background_shell",
+  "crates/rightkit-agent-coding-tools/src/repl_tool.rs",
+  "crates/rightkit-agent-coding-tools/src/repl_tool",
+  "crates/rightkit-agent-coding-tools/src/shell.rs",
+  "crates/rightkit-agent-coding-tools/src/shell",
+  "packages/agent-ui-web/src/contexts/sessionEventFormat.ts",
+]
 setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
   # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
