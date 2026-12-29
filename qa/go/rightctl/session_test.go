@@ -43,9 +43,9 @@ func TestMain(m *testing.M) {
 // journey keeps what a journey says and how it ended, instead of ending this test.
 type journey struct {
 	testing.TB
-	said   strings.Builder
-	failed bool
-	atEnd  []func()
+	said            strings.Builder
+	failed, skipped bool
+	atEnd           []func()
 }
 
 func (j *journey) Helper() {}
@@ -326,7 +326,7 @@ func TestIsolatedSessionChecksActualOwnerData(t *testing.T) {
 	}
 	reply := []byte(`{"closed":true,"helpers_stopped":true,"restore":{"mode":"isolated","restore_required":false,"pending":false}}`)
 	s := Session{config: Config{Isolation: policy}, before: before, observed: true}
-	if err := s.verifyClose(reply); err != nil || s.closeState != "isolated" {
+	if err := s.verifyClose(reply); err != nil || s.closeState != "closed" || s.restoreState != "unchanged" {
 		t.Fatalf("unchanged owner data: %v", err)
 	}
 	if err := os.WriteFile(target, []byte("edited"), 0o600); err != nil {

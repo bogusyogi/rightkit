@@ -9,7 +9,8 @@ right-upload --tier patch|update --plan SEALED-FOLDER     no network, no credent
 ```
 
 It reads the sealed folder (`release-manifest.json` and the files next to it) and nothing else: no app config, repository, Gate or QA report.
-The one thing it checks about the app is that no QA code is inside. It opens disk images, installers and archives to look, and refuses one it
+The one thing it checks about the app is that no QA code is inside: neither the marks QA code carries nor the source path of a RightKit QA package
+(`rightkit-qa*`, `rightkit-control`, `qa/go`), which a compiler leaves in the program. It opens disk images, installers and archives to look, and refuses one it
 cannot open. 7-Zip must be installed.
 
 It runs the same on macOS, Windows and Linux. In CI the tokens come from secrets, as `CLOUDFLARE_API_TOKEN` and `RIGHTAPPS_RELEASE_TOKEN`;

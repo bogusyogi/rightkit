@@ -49,6 +49,11 @@ func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file,
 	defer idle.Stop()
 	defer current.Stop()
 	reason := ""
+	stop := func(why string) {
+		// What the tests report once their controller is gone is not an outcome.
+		transcript.freeze()
+		reason = why
+	}
 	for reason == "" {
 		select {
 		case err := <-done:
@@ -58,11 +63,11 @@ func runWorker(cmd *exec.Cmd, transcript *transcript, limit time.Duration, file,
 		case <-transcript.cases:
 			current.Reset(20 * time.Minute)
 		case <-idle.C:
-			reason = "program startup or progress deadline expired"
+			stop("program startup or progress deadline expired")
 		case <-total.C:
-			reason = "program deadline expired"
+			stop("program deadline expired")
 		case <-current.C:
-			reason = "test case deadline expired"
+			stop("test case deadline expired")
 		}
 	}
 	if managed {

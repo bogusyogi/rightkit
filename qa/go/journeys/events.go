@@ -5,13 +5,14 @@ import (
 	"errors"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 // Go's test2json mode marks its control lines with SYN. Match whole events,
 // including nested subtests. Plain output and assertions are never events.
 var started = regexp.MustCompile(`^=== RUN   (\S+)$`)
-var ended = regexp.MustCompile(`^ *--- (PASS|FAIL|SKIP): (\S+) \([0-9.]+s\)$`)
+var ended = regexp.MustCompile(`^ *--- (PASS|FAIL|SKIP): (\S+) \(([0-9.]+)s\)$`)
 
 // Only these complete messages can be copied into a receipt. Everything else
 // may contain paths, credentials, arguments or other test data.
@@ -36,13 +37,22 @@ func safeBlockedReason(message string) string {
 	return ""
 }
 
-// reconcile reads what each selected test reported. With an incomplete stream it returns no outcomes. When every test reported but the
-// program then failed, as in its clean-up, it returns the outcomes and an error: the tests keep theirs and the program does not pass.
+// reconcile reads what each selected test reported. A stream with a repeated, unexpected or impossible event gives no outcomes. One that
+// only ends early gives the outcomes of the tests that ended in it, failed for the test that was running, and missing for the rest. Either
+// way, and when the program failed after its tests as in its clean-up, there is an error: the program does not pass.
 func reconcile(data []byte, selected []string, runErr error) (map[string]TestOutcome, error) {
+	return outcomes(data, selected, runErr, "")
+}
+
+// outcomes is reconcile for a program the runner stopped because of why, or that was not stopped when why is empty.
+func outcomes(data []byte, selected []string, runErr error, why string) (map[string]TestOutcome, error) {
 	invalid := errors.New("missing, repeated, unexpected or incomplete Go test event")
-	if len(selected) == 0 || !bytes.HasSuffix(data, []byte("\n")) {
+	if len(selected) == 0 {
 		return nil, invalid
 	}
+	// The end of a cut stream can hold half a line.
+	early := why != "" || !bytes.HasSuffix(data, []byte("\n"))
+	data = data[:bytes.LastIndexByte(data, '\n')+1]
 	expected := map[string]bool{}
 	for _, name := range selected {
 		if expected[name] {
@@ -54,6 +64,7 @@ func reconcile(data []byte, selected []string, runErr error) (map[string]TestOut
 	seen := map[string]bool{}
 	sections := map[string][]byte{}
 	failedRoots := map[string]bool{}
+	took := map[string]int64{}
 	root, summary := "", ""
 	failed := false
 	start := 0
@@ -116,6 +127,8 @@ func reconcile(data []byte, selected []string, runErr error) (map[string]TestOut
 					return nil, invalid
 				}
 				sections[name] = data[start:offset]
+				seconds, _ := strconv.ParseFloat(parts[3], 64)
+				took[name] = int64(seconds * 1000)
 				root = ""
 			}
 		default:
@@ -123,13 +136,20 @@ func reconcile(data []byte, selected []string, runErr error) (map[string]TestOut
 			return nil, invalid
 		}
 	}
-	if len(sections) != len(expected) || summary == "" || (summary == "FAIL") != failed {
+	if summary != "" && (len(sections) != len(expected) || (summary == "FAIL") != failed) {
 		return nil, invalid
 	}
+	early = early || summary == ""
 	var exit *exec.ExitError
 	var outside error
 	if (failed && (!errors.As(runErr, &exit) || exit.ExitCode() != 1)) || (!failed && runErr != nil) || bytes.Contains(data, []byte("panic: ")) {
 		outside = errors.New("program failed outside its named assertions or during cleanup")
+	}
+	if early {
+		outside = invalid
+		if why != "" {
+			outside = errors.New(why)
+		}
 	}
 	result := map[string]TestOutcome{}
 	for test, section := range sections {
@@ -145,7 +165,16 @@ func reconcile(data []byte, selected []string, runErr error) (map[string]TestOut
 				reason = safe
 			}
 		}
-		result[test] = TestOutcome{Test: test, Status: status, Reason: reason}
+		result[test] = TestOutcome{Test: test, Status: status, Reason: reason, DurationMS: took[test]}
+	}
+	for _, test := range selected {
+		switch _, ended := sections[test]; {
+		case ended:
+		case test == root:
+			result[test] = TestOutcome{Test: test, Status: Failed, Reason: "running when the program ended: " + outside.Error()}
+		default:
+			result[test] = TestOutcome{Test: test, Status: Missing, Reason: "not started: " + outside.Error()}
+		}
 	}
 	return result, outside
 }

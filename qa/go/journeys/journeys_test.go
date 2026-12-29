@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,7 +183,8 @@ func madeUpSession(t *testing.T) {
 		t.Skip("made up")
 	}
 	s := observation.Session{Schema: observation.Schema, App: "made-up", WorkerPID: os.Getpid(), AppPID: 1, AppSHA256: os.Getenv(madeUpApp),
-		HelperSHA256: os.Getenv(madeUpHelper), Reset: os.Getenv(observation.ResetEnv), Baselines: strings.Split(os.Getenv(madeUpTests), ","), Close: os.Getenv(madeUpClose)}
+		HelperSHA256: os.Getenv(madeUpHelper), Reset: os.Getenv(observation.ResetEnv), Baselines: strings.Split(os.Getenv(madeUpTests), ","), Profile: "snapshot", Close: observation.Closed,
+		Restore: os.Getenv(madeUpClose), Reopen: observation.NotChecked}
 	if err := s.Write(os.Getenv(observation.FileEnv)); err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +438,7 @@ func TestRunRefusesBeforeAnythingStarts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			failed := bytes.Replace(record, []byte(`{"qa-go":{"build_status":"pass"`), []byte(`{"qa-go":{"build_status":"fail"`), 1)
+			failed := bytes.Replace(record, []byte(`"qa-go":{"build_status":"pass"`), []byte(`"qa-go":{"build_status":"fail"`), 1)
 			if bytes.Equal(failed, record) {
 				t.Fatal("the record has no build status")
 			}
@@ -444,7 +447,8 @@ func TestRunRefusesBeforeAnythingStarts(t *testing.T) {
 			}
 		}},
 		"changed program": {says: "hashes to", change: func(t *testing.T, f fixture) {
-			files, err := filepath.Glob(filepath.Join(f.root, "bin", "*"))
+			files, err := filepath.Glob(filepath.Join(f.root, "bin", "made-up*"))
+			files = slices.DeleteFunc(files, func(file string) bool { return strings.Contains(file, "made-up-dev") })
 			if err != nil || len(files) != 1 {
 				t.Fatal(files, err)
 			}
@@ -647,10 +651,11 @@ func TestAFailedSessionKeepsWhatEachTestReported(t *testing.T) {
 	text := head + programs + session("J-001", "TestMadeUpSessionPass") + session("J-002", "TestMadeUpSessionFail")
 	app0, helper := programSum("made-up-dev"), programSum("right-ctl")
 	for name, c := range map[string]struct{ close, app, helper, reason string }{
-		"close not verified": {"failed", app0, helper, "no matching session, baseline or verified cleanup observation"},
-		"another app":        {"restored", programSum("other"), helper, "the session did not run the app and right-ctl that Gate stored"},
-		"another right-ctl":  {"restored", app0, programSum("other"), "the session did not run the app and right-ctl that Gate stored"},
-		"verified":           {"restored", app0, helper, ""},
+		"close not verified": {"failed", app0, helper, "the restore of the owner's data is not verified"},
+		"no such state":      {"restored", app0, helper, "no matching session or baseline observation"},
+		"another app":        {"verified", programSum("other"), helper, "the session did not run the app and right-ctl that Gate stored"},
+		"another right-ctl":  {"verified", app0, programSum("other"), "the session did not run the app and right-ctl that Gate stored"},
+		"verified":           {"verified", app0, helper, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(madeUpTests, "TestMadeUpSessionPass,TestMadeUpSessionFail")
@@ -672,7 +677,7 @@ func TestAFailedSessionKeepsWhatEachTestReported(t *testing.T) {
 		t.Setenv(madeUpTests, "TestMadeUpSessionPass")
 		t.Setenv(madeUpApp, app0)
 		t.Setenv(madeUpHelper, helper)
-		for closed, verdict := range map[string]string{"restored": Passed, "failed": Failed} {
+		for closed, verdict := range map[string]string{"verified": Passed, "failed": Failed} {
 			t.Setenv(madeUpClose, closed)
 			f := app(t, head+programs+session("J-001", "TestMadeUpSessionPass"))
 			code, out := f.run()
@@ -763,5 +768,53 @@ func TestTranscriptDrainsExcessWithoutKeepingIt(t *testing.T) {
 	data := bytes.Repeat([]byte("test"), maxTranscript/4+2)
 	if n, err := b.Write(data); n != len(data) || err != nil || !b.overflow || b.buf.Len() != maxTranscript {
 		t.Fatalf("drain %d: %v", n, err)
+	}
+}
+
+// A program that stops early takes the outcome of the test that ran, and no other.
+func TestAProgramThatStopsEarlyKeepsWhatEndedBefore(t *testing.T) {
+	const a = "\x16=== RUN   TestA\n\x16--- PASS: TestA (1.25s)\n"
+	const b = "\x16=== RUN   TestB\n"
+	selected := []string{"TestA", "TestB", "TestC"}
+	for name, c := range map[string]struct{ log, why, b string }{
+		"deadline":          {a + b, "program deadline expired", Failed},
+		"cut in a line":     {a + b + "half a li", "test transcript exceeded the in-memory limit", Failed},
+		"died":              {a + b, "", Failed},
+		"stopped between":   {a, "program deadline expired", Missing},
+		"skipped, then cut": {a + b + "\x16--- SKIP: TestB (0.00s)\n", "program deadline expired", Skipped},
+	} {
+		got, err := outcomes([]byte(c.log), selected, errors.New("exit status 1"), c.why)
+		if err == nil || got["TestA"].Status != Passed || got["TestA"].DurationMS != 1250 || got["TestB"].Status != c.b || got["TestC"].Status != Missing {
+			t.Errorf("%s: %v %+v", name, err, got)
+		}
+		if c.why != "" && !strings.HasSuffix(got["TestC"].Reason, c.why) {
+			t.Errorf("%s: the reason is lost: %q", name, got["TestC"].Reason)
+		}
+	}
+	if got, err := outcomes([]byte(a+a), selected, nil, "program deadline expired"); err == nil || got != nil {
+		t.Errorf("a repeated test gave outcomes: %+v", got)
+	}
+}
+
+func TestWhatIsWrittenAfterTheControllerIsGoneIsNoOutcome(t *testing.T) {
+	var b transcript
+	_, _ = b.Write([]byte("before\n"))
+	b.freeze()
+	if n, err := b.Write([]byte("after\n")); n != 6 || err != nil || b.buf.String() != "before\n" {
+		t.Fatalf("%d %v %q", n, err, b.buf.String())
+	}
+}
+
+func TestAReceiptNamesItsRunAndItsLoginSession(t *testing.T) {
+	t.Setenv(madeUp, "1")
+	t.Setenv("SSH_CONNECTION", "made up")
+	f := app(t, head+goEntry("J-001", "TestMadeUpPass"))
+	f.run()
+	r := f.result(t)
+	if len(r.RunID) < 20 || !r.Host.Remote || r.Host.OS == "" || r.Host.Session == "" {
+		t.Fatalf("%q %+v", r.RunID, r.Host)
+	}
+	if runtime.GOOS != "linux" && (r.Host.OS == "unknown" || r.Host.Session == "unknown") {
+		t.Fatalf("this system does say its version and session: %+v", r.Host)
 	}
 }

@@ -18,7 +18,7 @@ import (
 )
 
 // Schema names the form of result.json.
-const Schema = "rightkit.journeys.go/2"
+const Schema = "rightkit.journeys.go/3"
 
 // The states of a journey and of a test. Only Passed is a pass. A journey has the first state of this list that one of its tests has.
 const (
@@ -51,15 +51,18 @@ type Outcome struct {
 
 // TestOutcome is what one test of a journey did.
 type TestOutcome struct {
-	Test      string `json:"test"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
-	Log       string `json:"log,omitempty"`
-	LogSHA256 string `json:"log_sha256,omitempty"`
+	Test       string `json:"test"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+	Log        string `json:"log,omitempty"`
+	LogSHA256  string `json:"log_sha256,omitempty"`
 }
 
 // Result is result.json. Commit is the commit the gate built the programs from.
 type Result struct {
+	RunID          string      `json:"run_id"`
+	Host           Host        `json:"host"`
 	Tree           string      `json:"tree"`
 	BuildDigest    string      `json:"build_digest,omitempty"`
 	TestDigest     string      `json:"test_digest,omitempty"`

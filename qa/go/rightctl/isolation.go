@@ -15,6 +15,7 @@ import (
 
 	"github.com/bogusyogi/rightkit/qa/go/daemon"
 	"github.com/bogusyogi/rightkit/qa/go/internal/jsondoc"
+	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
 )
 
 // Isolation lists the real data roots and the verified scratch roots of an
@@ -205,14 +206,17 @@ func restored(report []byte) bool {
 }
 
 func (s *Session) verifyClose(report []byte) error {
+	r, ok := terminal(report)
+	if ok {
+		s.closeState = observation.Closed
+	}
 	if s.config.Isolation == nil {
 		if !restored(report) {
 			return errors.New("NOT RESTORED: no verified terminal snapshot")
 		}
-		s.closeState = "restored"
+		s.restoreState = observation.Verified
 		return nil
 	}
-	r, ok := terminal(report)
 	if !ok || r.Restore.Mode != "isolated" || r.Restore.Required == nil || *r.Restore.Required || r.Restore.Verified != nil || !s.observed {
 		return errors.New("isolation was not independently verified")
 	}
@@ -220,8 +224,20 @@ func (s *Session) verifyClose(report []byte) error {
 	if err != nil || after != s.before {
 		return errors.New("owner data changed or its comparison failed")
 	}
-	s.closeState = "isolated"
+	s.restoreState = observation.Unchanged
 	return nil
+}
+
+// profile tells one isolated profile from another in a receipt. It names no folder.
+func (c Config) profile() string {
+	if c.Isolation == nil {
+		return "snapshot"
+	}
+	h := sha256.New()
+	for _, dir := range append([]string{c.SuiteRoot}, c.Isolation.ScratchRoots...) {
+		fmt.Fprintf(h, "%q\n", dir)
+	}
+	return fmt.Sprintf("isolated-%x", h.Sum(nil)[:8])
 }
 
 // Never let an isolated session silently use the per-user control folder.

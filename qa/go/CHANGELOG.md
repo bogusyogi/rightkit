@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `journeys`: `result.json` is `rightkit.journeys.go/3`. New: `run_id`, `host` (system version, login session, over SSH), `duration_ms` of each test, and in `session` the `profile`, `restarts`, `phases`, `restore` and `reopen` beside `close`.
+- `journeys`: a program that is stopped or dies keeps the outcomes of the tests that had ended. Before, all of its tests became failed.
+- `rightctl.Suite`: a skipped journey stays skipped, and the session record is written after a failed close too. Add `rightctl.Config.Reopen`.
 - Breaking: a manifest with `dev` journeys needs `[programs]` with `app` & `controller`. The runner compares the session's app & `right-ctl` with the files Gate stored; a session of any other file does not qualify. A Mac app signed after the build does: it is compared without its signature. `--stored` is given once for each Gate record, the test program's first.
 - Fixed: a failed close or clean-up replaced every test's outcome with a failure. The tests keep what they reported & the program & the verdict fail.
 
