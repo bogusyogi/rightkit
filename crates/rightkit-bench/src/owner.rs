@@ -175,7 +175,9 @@ mod tests {
 
         let conn = open_owner_read_only(&DbOptions::new(&path)).unwrap();
         assert!(conn.execute("INSERT INTO t VALUES (2)", []).is_err());
-        let count: i64 = conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM t", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 1);
         drop(conn);
         cleanup_db_files(path.to_str().unwrap());

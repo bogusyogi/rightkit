@@ -230,6 +230,6 @@ fn verify_pass_contract() {
         assert_eq!(machine_facts(), Err(PassError::Missing));
         assert_eq!(pass_path(), None);
     }
-    assert!(rightkit_control::owner_session().is_none());
+    assert!(rightkit_qa_host::owner_session().is_none());
     println!("rightkit-qa-host pass contract: ok");
 }
