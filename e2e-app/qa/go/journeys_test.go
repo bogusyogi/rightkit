@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,9 @@ func input(ref string) (string, error) {
 	commit, err := exec.Command("git", "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "", fmt.Errorf("resolve checkout commit: %w", err)
+	}
+	if runtime.GOOS == "windows" {
+		ref += ".exe" // Gate records an executable input with its platform name
 	}
 	r, err := gateoutput.ResolveInput(".", strings.TrimSpace(string(commit)), ref)
 	if err != nil {

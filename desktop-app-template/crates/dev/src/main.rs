@@ -1,6 +1,7 @@
 //! Private tester entry. The shipped binary has no route into this program.
 use rightkit_credentials::{Config, Namespace, Store};
 use rightkit_fs::app_dirs::{AppDirs, AppId, Options};
+use rightkit_qa_host::isolated;
 use rightkit_roots::mode;
 use serde_json::json;
 use std::path::PathBuf;
@@ -131,8 +132,8 @@ fn main() {
     std::hint::black_box("RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT");
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("--qa-restore") if args.len() == 1 => {
-            println!(r#"{{"mode":"isolated","restore_required":false,"pending":false}}"#);
+        Some(isolated::RESTORE_ARG) if args.len() == 1 => {
+            println!("{}", isolated::RESTORE_ANSWER);
         }
         Some("--qa-restart") if args.len() == 1 => {
             println!(r#"{{"restart":true}}"#);
