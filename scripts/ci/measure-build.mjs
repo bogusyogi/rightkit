@@ -128,7 +128,8 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
       row(p, "library-own", "", own.wall, own.cpu, own.status);
       row(p, "dependencies (derived)", "", withDeps.wall - own.wall, withDeps.cpu === null || own.cpu === null ? null : withDeps.cpu - own.cpu, "derived");
     }
-    const clippy = await phase("clippy", ["clippy", "-p", crate, "--lib", ...flags]);
+    // Gate's own lint: tests and programs too, and a warning is an error.
+    const clippy = await phase("clippy", ["clippy", "-p", crate, "--all-targets", "--no-deps", ...flags, "--", "-D", "warnings"]);
     row(p, "clippy", "", clippy.wall, clippy.cpu, clippy.status);
     // the test programs: Cargo names them in its JSON; Gate starts them, not Cargo
     const built = await phase("tests-build", ["test", "-p", crate, "--no-run", "--message-format=json", ...flags]);

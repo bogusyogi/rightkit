@@ -330,7 +330,8 @@ process for rk"). The author of the crate runs it; nobody waits for the Mac, the
 
 2. Read the errors with `gh run view <id> -R bogusyogi/rightkit --log-failed`, fix all of them, push, start again.
 
-Each crate gets its own machine and is built, linted and tested with the features `.gate.toml` names for it; the job prints them, and a
+Each crate gets its own machine and is built, tested and linted as Gate does (all targets, a warning is an error) with the features
+`.gate.toml` names for it; the job prints them, and a
 crate whose table names none is built with its defaults, so add the features first or its gated code is not compiled. A failed job prints
 the compiler errors and the failed tests.
 
