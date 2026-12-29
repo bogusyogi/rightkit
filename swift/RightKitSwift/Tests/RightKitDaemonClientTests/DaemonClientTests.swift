@@ -24,6 +24,7 @@ import Testing
         event: resync
         data: {"next":42}
 
+
         """
         let frames = try parser.feed(stream.utf8)
         #expect(frames == [SSEFrame(id: nil, event: "resync", data: "{\"next\":42}")])
