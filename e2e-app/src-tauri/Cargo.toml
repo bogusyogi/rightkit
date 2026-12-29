@@ -40,7 +40,7 @@ rightkit-credentials = { path = "../../crates/rightkit-credentials" }
 # M3 engine supervision: EngineSupervisor over the owned sidecar (restart budget, per-call deadline, no replay).
 rightkit-job-queue = { path = "../../crates/rightkit-job-queue", default-features = false, features = ["supervisor"] }
 rightkit-child-process = { path = "../../crates/rightkit-child-process" }
-# M6 the release-or-test decision (rightkit_daemon::mode) is reached through rke2e-protocol; M8 safe file writes likewise.
+# M6 the release-or-test decision (rightkit_roots::mode) is reached through rke2e-protocol; M8 safe file writes likewise.
 rightkit-daemon = { path = "../../crates/rightkit-daemon" }
 rightkit-fs = { path = "../../crates/rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # M16 crash reporting: the window host installs the process hook first thing.
@@ -53,14 +53,10 @@ rightkit-app-settings = { path = "../../crates/rightkit-app-settings", default-f
 rightkit-license = { path = "../../crates/rightkit-license", default-features = false, features = ["client"] }
 # M17 HTTP: the app's first-party client, pinned to the licence host.
 rightkit-http = { path = "../../crates/rightkit-http", default-features = false }
-# M20 QA: the in-app control server, compiled only by the off-by-default `qa-native` feature below.
-rightkit-qa = { path = "../../crates/rightkit-qa", default-features = false, optional = true }
 
 [features]
 default = []
-# QA and dev only, never in `default`: registers rightkit-qa's control server (launched hidden by `rightkit-qa journeys run`)
-# `right-package` refuses a program that carries it.
-# rightkit-qa/wv2-0_39 selects the WebView2 generation of Tauri 2.12 (Windows); macOS ignores it.
-qa-native = ["dep:rightkit-qa", "rightkit-qa/control", "rightkit-qa/wv2-0_39"]
 # Tauri's embedded-frontend mode (`tauri build` selects it). A QA UI build names it too: a hidden run has no dev server.
 custom-protocol = ["tauri/custom-protocol"]
+# The engine is not bundled: the caller supplies it. Only the unpublished rke2e-dev entry selects it.
+separate-engine = []
