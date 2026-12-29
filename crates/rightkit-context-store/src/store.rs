@@ -1143,13 +1143,15 @@ mod export_listing;
 mod learning_feedback;
 mod recall_search;
 mod telemetry_batch;
+pub(crate) use admission_primitives::log_memory_event;
+pub(crate) use admission_primitives::log_memory_event_with_meta;
+pub(crate) use admission_primitives::metadata_for_on;
 pub use admission_primitives::{
     admission_material_difference, claims_reserved_adapt_authority, classify_sensitivity,
     content_hash, db_path, diagnostic_node, dream_database_digest, dream_registry_digest,
     embedding_to_quantized_blob, evict_effectiveness_history, expired_curation_ids_on,
     finish_lexical_recall, identified_vector_path, legacy_put_result, lifecycle_visible_ids_among,
-    log_memory_event, log_memory_event_with_meta, memory_batch_item_hash,
-    memory_batch_request_hash, memory_batch_tier, metadata_for_on, nonempty_bounded,
+    memory_batch_item_hash, memory_batch_request_hash, memory_batch_tier, nonempty_bounded,
     normalized_session, opaque_token, purge_all_identified_vectors, quantized_blob_to_embedding,
     recall_eligible_ids_among, recall_eligible_ids_on, registry_token,
     skill_frontmatter_description, stable_artifact_id, taste_authority, taste_influence,

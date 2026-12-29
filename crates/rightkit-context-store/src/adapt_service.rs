@@ -1,12 +1,7 @@
 //! Resident Adapt application service. MCP is inspection-only; local operator
 //! commands keep the existing reviewed Cortex admission boundary. No DB path
 //! can be selected by a transport and no call starts a daemon.
-use crate::{store::TasteDeliveryInventoryV1, MemoryStore};
-use rightkit_adapt::{delivery::*, insights::IssueState, learner, scope::ScopeDimensions};
-use rightkit_db::rusqlite::{self, OptionalExtension};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use crate::MemoryStore;
 use std::path::{Path, PathBuf};
 
 /// Locate the workspace/state root the daemon wrote sidecars under, from the

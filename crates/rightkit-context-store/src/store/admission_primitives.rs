@@ -554,7 +554,7 @@ pub fn operation_shape(
     }
 }
 
-pub fn metadata_for_on(
+pub(crate) fn metadata_for_on(
     conn: &rusqlite::Connection,
     memory_id: &str,
 ) -> rusqlite::Result<MemoryRecordMetadata> {
@@ -577,7 +577,7 @@ pub fn metadata_for_on(
     Ok(MemoryRecordMetadata::default())
 }
 
-pub fn log_memory_event(
+pub(crate) fn log_memory_event(
     attribution: &OperationAttribution,
     conn: &rusqlite::Connection,
     event: MemoryEvent<'_>,
@@ -585,7 +585,7 @@ pub fn log_memory_event(
     log_memory_event_with_meta(attribution, conn, event, None)
 }
 
-pub fn log_memory_event_with_meta(
+pub(crate) fn log_memory_event_with_meta(
     attribution: &OperationAttribution,
     conn: &rusqlite::Connection,
     event: MemoryEvent<'_>,

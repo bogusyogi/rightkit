@@ -1,7 +1,7 @@
 use super::*;
 
 impl MemoryStore {
-    pub fn try_put_batch_inner(
+    pub(crate) fn try_put_batch_inner(
         &self,
         request: &MemoryBatchRequest,
         taste_pool_guard: Option<&TasteCanonicalPoolGuard>,
@@ -368,7 +368,7 @@ impl MemoryStore {
         )
     }
 
-    pub fn try_put_with_record_metadata_observed(
+    pub(crate) fn try_put_with_record_metadata_observed(
         &self,
         record: PutRecord<'_>,
         updated_at: &str,
@@ -458,7 +458,7 @@ impl MemoryStore {
         )?)
     }
 
-    pub fn try_admit_with_record_metadata_observed(
+    pub(crate) fn try_admit_with_record_metadata_observed(
         &self,
         record: PutRecord<'_>,
         provenance: Provenance<'_>,
@@ -496,7 +496,7 @@ impl MemoryStore {
         )
     }
 
-    pub fn try_admit_idempotent_observed(
+    pub(crate) fn try_admit_idempotent_observed(
         &self,
         record: PutRecord<'_>,
         updated_at: &str,

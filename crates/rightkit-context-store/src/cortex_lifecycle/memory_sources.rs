@@ -1292,7 +1292,7 @@ pub fn numeric_pii_matches(text: &str) -> Vec<PiiMatch> {
     matches
 }
 
-pub fn pii_matches(text: &str) -> Vec<PiiMatch> {
+pub(crate) fn pii_matches(text: &str) -> Vec<PiiMatch> {
     let mut matches = email_matches(text);
     matches.extend(government_id_matches(text));
     matches.extend(numeric_pii_matches(text));
@@ -1319,7 +1319,7 @@ pub fn pii_matches(text: &str) -> Vec<PiiMatch> {
     selected
 }
 
-pub fn redact_pii(text: &str, matches: &[PiiMatch]) -> String {
+pub(crate) fn redact_pii(text: &str, matches: &[PiiMatch]) -> String {
     let mut redacted = String::new();
     let mut cursor = 0;
     for found in matches {

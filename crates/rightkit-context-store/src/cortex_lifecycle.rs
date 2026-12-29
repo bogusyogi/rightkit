@@ -39,6 +39,8 @@ mod memory_sources;
 pub use governance::drain_installation_background_proposals;
 pub use governance::{admit_temporal, apply_suppression};
 pub use governance::{drain_background_proposals, recall_recipe, resolve_memory};
+pub(crate) use memory_sources::pii_matches;
+pub(crate) use memory_sources::redact_pii;
 pub use memory_sources::{
     add_quarantine_record_columns, agent_memory_sources_for_on, agent_memory_sources_on,
     ensure_memory_schema, erase_agent_memory_source_on, erase_agent_memory_sources_on,
@@ -50,9 +52,7 @@ pub use memory_sources::{
     agent_memory_push, agent_memory_push_with_input, proposal_status, propose, propose_multiwriter,
     propose_temporal, purge_memory, recover_pending, review, trust_path,
 };
-pub use memory_sources::{
-    bind_temporal_scope, pii_matches, redact_pii, temporal_admission_receipt,
-};
+pub use memory_sources::{bind_temporal_scope, temporal_admission_receipt};
 pub use memory_sources::{fail, storage};
 
 pub const MAX_PAYLOAD_BYTES: usize = 65_536;
