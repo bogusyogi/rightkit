@@ -55,15 +55,20 @@ async fn cached_entry(config: &LspServerConfig) -> BridgeEntry {
     .await
 }
 
+/// Outside the async caller, so the hook's `Send` proof does not depend on that caller's own future.
+fn install_document_hook() {
+    crate::lsp_notify::set_document_hook(|root, path| {
+        Box::pin(async move { notify_document_mutated(&root, &path).await })
+    });
+}
+
 async fn cached_entry_with_launcher(
     config: &LspServerConfig,
     launch_adapter: Option<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>>,
     launch_context: rightkit_sandbox::execution::ProcessLaunchContext,
 ) -> BridgeEntry {
     let key = bridge_key(config);
-    crate::lsp_notify::set_document_hook(|root, path| {
-        Box::pin(async move { notify_document_mutated(&root, &path).await })
-    });
+    install_document_hook();
     let mut registry = bridges().lock().await;
     registry
         .entry(key)

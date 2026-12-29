@@ -353,9 +353,12 @@ mod tests {
         }
     }
 
+    /// Path, version, size.
+    type FileEntry = (&'static str, u32, u64);
+
     /// The files of each checkpoint: path, version, size. One not named holds `a.txt` in a version
     /// of its own, 10 bytes.
-    struct Files(&'static [(&'static str, &'static [(&'static str, u32, u64)])]);
+    struct Files(&'static [(&'static str, &'static [FileEntry])]);
 
     impl Files {
         fn of(&self, record: &CheckpointRecord) -> Vec<(String, String, u64)> {

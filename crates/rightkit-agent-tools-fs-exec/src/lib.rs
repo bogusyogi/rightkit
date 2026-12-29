@@ -43,12 +43,10 @@ pub mod undo_edit;
 pub mod write_file;
 
 pub(crate) use rightkit_agent_tool_spi::{
-    async_inbox, browser_store, capability, cloud_config, cloud_endpoint, context,
-    deferred_resolution, durable_write, effect_receipt_store, file_service, host_names,
-    http_client, lock_recover, lsp_notify, observed_version, output_compaction, path_access,
-    task_model, tool_options, tool_trait, visible_subagent_window,
+    context, durable_write, effect_receipt_store, file_service, host_names, lock_recover,
+    lsp_notify, observed_version, output_compaction, path_access, tool_options, tool_trait,
 };
 #[cfg(feature = "host")]
 pub(crate) use rightkit_agent_tool_spi::{
-    no_window, process_resource_authority, sandbox, shell_model, shell_options,
+    process_resource_authority, sandbox, shell_model, shell_options,
 };

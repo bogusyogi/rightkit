@@ -63,9 +63,6 @@ impl SynchronizedWorktreeDb {
     fn unregister(&self, id: &str) -> Result<bool> {
         self.with(|db| db.unregister(id))
     }
-    fn unregister_by_path(&self, path: &Path) -> Result<bool> {
-        self.with(|db| db.unregister_by_path(path))
-    }
     fn touch(&self, id: &str) -> Result<bool> {
         self.with(|db| db.touch(id))
     }
@@ -161,6 +158,7 @@ impl WorktreePool {
         Ok(created)
     }
 
+    #[cfg(test)]
     fn warm_count(&self) -> Result<usize> {
         let filter = super::db::ListFilter {
             source_repo: Some(self.source.clone()),
@@ -427,50 +425,6 @@ impl WorktreePool {
         Ok(bytes)
     }
 
-    #[cfg(feature = "host")]
-    async fn reset_clean_async(&self, worktree: &Path) -> Result<()> {
-        let adapter: Arc<dyn ProcessLaunchAdapter> = self
-            .process_launch_adapter
-            .clone()
-            .unwrap_or_else(|| Arc::new(crate::shell::NativeCommandSandboxAdapter));
-        for argv in [
-            vec![
-                "reset".to_string(),
-                "--hard".to_string(),
-                "HEAD".to_string(),
-            ],
-            vec!["clean".to_string(), "-fd".to_string()],
-        ] {
-            let mut child = adapter
-                .spawn(CommandLaunchSpec {
-                    program: "git".into(),
-                    argv,
-                    cwd: worktree.to_string_lossy().into_owned(),
-                    context: ProcessLaunchContext {
-                        workspace_root: self.source.to_string_lossy().into_owned(),
-                        ..self.process_launch_context.clone()
-                    },
-                    // Destructive: never let git walk up into the source repo.
-                    env: vec![(
-                        "GIT_CEILING_DIRECTORIES".to_string(),
-                        super::sync::ceiling_for(worktree)
-                            .to_string_lossy()
-                            .into_owned(),
-                    )],
-                })
-                .await
-                .map_err(|error| anyhow::anyhow!("git pool acquire launch failed: {error}"))?;
-            let status = child
-                .wait()
-                .await
-                .map_err(|error| anyhow::anyhow!("git pool acquire wait failed: {error}"))?;
-            if status != 0 {
-                anyhow::bail!("git pool acquire command failed with status {status}");
-            }
-        }
-        Ok(())
-    }
-
     /// Releases a previously acquired worktree back into the pool: resets it
     /// to the source's HEAD (dropping caller changes) and re-registers it as
     /// warm and alive.
@@ -567,7 +521,7 @@ impl WorktreePool {
     }
 
     /// Removes a worktree from disk and the registry (pool shutdown / GC).
-    pub fn discard(&self, worktree: &Path) -> Result<()> {
+    pub fn discard(&self, _worktree: &Path) -> Result<()> {
         anyhow::bail!("synchronous worktree discard is test-only; use governed async pool API");
     }
 

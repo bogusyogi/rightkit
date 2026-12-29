@@ -215,13 +215,13 @@ pub fn output_parts_to_result(
     command: &str,
 ) -> ToolResult {
     let mut combined = String::new();
-    combined.push_str(&stdout);
+    combined.push_str(stdout);
     if !stderr.is_empty() {
         if !combined.is_empty() {
             combined.push('\n');
         }
         combined.push_str("[stderr]\n");
-        combined.push_str(&stderr);
+        combined.push_str(stderr);
     }
 
     let full_copy = crate::output_compaction::recovery_copy(&combined);

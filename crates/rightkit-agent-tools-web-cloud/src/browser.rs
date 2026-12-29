@@ -51,6 +51,7 @@ pub use crate::browser_store::BrowserStore;
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The stores the operator has paused: a pause also has to reach the browsers opened after it.
+#[allow(clippy::type_complexity)]
 static PAUSED_STORES: std::sync::Mutex<
     Vec<std::sync::Weak<Mutex<HashMap<String, Arc<dyn std::any::Any + Send + Sync>>>>>,
 > = std::sync::Mutex::new(Vec::new());

@@ -374,7 +374,6 @@ mod tests {
         );
         let page = "https://93.184.216.34/";
         for kind in [MediaToolKind::MediaFetch, MediaToolKind::WebExtract] {
-            let tool = NativeMediaTool::new(kind);
             for (args, expected) in [
                 (
                     serde_json::json!({"url": "http://169.254.169.254/latest/meta-data/"}),

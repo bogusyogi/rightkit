@@ -1530,7 +1530,7 @@ pub async fn collect_child_output_until_reaped(
                 );
                 record_foreground_process(
                     ctx,
-                    &cmd,
+                    cmd,
                     &message,
                     crate::background_shell::BgStatus::Killed,
                     process_id.clone(),
@@ -1556,7 +1556,7 @@ pub async fn collect_child_output_until_reaped(
                 );
                 record_foreground_process(
                     ctx,
-                    &cmd,
+                    cmd,
                     &message,
                     crate::background_shell::BgStatus::Killed,
                     process_id.clone(),
@@ -1597,7 +1597,7 @@ pub async fn collect_child_output_until_reaped(
                 );
                 record_foreground_process(
                     ctx,
-                    &cmd,
+                    cmd,
                     &message,
                     crate::background_shell::BgStatus::Killed,
                     process_id.clone(),
@@ -1681,7 +1681,7 @@ pub async fn collect_child_output_until_reaped(
         stdout: stdout_buf,
         stderr: stderr_buf,
     };
-    output_to_result(output, process_id, Some(ctx), &cmd)
+    output_to_result(output, process_id, Some(ctx), cmd)
 }
 
 #[cfg(windows)]

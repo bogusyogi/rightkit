@@ -1,5 +1,3 @@
-use super::*;
-
 pub struct ApplyPatchTool;
 
 #[derive(Debug, Clone)]
@@ -46,6 +44,7 @@ pub fn parse_patch(patch: &str) -> Vec<PatchLine> {
 }
 
 /// Compute a simple edit distance (Levenshtein) between two strings.
+#[allow(clippy::needless_range_loop)]
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let a_bytes = a.as_bytes();
     let b_bytes = b.as_bytes();
@@ -91,7 +90,6 @@ pub fn nearest_match_line(lines: &[&str], target: &str) -> Option<(usize, usize)
         .filter(|(_, l)| l.len() <= MAX_DISTANCE_LINE_BYTES)
         .map(|(idx, l)| (idx, edit_distance(target, l)))
         .min_by_key(|(_, dist)| *dist)
-        .map(|(idx, dist)| (idx, dist))
 }
 
 /// Longest line, in bytes, that [`nearest_match_line`] compares (the table it fills grows with the

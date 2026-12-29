@@ -357,6 +357,7 @@ pub fn reserve_background_process(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_background_program_with_target(
     program: String,
     args: Vec<String>,
@@ -380,6 +381,7 @@ pub fn spawn_background_program_with_target(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_background_program_with_kind_and_target(
     program: String,
     args: Vec<String>,
@@ -414,6 +416,7 @@ pub fn spawn_background_program_with_kind_and_target(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_background_program_with_kind_and_target_using(
     program: String,
     args: Vec<String>,

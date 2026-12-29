@@ -1160,6 +1160,7 @@ pub async fn execute_shell_unguarded(
     collect_child_output(child, timeout_ms, ctx, &cmd).await
 }
 
+#[allow(clippy::result_large_err)]
 pub fn parse_execution_channel(
     args: &Value,
 ) -> Result<rightkit_sandbox::execution::ExecutionChannel, ToolResult> {

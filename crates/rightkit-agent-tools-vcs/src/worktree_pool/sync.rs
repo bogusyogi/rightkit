@@ -211,56 +211,16 @@ impl<'a> WorktreeSync<'a> {
         self.sync_worktree_opts(copy_dirty, false)
     }
 
-    pub fn sync_worktree_opts(&self, copy_dirty: bool, skip_clean: bool) -> Result<SyncReport> {
+    pub fn sync_worktree_opts(&self, _copy_dirty: bool, _skip_clean: bool) -> Result<SyncReport> {
         anyhow::bail!("synchronous worktree sync is test-only; use governed async pool API");
     }
 
     pub fn sync_from_precomputed(
         &self,
-        dirty_state: Option<&SourceDirtyState>,
-        skip_clean: bool,
+        _dirty_state: Option<&SourceDirtyState>,
+        _skip_clean: bool,
     ) -> Result<SyncReport> {
         anyhow::bail!("synchronous worktree sync is test-only; use governed async pool API");
-
-        let mut report = SyncReport::default();
-
-        let source_head = get_head_commit(self.source).context("failed to get source HEAD")?;
-        let worktree_head =
-            get_head_commit(self.worktree).context("failed to get worktree HEAD")?;
-
-        if source_head != worktree_head {
-            report.head_moved = true;
-            git_reset_hard_command(self.worktree, Some(&source_head))?;
-        }
-
-        if skip_clean {
-            report.clean_skipped = true;
-        } else {
-            git_clean_fd(self.worktree, false)?;
-        }
-
-        match dirty_state {
-            Some(state) if !state.is_empty() => {
-                let result = apply_porcelain_v2_entries(&state.raw, self.source, self.worktree)?;
-                report.dirty_files_copied = result.copied;
-                report.files_deleted = result.deleted;
-                if !result.staged_adds.is_empty() || !result.staged_deletes.is_empty() {
-                    report.staged_entries = replay_staged_changes(
-                        self.worktree,
-                        &result.staged_adds,
-                        &result.staged_deletes,
-                    )?;
-                }
-            }
-            Some(_) => {
-                report.dirty_skipped = true;
-            }
-            None => {
-                report.dirty_skipped = true;
-            }
-        }
-
-        Ok(report)
     }
 
     /// Applies already-collected source status without launching Git. Host

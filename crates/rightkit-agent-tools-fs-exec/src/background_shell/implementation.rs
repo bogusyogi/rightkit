@@ -14,13 +14,9 @@ pub use crate::shell_model::*;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_engine_runtime_resources::BoundedOutput;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-#[cfg(not(windows))]
-use tokio::io::AsyncWrite;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 mod typed_line;
 pub use typed_line::*;
 mod spawn;

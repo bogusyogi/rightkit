@@ -1,5 +1,3 @@
-use super::*;
-
 // Once-per-process host options for the shell tool and the native launch adapter.
 //
 // Every option is `false` until the host sets it, and every setter returns `false` (changing

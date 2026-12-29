@@ -164,6 +164,7 @@ impl ConsentStore {
     /// Every stored receipt (active, revoked or expired), newest grant first. A receipt
     /// file that does not parse is reported in `broken` with its path; it never hides the
     /// others (contract R10 spirit).
+    #[allow(clippy::type_complexity)]
     pub fn list(&self) -> Result<(Vec<UserConsentReceipt>, Vec<(PathBuf, String)>), String> {
         let dir = self.receipts_dir();
         let mut receipts = Vec::new();

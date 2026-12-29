@@ -1,5 +1,3 @@
-use super::*;
-
 pub fn line_hash(s: &str) -> u16 {
     let mut h: u32 = 0x5811_4519;
     for b in s.bytes() {

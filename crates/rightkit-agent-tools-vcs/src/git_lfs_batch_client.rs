@@ -86,8 +86,6 @@ struct BatchResponseBody {
 struct BatchResponseObject {
     oid: String,
     #[serde(default)]
-    size: u64,
-    #[serde(default)]
     actions: Option<BatchActions>,
     #[serde(default)]
     error: Option<BatchObjectError>,
@@ -103,8 +101,6 @@ struct BatchDownloadAction {
     href: String,
     #[serde(default)]
     header: HashMap<String, String>,
-    #[serde(default)]
-    expires_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

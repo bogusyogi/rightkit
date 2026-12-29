@@ -1,6 +1,8 @@
 //! The coding tools for git, GitHub, worktrees, workspace checkpoints and workspace search.
 //!
 //! Part of `rightkit-agent-coding-tools`, which re-exports everything here; use that crate.
+// Waived crate-wide by the crate this one was split from.
+#![allow(clippy::result_large_err)]
 
 pub mod file_version_guard;
 pub mod git_clone;
@@ -23,20 +25,11 @@ pub mod worktree_pool;
 pub mod worktree_tools;
 
 pub(crate) use rightkit_agent_tool_spi::{
-    async_inbox, browser_store, capability, cloud_config, cloud_endpoint, context,
-    deferred_resolution, durable_write, effect_receipt_store, file_service, host_names,
-    http_client, lock_recover, lsp_notify, observed_version, output_compaction, path_access,
-    task_model, tool_options, tool_trait, visible_subagent_window,
+    context, effect_receipt_store, file_service, host_names, http_client, lsp_notify,
+    observed_version, output_compaction, tool_options, tool_trait,
 };
+#[cfg(test)]
+pub(crate) use rightkit_agent_tools_fs_exec::undo_edit;
 #[cfg(feature = "host")]
-pub(crate) use rightkit_agent_tool_spi::{
-    no_window, process_resource_authority, sandbox, shell_model, shell_options,
-};
-pub(crate) use rightkit_agent_tools_fs_exec::{
-    apply_patch, edit_file, edit_helpers, exec, multi_edit, read_file, repository_root, undo_edit,
-    write_file,
-};
-#[cfg(feature = "host")]
-pub(crate) use rightkit_agent_tools_fs_exec::{
-    background_shell, check_runner, managed_pty, process_launch, rich_parser_worker, shell,
-};
+pub(crate) use rightkit_agent_tools_fs_exec::{process_launch, shell};
+pub(crate) use rightkit_agent_tools_fs_exec::{read_file, repository_root};

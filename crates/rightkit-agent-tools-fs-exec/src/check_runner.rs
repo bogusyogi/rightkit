@@ -9,18 +9,13 @@
 use crate::context::ToolContext;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum OnFailure {
+    #[default]
     FailFast,
     Retry,
     Continue,
-}
-
-impl Default for OnFailure {
-    fn default() -> Self {
-        Self::FailFast
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

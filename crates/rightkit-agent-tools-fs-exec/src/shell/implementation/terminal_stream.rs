@@ -1,5 +1,3 @@
-use super::*;
-
 // ENG-91 — Terminal-idle detection & stream sanitization.
 //
 // Two independent, observe-only building blocks for anything that streams
@@ -39,7 +37,7 @@ pub struct AnsiStreamSanitizer {
     pub state: SanitizerState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SanitizerState {
     /// Not currently inside any escape sequence.
     Normal,
@@ -54,12 +52,6 @@ pub enum SanitizerState {
     /// Saw a bare ESC not followed by `[` or `]`; the single following byte
     /// (whatever it is) completes this two-byte sequence and is dropped.
     SawEscUnknown,
-}
-
-impl Default for SanitizerState {
-    fn default() -> Self {
-        SanitizerState::Normal
-    }
 }
 
 pub const ESC: u8 = 0x1B;
