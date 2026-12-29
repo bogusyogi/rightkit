@@ -102,12 +102,12 @@ jobs:
         with:
           node-version: "26.15.0"
           package-manager-cache: false
-      - name: Measure with this workflow's own script, also for a commit that is older
+      - name: Use this workflow's own scripts, also for a commit that is older
         if: ${{ inputs.mode == 'crate' }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout FETCH_HEAD -- scripts/ci/measure-build.mjs
+          git checkout FETCH_HEAD -- scripts/ci/measure-build.mjs scripts/ci/chrome-linux-sandbox.mjs
       - name: Install the Rust toolchain rust-toolchain.toml pins
         run: |
           set -euo pipefail
