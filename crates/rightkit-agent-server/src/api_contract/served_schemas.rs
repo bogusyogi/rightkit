@@ -1149,7 +1149,7 @@ fn sv_wf_optimization_response() -> Value {
         &["id", "workflowId", "status", "contentHash", "benchmarkId"],
         json!({
             "id": sv_str(), "workflowId": sv_str(),
-            "status": {"type": "string", "enum": ["proceed", "blocked", "hold"]},
+            "status": {"type": "string", "enum": ["proceed", "blocked", "pending_review"]},
             "contentHash": sv_str(), "benchmarkId": sv_str()
         }),
     )

@@ -330,7 +330,7 @@ impl Storage {
         }
         if seq <= high_water {
             use rusqlite::OptionalExtension;
-            let identical = self
+            let existing = self
                 .conn
                 .query_row(
                     "SELECT kind, payload_json FROM events WHERE session_id=?1 AND seq=?2",
@@ -338,15 +338,41 @@ impl Storage {
                     |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
                 )
                 .optional()
-                .map_err(|error| storage_error(seq, error))?
-                .is_some_and(|(stored_kind, stored_payload)| {
-                    let expected = if payload_json.len() > super::append::MAX_EVENT_PAYLOAD_BYTES {
-                        super::append::oversized_payload_stub(kind, payload_json)
+                .map_err(|error| storage_error(seq, error))?;
+            let identical = match existing {
+                Some((stored_kind, stored_payload)) if stored_kind == kind => {
+                    let is_oversized = payload_json.len() > super::append::MAX_EVENT_PAYLOAD_BYTES;
+                    let stored_is_stub = super::append::is_oversized_payload_stub(&stored_payload);
+                    if is_oversized || stored_is_stub {
+                        let stub_matches = is_oversized
+                            && stored_payload
+                                == super::append::oversized_payload_stub(kind, payload_json);
+                        if !stub_matches {
+                            false
+                        } else {
+                            let quarantined: Option<String> = self
+                                .conn
+                                .query_row(
+                                    "SELECT payload_json FROM events_quarantine \
+                                     WHERE session_id = ?1 AND seq = ?2 AND kind = ?3 AND reason = ?4",
+                                    rusqlite::params![
+                                        session_id,
+                                        seq,
+                                        kind,
+                                        super::append::OVERSIZED_PAYLOAD_REASON
+                                    ],
+                                    |row| row.get(0),
+                                )
+                                .optional()
+                                .map_err(|error| storage_error(seq, error))?;
+                            quarantined.as_deref() == Some(payload_json)
+                        }
                     } else {
-                        payload_json.to_string()
-                    };
-                    stored_kind == kind && stored_payload == expected
-                });
+                        stored_payload == payload_json
+                    }
+                }
+                _ => false,
+            };
             if identical {
                 return Ok(());
             }
@@ -387,7 +413,7 @@ impl Storage {
                 tx.execute(
                     "UPDATE machine_request_idempotency \
                      SET effect_state = 'admitted', admission_seq = ?4, updated_at = ?5 \
-                     WHERE session_id = ?1 AND operation = 'post_message' \
+                     WHERE session_id = ?1 AND operation IN ('post_message', 'remote_fanout') \
                      AND idempotency_key = ?2 AND effect_state = 'in_progress' \
                      AND response_json IS NULL",
                     (session_id, key.trim(), kind, seq, &created_at),
@@ -869,5 +895,75 @@ mod tests {
         let next = state.wait_for_change(initial, std::time::Duration::from_millis(100));
         assert_eq!(next.last_persisted_seq, 1);
         assert_eq!(next.last_error.as_deref(), Some("disk full"));
+    }
+
+    #[test]
+    fn append_event_at_seq_compares_full_oversized_quarantine_payload_including_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("oversized-retry.sqlite");
+        let prefix = "a".repeat(600);
+        let tail_len = crate::events::append::MAX_EVENT_PAYLOAD_BYTES;
+        let payload_a = format!(r#"{{"blob":"{prefix}X{}"}}"#, "b".repeat(tail_len));
+        let payload_b = format!(r#"{{"blob":"{prefix}Y{}"}}"#, "b".repeat(tail_len));
+        assert_eq!(payload_a.len(), payload_b.len());
+        assert!(payload_a.len() > crate::events::append::MAX_EVENT_PAYLOAD_BYTES);
+
+        {
+            let mut s = Storage::open(&db).unwrap();
+            sess(&mut s, "s-big");
+            s.append_event_at_seq("s-big", 1, "toolResult", &payload_a)
+                .unwrap();
+
+            // Exact same oversized payload is an idempotent retry.
+            s.append_event_at_seq("s-big", 1, "toolResult", &payload_a)
+                .unwrap();
+
+            // Same length and identical first 600+ bytes, differing past byte 512, must conflict.
+            let err = s
+                .append_event_at_seq("s-big", 1, "toolResult", &payload_b)
+                .unwrap_err();
+            assert_eq!(
+                err,
+                PersistenceGapError::SeqBelowExisting {
+                    requested: 1,
+                    existing: 1
+                }
+            );
+        }
+
+        // Reopen from disk (cold seq_cache) and verify identical vs divergent retries.
+        let mut reopened = Storage::open(&db).unwrap();
+        reopened
+            .append_event_at_seq("s-big", 1, "toolResult", &payload_a)
+            .unwrap();
+        let err = reopened
+            .append_event_at_seq("s-big", 1, "toolResult", &payload_b)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            PersistenceGapError::SeqBelowExisting {
+                requested: 1,
+                existing: 1
+            }
+        );
+
+        // If the quarantined full payload row is missing, retry must report a conflict.
+        reopened
+            .conn
+            .execute(
+                "DELETE FROM events_quarantine WHERE session_id = 's-big' AND seq = 1",
+                [],
+            )
+            .unwrap();
+        let missing_err = reopened
+            .append_event_at_seq("s-big", 1, "toolResult", &payload_a)
+            .unwrap_err();
+        assert_eq!(
+            missing_err,
+            PersistenceGapError::SeqBelowExisting {
+                requested: 1,
+                existing: 1
+            }
+        );
     }
 }

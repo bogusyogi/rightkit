@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- Include `tests/fixtures/execution-observations.jsonl` in the published package archive so packaged library unit tests compile cleanly.
+
 ## 0.1.7
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.

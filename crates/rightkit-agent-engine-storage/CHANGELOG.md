@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Verify duplicate oversized `append_event_at_seq` retries against the complete redacted payload retained in `events_quarantine` and return `PersistenceGapError::SeqBelowExisting` if the full payload differs or the quarantine row is missing.
+- Atomically bind `admission_seq` in `machine_request_idempotency` for `remote_fanout` operations alongside `post_message` when persisting `UserMessageSubmitted` with a nonce.
+
 ## 0.4.0
 
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
