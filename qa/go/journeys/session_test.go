@@ -84,6 +84,11 @@ func TestTheRunnerReadsWhatARealSuiteWrites(t *testing.T) {
 			if code != 1 || a.SessionState != "recorded" || a.Reason != "" || s.Close != "closed" || s.Restore != "verified" || s.Reopen != "not-checked" || s.AppPID != 41 || s.HelpersEnded != 3 {
 				t.Fatalf("exit %d %+v %+v\n%s", code, a, s, out)
 			}
+			for _, other := range a.Unproven {
+				if strings.HasPrefix(other, "made-up") || strings.HasPrefix(other, "right-ctl") {
+					t.Fatalf("%s is Gate's", other)
+				}
+			}
 			if r.Journeys[0].Status != Skipped || r.Journeys[1].Status != Blocked || r.Journeys[0].AppBuild != "matched" {
 				t.Fatalf("%+v", r.Journeys)
 			}
@@ -118,8 +123,15 @@ func TestTheRunnerReadsWhatARealSuiteWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		stranger := filepath.Base(realProgram(bin, "stranger"))
+		if err := os.WriteFile(filepath.Join(bin, stranger), []byte("MZ unknown"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		_, out := f.run()
 		r := f.result(t)
+		if u := r.Programs[0].Unproven; len(u) != 1 || u[0] != stranger || !strings.Contains(out, "not compared with Gate: "+stranger) {
+			t.Errorf("unproven %v\n%s", u, out)
+		}
 		if a := r.Programs[0]; a.Session == nil || r.Journeys[0].AppBuild != "different" || a.Status != Failed {
 			t.Fatalf("an engine that is not Gate's qualified: %+v\n%s", a, out)
 		}

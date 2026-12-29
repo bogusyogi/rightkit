@@ -32,7 +32,8 @@ type Suite struct {
 func NewSuite(config Config) *Suite { return &Suite{config: config} }
 
 // Session is the suite's session for the journey t, with its own evidence folder and its own part of the logs. fresh
-// says that the app was started for it, by the first journey, after a failed one or after one that closed the session.
+// says that the app was started for it, by the first journey, or without the runner after a failed one or one that closed the session. Under the runner a batch has
+// one session: Restart gives a fresh app, and a close ends the batch.
 func (u *Suite) Session(t testing.TB, journey string) (s *Session, fresh bool) {
 	t.Helper()
 	if u.blocked {

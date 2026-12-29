@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,14 +41,16 @@ type Exclusion struct {
 type Attempt struct {
 	Session *observation.Session `json:"session,omitempty"`
 	// SessionState is recorded, or unknown when the program left no usable record: nobody knows then what became of the app and the data.
-	SessionState string    `json:"session_state,omitempty"`
-	Program      string    `json:"program"`
-	SHA256       string    `json:"sha256"`
-	Tests        []string  `json:"tests"`
-	StartedAt    time.Time `json:"started_at"`
-	DurationMS   int64     `json:"duration_ms"`
-	Status       string    `json:"status"`
-	Reason       string    `json:"reason,omitempty"`
+	SessionState string `json:"session_state,omitempty"`
+	// Unproven names the programs beside the app that Gate did not store under that name, so nothing says whose they are.
+	Unproven   []string  `json:"unproven_beside,omitempty"`
+	Program    string    `json:"program"`
+	SHA256     string    `json:"sha256"`
+	Tests      []string  `json:"tests"`
+	StartedAt  time.Time `json:"started_at"`
+	DurationMS int64     `json:"duration_ms"`
+	Status     string    `json:"status"`
+	Reason     string    `json:"reason,omitempty"`
 }
 
 type leaf struct {
@@ -164,6 +167,16 @@ func (d digests) ran(s *observation.Session) bool {
 	return s.HelperSHA256 == d.controller && (s.AppSHA256 == d.app || d.code != "" && s.AppCodeSHA256 == d.code)
 }
 
+func (d digests) unproven(s *observation.Session) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(s.Beside)) {
+		if len(d.stored[name]) == 0 {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // underTest finds both in Gate's records when a picked journey drives the desktop. The app must be of the tested commit.
 func underTest(records []gateoutput.Record, commit string, programs Programs, picked []Journey) (digests, error) {
 	if !slices.ContainsFunc(picked, managed) {
@@ -200,6 +213,9 @@ func underTest(records []gateoutput.Record, commit string, programs Programs, pi
 	}
 	under.stored = map[string][]string{}
 	for _, r := range records {
+		if r.Commit != commit {
+			continue // An older build of the same name proves nothing.
+		}
 		for _, workspace := range r.Workspaces {
 			for _, kept := range workspace.Stored {
 				for name, sum := range kept.SHA256 {
@@ -310,6 +326,9 @@ func execute(root string, stored []string, out string, text []byte, commit strin
 	for _, a := range r.Programs {
 		if s := a.Session; s != nil {
 			fmt.Fprintf(stdout, "session  %s  close %s, restore %s, reopen %s\n", a.Program, s.Close, s.Restore, s.Reopen)
+			if len(a.Unproven) > 0 {
+				fmt.Fprintf(stdout, "session  %s  not compared with Gate: %s\n", a.Program, strings.Join(a.Unproven, ", "))
+			}
 		} else if a.SessionState != "" {
 			fmt.Fprintf(stdout, "session  %s  close, restore and reopen unknown\n", a.Program)
 		}
@@ -443,7 +462,7 @@ func runBatch(root, out, app string, under digests, index int, b batch, a *Attem
 			case err != nil:
 				unqualified(a.Reason + "; close, restore and reopen are unknown")
 			default:
-				a.Session, a.SessionState = session, "recorded"
+				a.Session, a.SessionState, a.Unproven = session, "recorded", under.unproven(session)
 				ran := under.ran(session)
 				appBuild = "different"
 				if ran {

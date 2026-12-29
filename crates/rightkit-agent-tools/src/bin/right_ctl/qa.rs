@@ -31,6 +31,8 @@ const RESTART_WAIT: Duration = Duration::from_secs(20);
 const OPEN_WAIT: Duration = Duration::from_secs(120);
 const ORDER_WAIT: Duration = Duration::from_secs(60);
 const READY_WAIT: Duration = Duration::from_secs(20);
+/// How long an app may take to say that no restore is pending, before a session is opened.
+const ASK_WAIT: Duration = Duration::from_secs(20);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// Each further wait for an app that did not quit when asked, or has no window to ask.
 const FORCE_GRACE: Duration = Duration::from_secs(2);
@@ -363,7 +365,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     }
     // Asked before anything is recorded or started. An app that cannot run at all, such as one macOS refuses for its signature,
     // could not restore either, and its session could never be closed.
-    let (status, report, _) = ask_restore(suite, exe)?;
+    let (status, report, _) = ask_restore(suite, exe, Some(ASK_WAIT))?;
     if report.is_none() {
         return Err(failed(format!(
             "the dev app cannot run: it gave no answer to {RESTORE_FLAG} ({status}); nothing was started or recorded"
@@ -581,24 +583,45 @@ fn terminal_cleanup(report: &Value) -> bool {
 }
 
 /// What the dev app says of its last session: how it ended, its report and its error output. It changes no data itself: a restore
-/// that is pending belongs to the app's guard, which this waits for.
+/// that is pending belongs to the app's guard, which this waits for: at most `limit`, or a session of another suite folder
+/// would keep it waiting for ever.
 fn ask_restore(
     suite: &Suite,
     exe: &Path,
+    limit: Option<Duration>,
 ) -> Result<(std::process::ExitStatus, Option<Value>, String), ToolError> {
+    let cannot_ask =
+        |e: std::io::Error| failed(format!("cannot ask the dev app for its restore: {e}"));
     let mut restore = Command::new(exe);
     // A value left in the caller's shell must not make a shared session answer as an isolated one.
     restore.env_remove("RIGHTKIT_SUITE_ROOT");
     if let Some(root) = private_suite(suite)? {
         restore.env("RIGHTKIT_SUITE_ROOT", root);
     }
-    let output = restore
+    let mut asked = restore
         .arg(RESTORE_FLAG)
         .env_remove(TOKEN_ENV)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .no_window()
-        .output()
-        .map_err(|e| failed(format!("cannot ask the dev app for its restore: {e}")))?;
+        .spawn()
+        .map_err(cannot_ask)?;
+    if let Some(limit) = limit {
+        let deadline = Instant::now() + limit;
+        while asked.try_wait().map_err(cannot_ask)?.is_none() {
+            if Instant::now() >= deadline {
+                let _ = asked.kill();
+                let _ = asked.wait();
+                return Err(failed(format!(
+                    "the dev app did not answer {RESTORE_FLAG} in {} s; another session of it may be open",
+                    limit.as_secs()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let output = asked.wait_with_output().map_err(cannot_ask)?;
     let report = last_json(&String::from_utf8_lossy(&output.stdout));
     let printed = String::from_utf8_lossy(&output.stderr).trim().to_string();
     Ok((output.status, report, printed))
@@ -611,7 +634,7 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     // A failure to list them must not keep the app running and its data away; it is reported after the restore.
     let listed = session.note_helpers(&dir);
     session.stop()?;
-    let (status, report, printed) = ask_restore(suite, &session.exe)?;
+    let (status, report, printed) = ask_restore(suite, &session.exe, None)?;
     let report = report.unwrap_or_else(|| json!({"verified": false, "error": printed}));
     if !status.success() || !terminal_cleanup(&report) {
         let why = report["error"].as_str().unwrap_or("it gave no reason");
@@ -832,6 +855,13 @@ mod tests {
         );
         let dir = session_dir(&suite, "heardright").unwrap();
         assert!(read_session(&dir).unwrap().is_none());
+        write_script(&exe, "#!/bin/sh\nexec sleep 5\n");
+        let waited = ask_restore(&suite, &exe, Some(Duration::from_millis(200))).unwrap_err();
+        assert!(
+            waited.message.contains("did not answer"),
+            "{}",
+            waited.message
+        );
         // An app that runs and refuses is another case: it may have begun a session, so that stays until close.
         write_script(
             &exe,

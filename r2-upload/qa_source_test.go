@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -91,6 +92,47 @@ func TestQACodeIsFoundInEveryKindOfArchive(t *testing.T) {
 			} else if err != nil || n != 1 {
 				t.Errorf("%s: %d programs, %v", kind, n, err)
 			}
+		}
+	}
+}
+
+// 7-Zip makes none of these, so the systems' own tools do.
+func TestQACodeIsFoundInArchivesOfTheSystem(t *testing.T) {
+	makers := map[string][]string{"windows": {"makecab helper.exe resources.dat"},
+		"darwin": {"xar -cf resources.dat helper.exe", "echo helper.exe | cpio -o -H newc > resources.dat", "echo helper.exe | cpio -o -H odc > resources.dat"}}[runtime.GOOS]
+	for _, maker := range makers {
+		for name, text := range map[string]string{"clean": "", "qa": "/x/rightkit-control-0.7.0/src/lib.rs"} {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "helper.exe"), append(append([]byte(nil), program...), text...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", maker)
+			if runtime.GOOS == "windows" {
+				cmd = exec.Command("cmd", "/c", maker)
+			}
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v %s", maker, err, out)
+			}
+			n, err := scanFile(filepath.Join(dir, "resources.dat"), 1)
+			if name == "qa" {
+				refused(t, err, "compiled from a RightKit QA package")
+			} else if err != nil || n != 1 {
+				t.Errorf("%s: %d programs, %v", maker, n, err)
+			}
+		}
+	}
+}
+
+func TestAnArchiveThatCannotBeOpenedIsRefused(t *testing.T) {
+	for name, magic := range map[string]string{"pbzx": "pbzx", "rar": "Rar!\x1a\x07\x00", "rar5": "Rar!\x1a\x07\x01\x00", "rpm": "\xed\xab\xee\xdb",
+		"msi": "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "zstd": "\x28\xb5\x2f\xfd", "cab": "MSCF\x00\x00\x00\x00"} {
+		file := filepath.Join(t.TempDir(), "resources.dat")
+		if err := os.WriteFile(file, []byte(magic+strings.Repeat("damaged ", 100)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := scanFile(file, 1); err == nil {
+			t.Errorf("%s: a damaged archive passed with %d programs", name, n)
 		}
 	}
 }

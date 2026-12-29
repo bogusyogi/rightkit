@@ -22,7 +22,7 @@ The same arguments work in PowerShell with variables set for that session. Omit 
 
 ## Managed desktop sessions
 
-Declare `surface = "dev"`, a named `batch` & `reset = "verified"` or `"restart"`. Use a dedicated batch for a single case. A group has members instead of a test. Focus-sensitive work is `surface = "native"` with the same batch & reset: its session may show the window, & its app build is proven. A native case without a managed session passes only as "app build not checked". Do not use the installed app to substitute for an unavailable development entry.
+Declare `surface = "dev"`, a named `batch` & `reset = "verified"` or `"restart"`. Use a dedicated batch for a single case. A group has members instead of a test. Focus-sensitive work is `surface = "native"` with the same batch & reset: its session may show the window, & its app build is proven. A native case without a managed session passes only as "app build not checked". A receipt does not record the app's system permissions. Do not use the installed app to substitute for an unavailable development entry.
 
 Run through `rightctl.NewSuite`, call `suite.Run` in the test program's `TestMain` & obtain a session for each leaf. Verify the external observation before grading it. At cleanup, reset the fixture, read its state back & call `BaselineVerified` only on success. If a journey has already failed, call `RecoveryVerified` only after independent successful cleanup & readback. Never call either method on reset failure. A recovery receipt preserves failure & forces a fresh process for the next case.
 
