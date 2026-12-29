@@ -10,9 +10,9 @@ use std::sync::Arc;
 const CHILD: &str = "RK_DB_FIRST_OPEN_CHILD";
 const TEST: &str = "a_key_is_accepted_while_another_thread_makes_the_first_open";
 
-// In memory, so that nothing but SQLite's own start stands between the threads: with files the refusal came in under
-// 2 of 100 processes on a Mac, in memory in 4 of 100.
-const ROUNDS: usize = if cfg!(windows) { 40 } else { 200 };
+// In memory, so that nothing but SQLite's own start stands between the threads. Without the wait, 51 of 8000 processes
+// were refused or crashed on a Mac. A process starts far slower on Windows.
+const ROUNDS: usize = if cfg!(windows) { 40 } else { 1500 };
 
 fn first_opens() {
     let waiting = Arc::new(AtomicUsize::new(8));
@@ -51,7 +51,8 @@ fn a_key_is_accepted_while_another_thread_makes_the_first_open() {
             .expect("start a child");
         assert!(
             child.status.success(),
-            "round {round}: {}",
+            "round {round}, {}: {}",
+            child.status,
             String::from_utf8_lossy(&child.stdout)
         );
     }

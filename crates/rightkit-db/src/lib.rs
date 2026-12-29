@@ -525,9 +525,7 @@ impl DbOptions {
     /// The `PRAGMA key` right-hand side (already quoted), validated against injection.
     fn key_pragma_value(&self) -> Result<Option<Zeroizing<String>>> {
         #[cfg(feature = "cipher")]
-        if self.raw_key.is_some() || self.key.is_some() {
-            cipher_ready()?;
-        }
+        cipher_ready()?;
         if let Some(raw) = &self.raw_key {
             #[cfg(not(feature = "cipher"))]
             {
@@ -922,9 +920,10 @@ pub fn write_txn_unchecked(conn: &Connection) -> Result<Transaction<'_>> {
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(Into::into)
 }
 
-/// Waits until SQLCipher accepts a key, once per process and before the first keyed open. SQLite calls itself
-/// initialized before it runs SQLCipher's own start (`SQLITE_EXTRA_INIT`), so while one thread makes the first open
-/// of the process, a key applied on another is refused with an error that reads like a wrong key.
+/// Makes the first open of the process under a lock, before any other open, keyed or not. SQLite calls itself
+/// initialized before it runs SQLCipher's own start (`SQLITE_EXTRA_INIT`), so an open on another thread meanwhile
+/// crashed the process, or had its key refused with an error that reads like a wrong key. The retry is for a first
+/// open made outside this crate.
 #[cfg(feature = "cipher")]
 fn cipher_ready() -> Result<()> {
     static READY: Mutex<bool> = Mutex::new(false);
