@@ -1,4 +1,3 @@
-pub use crate::review_guard::*;
 use rightkit_context_protocol::background_review::BackgroundReviewCursorV1;
 use rightkit_context_protocol::background_review::BackgroundReviewEventRangeV1;
 use rightkit_context_protocol::background_review::BackgroundReviewForegroundMemoryStateV1;
@@ -1219,7 +1218,7 @@ impl JobIdentity {
 }
 
 #[derive(Debug, Default)]
-struct SchedulerState {
+pub(crate) struct SchedulerState {
     hub_active: bool,
     foreground_active: bool,
     last_started_at_unix_ms: Option<u64>,
@@ -1264,7 +1263,7 @@ impl std::fmt::Debug for BackgroundReviewScheduler {
 }
 
 /// Arguments of `observe_locked_with_turn_tokens`.
-pub struct ObserveLockedWithTurnTokensArgs<'a> {
+pub(crate) struct ObserveLockedWithTurnTokensArgs<'a> {
     pub state: &'a mut SchedulerState,
     pub job_id: Option<String>,
     pub kind: Option<BackgroundReviewJobKindV1>,
@@ -1277,7 +1276,7 @@ pub struct ObserveLockedWithTurnTokensArgs<'a> {
 }
 
 /// Arguments of `observe_locked`.
-pub struct ObserveLockedArgs<'a> {
+pub(crate) struct ObserveLockedArgs<'a> {
     pub state: &'a mut SchedulerState,
     pub job_id: Option<String>,
     pub kind: Option<BackgroundReviewJobKindV1>,

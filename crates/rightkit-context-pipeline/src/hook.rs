@@ -8,15 +8,6 @@
 //! flips to `delivered` when the marker shows in the host's transcript. `run` is the one implementation: `membrane hook`
 //! calls it in-process, and the resident calls it for op `hook` with its warm stores.
 
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-    time::Instant,
-};
-
-use rightkit_context_protocol::{
-    normalize_hook_payload, HookInputEnvelopeV1, RemainingContextCeilingV1, HOOK_MODULE_DEADLINE_MS,
-};
 use serde_json::{json, Value};
 
 use crate::receipt::HookReceipt;

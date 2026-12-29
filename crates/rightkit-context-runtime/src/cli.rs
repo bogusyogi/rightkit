@@ -54,8 +54,6 @@ pub use commands::{
 pub(crate) use commands::{emit_stderr, memory_tier_from_name, owner_lock};
 pub use entry::{run_cli, run_cli_from, run_cortex_durable_cli_from};
 use entry::{run_main_with_argv, secret_value_looks_credible};
-pub(crate) use installation_commands::execute_adapt_command;
-pub use installation_commands::run_native_adapt_mine;
 use installation_commands::{
     build_info, cli_event_context, dry_run_copy, get_failure_shape, import_markdown_tree,
     lines_with_reserved_producer, lines_with_secret_material, neutral_lines_in_scope,

@@ -3,10 +3,11 @@ use crate::MemoryStore;
 pub use rightkit_context_store::freshness::*;
 use rightkit_fs::digest::Sha256Hasher;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const FRESHNESS_SCHEMA_VERSION: u32 = 1;

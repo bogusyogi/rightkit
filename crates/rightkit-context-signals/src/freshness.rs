@@ -1,13 +1,12 @@
 use crate::digest::digest_bytes;
 use crate::MemoryStore;
 pub use rightkit_context_pipeline::freshness::*;
-use rightkit_fs::digest::Sha256Hasher;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::time::Instant;
 
 /// Hash-bound barrier proof consumed by Membrane adapters. The working-tree
 /// graph remains session-neutral; overlay identity is carried only here.

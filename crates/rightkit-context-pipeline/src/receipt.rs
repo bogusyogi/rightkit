@@ -5,7 +5,6 @@
 //! transcript.
 
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
 
 /// How one hook run ended (A5). `Emitted`: the hook returned schema-valid context within its
 /// deadline. `Delivered`: the context's marker was seen in the host's own record of the turn;

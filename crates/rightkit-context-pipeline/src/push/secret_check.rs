@@ -1,5 +1,4 @@
 pub use rightkit_context_store::pull::secret_check::*;
-use rightkit_logs::secrets::{self, Shape};
 
 const REDACTED: &str = "[redacted-secret]";
 

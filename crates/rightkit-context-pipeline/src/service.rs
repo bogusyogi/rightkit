@@ -2,9 +2,7 @@ pub use rightkit_context_ledger::service::*;
 use rightkit_repo_graph::CancellationToken;
 use rightkit_repo_graph::NativeService;
 use rightkit_repo_graph::ServiceStatus;
-use std::io::Write;
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -13,9 +11,6 @@ use std::sync::OnceLock;
 use std::sync::RwLock;
 use std::time::Duration;
 use std::time::Instant;
-
-use rightkit_repo_graph::Operation;
-use rightkit_repo_graph::ServiceConfig;
 
 mod resident_blueprint;
 pub use resident_blueprint::lifecycle_control;
@@ -45,7 +40,7 @@ pub struct LifecycleControl {
     pub admission_open: Arc<AtomicBool>,
     pub background_authority: Arc<AtomicBool>,
     pub shutdown_requested: Arc<AtomicBool>,
-    pub background_cancellation: Arc<Mutex<BackgroundCancellationEpoch>>,
+    pub(crate) background_cancellation: Arc<Mutex<BackgroundCancellationEpoch>>,
     pub shutdown_cancellation: tokio_util::sync::CancellationToken,
     pub command: Arc<Mutex<Option<String>>>,
     pub failure: Arc<Mutex<Option<String>>>,

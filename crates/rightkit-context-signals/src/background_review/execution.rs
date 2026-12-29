@@ -904,7 +904,7 @@ impl BackgroundReviewScheduler {
         state.observations.drain(..).collect()
     }
 
-    pub fn defer_locked(
+    pub(crate) fn defer_locked(
         &self,
         state: &mut SchedulerState,
         job: &BackgroundReviewJobV1,
@@ -928,7 +928,7 @@ impl BackgroundReviewScheduler {
         BackgroundReviewDecision::Deferred { reason }
     }
 
-    pub fn cancel_all_locked(
+    pub(crate) fn cancel_all_locked(
         &self,
         state: &mut SchedulerState,
         reason: BackgroundReviewReasonV1,

@@ -674,8 +674,8 @@ fn compress_prose_line(line: &str, rate: f32) -> String {
 
 fn protected_span_at(line: &str, start: usize) -> Option<(usize, &str)> {
     let rest = &line[start..];
-    if rest.starts_with('`') {
-        if let Some(end_rel) = rest[1..].find('`') {
+    if let Some(after) = rest.strip_prefix('`') {
+        if let Some(end_rel) = after.find('`') {
             let end = start + end_rel + 2;
             return Some((end, &line[start..end]));
         }
