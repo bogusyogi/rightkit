@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-coding-tools"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`."
@@ -65,7 +65,7 @@ git2 = { version = "0.22.0", default-features = false, features = ["vendored-lib
 ignore = "0.4"
 globset = "0.4"
 regex = "1"
-rightkit-pdf = { version = "0.4.0", path = "../rightkit-pdf", default-features = false }
+rightkit-pdf = { version = "0.5.0", path = "../rightkit-pdf", default-features = false }
 rightkit-browser = { version = "0.3.19", path = "../rightkit-browser", optional = true }
 rightkit-ocr = { version = "0.3.0", path = "../rightkit-ocr", default-features = false, features = ["native"], optional = true }
 rightkit-ffmpeg = { version = "0.3.6", path = "../rightkit-ffmpeg", features = ["agent_media"], optional = true }

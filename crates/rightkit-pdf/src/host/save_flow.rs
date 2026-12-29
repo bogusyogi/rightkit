@@ -22,8 +22,8 @@ use crate::font::FontCatalog;
 use crate::inspect::page_graph_from_bytes;
 use crate::model::{document_sha256, PdfEditCommand, PdfEditError, PdfPageGraph};
 use crate::save::{
-    expected_text_checks, select_compose_base, stage_prepared_save_against_base, PdfCommitResult,
-    PdfSaveTokenStore, PreparePdfSaveRequestMeta, PreparedPdfSaveMeta,
+    expected_text_checks, select_compose_base, stage_prepared_save_against_base, ComposedCandidate,
+    PdfCommitResult, PdfSaveTokenStore, PreparePdfSaveRequestMeta, PreparedPdfSaveMeta,
 };
 
 /// Diagnostic sink: an event name and a JSON detail.
@@ -123,13 +123,15 @@ fn stage_tool_save(
     let meta = match base {
         Some(base) => stage_prepared_save_against_base(
             store,
-            source.path,
-            source.expected_sha256,
-            actual,
-            base,
-            bytes,
-            pages,
-            expected_text,
+            ComposedCandidate {
+                source_path: source.path,
+                expected_source_sha256: source.expected_sha256,
+                actual_source_sha256: actual,
+                base_bytes: base,
+                candidate_bytes: bytes,
+                affected_pages: pages,
+                expected_text,
+            },
         )?,
         None => crate::save::stage_prepared_save(
             store,
@@ -393,13 +395,15 @@ pub fn prepare_save(
 
     let staged = stage_prepared_save_against_base(
         store,
-        &request.source_path,
-        &request.expected_source_sha256,
-        &actual_source_sha256,
-        base,
-        composed.bytes,
-        composed.affected_pages,
-        expected_text,
+        ComposedCandidate {
+            source_path: &request.source_path,
+            expected_source_sha256: &request.expected_source_sha256,
+            actual_source_sha256: &actual_source_sha256,
+            base_bytes: base,
+            candidate_bytes: composed.bytes,
+            affected_pages: composed.affected_pages,
+            expected_text,
+        },
     );
     if let Err(error) = &staged {
         record(
@@ -653,9 +657,7 @@ pub fn commit_save(
 fn save_error(error: CommitError) -> PdfEditError {
     match error {
         CommitError::Edit(error) => error,
-        CommitError::Io(_) | CommitError::Refused(_) | CommitError::Replaced(_) => {
-            PdfEditError::VerificationFailed
-        }
+        _ => PdfEditError::VerificationFailed,
     }
 }
 

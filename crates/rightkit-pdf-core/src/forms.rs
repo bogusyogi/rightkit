@@ -876,7 +876,6 @@ fn wrap_lines(text: &str, font: &FontInfo, size: f64, max_width: f64) -> Option<
 }
 
 /// Builds and attaches `/AP /N` for one widget showing `text`.
-#[allow(clippy::too_many_arguments)]
 fn generate_text_appearance(
     doc: &mut Document,
     acro: &Dictionary,

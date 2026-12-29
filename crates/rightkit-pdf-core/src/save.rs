@@ -227,7 +227,8 @@ impl PdfSaveTokenStore {
     /// The source path `token` was staged against, or `None` for an unknown or already-consumed
     /// token. An expired token still reports it (consuming it is `consume`'s job): the commit
     /// needs the destination to serialise on before it touches the token.
-    pub(crate) fn source_path_of(&self, token: &str) -> Option<String> {
+    #[doc(hidden)]
+    pub fn source_path_of(&self, token: &str) -> Option<String> {
         let inner = self.lock();
         inner
             .tokens
@@ -248,7 +249,8 @@ impl PdfSaveTokenStore {
     }
 
     /// The source a new-document candidate must not replace; `None` for an ordinary candidate.
-    pub(crate) fn protected_source_of(&self, token: &str) -> Option<String> {
+    #[doc(hidden)]
+    pub fn protected_source_of(&self, token: &str) -> Option<String> {
         let inner = self.lock();
         inner
             .tokens
@@ -258,7 +260,8 @@ impl PdfSaveTokenStore {
     }
 
     /// Every source path that has a live token, each once.
-    pub(crate) fn source_paths(&self) -> Vec<String> {
+    #[doc(hidden)]
+    pub fn source_paths(&self) -> Vec<String> {
         let inner = self.lock();
         inner
             .by_source
@@ -323,13 +326,24 @@ pub fn stage_prepared_save(
     stage_checked(
         store,
         source_path,
-        expected_source_sha256,
-        actual_source_sha256,
+        (expected_source_sha256, actual_source_sha256),
         None,
         candidate_bytes,
         affected_pages,
         expected_text,
     )
+}
+
+/// What [`stage_prepared_save_against_base`] checks and stages.
+pub struct ComposedCandidate<'a> {
+    pub source_path: &'a str,
+    pub expected_source_sha256: &'a str,
+    pub actual_source_sha256: &'a str,
+    /// The bytes the candidate was composed from.
+    pub base_bytes: &'a [u8],
+    pub candidate_bytes: Vec<u8>,
+    pub affected_pages: Vec<u32>,
+    pub expected_text: Vec<ExpectedTextCheck>,
 }
 
 /// [`stage_prepared_save`] plus a comparison with the bytes the candidate was composed from
@@ -339,35 +353,28 @@ pub fn stage_prepared_save(
 /// resolved in `base_bytes`, to the same object: an edit may add a resource, never hide one
 /// (adding a font to a page whose `/Resources` sat on an ancestor `/Pages` node once did). A
 /// `base_bytes` that does not parse is `VerificationFailed`.
-#[allow(clippy::too_many_arguments)]
 pub fn stage_prepared_save_against_base(
     store: &PdfSaveTokenStore,
-    source_path: &str,
-    expected_source_sha256: &str,
-    actual_source_sha256: &str,
-    base_bytes: &[u8],
-    candidate_bytes: Vec<u8>,
-    affected_pages: Vec<u32>,
-    expected_text: Vec<ExpectedTextCheck>,
+    candidate: ComposedCandidate<'_>,
 ) -> Result<PreparedPdfSaveMeta, PdfEditError> {
     stage_checked(
         store,
-        source_path,
-        expected_source_sha256,
-        actual_source_sha256,
-        Some(base_bytes),
-        candidate_bytes,
-        affected_pages,
-        expected_text,
+        candidate.source_path,
+        (
+            candidate.expected_source_sha256,
+            candidate.actual_source_sha256,
+        ),
+        Some(candidate.base_bytes),
+        candidate.candidate_bytes,
+        candidate.affected_pages,
+        candidate.expected_text,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn stage_checked(
     store: &PdfSaveTokenStore,
     source_path: &str,
-    expected_source_sha256: &str,
-    actual_source_sha256: &str,
+    (expected_source_sha256, actual_source_sha256): (&str, &str),
     base_bytes: Option<&[u8]>,
     candidate_bytes: Vec<u8>,
     affected_pages: Vec<u32>,
@@ -1090,13 +1097,15 @@ mod tests {
 
         let err = stage_prepared_save_against_base(
             &store,
-            "/doc.pdf",
-            &sha,
-            &sha,
-            &source,
-            hidden.clone(),
-            vec![1],
-            vec![],
+            ComposedCandidate {
+                source_path: "/doc.pdf",
+                expected_source_sha256: &sha,
+                actual_source_sha256: &sha,
+                base_bytes: &source,
+                candidate_bytes: hidden.clone(),
+                affected_pages: vec![1],
+                expected_text: vec![],
+            },
         )
         .unwrap_err();
         assert!(matches!(err, PdfEditError::VerificationFailed));
@@ -1115,13 +1124,15 @@ mod tests {
         let store = PdfSaveTokenStore::default();
         stage_prepared_save_against_base(
             &store,
-            "/doc.pdf",
-            &sha,
-            &sha,
-            &source,
-            source.clone(),
-            vec![],
-            vec![],
+            ComposedCandidate {
+                source_path: "/doc.pdf",
+                expected_source_sha256: &sha,
+                actual_source_sha256: &sha,
+                base_bytes: &source,
+                candidate_bytes: source.clone(),
+                affected_pages: vec![],
+                expected_text: vec![],
+            },
         )
         .expect("a candidate identical to its base");
     }
@@ -1131,13 +1142,15 @@ mod tests {
         let store = PdfSaveTokenStore::default();
         let err = stage_prepared_save_against_base(
             &store,
-            "/doc.pdf",
-            "sha",
-            "sha",
-            b"not a pdf",
-            hello_pdf(),
-            vec![],
-            vec![],
+            ComposedCandidate {
+                source_path: "/doc.pdf",
+                expected_source_sha256: "sha",
+                actual_source_sha256: "sha",
+                base_bytes: b"not a pdf",
+                candidate_bytes: hello_pdf(),
+                affected_pages: vec![],
+                expected_text: vec![],
+            },
         )
         .unwrap_err();
         assert!(matches!(err, PdfEditError::VerificationFailed));

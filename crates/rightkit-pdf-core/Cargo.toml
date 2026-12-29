@@ -1,0 +1,52 @@
+[package]
+name = "rightkit-pdf-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+license = "MIT OR Apache-2.0"
+description = "The platform-neutral half of rightkit-pdf: object model, inspect, fonts, compose, staged save, merge, organize, forms and optimize on lopdf"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "assets/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = ["merge", "edit", "fonts"]
+# Font catalog (fontdb), parsing (ttf-parser), subsetting (subsetter) and WOFF2 (wuff).
+fonts = ["dep:fontdb", "dep:ttf-parser", "dep:subsetter", "dep:wuff"]
+# Compose, staged save and atomic commit. Add-text needs `fonts`.
+edit = ["fonts", "dep:getrandom", "dep:rightkit-fs", "dep:serde_json"]
+# Page merge, selection and organisation.
+merge = []
+# AcroForm fields, values and appearances.
+forms = []
+# Unused-object clean-up, stream compression, image downsampling.
+optimize = []
+# The font and character-map readers that rightkit-pdf's redaction calls.
+redact = []
+# Hand-built PDF fixtures for the tests of rightkit-pdf.
+test-fixtures = []
+
+[dependencies]
+lopdf = { version = "0.47", default-features = false, features = ["rayon"] }
+thiserror = "2.0.21"
+fontdb = { version = "0.24.0", optional = true }
+ttf-parser = { version = "0.25.1", optional = true }
+subsetter = { version = "0.2.6", optional = true }
+wuff = { version = "0.2.9", optional = true }
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.11"
+getrandom = { version = "0.4", optional = true }
+serde_json = { version = "1", optional = true }
+# The one writer behind a commit (temp sibling, flush, rename, directory sync).
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
+
+# Windows file identity (volume serial + file id) read from an opened handle; see `commit.rs`.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+serde_json = "1.0.154"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "font listing per call; resident-static is FontCatalog::shared, one OnceLock font catalog built once per process (fontdb system-font metadata, sized by the installed fonts, never grown afterwards), and the only thread the crate spawns is warm_shared_catalog's one-shot catalog load; there is no timer or other continuous work"

@@ -265,7 +265,8 @@ impl PdfFontResolver for FontCatalog {
 /// the font has no glyph for (the all-or-nothing contract §7.3 rule 3 relies on). `pub(crate)` so
 /// `compose.rs`'s test-only `PdfFontResolver` mocks share the real algorithm instead of
 /// reimplementing — and silently drifting from — it.
-pub(crate) fn glyph_ids_for_text(
+#[doc(hidden)]
+pub fn glyph_ids_for_text(
     bytes: &[u8],
     face_index: u32,
     text: &str,
@@ -284,7 +285,8 @@ pub(crate) fn glyph_ids_for_text(
 /// §7.4's `is_outline_embedding_allowed`/`is_subsetting_allowed` + `permissions()` gate, factored
 /// out so both catalog listing (§7.2's `embeddable`/`subsettable` columns) and [`subset_for_pdf`]
 /// (§7.4's hard reject) agree on exactly one definition. Returns `(embeddable, subsettable)`.
-pub(crate) fn face_embedding_permissions(face: &ttf_parser::Face) -> (bool, bool) {
+#[doc(hidden)]
+pub fn face_embedding_permissions(face: &ttf_parser::Face) -> (bool, bool) {
     let restricted = matches!(
         face.permissions(),
         Some(ttf_parser::Permissions::Restricted)
@@ -352,7 +354,7 @@ fn legacy_system_font_id(family: &str) -> String {
     format!("system-{slug}")
 }
 
-/// Compressed web-font bytes become part of `rightkit-pdf` itself. `include_bytes!` also makes
+/// Compressed web-font bytes become part of `rightkit-pdf-core` itself. `include_bytes!` also makes
 /// Cargo track the font as an input, while `wuff` reconstructs SFNT bytes once per process when
 /// [`FontCatalog::shared`] initializes.
 const SOURCE_SERIF_4_WOFF2: &[u8] = include_bytes!("../assets/SourceSerif4-Variable.woff2");
@@ -439,7 +441,6 @@ pub struct EmbeddedPdfFontSubset {
     /// Number of glyphs in `font_program` (subset `maxp.numGlyphs`), for callers that want to
     /// sanity-check `/CIDToGIDMap /Identity` bounds before composing. Not yet read by any caller
     /// in this crate — part of the struct's documented API surface for a future consumer.
-    #[allow(dead_code)]
     pub glyph_count: u16,
 }
 

@@ -407,6 +407,9 @@ features = "motion"
 [workspace.rightkit-pdf]
 features = "extract,forms,host,optimize,raster,redact"
 
+[workspace.rightkit-pdf-core]
+features = "forms,optimize,redact"
+
 [workspace.rightkit-vault-engine]
 features = "assembly,record-store,rightkit-password-vault/record-store-libtomcrypt"
 
