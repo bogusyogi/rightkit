@@ -32,6 +32,20 @@ pub trait DaemonClient: Send + Sync {
         text: &str,
     ) -> Result<String, DaemonError>;
 
+    /// Submit a remote-channel message carrying an optional caller-supplied idempotency key so
+    /// redelivered updates do not enqueue a duplicate turn. Defaults to [`Self::submit_channel_message`].
+    async fn submit_channel_message_with_idempotency(
+        &self,
+        channel_id: &str,
+        target_key: &str,
+        session_id: &str,
+        text: &str,
+        _idempotency_key: Option<&str>,
+    ) -> Result<String, DaemonError> {
+        self.submit_channel_message(channel_id, target_key, session_id, text)
+            .await
+    }
+
     /// Resolve a pending tool approval.
     async fn resolve_approval(
         &self,
@@ -68,6 +82,7 @@ pub trait DaemonClient: Send + Sync {
 pub struct StubDaemon {
     pub submitted: std::sync::Mutex<Vec<(String, String)>>,
     pub channel_submitted: std::sync::Mutex<Vec<(String, String, String, String)>>,
+    pub idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
     pub approvals: std::sync::Mutex<Vec<(String, String, bool)>>,
     pub interrupted: std::sync::Mutex<Vec<String>>,
     pub bindings: std::sync::Mutex<Vec<(String, String, String)>>,
@@ -83,6 +98,7 @@ impl StubDaemon {
         Self {
             submitted: std::sync::Mutex::new(Vec::new()),
             channel_submitted: std::sync::Mutex::new(Vec::new()),
+            idempotency_keys: std::sync::Mutex::new(Vec::new()),
             approvals: std::sync::Mutex::new(Vec::new()),
             interrupted: std::sync::Mutex::new(Vec::new()),
             bindings: std::sync::Mutex::new(Vec::new()),
@@ -143,12 +159,28 @@ impl DaemonClient for StubDaemon {
         session_id: &str,
         text: &str,
     ) -> Result<String, DaemonError> {
+        self.submit_channel_message_with_idempotency(channel_id, target_key, session_id, text, None)
+            .await
+    }
+
+    async fn submit_channel_message_with_idempotency(
+        &self,
+        channel_id: &str,
+        target_key: &str,
+        session_id: &str,
+        text: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<String, DaemonError> {
         self.channel_submitted.lock().unwrap().push((
             channel_id.to_string(),
             target_key.to_string(),
             session_id.to_string(),
             text.to_string(),
         ));
+        self.idempotency_keys
+            .lock()
+            .unwrap()
+            .push(idempotency_key.map(str::to_string));
         self.submit_message(session_id, text).await
     }
 

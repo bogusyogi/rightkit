@@ -212,10 +212,25 @@ fn bindings_from_sessions(sessions: &HashMap<i64, String>) -> TelegramSessionBin
     }
 }
 
+/// Derive a stable, secret-free identity for a Telegram bot from its token.
+/// Standard Telegram tokens start with `<numeric_bot_id>:<secret>`; the numeric bot ID is stable
+/// even across token secret rotation. Non-standard tokens (such as test tokens) fall back to a
+/// SHA-256 prefix so the raw token never leaves the client.
+pub fn telegram_bot_identity(bot_token: &str) -> String {
+    if let Some((prefix, _)) = bot_token.split_once(':') {
+        if !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) {
+            return format!("bot-{prefix}");
+        }
+    }
+    let digest = rightkit_crypto::hex_encode(&rightkit_crypto::sha256(bot_token.as_bytes()));
+    format!("tok-{}", &digest[..16])
+}
+
 /// The Telegram bot decision engine.
 pub struct TelegramBot<D: DaemonClient> {
     daemon: D,
     auth: AuthGate,
+    bot_id: String,
     session: String,
     chat_sessions: Mutex<HashMap<i64, String>>,
     binding_store_path: Option<PathBuf>,
@@ -247,10 +262,16 @@ impl<D: DaemonClient> TelegramBot<D> {
         Self {
             daemon,
             auth: AuthGate::new(config.allowed_users.clone()),
+            bot_id: telegram_bot_identity(&config.bot_token),
             session: config.default_session.clone(),
             chat_sessions: Mutex::new(sessions),
             binding_store_path,
         }
+    }
+
+    /// Stable per-update idempotency key (`telegram:<bot_id>:<update_id>`) for fanout requests.
+    pub fn update_idempotency_key(&self, update_id: u64) -> String {
+        format!("telegram:{}:{update_id}", self.bot_id)
     }
 
     pub fn session_for_chat(&self, chat_id: i64) -> String {
@@ -276,6 +297,24 @@ impl<D: DaemonClient> TelegramBot<D> {
 
     /// Handle one inbound update, performing daemon calls and returning a reply.
     pub async fn handle(&self, update: TelegramUpdate) -> Result<TelegramReply, DaemonError> {
+        self.handle_inner(None, update).await
+    }
+
+    /// Handle one inbound update carrying its Telegram `update_id` so outbound daemon fanout
+    /// includes a stable per-update idempotency key (`telegram:<bot_id>:<update_id>`).
+    pub async fn handle_with_update_id(
+        &self,
+        update_id: u64,
+        update: TelegramUpdate,
+    ) -> Result<TelegramReply, DaemonError> {
+        self.handle_inner(Some(update_id), update).await
+    }
+
+    async fn handle_inner(
+        &self,
+        update_id: Option<u64>,
+        update: TelegramUpdate,
+    ) -> Result<TelegramReply, DaemonError> {
         match update {
             TelegramUpdate::Message {
                 user_id,
@@ -367,8 +406,15 @@ impl<D: DaemonClient> TelegramBot<D> {
                         {
                             eprintln!("[telegram] SQL binding dual-write failed: {e}");
                         }
+                        let idempotency_key = update_id.map(|id| self.update_idempotency_key(id));
                         self.daemon
-                            .submit_channel_message("telegram", &target_key, &session_id, &msg)
+                            .submit_channel_message_with_idempotency(
+                                "telegram",
+                                &target_key,
+                                &session_id,
+                                &msg,
+                                idempotency_key.as_deref(),
+                            )
                             .await?;
                         Ok(TelegramReply::text(chat_id, "📨 Sent."))
                     }

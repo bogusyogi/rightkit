@@ -204,7 +204,7 @@ async fn run_telegram_bot_with_api_base(
                 .await;
             }
 
-            match bot.handle(tg_update).await {
+            match bot.handle_with_update_id(update_id, tg_update).await {
                 Ok(reply) => {
                     if let Err(err) =
                         send_reply(&http, &api_base_url, &bot_token, reply, send_retry_delay).await
