@@ -152,22 +152,42 @@ public actor CloudKitSyncTransport: SyncTransport {
     public func save(_ writes: [SyncRecordWrite]) async throws -> [String: SyncSaveOutcome] {
         guard !writes.isEmpty else { return [:] }
         var outcomes: [String: SyncSaveOutcome] = [:]
-        var records: [CKRecord] = []
+        var unconditionalRecords: [CKRecord] = []
+        var conditionalRecords: [CKRecord] = []
         var staged: [URL] = []
         defer { for url in staged { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
         for write in writes {
             do {
-                let base = try await baseRecord(name: write.recordName, type: write.recordType)
-                staged += try CloudKitRecordCoding.apply(write.fields, to: base)
-                records.append(base)
+                if let expected = write.expectedChangeTag {
+                    guard let cached = cache[write.recordName], cached.recordChangeTag == expected else {
+                        outcomes[write.recordName] = .failed(.serverRecordChanged)
+                        continue
+                    }
+                    staged += try CloudKitRecordCoding.apply(write.fields, to: cached)
+                    conditionalRecords.append(cached)
+                } else {
+                    let base = try await baseRecord(name: write.recordName, type: write.recordType)
+                    staged += try CloudKitRecordCoding.apply(write.fields, to: base)
+                    unconditionalRecords.append(base)
+                }
             } catch {
                 outcomes[write.recordName] = .failed(SyncTransportError(error))
             }
         }
-        guard !records.isEmpty else { return outcomes }
+        try await modify(records: unconditionalRecords, policy: .allKeys, into: &outcomes)
+        try await modify(records: conditionalRecords, policy: .ifServerRecordUnchanged, into: &outcomes)
+        return outcomes
+    }
+
+    private func modify(
+        records: [CKRecord],
+        policy: CKModifyRecordsOperation.RecordSavePolicy,
+        into outcomes: inout [String: SyncSaveOutcome]
+    ) async throws {
+        guard !records.isEmpty else { return }
         do {
             let result = try await database.modifyRecords(
-                saving: records, deleting: [], savePolicy: .allKeys, atomically: false
+                saving: records, deleting: [], savePolicy: policy, atomically: false
             )
             for record in records {
                 let name = record.recordID.recordName
@@ -182,8 +202,10 @@ public actor CloudKitSyncTransport: SyncTransport {
                     outcomes[name] = .failed(.other(code: -1, message: "no result for record"))
                 }
             }
-        } catch { throw SyncTransportError(error) }
-        return outcomes
+        } catch {
+            for record in records { cache[record.recordID.recordName] = nil }
+            throw SyncTransportError(error)
+        }
     }
 
     private func baseRecord(name: String, type: String) async throws -> CKRecord {
@@ -255,7 +277,8 @@ public enum CloudKitRecordCoding {
         }
         return SyncRecord(
             recordName: record.recordID.recordName, recordType: record.recordType, fields: fields,
-            modifiedAt: record.modificationDate, createdAt: record.creationDate
+            modifiedAt: record.modificationDate, createdAt: record.creationDate,
+            changeTag: record.recordChangeTag
         )
     }
 }

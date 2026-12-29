@@ -4,11 +4,71 @@ import Foundation
 public struct JobRecord<Payload: Codable & Sendable>: Codable, Sendable {
     public enum State: Codable, Equatable, Sendable {
         case queued
-        /// Claimed by a worker until `leaseUntil`. An expired lease is claimable again.
-        case claimed(leaseUntil: Date)
+        /// Claimed by a worker until `leaseUntil` under `token`. An expired lease is claimable again with a new token.
+        case claimed(leaseUntil: Date, token: UUID)
         case done
         /// Failed for good, with the last reason recorded.
         case failed(reason: String)
+
+        private enum CodingKeys: String, CodingKey {
+            case queued, claimed, done, failed
+        }
+
+        private enum EmptyCodingKeys: CodingKey {}
+
+        private enum ClaimedCodingKeys: String, CodingKey {
+            case leaseUntil, token
+        }
+
+        private enum FailedCodingKeys: String, CodingKey {
+            case reason
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            guard container.allKeys.count == 1, let key = container.allKeys.first else {
+                throw DecodingError.dataCorrupted(
+                    DecodingError.Context(
+                        codingPath: decoder.codingPath,
+                        debugDescription: "Expected exactly one JobRecord.State case"
+                    )
+                )
+            }
+            switch key {
+            case .queued:
+                _ = try container.nestedContainer(keyedBy: EmptyCodingKeys.self, forKey: .queued)
+                self = .queued
+            case .claimed:
+                let nested = try container.nestedContainer(keyedBy: ClaimedCodingKeys.self, forKey: .claimed)
+                let leaseUntil = try nested.decode(Date.self, forKey: .leaseUntil)
+                let token = try nested.decodeIfPresent(UUID.self, forKey: .token) ?? UUID()
+                self = .claimed(leaseUntil: leaseUntil, token: token)
+            case .done:
+                _ = try container.nestedContainer(keyedBy: EmptyCodingKeys.self, forKey: .done)
+                self = .done
+            case .failed:
+                let nested = try container.nestedContainer(keyedBy: FailedCodingKeys.self, forKey: .failed)
+                let reason = try nested.decode(String.self, forKey: .reason)
+                self = .failed(reason: reason)
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case .queued:
+                _ = container.nestedContainer(keyedBy: EmptyCodingKeys.self, forKey: .queued)
+            case let .claimed(leaseUntil, token):
+                var nested = container.nestedContainer(keyedBy: ClaimedCodingKeys.self, forKey: .claimed)
+                try nested.encode(leaseUntil, forKey: .leaseUntil)
+                try nested.encode(token, forKey: .token)
+            case .done:
+                _ = container.nestedContainer(keyedBy: EmptyCodingKeys.self, forKey: .done)
+            case let .failed(reason):
+                var nested = container.nestedContainer(keyedBy: FailedCodingKeys.self, forKey: .failed)
+                try nested.encode(reason, forKey: .reason)
+            }
+        }
     }
 
     public let id: String
@@ -26,6 +86,18 @@ public struct JobRecord<Payload: Codable & Sendable>: Codable, Sendable {
         self.state = state
     }
 
+    /// The active claim token when `state` is `.claimed`, or `nil` otherwise.
+    public var claimToken: UUID? {
+        if case let .claimed(_, token) = state { return token }
+        return nil
+    }
+
+    /// The lease expiry date when `state` is `.claimed`, or `nil` otherwise.
+    public var claimLeaseUntil: Date? {
+        if case let .claimed(leaseUntil, _) = state { return leaseUntil }
+        return nil
+    }
+
     fileprivate mutating func setState(_ state: State) { self.state = state }
     fileprivate mutating func incrementAttempts() { attempts += 1 }
 }
@@ -33,15 +105,17 @@ public struct JobRecord<Payload: Codable & Sendable>: Codable, Sendable {
 public enum JobQueueError: Error, Equatable, Sendable {
     case unknownJob(String)
     case notClaimed(String)
+    /// The job is claimed under a newer lease token; this worker's claim was superseded.
+    case leaseSuperseded(String)
     /// The queue file exists but cannot be decoded. Nothing is rewritten; move the file aside to recover.
     case corruptQueue(String)
 }
 
 /// A durable, first-in first-out job queue persisted as one atomically written JSON file.
 ///
-/// Workers call ``claim(now:leaseSeconds:)``, then ``complete(_:)`` or ``fail(_:reason:retry:)``. A worker
-/// that dies leaves its lease to expire, and the job is claimed again. Every mutation is saved before it returns,
-/// so a crash never loses a completed or failed state. Isolation is the actor's, so one process owns one queue file.
+/// Workers call ``claim(now:leaseSeconds:)``, then ``complete(_:token:)`` or ``fail(_:token:reason:retry:)``. A worker
+/// that dies leaves its lease to expire, and the job is claimed again under a new token. Every mutation is persisted
+/// before updating actor state or returning, so a failed save never leaves memory ahead of disk.
 public actor JobQueue<Payload: Codable & Sendable> {
     private let fileURL: URL
     private var jobs: [JobRecord<Payload>]
@@ -68,67 +142,81 @@ public actor JobQueue<Payload: Codable & Sendable> {
     /// Appends a job and returns its id.
     @discardableResult
     public func enqueue(_ payload: Payload, now: Date = Date()) throws -> String {
+        var next = jobs
         let id = UUID().uuidString
-        jobs.append(JobRecord(id: id, payload: payload, enqueuedAt: now, attempts: 0, state: .queued))
-        try save()
+        next.append(JobRecord(id: id, payload: payload, enqueuedAt: now, attempts: 0, state: .queued))
+        try save(next)
+        jobs = next
         return id
     }
 
     /// Claims the oldest queued job, or a job whose lease has expired. Returns `nil` when nothing is claimable.
     public func claim(now: Date = Date(), leaseSeconds: TimeInterval = 60) throws -> JobRecord<Payload>? {
-        guard let index = jobs.firstIndex(where: { job in
+        var next = jobs
+        guard let index = next.firstIndex(where: { job in
             switch job.state {
             case .queued: true
-            case let .claimed(leaseUntil): leaseUntil <= now
+            case let .claimed(leaseUntil, _): leaseUntil <= now
             case .done, .failed: false
             }
         }) else { return nil }
-        jobs[index].setState(.claimed(leaseUntil: now.addingTimeInterval(leaseSeconds)))
-        jobs[index].incrementAttempts()
-        try save()
-        return jobs[index]
+        next[index].setState(.claimed(leaseUntil: now.addingTimeInterval(leaseSeconds), token: UUID()))
+        next[index].incrementAttempts()
+        try save(next)
+        jobs = next
+        return next[index]
     }
 
-    /// Marks a claimed job done.
-    public func complete(_ id: String) throws {
-        let index = try claimedIndex(id)
-        jobs[index].setState(.done)
-        try save()
+    /// Marks a claimed job done if `token` matches its active claim.
+    public func complete(_ id: String, token: UUID) throws {
+        var next = jobs
+        let index = try claimedIndex(id, token: token, in: next)
+        next[index].setState(.done)
+        try save(next)
+        jobs = next
     }
 
-    /// Ends a claimed job's attempt. With `retry` and attempts left, the job is queued again; otherwise it fails for good.
-    public func fail(_ id: String, reason: String, retry: Bool) throws {
-        let index = try claimedIndex(id)
-        if retry && jobs[index].attempts < maxAttempts {
-            jobs[index].setState(.queued)
+    /// Ends a claimed job's attempt if `token` matches its active claim. With `retry` and attempts left,
+    /// the job is queued again; otherwise it fails for good.
+    public func fail(_ id: String, token: UUID, reason: String, retry: Bool) throws {
+        var next = jobs
+        let index = try claimedIndex(id, token: token, in: next)
+        if retry && next[index].attempts < maxAttempts {
+            next[index].setState(.queued)
         } else {
-            jobs[index].setState(.failed(reason: reason))
+            next[index].setState(.failed(reason: reason))
         }
-        try save()
+        try save(next)
+        jobs = next
     }
 
     /// Removes finished jobs, done or failed, and returns how many were removed.
     @discardableResult
     public func purgeFinished() throws -> Int {
-        let before = jobs.count
-        jobs.removeAll { job in
+        var next = jobs
+        let before = next.count
+        next.removeAll { job in
             switch job.state {
             case .done, .failed: true
             case .queued, .claimed: false
             }
         }
-        try save()
-        return before - jobs.count
+        let removed = before - next.count
+        guard removed > 0 else { return 0 }
+        try save(next)
+        jobs = next
+        return removed
     }
 
-    private func claimedIndex(_ id: String) throws -> Int {
-        guard let index = jobs.firstIndex(where: { $0.id == id }) else { throw JobQueueError.unknownJob(id) }
-        guard case .claimed = jobs[index].state else { throw JobQueueError.notClaimed(id) }
+    private func claimedIndex(_ id: String, token: UUID, in records: [JobRecord<Payload>]) throws -> Int {
+        guard let index = records.firstIndex(where: { $0.id == id }) else { throw JobQueueError.unknownJob(id) }
+        guard case let .claimed(_, currentToken) = records[index].state else { throw JobQueueError.notClaimed(id) }
+        guard currentToken == token else { throw JobQueueError.leaseSuperseded(id) }
         return index
     }
 
-    private func save() throws {
+    private func save(_ records: [JobRecord<Payload>]) throws {
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(jobs).write(to: fileURL, options: .atomic)
+        try JSONEncoder().encode(records).write(to: fileURL, options: .atomic)
     }
 }

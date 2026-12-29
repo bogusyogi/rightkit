@@ -40,34 +40,45 @@ public struct SyncRecord: Equatable, Sendable {
     /// Server modification/creation dates, for header recovery when an app field is missing.
     public var modifiedAt: Date?
     public var createdAt: Date?
+    /// Server version tag when known; pass to `SyncRecordWrite.expectedChangeTag` for conditional saves.
+    public var changeTag: String?
 
     public init(
         recordName: String,
         recordType: String,
         fields: [String: SyncValue] = [:],
         modifiedAt: Date? = nil,
-        createdAt: Date? = nil
+        createdAt: Date? = nil,
+        changeTag: String? = nil
     ) {
         self.recordName = recordName
         self.recordType = recordType
         self.fields = fields
         self.modifiedAt = modifiedAt
         self.createdAt = createdAt
+        self.changeTag = changeTag
     }
 }
 
-/// A full-field write. `.null` values clear the field. Writes are authoritative (the user's own
-/// single-writer private zone): the transport saves with `.allKeys`, so a stale change tag can never
-/// wedge a record.
+/// A full-field write. `.null` values clear the field. When `expectedChangeTag` is nil, writes are
+/// authoritative (`.allKeys`); when set, the transport saves conditionally (`.ifServerRecordUnchanged`)
+/// and fails with `SyncTransportError.serverRecordChanged` if the server version moved.
 public struct SyncRecordWrite: Equatable, Sendable {
     public var recordName: String
     public var recordType: String
     public var fields: [String: SyncValue]
+    public var expectedChangeTag: String?
 
-    public init(recordName: String, recordType: String, fields: [String: SyncValue]) {
+    public init(
+        recordName: String,
+        recordType: String,
+        fields: [String: SyncValue],
+        expectedChangeTag: String? = nil
+    ) {
         self.recordName = recordName
         self.recordType = recordType
         self.fields = fields
+        self.expectedChangeTag = expectedChangeTag
     }
 }
 
@@ -142,6 +153,20 @@ public enum SyncTransportError: Error, Equatable, Sendable {
         case let .busy(hint): Self.merge(hint, 30)
         default: nil
         }
+    }
+
+    /// `.other` code for conditional-save conflicts (matches `CKError.Code.serverRecordChanged.rawValue`).
+    public static let serverRecordChangedCode = 14
+
+    /// Conflict error returned when a conditional save sees a newer server change tag.
+    public static var serverRecordChanged: SyncTransportError {
+        .other(code: serverRecordChangedCode, message: "server record changed")
+    }
+
+    /// True when a conditional save failed because the server record changed since it was read.
+    public var isServerRecordChanged: Bool {
+        if case let .other(code, _) = self { return code == Self.serverRecordChangedCode }
+        return false
     }
 
     public var isRetryable: Bool { retryDelay != nil }

@@ -105,9 +105,9 @@ public final class ICloudSyncModel: ObservableObject {
         guard !installed else { return }
         installed = true
         host.connectMacQueue(
-            dispatch: { [weak self] jobID, input, createdAt in
+            dispatchWithRequestID: { [weak self] jobID, requestID, input, createdAt in
                 guard let self else { return .unavailable(.syncOff) }
-                return await self.dispatch(jobID: jobID, input: input, createdAt: createdAt)
+                return await self.dispatch(jobID: jobID, requestID: requestID, input: input, createdAt: createdAt)
             },
             cancel: { [weak self] requestID in
                 guard let self else { return }
@@ -182,7 +182,14 @@ public final class ICloudSyncModel: ObservableObject {
     // MARK: - Mac hand-off
 
     /// Queue a Mac-bound job. Returns the specific reason when it cannot.
-    public func dispatch(jobID: UUID, input: String, createdAt: Date) async -> MacQueueOutcome {
+    /// When `requestID` is supplied (pre-persisted before dispatch), looks up the existing remote
+    /// record first so recovery adopts remote state instead of creating a duplicate request.
+    public func dispatch(
+        jobID: UUID,
+        requestID: String? = nil,
+        input: String,
+        createdAt: Date
+    ) async -> MacQueueOutcome {
         guard isEnabled else { return .unavailable(.syncOff) }
         // First use: learn whether a Mac is registered before judging.
         if !bridge.ledger.hasSynced { await request(.submit) }
@@ -199,17 +206,36 @@ public final class ICloudSyncModel: ObservableObject {
             return .unavailable(.iCloudUnavailable(messages.unavailable))
         }
         guard bridge.ledger.hasRegisteredMac else { return .unavailable(.noMacRegistered) }
-        let payload = MacRouting.request(input: input, createdAt: createdAt, deviceID: deviceID)
+        let payload = MacRouting.request(id: requestID, input: input, createdAt: createdAt, deviceID: deviceID)
+        let resolved: QueueRequestPayload
         do {
-            try await runner.submit(payload)
+            resolved = try await runner.submitOrAdopt(payload, lookupExisting: requestID != nil)
         } catch {
             return .unavailable(.queueFailed(messages.failure(for: error)))
         }
-        bridge.ledgerStore.mutate {
-            $0.requestJobs[payload.id] = jobID
-            $0.requestStatus[payload.id] = .queued
+        try? bridge.ledgerStore.mutate {
+            $0.requestJobs[resolved.id] = jobID
+            $0.requestStatus[resolved.id] = resolved.status
+            if resolved.status == .done, let itemID = resolved.itemID {
+                $0.requestItem[resolved.id] = itemID
+            }
         }
-        return .queued(requestID: payload.id)
+        if resolved.status != .queued {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.host.applyMacStatus(
+                    requestID: resolved.id,
+                    status: resolved.status,
+                    detail: resolved.statusDetail
+                )
+                if resolved.status == .done {
+                    let snapshot = await self.runner.snapshot
+                    let tombstones = Set(snapshot?.tombstones.keys ?? [])
+                    self.bridge.reconcileMacCompletions(tombstones: tombstones)
+                }
+            }
+        }
+        return .queued(requestID: resolved.id)
     }
 
     public func cancelRemote(requestID: String) async {

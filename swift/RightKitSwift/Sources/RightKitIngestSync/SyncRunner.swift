@@ -183,29 +183,70 @@ actor IngestSyncRunner: CloudSyncRunning {
     /// Submit a Mac-bound request. Throws a classified error so the caller reports a
     /// specific reason instead of pretending the job was queued.
     func submit(_ request: QueueRequestPayload) async throws {
+        _ = try await submitOrAdopt(request, lookupExisting: true)
+    }
+
+    /// Submit a Mac-bound request, or adopt an already-submitted remote record when `lookupExisting`
+    /// is true (crash recovery with a pre-persisted request id). Never overwrites or duplicates an
+    /// existing remote record.
+    func submitOrAdopt(_ request: QueueRequestPayload, lookupExisting: Bool = true) async throws -> QueueRequestPayload {
         let engine = try await ensureEngine()
+        if lookupExisting {
+            do {
+                if let existingRecord = try await engine.fetchRecord(named: request.recordName),
+                   case .upsert(.queueRequest(let existing)) = try? IngestSyncCodec.decode(existingRecord) {
+                    return existing
+                }
+            } catch SyncTransportError.zoneNotFound {
+                // Zone does not exist yet; proceed to writeDirect which prepares it.
+            } catch SyncTransportError.other(let code, _) where code == SyncTransportError.unsupportedOperationCode {
+                // Legacy transport without single-record fetch.
+            }
+        }
         let write = SyncRecordWrite(
             recordName: request.recordName, recordType: IngestCloud.RecordType.queueRequest,
             fields: IngestSyncCodec.fields(for: request)
         )
         let outcomes = try await engine.writeDirect([write])
         if case .failed(let error)? = outcomes[request.recordName] { throw error }
+        return request
     }
 
-    /// Phone cancelled a queued request before the Mac started it. Reads the live
-    /// server record first so a request the Mac already finished is never overwritten.
+    /// Phone cancelled a queued request before the Mac started it. Reads the live server record
+    /// and saves conditionally against its change tag so a Mac completion is never overwritten.
     func cancel(requestID: String) async throws {
         let engine = try await ensureEngine()
         let name = QueueRequestPayload.recordName(forID: requestID)
-        guard let record = try await engine.fetchRecord(named: name),
-              let status = record.fields["status"]?.stringValue.flatMap(QueueRequestStatus.init(rawValue:)),
-              !status.isTerminal else { return }
-        let write = SyncRecordWrite(
-            recordName: name, recordType: IngestCloud.RecordType.queueRequest,
-            fields: ["status": .string(QueueRequestStatus.cancelled.rawValue), "updatedAt": .date(Date())]
-        )
-        let outcomes = try await engine.writeDirect([write])
-        if case .failed(let error)? = outcomes[name] { throw error }
+        for attempt in 0..<3 {
+            guard let record = try await engine.fetchRecord(named: name),
+                  let status = record.fields["status"]?.stringValue.flatMap(QueueRequestStatus.init(rawValue:)),
+                  !status.isTerminal else { return }
+            let write = SyncRecordWrite(
+                recordName: name,
+                recordType: IngestCloud.RecordType.queueRequest,
+                fields: ["status": .string(QueueRequestStatus.cancelled.rawValue), "updatedAt": .date(Date())],
+                expectedChangeTag: record.changeTag
+            )
+            let outcomes = try await engine.writeDirect([write])
+            switch outcomes[name] {
+            case .saved?:
+                return
+            case .failed(let error)? where error.isServerRecordChanged:
+                if attempt == 2 {
+                    if let latest = try await engine.fetchRecord(named: name),
+                       let latestStatus = latest.fields["status"]?.stringValue.flatMap(QueueRequestStatus.init(rawValue:)),
+                       latestStatus.isTerminal {
+                        return
+                    }
+                    throw error
+                }
+                continue
+            case .failed(let error)?:
+                throw error
+            case nil:
+                return
+            }
+        }
     }
 
     private func write(device: DevicePayload, via engine: Engine) async throws {
@@ -225,5 +266,5 @@ extension IngestSyncBridge {
         Dictionary(host.syncLibraryItems.map { ($0.id, $0.createdAt) }, uniquingKeysWith: { a, _ in a })
     }
 
-    func adoptLedger(_ ledger: IngestSyncLedger) { ledgerStore.replace(ledger) }
+    func adoptLedger(_ ledger: IngestSyncLedger) throws { try ledgerStore.replace(ledger) }
 }
