@@ -26,7 +26,7 @@
 // Does not prove: the real HTTPS transport, a signed peer through the daemon (the consumer is unsigned), the host's SSH
 // endpoint threads, or the connectors' DNS and redirect defences.
 // State: temporary vault files under the OS temporary directory, removed at the end. No network, no real user data.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,6 +43,9 @@ use rightkit_vault_connectors::{ConnectorError, PreparedRequest, RawResponse, Tr
 use rightkit_vault_ssh as ssh;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
+
+/// The capability token each pairing issued, by principal id.
+static TOKENS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 const PASSWORD: &str = "correct horse battery staple";
 /// Unix seconds, injected: no proof depends on the run time.
@@ -360,6 +363,16 @@ impl World {
     fn win(&self, method: &str, params: Value) -> JobResult<Value> {
         let r = self.commands.call(method, &params, false, &self.sink);
         self.note(&format!("window {method}"), &r);
+        if method == "vault.agent.pair" {
+            if let Ok(paired) = &r {
+                if let (Some(id), Some(token)) = (
+                    paired["principal_id"].as_str(),
+                    paired["principal_token"].as_str(),
+                ) {
+                    lock(&TOKENS).insert(id.to_string(), token.to_string());
+                }
+            }
+        }
         r
     }
 
@@ -379,8 +392,17 @@ impl World {
         conn: u64,
         peer: &dyn PeerCheck,
         method: &str,
-        params: Value,
+        mut params: Value,
     ) -> JobResult<Value> {
+        // Every hello carries the token its pairing issued, as a harness does.
+        if method == "vault.agent.hello" {
+            let token = params["principal_id"]
+                .as_str()
+                .and_then(|id| lock(&TOKENS).get(id).cloned());
+            if let Some(token) = token {
+                params["principal_token"] = json!(token);
+            }
+        }
         let handle = lock(&self.tap.handle)
             .clone()
             .expect("the hook has the vault handle");

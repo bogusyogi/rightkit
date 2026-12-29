@@ -3,6 +3,7 @@ package plugininstall
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,5 +107,52 @@ func TestAssembleBundleUniversalLayoutForPranaAndLegion(t *testing.T) {
 	agentRaw, _ := os.ReadFile(filepath.Join(out, "plugin", "agents", "oracle.md"))
 	if !strings.Contains(string(agentRaw), "model: pro\nenableWriteTools: false\n") {
 		t.Fatalf("agent = %s", agentRaw)
+	}
+}
+
+// A link in the source folder never puts a file from outside it into the bundle.
+func TestAssembleBundleRefusesLinksOutOfTheSource(t *testing.T) {
+	for name, one := range map[string]struct {
+		link   string
+		toFile bool
+		change func(*BundleSpec)
+	}{
+		"copied file":   {"a", true, func(s *BundleSpec) { s.Copy = []BundleCopy{{From: "a", To: "a"}} }},
+		"copied folder": {"a", false, func(s *BundleSpec) { s.Copy = []BundleCopy{{From: "a", To: "a"}} }},
+		"parent":        {"a", false, func(s *BundleSpec) { s.Copy = []BundleCopy{{From: "a/secret", To: "a"}} }},
+		"nested":        {"own/a", true, func(s *BundleSpec) { s.Copy = []BundleCopy{{From: "own", To: "own"}} }},
+		"rules":         {"a", true, func(s *BundleSpec) { s.Rules = &BundleFile{From: "a", To: "a"} }},
+		"logo":          {"a", true, func(s *BundleSpec) { s.Logo = &BundleFile{From: "a", To: "a"} }},
+		"readme":        {"a", true, func(s *BundleSpec) { s.Readme = &BundleFile{From: "a", To: "a"} }},
+		"hooks":         {"a", true, func(s *BundleSpec) { s.Hooks.Claude = "a" }},
+		"marketplace":   {"a", true, func(s *BundleSpec) { s.Marketplaces = &BundleMarketplace{ClaudeFrom: "a"} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outside, src, out := t.TempDir(), t.TempDir(), t.TempDir()
+			secret := filepath.Join(outside, "secret")
+			if err := errors.Join(os.WriteFile(secret, []byte(`{"plugins":[{"name":"x"}],"k":"theirs"}`), 0o644), os.Mkdir(filepath.Join(src, "own"), 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			target := outside
+			if one.toFile {
+				target = secret
+			}
+			if err := os.Symlink(target, filepath.Join(src, filepath.FromSlash(one.link))); err != nil {
+				t.Skip("this system makes no links:", err)
+			}
+			spec := BundleSpec{ID: "x", PluginFolder: "plugin"}
+			one.change(&spec)
+			if _, err := AssembleBundle(spec, AssembleBundleOptions{SourceDir: src, OutDir: out, Version: "1.0.0"}); err == nil {
+				t.Error("was accepted")
+			}
+			_ = filepath.WalkDir(out, func(p string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					if body, _ := os.ReadFile(p); strings.Contains(string(body), "theirs") {
+						t.Errorf("%s holds a file from outside the source", p)
+					}
+				}
+				return nil
+			})
+		})
 	}
 }

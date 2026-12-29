@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** `vault.agent.hello` needs `principal_token`, the capability token of that pairing, as well as the paired program and OS user. Missing answers `token_required`, wrong answers `denied`.
+- `vault.agent.pair` returns `principal_token` once: for a new pairing, for a stored one that has none, or with `rotate_token: true`. Only its SHA-256 digest is stored.
+- **Upgrade:** pairings made by earlier versions answer `re_pair_required` until the owner pairs them again (`principals` marks them `re_pair_required`). The app must show the issued token and the harness must pass it to the server. Needs `rightkit-vault-mcp` 0.4.0 or another client that sends the token.
+- `AgentEngine::bind_in_process` for a host that runs the engine itself.
+
 ## 0.2.1
 
 - `vault.agent.decide` refuses to approve a one-time request the owner could not see in full (cut, or with hidden

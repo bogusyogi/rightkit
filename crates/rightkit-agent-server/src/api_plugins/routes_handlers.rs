@@ -635,6 +635,9 @@ async fn install_marketplace_plugin_handler(
         )
         .await
         .map_err(|_| StatusCode::BAD_REQUEST)?;
+        if package_bytes.len() > MAX_PLUGIN_PACKAGE_BYTES {
+            return Err(StatusCode::BAD_REQUEST);
+        }
         package_checksum = rightkit_fs::digest::sha256_bytes(&package_bytes);
         if !entry
             .package_sha256

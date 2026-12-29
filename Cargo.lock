@@ -11397,7 +11397,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -12524,7 +12524,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon-remote"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -12533,6 +12533,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hyper",
  "hyper-util",
+ "rcgen",
  "rightkit-child-process",
  "rightkit-contracts",
  "rightkit-daemon",
@@ -13892,7 +13893,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-fetch"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rightkit-child-process",
  "rightkit-ffmpeg",
@@ -15179,7 +15180,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-stream-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "fs4",
@@ -15187,6 +15188,7 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
+ "rightkit-http",
  "rightkit-sidecar",
  "serde_json",
  "tempfile",
@@ -15530,7 +15532,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-agent"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-password-vault",
@@ -15567,7 +15569,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "base64ct",
  "psl",
@@ -15629,7 +15631,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rightkit-daemon",
  "rightkit-mcp",
@@ -15637,17 +15639,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",
+ "security-framework",
  "serde",
  "serde_json",
  "windows-registry",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -15775,7 +15780,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-workload"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",

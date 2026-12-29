@@ -13,6 +13,8 @@ use anyhow::{anyhow, bail, Context};
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, ListenerOptions, Session, SessionOptions,
 };
+use rightkit_http::urlguard::{ensure_public_http_url, strict_public_web_policy};
+use rightkit_http::{parse_url_target, AddressPolicy};
 use rightkit_sidecar::{read_json_line_async, write_json_line_flush_async, FrameError};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncWrite, BufReader};
@@ -303,6 +305,63 @@ fn clean_trackers(raw: &[Value], max: usize) -> Vec<String> {
         .collect()
 }
 
+/// The host and port a tracker URL names, or `None` when it is not a plain `udp://` tracker on a
+/// public-web address. HTTP(S) trackers are refused: the torrent library requests them with its
+/// own client, which follows redirects and takes no address policy.
+/// The authority is limited to ASCII names, dotted quads and bracketed IPv6, so the torrent
+/// library's URL reader and this one name the same host, and no user info is carried.
+fn tracker_endpoint(tracker: &str) -> Option<(String, u16)> {
+    let rest = tracker.strip_prefix("udp://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if tracker.contains('\\')
+        || !authority
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b))
+    {
+        return None;
+    }
+    // The port is always written; a bracketed IPv6 host without one ends in `]`.
+    let (_, port) = authority.rsplit_once(':')?;
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // The URL guards read web schemes.
+    let guarded = format!("http://{authority}");
+    ensure_public_http_url(&guarded).ok()?;
+    let target = parse_url_target(&guarded).ok()?;
+    let mapped = target
+        .host()
+        .parse::<std::net::Ipv6Addr>()
+        .is_ok_and(|ip| ip.to_ipv4_mapped().is_some());
+    (!mapped && target.port() != 0).then(|| (target.host().to_owned(), target.port()))
+}
+
+/// The trackers whose every address `policy` admits, in their original order. Names are looked
+/// up concurrently; a tracker that does not resolve is dropped.
+async fn public_trackers(trackers: Vec<String>, policy: AddressPolicy) -> Vec<String> {
+    let mut lookups = tokio::task::JoinSet::new();
+    for (index, tracker) in trackers.into_iter().enumerate() {
+        let Some((host, port)) = tracker_endpoint(&tracker) else {
+            continue;
+        };
+        let policy = policy.clone();
+        lookups.spawn_blocking(move || {
+            policy
+                .resolve_vetted(&host, port)
+                .is_ok()
+                .then_some((index, tracker))
+        });
+    }
+    let mut kept = Vec::new();
+    while let Some(done) = lookups.join_next().await {
+        if let Ok(Some(tracker)) = done {
+            kept.push(tracker);
+        }
+    }
+    kept.sort_unstable_by_key(|(index, _)| *index);
+    kept.into_iter().map(|(_, tracker)| tracker).collect()
+}
+
 fn magnet(info_hash: &str, trackers: &[String]) -> String {
     let mut m = format!("magnet:?xt=urn:btih:{info_hash}");
     for t in trackers {
@@ -376,10 +435,10 @@ async fn open(state: &Arc<State>, req: &Value) -> anyhow::Result<Option<Value>> 
     );
 
     claim(state, &info_hash).await;
-    let leased = tokio::time::timeout(
-        state.limits.open_timeout,
-        add_and_lease(state, &info_hash, file_idx, &trackers),
-    )
+    let leased = tokio::time::timeout(state.limits.open_timeout, async {
+        let trackers = public_trackers(trackers, strict_public_web_policy()).await;
+        add_and_lease(state, &info_hash, file_idx, &trackers).await
+    })
     .await;
     // Also after a refusal or a timeout: the torrent leaves the session unless a lease or another open holds it.
     release(state, &info_hash).await;
@@ -581,6 +640,62 @@ mod tests {
         let m = magnet(&"ab".repeat(20), &trackers);
         assert!(m.starts_with("magnet:?xt=urn:btih:abab"));
         assert!(m.contains("&tr=udp%3A%2F%2Ftracker.example%3A80%2Fannounce"));
+    }
+
+    /// Public unless the name says otherwise; no lookup leaves the test.
+    fn offline_policy() -> AddressPolicy {
+        strict_public_web_policy().with_resolver(|host| match host {
+            "inner.example" => vec![std::net::IpAddr::from([10, 1, 2, 3])],
+            "mixed.example" => vec![
+                std::net::IpAddr::from([93, 184, 216, 34]),
+                std::net::IpAddr::from([127, 0, 0, 1]),
+            ],
+            "gone.example" => Vec::new(),
+            _ => vec![std::net::IpAddr::from([93, 184, 216, 34])],
+        })
+    }
+
+    // rk-test: contract
+    #[tokio::test]
+    async fn only_public_trackers_reach_the_torrent() {
+        let refused_hosts = [
+            "127.0.0.1",
+            "127.1",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+            "[::ffff:93.184.216.34]",
+            "localhost",
+            "10.0.0.1",
+            "192.168.1.1",
+            "172.16.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "224.0.0.1",
+            "inner.example",
+            "mixed.example",
+            "gone.example",
+            "user@tracker.example",
+            "tracker.example%2f",
+        ];
+        let mut trackers = Vec::new();
+        for host in refused_hosts {
+            trackers.push(format!("udp://{host}:80/announce"));
+        }
+        let refused = [
+            "udp://tracker.example/announce",
+            "udp://[2606:4700::80]/announce",
+            // A public host can answer an HTTP tracker request with a redirect to anywhere.
+            "http://tracker.example/announce",
+            "https://93.184.216.34:443/announce",
+        ];
+        trackers.extend(refused.map(str::to_owned));
+        let public = [
+            "udp://tracker.example:80/announce",
+            "udp://93.184.216.34:6969",
+            "udp://[2606:4700::1111]:6969/announce",
+        ];
+        trackers.extend(public.map(str::to_owned));
+        assert_eq!(public_trackers(trackers, offline_policy()).await, public);
     }
 
     fn limits() -> ServerLimits {

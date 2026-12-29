@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -153,11 +154,14 @@ func (s stager) run(path string) error {
 	if err != nil {
 		return err
 	}
-	root := filepath.Dir(path)
+	root, err := openTree(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.root.Close()
 	here := func(systems []string) bool { return len(systems) == 0 || slices.Contains(systems, s.system) }
-	at := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 	for _, folder := range c.Clear {
-		if err := errors.Join(os.RemoveAll(at(folder)), os.MkdirAll(at(folder), 0o755)); err != nil {
+		if err := errors.Join(root.remove(folder), root.mkdir(folder)); err != nil {
 			return err
 		}
 	}
@@ -170,14 +174,14 @@ func (s stager) run(path string) error {
 			return fmt.Errorf("%s: %q is placed twice", path, f.To)
 		}
 		placed[f.To] = true
-		if err := s.place(f, at(f.From), at(f.To)); err != nil {
+		if err := s.place(root, f); err != nil {
 			return fmt.Errorf("%s: %w", f.To, err)
 		}
 		fmt.Println("placed", f.To)
 	}
 	for _, l := range c.Lists {
 		if here(l.Systems) {
-			if err := writeList(at(l.To), l.Fields); err != nil {
+			if err := writeList(root, l.To, l.Fields); err != nil {
 				return fmt.Errorf("%s: %w", l.To, err)
 			}
 			fmt.Println("listed", l.To)
@@ -200,7 +204,11 @@ func (s stager) run(path string) error {
 	return nil
 }
 
-func (s stager) place(f File, from, to string) error {
+func (s stager) place(root tree, f File) error {
+	if err := root.check(f.To); err != nil {
+		return err
+	}
+	var from string
 	mode := fs.FileMode(0o644)
 	if f.Executable {
 		mode = 0o755
@@ -220,27 +228,33 @@ func (s stager) place(f File, from, to string) error {
 		}
 	}
 	if f.Folder != "" {
-		return placeFolder(f, from, to, mode)
+		return placeFolder(root, f, from, mode)
 	}
 	if f.Member == "" {
-		file, err := os.Open(from)
+		var file *os.File
+		var err error
+		if f.From != "" {
+			file, err = root.open(f.From)
+		} else {
+			file, err = os.Open(from)
+		}
 		if err != nil {
 			return err
 		}
 		defer file.Close()
-		return write(to, file, f.SHA256, mode)
+		return root.write(f.To, file, f.SHA256, mode)
 	}
-	return placeMember(f, from, to, mode)
+	return placeMember(f, from, func(content io.Reader) error { return root.write(f.To, content, f.FileSHA256, mode) })
 }
 
-func placeMember(f File, from, to string, mode fs.FileMode) error {
+func placeMember(f File, from string, put func(io.Reader) error) error {
 	found := 0
 	err := members(from, func(name string, content io.Reader) error {
 		if name != f.Member {
 			return nil
 		}
 		found++
-		return write(to, content, f.FileSHA256, mode)
+		return put(content)
 	})
 	if err == nil && found != 1 {
 		err = fmt.Errorf("%s has %d files called %s", f.URL, found, f.Member)
@@ -249,7 +263,7 @@ func placeMember(f File, from, to string, mode fs.FileMode) error {
 }
 
 // placeFolder needs no hash for each file: the one of the download covers them.
-func placeFolder(f File, from, to string, mode fs.FileMode) error {
+func placeFolder(root tree, f File, from string, mode fs.FileMode) error {
 	found := false
 	err := members(from, func(name string, content io.Reader) error {
 		name, inside := strings.CutPrefix(name, strings.TrimSuffix(f.Folder, "/")+"/")
@@ -260,7 +274,7 @@ func placeFolder(f File, from, to string, mode fs.FileMode) error {
 			return fmt.Errorf("%s has a file that would land outside %s: %s", f.URL, f.To, name)
 		}
 		found = true
-		return write(filepath.Join(to, filepath.FromSlash(name)), content, "", mode)
+		return root.write(path.Join(clean(f.To), clean(name)), content, "", mode)
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("%s has nothing in %s", f.URL, f.Folder)
@@ -317,7 +331,7 @@ func (s stager) repacked(f File) (string, error) {
 	if string(start) == "MZ" {
 		return "", errors.New("the download is an installer and not the pinned one, so it is not opened")
 	}
-	if err := placeMember(f, archive, kept, 0o644); err != nil {
+	if err := placeMember(f, archive, func(content io.Reader) error { return write(kept, content, f.FileSHA256, 0o644) }); err != nil {
 		return "", fmt.Errorf("the download is not the pinned one, and neither is what is in it: %w", err)
 	}
 	fmt.Printf("%s was packed again: its archive is not the pinned one, but %s in it is\n", f.URL, f.Member)
@@ -413,65 +427,50 @@ func members(path string, each func(string, io.Reader) error) error {
 	}
 }
 
-// write puts a file in place only once it is whole and, when sum is given, is the file that was asked for.
-func write(to string, content io.Reader, sum string, mode fs.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return err
-	}
-	part, err := os.CreateTemp(filepath.Dir(to), ".right-stage-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(part.Name())
-	seen := sha256.New()
-	size, err := io.Copy(io.MultiWriter(part, seen), io.LimitReader(content, largest+1))
-	if err = errors.Join(err, part.Close()); err != nil {
-		return err
-	}
-	if size > largest {
-		return errors.New("is larger than 1 GiB")
-	}
-	if got := fmt.Sprintf("%x", seen.Sum(nil)); sum != "" && got != sum {
-		return fmt.Errorf("has the SHA-256 %s, %w %s", got, errNotPinned, sum)
-	}
-	return errors.Join(os.Chmod(part.Name(), mode), os.Rename(part.Name(), to))
-}
-
 func hash(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer file.Close()
+	return digestOf(file)
+}
+
+func digestOf(content io.Reader) (string, error) {
 	seen := sha256.New()
-	_, err = io.Copy(seen, file)
+	_, err := io.Copy(seen, content)
 	return fmt.Sprintf("%x", seen.Sum(nil)), err
 }
 
-func writeList(to string, fields map[string]any) error {
+func writeList(root tree, to string, fields map[string]any) error {
+	if err := root.check(to); err != nil {
+		return err
+	}
+	to = clean(to)
 	type entry struct {
 		Path   string `json:"path"`
 		SHA256 string `json:"sha256"`
 		Bytes  int64  `json:"bytes"`
 	}
 	files := []entry{}
-	err := filepath.WalkDir(filepath.Dir(to), func(path string, item fs.DirEntry, err error) error {
-		if err != nil || item.IsDir() || path == to {
+	err := fs.WalkDir(root.root.FS(), path.Dir(to), func(at string, item fs.DirEntry, err error) error {
+		if err != nil || item.IsDir() || at == to {
 			return err
 		}
 		if !item.Type().IsRegular() {
-			return fmt.Errorf("%s is not a plain file", path)
+			return fmt.Errorf("%s is not a plain file", at)
 		}
 		info, err := item.Info()
 		if err != nil {
 			return err
 		}
-		name, err := filepath.Rel(filepath.Dir(to), path)
+		file, err := root.open(at)
 		if err != nil {
 			return err
 		}
-		sum, err := hash(path)
-		files = append(files, entry{filepath.ToSlash(name), sum, info.Size()})
+		defer file.Close()
+		sum, err := digestOf(file)
+		files = append(files, entry{strings.TrimPrefix(at, strings.TrimPrefix(path.Dir(to)+"/", "./")), sum, info.Size()})
 		return err
 	})
 	if err != nil {
@@ -488,5 +487,5 @@ func writeList(to string, fields map[string]any) error {
 	if err != nil {
 		return err
 	}
-	return write(to, strings.NewReader(string(text)+"\n"), "", 0o644)
+	return root.write(to, strings.NewReader(string(text)+"\n"), "", 0o644)
 }

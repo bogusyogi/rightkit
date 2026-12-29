@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** the server reads the pairing's capability token from `RIGHTKIT_VAULT_MCP_TOKEN`, removes it from its environment and sends it at `hello`. A token on the command line is refused. Without one the engine (`rightkit-vault-agent` 0.3.0) refuses with `token_required`; an older pairing answers `re_pair_required`.
+- **Upgrade:** a harness must be re-paired and must set the variable for the server process. `AgentClient` does this from `SessionDeclaration::with_token`.
+- New `TOKEN_ENV`, `SessionDeclaration::with_token`, `EngineFailure::{TokenRequired, RePairRequired}`.
+
 ## 0.3.0
 
 - **Breaking:** removed the hardcoded `SERVER_NAME` constant and product-specific text from server instructions; no app name remains in the crate.

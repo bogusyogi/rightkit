@@ -195,7 +195,9 @@ gh release create "built-$COMMIT" --draft --target "$COMMIT" built-mac.tar.gz
 ```
 
 `built-windows.tar.gz` holds the `.exe` at the top, and the sidecars and other built files at their places in the repository. Then start
-`release-app` with the app, the commit and the tier. It is a dry run unless `upload` is on.
+`release-app` with the app, the commit, the tier and each archive's SHA-256 (`mac_sha256`, `windows_sha256`; take it with `sha256sum` where the
+archive was made). The release must still be a draft that targets the commit. On Windows the job uses a pinned Tauri CLI, not the app's, and
+runs none of the `beforeBuildCommand` or `beforeBundleCommand` settings. It is a dry run unless `upload` is on.
 
 The app's repository needs `right-package.json` at that commit. RightKit's `release` environment needs:
 

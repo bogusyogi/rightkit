@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -59,13 +61,12 @@ func stamp(manifest, version string) (string, error) {
 	return strings.Replace(manifest, tags[0], itsVersion.ReplaceAllString(tags[0], `Version="`+version+`.0"`), 1), nil
 }
 
-func (i Identity) build(root string) error {
-	at := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
-	version, err := appVersion(at(i.Version))
+func (i Identity) build(root tree) error {
+	version, err := appVersion(root, i.Version)
 	if err != nil {
 		return err
 	}
-	manifest, err := os.ReadFile(at(i.Manifest))
+	manifest, err := root.read(i.Manifest)
 	if err != nil {
 		return err
 	}
@@ -82,21 +83,25 @@ func (i Identity) build(root string) error {
 	defer os.RemoveAll(work)
 	pack := filepath.Join(work, "package")
 	for name, from := range i.Assets {
-		for _, to := range []string{filepath.Join(pack, "Assets", name), filepath.Join(at(i.Copies), name)} {
-			if err := copyFile(at(from), to, 0o644); err != nil {
-				return err
-			}
+		picture, err := root.read(from)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(write(filepath.Join(pack, "Assets", name), bytes.NewReader(picture), "", 0o644),
+			root.write(path.Join(clean(i.Copies), name), bytes.NewReader(picture), "", 0o644)); err != nil {
+			return err
 		}
 	}
 	index, settings, back := filepath.Join(pack, "resources.pri"), filepath.Join(work, "priconfig.xml"), filepath.Join(work, "back")
-	if err := errors.Join(os.WriteFile(filepath.Join(pack, "AppxManifest.xml"), []byte(stamped), 0o644), os.MkdirAll(filepath.Dir(at(i.To)), 0o755)); err != nil {
+	to, err := root.path(i.To)
+	if err := errors.Join(err, os.WriteFile(filepath.Join(pack, "AppxManifest.xml"), []byte(stamped), 0o644), root.mkdir(path.Dir(clean(i.To)))); err != nil {
 		return err
 	}
 	for _, command := range [][]string{
 		{makepri, "createconfig", "/cf", settings, "/dq", "en-US", "/o"},
 		{makepri, "new", "/pr", pack, "/cf", settings, "/of", index, "/o"},
-		{makeappx, "pack", "/o", "/d", pack, "/nv", "/p", at(i.To)},
-		{makeappx, "unpack", "/p", at(i.To), "/d", back, "/o", "/nv"},
+		{makeappx, "pack", "/o", "/d", pack, "/nv", "/p", to},
+		{makeappx, "unpack", "/p", to, "/d", back, "/o", "/nv"},
 		{makepri, "dump", "/if", filepath.Join(back, "resources.pri"), "/of", filepath.Join(work, "dump.xml"), "/o"},
 	} {
 		if _, err := output(command[0], command[1:]...); err != nil {

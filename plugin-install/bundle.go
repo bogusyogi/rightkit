@@ -154,6 +154,11 @@ func AssembleBundle(spec BundleSpec, opts AssembleBundleOptions) (AssembleBundle
 	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
 		return AssembleBundleResult{}, err
 	}
+	source, err := openBundleSource(srcRoot)
+	if err != nil {
+		return AssembleBundleResult{}, err
+	}
+	defer source.root.Close()
 	excludes := spec.Exclude
 	if len(excludes) == 0 {
 		excludes = []string{"__pycache__", ".audit", ".cache", ".git", ".workbuddy-ai", "research-sources"}
@@ -166,8 +171,7 @@ func AssembleBundle(spec BundleSpec, opts AssembleBundleOptions) (AssembleBundle
 		if !bundleSafeRel(item.From) || !bundleSafeRel(item.To) {
 			return AssembleBundleResult{}, fmt.Errorf("plugin-install: unsafe copy path %q -> %q", item.From, item.To)
 		}
-		src := filepath.Join(srcRoot, filepath.FromSlash(item.From))
-		info, err := os.Lstat(src)
+		info, err := source.lstat(item.From)
 		if os.IsNotExist(err) && item.Optional {
 			continue
 		}
@@ -176,9 +180,9 @@ func AssembleBundle(spec BundleSpec, opts AssembleBundleOptions) (AssembleBundle
 		}
 		dst := filepath.Join(pluginDir, filepath.FromSlash(item.To))
 		if info.IsDir() {
-			err = bundleCopyTree(src, dst, excludes, suffixes)
+			err = source.copyTree(item.From, dst, excludes, suffixes)
 		} else {
-			err = bundleCopyFile(src, dst, info.Mode()&0o111 != 0)
+			err = source.copyFile(item.From, dst, info.Mode()&0o111 != 0)
 		}
 		if err != nil {
 			return AssembleBundleResult{}, err
@@ -191,7 +195,7 @@ func AssembleBundle(spec BundleSpec, opts AssembleBundleOptions) (AssembleBundle
 		if !bundleSafeRel(f.From) || !bundleSafeRel(f.To) {
 			return AssembleBundleResult{}, fmt.Errorf("plugin-install: unsafe file path %q -> %q", f.From, f.To)
 		}
-		if err := bundleCopyFile(filepath.Join(srcRoot, filepath.FromSlash(f.From)), filepath.Join(pluginDir, filepath.FromSlash(f.To)), false); err != nil {
+		if err := source.copyFile(f.From, filepath.Join(pluginDir, filepath.FromSlash(f.To)), false); err != nil {
 			return AssembleBundleResult{}, err
 		}
 	}
@@ -199,7 +203,7 @@ func AssembleBundle(spec BundleSpec, opts AssembleBundleOptions) (AssembleBundle
 		if !bundleSafeRel(spec.Hooks.Antigravity) {
 			return AssembleBundleResult{}, fmt.Errorf("plugin-install: unsafe antigravity hooks path %q", spec.Hooks.Antigravity)
 		}
-		if err := bundleCopyFile(filepath.Join(srcRoot, filepath.FromSlash(spec.Hooks.Antigravity)), filepath.Join(pluginDir, "hooks.json"), false); err != nil {
+		if err := source.copyFile(spec.Hooks.Antigravity, filepath.Join(pluginDir, "hooks.json"), false); err != nil {
 			return AssembleBundleResult{}, err
 		}
 	}
@@ -207,7 +211,7 @@ func AssembleBundle(spec BundleSpec, opts AssembleBundleOptions) (AssembleBundle
 		if !bundleSafeRel(spec.Hooks.Claude) {
 			return AssembleBundleResult{}, fmt.Errorf("plugin-install: unsafe claude hooks path %q", spec.Hooks.Claude)
 		}
-		if err := bundleCopyFile(filepath.Join(srcRoot, filepath.FromSlash(spec.Hooks.Claude)), filepath.Join(pluginDir, "hooks", "claude-hooks.json"), false); err != nil {
+		if err := source.copyFile(spec.Hooks.Claude, filepath.Join(pluginDir, "hooks", "claude-hooks.json"), false); err != nil {
 			return AssembleBundleResult{}, err
 		}
 		claudeManifest := filepath.Join(pluginDir, ".claude-plugin", "plugin.json")
@@ -240,7 +244,7 @@ func AssembleBundle(spec BundleSpec, opts AssembleBundleOptions) (AssembleBundle
 		return AssembleBundleResult{}, err
 	}
 	if spec.Marketplaces != nil {
-		if err := writeBundleMarketplaces(srcRoot, outRoot, spec, *spec.Marketplaces); err != nil {
+		if err := writeBundleMarketplaces(source, outRoot, spec, *spec.Marketplaces); err != nil {
 			return AssembleBundleResult{}, err
 		}
 	}
@@ -481,10 +485,13 @@ func WriteRootManifest(pluginDir string, spec BundleSpec, version string) error 
 	return bundleWriteJSON(filepath.Join(pluginDir, "plugin.json"), doc)
 }
 
-func writeBundleMarketplaces(srcRoot, outRoot string, spec BundleSpec, m BundleMarketplace) error {
+func writeBundleMarketplaces(source bundleSource, outRoot string, spec BundleSpec, m BundleMarketplace) error {
 	relPlugin := "./" + spec.PluginFolder
 	if m.ClaudeFrom != "" {
-		doc, err := bundleReadJSON(filepath.Join(srcRoot, filepath.FromSlash(m.ClaudeFrom)))
+		if !bundleSafeRel(m.ClaudeFrom) {
+			return fmt.Errorf("plugin-install: unsafe marketplace path %q", m.ClaudeFrom)
+		}
+		doc, err := source.readJSON(m.ClaudeFrom)
 		if err != nil {
 			return err
 		}
@@ -499,7 +506,10 @@ func writeBundleMarketplaces(srcRoot, outRoot string, spec BundleSpec, m BundleM
 		}
 	}
 	if m.CodexFrom != "" {
-		doc, err := bundleReadJSON(filepath.Join(srcRoot, filepath.FromSlash(m.CodexFrom)))
+		if !bundleSafeRel(m.CodexFrom) {
+			return fmt.Errorf("plugin-install: unsafe marketplace path %q", m.CodexFrom)
+		}
+		doc, err := source.readJSON(m.CodexFrom)
 		if err != nil {
 			return err
 		}
@@ -597,38 +607,6 @@ func bundleSafeRel(rel string) bool {
 	return true
 }
 
-func bundleCopyTree(src, dst string, excludes, suffixes []string) error {
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		slash := filepath.ToSlash(rel)
-		if slash != "." && bundleExcluded(slash, excludes, suffixes) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		target := filepath.Join(dst, filepath.FromSlash(slash))
-		switch {
-		case d.IsDir():
-			return os.MkdirAll(target, 0o755)
-		case d.Type().IsRegular():
-			execBit := false
-			if fi, err := d.Info(); err == nil && fi.Mode()&0o111 != 0 {
-				execBit = true
-			}
-			return bundleCopyFile(p, target, execBit)
-		default:
-			return fmt.Errorf("plugin-install: %s is not a regular file", p)
-		}
-	})
-}
-
 func bundleExcluded(rel string, names, suffixes []string) bool {
 	lower := strings.ToLower(rel)
 	for _, part := range strings.Split(lower, "/") {
@@ -644,30 +622,6 @@ func bundleExcluded(rel string, names, suffixes []string) bool {
 		}
 	}
 	return false
-}
-
-func bundleCopyFile(src, dst string, execBit bool) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	mode := os.FileMode(0o644)
-	if execBit {
-		mode = 0o755
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
 }
 
 func bundleReadJSON(path string) (map[string]any, error) {

@@ -7,6 +7,7 @@ use rightkit_ffmpeg::{
 };
 
 use crate::args::normalize_ffmpeg_command;
+use crate::ssrf_proxy::EgressProxy;
 
 /// Ceiling for one normalize run. The original app had no timeout before; this only
 /// bounds a wedged FFmpeg, and 20-90 minute media finishes far inside it.
@@ -94,6 +95,40 @@ pub(crate) fn fetch_command(ytdlp_cmd: &[String]) -> Result<OwnedCommand, String
     Ok(command)
 }
 
+/// Proxy settings a child would otherwise take from the environment.
+const PROXY_VARIABLES: [&str; 10] = [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "FTP_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "ftp_proxy",
+    "all_proxy",
+    "no_proxy",
+];
+
+/// [`fetch_command`] for a remote URL: yt-dlp takes `proxy` for every request, and no proxy
+/// setting of the environment sends one around it. `args` are the run's yt-dlp arguments.
+pub(crate) fn proxied_fetch_command(
+    ytdlp_cmd: &[String],
+    args: &[String],
+    proxy: &EgressProxy,
+) -> Result<OwnedCommand, String> {
+    let mut command = fetch_command(ytdlp_cmd)?;
+    let child = command.command_mut();
+    for name in PROXY_VARIABLES {
+        child.env_remove(name);
+    }
+    // No configuration file of the host or the working directory adds to these arguments.
+    child
+        .args(["--ignore-config", "--proxy"])
+        .arg(proxy.url())
+        .args(args);
+    Ok(command)
+}
+
 /// The caller-facing text of a failed `run_streaming` call: a spawn failure names the launch,
 /// anything else (a read, wait or drain failure) names the tool and the cause.
 pub(crate) fn stream_error(label: &str, error: &io::Error) -> String {
@@ -116,6 +151,31 @@ mod tests {
     #[test]
     fn fetch_command_refuses_an_empty_command() {
         assert_eq!(fetch_command(&[]).unwrap_err(), "ytdlp_cmd is empty");
+    }
+
+    #[test]
+    fn a_remote_fetch_is_told_to_use_the_proxy() {
+        let proxy = EgressProxy::start().expect("proxy");
+        let mut command = proxied_fetch_command(
+            &["yt-dlp".to_string()],
+            &["https://example.com/v".to_string()],
+            &proxy,
+        )
+        .expect("command");
+        let child = command.command_mut();
+        let args: Vec<_> = child.get_args().map(|a| a.to_string_lossy()).collect();
+        assert_eq!(
+            args,
+            [
+                "--ignore-config",
+                "--proxy",
+                &proxy.url(),
+                "https://example.com/v"
+            ]
+        );
+        assert!(child
+            .get_envs()
+            .any(|(name, value)| name.eq_ignore_ascii_case("NO_PROXY") && value.is_none()));
     }
 
     #[test]

@@ -17,6 +17,10 @@ through `engine::AgentHook`.
   (`once` in `vault.agent.approvals`), and never from a grant.
 - **Replay safety.** An idempotency key whose record was pruned is refused and never runs again. A receipt left
   `started` by a stop reads as `unknown_outcome`, never as a success or a failure.
+- **Capability token.** `vault.agent.pair` returns `principal_token` once (a new pairing, a stored one without a token, or
+  `rotate_token: true`); only its SHA-256 digest is stored. `vault.agent.hello` needs it as well as the paired program and
+  user: missing is `token_required`, wrong is `denied`. A pairing made before 0.3.0 answers `re_pair_required` until paired
+  again. The app must show the token to the owner once, and the harness must send it (`rightkit-vault-mcp` 0.4.0 or later).
 - **Pairing identity.** A pairing names the OS user as well as the executable. A stored pairing without a user must be
   paired again before its grants, SSH keys or approvals are used.
 
