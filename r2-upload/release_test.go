@@ -300,8 +300,8 @@ func TestStaysSmall(t *testing.T) {
 	for job, folders := range map[string][]string{"archive": {"internal/archive"}, "right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"}, "msix": {"msix"}, "notices": {"notices"},
 		"signing": {"sign"}, "right-direct": {"direct", "cmd/right-direct"}, "right-listings": {"listings", "cmd/right-listings"}} {
 		// right-upload has two destinations, R2 and GitHub Releases; right-package has a Mac half and a Windows half. Signing was part of
-		// right-package, at 1800, until right-direct needed it too.
-		most := map[string]int{"archive": 95, "right-upload": 1700, "right-package": 1600, "msix": 550, "notices": 420, "signing": 400, "right-direct": 1000, "right-listings": 400}[job]
+		// right-package, at 1800, until right-direct needed it too. The archive package also names the kinds that 7-Zip opens.
+		most := map[string]int{"archive": 115, "right-upload": 1700, "right-package": 1600, "msix": 550, "notices": 420, "signing": 400, "right-direct": 1000, "right-listings": 400}[job]
 		lines := 0
 		for _, folder := range folders {
 			files, _ := filepath.Glob(folder + "/*.go")

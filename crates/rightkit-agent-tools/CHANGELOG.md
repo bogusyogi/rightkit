@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3
+
+- Fixed: `right-ctl qa open` first asks the dev app for its restore state. An app that cannot run is refused before anything is recorded; it used to leave a session that no close could clear.
+- `right-ctl qa close` says why the app could not verify its restore, and counts the processes it saw end (`helpers`).
+- The README describes the public commands that a shipped app hosts.
+
 ## 0.5.2
 
 - Fixed: `right-ctl --suite-root DIR qa open` passes the folder on to the app it starts, in the launch file and as `RIGHTKIT_SUITE_ROOT`. A dev app built with rightkit-qa-host 0.4.0 or older refuses such a session.

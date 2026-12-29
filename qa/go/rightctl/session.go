@@ -80,6 +80,7 @@ type Session struct {
 	observed                 bool
 	closeState, restoreState string
 	closeTook                time.Duration
+	helpers                  int
 	pid                      int
 	suite                    *Suite
 
@@ -261,8 +262,8 @@ func (s *Session) launch() error {
 	if err := json.Unmarshal(opened, &report); err != nil {
 		return fmt.Errorf("read the report of qa open: %w", err)
 	}
-	if s.config.control != nil && (!report.Open || !report.Hidden || report.PID <= 0) {
-		return errors.New("expected a hidden private session with a process identity")
+	if s.config.control != nil && (!report.Open || report.Hidden == s.config.Visible || report.PID <= 0) {
+		return errors.New("expected a private session, hidden unless its journey is native, with a process identity")
 	}
 	s.pid = report.PID
 	s.log = report.Log

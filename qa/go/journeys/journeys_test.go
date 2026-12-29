@@ -751,7 +751,7 @@ func TestWorkerDeadlinesAndControllerDisconnect(t *testing.T) {
 		cmd.Dir = dir
 		cmd.SysProcAttr = proc.PlainSysProcAttr()
 		start := time.Now()
-		_, reason := runWorker(cmd, &transcript{}, 400*time.Millisecond, file, "verified")
+		_, reason := runWorker(cmd, &transcript{}, 400*time.Millisecond, file, Journey{Surface: "dev", Reset: "verified"})
 		if reason == "" || time.Since(start) > 12*time.Second {
 			t.Fatalf("deadline not enforced: %s", reason)
 		}
@@ -817,4 +817,19 @@ func TestAReceiptNamesItsRunAndItsLoginSession(t *testing.T) {
 	if runtime.GOOS != "linux" && (r.Host.OS == "unknown" || r.Host.Session == "unknown") {
 		t.Fatalf("this system does say its version and session: %+v", r.Host)
 	}
+}
+
+func TestMadeUpRealSkip(t *testing.T) {
+	if realSuite == nil {
+		t.Skip("made up")
+	}
+	realSuite.Session(t, "skip")
+	t.Skip("a part this host has not")
+}
+
+func TestMadeUpRealAfter(t *testing.T) {
+	if realSuite == nil {
+		t.Skip("made up")
+	}
+	realSuite.Session(t, "after")
 }

@@ -51,6 +51,11 @@ func (u *Suite) Session(t testing.TB, journey string) (s *Session, fresh bool) {
 		}
 		u.spoiled = u.spoiled || t.Failed() || t.Skipped()
 	})
+	// One managed session for a batch. A second would put its own close in the place of the first one's, which may have failed.
+	if u.observation != nil && u.observation.AppPID != 0 && !u.last.open {
+		u.blocked = true
+		t.Fatal("BLOCKED: the session closed before the end of its batch")
+	}
 	if u.last == nil || !u.last.open {
 		u.last, u.spoiled = s, false
 		began := time.Now()
@@ -65,10 +70,6 @@ func (u *Suite) Session(t testing.TB, journey string) (s *Session, fresh bool) {
 			t.Fatal(err)
 		}
 		if u.observation != nil {
-			if u.observation.AppPID != 0 {
-				u.blocked = true
-				t.Fatal("session closed before the end of its batch")
-			}
 			u.observation.AppPID = s.pid
 		}
 		s.closeBeforeDeadline()

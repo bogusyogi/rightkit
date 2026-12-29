@@ -144,7 +144,7 @@ func TestAManagedSuiteRecordsEachFactApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const verified = `{"open":true,"hidden":true,"pid":41,"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`
+	const verified = `{"helpers":2,"open":true,"hidden":true,"pid":41,"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":true,"pending":false}}`
 	for name, c := range map[string]struct {
 		answer                   string
 		reopen                   func(context.Context) error
@@ -169,6 +169,9 @@ func TestAManagedSuiteRecordsEachFactApart(t *testing.T) {
 				t.Fatal(err)
 			}
 			suite.observation = &observation.Session{Schema: observation.Schema, App: "app", WorkerPID: 1, Reset: "restart", AppSHA256: sum, HelperSHA256: sum, Profile: suite.config.profile()}
+			if suite.observation.Beside, err = observation.Beside(program); err != nil {
+				t.Fatal(err)
+			}
 			one := func(name string, body func(*journey)) *journey {
 				run, done := &journey{TB: t}, make(chan struct{})
 				go func() {
@@ -198,9 +201,57 @@ func TestAManagedSuiteRecordsEachFactApart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Close != c.close || got.Restore != c.restore || got.Reopen != c.reopened || got.Profile != "snapshot" || !slices.Equal(got.Restarts, []int{41}) {
+			if got.Close != c.close || got.Restore != c.restore || got.Reopen != c.reopened || got.Profile != "snapshot" || got.HelpersEnded != 2 || !slices.Equal(got.Restarts, []int{41}) {
 				t.Fatalf("%+v", got)
 			}
 		})
+	}
+}
+
+// A journey that closes the session itself and cannot restore ends the batch. No later, better close takes its place.
+func TestAFailedCloseIsNeverReplaced(t *testing.T) {
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bad = `{"open":true,"hidden":true,"pid":41,"closed":true,"helpers_stopped":true,"restore":{"mode":"snapshot","restore_required":true,"verified":false,"pending":false}}`
+	t.Setenv(answer, bad)
+	folder := t.TempDir()
+	suite := NewSuite(Config{App: "app", RightCtl: program, AppExe: program, EvidenceRoot: folder, control: &supervision{}})
+	sum, err := observation.Digest(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suite.observation = &observation.Session{Schema: observation.Schema, App: "app", WorkerPID: 1, Reset: "verified", AppSHA256: sum, HelperSHA256: sum, Profile: "snapshot"}
+	if suite.observation.Beside, err = observation.Beside(program); err != nil {
+		t.Fatal(err)
+	}
+	one := func(name string, body func(*Session)) *journey {
+		run, done := &journey{TB: t}, make(chan struct{})
+		go func() {
+			defer close(done)
+			s, _ := suite.Session(run, name)
+			body(s)
+		}()
+		<-done
+		for _, end := range slices.Backward(run.atEnd) {
+			end()
+		}
+		return run
+	}
+	first := one("TestA", func(s *Session) {
+		suite.baseline, suite.observation.Baselines = true, []string{"TestA"}
+		s.Close()
+	})
+	t.Setenv(answer, strings.Replace(bad, `"verified":false`, `"verified":true`, 1))
+	second := one("TestB", func(*Session) { t.Error("a journey ran after a failed restore") })
+	file := filepath.Join(folder, "session.json")
+	err = errors.Join(suite.Close(), suite.complete(file))
+	if !first.failed || !second.failed || err != nil {
+		t.Fatalf("first %v, second %v, %v", first.failed, second.failed, err)
+	}
+	got, err := observation.Read(file, "app", "verified", 1, []string{"TestA", "TestB"}, nil)
+	if err != nil || got.Restore != observation.Unsuccessful {
+		t.Fatalf("the failed restore is lost: %v %+v", err, got)
 	}
 }

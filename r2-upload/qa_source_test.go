@@ -3,6 +3,7 @@ package r2upload
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,6 +54,43 @@ func TestEveryQACrateIsKnownByItsSource(t *testing.T) {
 		qa := name == "rightkit-control" || strings.HasPrefix(name, "rightkit-qa") || bytes.Contains(manifest, []byte("QA-only"))
 		if got := qaSource.MatchString(name + "-1.2.3/src/lib.rs"); got != qa {
 			t.Errorf("%s: refused %v, QA crate %v", name, got, qa)
+		}
+	}
+}
+
+func TestQACodeIsFoundInEveryKindOfArchive(t *testing.T) {
+	tool := ""
+	for _, name := range []string{"7zz", "7z", "7za", `C:\Program Files\7-Zip\7z.exe`} {
+		if path, err := exec.LookPath(name); err == nil {
+			tool = path
+			break
+		}
+	}
+	if tool == "" {
+		t.Fatal("7-Zip is needed, as it is to release")
+	}
+	for _, kind := range []string{"7z", "tar", "xz", "bzip2"} {
+		for name, text := range map[string]string{"clean": "", "qa": "/x/rightkit-control-0.7.0/src/lib.rs"} {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "helper.exe"), append(append([]byte(nil), program...), text...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			packed := filepath.Join(dir, "resources.dat")
+			cmd := exec.Command(tool, "a", "-t"+kind, packed, "helper.exe")
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v %s", kind, err, out)
+			}
+			made, err := filepath.Glob(packed + "*")
+			if err != nil || len(made) != 1 {
+				t.Fatalf("%s made %v", kind, made)
+			}
+			n, err := scanFile(made[0], 1)
+			if name == "qa" {
+				refused(t, err, "compiled from a RightKit QA package")
+			} else if err != nil || n != 1 {
+				t.Errorf("%s: %d programs, %v", kind, n, err)
+			}
 		}
 	}
 }

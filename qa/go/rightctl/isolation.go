@@ -186,6 +186,7 @@ func (i *Isolation) observe() ([32]byte, error) {
 type closeReport struct {
 	Closed         bool `json:"closed"`
 	HelpersStopped bool `json:"helpers_stopped"`
+	Helpers        int  `json:"helpers"`
 	Restore        struct {
 		Verified *bool  `json:"verified"`
 		Mode     string `json:"mode"`
@@ -208,7 +209,7 @@ func restored(report []byte) bool {
 func (s *Session) verifyClose(report []byte) error {
 	r, ok := terminal(report)
 	if ok {
-		s.closeState = observation.Closed
+		s.closeState, s.helpers = observation.Closed, r.Helpers
 	}
 	if s.config.Isolation == nil {
 		if !restored(report) {
@@ -228,16 +229,12 @@ func (s *Session) verifyClose(report []byte) error {
 	return nil
 }
 
-// profile tells one isolated profile from another in a receipt. It names no folder.
+// profile is the kind of data a session has. Not its folder, not even hashed: a path can hold the user's name, and be guessed.
 func (c Config) profile() string {
 	if c.Isolation == nil {
 		return "snapshot"
 	}
-	h := sha256.New()
-	for _, dir := range append([]string{c.SuiteRoot}, c.Isolation.ScratchRoots...) {
-		fmt.Fprintf(h, "%q\n", dir)
-	}
-	return fmt.Sprintf("isolated-%x", h.Sum(nil)[:8])
+	return "isolated"
 }
 
 // Never let an isolated session silently use the per-user control folder.

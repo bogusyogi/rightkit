@@ -361,6 +361,14 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             req.app, req.app
         )));
     }
+    // Asked before anything is recorded or started. An app that cannot run at all, such as one macOS refuses for its signature,
+    // could not restore either, and its session could never be closed.
+    let (status, report, _) = ask_restore(suite, exe)?;
+    if report.is_none() {
+        return Err(failed(format!(
+            "the dev app cannot run: it gave no answer to {RESTORE_FLAG} ({status}); nothing was started or recorded"
+        )));
+    }
     launch(
         suite,
         &req.app,
@@ -572,14 +580,13 @@ fn terminal_cleanup(report: &Value) -> bool {
         }
 }
 
-fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
-    let dir = session_dir(suite, &req.app)?;
-    let _alone = alone(&dir)?;
-    let mut session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
-    // A failure to list them must not keep the app running and its data away; it is reported after the restore.
-    let listed = session.note_helpers(&dir);
-    session.stop()?;
-    let mut restore = Command::new(&session.exe);
+/// What the dev app says of its last session: how it ended, its report and its error output. It changes no data itself: a restore
+/// that is pending belongs to the app's guard, which this waits for.
+fn ask_restore(
+    suite: &Suite,
+    exe: &Path,
+) -> Result<(std::process::ExitStatus, Option<Value>, String), ToolError> {
+    let mut restore = Command::new(exe);
     // A value left in the caller's shell must not make a shared session answer as an isolated one.
     restore.env_remove("RIGHTKIT_SUITE_ROOT");
     if let Some(root) = private_suite(suite)? {
@@ -591,14 +598,26 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         .stdin(Stdio::null())
         .no_window()
         .output()
-        .map_err(|e| failed(format!("cannot start the restore: {e}")))?;
-    let report = last_json(&String::from_utf8_lossy(&output.stdout)).unwrap_or_else(
-        || json!({"verified": false, "error": String::from_utf8_lossy(&output.stderr).trim()}),
-    );
-    if !output.status.success() || !terminal_cleanup(&report) {
-        return Err(failed(
-            "the session has no verified snapshot or terminal isolation declaration",
-        ));
+        .map_err(|e| failed(format!("cannot ask the dev app for its restore: {e}")))?;
+    let report = last_json(&String::from_utf8_lossy(&output.stdout));
+    let printed = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Ok((output.status, report, printed))
+}
+
+fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
+    let dir = session_dir(suite, &req.app)?;
+    let _alone = alone(&dir)?;
+    let mut session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    // A failure to list them must not keep the app running and its data away; it is reported after the restore.
+    let listed = session.note_helpers(&dir);
+    session.stop()?;
+    let (status, report, printed) = ask_restore(suite, &session.exe)?;
+    let report = report.unwrap_or_else(|| json!({"verified": false, "error": printed}));
+    if !status.success() || !terminal_cleanup(&report) {
+        let why = report["error"].as_str().unwrap_or("it gave no reason");
+        return Err(failed(format!(
+            "the session has no verified snapshot or terminal isolation declaration ({status}): {why}"
+        )));
     }
     // Asked only now: the app's own restore guard is one of its processes and ends with the restore.
     listed?;
@@ -617,7 +636,7 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         }
     }
     Ok(
-        json!({"closed": true, "helpers_stopped": true, "log": dir.join("app.log"), "restore": report}),
+        json!({"closed": true, "helpers_stopped": true, "helpers": session.helpers.len(), "log": dir.join("app.log"), "restore": report}),
     )
 }
 
@@ -774,8 +793,13 @@ mod tests {
             "{}",
             again.message
         );
-        let refused = run(&suite, &args("close --app heardright"), || None);
-        assert!(refused.is_err(), "{refused:?}");
+        script(r#"{"verified":false,"error":"the restore guard stopped"}"#);
+        let refused = run(&suite, &args("close --app heardright"), || None).unwrap_err();
+        assert!(
+            refused.message.contains("the restore guard stopped"),
+            "{}",
+            refused.message
+        );
         for invalid in [
             r#"{"verified":true}"#,
             r#"{"verified":true,"mode":"isolated","restore_required":false,"pending":false}"#,
@@ -789,6 +813,34 @@ mod tests {
         assert!(closed.is_ok(), "{closed:?}");
         let twice = run(&suite, &args("close --app heardright"), || None);
         assert!(twice.is_err(), "{twice:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_cannot_run_leaves_no_session_behind() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let suite = Suite::at(root.clone()).unwrap();
+        let exe = root.join("dev-app");
+        let open = args(&format!("open --app heardright --exe {}", exe.display()));
+        write_script(&exe, "#!/bin/sh\nkill -9 $$\n");
+        let refused = run(&suite, &open, || None).unwrap_err();
+        assert!(
+            refused.message.contains("cannot run"),
+            "{}",
+            refused.message
+        );
+        let dir = session_dir(&suite, "heardright").unwrap();
+        assert!(read_session(&dir).unwrap().is_none());
+        // An app that runs and refuses is another case: it may have begun a session, so that stays until close.
+        write_script(
+            &exe,
+            "#!/bin/sh\nif [ \"$1\" = --qa-restore ]; then echo '{\"pending\":true,\"verified\":false}'; exit 1; fi\nexit 3\n",
+        );
+        assert!(run(&suite, &open, || None).is_err());
+        assert!(read_session(&dir).unwrap().is_some());
+        assert!(run(&suite, &args("close --app heardright"), || None).is_err());
+        assert!(read_session(&dir).unwrap().is_some());
     }
 
     #[test]

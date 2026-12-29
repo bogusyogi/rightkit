@@ -10,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -19,7 +21,9 @@ import (
 const (
 	FileEnv  = "RIGHTKIT_JOURNEY_SESSION_FILE"
 	ResetEnv = "RIGHTKIT_JOURNEY_RESET"
-	Schema   = "rightkit.journey-session/2"
+	// SurfaceEnv is the journey's surface. Only a native one may show the app's window.
+	SurfaceEnv = "RIGHTKIT_JOURNEY_SURFACE"
+	Schema     = "rightkit.journey-session/2"
 )
 
 // What the close of a session, the restore of the owner's data and the reopening of the normal product came to. Each is
@@ -45,7 +49,11 @@ type Session struct {
 	HelperSHA256  string   `json:"helper_sha256"`
 	Reset         string   `json:"reset"`
 	Baselines     []string `json:"baselines"`
-	// Profile tells isolated profiles apart without naming a folder; "snapshot" is the owner's own, copied first.
+	// Beside are the programs in the app's folder, such as its engine.
+	Beside map[string]Program `json:"beside,omitempty"`
+	// HelpersEnded counts the processes the app had started, all gone at the close.
+	HelpersEnded int `json:"helpers_ended"`
+	// Profile is snapshot, the owner's own data copied first, or isolated.
 	Profile string `json:"profile"`
 	// Restarts are the process ids the app had after its first.
 	Restarts []int  `json:"restarts,omitempty"`
@@ -74,6 +82,55 @@ func (s *Session) Unqualified() string {
 		return "the normal product did not reopen its data"
 	}
 	return ""
+}
+
+// Program is one program beside the app. Code is its CodeDigest on a Mac.
+type Program struct {
+	SHA256 string `json:"sha256"`
+	Code   string `json:"code_sha256,omitempty"`
+}
+
+// Beside lists the other programs in the folder of app.
+func Beside(app string) (map[string]Program, error) {
+	entries, err := os.ReadDir(filepath.Dir(app))
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]Program{}
+	for _, entry := range entries {
+		path := filepath.Join(filepath.Dir(app), entry.Name())
+		if !entry.Type().IsRegular() || entry.Name() == filepath.Base(app) || !isProgram(path) {
+			continue
+		}
+		sum, err := Digest(path)
+		if err != nil {
+			return nil, err
+		}
+		one := Program{SHA256: sum}
+		if runtime.GOOS == "darwin" {
+			one.Code, _ = CodeDigest(path)
+		}
+		found[entry.Name()] = one
+	}
+	return found, nil
+}
+
+func isProgram(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 4)
+	if _, err := io.ReadFull(f, head); err != nil {
+		return false
+	}
+	for _, magic := range []string{"MZ", "\x7fELF", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe"} {
+		if bytes.HasPrefix(head, []byte(magic)) {
+			return true
+		}
+	}
+	return false
 }
 
 func Digest(path string) (string, error) {

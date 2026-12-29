@@ -47,6 +47,8 @@ type Outcome struct {
 	StartedAt     time.Time     `json:"started_at"`
 	DurationMS    int64         `json:"duration_ms"`
 	Tests         []TestOutcome `json:"tests,omitempty"`
+	// AppBuild is matched when a managed session proved that Gate's app ran, different when another did, and not-checked otherwise.
+	AppBuild string `json:"app_build,omitempty"`
 }
 
 // TestOutcome is what one test of a journey did.
@@ -83,11 +85,12 @@ type Result struct {
 
 const usage = `usage:
   qa-journeys check [--root DIR]
-  qa-journeys run   [--root DIR] --commit SHA --stored FILE... --out NEWDIR [--id ID]...
+  qa-journeys run   [--root DIR] --commit SHA --stored FILE... --out NEWDIR [--id ID]... [--show-output]
 
 FILE is the reply of "gate stored --commit SHA --to build --workspace ID" ("-" reads standard input). Give the test program's first,
 then "--stored FILE" again for the app and for right-ctl, whose record may be of another repository or commit. Set the app's own switch
-for journeys in the environment: without it they skip themselves, and a skipped journey is not a pass.`
+for journeys in the environment: without it they skip themselves, and a skipped journey is not a pass.
+--show-output prints what a program that did not pass said. It can hold private text: it goes to standard error, never into NEWDIR.`
 
 type idList []string
 
@@ -105,11 +108,13 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.Usage = func() { fmt.Fprintln(stderr, usage) }
 	root := flags.String("root", ".", "")
 	var commit, out string
+	var showOutput bool
 	var ids, stored idList
 	if args[0] == "run" {
 		flags.StringVar(&commit, "commit", "", "")
 		flags.Var(&stored, "stored", "")
 		flags.StringVar(&out, "out", "", "")
+		flags.BoolVar(&showOutput, "show-output", false, "")
 		flags.Var(&ids, "id", "")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
@@ -160,7 +165,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		records = append(records, record)
 	}
-	return execute(*root, stored, out, text, commit, records, m, picked, stdout, stderr)
+	var show io.Writer
+	if showOutput {
+		show = stderr
+	}
+	return execute(*root, stored, out, text, commit, records, m, picked, stdout, stderr, show)
 }
 
 func readRecord(file string, stdin io.Reader) (gateoutput.Record, error) {

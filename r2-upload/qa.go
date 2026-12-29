@@ -146,6 +146,8 @@ func scanFile(path string, depth int) (int, error) {
 		return inFolder(func(dir string) error { return archive.Zip(file, info.Size(), dir) }, depth)
 	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
 		return inFolder(func(dir string) error { return archive.Gzip(file, dir) }, depth)
+	case archive.Kind(file) != "":
+		return inFolder(func(dir string) error { return Unpack(path, archive.Kind(file), dir) }, depth)
 	case !isProgram(head):
 		lower := strings.ToLower(path)
 		if filepath.Ext(lower) == ".exe" && bytes.HasPrefix(head, []byte("#!")) {
