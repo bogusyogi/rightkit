@@ -93,16 +93,14 @@ mod engine_loop_max_iterations;
 mod engine_loop_tool_activity;
 #[path = "iteration_budget.rs"]
 pub(crate) mod iteration_budget;
-#[path = "loop_detector_config.rs"]
-pub(crate) mod loop_detector_config;
+pub(crate) use rightkit_agent_turn_recovery::loop_detector_config;
 #[path = "engine_session_controls.rs"]
 mod session_controls;
-#[path = "tool_loop_idempotency.rs"]
-mod tool_loop_idempotency;
 use config::normalize_mcp_channel;
 pub use config::SessionEngineConfig;
 pub use loop_detector_config::LoopDetectorConfig;
 pub use prompt_cache_plumbing::WarmStartPolicy;
+use rightkit_agent_turn_recovery::tool_loop_idempotency;
 pub use session_controls::retire_session_compaction_state;
 pub(crate) use tool_loop_idempotency::IdempotencyAxis;
 #[path = "engine_composition.rs"]
@@ -117,8 +115,7 @@ mod permission_flow;
 mod prompt_cache_plumbing;
 #[path = "engine_runtime_recording.rs"]
 mod runtime_recording;
-#[path = "stall_guardrail.rs"]
-mod stall_guardrail;
+use rightkit_agent_turn_recovery::stall_guardrail;
 #[path = "engine_tool_dispatch.rs"]
 mod tool_dispatch;
 
@@ -143,14 +140,7 @@ pub enum EngineError {
     Assurance(String),
 }
 
-/// Result returned by the shared manual/automatic context-compaction path.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompactionOutcome {
-    pub compacted: bool,
-    pub summary: String,
-    pub dropped_count: usize,
-    pub archive: Option<crate::compaction_archive::CompactionArchiveReceipt>,
-}
+pub use rightkit_agent_compaction::outcome::CompactionOutcome;
 
 /// ENG-73: demand-driven lifetime coordinator.
 ///
