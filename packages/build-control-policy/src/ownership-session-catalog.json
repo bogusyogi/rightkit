@@ -6243,17 +6243,6 @@
       ]
     },
     {
-      "package": "@rightkit/ci",
-      "capability": "github-workflows",
-      "summary": "Public-repo-only GitHub Actions workflow layer: templates, visibility gate, sync/drift/adopt/uninstall for right-git.; declaration-only detection (no precise implementation fingerprint)",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
-        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
-      ]
-    },
-    {
       "package": "@rightkit/cloudflare-workers",
       "capability": "cloudflare-worker-bundles",
       "summary": "Gate-built prebuilt Cloudflare Worker bundles (relay, signal, vault-sync) and SHA-256 manifest consumed by apps using rightkit-cloudflare-setup; declaration-only detection",

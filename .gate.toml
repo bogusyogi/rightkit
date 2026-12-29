@@ -64,7 +64,7 @@ reads = ["package.json"]
 id = "ci-workflow-contracts"
 kind = "node"
 cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/release-app-workflow.test.mjs"
-reads = ["scripts", ".github/workflows", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
+reads = ["scripts", ".github/workflows", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
 
 # The tests of the CI scripts run on what they read (traced): a '!' entry leaves one file out of a folder above it,
 # so a version raise, which changes the feed, the package's version and its changelog, does not run them.
@@ -79,7 +79,7 @@ id = "ci-release-route-contracts"
 kind = "node"
 cmd = "node --test scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/push-range.test.mjs"
 reads = [
-  "scripts", ".github/workflows", "packages/ci",
+  "scripts", ".github/workflows",
   "crates/rightkit-chat-bridge/Cargo.toml", "crates/rightkit-hooks/Cargo.toml",
   "crates/rightkit-mesh-ffi/Cargo.toml", "crates/rightkit-web-session/Cargo.toml",
 ]
@@ -114,7 +114,7 @@ reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "
 [[check]]
 id = "repository-script-contracts"
 kind = "node"
-cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/go-owners.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/swift-root-manifest.test.mjs"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/go-owners.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/swift-root-manifest.test.mjs"
 reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates/rightkit-document-workspace", "crates/rightkit-ffmpeg/catalog", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
 [[check]]
 id = "repository-manifest-contracts"
@@ -883,18 +883,6 @@ tests = ["pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-blender-worker.tgz\"", outputs = ["rightkit-blender-worker.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-blender-worker.tgz\"", outputs = ["rightkit-blender-worker.tgz"] },
-]
-
-[workspace.ci]
-dir = "packages/ci"
-kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
-b = ["node --check cli/right-git.mjs"]
-tests = ["pnpm run test"]
-package = [
-  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-ci.tgz"] },
-  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-ci.tgz"] },
 ]
 
 [workspace.config]
