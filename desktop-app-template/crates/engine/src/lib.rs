@@ -11,9 +11,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-use rightapp_protocol::{
-    JobError, JobResult, ENGINE_NAME, JOB_KIND_ECHO, METHOD_ECHO,
-};
+use rightapp_protocol::{JobError, JobResult, ENGINE_NAME, JOB_KIND_ECHO, METHOD_ECHO};
 use rightkit_crash::{install_process_hook, CrashConfig, ProcessKind};
 use rightkit_job_queue::{
     run_cli, serve, CommandSet, Dispatcher, Job, JobCommands, JobControl, JobHandler, JobLocks,
@@ -122,7 +120,10 @@ fn exit_with(code: &str, message: &str, exit: i32) -> ! {
     std::process::exit(exit)
 }
 
-pub fn run_with_data(args: Vec<String>, data_root: impl FnOnce() -> Result<std::path::PathBuf, String>) {
+pub fn run_with_data(
+    args: Vec<String>,
+    data_root: impl FnOnce() -> Result<std::path::PathBuf, String>,
+) {
     match args.first().map(String::as_str) {
         Some("--version") | Some("-V") => {
             println!("{}", json!({ "version": env!("CARGO_PKG_VERSION") }));

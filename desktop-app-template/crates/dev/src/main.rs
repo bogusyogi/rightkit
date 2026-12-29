@@ -16,8 +16,12 @@ fn refuse(reason: impl std::fmt::Display) -> ! {
 fn run_name() -> Result<String, String> {
     let name = std::env::var("RIGHTAPP_QA_RUN").map_err(|_| "missing tester run")?;
     let tail = name.strip_prefix("run-").unwrap_or_default();
-    if tail.is_empty() || name.len() > 64 || tail.ends_with('-')
-        || !tail.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    if tail.is_empty()
+        || name.len() > 64
+        || tail.ends_with('-')
+        || !tail
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
         return Err("invalid tester run".into());
     }
@@ -35,7 +39,10 @@ fn roots() -> Result<(PathBuf, Vec<PathBuf>), String> {
     } else {
         dirs.local
     };
-    Ok((roots.suite.root().join("rightapp-dev").join(name), vec![roots.app_dir, web]))
+    Ok((
+        roots.suite.root().join("rightapp-dev").join(name),
+        vec![roots.app_dir, web],
+    ))
 }
 
 fn service() -> Result<String, String> {
@@ -55,7 +62,8 @@ fn checked_root() -> Result<PathBuf, String> {
     }
     let marker = root.join(MARKER);
     let meta = std::fs::symlink_metadata(&marker).map_err(|e| e.to_string())?;
-    if !meta.is_file() || meta.file_type().is_symlink()
+    if !meta.is_file()
+        || meta.file_type().is_symlink()
         || std::fs::read_to_string(marker).map_err(|e| e.to_string())? != run_name()?
     {
         return Err("tester folder has no matching marker".into());
@@ -65,7 +73,10 @@ fn checked_root() -> Result<PathBuf, String> {
 
 fn prepare() -> Result<(), String> {
     if rightapp::services::LICENSE.is_some() {
-        return Err("tester refuses a licensed configuration until its external effects are qualified".into());
+        return Err(
+            "tester refuses a licensed configuration until its external effects are qualified"
+                .into(),
+        );
     }
     let (root, _) = roots()?;
     let parent = root.parent().ok_or("missing tester parent")?;
@@ -78,7 +89,9 @@ fn prepare() -> Result<(), String> {
 
 fn hold(id: &str) -> Result<rightkit_instance::instance::Arbitration, String> {
     let held = rightkit_instance::instance::arbitrate(
-        id, env!("CARGO_PKG_VERSION"), std::sync::Arc::new(|_| {}),
+        id,
+        env!("CARGO_PKG_VERSION"),
+        std::sync::Arc::new(|_| {}),
     );
     if !matches!(&held, rightkit_instance::instance::Arbitration::Primary(_)) {
         return Err("a private tester still holds the data".into());
@@ -91,7 +104,9 @@ fn cleanup() -> Result<(), String> {
     let _engine = hold("rightapp-dev-engine")?;
     let root = checked_root()?;
     let ns = Namespace::new(service()?).map_err(|e| e.to_string())?;
-    Store::open(Config::new(ns)).non_interactive().delete("device-id")
+    Store::open(Config::new(ns))
+        .non_interactive()
+        .delete("device-id")
         .map_err(|e| format!("remove disposable device credential: {e}"))?;
     std::fs::remove_dir_all(root).map_err(|e| e.to_string())
 }
@@ -131,7 +146,9 @@ fn main() {
         Some("--qa-engine") => {
             let _engine = hold("rightapp-dev-engine").unwrap_or_else(|e| refuse(e));
             let mut command = args.into_iter().skip(1).collect::<Vec<_>>();
-            if command.is_empty() { command.push("--stdio".into()); }
+            if command.is_empty() {
+                command.push("--stdio".into());
+            }
             // The engine can only open the marked disposable folder.
             rightapp_engine::run_with_data(command, data);
         }
@@ -144,22 +161,32 @@ fn main() {
                 credential_service: service().unwrap_or_else(|e| refuse(e)),
                 instance_id: "rightapp-dev".into(),
                 browser_profile: Some(profile().unwrap_or_else(|e| refuse(e))),
-                engine: Some((std::env::current_exe().unwrap_or_else(|e| refuse(e)), vec!["--qa-engine".into()])),
+                engine: Some((
+                    std::env::current_exe().unwrap_or_else(|e| refuse(e)),
+                    vec!["--qa-engine".into()],
+                )),
                 host_public_commands: false,
             };
-            rightapp::run_with(runtime, |builder| builder.plugin(rightkit_qa_host::builder::<tauri::Wry>("rightapp-dev")
-                .product_command("doctor", |app, args| public_call(app, "doctor", args))
-                .product_command("echo", |app, args| public_call(app, "echo", args))
-                .build()));
+            rightapp::run_with(runtime, |builder| {
+                builder.plugin(
+                    rightkit_qa_host::builder::<tauri::Wry>("rightapp-dev")
+                        .product_command("doctor", |app, args| public_call(app, "doctor", args))
+                        .product_command("echo", |app, args| public_call(app, "echo", args))
+                        .build(),
+                )
+            });
         }
         _ => refuse("open the private tester through right-ctl qa open"),
     }
 }
 
-fn public_call(app: &tauri::AppHandle, name: &str, args: serde_json::Value)
-    -> Result<serde_json::Value, rightkit_qa_host::CommandError>
-{
+fn public_call(
+    app: &tauri::AppHandle,
+    name: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, rightkit_qa_host::CommandError> {
     rightapp::public_call(app, name, args).map_err(|message| rightkit_qa_host::CommandError {
-        code: "command_failed", message,
+        code: "command_failed",
+        message,
     })
 }

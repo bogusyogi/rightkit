@@ -1503,3 +1503,20 @@ workspace = "qa-owner-go"
 systems = ["macos"]
 cmd = "python3 -B qa/go/measure/test_resources.py"
 reads = ["qa/go/measure"]
+
+# Validate the package and journey inputs copied to new apps.
+[workspace.desktop-template]
+b = ["cargo clippy --locked -p rightapp-dev -p rightapp-engine --all-targets --no-deps -- -D warnings"]
+build = ["cargo build --locked -p rightapp-dev -p rightapp-engine"]
+tests = ["cargo test --locked -p rightapp-engine"]
+dir = "desktop-app-template"
+kind = "cargo"
+systems = ["macos", "windows"]
+
+[workspace.desktop-template-qa]
+dir = "desktop-app-template/qa/go"
+kind = "go"
+toolchain = "go1.27.5"
+systems = ["macos", "windows"]
+build = ["go build ./..."]
+tests = ["go vet ./...", "go test ./..."]

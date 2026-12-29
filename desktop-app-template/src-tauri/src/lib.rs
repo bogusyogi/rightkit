@@ -102,8 +102,14 @@ pub fn public_call(app: &tauri::AppHandle, name: &str, args: Value) -> Result<Va
     if !matches!(name, "doctor" | "echo") {
         return Err("unknown product command".into());
     }
-    let engine = app.try_state::<Arc<EngineSupervisor>>().ok_or("engine is not ready")?;
-    let args = if args.is_null() { serde_json::json!({}) } else { args };
+    let engine = app
+        .try_state::<Arc<EngineSupervisor>>()
+        .ok_or("engine is not ready")?;
+    let args = if args.is_null() {
+        serde_json::json!({})
+    } else {
+        args
+    };
     engine.call(name, args).map_err(|e| e.to_string())
 }
 
@@ -150,7 +156,14 @@ pub fn run_with(
     runtime: Runtime,
     plugins: impl FnOnce(tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry>,
 ) {
-    let Runtime { data_root, credential_service, instance_id, browser_profile, engine, host_public_commands } = runtime;
+    let Runtime {
+        data_root,
+        credential_service,
+        instance_id,
+        browser_profile,
+        engine,
+        host_public_commands,
+    } = runtime;
     install_process_hook(
         ProcessKind::Window,
         CrashConfig::new(
@@ -178,7 +191,9 @@ pub fn run_with(
             window.profile_identifier = Some(profile);
             window.incognito = true;
             #[cfg(windows)]
-            { window.data_directory = Some(data_root.join("webview")); }
+            {
+                window.data_directory = Some(data_root.join("webview"));
+            }
         }
     }
     builder
@@ -213,15 +228,20 @@ pub fn run_with(
                 let suite = rightkit_roots::Suite::per_user_default()
                     .map_err(|e| std::io::Error::other(e.to_string()))?;
                 let spec = rightkit_agent_tools::PublicCommands::new(
-                    "rightapp", env!("CARGO_PKG_VERSION"), vec!["doctor", "echo"],
+                    "rightapp",
+                    env!("CARGO_PKG_VERSION"),
+                    vec!["doctor", "echo"],
                 );
                 let handle = app.handle().clone();
                 let hosted = rightkit_agent_tools::serve_public_commands(
-                    &suite, spec, move |_caller, name, value| {
+                    &suite,
+                    spec,
+                    move |_caller, name, value| {
                         public_call(&handle, name, value)
                             .map_err(|e| rightkit_daemon::ServiceError::new("command_failed", e))
                     },
-                ).map_err(|e| std::io::Error::other(e.to_string()))?;
+                )
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
                 app.manage(hosted);
             }
             Ok(())
