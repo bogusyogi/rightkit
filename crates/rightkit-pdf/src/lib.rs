@@ -37,17 +37,17 @@ pub mod redact;
 use rightkit_pdf_core::test_fixtures;
 
 // The platform-neutral engine lives in `rightkit-pdf-core`; every path keeps its old name here.
-#[cfg(feature = "edit")]
-pub use rightkit_pdf_core::{commit, compose, save};
 #[cfg(feature = "fonts")]
 pub use rightkit_pdf_core::font;
 #[cfg(feature = "forms")]
 pub use rightkit_pdf_core::forms;
+#[cfg(feature = "optimize")]
+pub use rightkit_pdf_core::optimize;
+#[cfg(feature = "edit")]
+pub use rightkit_pdf_core::{commit, compose, save};
 pub use rightkit_pdf_core::{inspect, model, scan, write};
 #[cfg(feature = "merge")]
 pub use rightkit_pdf_core::{merge, organize};
-#[cfg(feature = "optimize")]
-pub use rightkit_pdf_core::optimize;
 
 /// A file with only an owner password opens without one, and every entry that would read it out or
 /// write it again must still refuse it.
@@ -77,7 +77,6 @@ mod owner_password_tests {
         doc.save_to(&mut out).unwrap();
         out
     }
-
 
     #[cfg(feature = "raster")]
     #[test]

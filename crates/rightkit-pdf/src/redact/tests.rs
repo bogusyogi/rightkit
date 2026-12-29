@@ -117,8 +117,8 @@ fn redaction_reads_a_referenced_width_like_a_direct_one() {
                 height: 60.0,
             },
         };
-        let outcome = apply_marks(&bytes, &[mark], &RedactOptions::default())
-            .map_err(|e| e.to_string())?;
+        let outcome =
+            apply_marks(&bytes, &[mark], &RedactOptions::default()).map_err(|e| e.to_string())?;
         let graph = page_graph_from_bytes(&outcome.bytes, 1).map_err(|e| e.to_string())?;
         Ok(graph.islands.iter().map(|i| i.text.as_str()).collect())
     };
@@ -380,8 +380,7 @@ fn a_file_that_still_lists_an_undrawn_image_is_refused_and_can_be_redacted_again
 /// Every way a visible object is used without a `Do` of its own name on the page.
 #[test]
 fn what_is_still_visible_stays_although_the_page_does_not_draw_it_by_name() {
-    let mut doc =
-        build_one_page_pdf(&[DRAWN, b" /Fm0 Do q 9 0 0 9 400 600 cm /Im1 Do Q"].concat());
+    let mut doc = build_one_page_pdf(&[DRAWN, b" /Fm0 Do q 9 0 0 9 400 600 cm /Im1 Do Q"].concat());
     let removed = add_image(&mut doc);
     let other = |doc: &mut Document, pixels: &[u8]| {
         let id = add_image(doc);
@@ -846,8 +845,7 @@ fn a_stream_that_only_calls_itself_the_index_is_searched_like_the_rest() {
             .position(|window| window == b"/Type/XRex")
             .expect("written by the writer");
         bytes[at..at + 10].copy_from_slice(b"/Type/XRef");
-        let answer =
-            verify_redacted_against(&bytes, &heading_mark(), &check, &clean.removed_text);
+        let answer = verify_redacted_against(&bytes, &heading_mark(), &check, &clean.removed_text);
         assert!(
             matches!(answer, Err(RedactError::VerificationFailed { page: 1, .. })),
             "{payload:?}: {answer:?}"
@@ -962,9 +960,9 @@ fn a_removed_run_is_one_number_whatever_drew_it() {
             format!(
                 "BT /F1 12 Tf 72 700 Td (Pay ) Tj 24.012 0 Td ({a}) Tj {wa} 0 Td ({b}) Tj \
                  {wb} 0 Td ( now) Tj ET"
-                ),
-                format!(
-                    "BT /F1 12 Tf 72 700 Td (Pay ) Tj ET q BT /F1 12 Tf 96.012 700 Td ({a}) Tj \
+            ),
+            format!(
+                "BT /F1 12 Tf 72 700 Td (Pay ) Tj ET q BT /F1 12 Tf 96.012 700 Td ({a}) Tj \
                      ET Q q BT /F1 12 Tf {x} 700 Td ({b}) Tj ET Q BT /F1 12 Tf 108.672 700 Td \
                      ( now) Tj ET"
             ),
@@ -1006,402 +1004,401 @@ fn with_everything() -> (Vec<u8>, [RedactMark; 2]) {
     let mut doc = build_one_page_pdf(
         b"/Span <</ActualText (row-inline)>> DP q 10 0 0 10 10 10 cm /Im0 Do Q \
           /P /Prop BDC 0 0 1 1 re n EMC BT /F1 12 Tf 72 700 Td (Heading) Tj ET",
-        );
-        add_page(&mut doc, b"");
-        let page_id = *doc.get_pages().get(&1).unwrap();
-        let second = *doc.get_pages().get(&2).unwrap();
-        let text = Object::string_literal;
-        let script = |marker: &str| {
-            dictionary! { "S" => "JavaScript", "JS" => Object::string_literal(marker) }
-        };
-        let stream = |doc: &mut Document, marker: &str| {
-            doc.add_object(Stream::new(dictionary! {}, marker.as_bytes().to_vec()))
-        };
+    );
+    add_page(&mut doc, b"");
+    let page_id = *doc.get_pages().get(&1).unwrap();
+    let second = *doc.get_pages().get(&2).unwrap();
+    let text = Object::string_literal;
+    let script = |marker: &str| {
+        dictionary! { "S" => "JavaScript", "JS" => Object::string_literal(marker) }
+    };
+    let stream = |doc: &mut Document, marker: &str| {
+        doc.add_object(Stream::new(dictionary! {}, marker.as_bytes().to_vec()))
+    };
 
-        let root = doc.new_object_id();
-        let element = doc.add_object(dictionary! {
-            "Type" => "StructElem", "S" => "P", "P" => root,
-            "ActualText" => text("row-structure"), "Alt" => text("row-alt"),
-        });
-        doc.set_object(
-            root,
-            dictionary! { "Type" => "StructTreeRoot", "K" => element },
-        );
-        let dest: Vec<Object> = vec![page_id.into(), "Fit".into()];
-        let outlines = doc.new_object_id();
-        let item = doc.add_object(dictionary! {
-            "Title" => text("row-outline"), "Parent" => outlines, "SE" => element,
-        });
-        doc.set_object(
-            outlines,
-            dictionary! { "First" => item, "Last" => item, "Count" => 1 },
-        );
+    let root = doc.new_object_id();
+    let element = doc.add_object(dictionary! {
+        "Type" => "StructElem", "S" => "P", "P" => root,
+        "ActualText" => text("row-structure"), "Alt" => text("row-alt"),
+    });
+    doc.set_object(
+        root,
+        dictionary! { "Type" => "StructTreeRoot", "K" => element },
+    );
+    let dest: Vec<Object> = vec![page_id.into(), "Fit".into()];
+    let outlines = doc.new_object_id();
+    let item = doc.add_object(dictionary! {
+        "Title" => text("row-outline"), "Parent" => outlines, "SE" => element,
+    });
+    doc.set_object(
+        outlines,
+        dictionary! { "First" => item, "Last" => item, "Count" => 1 },
+    );
 
-        let embedded = stream(&mut doc, "row-embedded");
-        let file = doc.add_object(dictionary! {
-            "Type" => "Filespec", "F" => text("row-file"), "EF" => dictionary! { "F" => embedded },
-        });
-        let xmp = stream(&mut doc, "row-xmp");
+    let embedded = stream(&mut doc, "row-embedded");
+    let file = doc.add_object(dictionary! {
+        "Type" => "Filespec", "F" => text("row-file"), "EF" => dictionary! { "F" => embedded },
+    });
+    let xmp = stream(&mut doc, "row-xmp");
+    let image = add_image(&mut doc);
+    let image_dict = &mut doc
+        .get_object_mut(image)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .dict;
+    image_dict.set("PieceInfo", dictionary! { "Data" => text("row-piece") });
+    image_dict.set("AF", vec![Object::Reference(file)]);
+    set_xobjects(&mut doc, dictionary! { "Im0" => image });
+    set_list(
+        &mut doc,
+        "Properties",
+        dictionary! { "Prop" => dictionary! { "ActualText" => text("row-properties") } },
+    );
+    let font = doc
+        .objects
+        .iter()
+        .find(|(_, o)| o.as_dict().is_ok_and(|d| d.has(b"BaseFont")))
+        .map(|(id, _)| *id)
+        .unwrap();
+    let font = doc.get_object_mut(font).unwrap().as_dict_mut().unwrap();
+    font.set("Metadata", xmp);
+
+    let thumb = doc.add_object(Stream::new(
+        dictionary! { "Width" => 9, "Height" => 1 },
+        b"row-thumb".to_vec(),
+    ));
+    let page = doc.get_object_mut(second).unwrap().as_dict_mut().unwrap();
+    page.set("Thumb", thumb);
+
+    let rect = |r: [i64; 4]| Object::Array(r.map(Object::Integer).into());
+    let attachment = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "FileAttachment", "Rect" => rect([300, 300, 320, 320]),
+        "FS" => file, "Contents" => text("row-attachment"),
+    });
+    let go = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link", "Rect" => rect([300, 400, 320, 420]),
+        "A" => dictionary! {
+            "S" => "GoTo", "D" => dest.clone(),
+            "SD" => vec![Object::Reference(element), "Fit".into()],
+        },
+    });
+    let run = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link", "Rect" => rect([300, 500, 320, 520]),
+        "A" => script("row-link-script"),
+    });
+    let field = doc.add_object(dictionary! {
+        "FT" => "Tx", "T" => text("name"), "V" => text("row-field"),
+    });
+    // The widget is written inside `/Annots`, not as an object.
+    let widget = dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "Rect" => rect([100, 100, 150, 120]),
+        "Parent" => field,
+    };
+    let annots: Vec<Object> = vec![
+        attachment.into(),
+        go.into(),
+        run.into(),
+        Object::Dictionary(widget),
+    ];
+    let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
+    page.set("Annots", annots);
+    page.set("AA", dictionary! { "O" => script("row-page-script") });
+
+    let layer = doc.add_object(dictionary! { "Type" => "OCG", "Name" => text("row-layer") });
+    let xfa = stream(&mut doc, "row-xfa");
+    let info = doc.add_object(dictionary! { "Title" => text("row-info") });
+    doc.trailer.set("Info", info);
+    let names = |name: &str, value: Object| {
+        dictionary! { "Names" => vec![Object::string_literal(name), value] }
+    };
+    let trees = dictionary! {
+        "Dests" => names("row-destination", Object::Array(dest)),
+        "JavaScript" => names("row-script-name", script("row-named-script").into()),
+        "EmbeddedFiles" => names("row-file-name", file.into()),
+    };
+    let thread = dictionary! { "I" => dictionary! { "Title" => text("row-thread") } };
+    let labels: Vec<Object> = vec![0.into(), dictionary! { "P" => text("row-label") }.into()];
+    let order: Vec<Object> = vec![text("row-group"), layer.into()];
+    let catalog = doc.catalog_mut().unwrap();
+    catalog.set("Outlines", outlines);
+    catalog.set("StructTreeRoot", root);
+    catalog.set("Names", trees);
+    catalog.set("Threads", vec![Object::Dictionary(thread)]);
+    catalog.set("PageLabels", dictionary! { "Nums" => labels });
+    catalog.set("OpenAction", script("row-open-script"));
+    catalog.set(
+        "OCProperties",
+        dictionary! {
+            "OCGs" => vec![Object::Reference(layer)],
+            "D" => dictionary! { "Order" => order },
+        },
+    );
+    catalog.set(
+        "AcroForm",
+        dictionary! { "Fields" => vec![Object::Reference(field)], "XFA" => xfa },
+    );
+    let [heading] = heading_mark();
+    (save(doc), [heading, mark(1, 100.0, 100.0, 50.0, 20.0)])
+}
+
+#[test]
+fn a_sanitized_copy_holds_only_what_its_pages_need() {
+    let (source, marks) = with_everything();
+    let outcome = apply_marks(&source, &marks, &RedactOptions::default()).unwrap();
+    for row in [
+        "row-outline",
+        "row-destination",
+        "row-thread",
+        "row-structure",
+        "row-alt",
+        "row-inline",
+        "row-properties",
+        "row-label",
+        "row-open-script",
+        "row-page-script",
+        "row-link-script",
+        "row-script-name",
+        "row-named-script",
+        "row-info",
+        "row-xmp",
+        "row-piece",
+        "row-file",
+        "row-file-name",
+        "row-embedded",
+        "row-attachment",
+        "row-thumb",
+        "row-layer",
+        "row-group",
+        "row-field",
+        "row-xfa",
+    ] {
+        assert!(holds(&source, row.as_bytes()), "fixture: {row}");
+        assert!(!holds(&outcome.bytes, row.as_bytes()), "kept: {row}");
+    }
+    assert!(holds(&outcome.bytes, b"Im0"));
+    assert!(holds(&outcome.bytes, b"SECRETPX"), "a drawn image stays");
+    assert!(verify_redacted_against(&source, &marks, &RedactOptions::default(), &[]).is_err());
+}
+
+#[test]
+fn an_earlier_revision_is_not_carried() {
+    let source = save(build_one_page_pdf(
+        b"BT /F1 12 Tf 72 700 Td (row-revision) Tj ET",
+    ));
+    let previous = load_pdf(&source).unwrap();
+    let page = *previous.get_pages().get(&1).unwrap();
+    let content = previous.get_page_contents(page)[0];
+    let mut update = lopdf::IncrementalDocument::create_from(source, previous);
+    update.opt_clone_object_to_new_document(content).unwrap();
+    update
+        .new_document
+        .get_object_mut(content)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .set_plain_content(b"BT /F1 12 Tf 72 100 Td (Now) Tj ET".to_vec());
+    let mut bytes = Vec::new();
+    update.save_to(&mut bytes).unwrap();
+    let has = |bytes: &[u8]| bytes.windows(12).any(|w| w == b"row-revision");
+    assert!(has(&bytes));
+    let outcome = apply_marks(&bytes, &heading_mark(), &RedactOptions::default()).unwrap();
+    assert!(!has(&outcome.bytes));
+}
+
+fn redacted_content(content: &str, marks: &[RedactMark]) -> Vec<u8> {
+    let source = save(build_one_page_pdf(content.as_bytes()));
+    apply_marks(&source, marks, &RedactOptions::default())
+        .expect("redaction applies")
+        .bytes
+}
+
+#[test]
+fn a_stream_that_cannot_be_decoded_refuses_the_file_and_names_the_object() {
+    for indirect in [false, true] {
+        let mut doc = build_one_page_pdf(b"q 100 0 0 100 200 200 cm /Im0 Do Q");
         let image = add_image(&mut doc);
-        let image_dict = &mut doc
-            .get_object_mut(image)
-            .unwrap()
-            .as_stream_mut()
-            .unwrap()
-            .dict;
-        image_dict.set("PieceInfo", dictionary! { "Data" => text("row-piece") });
-        image_dict.set("AF", vec![Object::Reference(file)]);
         set_xobjects(&mut doc, dictionary! { "Im0" => image });
-        set_list(
-            &mut doc,
-            "Properties",
-            dictionary! { "Prop" => dictionary! { "ActualText" => text("row-properties") } },
-        );
-        let font = doc
-            .objects
-            .iter()
-            .find(|(_, o)| o.as_dict().is_ok_and(|d| d.has(b"BaseFont")))
-            .map(|(id, _)| *id)
-            .unwrap();
-        let font = doc.get_object_mut(font).unwrap().as_dict_mut().unwrap();
-        font.set("Metadata", xmp);
-
-        let thumb = doc.add_object(Stream::new(
-            dictionary! { "Width" => 9, "Height" => 1 },
-            b"row-thumb".to_vec(),
-        ));
-        let page = doc.get_object_mut(second).unwrap().as_dict_mut().unwrap();
-        page.set("Thumb", thumb);
-
-        let rect = |r: [i64; 4]| Object::Array(r.map(Object::Integer).into());
-        let attachment = doc.add_object(dictionary! {
-            "Type" => "Annot", "Subtype" => "FileAttachment", "Rect" => rect([300, 300, 320, 320]),
-            "FS" => file, "Contents" => text("row-attachment"),
-        });
-        let go = doc.add_object(dictionary! {
-            "Type" => "Annot", "Subtype" => "Link", "Rect" => rect([300, 400, 320, 420]),
-            "A" => dictionary! {
-                "S" => "GoTo", "D" => dest.clone(),
-                "SD" => vec![Object::Reference(element), "Fit".into()],
-            },
-        });
-        let run = doc.add_object(dictionary! {
-            "Type" => "Annot", "Subtype" => "Link", "Rect" => rect([300, 500, 320, 520]),
-            "A" => script("row-link-script"),
-        });
-        let field = doc.add_object(dictionary! {
-            "FT" => "Tx", "T" => text("name"), "V" => text("row-field"),
-        });
-        // The widget is written inside `/Annots`, not as an object.
-        let widget = dictionary! {
-            "Type" => "Annot", "Subtype" => "Widget", "Rect" => rect([100, 100, 150, 120]),
-            "Parent" => field,
+        let filter = if indirect {
+            Object::Reference(doc.add_object(Object::Name(b"FlateDecode".to_vec())))
+        } else {
+            Object::Name(b"DCTDecode".to_vec())
         };
-        let annots: Vec<Object> = vec![
-            attachment.into(),
-            go.into(),
-            run.into(),
-            Object::Dictionary(widget),
-        ];
-        let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
-        page.set("Annots", annots);
-        page.set("AA", dictionary! { "O" => script("row-page-script") });
-
-        let layer = doc.add_object(dictionary! { "Type" => "OCG", "Name" => text("row-layer") });
-        let xfa = stream(&mut doc, "row-xfa");
-        let info = doc.add_object(dictionary! { "Title" => text("row-info") });
-        doc.trailer.set("Info", info);
-        let names = |name: &str, value: Object| {
-            dictionary! { "Names" => vec![Object::string_literal(name), value] }
-        };
-        let trees = dictionary! {
-            "Dests" => names("row-destination", Object::Array(dest)),
-            "JavaScript" => names("row-script-name", script("row-named-script").into()),
-            "EmbeddedFiles" => names("row-file-name", file.into()),
-        };
-        let thread = dictionary! { "I" => dictionary! { "Title" => text("row-thread") } };
-        let labels: Vec<Object> = vec![0.into(), dictionary! { "P" => text("row-label") }.into()];
-        let order: Vec<Object> = vec![text("row-group"), layer.into()];
-        let catalog = doc.catalog_mut().unwrap();
-        catalog.set("Outlines", outlines);
-        catalog.set("StructTreeRoot", root);
-        catalog.set("Names", trees);
-        catalog.set("Threads", vec![Object::Dictionary(thread)]);
-        catalog.set("PageLabels", dictionary! { "Nums" => labels });
-        catalog.set("OpenAction", script("row-open-script"));
-        catalog.set(
-            "OCProperties",
-            dictionary! {
-                "OCGs" => vec![Object::Reference(layer)],
-                "D" => dictionary! { "Order" => order },
-            },
-        );
-        catalog.set(
-            "AcroForm",
-            dictionary! { "Fields" => vec![Object::Reference(field)], "XFA" => xfa },
-        );
-        let [heading] = heading_mark();
-        (save(doc), [heading, mark(1, 100.0, 100.0, 50.0, 20.0)])
-    }
-
-    #[test]
-    fn a_sanitized_copy_holds_only_what_its_pages_need() {
-        let (source, marks) = with_everything();
-        let outcome = apply_marks(&source, &marks, &RedactOptions::default()).unwrap();
-        for row in [
-            "row-outline",
-            "row-destination",
-            "row-thread",
-            "row-structure",
-            "row-alt",
-            "row-inline",
-            "row-properties",
-            "row-label",
-            "row-open-script",
-            "row-page-script",
-            "row-link-script",
-            "row-script-name",
-            "row-named-script",
-            "row-info",
-            "row-xmp",
-            "row-piece",
-            "row-file",
-            "row-file-name",
-            "row-embedded",
-            "row-attachment",
-            "row-thumb",
-            "row-layer",
-            "row-group",
-            "row-field",
-            "row-xfa",
-        ] {
-            assert!(holds(&source, row.as_bytes()), "fixture: {row}");
-            assert!(!holds(&outcome.bytes, row.as_bytes()), "kept: {row}");
-        }
-        assert!(holds(&outcome.bytes, b"Im0"));
-        assert!(holds(&outcome.bytes, b"SECRETPX"), "a drawn image stays");
-        assert!(verify_redacted_against(&source, &marks, &RedactOptions::default(), &[]).is_err());
-    }
-
-    #[test]
-    fn an_earlier_revision_is_not_carried() {
-        let source = save(build_one_page_pdf(
-            b"BT /F1 12 Tf 72 700 Td (row-revision) Tj ET",
-        ));
-        let previous = load_pdf(&source).unwrap();
-        let page = *previous.get_pages().get(&1).unwrap();
-        let content = previous.get_page_contents(page)[0];
-        let mut update = lopdf::IncrementalDocument::create_from(source, previous);
-        update.opt_clone_object_to_new_document(content).unwrap();
-        update
-            .new_document
-            .get_object_mut(content)
-            .unwrap()
-            .as_stream_mut()
-            .unwrap()
-            .set_plain_content(b"BT /F1 12 Tf 72 100 Td (Now) Tj ET".to_vec());
-        let mut bytes = Vec::new();
-        update.save_to(&mut bytes).unwrap();
-        let has = |bytes: &[u8]| bytes.windows(12).any(|w| w == b"row-revision");
-        assert!(has(&bytes));
-        let outcome = apply_marks(&bytes, &heading_mark(), &RedactOptions::default()).unwrap();
-        assert!(!has(&outcome.bytes));
-    }
-
-    fn redacted_content(content: &str, marks: &[RedactMark]) -> Vec<u8> {
-        let source = save(build_one_page_pdf(content.as_bytes()));
-        apply_marks(&source, marks, &RedactOptions::default())
-            .expect("redaction applies")
-            .bytes
-    }
-
-    #[test]
-    fn a_stream_that_cannot_be_decoded_refuses_the_file_and_names_the_object() {
-        for indirect in [false, true] {
-            let mut doc = build_one_page_pdf(b"q 100 0 0 100 200 200 cm /Im0 Do Q");
-            let image = add_image(&mut doc);
-            set_xobjects(&mut doc, dictionary! { "Im0" => image });
-            let filter = if indirect {
-                Object::Reference(doc.add_object(Object::Name(b"FlateDecode".to_vec())))
-            } else {
-                Object::Name(b"DCTDecode".to_vec())
-            };
-            let stream = doc.get_object_mut(image).unwrap().as_stream_mut().unwrap();
-            stream.dict.set("Filter", filter);
-            let marks = [mark(1, 10.0, 10.0, 10.0, 10.0)];
-            let error = apply_marks(&save(doc), &marks, &RedactOptions::default()).unwrap_err();
-            assert!(
-                matches!(error, RedactError::UnreadableStream { .. }),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_short_removed_piece_is_searched_in_shown_text_and_not_in_data() {
-        // "No " ends at 90.67 pt; "42" follows.
-        let marks = [mark(1, 91.5, 695.0, 11.0, 20.0)];
-        let build = |note: Option<&str>| {
-            let mut doc = build_one_page_pdf(b"BT /F1 12 Tf 72 700 Td (No 42) Tj ET");
-            let profile = doc.add_object(Stream::new(
-                dictionary! { "N" => 3 },
-                b"table 42 of the profile".to_vec(),
-            ));
-            let intent = dictionary! { "DestOutputProfile" => profile };
-            let catalog = doc.catalog_mut().unwrap();
-            catalog.set("OutputIntents", vec![Object::Dictionary(intent)]);
-            if let Some(note) = note {
-                let rect: Vec<Object> = [400, 400, 450, 420].map(Object::Integer).into();
-                let link = doc.add_object(dictionary! {
-                    "Type" => "Annot", "Subtype" => "Link", "Rect" => rect,
-                    "Contents" => Object::string_literal(note),
-                });
-                let page = *doc.get_pages().get(&1).unwrap();
-                let page = doc.get_object_mut(page).unwrap().as_dict_mut().unwrap();
-                page.set("Annots", vec![Object::Reference(link)]);
-            }
-            save(doc)
-        };
-        let options = RedactOptions::default();
-        apply_marks(&build(None), &marks, &options).expect("data is not text");
-        assert!(matches!(
-            apply_marks(&build(Some("row 42")), &marks, &options),
-            Err(RedactError::VerificationFailed { page: 1, .. })
-        ));
-        apply_marks(&build(Some("row 1420")), &marks, &options).expect("another word");
-    }
-
-    #[test]
-    fn a_removed_run_writes_the_same_operators_whatever_it_held() {
-        // "Pay " ends at 96.01; `aa` and `ffff` advance alike.
-        let marks = [mark(1, 96.5, 695.0, 11.5, 20.0)];
-        let styled = |run: &str| {
-            format!("BT /F1 12 Tf 72 700 Td (Pay ) Tj 87 Tz {run} 100 Tz 0 g ( now) Tj ET")
-        };
-        assert_eq!(
-            redacted_content(&styled("0.5 g (aa) Tj"), &marks),
-            redacted_content(
-                &styled("(ff) Tj 1 0 0 rg /Span BMC (f) Tj EMC /F1 12 Tf (f) Tj"),
-                &marks
-            ),
-        );
-        // Line moves inside the run: one move to where the kept text is shown.
-        let marks = [mark(1, 96.5, 695.0, 24.0, 20.0)];
-        let moved = |run: &str| format!("BT /F1 12 Tf 72 700 Td (Pay ) Tj {run} ( now) Tj ET");
-        assert_eq!(
-            redacted_content(&moved("30 0 Td (aa) Tj 20 0 Td"), &marks),
-            redacted_content(&moved("35 0 Td (ff) Tj 3 0 Td (ff) Tj 12 0 Td"), &marks),
-        );
-    }
-
-    /// A page in a Type0 font with a TrueType program of `A`..`D`, `X`, `Y` as CIDs 1..6.
-    #[cfg(feature = "fonts")]
-    fn with_subset_font(content: &str) -> Vec<u8> {
-        use crate::test_fixtures::{build_test_ttf, custom_page_pdf, identity_h_font};
-        let letters = ['A', 'B', 'C', 'D', 'X', 'Y'];
-        let glyphs: Vec<(char, u16)> = letters.iter().copied().zip(1u16..).collect();
-        let program = build_test_ttf(0, &glyphs, 500);
-        let widths: Vec<(u32, i64)> = (1..=6).map(|cid| (cid, 500)).collect();
-        let mapped: Vec<(u32, char)> = (1..).zip(letters).collect();
-        let doc = custom_page_pdf(
-            |d| {
-                let font = identity_h_font(d, &widths, &mapped);
-                let program = d.add_object(Stream::new(dictionary! {}, program));
-                let descriptor = d.add_object(dictionary! {
-                    "Type" => "FontDescriptor", "FontName" => "ABCDEF+Cid", "FontFile2" => program,
-                });
-                let parts = d.get_object(font).unwrap().as_dict().unwrap();
-                let cid = parts.get(b"DescendantFonts").unwrap().as_array().unwrap()[0]
-                    .as_reference()
-                    .unwrap();
-                let cid = d.get_object_mut(cid).unwrap().as_dict_mut().unwrap();
-                cid.set("FontDescriptor", descriptor);
-                vec![("F1", font)]
-            },
-            &[content.as_bytes()],
-            false,
-        );
-        save(doc)
-    }
-
-    #[cfg(feature = "fonts")]
-    #[test]
-    fn a_subset_font_keeps_nothing_of_the_removed_letters() {
-        let marks = [mark(1, 70.0, 695.0, 20.0, 20.0)];
-        let redact = |word: &str| {
-            let content = format!("BT /F1 12 Tf 72 700 Td <{word}> Tj 100 0 Td <00050006> Tj ET");
-            apply_marks(
-                &with_subset_font(&content),
-                &marks,
-                &RedactOptions::default(),
-            )
-            .expect("redaction applies")
-            .bytes
-        };
-        let bytes = redact("00010002");
-        // Nothing in the file depends on which letters were removed.
-        assert_eq!(bytes, redact("00030004"));
-        let doc = load_pdf(&bytes).unwrap();
-        let program = doc
-            .objects
-            .values()
-            .filter_map(|o| o.as_stream().ok())
-            .filter_map(|s| s.decompressed_content().ok().or(Some(s.content.clone())))
-            .find(|b| b.starts_with(&[0, 1, 0, 0]))
-            .expect("the subset program");
-        let face = ttf_parser::Face::parse(&program, 0).unwrap();
-        assert_eq!(face.number_of_glyphs(), 3, ".notdef, X and Y");
-        for letter in [b"<0041>", b"<0042>"] {
-            assert!(!holds(&bytes, letter));
-        }
-    }
-
-    #[test]
-    fn a_simple_embedded_font_that_would_keep_a_removed_glyph_is_refused() {
-        use crate::test_fixtures::{custom_page_pdf, subset_type1_font};
-        let encoding = Object::Name(b"WinAnsiEncoding".to_vec());
-        let doc = custom_page_pdf(
-            |d| {
-                let font = subset_type1_font(d, 97, &[500, 500], Some(encoding), None);
-                vec![("F1", font)]
-            },
-            &[b"BT /F1 12 Tf 72 700 Td (ab) Tj ET"],
-            false,
-        );
-        let marks = [mark(1, 79.0, 695.0, 4.0, 20.0)];
+        let stream = doc.get_object_mut(image).unwrap().as_stream_mut().unwrap();
+        stream.dict.set("Filter", filter);
+        let marks = [mark(1, 10.0, 10.0, 10.0, 10.0)];
         let error = apply_marks(&save(doc), &marks, &RedactOptions::default()).unwrap_err();
         assert!(
-            matches!(error, RedactError::UnsupportedFont { .. }),
+            matches!(error, RedactError::UnreadableStream { .. }),
             "{error}"
         );
     }
+}
 
-    #[test]
-    fn a_clip_made_under_a_mark_is_removed_or_refuses() {
-        let marks = [mark(1, 90.0, 90.0, 50.0, 50.0)];
-        let shape = "q 100 100 m 110 130 l 120 100 l h W n";
-        let unused = format!("{shape} 90 90 50 50 re f Q");
-        let bytes = redacted_content(&unused, &marks);
-        assert!(!holds(&bytes, b"110 130 l"));
-
-        let options = RedactOptions::default();
-        for content in [
-            format!("{shape} 300 300 10 10 re f Q"),
-            "q BT /F1 12 Tf 7 Tr 92 100 Td (Secret) Tj ET 300 300 10 10 re f Q".to_string(),
-        ] {
-            let source = save(build_one_page_pdf(content.as_bytes()));
-            let error = apply_marks(&source, &marks, &options).unwrap_err();
-            assert!(
-                matches!(error, RedactError::ClipInUse { page: 1 }),
-                "{content}: {error}"
-            );
+#[test]
+fn a_short_removed_piece_is_searched_in_shown_text_and_not_in_data() {
+    // "No " ends at 90.67 pt; "42" follows.
+    let marks = [mark(1, 91.5, 695.0, 11.0, 20.0)];
+    let build = |note: Option<&str>| {
+        let mut doc = build_one_page_pdf(b"BT /F1 12 Tf 72 700 Td (No 42) Tj ET");
+        let profile = doc.add_object(Stream::new(
+            dictionary! { "N" => 3 },
+            b"table 42 of the profile".to_vec(),
+        ));
+        let intent = dictionary! { "DestOutputProfile" => profile };
+        let catalog = doc.catalog_mut().unwrap();
+        catalog.set("OutputIntents", vec![Object::Dictionary(intent)]);
+        if let Some(note) = note {
+            let rect: Vec<Object> = [400, 400, 450, 420].map(Object::Integer).into();
+            let link = doc.add_object(dictionary! {
+                "Type" => "Annot", "Subtype" => "Link", "Rect" => rect,
+                "Contents" => Object::string_literal(note),
+            });
+            let page = *doc.get_pages().get(&1).unwrap();
+            let page = doc.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+            page.set("Annots", vec![Object::Reference(link)]);
         }
-    }
+        save(doc)
+    };
+    let options = RedactOptions::default();
+    apply_marks(&build(None), &marks, &options).expect("data is not text");
+    assert!(matches!(
+        apply_marks(&build(Some("row 42")), &marks, &options),
+        Err(RedactError::VerificationFailed { page: 1, .. })
+    ));
+    apply_marks(&build(Some("row 1420")), &marks, &options).expect("another word");
+}
 
-    #[test]
-    fn layers_that_are_off_and_appearances_not_shown_are_not_kept() {
-        let mut doc = build_one_page_pdf(
-            b"/OC /L0 BDC BT /F1 12 Tf 72 500 Td (row-layer-text) Tj ET EMC \
+#[test]
+fn a_removed_run_writes_the_same_operators_whatever_it_held() {
+    // "Pay " ends at 96.01; `aa` and `ffff` advance alike.
+    let marks = [mark(1, 96.5, 695.0, 11.5, 20.0)];
+    let styled =
+        |run: &str| format!("BT /F1 12 Tf 72 700 Td (Pay ) Tj 87 Tz {run} 100 Tz 0 g ( now) Tj ET");
+    assert_eq!(
+        redacted_content(&styled("0.5 g (aa) Tj"), &marks),
+        redacted_content(
+            &styled("(ff) Tj 1 0 0 rg /Span BMC (f) Tj EMC /F1 12 Tf (f) Tj"),
+            &marks
+        ),
+    );
+    // Line moves inside the run: one move to where the kept text is shown.
+    let marks = [mark(1, 96.5, 695.0, 24.0, 20.0)];
+    let moved = |run: &str| format!("BT /F1 12 Tf 72 700 Td (Pay ) Tj {run} ( now) Tj ET");
+    assert_eq!(
+        redacted_content(&moved("30 0 Td (aa) Tj 20 0 Td"), &marks),
+        redacted_content(&moved("35 0 Td (ff) Tj 3 0 Td (ff) Tj 12 0 Td"), &marks),
+    );
+}
+
+/// A page in a Type0 font with a TrueType program of `A`..`D`, `X`, `Y` as CIDs 1..6.
+#[cfg(feature = "fonts")]
+fn with_subset_font(content: &str) -> Vec<u8> {
+    use crate::test_fixtures::{build_test_ttf, custom_page_pdf, identity_h_font};
+    let letters = ['A', 'B', 'C', 'D', 'X', 'Y'];
+    let glyphs: Vec<(char, u16)> = letters.iter().copied().zip(1u16..).collect();
+    let program = build_test_ttf(0, &glyphs, 500);
+    let widths: Vec<(u32, i64)> = (1..=6).map(|cid| (cid, 500)).collect();
+    let mapped: Vec<(u32, char)> = (1..).zip(letters).collect();
+    let doc = custom_page_pdf(
+        |d| {
+            let font = identity_h_font(d, &widths, &mapped);
+            let program = d.add_object(Stream::new(dictionary! {}, program));
+            let descriptor = d.add_object(dictionary! {
+                "Type" => "FontDescriptor", "FontName" => "ABCDEF+Cid", "FontFile2" => program,
+            });
+            let parts = d.get_object(font).unwrap().as_dict().unwrap();
+            let cid = parts.get(b"DescendantFonts").unwrap().as_array().unwrap()[0]
+                .as_reference()
+                .unwrap();
+            let cid = d.get_object_mut(cid).unwrap().as_dict_mut().unwrap();
+            cid.set("FontDescriptor", descriptor);
+            vec![("F1", font)]
+        },
+        &[content.as_bytes()],
+        false,
+    );
+    save(doc)
+}
+
+#[cfg(feature = "fonts")]
+#[test]
+fn a_subset_font_keeps_nothing_of_the_removed_letters() {
+    let marks = [mark(1, 70.0, 695.0, 20.0, 20.0)];
+    let redact = |word: &str| {
+        let content = format!("BT /F1 12 Tf 72 700 Td <{word}> Tj 100 0 Td <00050006> Tj ET");
+        apply_marks(
+            &with_subset_font(&content),
+            &marks,
+            &RedactOptions::default(),
+        )
+        .expect("redaction applies")
+        .bytes
+    };
+    let bytes = redact("00010002");
+    // Nothing in the file depends on which letters were removed.
+    assert_eq!(bytes, redact("00030004"));
+    let doc = load_pdf(&bytes).unwrap();
+    let program = doc
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok())
+        .filter_map(|s| s.decompressed_content().ok().or(Some(s.content.clone())))
+        .find(|b| b.starts_with(&[0, 1, 0, 0]))
+        .expect("the subset program");
+    let face = ttf_parser::Face::parse(&program, 0).unwrap();
+    assert_eq!(face.number_of_glyphs(), 3, ".notdef, X and Y");
+    for letter in [b"<0041>", b"<0042>"] {
+        assert!(!holds(&bytes, letter));
+    }
+}
+
+#[test]
+fn a_simple_embedded_font_that_would_keep_a_removed_glyph_is_refused() {
+    use crate::test_fixtures::{custom_page_pdf, subset_type1_font};
+    let encoding = Object::Name(b"WinAnsiEncoding".to_vec());
+    let doc = custom_page_pdf(
+        |d| {
+            let font = subset_type1_font(d, 97, &[500, 500], Some(encoding), None);
+            vec![("F1", font)]
+        },
+        &[b"BT /F1 12 Tf 72 700 Td (ab) Tj ET"],
+        false,
+    );
+    let marks = [mark(1, 79.0, 695.0, 4.0, 20.0)];
+    let error = apply_marks(&save(doc), &marks, &RedactOptions::default()).unwrap_err();
+    assert!(
+        matches!(error, RedactError::UnsupportedFont { .. }),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_clip_made_under_a_mark_is_removed_or_refuses() {
+    let marks = [mark(1, 90.0, 90.0, 50.0, 50.0)];
+    let shape = "q 100 100 m 110 130 l 120 100 l h W n";
+    let unused = format!("{shape} 90 90 50 50 re f Q");
+    let bytes = redacted_content(&unused, &marks);
+    assert!(!holds(&bytes, b"110 130 l"));
+
+    let options = RedactOptions::default();
+    for content in [
+        format!("{shape} 300 300 10 10 re f Q"),
+        "q BT /F1 12 Tf 7 Tr 92 100 Td (Secret) Tj ET 300 300 10 10 re f Q".to_string(),
+    ] {
+        let source = save(build_one_page_pdf(content.as_bytes()));
+        let error = apply_marks(&source, &marks, &options).unwrap_err();
+        assert!(
+            matches!(error, RedactError::ClipInUse { page: 1 }),
+            "{content}: {error}"
+        );
+    }
+}
+
+#[test]
+fn layers_that_are_off_and_appearances_not_shown_are_not_kept() {
+    let mut doc = build_one_page_pdf(
+        b"/OC /L0 BDC BT /F1 12 Tf 72 500 Td (row-layer-text) Tj ET EMC \
               BT /F1 12 Tf 72 700 Td (Heading) Tj ET",
     );
     let layer = doc.add_object(dictionary! { "Type" => "OCG" });
@@ -1733,8 +1730,7 @@ fn a_cmyk_or_jpeg_2000_image_under_a_mark_refuses_and_says_which() {
         let mut doc = build_one_page_pdf(DRAWN);
         let image = jpeg_image(&mut doc, data, space, filter);
         set_xobjects(&mut doc, dictionary! { "Im0" => image });
-        let error =
-            apply_marks(&save(doc), &image_mark(), &RedactOptions::default()).unwrap_err();
+        let error = apply_marks(&save(doc), &image_mark(), &RedactOptions::default()).unwrap_err();
         assert!(
             matches!(error, RedactError::UnsupportedImage { page: 1, kind: k } if k == kind),
             "{error}"
@@ -1868,161 +1864,160 @@ fn a_soft_mask_group_is_content_where_it_is_set() {
     // A square clear of the mark is painted through it.
     let content = "q 1 0 0 1 0 600 cm /GS0 gs 300 -300 9 9 re f Q \
                    BT /F1 12 Tf 72 700 Td (Sesame) Tj ET";
-        let group = "BT /F1 12 Tf 72 100 Td (Hidden) Tj ET";
-        // The group's box is at 90..120 and the mask is set 600 pt higher: under the mark.
-        let under = with_soft_mask(content, [72, 90, 300, 120], group);
-        let options = RedactOptions::default();
-        let error = apply_marks(&under, &heading_mark(), &options).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                RedactError::UnsupportedContent {
-                    page: 1,
-                    kind: "soft mask group"
-                }
-            ),
-            "{error}"
-        );
-        // Set where the group stays clear of the mark, it does not stop the redaction.
-        let clear = with_soft_mask(
-            "/GS0 gs 300 300 9 9 re f BT /F1 12 Tf 72 700 Td (Sesame) Tj ET",
-            [72, 90, 300, 120],
-            group,
-        );
-        apply_marks(&clear, &heading_mark(), &options).expect("clear of the mark");
-    }
+    let group = "BT /F1 12 Tf 72 100 Td (Hidden) Tj ET";
+    // The group's box is at 90..120 and the mask is set 600 pt higher: under the mark.
+    let under = with_soft_mask(content, [72, 90, 300, 120], group);
+    let options = RedactOptions::default();
+    let error = apply_marks(&under, &heading_mark(), &options).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            RedactError::UnsupportedContent {
+                page: 1,
+                kind: "soft mask group"
+            }
+        ),
+        "{error}"
+    );
+    // Set where the group stays clear of the mark, it does not stop the redaction.
+    let clear = with_soft_mask(
+        "/GS0 gs 300 300 9 9 re f BT /F1 12 Tf 72 700 Td (Sesame) Tj ET",
+        [72, 90, 300, 120],
+        group,
+    );
+    apply_marks(&clear, &heading_mark(), &options).expect("clear of the mark");
+}
 
-    #[test]
-    fn what_a_soft_mask_group_writes_is_searched_for_like_page_text() {
-        let source = with_soft_mask(
-            "/GS0 gs 300 300 9 9 re f BT /F1 12 Tf 72 700 Td (Sesame) Tj ET",
-            [300, 300, 350, 350],
-            "BT /F1 12 Tf 310 310 Td (Sesame) Tj ET",
-        );
-        assert!(matches!(
-            apply_marks(&source, &heading_mark(), &RedactOptions::default()),
-            Err(RedactError::VerificationFailed { page: 1, .. })
-        ));
-    }
+#[test]
+fn what_a_soft_mask_group_writes_is_searched_for_like_page_text() {
+    let source = with_soft_mask(
+        "/GS0 gs 300 300 9 9 re f BT /F1 12 Tf 72 700 Td (Sesame) Tj ET",
+        [300, 300, 350, 350],
+        "BT /F1 12 Tf 310 310 Td (Sesame) Tj ET",
+    );
+    assert!(matches!(
+        apply_marks(&source, &heading_mark(), &RedactOptions::default()),
+        Err(RedactError::VerificationFailed { page: 1, .. })
+    ));
+}
 
-    #[test]
-    fn a_600_dpi_colour_page_under_a_mark_is_painted() {
-        use image::{ExtendedColorType, ImageEncoder};
-        // A4 at 600 dpi: about 104 MB of samples.
-        let (width, height) = (4961usize, 7016usize);
-        let jpeg = {
-            let pixels = vec![200u8; width * height * 3];
-            let mut jpeg = Vec::new();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
-                .write_image(&pixels, 4961, 7016, ExtendedColorType::Rgb8)
-                .unwrap();
-            jpeg
-        };
-        let mut doc = build_one_page_pdf(b"q 595 0 0 842 0 0 cm /Im0 Do Q");
-        let image = doc.add_object(Stream::new(
-            dictionary! {
-                "Type" => "XObject", "Subtype" => "Image", "Width" => 4961, "Height" => 7016,
-                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "Filter" => "DCTDecode",
-            },
-            jpeg,
-        ));
-        set_xobjects(&mut doc, dictionary! { "Im0" => image });
-        let outcome = redacted(doc, &[mark(1, 100.0, 100.0, 100.0, 20.0)]);
-        let images = images_of(&outcome.bytes);
-        let [(false, samples)] = images.as_slice() else {
-            panic!("one painted picture");
-        };
-        assert_eq!(samples.len(), width * height * 3);
-        // The pixel at (150, 110) in page points, and one far from the mark.
-        let marked = (height * (842 - 110) / 842) * width + width * 150 / 595;
-        assert_eq!(samples[marked * 3], 0);
-        assert!(samples[(100 * width + 100) * 3].abs_diff(200) < 4);
-    }
+#[test]
+fn a_600_dpi_colour_page_under_a_mark_is_painted() {
+    use image::{ExtendedColorType, ImageEncoder};
+    // A4 at 600 dpi: about 104 MB of samples.
+    let (width, height) = (4961usize, 7016usize);
+    let jpeg = {
+        let pixels = vec![200u8; width * height * 3];
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
+            .write_image(&pixels, 4961, 7016, ExtendedColorType::Rgb8)
+            .unwrap();
+        jpeg
+    };
+    let mut doc = build_one_page_pdf(b"q 595 0 0 842 0 0 cm /Im0 Do Q");
+    let image = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 4961, "Height" => 7016,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "Filter" => "DCTDecode",
+        },
+        jpeg,
+    ));
+    set_xobjects(&mut doc, dictionary! { "Im0" => image });
+    let outcome = redacted(doc, &[mark(1, 100.0, 100.0, 100.0, 20.0)]);
+    let images = images_of(&outcome.bytes);
+    let [(false, samples)] = images.as_slice() else {
+        panic!("one painted picture");
+    };
+    assert_eq!(samples.len(), width * height * 3);
+    // The pixel at (150, 110) in page points, and one far from the mark.
+    let marked = (height * (842 - 110) / 842) * width + width * 150 / 595;
+    assert_eq!(samples[marked * 3], 0);
+    assert!(samples[(100 * width + 100) * 3].abs_diff(200) < 4);
+}
 
-    #[test]
-    fn pictures_under_marks_are_bounded_in_number_and_in_bytes() {
-        let drawn =
-            |times: usize| format!("q 100 0 0 100 200 200 cm{} Q", " /Im0 Do".repeat(times));
-        let refused = |doc: Document| {
-            let error = apply_marks(&save(doc), &image_mark(), &RedactOptions::default())
-                .expect_err("past the budget");
-            assert!(
-                matches!(error, RedactError::ImageBudget { page: 1, pages: 0 }),
-                "{error}"
-            );
-        };
-
-        let mut doc = build_one_page_pdf(drawn(4097).as_bytes());
-        let image = add_image(&mut doc);
-        set_xobjects(&mut doc, dictionary! { "Im0" => image });
-        refused(doc);
-
-        // 201 MB by its dictionary, thirty times over.
-        let mut doc = build_one_page_pdf(drawn(30).as_bytes());
-        let image = doc.add_object(Stream::new(
-            dictionary! {
-                "Type" => "XObject", "Subtype" => "Image", "Width" => 8192, "Height" => 8192,
-                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
-            },
-            b"SHORTPIX".to_vec(),
-        ));
-        set_xobjects(&mut doc, dictionary! { "Im0" => image });
-        refused(doc);
-
-        // 1 GB on each of two pages: the first fits in 1.5 GiB, and the message counts it.
-        let mut doc = build_one_page_pdf(drawn(5).as_bytes());
-        let image = doc.add_object(Stream::new(
-            dictionary! {
-                "Type" => "XObject", "Subtype" => "Image", "Width" => 8192, "Height" => 8192,
-                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
-            },
-            b"SHORTPIX".to_vec(),
-        ));
-        set_xobjects(&mut doc, dictionary! { "Im0" => image });
-        add_page(&mut doc, drawn(5).as_bytes());
-        let marks = [image_mark()[0].clone(), mark(2, 250.0, 250.0, 20.0, 20.0)];
-        let error = apply_marks(&save(doc), &marks, &RedactOptions::default())
+#[test]
+fn pictures_under_marks_are_bounded_in_number_and_in_bytes() {
+    let drawn = |times: usize| format!("q 100 0 0 100 200 200 cm{} Q", " /Im0 Do".repeat(times));
+    let refused = |doc: Document| {
+        let error = apply_marks(&save(doc), &image_mark(), &RedactOptions::default())
             .expect_err("past the budget");
         assert!(
-            matches!(error, RedactError::ImageBudget { page: 2, pages: 1 }),
+            matches!(error, RedactError::ImageBudget { page: 1, pages: 0 }),
             "{error}"
         );
-        assert!(
-            error.to_string().contains("those of 1 pages fit"),
-            "{error}"
-        );
-    }
+    };
 
-    /// A page's parts are one stream, split wherever a token ends.
-    #[test]
-    fn content_split_between_an_operand_and_its_operator_is_read_whole() {
-        let mut doc = build_one_page_pdf(b"BT /F1 12 Tf 72 700 Td (Secret)");
-        let page_id = *doc.get_pages().get(&1).unwrap();
-        let rest = doc.add_object(Stream::new(
-            dictionary! {},
-            b"Tj 0 -600 Td (Kept) Tj ET".to_vec(),
-        ));
-        let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
-        let first = page.get(b"Contents").unwrap().clone();
-        page.set("Contents", vec![first, Object::Reference(rest)]);
-        let outcome = redacted(doc, &heading_mark());
-        assert!(!holds(&outcome.bytes, b"Secret"));
-        assert!(page_text(&outcome.bytes).contains("Kept"));
-    }
+    let mut doc = build_one_page_pdf(drawn(4097).as_bytes());
+    let image = add_image(&mut doc);
+    set_xobjects(&mut doc, dictionary! { "Im0" => image });
+    refused(doc);
 
-    #[test]
-    fn no_marks_and_missing_pages_are_typed_errors() {
-        let source = save(build_one_page_pdf(b"BT /F1 12 Tf 72 700 Td (x) Tj ET"));
-        assert!(matches!(
-            apply_marks(&source, &[], &RedactOptions::default()),
-            Err(RedactError::NoMarks)
-        ));
-        assert!(matches!(
-            apply_marks(
-                &source,
-                &[mark(9, 0.0, 0.0, 1.0, 1.0)],
-                &RedactOptions::default()
-            ),
-            Err(RedactError::PageOutOfRange(9))
-        ));
-    }
+    // 201 MB by its dictionary, thirty times over.
+    let mut doc = build_one_page_pdf(drawn(30).as_bytes());
+    let image = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 8192, "Height" => 8192,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        },
+        b"SHORTPIX".to_vec(),
+    ));
+    set_xobjects(&mut doc, dictionary! { "Im0" => image });
+    refused(doc);
+
+    // 1 GB on each of two pages: the first fits in 1.5 GiB, and the message counts it.
+    let mut doc = build_one_page_pdf(drawn(5).as_bytes());
+    let image = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 8192, "Height" => 8192,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        },
+        b"SHORTPIX".to_vec(),
+    ));
+    set_xobjects(&mut doc, dictionary! { "Im0" => image });
+    add_page(&mut doc, drawn(5).as_bytes());
+    let marks = [image_mark()[0].clone(), mark(2, 250.0, 250.0, 20.0, 20.0)];
+    let error =
+        apply_marks(&save(doc), &marks, &RedactOptions::default()).expect_err("past the budget");
+    assert!(
+        matches!(error, RedactError::ImageBudget { page: 2, pages: 1 }),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("those of 1 pages fit"),
+        "{error}"
+    );
+}
+
+/// A page's parts are one stream, split wherever a token ends.
+#[test]
+fn content_split_between_an_operand_and_its_operator_is_read_whole() {
+    let mut doc = build_one_page_pdf(b"BT /F1 12 Tf 72 700 Td (Secret)");
+    let page_id = *doc.get_pages().get(&1).unwrap();
+    let rest = doc.add_object(Stream::new(
+        dictionary! {},
+        b"Tj 0 -600 Td (Kept) Tj ET".to_vec(),
+    ));
+    let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
+    let first = page.get(b"Contents").unwrap().clone();
+    page.set("Contents", vec![first, Object::Reference(rest)]);
+    let outcome = redacted(doc, &heading_mark());
+    assert!(!holds(&outcome.bytes, b"Secret"));
+    assert!(page_text(&outcome.bytes).contains("Kept"));
+}
+
+#[test]
+fn no_marks_and_missing_pages_are_typed_errors() {
+    let source = save(build_one_page_pdf(b"BT /F1 12 Tf 72 700 Td (x) Tj ET"));
+    assert!(matches!(
+        apply_marks(&source, &[], &RedactOptions::default()),
+        Err(RedactError::NoMarks)
+    ));
+    assert!(matches!(
+        apply_marks(
+            &source,
+            &[mark(9, 0.0, 0.0, 1.0, 1.0)],
+            &RedactOptions::default()
+        ),
+        Err(RedactError::PageOutOfRange(9))
+    ));
+}

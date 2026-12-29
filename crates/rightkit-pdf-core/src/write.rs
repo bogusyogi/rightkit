@@ -1036,23 +1036,63 @@ mod tests {
             let f = doc.add_font(font(), 0).unwrap();
             let page = doc.add_page(200.0, 200.0).unwrap();
             assert_eq!(
-                doc.draw_text(page, f, TextLine { size_pt: 12.0, x_pt: 10.0, y_pt: 10.0, rgb: None, text: "AZ" })
-                    .unwrap_err(),
+                doc.draw_text(
+                    page,
+                    f,
+                    TextLine {
+                        size_pt: 12.0,
+                        x_pt: 10.0,
+                        y_pt: 10.0,
+                        rgb: None,
+                        text: "AZ"
+                    }
+                )
+                .unwrap_err(),
                 WriteError::MissingGlyph('Z')
             );
             assert_eq!(
-                doc.draw_text(page, f, TextLine { size_pt: 0.0, x_pt: 10.0, y_pt: 10.0, rgb: None, text: "A" })
-                    .unwrap_err(),
+                doc.draw_text(
+                    page,
+                    f,
+                    TextLine {
+                        size_pt: 0.0,
+                        x_pt: 10.0,
+                        y_pt: 10.0,
+                        rgb: None,
+                        text: "A"
+                    }
+                )
+                .unwrap_err(),
                 WriteError::InvalidTextParams
             );
             assert_eq!(
-                doc.draw_text(page, f, TextLine { size_pt: 12.0, x_pt: f64::NAN, y_pt: 10.0, rgb: None, text: "A" })
-                    .unwrap_err(),
+                doc.draw_text(
+                    page,
+                    f,
+                    TextLine {
+                        size_pt: 12.0,
+                        x_pt: f64::NAN,
+                        y_pt: 10.0,
+                        rgb: None,
+                        text: "A"
+                    }
+                )
+                .unwrap_err(),
                 WriteError::InvalidTextParams
             );
             assert_eq!(
-                doc.draw_text(page, f, TextLine { size_pt: 12.0, x_pt: 1.0, y_pt: 1.0, rgb: Some([2.0, 0.0, 0.0]), text: "A" })
-                    .unwrap_err(),
+                doc.draw_text(
+                    page,
+                    f,
+                    TextLine {
+                        size_pt: 12.0,
+                        x_pt: 1.0,
+                        y_pt: 1.0,
+                        rgb: Some([2.0, 0.0, 0.0]),
+                        text: "A"
+                    }
+                )
+                .unwrap_err(),
                 WriteError::InvalidTextParams
             );
             // Nothing was drawn, so no font object is written.
@@ -1078,9 +1118,30 @@ mod tests {
             let f = doc.add_font(font(), 0).unwrap();
             let p1 = doc.add_page(200.0, 200.0).unwrap();
             let p2 = doc.add_page(200.0, 200.0).unwrap();
-            doc.draw_text(p1, f, TextLine { size_pt: 12.0, x_pt: 10.0, y_pt: 20.5, rgb: Some([1.0, 0.0, 0.0]), text: "ABA" })
-                .unwrap();
-            doc.draw_text(p2, f, TextLine { size_pt: 8.0, x_pt: 5.0, y_pt: 5.0, rgb: None, text: "C" }).unwrap();
+            doc.draw_text(
+                p1,
+                f,
+                TextLine {
+                    size_pt: 12.0,
+                    x_pt: 10.0,
+                    y_pt: 20.5,
+                    rgb: Some([1.0, 0.0, 0.0]),
+                    text: "ABA",
+                },
+            )
+            .unwrap();
+            doc.draw_text(
+                p2,
+                f,
+                TextLine {
+                    size_pt: 8.0,
+                    x_pt: 5.0,
+                    y_pt: 5.0,
+                    rgb: None,
+                    text: "C",
+                },
+            )
+            .unwrap();
             let bytes = doc.finish();
             let text = String::from_utf8_lossy(&bytes).into_owned();
             // First-appearance CIDs over "ABA" + "C": A=1, B=2, C=3.
@@ -1116,7 +1177,18 @@ mod tests {
                 let page = doc
                     .add_jpeg_page(100.0, 100.0, jpeg(4, 4, 3), None)
                     .unwrap();
-                doc.draw_text(page, f, TextLine { size_pt: 10.0, x_pt: 1.0, y_pt: 2.0, rgb: None, text: "AB" }).unwrap();
+                doc.draw_text(
+                    page,
+                    f,
+                    TextLine {
+                        size_pt: 10.0,
+                        x_pt: 1.0,
+                        y_pt: 2.0,
+                        rgb: None,
+                        text: "AB",
+                    },
+                )
+                .unwrap();
                 doc.finish()
             };
             let bytes = build();

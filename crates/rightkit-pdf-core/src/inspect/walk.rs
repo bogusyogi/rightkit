@@ -210,7 +210,10 @@ pub(super) fn walk_stream(
     (fonts, ext_gstates): (&HashMap<Vec<u8>, Rc<BuiltFont>>, &HashMap<Vec<u8>, bool>),
     state: WalkState,
     (glyphs, painted_bounds): (&mut Vec<PositionedGlyph>, &mut Vec<PaintedBoundsEntry>),
-    (rejections, spacing): (&mut Vec<PdfTextIsland>, &mut HashMap<SpacingKey, GlyphSpacing>),
+    (rejections, spacing): (
+        &mut Vec<PdfTextIsland>,
+        &mut HashMap<SpacingKey, GlyphSpacing>,
+    ),
 ) -> Result<WalkState, PdfEditError> {
     let WalkState {
         mut gs_stack,
@@ -1045,7 +1048,10 @@ pub(super) fn pen_adjustment(advance: f64, font_size: f64) -> Option<f64> {
 
 /// Builds the island's run in reading order: real glyphs and, between them, a synthesised space
 /// wherever the pen gap passes [`GAP_SPACE_EM`] and neither neighbour is a real space.
-pub(super) fn build_run(run: &[PositionedGlyph], spacing: &HashMap<SpacingKey, GlyphSpacing>) -> Vec<RunItem> {
+pub(super) fn build_run(
+    run: &[PositionedGlyph],
+    spacing: &HashMap<SpacingKey, GlyphSpacing>,
+) -> Vec<RunItem> {
     let first_axis = glyph_axis(&run[0]);
     let first_scale = first_axis.0.hypot(first_axis.1);
     let unit = if first_scale > 0.0 {

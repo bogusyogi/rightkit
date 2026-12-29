@@ -14,12 +14,7 @@ fn decode_stream_content(doc: &Document, id: ObjectId) -> Result<Content, PdfEdi
     super::decode_stream_content(doc, id, &mut ContentBudget::new())
 }
 
-fn locate_island(
-    doc: &Document,
-    sha: &str,
-    page: u32,
-    text: &str,
-) -> crate::model::PdfTextIsland {
+fn locate_island(doc: &Document, sha: &str, page: u32, text: &str) -> crate::model::PdfTextIsland {
     let graph = walk_page_graph(doc, sha, page).expect("inspect fixture page");
     graph
         .islands
@@ -136,8 +131,7 @@ fn replace_cmd(
 /// raw page objects (annotations, appended content streams).
 fn reinspect(candidate: &ComposedCandidate, page: u32) -> (Document, PdfPageGraph) {
     let out = Document::load_mem(&candidate.bytes).expect("reopen candidate");
-    let graph =
-        walk_page_graph(&out, &document_sha256(&candidate.bytes), page).expect("reinspect");
+    let graph = walk_page_graph(&out, &document_sha256(&candidate.bytes), page).expect("reinspect");
     (out, graph)
 }
 
@@ -165,8 +159,8 @@ fn exact_operand_patch_replaces_single_tj_text_in_place() {
         },
     );
 
-    let candidate = compose_candidate(&source, &[command], &FailingFontResolver)
-        .expect("exact patch composes");
+    let candidate =
+        compose_candidate(&source, &[command], &FailingFontResolver).expect("exact patch composes");
     assert_eq!(candidate.affected_pages, vec![1]);
 
     let (_, graph) = reinspect(&candidate, 1);
@@ -403,8 +397,7 @@ fn local_rewrite_used_when_appearance_changes_even_for_single_span() {
         },
     );
 
-    let candidate =
-        compose_candidate(&source, &[command], &resolver).expect("compose succeeds");
+    let candidate = compose_candidate(&source, &[command], &resolver).expect("compose succeeds");
     let (_, graph) = reinspect(&candidate, 1);
     assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
 }
@@ -427,8 +420,7 @@ fn add_text_appends_isolated_stream_without_touching_existing_content() {
         appearance: appearance("test-font", 18.0),
     };
 
-    let candidate =
-        compose_candidate(&source, &[command], &resolver).expect("add text composes");
+    let candidate = compose_candidate(&source, &[command], &resolver).expect("add text composes");
     assert_eq!(candidate.affected_pages, vec![1]);
 
     let (_, graph) = reinspect(&candidate, 1);
@@ -493,8 +485,8 @@ fn add_text_missing_glyph_rejects_before_any_mutation() {
         appearance: appearance("test-font", 18.0),
     };
 
-    let err = compose_candidate(&source, &[command], &resolver)
-        .expect_err("missing glyph must reject");
+    let err =
+        compose_candidate(&source, &[command], &resolver).expect_err("missing glyph must reject");
     assert!(matches!(err, PdfEditError::MissingGlyph));
 }
 
@@ -660,8 +652,8 @@ fn correct_ocr_text_rejects_rotation_and_out_of_bounds_rect() {
 fn empty_command_list_returns_source_bytes_unchanged() {
     let doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET");
     let source = doc_bytes(&doc);
-    let candidate = compose_candidate(&source, &[], &FailingFontResolver)
-        .expect("empty batch always succeeds");
+    let candidate =
+        compose_candidate(&source, &[], &FailingFontResolver).expect("empty batch always succeeds");
     assert_eq!(candidate.bytes, source);
     assert!(candidate.affected_pages.is_empty());
 }
@@ -1334,10 +1326,7 @@ fn rect(width: f64) -> PdfRect {
 }
 
 /// The island whose text is `text` in the candidate's page 1, with its box width.
-fn island_after(
-    candidate: &ComposedCandidate,
-    text: &str,
-) -> (crate::model::PdfTextIsland, f64) {
+fn island_after(candidate: &ComposedCandidate, text: &str) -> (crate::model::PdfTextIsland, f64) {
     let (_, graph) = reinspect(candidate, 1);
     let island = graph
         .islands
@@ -1378,8 +1367,8 @@ fn finding2_array_cmap_edit_writes_the_codes_the_reader_sees() {
     assert_eq!(error.missing_chars(), Some(&['C'][..]));
 
     let command = replace_cmd("c", &island, "BZA", island.appearance.clone(), PAGE_WIDE);
-    let candidate = compose_candidate(&source, &[command], &FailingFontResolver)
-        .expect("letters the font has");
+    let candidate =
+        compose_candidate(&source, &[command], &FailingFontResolver).expect("letters the font has");
     let (_, graph) = reinspect(&candidate, 1);
     assert!(graph.islands.iter().any(|i| i.text == "BZA"));
 }
@@ -1435,8 +1424,7 @@ fn finding4_flatten_across_two_operators_zeroes_the_kerns_between_them() {
         island.appearance.clone(),
         rect(28.33),
     );
-    let candidate =
-        compose_candidate(&source, &[command], &FailingFontResolver).expect("composes");
+    let candidate = compose_candidate(&source, &[command], &FailingFontResolver).expect("composes");
     let (_, width) = island_after(&candidate, "aa big");
     assert!((width - 28.33).abs() < 0.01, "{width}");
 }
@@ -1519,8 +1507,7 @@ fn finding6_editing_one_page_leaves_a_page_that_shares_its_stream_alone() {
     let sha = document_sha256(&source);
     let island = locate_island(&doc, &sha, 1, "Hello");
     let command = replace_cmd("p1", &island, "Howdy", island.appearance.clone(), PAGE_WIDE);
-    let candidate =
-        compose_candidate(&source, &[command], &FailingFontResolver).expect("composes");
+    let candidate = compose_candidate(&source, &[command], &FailingFontResolver).expect("composes");
     // Truthful: only page 1's content changed; page 2 got its own byte-identical copy.
     assert_eq!(candidate.affected_pages, vec![1]);
 
@@ -1596,1358 +1583,1350 @@ fn finding7_every_blocker_is_refused_before_strategy_selection() {
         &[
             b"BT /F2 12 Tf 72 600 Td (AB) Tj ET BT /F1 12 Tf 72 500 Td (Hel) Tj ET \
               BT /F1 12 Tf 72 400 Td (Big) Tj /F1 20 Tf (Bad) Tj ET",
-            ],
-            false,
-        );
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let graph = walk_page_graph(&doc, &sha, 1).expect("graph");
-        let resolver = TestFontResolver {
-            id: "F1",
-            bytes: installable_font(),
-        };
-        let mut refused = 0;
-        for island in graph.islands.iter().filter(|i| !i.editable) {
-            let command = replace_cmd(
-                "same",
-                island,
-                &island.text,
-                island.appearance.clone(),
-                PAGE_WIDE,
-            );
-            assert!(
-                matches!(
-                    compose_candidate(&source, &[command], &resolver),
-                    Err(PdfEditError::UnsupportedEncoding)
-                ),
-                "{:?} ({:?})",
-                island.text,
-                island.edit_blocker
-            );
-            refused += 1;
-        }
-        assert!(refused >= 2, "fixture must contain non-editable islands");
-    }
-
-    #[test]
-    fn finding7_a_changed_appearance_still_redraws_a_non_editable_island() {
-        // The explicit substitution request is unchanged (see also the split-run test above).
-        let doc = build_pdf(b"BT /F1 10 Tf 72 700 Td (A) Tj 6.67 0 Td (B) Tj ET");
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let island = locate_island(&doc, &sha, 1, "AB");
-        assert!(!island.editable && island.substitution_editable);
+        ],
+        false,
+    );
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let graph = walk_page_graph(&doc, &sha, 1).expect("graph");
+    let resolver = TestFontResolver {
+        id: "F1",
+        bytes: installable_font(),
+    };
+    let mut refused = 0;
+    for island in graph.islands.iter().filter(|i| !i.editable) {
         let command = replace_cmd(
-            "sub",
-            &island,
-            "Hi",
-            appearance("test-font", 12.0),
-            PdfRect {
-                x: 72.0,
-                y: 690.0,
-                width: 200.0,
-                height: 30.0,
-            },
+            "same",
+            island,
+            &island.text,
+            island.appearance.clone(),
+            PAGE_WIDE,
         );
-        compose_candidate(&source, &[command], &test_resolver()).expect("substitution composes");
-    }
-
-    #[test]
-    fn finding8_repeated_spaces_in_a_space_less_font_are_refused_not_returned() {
-        let doc = tex_style_pdf(false, b"BT /F1 10 Tf 72 700 Td [(hello) -333 (big)] TJ ET");
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let island = locate_island(&doc, &sha, 1, "hello big");
-        for after in ["hello  big", "hello big ", " hello big"] {
-            let outcome = edit_text(&doc, &island, after);
-            let error = outcome.expect_err(after);
-            assert_eq!(error.missing_chars(), Some(&[' '][..]), "{after:?}");
-        }
-        // One space is still fine.
-        edit_text(&doc, &island, "hello bog").expect("unchanged spacing");
-    }
-
-    #[test]
-    fn composed_text_always_reads_back_as_requested_or_is_refused() {
-        // The backstop behind 4, 5 and 8: verify_written rejects a write whose read-back differs.
-        let doc = tex_style_pdf(true, b"BT /F1 10 Tf 72 700 Td (ab) Tj ET");
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let island = locate_island(&doc, &sha, 1, "ab");
-        // A document that does not contain the wanted text fails the check.
-        let outcome = verify_written(&doc, 1, &island, "zz", PAGE_WIDE);
-        assert!(matches!(outcome, Err(PdfEditError::VerificationFailed)));
-        verify_written(&doc, 1, &island, "ab", PAGE_WIDE).expect("matches what is there");
-    }
-    // -----------------------------------------------------------------------------------
-    // Second Astra read, 2026-10-11: findings 2, 4 and 7 (composition side)
-    // -----------------------------------------------------------------------------------
-
-    use crate::test_fixtures::{code_32_letter_font, code_5_space_font, inherited_resources_pdf};
-
-    fn add_hi(id: &str) -> PdfEditCommand {
-        PdfEditCommand::AddText {
-            id: id.to_string(),
-            page: 1,
-            anchor: PdfPoint { x: 100.0, y: 100.0 },
-            text: "Hi".to_string(),
-            appearance: appearance("test-font", 18.0),
-        }
-    }
-
-    /// The operations of the last content stream of `page` (the one `AddText` appends).
-    fn appended_operations(doc: &Document, page: u32) -> Vec<Operation> {
-        let page_id = doc.get_pages()[&page];
-        let contents = doc
-            .get_object(page_id)
-            .expect("page")
-            .as_dict()
-            .expect("dict")
-            .get(b"Contents")
-            .expect("contents");
-        let ids = content_stream_ids(doc, contents).expect("ids");
-        decode_stream_content(doc, *ids.last().expect("a stream"))
-            .expect("content")
-            .operations
-    }
-
-    #[test]
-    fn finding2_adding_a_font_to_a_page_that_inherits_its_resources_keeps_what_it_inherited() {
-        // /Resources (F1 and Im1) live on the /Pages node only. The old composer gave the page a
-        // /Resources holding just the new font, so F1 and Im1 stopped resolving.
-        let doc = inherited_resources_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET /Im1 Do");
-        let source = doc_bytes(&doc);
-        let candidate = compose_candidate(&source, &[add_hi("a")], &test_resolver())
-            .expect("add text composes");
-        let (out, graph) = reinspect(&candidate, 1);
-
-        let existing = graph
-            .islands
-            .iter()
-            .find(|island| island.text == "Existing")
-            .expect("the inherited font still decodes the existing line");
-        assert!(existing.editable, "{:?}", existing.edit_blocker);
-        assert!(graph.islands.iter().any(|island| island.text == "Hi"));
-
-        let fingerprint = inspect::resource_fingerprint(&out).expect("fingerprint");
-        let names: Vec<String> = fingerprint[&1]
-            .keys()
-            .map(|(category, name)| {
-                format!(
-                    "{}/{}",
-                    String::from_utf8_lossy(category),
-                    String::from_utf8_lossy(name)
-                )
-            })
-            .collect();
-        assert_eq!(names, ["Font/F1", "Font/VREdit1", "XObject/Im1"]);
-
-        // The ancestor's own resources are untouched: a sibling page would still see only F1.
-        let page_id = out.get_pages()[&1];
-        let parent = out
-            .get_object(page_id)
-            .expect("page")
-            .as_dict()
-            .expect("dict")
-            .get(b"Parent")
-            .expect("parent")
-            .as_reference()
-            .expect("reference");
-        let inherited_fonts = out
-            .get_object(parent)
-            .expect("pages")
-            .as_dict()
-            .expect("dict")
-            .get(b"Resources")
-            .expect("resources")
-            .as_dict()
-            .expect("dict")
-            .get(b"Font")
-            .expect("fonts")
-            .as_dict()
-            .expect("dict");
-        assert_eq!(inherited_fonts.len(), 1);
-        assert!(inherited_fonts.has(b"F1"));
-    }
-
-    #[test]
-    fn finding2_a_second_added_text_extends_the_page_local_copy() {
-        let doc = inherited_resources_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
-        let source = doc_bytes(&doc);
-        let candidate = compose_candidate(&source, &[add_hi("a"), add_hi("b")], &test_resolver())
-            .expect("two adds compose");
-        let (out, graph) = reinspect(&candidate, 1);
-        assert!(graph.islands.iter().any(|island| island.text == "Existing"));
-        let fingerprint = inspect::resource_fingerprint(&out).expect("fingerprint");
-        let fonts: Vec<&[u8]> = fingerprint[&1]
-            .keys()
-            .filter(|(category, _)| category.as_slice() == b"Font")
-            .map(|(_, name)| name.as_slice())
-            .collect();
-        assert_eq!(fonts, [&b"F1"[..], &b"VREdit1"[..], &b"VREdit2"[..]]);
-    }
-
-    #[test]
-    fn finding2_an_unresolvable_resource_chain_is_refused_not_overwritten() {
-        // /Pages -> page -> /Pages: the inherited /Resources cannot be found, so nothing may be
-        // written over whatever they hold.
-        let mut doc = inherited_resources_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
-        let page_id = doc.get_pages()[&1];
-        let pages_id = doc
-            .get_object(page_id)
-            .expect("page")
-            .as_dict()
-            .expect("dict")
-            .get(b"Parent")
-            .expect("parent")
-            .as_reference()
-            .expect("reference");
-        if let Ok(Object::Dictionary(pages)) = doc.get_object_mut(pages_id) {
-            pages.remove(b"Resources");
-            pages.set("Parent", Object::Reference(page_id));
-        }
-        let outcome = compose_candidate(&doc_bytes(&doc), &[add_hi("a")], &test_resolver());
         assert!(
-            matches!(outcome, Err(PdfEditError::MalformedContent)),
-            "{:?}",
-            outcome.map(|c| c.bytes.len())
-        );
-    }
-
-    #[test]
-    fn finding7_added_text_does_not_inherit_the_pages_trailing_text_state() {
-        // The page's last text object leaves invisible (3 Tr), spaced, narrowed and raised text
-        // state behind; the appended stream used to inherit all of it.
-        let doc = build_pdf(b"BT /F1 10 Tf 3 Tr 5 Tc 7 Tw 50 Tz 4 Ts (hidden) Tj ET");
-        let source = doc_bytes(&doc);
-        let candidate = compose_candidate(&source, &[add_hi("a")], &test_resolver())
-            .expect("add text composes");
-        let (out, graph) = reinspect(&candidate, 1);
-
-        // What the walker measures for the added line: no extra spacing, full width, no rise.
-        let added = graph
-            .islands
-            .iter()
-            .find(|island| island.text == "Hi")
-            .expect("added island");
-        let layout = added.layout.expect("layout");
-        assert_eq!(
-            (
-                layout.char_spacing,
-                layout.word_spacing,
-                layout.horizontal_scale
+            matches!(
+                compose_candidate(&source, &[command], &resolver),
+                Err(PdfEditError::UnsupportedEncoding)
             ),
-            (0.0, 0.0, 1.0)
+            "{:?} ({:?})",
+            island.text,
+            island.edit_blocker
         );
-        assert!(
-            (added.quads[0][1] - (100.0 - 0.25 * 18.0)).abs() < 1e-9,
-            "no inherited text rise: {}",
-            added.quads[0][1]
-        );
-
-        // What the page will draw: every parameter set explicitly inside an isolating q/Q.
-        let ops = appended_operations(&out, 1);
-        let names: Vec<&str> = ops.iter().map(|op| op.operator.as_str()).collect();
-        assert_eq!(
-            names,
-            ["q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"]
-        );
-        let operand = |name: &str| {
-            ops.iter()
-                .find(|op| op.operator == name)
-                .map(|op| op.operands.clone())
-        };
-        assert_eq!(operand("Tr"), Some(vec![Object::Integer(0)]));
-        assert_eq!(operand("Tc"), Some(vec![Object::Integer(0)]));
-        assert_eq!(operand("Tw"), Some(vec![Object::Integer(0)]));
-        assert_eq!(operand("Tz"), Some(vec![Object::Integer(100)]));
-        assert_eq!(operand("Ts"), Some(vec![Object::Integer(0)]));
+        refused += 1;
     }
+    assert!(refused >= 2, "fixture must contain non-editable islands");
+}
 
-    #[test]
-    fn finding7_the_ocr_correction_text_block_resets_the_same_state() {
-        let doc = build_pdf(b"BT /F1 10 Tf 3 Tr 5 Tc (hidden) Tj ET");
-        let source = doc_bytes(&doc);
-        let command = ocr_command(
-            "ocr",
-            "line-1",
-            "Hi",
-            PdfRect {
-                x: 100.0,
-                y: 100.0,
-                width: 100.0,
-                height: 30.0,
-            },
-        );
-        let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
-        let (out, _) = reinspect(&candidate, 1);
-        let ops = appended_operations(&out, 1);
-        let names: Vec<&str> = ops.iter().map(|op| op.operator.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "q", "rg", "re", "f", "Q", // cover
-                "q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"
-            ]
-        );
+#[test]
+fn finding7_a_changed_appearance_still_redraws_a_non_editable_island() {
+    // The explicit substitution request is unchanged (see also the split-run test above).
+    let doc = build_pdf(b"BT /F1 10 Tf 72 700 Td (A) Tj 6.67 0 Td (B) Tj ET");
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let island = locate_island(&doc, &sha, 1, "AB");
+    assert!(!island.editable && island.substitution_editable);
+    let command = replace_cmd(
+        "sub",
+        &island,
+        "Hi",
+        appearance("test-font", 12.0),
+        PdfRect {
+            x: 72.0,
+            y: 690.0,
+            width: 200.0,
+            height: 30.0,
+        },
+    );
+    compose_candidate(&source, &[command], &test_resolver()).expect("substitution composes");
+}
+
+#[test]
+fn finding8_repeated_spaces_in_a_space_less_font_are_refused_not_returned() {
+    let doc = tex_style_pdf(false, b"BT /F1 10 Tf 72 700 Td [(hello) -333 (big)] TJ ET");
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let island = locate_island(&doc, &sha, 1, "hello big");
+    for after in ["hello  big", "hello big ", " hello big"] {
+        let outcome = edit_text(&doc, &island, after);
+        let error = outcome.expect_err(after);
+        assert_eq!(error.missing_chars(), Some(&[' '][..]), "{after:?}");
     }
+    // One space is still fine.
+    edit_text(&doc, &island, "hello bog").expect("unchanged spacing");
+}
 
-    // -----------------------------------------------------------------------------------
-    // Third Astra read, 2026-10-11: findings 4 and 5
-    // -----------------------------------------------------------------------------------
+#[test]
+fn composed_text_always_reads_back_as_requested_or_is_refused() {
+    // The backstop behind 4, 5 and 8: verify_written rejects a write whose read-back differs.
+    let doc = tex_style_pdf(true, b"BT /F1 10 Tf 72 700 Td (ab) Tj ET");
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let island = locate_island(&doc, &sha, 1, "ab");
+    // A document that does not contain the wanted text fails the check.
+    let outcome = verify_written(&doc, 1, &island, "zz", PAGE_WIDE);
+    assert!(matches!(outcome, Err(PdfEditError::VerificationFailed)));
+    verify_written(&doc, 1, &island, "ab", PAGE_WIDE).expect("matches what is there");
+}
+// -----------------------------------------------------------------------------------
+// Second Astra read, 2026-10-11: findings 2, 4 and 7 (composition side)
+// -----------------------------------------------------------------------------------
 
-    /// Walks every `/Contents` stream of `page` in order and returns the nesting depth reached
-    /// just before the last stream, the lowest depth seen, and how many streams the page has.
-    fn nesting_before_last_stream(doc: &Document, page: u32) -> (i64, i64, usize) {
-        let page_id = doc.get_pages()[&page];
-        let contents = doc
-            .get_object(page_id)
-            .expect("page")
-            .as_dict()
-            .expect("dict")
-            .get(b"Contents")
-            .expect("contents");
-        let ids = content_stream_ids(doc, contents).expect("ids");
-        let (mut depth, mut lowest) = (0_i64, 0_i64);
-        for id in &ids[..ids.len() - 1] {
-            for op in decode_stream_content(doc, *id).expect("content").operations {
-                match op.operator.as_str() {
-                    "q" => depth += 1,
-                    "Q" => {
-                        depth -= 1;
-                        lowest = lowest.min(depth);
-                    }
-                    _ => {}
+use crate::test_fixtures::{code_32_letter_font, code_5_space_font, inherited_resources_pdf};
+
+fn add_hi(id: &str) -> PdfEditCommand {
+    PdfEditCommand::AddText {
+        id: id.to_string(),
+        page: 1,
+        anchor: PdfPoint { x: 100.0, y: 100.0 },
+        text: "Hi".to_string(),
+        appearance: appearance("test-font", 18.0),
+    }
+}
+
+/// The operations of the last content stream of `page` (the one `AddText` appends).
+fn appended_operations(doc: &Document, page: u32) -> Vec<Operation> {
+    let page_id = doc.get_pages()[&page];
+    let contents = doc
+        .get_object(page_id)
+        .expect("page")
+        .as_dict()
+        .expect("dict")
+        .get(b"Contents")
+        .expect("contents");
+    let ids = content_stream_ids(doc, contents).expect("ids");
+    decode_stream_content(doc, *ids.last().expect("a stream"))
+        .expect("content")
+        .operations
+}
+
+#[test]
+fn finding2_adding_a_font_to_a_page_that_inherits_its_resources_keeps_what_it_inherited() {
+    // /Resources (F1 and Im1) live on the /Pages node only. The old composer gave the page a
+    // /Resources holding just the new font, so F1 and Im1 stopped resolving.
+    let doc = inherited_resources_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET /Im1 Do");
+    let source = doc_bytes(&doc);
+    let candidate =
+        compose_candidate(&source, &[add_hi("a")], &test_resolver()).expect("add text composes");
+    let (out, graph) = reinspect(&candidate, 1);
+
+    let existing = graph
+        .islands
+        .iter()
+        .find(|island| island.text == "Existing")
+        .expect("the inherited font still decodes the existing line");
+    assert!(existing.editable, "{:?}", existing.edit_blocker);
+    assert!(graph.islands.iter().any(|island| island.text == "Hi"));
+
+    let fingerprint = inspect::resource_fingerprint(&out).expect("fingerprint");
+    let names: Vec<String> = fingerprint[&1]
+        .keys()
+        .map(|(category, name)| {
+            format!(
+                "{}/{}",
+                String::from_utf8_lossy(category),
+                String::from_utf8_lossy(name)
+            )
+        })
+        .collect();
+    assert_eq!(names, ["Font/F1", "Font/VREdit1", "XObject/Im1"]);
+
+    // The ancestor's own resources are untouched: a sibling page would still see only F1.
+    let page_id = out.get_pages()[&1];
+    let parent = out
+        .get_object(page_id)
+        .expect("page")
+        .as_dict()
+        .expect("dict")
+        .get(b"Parent")
+        .expect("parent")
+        .as_reference()
+        .expect("reference");
+    let inherited_fonts = out
+        .get_object(parent)
+        .expect("pages")
+        .as_dict()
+        .expect("dict")
+        .get(b"Resources")
+        .expect("resources")
+        .as_dict()
+        .expect("dict")
+        .get(b"Font")
+        .expect("fonts")
+        .as_dict()
+        .expect("dict");
+    assert_eq!(inherited_fonts.len(), 1);
+    assert!(inherited_fonts.has(b"F1"));
+}
+
+#[test]
+fn finding2_a_second_added_text_extends_the_page_local_copy() {
+    let doc = inherited_resources_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
+    let source = doc_bytes(&doc);
+    let candidate = compose_candidate(&source, &[add_hi("a"), add_hi("b")], &test_resolver())
+        .expect("two adds compose");
+    let (out, graph) = reinspect(&candidate, 1);
+    assert!(graph.islands.iter().any(|island| island.text == "Existing"));
+    let fingerprint = inspect::resource_fingerprint(&out).expect("fingerprint");
+    let fonts: Vec<&[u8]> = fingerprint[&1]
+        .keys()
+        .filter(|(category, _)| category.as_slice() == b"Font")
+        .map(|(_, name)| name.as_slice())
+        .collect();
+    assert_eq!(fonts, [&b"F1"[..], &b"VREdit1"[..], &b"VREdit2"[..]]);
+}
+
+#[test]
+fn finding2_an_unresolvable_resource_chain_is_refused_not_overwritten() {
+    // /Pages -> page -> /Pages: the inherited /Resources cannot be found, so nothing may be
+    // written over whatever they hold.
+    let mut doc = inherited_resources_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
+    let page_id = doc.get_pages()[&1];
+    let pages_id = doc
+        .get_object(page_id)
+        .expect("page")
+        .as_dict()
+        .expect("dict")
+        .get(b"Parent")
+        .expect("parent")
+        .as_reference()
+        .expect("reference");
+    if let Ok(Object::Dictionary(pages)) = doc.get_object_mut(pages_id) {
+        pages.remove(b"Resources");
+        pages.set("Parent", Object::Reference(page_id));
+    }
+    let outcome = compose_candidate(&doc_bytes(&doc), &[add_hi("a")], &test_resolver());
+    assert!(
+        matches!(outcome, Err(PdfEditError::MalformedContent)),
+        "{:?}",
+        outcome.map(|c| c.bytes.len())
+    );
+}
+
+#[test]
+fn finding7_added_text_does_not_inherit_the_pages_trailing_text_state() {
+    // The page's last text object leaves invisible (3 Tr), spaced, narrowed and raised text
+    // state behind; the appended stream used to inherit all of it.
+    let doc = build_pdf(b"BT /F1 10 Tf 3 Tr 5 Tc 7 Tw 50 Tz 4 Ts (hidden) Tj ET");
+    let source = doc_bytes(&doc);
+    let candidate =
+        compose_candidate(&source, &[add_hi("a")], &test_resolver()).expect("add text composes");
+    let (out, graph) = reinspect(&candidate, 1);
+
+    // What the walker measures for the added line: no extra spacing, full width, no rise.
+    let added = graph
+        .islands
+        .iter()
+        .find(|island| island.text == "Hi")
+        .expect("added island");
+    let layout = added.layout.expect("layout");
+    assert_eq!(
+        (
+            layout.char_spacing,
+            layout.word_spacing,
+            layout.horizontal_scale
+        ),
+        (0.0, 0.0, 1.0)
+    );
+    assert!(
+        (added.quads[0][1] - (100.0 - 0.25 * 18.0)).abs() < 1e-9,
+        "no inherited text rise: {}",
+        added.quads[0][1]
+    );
+
+    // What the page will draw: every parameter set explicitly inside an isolating q/Q.
+    let ops = appended_operations(&out, 1);
+    let names: Vec<&str> = ops.iter().map(|op| op.operator.as_str()).collect();
+    assert_eq!(
+        names,
+        ["q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"]
+    );
+    let operand = |name: &str| {
+        ops.iter()
+            .find(|op| op.operator == name)
+            .map(|op| op.operands.clone())
+    };
+    assert_eq!(operand("Tr"), Some(vec![Object::Integer(0)]));
+    assert_eq!(operand("Tc"), Some(vec![Object::Integer(0)]));
+    assert_eq!(operand("Tw"), Some(vec![Object::Integer(0)]));
+    assert_eq!(operand("Tz"), Some(vec![Object::Integer(100)]));
+    assert_eq!(operand("Ts"), Some(vec![Object::Integer(0)]));
+}
+
+#[test]
+fn finding7_the_ocr_correction_text_block_resets_the_same_state() {
+    let doc = build_pdf(b"BT /F1 10 Tf 3 Tr 5 Tc (hidden) Tj ET");
+    let source = doc_bytes(&doc);
+    let command = ocr_command(
+        "ocr",
+        "line-1",
+        "Hi",
+        PdfRect {
+            x: 100.0,
+            y: 100.0,
+            width: 100.0,
+            height: 30.0,
+        },
+    );
+    let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
+    let (out, _) = reinspect(&candidate, 1);
+    let ops = appended_operations(&out, 1);
+    let names: Vec<&str> = ops.iter().map(|op| op.operator.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "q", "rg", "re", "f", "Q", // cover
+            "q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"
+        ]
+    );
+}
+
+// -----------------------------------------------------------------------------------
+// Third Astra read, 2026-10-11: findings 4 and 5
+// -----------------------------------------------------------------------------------
+
+/// Walks every `/Contents` stream of `page` in order and returns the nesting depth reached
+/// just before the last stream, the lowest depth seen, and how many streams the page has.
+fn nesting_before_last_stream(doc: &Document, page: u32) -> (i64, i64, usize) {
+    let page_id = doc.get_pages()[&page];
+    let contents = doc
+        .get_object(page_id)
+        .expect("page")
+        .as_dict()
+        .expect("dict")
+        .get(b"Contents")
+        .expect("contents");
+    let ids = content_stream_ids(doc, contents).expect("ids");
+    let (mut depth, mut lowest) = (0_i64, 0_i64);
+    for id in &ids[..ids.len() - 1] {
+        for op in decode_stream_content(doc, *id).expect("content").operations {
+            match op.operator.as_str() {
+                "q" => depth += 1,
+                "Q" => {
+                    depth -= 1;
+                    lowest = lowest.min(depth);
                 }
+                _ => {}
             }
         }
-        (depth, lowest, ids.len())
     }
+    (depth, lowest, ids.len())
+}
 
-    #[test]
-    fn finding4_added_text_runs_outside_the_original_graphics_state() {
-        // A leftover clip, a transparency ExtGState, unclosed `q`s and stray `Q`s: each leaks into
-        // a stream appended after it, and a clip cannot be undone from inside the new block.
-        let cases: [(&str, &[u8]); 5] = [
-            (
-                "clip",
-                b"0 0 1 1 re W n BT /F1 12 Tf 72 700 Td (Existing) Tj ET",
-            ),
-            ("alpha", b"/GS0 gs BT /F1 12 Tf 72 700 Td (Existing) Tj ET"),
-            (
-                "open q",
-                b"q q 0 0 1 1 re W n BT /F1 12 Tf 72 700 Td (Existing) Tj ET",
-            ),
-            ("stray Q", b"Q Q BT /F1 12 Tf 72 700 Td (Existing) Tj ET"),
-            (
-                "balanced",
-                b"q 2 0 0 2 0 0 cm BT /F1 12 Tf 36 350 Td (Existing) Tj ET Q",
-            ),
-        ];
-        for (label, content) in cases {
-            let doc = build_pdf(content);
-            let source = doc_bytes(&doc);
-            let candidate = compose_candidate(&source, &[add_hi("a")], &test_resolver())
-                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
-            let (out, graph) = reinspect(&candidate, 1);
-            assert!(
-                graph.islands.iter().any(|island| island.text == "Hi"),
-                "{label}"
-            );
-            let (depth, lowest, streams) = nesting_before_last_stream(&out, 1);
-            assert_eq!(depth, 0, "{label}: the added stream starts at depth zero");
-            assert_eq!(lowest, 0, "{label}: the wrapper is never popped early");
-            assert_eq!(streams, 4, "{label}: q wrapper, original, Q wrapper, added");
-            // The added block itself is unchanged.
-            let names: Vec<String> = appended_operations(&out, 1)
-                .iter()
-                .map(|op| op.operator.clone())
-                .collect();
-            assert_eq!(
-                names,
-                ["q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"],
-                "{label}"
-            );
-        }
-    }
-
-    #[test]
-    fn finding4_the_original_content_stream_is_not_modified() {
-        let doc = build_pdf(b"0 0 1 1 re W n BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
-        let page_id = doc.get_pages()[&1];
-        let original_ids = content_stream_ids(
-            &doc,
-            doc.get_object(page_id)
-                .expect("page")
-                .as_dict()
-                .expect("dict")
-                .get(b"Contents")
-                .expect("contents"),
-        )
-        .expect("ids");
-        let original = decode_stream_content(&doc, original_ids[0]).expect("content");
+#[test]
+fn finding4_added_text_runs_outside_the_original_graphics_state() {
+    // A leftover clip, a transparency ExtGState, unclosed `q`s and stray `Q`s: each leaks into
+    // a stream appended after it, and a clip cannot be undone from inside the new block.
+    let cases: [(&str, &[u8]); 5] = [
+        (
+            "clip",
+            b"0 0 1 1 re W n BT /F1 12 Tf 72 700 Td (Existing) Tj ET",
+        ),
+        ("alpha", b"/GS0 gs BT /F1 12 Tf 72 700 Td (Existing) Tj ET"),
+        (
+            "open q",
+            b"q q 0 0 1 1 re W n BT /F1 12 Tf 72 700 Td (Existing) Tj ET",
+        ),
+        ("stray Q", b"Q Q BT /F1 12 Tf 72 700 Td (Existing) Tj ET"),
+        (
+            "balanced",
+            b"q 2 0 0 2 0 0 cm BT /F1 12 Tf 36 350 Td (Existing) Tj ET Q",
+        ),
+    ];
+    for (label, content) in cases {
+        let doc = build_pdf(content);
         let source = doc_bytes(&doc);
-        let candidate =
-            compose_candidate(&source, &[add_hi("a")], &test_resolver()).expect("composes");
-        let (out, _) = reinspect(&candidate, 1);
-        let kept = decode_stream_content(&out, original_ids[0]).expect("content");
-        assert_eq!(
-            kept.encode().expect("encode"),
-            original.encode().expect("encode")
-        );
-    }
-
-    #[test]
-    fn finding4_a_replacement_in_a_new_font_is_isolated_from_the_streams_clip() {
-        let doc = build_pdf(b"0 0 1 1 re W n BT /F1 12 Tf 72 700 Td (Hello) Tj ET");
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let island = locate_island(&doc, &sha, 1, "Hello");
-        let command = replace_cmd(
-            "new-font",
-            &island,
-            "Hi",
-            appearance("test-font", 24.0),
-            PdfRect {
-                x: 72.0,
-                y: 690.0,
-                width: 400.0,
-                height: 40.0,
-            },
-        );
-        let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
+        let candidate = compose_candidate(&source, &[add_hi("a")], &test_resolver())
+            .unwrap_or_else(|e| panic!("{label}: {e:?}"));
         let (out, graph) = reinspect(&candidate, 1);
-        assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
-        let (depth, lowest, _) = nesting_before_last_stream(&out, 1);
-        assert_eq!((depth, lowest), (0, 0));
+        assert!(
+            graph.islands.iter().any(|island| island.text == "Hi"),
+            "{label}"
+        );
+        let (depth, lowest, streams) = nesting_before_last_stream(&out, 1);
+        assert_eq!(depth, 0, "{label}: the added stream starts at depth zero");
+        assert_eq!(lowest, 0, "{label}: the wrapper is never popped early");
+        assert_eq!(streams, 4, "{label}: q wrapper, original, Q wrapper, added");
+        // The added block itself is unchanged.
+        let names: Vec<String> = appended_operations(&out, 1)
+            .iter()
+            .map(|op| op.operator.clone())
+            .collect();
+        assert_eq!(
+            names,
+            ["q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"],
+            "{label}"
+        );
     }
+}
 
-    #[test]
-    fn finding5_a_locator_missing_one_of_the_islands_spans_is_refused() {
-        let doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (AB) Tj (CD) Tj ET");
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let island = locate_island(&doc, &sha, 1, "ABCD");
-        assert_eq!(island.locator.spans.len(), 2);
-        let bounds = PdfRect {
+#[test]
+fn finding4_the_original_content_stream_is_not_modified() {
+    let doc = build_pdf(b"0 0 1 1 re W n BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
+    let page_id = doc.get_pages()[&1];
+    let original_ids = content_stream_ids(
+        &doc,
+        doc.get_object(page_id)
+            .expect("page")
+            .as_dict()
+            .expect("dict")
+            .get(b"Contents")
+            .expect("contents"),
+    )
+    .expect("ids");
+    let original = decode_stream_content(&doc, original_ids[0]).expect("content");
+    let source = doc_bytes(&doc);
+    let candidate = compose_candidate(&source, &[add_hi("a")], &test_resolver()).expect("composes");
+    let (out, _) = reinspect(&candidate, 1);
+    let kept = decode_stream_content(&out, original_ids[0]).expect("content");
+    assert_eq!(
+        kept.encode().expect("encode"),
+        original.encode().expect("encode")
+    );
+}
+
+#[test]
+fn finding4_a_replacement_in_a_new_font_is_isolated_from_the_streams_clip() {
+    let doc = build_pdf(b"0 0 1 1 re W n BT /F1 12 Tf 72 700 Td (Hello) Tj ET");
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let island = locate_island(&doc, &sha, 1, "Hello");
+    let command = replace_cmd(
+        "new-font",
+        &island,
+        "Hi",
+        appearance("test-font", 24.0),
+        PdfRect {
             x: 72.0,
             y: 690.0,
             width: 400.0,
             height: 40.0,
-        };
-        let changed_font = appearance("test-font", 24.0);
+        },
+    );
+    let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
+    let (out, graph) = reinspect(&candidate, 1);
+    assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
+    let (depth, lowest, _) = nesting_before_last_stream(&out, 1);
+    assert_eq!((depth, lowest), (0, 0));
+}
 
-        // The island digest is retained; only the second span is removed.
-        let mut partial = replace_cmd("partial", &island, "Hi", changed_font.clone(), bounds);
-        if let PdfEditCommand::ReplaceSourceText { locator, .. } = &mut partial {
-            locator.spans.truncate(1);
-        }
-        assert!(matches!(
-            compose_candidate(&source, &[partial], &test_resolver()),
-            Err(PdfEditError::SourceDigestMismatch)
-        ));
+#[test]
+fn finding5_a_locator_missing_one_of_the_islands_spans_is_refused() {
+    let doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (AB) Tj (CD) Tj ET");
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let island = locate_island(&doc, &sha, 1, "ABCD");
+    assert_eq!(island.locator.spans.len(), 2);
+    let bounds = PdfRect {
+        x: 72.0,
+        y: 690.0,
+        width: 400.0,
+        height: 40.0,
+    };
+    let changed_font = appearance("test-font", 24.0);
 
-        // The same holds for a reordered locator and for one with a repeated span.
-        let mut reordered = replace_cmd("reordered", &island, "Hi", changed_font.clone(), bounds);
-        if let PdfEditCommand::ReplaceSourceText { locator, .. } = &mut reordered {
-            locator.spans.reverse();
-        }
-        assert!(matches!(
-            compose_candidate(&source, &[reordered], &test_resolver()),
-            Err(PdfEditError::SourceDigestMismatch)
-        ));
-        let mut repeated = replace_cmd("repeated", &island, "Hi", changed_font.clone(), bounds);
-        if let PdfEditCommand::ReplaceSourceText { locator, .. } = &mut repeated {
-            let first = locator.spans[0].clone();
-            locator.spans = vec![first.clone(), first];
-        }
-        assert!(matches!(
-            compose_candidate(&source, &[repeated], &test_resolver()),
-            Err(PdfEditError::SourceDigestMismatch)
-        ));
-
-        // The complete locator still composes, and removes the whole island.
-        let whole = replace_cmd("whole", &island, "Hi", changed_font, bounds);
-        let candidate =
-            compose_candidate(&source, &[whole], &test_resolver()).expect("complete locator");
-        let (_, graph) = reinspect(&candidate, 1);
-        assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
-        assert!(!graph
-            .islands
-            .iter()
-            .any(|isl| isl.text.contains("AB") || isl.text.contains("CD")));
+    // The island digest is retained; only the second span is removed.
+    let mut partial = replace_cmd("partial", &island, "Hi", changed_font.clone(), bounds);
+    if let PdfEditCommand::ReplaceSourceText { locator, .. } = &mut partial {
+        locator.spans.truncate(1);
     }
+    assert!(matches!(
+        compose_candidate(&source, &[partial], &test_resolver()),
+        Err(PdfEditError::SourceDigestMismatch)
+    ));
 
-    #[test]
-    fn finding4_replacing_with_code_32_pays_the_word_spacing_the_page_will_draw() {
-        // /Differences [32 /x 97 /a /b]: writing x writes byte 32, and byte 32 takes Tw.
-        let doc = custom_page_pdf(
-            |d| vec![("F1", code_32_letter_font(d))],
-            &[b"BT /F1 10 Tf 10 Tw 72 700 Td (aab) Tj ET"],
-            false,
-        );
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let island = locate_island(&doc, &sha, 1, "aab");
-        assert!(island.editable, "{:?}", island.edit_blocker);
-        let own = island_box(&island);
-        assert!((own.width - 15.0).abs() < 0.01, "{}", own.width);
+    // The same holds for a reordered locator and for one with a repeated span.
+    let mut reordered = replace_cmd("reordered", &island, "Hi", changed_font.clone(), bounds);
+    if let PdfEditCommand::ReplaceSourceText { locator, .. } = &mut reordered {
+        locator.spans.reverse();
+    }
+    assert!(matches!(
+        compose_candidate(&source, &[reordered], &test_resolver()),
+        Err(PdfEditError::SourceDigestMismatch)
+    ));
+    let mut repeated = replace_cmd("repeated", &island, "Hi", changed_font.clone(), bounds);
+    if let PdfEditCommand::ReplaceSourceText { locator, .. } = &mut repeated {
+        let first = locator.spans[0].clone();
+        locator.spans = vec![first.clone(), first];
+    }
+    assert!(matches!(
+        compose_candidate(&source, &[repeated], &test_resolver()),
+        Err(PdfEditError::SourceDigestMismatch)
+    ));
 
-        // In its own 15 pt the edit would draw 5 + (5 + 10) + 5 = 25 pt: refused before writing.
-        let command = replace_cmd("tw", &island, "axb", island.appearance.clone(), own);
-        assert!(matches!(
+    // The complete locator still composes, and removes the whole island.
+    let whole = replace_cmd("whole", &island, "Hi", changed_font, bounds);
+    let candidate =
+        compose_candidate(&source, &[whole], &test_resolver()).expect("complete locator");
+    let (_, graph) = reinspect(&candidate, 1);
+    assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
+    assert!(!graph
+        .islands
+        .iter()
+        .any(|isl| isl.text.contains("AB") || isl.text.contains("CD")));
+}
+
+#[test]
+fn finding4_replacing_with_code_32_pays_the_word_spacing_the_page_will_draw() {
+    // /Differences [32 /x 97 /a /b]: writing x writes byte 32, and byte 32 takes Tw.
+    let doc = custom_page_pdf(
+        |d| vec![("F1", code_32_letter_font(d))],
+        &[b"BT /F1 10 Tf 10 Tw 72 700 Td (aab) Tj ET"],
+        false,
+    );
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let island = locate_island(&doc, &sha, 1, "aab");
+    assert!(island.editable, "{:?}", island.edit_blocker);
+    let own = island_box(&island);
+    assert!((own.width - 15.0).abs() < 0.01, "{}", own.width);
+
+    // In its own 15 pt the edit would draw 5 + (5 + 10) + 5 = 25 pt: refused before writing.
+    let command = replace_cmd("tw", &island, "axb", island.appearance.clone(), own);
+    assert!(matches!(
+        compose_candidate(&source, &[command], &FailingFontResolver),
+        Err(PdfEditError::TextOverflow)
+    ));
+
+    // Given 25 pt it is written, and the page reads back exactly that wide.
+    let command = replace_cmd("tw", &island, "axb", island.appearance.clone(), rect(25.0));
+    let candidate = compose_candidate(&source, &[command], &FailingFontResolver)
+        .expect("fits the width it needs");
+    let (written, width) = island_after(&candidate, "axb");
+    assert!((width - 25.0).abs() < 0.01, "{width}");
+    assert!(
+        written.gaps.is_empty(),
+        "the Tw jump is not read back as a gap"
+    );
+}
+
+#[test]
+fn finding4_removing_code_32_gives_back_its_word_spacing() {
+    let doc = custom_page_pdf(
+        |d| vec![("F1", code_32_letter_font(d))],
+        &[b"BT /F1 10 Tf 10 Tw 72 700 Td (a b) Tj ET"],
+        false,
+    );
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let island = locate_island(&doc, &sha, 1, "axb");
+    assert!((island_box(&island).width - 25.0).abs() < 0.01);
+    let command = replace_cmd("tw", &island, "aab", island.appearance.clone(), rect(15.0));
+    let candidate = compose_candidate(&source, &[command], &FailingFontResolver)
+        .expect("15 pt is enough once the code-32 glyph is gone");
+    let (_, width) = island_after(&candidate, "aab");
+    assert!((width - 15.0).abs() < 0.01, "{width}");
+}
+
+#[test]
+fn finding4_a_space_through_another_code_is_not_charged_word_spacing_in_the_fit() {
+    // The space is code 5, so Tw never applies to it: "a b" is 12.5 pt and "aab" is 15 pt.
+    let doc = custom_page_pdf(
+        |d| vec![("F1", code_5_space_font(d))],
+        &[b"BT /F1 10 Tf 10 Tw 72 700 Td <610562> Tj ET"],
+        false,
+    );
+    let source = doc_bytes(&doc);
+    let sha = document_sha256(&source);
+    let island = locate_island(&doc, &sha, 1, "a b");
+    let own = island_box(&island);
+    assert!((own.width - 12.5).abs() < 0.01, "{}", own.width);
+
+    let command = replace_cmd("tw", &island, "aab", island.appearance.clone(), own);
+    assert!(
+        matches!(
             compose_candidate(&source, &[command], &FailingFontResolver),
             Err(PdfEditError::TextOverflow)
-        ));
+        ),
+        "the letter is 2.5 pt wider than the space it replaces, with no Tw to give back"
+    );
+    let command = replace_cmd("tw", &island, "aab", island.appearance.clone(), rect(15.0));
+    let candidate =
+        compose_candidate(&source, &[command], &FailingFontResolver).expect("fits 15 pt");
+    let (_, width) = island_after(&candidate, "aab");
+    assert!((width - 15.0).abs() < 0.01, "{width}");
+}
+#[test]
+fn finding2_a_composed_add_text_passes_staging_against_its_inheriting_base() {
+    // The save-side check agrees with the composer: Add Text keeps F1 and Im1 and adds a font.
+    let source = doc_bytes(&inherited_resources_pdf(
+        b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET /Im1 Do",
+    ));
+    let sha = document_sha256(&source);
+    let command = add_hi("a");
+    let candidate = compose_candidate(&source, std::slice::from_ref(&command), &test_resolver())
+        .expect("composes");
+    let store = crate::save::PdfSaveTokenStore::default();
+    crate::save::stage_prepared_save_against_base(
+        &store,
+        crate::save::ComposedCandidate {
+            source_path: "/doc.pdf",
+            expected_source_sha256: &sha,
+            actual_source_sha256: &sha,
+            base_bytes: &source,
+            candidate_bytes: candidate.bytes,
+            affected_pages: candidate.affected_pages,
+            expected_text: crate::save::expected_text_checks(std::slice::from_ref(&command)),
+        },
+    )
+    .expect("an Add Text hides nothing the page resolved");
+}
 
-        // Given 25 pt it is written, and the page reads back exactly that wide.
-        let command = replace_cmd("tw", &island, "axb", island.appearance.clone(), rect(25.0));
-        let candidate = compose_candidate(&source, &[command], &FailingFontResolver)
-            .expect("fits the width it needs");
-        let (written, width) = island_after(&candidate, "axb");
-        assert!((width - 25.0).abs() < 0.01, "{width}");
-        assert!(
-            written.gaps.is_empty(),
-            "the Tw jump is not read back as a gap"
-        );
+// -----------------------------------------------------------------------------------
+// Fourth Astra read, 2026-10-11: findings 9 and 12 (batches against one page)
+// -----------------------------------------------------------------------------------
+
+/// The islands of `bytes`' page 1, in reading order.
+fn page_islands(bytes: &[u8]) -> Vec<crate::model::PdfTextIsland> {
+    let doc = Document::load_mem(bytes).expect("reopen");
+    walk_page_graph(&doc, &document_sha256(bytes), 1)
+        .expect("inspect")
+        .islands
+}
+
+fn changed_font_cmd(
+    id: &str,
+    island: &crate::model::PdfTextIsland,
+    text: &str,
+    x: f64,
+) -> PdfEditCommand {
+    replace_cmd(
+        id,
+        island,
+        text,
+        appearance("test-font", 24.0),
+        PdfRect {
+            x,
+            y: 650.0,
+            width: 200.0,
+            height: 40.0,
+        },
+    )
+}
+
+fn add_text_cmd(id: &str, text: &str) -> PdfEditCommand {
+    PdfEditCommand::AddText {
+        id: id.to_string(),
+        page: 1,
+        anchor: PdfPoint { x: 100.0, y: 100.0 },
+        text: text.to_string(),
+        appearance: appearance("test-font", 18.0),
     }
+}
 
-    #[test]
-    fn finding4_removing_code_32_gives_back_its_word_spacing() {
-        let doc = custom_page_pdf(
-            |d| vec![("F1", code_32_letter_font(d))],
-            &[b"BT /F1 10 Tf 10 Tw 72 700 Td (a b) Tj ET"],
-            false,
-        );
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let island = locate_island(&doc, &sha, 1, "axb");
-        assert!((island_box(&island).width - 25.0).abs() < 0.01);
-        let command = replace_cmd("tw", &island, "aab", island.appearance.clone(), rect(15.0));
-        let candidate = compose_candidate(&source, &[command], &FailingFontResolver)
-            .expect("15 pt is enough once the code-32 glyph is gone");
-        let (_, width) = island_after(&candidate, "aab");
-        assert!((width - 15.0).abs() < 0.01, "{width}");
-    }
+/// Three islands on one baseline, told apart by colour: `AB` black, `CD` red, `AB` blue.
+const THREE_COLOURS: &[u8] = b"BT /F1 12 Tf 72 700 Td (AB) Tj 1 0 0 rg (CD) Tj 0 0 1 rg (AB) Tj ET";
 
-    #[test]
-    fn finding4_a_space_through_another_code_is_not_charged_word_spacing_in_the_fit() {
-        // The space is code 5, so Tw never applies to it: "a b" is 12.5 pt and "aab" is 15 pt.
-        let doc = custom_page_pdf(
-            |d| vec![("F1", code_5_space_font(d))],
-            &[b"BT /F1 10 Tf 10 Tw 72 700 Td <610562> Tj ET"],
-            false,
-        );
-        let source = doc_bytes(&doc);
-        let sha = document_sha256(&source);
-        let island = locate_island(&doc, &sha, 1, "a b");
-        let own = island_box(&island);
-        assert!((own.width - 12.5).abs() < 0.01, "{}", own.width);
+#[test]
+fn finding9_a_changed_font_replacement_keeps_the_neighbouring_quads_bit_for_bit() {
+    let source = doc_bytes(&build_pdf(THREE_COLOURS));
+    let before = page_islands(&source);
+    assert_eq!(
+        before.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
+        ["AB", "CD", "AB"]
+    );
 
-        let command = replace_cmd("tw", &island, "aab", island.appearance.clone(), own);
-        assert!(
-            matches!(
-                compose_candidate(&source, &[command], &FailingFontResolver),
-                Err(PdfEditError::TextOverflow)
-            ),
-            "the letter is 2.5 pt wider than the space it replaces, with no Tw to give back"
-        );
-        let command = replace_cmd("tw", &island, "aab", island.appearance.clone(), rect(15.0));
-        let candidate =
-            compose_candidate(&source, &[command], &FailingFontResolver).expect("fits 15 pt");
-        let (_, width) = island_after(&candidate, "aab");
-        assert!((width - 15.0).abs() < 0.01, "{width}");
-    }
-    #[test]
-    fn finding2_a_composed_add_text_passes_staging_against_its_inheriting_base() {
-        // The save-side check agrees with the composer: Add Text keeps F1 and Im1 and adds a font.
-        let source = doc_bytes(&inherited_resources_pdf(
-            b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET /Im1 Do",
-        ));
-        let sha = document_sha256(&source);
-        let command = add_hi("a");
-        let candidate =
-            compose_candidate(&source, std::slice::from_ref(&command), &test_resolver())
-                .expect("composes");
-        let store = crate::save::PdfSaveTokenStore::default();
-        crate::save::stage_prepared_save_against_base(
-            &store,
-            crate::save::ComposedCandidate {
-                source_path: "/doc.pdf",
-                expected_source_sha256: &sha,
-                actual_source_sha256: &sha,
-                base_bytes: &source,
-                candidate_bytes: candidate.bytes,
-                affected_pages: candidate.affected_pages,
-                expected_text: crate::save::expected_text_checks(std::slice::from_ref(&command)),
-            },
-        )
-        .expect("an Add Text hides nothing the page resolved");
-    }
+    let command = changed_font_cmd("first", &before[0], "Hi", 72.0);
+    let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
+    let after = page_islands(&candidate.bytes);
 
-    // -----------------------------------------------------------------------------------
-    // Fourth Astra read, 2026-10-11: findings 9 and 12 (batches against one page)
-    // -----------------------------------------------------------------------------------
-
-    /// The islands of `bytes`' page 1, in reading order.
-    fn page_islands(bytes: &[u8]) -> Vec<crate::model::PdfTextIsland> {
-        let doc = Document::load_mem(bytes).expect("reopen");
-        walk_page_graph(&doc, &document_sha256(bytes), 1)
-            .expect("inspect")
-            .islands
-    }
-
-    fn changed_font_cmd(
-        id: &str,
-        island: &crate::model::PdfTextIsland,
-        text: &str,
-        x: f64,
-    ) -> PdfEditCommand {
-        replace_cmd(
-            id,
-            island,
-            text,
-            appearance("test-font", 24.0),
-            PdfRect {
-                x,
-                y: 650.0,
-                width: 200.0,
-                height: 40.0,
-            },
-        )
-    }
-
-    fn add_text_cmd(id: &str, text: &str) -> PdfEditCommand {
-        PdfEditCommand::AddText {
-            id: id.to_string(),
-            page: 1,
-            anchor: PdfPoint { x: 100.0, y: 100.0 },
-            text: text.to_string(),
-            appearance: appearance("test-font", 18.0),
-        }
-    }
-
-    /// Three islands on one baseline, told apart by colour: `AB` black, `CD` red, `AB` blue.
-    const THREE_COLOURS: &[u8] =
-        b"BT /F1 12 Tf 72 700 Td (AB) Tj 1 0 0 rg (CD) Tj 0 0 1 rg (AB) Tj ET";
-
-    #[test]
-    fn finding9_a_changed_font_replacement_keeps_the_neighbouring_quads_bit_for_bit() {
-        let source = doc_bytes(&build_pdf(THREE_COLOURS));
-        let before = page_islands(&source);
-        assert_eq!(
-            before.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
-            ["AB", "CD", "AB"]
-        );
-
-        let command = changed_font_cmd("first", &before[0], "Hi", 72.0);
-        let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
-        let after = page_islands(&candidate.bytes);
-
-        // Stream reference, contents index, operator, operand and glyph range of one span.
-        type SpanPlace = ((u32, u16), u32, u32, u32, u32, u32);
-        // The red island's quads and where its glyphs sit in the source.
-        let red = |islands: &[crate::model::PdfTextIsland]| {
-            islands
-                .iter()
-                .find(|i| i.text == "CD")
-                .map(|i| {
-                    let spans: Vec<SpanPlace> = i
-                        .locator
-                        .spans
-                        .iter()
-                        .map(|s| {
-                            (
-                                s.stream_ref,
-                                s.contents_index,
-                                s.operator_index,
-                                s.operand_index,
-                                s.glyph_start,
-                                s.glyph_end,
-                            )
-                        })
-                        .collect();
-                    (i.quads.clone(), spans)
-                })
-                .expect("the red island survives")
-        };
-        let ((quads_before, spans_before), (quads_after, spans_after)) =
-            (red(&before), red(&after));
-        // What the replacement guarantees about the text after the edited run: its quads are the
-        // same, bit for bit, not close. The old glyphs' advance was deleted with them, which slid
-        // CD left by the width of AB.
-        assert_eq!(quads_after, quads_before);
-        // What it does not keep is the island digest. The digest binds every span's
-        // `contents_index`, and the isolation wrapper puts one stream in front of the original, so
-        // every island of the page is addressed one stream later (the same stream object, operator
-        // and operand). A locator taken before the edit is stale by design; inspect the page again.
-        let moved_one_stream: Vec<_> = spans_before
+    // Stream reference, contents index, operator, operand and glyph range of one span.
+    type SpanPlace = ((u32, u16), u32, u32, u32, u32, u32);
+    // The red island's quads and where its glyphs sit in the source.
+    let red = |islands: &[crate::model::PdfTextIsland]| {
+        islands
             .iter()
-            .map(|&(stream, index, operator, operand, start, end)| {
-                (stream, index + 1, operator, operand, start, end)
+            .find(|i| i.text == "CD")
+            .map(|i| {
+                let spans: Vec<SpanPlace> = i
+                    .locator
+                    .spans
+                    .iter()
+                    .map(|s| {
+                        (
+                            s.stream_ref,
+                            s.contents_index,
+                            s.operator_index,
+                            s.operand_index,
+                            s.glyph_start,
+                            s.glyph_end,
+                        )
+                    })
+                    .collect();
+                (i.quads.clone(), spans)
             })
-            .collect();
-        assert_eq!(spans_after, moved_one_stream);
-        let blue = after
+            .expect("the red island survives")
+    };
+    let ((quads_before, spans_before), (quads_after, spans_after)) = (red(&before), red(&after));
+    // What the replacement guarantees about the text after the edited run: its quads are the
+    // same, bit for bit, not close. The old glyphs' advance was deleted with them, which slid
+    // CD left by the width of AB.
+    assert_eq!(quads_after, quads_before);
+    // What it does not keep is the island digest. The digest binds every span's
+    // `contents_index`, and the isolation wrapper puts one stream in front of the original, so
+    // every island of the page is addressed one stream later (the same stream object, operator
+    // and operand). A locator taken before the edit is stale by design; inspect the page again.
+    let moved_one_stream: Vec<_> = spans_before
+        .iter()
+        .map(|&(stream, index, operator, operand, start, end)| {
+            (stream, index + 1, operator, operand, start, end)
+        })
+        .collect();
+    assert_eq!(spans_after, moved_one_stream);
+    let blue = after
+        .iter()
+        .filter(|i| i.text == "AB")
+        .map(|i| i.quads.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(blue, [before[2].quads.clone()]);
+    assert!(after.iter().any(|i| i.text == "Hi"));
+    assert!(!after
+        .iter()
+        .any(|i| i.text == "AB" && i.quads == before[0].quads));
+}
+
+#[test]
+fn finding9_a_removed_string_inside_a_tj_keeps_the_pen_through_kerns_and_following_runs() {
+    // CD's own island begins after a -300 kern; EF follows in another colour.
+    let source = doc_bytes(&build_pdf(
+        b"BT /F1 12 Tf 72 700 Td [(AB) -300 (CD)] TJ 1 0 0 rg (EF) Tj ET",
+    ));
+    let before = page_islands(&source);
+    let first = before
+        .iter()
+        .find(|i| i.text.contains("AB"))
+        .expect("first island");
+    let command = changed_font_cmd("tj", first, "Hi", 72.0);
+    let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
+    let after = page_islands(&candidate.bytes);
+    let ef = |islands: &[crate::model::PdfTextIsland]| {
+        islands
             .iter()
-            .filter(|i| i.text == "AB")
+            .find(|i| i.text == "EF")
             .map(|i| i.quads.clone())
-            .collect::<Vec<_>>();
-        assert_eq!(blue, [before[2].quads.clone()]);
-        assert!(after.iter().any(|i| i.text == "Hi"));
-        assert!(!after
-            .iter()
-            .any(|i| i.text == "AB" && i.quads == before[0].quads));
+            .expect("EF survives")
+    };
+    assert_eq!(ef(&before), ef(&after));
+}
+
+// A replacement is drawn on the source run's own baseline, so a replacement beside a neighbour
+// of the same colour is grouped with it by the walker ("Hi" and "CA" 3 pt apart read as
+// "HiCA"), as a reader of the page sees them. The finding12 tests are about the batch: every
+// command resolves and is applied, in whatever order, and the page reads right. They therefore
+// look at the glyphs' origins and at the page's text, not at how many islands the walker forms.
+
+/// Device-space origin of every shown glyph reading `glyph`, across all islands, in order.
+fn glyph_origins(islands: &[crate::model::PdfTextIsland], glyph: &str) -> Vec<(f64, f64)> {
+    islands
+        .iter()
+        .flat_map(|island| island.run.iter())
+        .filter(|item| item.glyph.is_some() && item.text == glyph)
+        .filter_map(|item| item.placement)
+        .map(|(matrix, _)| (matrix.e, matrix.f))
+        .collect()
+}
+
+/// Whether some origin in `origins` is within 0.5 pt of the first two numbers of `at`.
+fn has_origin(origins: &[(f64, f64)], at: [f64; 4]) -> bool {
+    origins
+        .iter()
+        .any(|origin| (origin.0 - at[0]).hypot(origin.1 - at[1]) <= 0.5)
+}
+
+/// The text of every island of the page, one string, with the walker's synthesised spaces and
+/// island boundaries left out.
+fn page_text(islands: &[crate::model::PdfTextIsland]) -> String {
+    islands
+        .iter()
+        .flat_map(|island| island.text.chars())
+        .filter(|c| *c != ' ')
+        .collect()
+}
+
+#[test]
+fn finding12_add_text_and_two_replacements_on_one_page_all_resolve_in_one_batch() {
+    let source = doc_bytes(&build_pdf(THREE_COLOURS));
+    let before = page_islands(&source);
+    // The add goes first: its isolation wrapper used to be installed on the spot, shifting every
+    // original `contents_index` and with it every later island digest.
+    let commands = [
+        add_text_cmd("add", "HH"),
+        changed_font_cmd("one", &before[0], "Hi", 72.0),
+        changed_font_cmd("two", &before[2], "CA", 300.0),
+    ];
+    let candidate =
+        compose_candidate(&source, &commands, &test_resolver()).expect("every command resolves");
+    assert_eq!(candidate.affected_pages, [1]);
+    let after = page_islands(&candidate.bytes);
+    let texts: Vec<&str> = after.iter().map(|i| i.text.as_str()).collect();
+    // The untouched and the added islands are islands of their own; the two replacements sit
+    // on the page's baseline 3 pt apart in one colour and read as one island, "HiCA".
+    for wanted in ["CD", "HH"] {
+        assert!(texts.contains(&wanted), "{wanted}: {texts:?}");
     }
+    let text = page_text(&after);
+    assert!(
+        text.contains("Hi") && text.contains("CA") && !text.contains("AB"),
+        "{texts:?}"
+    );
+    // Each replacement is at the origin of the run it replaced (the H of "Hi", the C of "CA").
+    assert!(has_origin(&glyph_origins(&after, "H"), before[0].baseline));
+    assert!(has_origin(&glyph_origins(&after, "C"), before[2].baseline));
+    assert!(has_origin(
+        &glyph_origins(&after, "H"),
+        [100.0, 100.0, 0.0, 0.0]
+    ));
 
-    #[test]
-    fn finding9_a_removed_string_inside_a_tj_keeps_the_pen_through_kerns_and_following_runs() {
-        // CD's own island begins after a -300 kern; EF follows in another colour.
-        let source = doc_bytes(&build_pdf(
-            b"BT /F1 12 Tf 72 700 Td [(AB) -300 (CD)] TJ 1 0 0 rg (EF) Tj ET",
-        ));
-        let before = page_islands(&source);
-        let first = before
+    // The untouched middle island did not move.
+    let red = after.iter().find(|i| i.text == "CD").expect("CD");
+    assert_eq!(red.quads, before[1].quads);
+
+    // One wrapper pair around the original, then the three new streams in command order.
+    let (out, _) = reinspect(&candidate, 1);
+    let page_id = out.get_pages()[&1];
+    let contents = out
+        .get_object(page_id)
+        .expect("page")
+        .as_dict()
+        .expect("dict")
+        .get(b"Contents")
+        .expect("contents");
+    assert_eq!(content_stream_ids(&out, contents).expect("ids").len(), 6);
+}
+
+#[test]
+fn finding12_replacements_apply_back_to_front_whatever_order_they_are_given_in() {
+    let source = doc_bytes(&build_pdf(THREE_COLOURS));
+    let before = page_islands(&source);
+    for order in [[0_usize, 2], [2, 0]] {
+        let commands: Vec<PdfEditCommand> = order
             .iter()
-            .find(|i| i.text.contains("AB"))
-            .expect("first island");
-        let command = changed_font_cmd("tj", first, "Hi", 72.0);
-        let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
-        let after = page_islands(&candidate.bytes);
-        let ef = |islands: &[crate::model::PdfTextIsland]| {
-            islands
-                .iter()
-                .find(|i| i.text == "EF")
-                .map(|i| i.quads.clone())
-                .expect("EF survives")
-        };
-        assert_eq!(ef(&before), ef(&after));
-    }
-
-    // A replacement is drawn on the source run's own baseline, so a replacement beside a neighbour
-    // of the same colour is grouped with it by the walker ("Hi" and "CA" 3 pt apart read as
-    // "HiCA"), as a reader of the page sees them. The finding12 tests are about the batch: every
-    // command resolves and is applied, in whatever order, and the page reads right. They therefore
-    // look at the glyphs' origins and at the page's text, not at how many islands the walker forms.
-
-    /// Device-space origin of every shown glyph reading `glyph`, across all islands, in order.
-    fn glyph_origins(islands: &[crate::model::PdfTextIsland], glyph: &str) -> Vec<(f64, f64)> {
-        islands
-            .iter()
-            .flat_map(|island| island.run.iter())
-            .filter(|item| item.glyph.is_some() && item.text == glyph)
-            .filter_map(|item| item.placement)
-            .map(|(matrix, _)| (matrix.e, matrix.f))
-            .collect()
-    }
-
-    /// Whether some origin in `origins` is within 0.5 pt of the first two numbers of `at`.
-    fn has_origin(origins: &[(f64, f64)], at: [f64; 4]) -> bool {
-        origins
-            .iter()
-            .any(|origin| (origin.0 - at[0]).hypot(origin.1 - at[1]) <= 0.5)
-    }
-
-    /// The text of every island of the page, one string, with the walker's synthesised spaces and
-    /// island boundaries left out.
-    fn page_text(islands: &[crate::model::PdfTextIsland]) -> String {
-        islands
-            .iter()
-            .flat_map(|island| island.text.chars())
-            .filter(|c| *c != ' ')
-            .collect()
-    }
-
-    #[test]
-    fn finding12_add_text_and_two_replacements_on_one_page_all_resolve_in_one_batch() {
-        let source = doc_bytes(&build_pdf(THREE_COLOURS));
-        let before = page_islands(&source);
-        // The add goes first: its isolation wrapper used to be installed on the spot, shifting every
-        // original `contents_index` and with it every later island digest.
-        let commands = [
-            add_text_cmd("add", "HH"),
-            changed_font_cmd("one", &before[0], "Hi", 72.0),
-            changed_font_cmd("two", &before[2], "CA", 300.0),
-        ];
+            .map(|&i| changed_font_cmd(&format!("c{i}"), &before[i], "Hi", 72.0 + i as f64))
+            .collect();
         let candidate = compose_candidate(&source, &commands, &test_resolver())
-            .expect("every command resolves");
-        assert_eq!(candidate.affected_pages, [1]);
+            .unwrap_or_else(|e| panic!("{order:?}: {e:?}"));
         let after = page_islands(&candidate.bytes);
-        let texts: Vec<&str> = after.iter().map(|i| i.text.as_str()).collect();
-        // The untouched and the added islands are islands of their own; the two replacements sit
-        // on the page's baseline 3 pt apart in one colour and read as one island, "HiCA".
-        for wanted in ["CD", "HH"] {
-            assert!(texts.contains(&wanted), "{wanted}: {texts:?}");
-        }
+        // Both commands were applied: two "Hi", no "AB" left, each at its run's own origin.
+        // Whether they read as one island ("HiHi", applied 0 then 2) or two (2 then 0: the
+        // second starts left of where the first ends) depends on the order of the appended
+        // streams, which is the order of the commands, so the island count is not asserted.
         let text = page_text(&after);
-        assert!(
-            text.contains("Hi") && text.contains("CA") && !text.contains("AB"),
-            "{texts:?}"
-        );
-        // Each replacement is at the origin of the run it replaced (the H of "Hi", the C of "CA").
-        assert!(has_origin(&glyph_origins(&after, "H"), before[0].baseline));
-        assert!(has_origin(&glyph_origins(&after, "C"), before[2].baseline));
-        assert!(has_origin(
-            &glyph_origins(&after, "H"),
-            [100.0, 100.0, 0.0, 0.0]
-        ));
-
-        // The untouched middle island did not move.
+        assert_eq!(text.matches("Hi").count(), 2, "{order:?}: {text}");
+        assert!(!text.contains("AB"), "{order:?}: {text}");
+        let origins = glyph_origins(&after, "H");
+        assert_eq!(origins.len(), 2, "{order:?}");
+        assert!(has_origin(&origins, before[0].baseline), "{order:?}");
+        assert!(has_origin(&origins, before[2].baseline), "{order:?}");
         let red = after.iter().find(|i| i.text == "CD").expect("CD");
-        assert_eq!(red.quads, before[1].quads);
-
-        // One wrapper pair around the original, then the three new streams in command order.
-        let (out, _) = reinspect(&candidate, 1);
-        let page_id = out.get_pages()[&1];
-        let contents = out
-            .get_object(page_id)
-            .expect("page")
-            .as_dict()
-            .expect("dict")
-            .get(b"Contents")
-            .expect("contents");
-        assert_eq!(content_stream_ids(&out, contents).expect("ids").len(), 6);
+        assert_eq!(red.quads, before[1].quads, "{order:?}");
     }
+}
 
-    #[test]
-    fn finding12_replacements_apply_back_to_front_whatever_order_they_are_given_in() {
-        let source = doc_bytes(&build_pdf(THREE_COLOURS));
-        let before = page_islands(&source);
-        for order in [[0_usize, 2], [2, 0]] {
-            let commands: Vec<PdfEditCommand> = order
-                .iter()
-                .map(|&i| changed_font_cmd(&format!("c{i}"), &before[i], "Hi", 72.0 + i as f64))
-                .collect();
-            let candidate = compose_candidate(&source, &commands, &test_resolver())
-                .unwrap_or_else(|e| panic!("{order:?}: {e:?}"));
-            let after = page_islands(&candidate.bytes);
-            // Both commands were applied: two "Hi", no "AB" left, each at its run's own origin.
-            // Whether they read as one island ("HiHi", applied 0 then 2) or two (2 then 0: the
-            // second starts left of where the first ends) depends on the order of the appended
-            // streams, which is the order of the commands, so the island count is not asserted.
-            let text = page_text(&after);
-            assert_eq!(text.matches("Hi").count(), 2, "{order:?}: {text}");
-            assert!(!text.contains("AB"), "{order:?}: {text}");
-            let origins = glyph_origins(&after, "H");
-            assert_eq!(origins.len(), 2, "{order:?}");
-            assert!(has_origin(&origins, before[0].baseline), "{order:?}");
-            assert!(has_origin(&origins, before[2].baseline), "{order:?}");
-            let red = after.iter().find(|i| i.text == "CD").expect("CD");
-            assert_eq!(red.quads, before[1].quads, "{order:?}");
-        }
-    }
+#[test]
+fn finding12_two_islands_in_one_tj_array_both_resolve_when_the_first_is_split() {
+    // A 24 pt gap is wider than 1.5 em: AB (item 0) and CD (item 2) are two islands of one TJ.
+    // Splitting item 0 first would move CD to item 4 and break its locator.
+    let source = doc_bytes(&build_pdf(
+        b"BT /F1 12 Tf 72 700 Td [(AB) -2000 (CD)] TJ 1 0 0 rg (AB) Tj ET",
+    ));
+    let before = page_islands(&source);
+    assert_eq!(
+        before.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
+        ["AB", "CD", "AB"]
+    );
+    let commands = [
+        changed_font_cmd("ab", &before[0], "Hi", 72.0),
+        changed_font_cmd("cd", &before[1], "CA", 300.0),
+    ];
+    let candidate = compose_candidate(&source, &commands, &test_resolver())
+        .expect("both islands of the array resolve");
+    let after = page_islands(&candidate.bytes);
+    let texts: Vec<&str> = after.iter().map(|i| i.text.as_str()).collect();
+    // The replacements are on the baseline 11 pt apart in one colour: "Hi CA" is one island.
+    // What matters is that both resolved and sit where their runs were.
+    let text = page_text(&after);
+    assert!(text.contains("Hi") && text.contains("CA"), "{texts:?}");
+    assert!(has_origin(&glyph_origins(&after, "H"), before[0].baseline));
+    assert!(has_origin(&glyph_origins(&after, "C"), before[1].baseline));
+    // The run after the array kept its place through both removals.
+    let tail = after
+        .iter()
+        .find(|i| i.text == "AB")
+        .map(|i| i.quads.clone())
+        .expect("the trailing AB");
+    assert_eq!(tail, before[2].quads);
+}
 
-    #[test]
-    fn finding12_two_islands_in_one_tj_array_both_resolve_when_the_first_is_split() {
-        // A 24 pt gap is wider than 1.5 em: AB (item 0) and CD (item 2) are two islands of one TJ.
-        // Splitting item 0 first would move CD to item 4 and break its locator.
-        let source = doc_bytes(&build_pdf(
-            b"BT /F1 12 Tf 72 700 Td [(AB) -2000 (CD)] TJ 1 0 0 rg (AB) Tj ET",
-        ));
+#[test]
+fn finding9_glyphs_shown_by_a_line_moving_operator_are_refused_not_left_with_the_pen_short() {
+    let source = doc_bytes(&build_pdf(
+        b"BT /F1 12 Tf 72 700 Td 14 TL (AB) ' 1 0 0 rg (CD) Tj ET",
+    ));
+    let before = page_islands(&source);
+    let first = before.iter().find(|i| i.text == "AB").expect("AB");
+    let command = changed_font_cmd("quote", first, "Hi", 72.0);
+    assert!(matches!(
+        compose_candidate(&source, &[command], &test_resolver()),
+        Err(PdfEditError::UnsupportedEncoding)
+    ));
+}
+
+#[test]
+fn finding16_inspection_advertises_a_substitution_exactly_when_composition_admits_it() {
+    // The same two letters shown by each of the four show operators. The island may say
+    // `substitution_editable` only where the composer will remove its glyphs, and the composer
+    // must succeed exactly there: one predicate, read by both.
+    let cases: [(&[u8], bool); 4] = [
+        (b"BT /F1 12 Tf 72 700 Td (AB) Tj ET", true),
+        (b"BT /F1 12 Tf 72 700 Td [(AB)] TJ ET", true),
+        (b"BT /F1 12 Tf 72 700 Td 14 TL (AB) ' ET", false),
+        (b"BT /F1 12 Tf 72 700 Td 14 TL 0 0 (AB) \" ET", false),
+    ];
+    for (content, advertised) in cases {
+        let label = String::from_utf8_lossy(content).into_owned();
+        let source = doc_bytes(&build_pdf(content));
         let before = page_islands(&source);
-        assert_eq!(
-            before.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
-            ["AB", "CD", "AB"]
-        );
-        let commands = [
-            changed_font_cmd("ab", &before[0], "Hi", 72.0),
-            changed_font_cmd("cd", &before[1], "CA", 300.0),
-        ];
-        let candidate = compose_candidate(&source, &commands, &test_resolver())
-            .expect("both islands of the array resolve");
-        let after = page_islands(&candidate.bytes);
-        let texts: Vec<&str> = after.iter().map(|i| i.text.as_str()).collect();
-        // The replacements are on the baseline 11 pt apart in one colour: "Hi CA" is one island.
-        // What matters is that both resolved and sit where their runs were.
-        let text = page_text(&after);
-        assert!(text.contains("Hi") && text.contains("CA"), "{texts:?}");
-        assert!(has_origin(&glyph_origins(&after, "H"), before[0].baseline));
-        assert!(has_origin(&glyph_origins(&after, "C"), before[1].baseline));
-        // The run after the array kept its place through both removals.
-        let tail = after
+        let island = before
             .iter()
             .find(|i| i.text == "AB")
-            .map(|i| i.quads.clone())
-            .expect("the trailing AB");
-        assert_eq!(tail, before[2].quads);
-    }
+            .unwrap_or_else(|| panic!("{label}: no AB island"));
+        assert_eq!(island.substitution_editable, advertised, "{label}");
 
-    #[test]
-    fn finding9_glyphs_shown_by_a_line_moving_operator_are_refused_not_left_with_the_pen_short() {
-        let source = doc_bytes(&build_pdf(
-            b"BT /F1 12 Tf 72 700 Td 14 TL (AB) ' 1 0 0 rg (CD) Tj ET",
-        ));
-        let before = page_islands(&source);
-        let first = before.iter().find(|i| i.text == "AB").expect("AB");
-        let command = changed_font_cmd("quote", first, "Hi", 72.0);
-        assert!(matches!(
-            compose_candidate(&source, &[command], &test_resolver()),
-            Err(PdfEditError::UnsupportedEncoding)
-        ));
-    }
-
-    #[test]
-    fn finding16_inspection_advertises_a_substitution_exactly_when_composition_admits_it() {
-        // The same two letters shown by each of the four show operators. The island may say
-        // `substitution_editable` only where the composer will remove its glyphs, and the composer
-        // must succeed exactly there: one predicate, read by both.
-        let cases: [(&[u8], bool); 4] = [
-            (b"BT /F1 12 Tf 72 700 Td (AB) Tj ET", true),
-            (b"BT /F1 12 Tf 72 700 Td [(AB)] TJ ET", true),
-            (b"BT /F1 12 Tf 72 700 Td 14 TL (AB) ' ET", false),
-            (b"BT /F1 12 Tf 72 700 Td 14 TL 0 0 (AB) \" ET", false),
-        ];
-        for (content, advertised) in cases {
-            let label = String::from_utf8_lossy(content).into_owned();
-            let source = doc_bytes(&build_pdf(content));
-            let before = page_islands(&source);
-            let island = before
-                .iter()
-                .find(|i| i.text == "AB")
-                .unwrap_or_else(|| panic!("{label}: no AB island"));
-            assert_eq!(island.substitution_editable, advertised, "{label}");
-
-            let command = changed_font_cmd("substitute", island, "Hi", 72.0);
-            let composed = compose_candidate(&source, &[command], &test_resolver());
-            assert_eq!(
-                composed.is_ok(),
-                advertised,
-                "{label}: composition said {:?}",
-                composed.as_ref().err()
-            );
-            if !advertised {
-                assert!(
-                    matches!(composed, Err(PdfEditError::UnsupportedEncoding)),
-                    "{label}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn finding12_an_island_listed_twice_in_a_batch_is_still_refused_the_second_time() {
-        let source = doc_bytes(&build_pdf(THREE_COLOURS));
-        let before = page_islands(&source);
-        let commands = [
-            changed_font_cmd("a", &before[0], "Hi", 72.0),
-            changed_font_cmd("b", &before[0], "CA", 300.0),
-        ];
-        assert!(matches!(
-            compose_candidate(&source, &commands, &test_resolver()),
-            Err(PdfEditError::SourceDigestMismatch)
-        ));
-    }
-
-    #[test]
-    fn finding10_a_page_sharing_a_stream_with_many_pages_costs_one_copy() {
-        // Four pages share one content stream; editing page 1 copies it once for the other three.
-        let mut doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (AB) Tj ET");
-        let page_id = doc.get_pages()[&1];
-        let (contents, parent, resources) = {
-            let page = doc
-                .get_object(page_id)
-                .expect("page")
-                .as_dict()
-                .expect("dict");
-            (
-                page.get(b"Contents").expect("contents").clone(),
-                page.get(b"Parent").expect("parent").clone(),
-                page.get(b"Resources").expect("resources").clone(),
-            )
-        };
-        let Object::Reference(pages_id) = parent.clone() else {
-            panic!("parent reference");
-        };
-        let mut kids = vec![Object::Reference(page_id)];
-        for _ in 0..3 {
-            let extra = doc.add_object(dictionary! {
-                "Type" => "Page",
-                "Parent" => parent.clone(),
-                "Contents" => contents.clone(),
-                "Resources" => resources.clone(),
-                "MediaBox" => Object::Array(vec![
-                    Object::Integer(0),
-                    Object::Integer(0),
-                    Object::Integer(612),
-                    Object::Integer(792),
-                ]),
-            });
-            kids.push(Object::Reference(extra));
-        }
-        if let Ok(Object::Dictionary(pages)) = doc.get_object_mut(pages_id) {
-            pages.set("Kids", Object::Array(kids));
-            pages.set("Count", 4);
-        }
-        let source = doc_bytes(&doc);
-        let before = page_islands(&source);
-        let before_objects = Document::load_mem(&source).expect("reopen").objects.len();
-        let command = changed_font_cmd("shared", &before[0], "Hi", 72.0);
-        let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
-        let out = Document::load_mem(&candidate.bytes).expect("reopen candidate");
-        let mut streams: std::collections::BTreeSet<ObjectId> = Default::default();
-        for page in 2..=4 {
-            let id = out.get_pages()[&page];
-            let contents = out
-                .get_object(id)
-                .expect("page")
-                .as_dict()
-                .expect("dict")
-                .get(b"Contents")
-                .expect("contents");
-            streams.extend(content_stream_ids(&out, contents).expect("ids"));
-        }
-        assert_eq!(streams.len(), 1, "the three other pages share one copy");
-        assert!(out.objects.len() > before_objects);
-    }
-
-    #[test]
-    fn finding10_unclosed_q_operators_are_refused_not_expanded_into_a_wrapper() {
-        // The wrapper closes every `q` the original leaves open, one `Q` operation each; the count
-        // comes from the document, so it is bounded before the wrapper is built.
-        let content = format!(
-            "{}BT /F1 12 Tf 72 700 Td (Existing) Tj ET",
-            "q ".repeat(70_000)
-        );
-        let source = doc_bytes(&build_pdf(content.as_bytes()));
-        assert!(matches!(
-            compose_candidate(&source, &[add_hi("a")], &test_resolver()),
-            Err(PdfEditError::MalformedContent)
-        ));
-    }
-
-    // -----------------------------------------------------------------------------------
-    // Corpus probe of 0.2.1, 2026-10-12: Add Text and changed-font replacement returned
-    // `malformed_content` on irs-1040.pdf, irs-p17.pdf and irs-w9.pdf (0.2.0 composed them)
-    // -----------------------------------------------------------------------------------
-
-    /// The first page of those forms: `/Contents` is cut inside the operation `/Artifact
-    /// <</MCID 0>> BDC`, between its operands. ISO 32000-1 7.8.2 lets a producer cut at any
-    /// boundary between tokens, so the page is well formed, yet the middle stream alone ends in an
-    /// operand with no operator.
-    const CUT_INSIDE_AN_OPERATION: [&[u8]; 3] = [
-        b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET ",
-        b"q 1 0 0 1 0 0 cm Q /Artifact ",
-        b"<< /MCID 0 >> BDC EMC ",
-    ];
-
-    fn page_cut_inside_an_operation() -> Document {
-        // The fixture is what it claims: refused alone, well formed as the one stream it is.
-        assert!(Content::decode_strict(CUT_INSIDE_AN_OPERATION[1]).is_err());
-        assert!(Content::decode_strict(&CUT_INSIDE_AN_OPERATION.concat()).is_ok());
-        custom_page_pdf(
-            |d| vec![("F1", helvetica_font(d))],
-            &CUT_INSIDE_AN_OPERATION,
-            false,
-        )
-    }
-
-    /// Page 1's `/Contents` streams, in order.
-    fn page_one_streams(doc: &Document) -> Vec<ObjectId> {
-        let page_id = doc.get_pages()[&1];
-        let contents = doc
-            .get_object(page_id)
-            .expect("page")
-            .as_dict()
-            .expect("dict")
-            .get(b"Contents")
-            .expect("contents");
-        content_stream_ids(doc, contents).expect("ids")
-    }
-
-    fn stream_bytes(doc: &Document, id: ObjectId) -> Vec<u8> {
-        doc.get_object(id)
-            .expect("object")
-            .as_stream()
-            .expect("a stream")
-            .decompressed_content()
-            .expect("decodes")
-    }
-
-    /// The nesting depth reached just before the last stream and the lowest depth seen, counted
-    /// with the lenient parser (a stream here may end in operands, which the strict one refuses).
-    fn nesting_before_the_last_stream_leniently(doc: &Document) -> (i64, i64) {
-        let ids = page_one_streams(doc);
-        let (mut depth, mut lowest) = (0_i64, 0_i64);
-        for id in &ids[..ids.len() - 1] {
-            let content = Content::decode(&stream_bytes(doc, *id)).expect("parses leniently");
-            for op in content.operations {
-                match op.operator.as_str() {
-                    "q" => depth += 1,
-                    "Q" => {
-                        depth -= 1;
-                        lowest = lowest.min(depth);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        (depth, lowest)
-    }
-
-    #[test]
-    fn add_text_on_a_page_cut_inside_an_operation_composes_and_leaves_every_stream_alone() {
-        let doc = page_cut_inside_an_operation();
-        let original = page_one_streams(&doc);
-        let source = doc_bytes(&doc);
-        let candidate = compose_candidate(&source, &[add_hi("a")], &test_resolver())
-            .expect("a page is not malformed because its streams are cut inside an operation");
-        let (out, graph) = reinspect(&candidate, 1);
-        assert!(graph.islands.iter().any(|isl| isl.text == "Existing"));
-        assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
-
-        // q wrapper, the three originals, Q wrapper, the added stream.
-        let ids = page_one_streams(&out);
-        assert_eq!(ids.len(), 6);
-        assert_eq!(&ids[1..4], &original[..]);
-        for (id, bytes) in ids[1..4].iter().zip(CUT_INSIDE_AN_OPERATION) {
-            assert_eq!(stream_bytes(&out, *id), bytes);
-        }
-        assert_eq!(nesting_before_the_last_stream_leniently(&out), (0, 0));
-    }
-
-    #[test]
-    fn a_changed_font_replacement_on_a_page_cut_inside_an_operation_composes() {
-        let doc = page_cut_inside_an_operation();
-        let source = doc_bytes(&doc);
-        let before = page_islands(&source);
+        let command = changed_font_cmd("substitute", island, "Hi", 72.0);
+        let composed = compose_candidate(&source, &[command], &test_resolver());
         assert_eq!(
-            before.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
-            ["Existing"]
+            composed.is_ok(),
+            advertised,
+            "{label}: composition said {:?}",
+            composed.as_ref().err()
         );
-        let command = changed_font_cmd("redraw", &before[0], "Hi", 72.0);
-        let candidate = compose_candidate(&source, &[command], &test_resolver())
-            .expect("a page is not malformed because its streams are cut inside an operation");
-        let (out, graph) = reinspect(&candidate, 1);
-        assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
-        assert!(!graph.islands.iter().any(|isl| isl.text == "Existing"));
-
-        // The edit rewrote the first stream. The cut ones were not edited and are as they were.
-        let ids = page_one_streams(&out);
-        assert_eq!(ids.len(), 6);
-        assert_eq!(stream_bytes(&out, ids[2]), CUT_INSIDE_AN_OPERATION[1]);
-        assert_eq!(stream_bytes(&out, ids[3]), CUT_INSIDE_AN_OPERATION[2]);
-        assert_eq!(nesting_before_the_last_stream_leniently(&out), (0, 0));
-    }
-
-    #[test]
-    fn add_text_still_refuses_a_stream_that_ends_in_anything_but_operands() {
-        // The allowance for a cut between operands and operator is not a way past the strict parse:
-        // a string left open, or a byte no tokenizer reads, is still malformed content.
-        for (label, tail) in [
-            ("open string", &b"q (open"[..]),
-            ("stray byte", &b"q \x01 Q"[..]),
-        ] {
-            let streams: [&[u8]; 2] = [b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET ", tail];
-            let doc = custom_page_pdf(|d| vec![("F1", helvetica_font(d))], &streams, false);
-            let source = doc_bytes(&doc);
+        if !advertised {
             assert!(
-                matches!(
-                    compose_candidate(&source, &[add_hi("a")], &test_resolver()),
-                    Err(PdfEditError::MalformedContent)
-                ),
+                matches!(composed, Err(PdfEditError::UnsupportedEncoding)),
                 "{label}"
             );
         }
     }
+}
 
-    // -----------------------------------------------------------------------------------
-    // A block in the default graphics state carries the source run's whole placement
-    // -----------------------------------------------------------------------------------
+#[test]
+fn finding12_an_island_listed_twice_in_a_batch_is_still_refused_the_second_time() {
+    let source = doc_bytes(&build_pdf(THREE_COLOURS));
+    let before = page_islands(&source);
+    let commands = [
+        changed_font_cmd("a", &before[0], "Hi", 72.0),
+        changed_font_cmd("b", &before[0], "CA", 300.0),
+    ];
+    assert!(matches!(
+        compose_candidate(&source, &commands, &test_resolver()),
+        Err(PdfEditError::SourceDigestMismatch)
+    ));
+}
 
-    /// Page content like a producer that places every run with `cm` outside the text object: a
-    /// leading `0.1` scale and a `7920` shift (a 792 pt page in tenths), then one
-    /// `q <cm> cm BT /F1 100 Tf <colour> rg 0 0 Td (<text>) Tj ET Q` per `(cm, rg, text)`. The run
-    /// colours differ, so neighbouring runs stay separate islands.
-    fn cm_positioned_page(runs: &[(&str, &str, &str)]) -> Vec<u8> {
-        let mut content = String::from("0.1 0 0 0.1 0 0 cm\n1 0 0 1 0 7920 cm\n");
-        for (cm, rg, text) in runs {
-            content.push_str(&format!(
-                "q {cm} cm BT /F1 100 Tf {rg} rg 0 0 Td ({text}) Tj ET Q\n"
-            ));
+#[test]
+fn finding10_a_page_sharing_a_stream_with_many_pages_costs_one_copy() {
+    // Four pages share one content stream; editing page 1 copies it once for the other three.
+    let mut doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (AB) Tj ET");
+    let page_id = doc.get_pages()[&1];
+    let (contents, parent, resources) = {
+        let page = doc
+            .get_object(page_id)
+            .expect("page")
+            .as_dict()
+            .expect("dict");
+        (
+            page.get(b"Contents").expect("contents").clone(),
+            page.get(b"Parent").expect("parent").clone(),
+            page.get(b"Resources").expect("resources").clone(),
+        )
+    };
+    let Object::Reference(pages_id) = parent.clone() else {
+        panic!("parent reference");
+    };
+    let mut kids = vec![Object::Reference(page_id)];
+    for _ in 0..3 {
+        let extra = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => parent.clone(),
+            "Contents" => contents.clone(),
+            "Resources" => resources.clone(),
+            "MediaBox" => Object::Array(vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Integer(612),
+                Object::Integer(792),
+            ]),
+        });
+        kids.push(Object::Reference(extra));
+    }
+    if let Ok(Object::Dictionary(pages)) = doc.get_object_mut(pages_id) {
+        pages.set("Kids", Object::Array(kids));
+        pages.set("Count", 4);
+    }
+    let source = doc_bytes(&doc);
+    let before = page_islands(&source);
+    let before_objects = Document::load_mem(&source).expect("reopen").objects.len();
+    let command = changed_font_cmd("shared", &before[0], "Hi", 72.0);
+    let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
+    let out = Document::load_mem(&candidate.bytes).expect("reopen candidate");
+    let mut streams: std::collections::BTreeSet<ObjectId> = Default::default();
+    for page in 2..=4 {
+        let id = out.get_pages()[&page];
+        let contents = out
+            .get_object(id)
+            .expect("page")
+            .as_dict()
+            .expect("dict")
+            .get(b"Contents")
+            .expect("contents");
+        streams.extend(content_stream_ids(&out, contents).expect("ids"));
+    }
+    assert_eq!(streams.len(), 1, "the three other pages share one copy");
+    assert!(out.objects.len() > before_objects);
+}
+
+#[test]
+fn finding10_unclosed_q_operators_are_refused_not_expanded_into_a_wrapper() {
+    // The wrapper closes every `q` the original leaves open, one `Q` operation each; the count
+    // comes from the document, so it is bounded before the wrapper is built.
+    let content = format!(
+        "{}BT /F1 12 Tf 72 700 Td (Existing) Tj ET",
+        "q ".repeat(70_000)
+    );
+    let source = doc_bytes(&build_pdf(content.as_bytes()));
+    assert!(matches!(
+        compose_candidate(&source, &[add_hi("a")], &test_resolver()),
+        Err(PdfEditError::MalformedContent)
+    ));
+}
+
+// -----------------------------------------------------------------------------------
+// Corpus probe of 0.2.1, 2026-10-12: Add Text and changed-font replacement returned
+// `malformed_content` on irs-1040.pdf, irs-p17.pdf and irs-w9.pdf (0.2.0 composed them)
+// -----------------------------------------------------------------------------------
+
+/// The first page of those forms: `/Contents` is cut inside the operation `/Artifact
+/// <</MCID 0>> BDC`, between its operands. ISO 32000-1 7.8.2 lets a producer cut at any
+/// boundary between tokens, so the page is well formed, yet the middle stream alone ends in an
+/// operand with no operator.
+const CUT_INSIDE_AN_OPERATION: [&[u8]; 3] = [
+    b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET ",
+    b"q 1 0 0 1 0 0 cm Q /Artifact ",
+    b"<< /MCID 0 >> BDC EMC ",
+];
+
+fn page_cut_inside_an_operation() -> Document {
+    // The fixture is what it claims: refused alone, well formed as the one stream it is.
+    assert!(Content::decode_strict(CUT_INSIDE_AN_OPERATION[1]).is_err());
+    assert!(Content::decode_strict(&CUT_INSIDE_AN_OPERATION.concat()).is_ok());
+    custom_page_pdf(
+        |d| vec![("F1", helvetica_font(d))],
+        &CUT_INSIDE_AN_OPERATION,
+        false,
+    )
+}
+
+/// Page 1's `/Contents` streams, in order.
+fn page_one_streams(doc: &Document) -> Vec<ObjectId> {
+    let page_id = doc.get_pages()[&1];
+    let contents = doc
+        .get_object(page_id)
+        .expect("page")
+        .as_dict()
+        .expect("dict")
+        .get(b"Contents")
+        .expect("contents");
+    content_stream_ids(doc, contents).expect("ids")
+}
+
+fn stream_bytes(doc: &Document, id: ObjectId) -> Vec<u8> {
+    doc.get_object(id)
+        .expect("object")
+        .as_stream()
+        .expect("a stream")
+        .decompressed_content()
+        .expect("decodes")
+}
+
+/// The nesting depth reached just before the last stream and the lowest depth seen, counted
+/// with the lenient parser (a stream here may end in operands, which the strict one refuses).
+fn nesting_before_the_last_stream_leniently(doc: &Document) -> (i64, i64) {
+    let ids = page_one_streams(doc);
+    let (mut depth, mut lowest) = (0_i64, 0_i64);
+    for id in &ids[..ids.len() - 1] {
+        let content = Content::decode(&stream_bytes(doc, *id)).expect("parses leniently");
+        for op in content.operations {
+            match op.operator.as_str() {
+                "q" => depth += 1,
+                "Q" => {
+                    depth -= 1;
+                    lowest = lowest.min(depth);
+                }
+                _ => {}
+            }
         }
-        content.into_bytes()
     }
+    (depth, lowest)
+}
 
-    /// The three-run page with the middle run (`middle_text`) placed by `middle_cm`.
-    fn three_cm_runs(middle_cm: &str, middle_text: &str) -> Vec<u8> {
-        cm_positioned_page(&[
-            ("1 0 0 1 1000 -1000", "0 0 0", "AB"),
-            (middle_cm, "1 0 0", middle_text),
-            ("1 0 0 1 3000 -1000", "0 0 1", "CA"),
-        ])
+#[test]
+fn add_text_on_a_page_cut_inside_an_operation_composes_and_leaves_every_stream_alone() {
+    let doc = page_cut_inside_an_operation();
+    let original = page_one_streams(&doc);
+    let source = doc_bytes(&doc);
+    let candidate = compose_candidate(&source, &[add_hi("a")], &test_resolver())
+        .expect("a page is not malformed because its streams are cut inside an operation");
+    let (out, graph) = reinspect(&candidate, 1);
+    assert!(graph.islands.iter().any(|isl| isl.text == "Existing"));
+    assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
+
+    // q wrapper, the three originals, Q wrapper, the added stream.
+    let ids = page_one_streams(&out);
+    assert_eq!(ids.len(), 6);
+    assert_eq!(&ids[1..4], &original[..]);
+    for (id, bytes) in ids[1..4].iter().zip(CUT_INSIDE_AN_OPERATION) {
+        assert_eq!(stream_bytes(&out, *id), bytes);
     }
+    assert_eq!(nesting_before_the_last_stream_leniently(&out), (0, 0));
+}
 
-    struct ReplacedMiddle {
-        target: String,
-        replacement: String,
-        before: Vec<crate::model::PdfTextIsland>,
-        after: Vec<crate::model::PdfTextIsland>,
-        appended: Vec<Operation>,
-        bytes: Vec<u8>,
-    }
+#[test]
+fn a_changed_font_replacement_on_a_page_cut_inside_an_operation_composes() {
+    let doc = page_cut_inside_an_operation();
+    let source = doc_bytes(&doc);
+    let before = page_islands(&source);
+    assert_eq!(
+        before.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
+        ["Existing"]
+    );
+    let command = changed_font_cmd("redraw", &before[0], "Hi", 72.0);
+    let candidate = compose_candidate(&source, &[command], &test_resolver())
+        .expect("a page is not malformed because its streams are cut inside an operation");
+    let (out, graph) = reinspect(&candidate, 1);
+    assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
+    assert!(!graph.islands.iter().any(|isl| isl.text == "Existing"));
 
-    /// Replaces `BC` of `content` with `Hi` in the catalog font (`Tf` 100, the source run's own
-    /// text-space size) and reads the saved bytes back.
-    fn replace_middle_run_in_a_new_font(content: &[u8]) -> ReplacedMiddle {
-        replace_run_in_a_new_font(content, "BC", "Hi")
-    }
+    // The edit rewrote the first stream. The cut ones were not edited and are as they were.
+    let ids = page_one_streams(&out);
+    assert_eq!(ids.len(), 6);
+    assert_eq!(stream_bytes(&out, ids[2]), CUT_INSIDE_AN_OPERATION[1]);
+    assert_eq!(stream_bytes(&out, ids[3]), CUT_INSIDE_AN_OPERATION[2]);
+    assert_eq!(nesting_before_the_last_stream_leniently(&out), (0, 0));
+}
 
-    /// The same for any island of `content` reading `target`, replaced by `replacement`. Text
-    /// turned a quarter is grouped by page axes (see the README's limits): it falls apart into one
-    /// island per glyph, so the rotated fixtures use single-glyph runs.
-    fn replace_run_in_a_new_font(
-        content: &[u8],
-        target: &str,
-        replacement: &str,
-    ) -> ReplacedMiddle {
-        let source = doc_bytes(&build_pdf(content));
-        let before = page_islands(&source);
-        let found = before
-            .iter()
-            .find(|island| island.text == target)
-            .expect("the middle run is an island of its own");
-        let command = replace_cmd(
-            "middle",
-            found,
-            replacement,
-            appearance("test-font", 100.0),
-            PdfRect {
-                x: 190.0,
-                y: 680.0,
-                width: 200.0,
-                height: 40.0,
-            },
-        );
-        let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
-        let (out, graph) = reinspect(&candidate, 1);
-        ReplacedMiddle {
-            target: target.to_string(),
-            replacement: replacement.to_string(),
-            before,
-            after: graph.islands,
-            appended: appended_operations(&out, 1),
-            bytes: candidate.bytes,
-        }
-    }
-
-    fn operands_of(ops: &[Operation], operator: &str) -> Vec<f64> {
-        ops.iter()
-            .find(|op| op.operator == operator)
-            .unwrap_or_else(|| panic!("no {operator} in {ops:?}"))
-            .operands
-            .iter()
-            .filter_map(object_number)
-            .collect()
-    }
-
-    fn assert_numbers(label: &str, got: &[f64], want: &[f64]) {
-        assert_eq!(got.len(), want.len(), "{label}: {got:?} vs {want:?}");
-        for (got_value, want_value) in got.iter().zip(want) {
-            // PDF reals are f32.
-            assert!(
-                (got_value - want_value).abs() <= 1e-4,
-                "{label}: {got:?} vs {want:?}"
-            );
-        }
-    }
-
-    /// The font size of an island's first glyph on the page, in device space: the `Tf` size times
-    /// the length of one text-space unit up the page.
-    fn device_size(island: &crate::model::PdfTextIsland) -> f64 {
-        let layout = island.layout.expect("layout");
-        layout.font_size * layout.placement.c.hypot(layout.placement.d)
-    }
-
-    fn island_named<'a>(
-        islands: &'a [crate::model::PdfTextIsland],
-        text: &str,
-    ) -> &'a crate::model::PdfTextIsland {
-        islands
-            .iter()
-            .find(|island| island.text == text)
-            .unwrap_or_else(|| panic!("no island {text:?}"))
-    }
-
-    /// What both placement tests assert once the appended `Tm` and `Tf` are checked.
-    fn assert_replacement_sits_on_the_source_run(run: &ReplacedMiddle) {
-        let source = island_named(&run.before, &run.target);
-        let written = island_named(&run.after, &run.replacement);
-        // (c) The saved page, read back with the crate's own walker: same glyph origin, same
-        // size in device space.
-        let origin_error = (written.baseline[0] - source.baseline[0])
-            .hypot(written.baseline[1] - source.baseline[1]);
+#[test]
+fn add_text_still_refuses_a_stream_that_ends_in_anything_but_operands() {
+    // The allowance for a cut between operands and operator is not a way past the strict parse:
+    // a string left open, or a byte no tokenizer reads, is still malformed content.
+    for (label, tail) in [
+        ("open string", &b"q (open"[..]),
+        ("stray byte", &b"q \x01 Q"[..]),
+    ] {
+        let streams: [&[u8]; 2] = [b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET ", tail];
+        let doc = custom_page_pdf(|d| vec![("F1", helvetica_font(d))], &streams, false);
+        let source = doc_bytes(&doc);
         assert!(
-            origin_error <= 0.5,
-            "origin {:?} vs source {:?}",
-            &written.baseline[..2],
-            &source.baseline[..2]
+            matches!(
+                compose_candidate(&source, &[add_hi("a")], &test_resolver()),
+                Err(PdfEditError::MalformedContent)
+            ),
+            "{label}"
         );
-        let (have, want) = (device_size(written), device_size(source));
+    }
+}
+
+// -----------------------------------------------------------------------------------
+// A block in the default graphics state carries the source run's whole placement
+// -----------------------------------------------------------------------------------
+
+/// Page content like a producer that places every run with `cm` outside the text object: a
+/// leading `0.1` scale and a `7920` shift (a 792 pt page in tenths), then one
+/// `q <cm> cm BT /F1 100 Tf <colour> rg 0 0 Td (<text>) Tj ET Q` per `(cm, rg, text)`. The run
+/// colours differ, so neighbouring runs stay separate islands.
+fn cm_positioned_page(runs: &[(&str, &str, &str)]) -> Vec<u8> {
+    let mut content = String::from("0.1 0 0 0.1 0 0 cm\n1 0 0 1 0 7920 cm\n");
+    for (cm, rg, text) in runs {
+        content.push_str(&format!(
+            "q {cm} cm BT /F1 100 Tf {rg} rg 0 0 Td ({text}) Tj ET Q\n"
+        ));
+    }
+    content.into_bytes()
+}
+
+/// The three-run page with the middle run (`middle_text`) placed by `middle_cm`.
+fn three_cm_runs(middle_cm: &str, middle_text: &str) -> Vec<u8> {
+    cm_positioned_page(&[
+        ("1 0 0 1 1000 -1000", "0 0 0", "AB"),
+        (middle_cm, "1 0 0", middle_text),
+        ("1 0 0 1 3000 -1000", "0 0 1", "CA"),
+    ])
+}
+
+struct ReplacedMiddle {
+    target: String,
+    replacement: String,
+    before: Vec<crate::model::PdfTextIsland>,
+    after: Vec<crate::model::PdfTextIsland>,
+    appended: Vec<Operation>,
+    bytes: Vec<u8>,
+}
+
+/// Replaces `BC` of `content` with `Hi` in the catalog font (`Tf` 100, the source run's own
+/// text-space size) and reads the saved bytes back.
+fn replace_middle_run_in_a_new_font(content: &[u8]) -> ReplacedMiddle {
+    replace_run_in_a_new_font(content, "BC", "Hi")
+}
+
+/// The same for any island of `content` reading `target`, replaced by `replacement`. Text
+/// turned a quarter is grouped by page axes (see the README's limits): it falls apart into one
+/// island per glyph, so the rotated fixtures use single-glyph runs.
+fn replace_run_in_a_new_font(content: &[u8], target: &str, replacement: &str) -> ReplacedMiddle {
+    let source = doc_bytes(&build_pdf(content));
+    let before = page_islands(&source);
+    let found = before
+        .iter()
+        .find(|island| island.text == target)
+        .expect("the middle run is an island of its own");
+    let command = replace_cmd(
+        "middle",
+        found,
+        replacement,
+        appearance("test-font", 100.0),
+        PdfRect {
+            x: 190.0,
+            y: 680.0,
+            width: 200.0,
+            height: 40.0,
+        },
+    );
+    let candidate = compose_candidate(&source, &[command], &test_resolver()).expect("composes");
+    let (out, graph) = reinspect(&candidate, 1);
+    ReplacedMiddle {
+        target: target.to_string(),
+        replacement: replacement.to_string(),
+        before,
+        after: graph.islands,
+        appended: appended_operations(&out, 1),
+        bytes: candidate.bytes,
+    }
+}
+
+fn operands_of(ops: &[Operation], operator: &str) -> Vec<f64> {
+    ops.iter()
+        .find(|op| op.operator == operator)
+        .unwrap_or_else(|| panic!("no {operator} in {ops:?}"))
+        .operands
+        .iter()
+        .filter_map(object_number)
+        .collect()
+}
+
+fn assert_numbers(label: &str, got: &[f64], want: &[f64]) {
+    assert_eq!(got.len(), want.len(), "{label}: {got:?} vs {want:?}");
+    for (got_value, want_value) in got.iter().zip(want) {
+        // PDF reals are f32.
         assert!(
-            (have - want).abs() <= 0.02 * want,
-            "device size {have} vs source {want}"
-        );
-        assert!(
-            (want - 10.0).abs() < 1e-6,
-            "the fixture's run is 10 pt: {want}"
-        );
-        // (d) The neighbours are exactly where they were.
-        for neighbour in ["AB", "CA"] {
-            assert_eq!(
-                island_named(&run.after, neighbour).quads,
-                island_named(&run.before, neighbour).quads,
-                "{neighbour}"
-            );
-        }
-        assert!(!run.after.iter().any(|island| island.text == run.target));
-    }
-
-    #[test]
-    fn a_changed_font_replacement_on_a_cm_positioned_page_carries_the_runs_placement() {
-        let run = replace_middle_run_in_a_new_font(&three_cm_runs("1 0 0 1 2000 -1000", "BC"));
-        // (a) Tm_source (the identity: `0 0 Td`) x CTM_source, row vectors. The CTM of the middle
-        // run is `[1 0 0 1 2000 -1000] x [1 0 0 1 0 7920] x [0.1 0 0 0.1 0 0]`: a text-space point
-        // (x, y) lands at (0.1 x + 0.1 * 2000, 0.1 y + 0.1 * (7920 - 1000)) = (0.1 x + 200,
-        // 0.1 y + 692).
-        assert_numbers(
-            "Tm",
-            &operands_of(&run.appended, "Tm"),
-            &[0.1, 0.0, 0.0, 0.1, 200.0, 692.0],
-        );
-        // (b) Tf stays the source's text-space size, not the 10 pt it is drawn at.
-        assert_numbers("Tf", &operands_of(&run.appended, "Tf"), &[100.0]);
-        assert_replacement_sits_on_the_source_run(&run);
-    }
-
-    #[test]
-    fn a_changed_font_replacement_keeps_the_rotation_of_a_cm_positioned_run() {
-        // `0 1 -1 0 2000 -1000 cm` turns the run a quarter turn. Its CTM is
-        // `[0 1 -1 0 2000 -1000] x [0.1 0 0 0.1 0 792]` = [0 0.1 -0.1 0 200 692].
-        // One glyph in, one glyph out: a quarter-turned run of two or more glyphs is not one island.
-        let run = replace_run_in_a_new_font(&three_cm_runs("0 1 -1 0 2000 -1000", "B"), "B", "H");
-        assert_numbers(
-            "Tm",
-            &operands_of(&run.appended, "Tm"),
-            &[0.0, 0.1, -0.1, 0.0, 200.0, 692.0],
-        );
-        assert_numbers("Tf", &operands_of(&run.appended, "Tf"), &[100.0]);
-        assert_replacement_sits_on_the_source_run(&run);
-        // The walker reads the new glyph's whole matrix back, rotation included.
-        let placement = island_named(&run.after, "H")
-            .layout
-            .expect("layout")
-            .placement;
-        assert_numbers(
-            "read back",
-            &[placement.a, placement.b, placement.c, placement.d],
-            &[0.0, 0.1, -0.1, 0.0],
+            (got_value - want_value).abs() <= 1e-4,
+            "{label}: {got:?} vs {want:?}"
         );
     }
+}
 
-    #[test]
-    fn a_changed_font_replacement_keeps_the_text_matrix_and_the_cm_together() {
-        // Both carry placement: `Tm` turns and moves the run, the `cm` scales it.
-        let content = b"0.1 0 0 0.1 0 0 cm\n1 0 0 1 0 7920 cm\n\
+/// The font size of an island's first glyph on the page, in device space: the `Tf` size times
+/// the length of one text-space unit up the page.
+fn device_size(island: &crate::model::PdfTextIsland) -> f64 {
+    let layout = island.layout.expect("layout");
+    layout.font_size * layout.placement.c.hypot(layout.placement.d)
+}
+
+fn island_named<'a>(
+    islands: &'a [crate::model::PdfTextIsland],
+    text: &str,
+) -> &'a crate::model::PdfTextIsland {
+    islands
+        .iter()
+        .find(|island| island.text == text)
+        .unwrap_or_else(|| panic!("no island {text:?}"))
+}
+
+/// What both placement tests assert once the appended `Tm` and `Tf` are checked.
+fn assert_replacement_sits_on_the_source_run(run: &ReplacedMiddle) {
+    let source = island_named(&run.before, &run.target);
+    let written = island_named(&run.after, &run.replacement);
+    // (c) The saved page, read back with the crate's own walker: same glyph origin, same
+    // size in device space.
+    let origin_error =
+        (written.baseline[0] - source.baseline[0]).hypot(written.baseline[1] - source.baseline[1]);
+    assert!(
+        origin_error <= 0.5,
+        "origin {:?} vs source {:?}",
+        &written.baseline[..2],
+        &source.baseline[..2]
+    );
+    let (have, want) = (device_size(written), device_size(source));
+    assert!(
+        (have - want).abs() <= 0.02 * want,
+        "device size {have} vs source {want}"
+    );
+    assert!(
+        (want - 10.0).abs() < 1e-6,
+        "the fixture's run is 10 pt: {want}"
+    );
+    // (d) The neighbours are exactly where they were.
+    for neighbour in ["AB", "CA"] {
+        assert_eq!(
+            island_named(&run.after, neighbour).quads,
+            island_named(&run.before, neighbour).quads,
+            "{neighbour}"
+        );
+    }
+    assert!(!run.after.iter().any(|island| island.text == run.target));
+}
+
+#[test]
+fn a_changed_font_replacement_on_a_cm_positioned_page_carries_the_runs_placement() {
+    let run = replace_middle_run_in_a_new_font(&three_cm_runs("1 0 0 1 2000 -1000", "BC"));
+    // (a) Tm_source (the identity: `0 0 Td`) x CTM_source, row vectors. The CTM of the middle
+    // run is `[1 0 0 1 2000 -1000] x [1 0 0 1 0 7920] x [0.1 0 0 0.1 0 0]`: a text-space point
+    // (x, y) lands at (0.1 x + 0.1 * 2000, 0.1 y + 0.1 * (7920 - 1000)) = (0.1 x + 200,
+    // 0.1 y + 692).
+    assert_numbers(
+        "Tm",
+        &operands_of(&run.appended, "Tm"),
+        &[0.1, 0.0, 0.0, 0.1, 200.0, 692.0],
+    );
+    // (b) Tf stays the source's text-space size, not the 10 pt it is drawn at.
+    assert_numbers("Tf", &operands_of(&run.appended, "Tf"), &[100.0]);
+    assert_replacement_sits_on_the_source_run(&run);
+}
+
+#[test]
+fn a_changed_font_replacement_keeps_the_rotation_of_a_cm_positioned_run() {
+    // `0 1 -1 0 2000 -1000 cm` turns the run a quarter turn. Its CTM is
+    // `[0 1 -1 0 2000 -1000] x [0.1 0 0 0.1 0 792]` = [0 0.1 -0.1 0 200 692].
+    // One glyph in, one glyph out: a quarter-turned run of two or more glyphs is not one island.
+    let run = replace_run_in_a_new_font(&three_cm_runs("0 1 -1 0 2000 -1000", "B"), "B", "H");
+    assert_numbers(
+        "Tm",
+        &operands_of(&run.appended, "Tm"),
+        &[0.0, 0.1, -0.1, 0.0, 200.0, 692.0],
+    );
+    assert_numbers("Tf", &operands_of(&run.appended, "Tf"), &[100.0]);
+    assert_replacement_sits_on_the_source_run(&run);
+    // The walker reads the new glyph's whole matrix back, rotation included.
+    let placement = island_named(&run.after, "H")
+        .layout
+        .expect("layout")
+        .placement;
+    assert_numbers(
+        "read back",
+        &[placement.a, placement.b, placement.c, placement.d],
+        &[0.0, 0.1, -0.1, 0.0],
+    );
+}
+
+#[test]
+fn a_changed_font_replacement_keeps_the_text_matrix_and_the_cm_together() {
+    // Both carry placement: `Tm` turns and moves the run, the `cm` scales it.
+    let content = b"0.1 0 0 0.1 0 0 cm\n1 0 0 1 0 7920 cm\n\
             q 1 0 0 1 1000 -1000 cm BT /F1 100 Tf 0 0 0 rg 0 0 Td (AB) Tj ET Q\n\
             q 1 0 0 1 2000 -1000 cm BT /F1 100 Tf 1 0 0 rg 0 1 -1 0 30 40 Tm (B) Tj ET Q\n\
             q 1 0 0 1 3000 -1000 cm BT /F1 100 Tf 0 0 1 rg 0 0 Td (CA) Tj ET Q\n";
@@ -2984,9 +2963,7 @@ fn add_text_on_a_page_with_a_leading_scale_stays_an_upright_point_in_page_space(
     assert_numbers("Tf", &operands_of(&ops, "Tf"), &[18.0]);
     // Read back: the text is at the requested page point, 18 pt, whatever the page's own CTM.
     let added = island_named(&graph.islands, "Hi");
-    assert!(
-        (added.baseline[0] - 100.0).abs() < 1e-3 && (added.baseline[1] - 100.0).abs() < 1e-3
-    );
+    assert!((added.baseline[0] - 100.0).abs() < 1e-3 && (added.baseline[1] - 100.0).abs() < 1e-3);
     assert!((device_size(added) - 18.0).abs() < 1e-6);
 }
 
@@ -3011,8 +2988,7 @@ fn the_composer_read_back_refuses_a_replacement_drawn_away_from_the_source_run()
         ..placement
     };
 
-    verify_appended_runs(&doc, &[expected(placement, 100.0)])
-        .expect("where the source run was");
+    verify_appended_runs(&doc, &[expected(placement, 100.0)]).expect("where the source run was");
     // Origin: within 0.5 pt passes, 1 pt does not.
     verify_appended_runs(&doc, &[expected(shifted(0.3, -0.3), 100.0)]).expect("0.42 pt");
     for (dx, dy) in [(1.0, 0.0), (0.0, -1.0), (-200.0, -692.0)] {
@@ -3191,66 +3167,66 @@ fn replacements_located_in_the_pristine_file_compose_in_one_call_in_either_order
     let source = doc_bytes(&build_pdf(
         b"BT /F1 12 Tf 0 g 100 700 Td (AB) Tj 1 0 0 1 150 700 Tm (CA) Tj \
           1 0 0 rg 1 0 0 1 400 700 Tm (CD) Tj ET",
-        ));
-        let before = page_islands(&source);
-        assert_eq!(
-            before.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
-            ["AB", "CA", "CD"]
+    ));
+    let before = page_islands(&source);
+    assert_eq!(
+        before.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
+        ["AB", "CA", "CD"]
+    );
+    let bounds = PdfRect {
+        x: 100.0,
+        y: 690.0,
+        width: 100.0,
+        height: 40.0,
+    };
+    let command = |id: &str, text: &str| {
+        replace_cmd(
+            id,
+            island_named(&before, text),
+            "Hi",
+            appearance("test-font", 24.0),
+            bounds,
+        )
+    };
+    for order in [["AB", "CA"], ["CA", "AB"]] {
+        let commands = [command("one", order[0]), command("two", order[1])];
+        let candidate = compose_candidate(&source, &commands, &test_resolver())
+            .unwrap_or_else(|e| panic!("{order:?}: {e:?}"));
+        let after = page_islands(&candidate.bytes);
+        let texts: Vec<&str> = after.iter().map(|i| i.text.as_str()).collect();
+
+        // Both applied, each at the origin of its own source run, and the old text is gone.
+        let text = page_text(&after);
+        assert_eq!(text.matches("Hi").count(), 2, "{order:?}: {texts:?}");
+        assert!(
+            !text.contains("AB") && !text.contains("CA"),
+            "{order:?}: {texts:?}"
         );
-        let bounds = PdfRect {
-            x: 100.0,
-            y: 690.0,
-            width: 100.0,
-            height: 40.0,
-        };
-        let command = |id: &str, text: &str| {
-            replace_cmd(
-                id,
-                island_named(&before, text),
-                "Hi",
-                appearance("test-font", 24.0),
-                bounds,
-            )
-        };
-        for order in [["AB", "CA"], ["CA", "AB"]] {
-            let commands = [command("one", order[0]), command("two", order[1])];
-            let candidate = compose_candidate(&source, &commands, &test_resolver())
-                .unwrap_or_else(|e| panic!("{order:?}: {e:?}"));
-            let after = page_islands(&candidate.bytes);
-            let texts: Vec<&str> = after.iter().map(|i| i.text.as_str()).collect();
+        let origins = glyph_origins(&after, "H");
+        assert_eq!(origins.len(), 2, "{order:?}");
+        assert!(has_origin(&origins, island_named(&before, "AB").baseline));
+        assert!(has_origin(&origins, island_named(&before, "CA").baseline));
 
-            // Both applied, each at the origin of its own source run, and the old text is gone.
-            let text = page_text(&after);
-            assert_eq!(text.matches("Hi").count(), 2, "{order:?}: {texts:?}");
+        // The untouched run is intact, bit for bit.
+        assert_eq!(
+            island_named(&after, "CD").quads,
+            island_named(&before, "CD").quads,
+            "{order:?}"
+        );
+        // In the order of the page the two results are neighbours of one colour and read as
+        // one island; given the other way round the second starts left of the first's end.
+        if order[0] == "AB" {
             assert!(
-                !text.contains("AB") && !text.contains("CA"),
-                "{order:?}: {texts:?}"
+                after.iter().any(|i| i.text.matches("Hi").count() == 2),
+                "{texts:?}"
             );
-            let origins = glyph_origins(&after, "H");
-            assert_eq!(origins.len(), 2, "{order:?}");
-            assert!(has_origin(&origins, island_named(&before, "AB").baseline));
-            assert!(has_origin(&origins, island_named(&before, "CA").baseline));
-
-            // The untouched run is intact, bit for bit.
-            assert_eq!(
-                island_named(&after, "CD").quads,
-                island_named(&before, "CD").quads,
-                "{order:?}"
-            );
-            // In the order of the page the two results are neighbours of one colour and read as
-            // one island; given the other way round the second starts left of the first's end.
-            if order[0] == "AB" {
-                assert!(
-                    after.iter().any(|i| i.text.matches("Hi").count() == 2),
-                    "{texts:?}"
-                );
-            }
         }
     }
+}
 
-    /// The object of the last `/Contents` stream of page 1 of `bytes`, as the walker names it.
-    fn last_stream_ref(bytes: &[u8]) -> (u32, u16) {
-        let doc = Document::load_mem(bytes).expect("reopen");
-        let id = last_content_stream(&doc, 1);
-        (id.0, id.1)
-    }
+/// The object of the last `/Contents` stream of page 1 of `bytes`, as the walker names it.
+fn last_stream_ref(bytes: &[u8]) -> (u32, u16) {
+    let doc = Document::load_mem(bytes).expect("reopen");
+    let id = last_content_stream(&doc, 1);
+    (id.0, id.1)
+}

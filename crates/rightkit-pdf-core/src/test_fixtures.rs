@@ -223,11 +223,7 @@ pub fn subset_type1_font(
 }
 
 /// `/Encoding` dictionary with `/Differences` and, optionally, `/BaseEncoding` and `/Type`.
-pub fn differences_encoding(
-    base: Option<&str>,
-    typed: bool,
-    differences: Vec<Object>,
-) -> Object {
+pub fn differences_encoding(base: Option<&str>, typed: bool, differences: Vec<Object>) -> Object {
     let mut dict = dictionary! { "Differences" => Object::Array(differences) };
     if typed {
         dict.set("Type", "Encoding");
@@ -728,11 +724,7 @@ pub fn build_test_ttf(fs_type: u16, chars: &[(char, u16)], advance: u16) -> Vec<
 }
 
 /// One 72x72 pt page painting one image XObject over the whole page.
-pub fn scan_doc(
-    content: &[u8],
-    image: Stream,
-    extras: Vec<(&'static str, Object)>,
-) -> Document {
+pub fn scan_doc(content: &[u8], image: Stream, extras: Vec<(&'static str, Object)>) -> Document {
     let mut doc = Document::with_version("1.7");
     let pages_id = doc.new_object_id();
     let image_id = doc.add_object(image);

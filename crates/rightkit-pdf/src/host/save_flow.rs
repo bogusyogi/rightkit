@@ -22,8 +22,8 @@ use crate::font::FontCatalog;
 use crate::inspect::page_graph_from_bytes;
 use crate::model::{document_sha256, PdfEditCommand, PdfEditError, PdfPageGraph};
 use crate::save::{
-    expected_text_checks, select_compose_base, stage_prepared_save_against_base, ComposedCandidate, PdfCommitResult,
-    PdfSaveTokenStore, PreparePdfSaveRequestMeta, PreparedPdfSaveMeta,
+    expected_text_checks, select_compose_base, stage_prepared_save_against_base, ComposedCandidate,
+    PdfCommitResult, PdfSaveTokenStore, PreparePdfSaveRequestMeta, PreparedPdfSaveMeta,
 };
 
 /// Diagnostic sink: an event name and a JSON detail.
@@ -657,9 +657,7 @@ pub fn commit_save(
 fn save_error(error: CommitError) -> PdfEditError {
     match error {
         CommitError::Edit(error) => error,
-        _ => {
-            PdfEditError::VerificationFailed
-        }
+        _ => PdfEditError::VerificationFailed,
     }
 }
 

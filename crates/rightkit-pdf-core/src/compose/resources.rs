@@ -106,7 +106,10 @@ pub(super) const MAX_RESOURCE_INHERIT_DEPTH: usize = 64;
 /// a farther one - exactly what a viewer reads. An empty dictionary means nothing is inherited.
 /// A `/Parent` cycle or a chain deeper than [`MAX_RESOURCE_INHERIT_DEPTH`] is refused: the
 /// resources it hides cannot be preserved, so nothing may be written over them.
-pub(super) fn effective_resources(doc: &Document, page_id: ObjectId) -> Result<Dictionary, PdfEditError> {
+pub(super) fn effective_resources(
+    doc: &Document,
+    page_id: ObjectId,
+) -> Result<Dictionary, PdfEditError> {
     let mut seen = std::collections::HashSet::new();
     let mut id = page_id;
     for _ in 0..=MAX_RESOURCE_INHERIT_DEPTH {

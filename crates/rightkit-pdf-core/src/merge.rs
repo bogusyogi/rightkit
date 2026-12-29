@@ -55,11 +55,7 @@ pub type SharedValues = BTreeMap<(ObjectId, usize), Object>;
 /// the total is bounded by the document); every page below that ancestor then gets the same
 /// reference.
 #[doc(hidden)]
-pub fn materialize_inherited(
-    doc: &mut Document,
-    page_id: ObjectId,
-    shared: &mut SharedValues,
-) {
+pub fn materialize_inherited(doc: &mut Document, page_id: ObjectId, shared: &mut SharedValues) {
     // Only asked about, never copied: which attributes the page has itself and where its parent is.
     let (parent, has) = match doc.get_object(page_id).and_then(|o| o.as_dict()) {
         Ok(page) => (

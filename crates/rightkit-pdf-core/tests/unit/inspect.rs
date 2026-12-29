@@ -27,8 +27,7 @@ use crate::test_fixtures::{build_one_page_pdf as build_pdf, one_page_pdf, PageFi
 /// table is not exact: the work budget ran out, so CIDs that the file gives a width may be missing
 /// from the map.
 fn parse_cid_widths(doc: &Document, font_dict: &Dictionary) -> (f64, HashMap<u32, f64>, bool) {
-    let (dw, map, complete, _) =
-        parse_cid_widths_within(doc, font_dict, MAX_CID_WIDTH_ASSIGNMENTS);
+    let (dw, map, complete, _) = parse_cid_widths_within(doc, font_dict, MAX_CID_WIDTH_ASSIGNMENTS);
     (dw, map, complete)
 }
 
@@ -276,9 +275,8 @@ fn adjacent_tj_operators_on_same_baseline_join_into_one_island() {
 
 #[test]
 fn repeated_text_on_different_lines_yields_distinct_locator_digests() {
-    let doc = build_pdf(
-        b"BT /F1 12 Tf 72 700 Td (Repeat) Tj ET BT /F1 12 Tf 72 600 Td (Repeat) Tj ET",
-    );
+    let doc =
+        build_pdf(b"BT /F1 12 Tf 72 700 Td (Repeat) Tj ET BT /F1 12 Tf 72 600 Td (Repeat) Tj ET");
     let graph = inspect(&doc);
     assert_eq!(graph.islands.len(), 2);
     assert_eq!(graph.islands[0].text, "Repeat");
@@ -308,616 +306,616 @@ fn scaled_two_runs(second_x: &str) -> Vec<u8> {
         "0.1 0 0 0.1 0 0 cm\n1 0 0 1 0 7000 cm\n\
          q 1 0 0 1 1000 0 cm BT /F1 100 Tf 0 0 Td (AB) Tj ET Q\n\
          q 1 0 0 1 {second_x} 0 cm BT /F1 100 Tf 0 0 Td (CA) Tj ET Q\n"
-        )
-        .into_bytes()
-    }
+    )
+    .into_bytes()
+}
 
-    #[test]
-    fn join_tolerance_is_measured_in_device_space_on_a_scaled_page() {
-        // 30 device points of gap against a 10-point em: far outside the 1.5 em join window.
-        // Measured with the text-space size (1.5 x 100 = 150) the runs used to be one island.
-        let apart = inspect(&build_pdf(&scaled_two_runs("1434")));
-        assert_eq!(
-            apart
-                .islands
-                .iter()
-                .map(|island| island.text.as_str())
-                .collect::<Vec<_>>(),
-            ["AB", "CA"]
-        );
-        // 8 device points of gap are inside it: still one island.
-        let near = inspect(&build_pdf(&scaled_two_runs("1213")));
-        assert_eq!(near.islands.len(), 1, "{:?}", near.islands[0].text);
-        assert!(near.islands[0].text.starts_with("AB") && near.islands[0].text.ends_with("CA"));
-    }
+#[test]
+fn join_tolerance_is_measured_in_device_space_on_a_scaled_page() {
+    // 30 device points of gap against a 10-point em: far outside the 1.5 em join window.
+    // Measured with the text-space size (1.5 x 100 = 150) the runs used to be one island.
+    let apart = inspect(&build_pdf(&scaled_two_runs("1434")));
+    assert_eq!(
+        apart
+            .islands
+            .iter()
+            .map(|island| island.text.as_str())
+            .collect::<Vec<_>>(),
+        ["AB", "CA"]
+    );
+    // 8 device points of gap are inside it: still one island.
+    let near = inspect(&build_pdf(&scaled_two_runs("1213")));
+    assert_eq!(near.islands.len(), 1, "{:?}", near.islands[0].text);
+    assert!(near.islands[0].text.starts_with("AB") && near.islands[0].text.ends_with("CA"));
+}
 
-    #[test]
-    fn scaling_the_page_does_not_change_how_runs_group() {
-        // The fixtures of the two grouping tests above, unscaled and under a 0.1 scale with the
-        // sizes and moves multiplied by ten: same geometry in device space, same islands.
-        let cases: [(&[u8], &[u8], usize); 2] = [
-            (
-                b"BT /F1 12 Tf 72 700 Td (CAR YOU) Tj 55 0 Td ( LIST.) Tj ET",
-                b"0.1 0 0 0.1 0 0 cm BT /F1 120 Tf 720 7000 Td (CAR YOU) Tj 550 0 Td ( LIST.) Tj ET",
-                1,
-            ),
-            (
-                b"BT /F1 12 Tf 72 700 Td (Left) Tj 400 0 Td (Right) Tj ET",
-                b"0.1 0 0 0.1 0 0 cm BT /F1 120 Tf 720 7000 Td (Left) Tj 4000 0 Td (Right) Tj ET",
-                2,
-            ),
-        ];
-        for (unscaled, scaled, islands) in cases {
-            assert_eq!(inspect(&build_pdf(unscaled)).islands.len(), islands);
-            assert_eq!(inspect(&build_pdf(scaled)).islands.len(), islands);
-        }
-    }
-
-    #[test]
-    fn cm_rotation_changes_device_space_glyph_origin() {
-        let unrotated = build_pdf(b"BT /F1 12 Tf 72 700 Td (A) Tj ET");
-        let rotated = build_pdf(b"q 0 1 -1 0 0 0 cm BT /F1 12 Tf 72 700 Td (A) Tj ET Q");
-
-        let a = inspect(&unrotated);
-        let b = inspect(&rotated);
-        assert_ne!(a.islands[0].baseline, b.islands[0].baseline);
-    }
-
-    #[test]
-    fn singular_text_matrix_produces_uneditable_island_with_typed_rejection() {
-        let doc = build_pdf(b"BT /F1 12 Tf 0 0 0 0 0 0 Tm (Broken) Tj ET");
-        let graph = inspect(&doc);
-        assert_eq!(graph.islands.len(), 1);
-        assert!(!graph.islands[0].editable);
-        assert!(matches!(
-            &graph.islands[0].rejection,
-            Some(PdfEditError::UnsupportedTransform)
-        ));
-    }
-
-    #[test]
-    fn missing_font_resource_produces_uneditable_island_with_typed_rejection() {
-        let doc = build_pdf(b"BT /F9 12 Tf 72 700 Td (Nope) Tj ET");
-        let graph = inspect(&doc);
-        assert_eq!(graph.islands.len(), 1);
-        assert!(!graph.islands[0].editable);
-        assert!(matches!(
-            &graph.islands[0].rejection,
-            Some(PdfEditError::UnsupportedEncoding)
-        ));
-    }
-
-    #[test]
-    fn malformed_content_stream_is_rejected() {
-        // lopdf's content-stream tokenizer is lenient about unbalanced/unterminated string
-        // operands (it does not error on `b"BT (unterminated"`), so that no longer reaches this
-        // rejection path. `decompress_zlib` is also lenient by design (source-verified: on a bad
-        // zlib/deflate header it just `warn!`s and falls through with whatever partial/empty
-        // output it has, never returning `Err`) — so a bogus `FlateDecode` payload doesn't error
-        // either. lopdf's `decode_filters` DOES return a real `Err` for a filter name it has no
-        // decoder for at all (`_ => Err(Error::Unimplemented("decompression algorithms"))`), so an
-        // unimplemented filter is what deterministically fails here. lopdf 0.45 gained a
-        // RunLengthDecode decoder, so the fixture uses JBIG2Decode (image-only; lopdf has no
-        // decoder for it).
-        let doc = one_page_pdf(PageFixture {
-            content: Stream::new(
-                dictionary! { "Filter" => "JBIG2Decode" },
-                b"irrelevant: JBIG2Decode has no decoder in lopdf".to_vec(),
-            ),
-            helvetica_f1: false,
-            ..PageFixture::for_content(b"")
-        });
-
-        let result = walk_page_graph(&doc, "test-sha", 1);
-        assert!(matches!(result, Err(PdfEditError::MalformedContent)));
-    }
-
-    #[test]
-    fn unknown_page_number_is_malformed_content() {
-        let doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (Hi) Tj ET");
-        let result = walk_page_graph(&doc, "test-sha", 99);
-        assert!(matches!(result, Err(PdfEditError::MalformedContent)));
-    }
-
-    #[test]
-    fn inherited_media_box_from_parent_pages_node_is_used() {
-        // No MediaBox on the page itself: must inherit from Parent.
-        let doc = one_page_pdf(PageFixture {
-            media_box: None,
-            pages_media_box: Some([0, 0, 300, 400]),
-            ..PageFixture::for_content(b"BT /F1 12 Tf 10 10 Td (Hi) Tj ET")
-        });
-
-        let graph = inspect(&doc);
-        assert_eq!(graph.media_box, [0.0, 0.0, 300.0, 400.0]);
-    }
-
-    #[test]
-    fn page_rotation_is_read_and_normalized() {
-        let doc = one_page_pdf(PageFixture {
-            helvetica_f1: false,
-            page_extras: vec![("Rotate", 450.into())], // normalizes to 90
-            ..PageFixture::for_content(b"")
-        });
-
-        let graph = inspect(&doc);
-        assert_eq!(graph.rotation, 90);
-    }
-
-    #[test]
-    fn empty_page_has_no_islands() {
-        let doc = build_pdf(b"");
-        let graph = inspect(&doc);
-        assert!(graph.islands.is_empty());
-    }
-
-    // -----------------------------------------------------------------------------------
-    // Re-encodability: ReverseTable
-    // -----------------------------------------------------------------------------------
-
-    fn unicode_map(entries: &[(u32, &str)]) -> HashMap<u32, String> {
-        entries.iter().map(|(c, s)| (*c, s.to_string())).collect()
-    }
-
-    fn width_map(entries: &[(u32, f64)]) -> HashMap<u32, f64> {
-        entries.iter().copied().collect()
-    }
-
-    #[test]
-    fn reverse_table_encodes_exactly_and_names_every_missing_character() {
-        // 160 aliases the space; "fi" is a ligature value; code 68 has a zero width.
-        let table = ReverseTable::build(
+#[test]
+fn scaling_the_page_does_not_change_how_runs_group() {
+    // The fixtures of the two grouping tests above, unscaled and under a 0.1 scale with the
+    // sizes and moves multiplied by ten: same geometry in device space, same islands.
+    let cases: [(&[u8], &[u8], usize); 2] = [
+        (
+            b"BT /F1 12 Tf 72 700 Td (CAR YOU) Tj 55 0 Td ( LIST.) Tj ET",
+            b"0.1 0 0 0.1 0 0 cm BT /F1 120 Tf 720 7000 Td (CAR YOU) Tj 550 0 Td ( LIST.) Tj ET",
             1,
-            &unicode_map(&[
-                (65, "A"),
-                (66, "B"),
-                (32, " "),
-                (160, " "),
-                (67, "fi"),
-                (68, "D"),
-            ]),
-            &width_map(&[
-                (65, 500.0),
-                (66, 600.0),
-                (32, 250.0),
-                (160, 250.0),
-                (67, 700.0),
-                (68, 0.0),
-            ]),
-            &CodePolicy::Any,
-        )
-        .expect("table");
-        // The identity byte wins the alias.
-        assert_eq!(
-            table.encode("AB A").expect("encodes").bytes,
-            vec![65, 66, 32, 65]
-        );
-        // Ligature value, zero-width glyph and an unknown character are all unencodable, named
-        // once each in first-appearance order. Nothing is substituted.
-        assert_eq!(table.encode("ACDA!C").err(), Some(vec!['C', 'D', '!']));
-    }
-
-    #[test]
-    fn encoded_run_advance_mirrors_the_walker_pen_rules() {
-        let table = ReverseTable::build(
-            1,
-            &unicode_map(&[(65, "A"), (66, "B"), (32, " ")]),
-            &width_map(&[(65, 500.0), (66, 600.0), (32, 250.0)]),
-            &CodePolicy::Any,
-        )
-        .expect("table");
-        let run = table.encode("A B").expect("encodes");
-        // widths 5 + 2.5 + 6 = 13.5; Tc after A and after the space = 2; Tw after the space = 2;
-        // nothing after the last glyph; Tz 0.5 scales the lot.
-        let advance = run.advance(10.0, 1.0, 2.0, 0.5);
-        assert!((advance - 8.75).abs() < 1e-9, "{advance}");
-    }
-
-    #[test]
-    fn reverse_table_cid_leaves_ambiguous_characters_unencodable() {
-        let table = ReverseTable::build(
+        ),
+        (
+            b"BT /F1 12 Tf 72 700 Td (Left) Tj 400 0 Td (Right) Tj ET",
+            b"0.1 0 0 0.1 0 0 cm BT /F1 120 Tf 720 7000 Td (Left) Tj 4000 0 Td (Right) Tj ET",
             2,
-            &unicode_map(&[(1, "H"), (2, "i"), (3, "i")]),
-            &width_map(&[(1, 600.0), (2, 300.0), (3, 300.0)]),
-            &CodePolicy::Any,
+        ),
+    ];
+    for (unscaled, scaled, islands) in cases {
+        assert_eq!(inspect(&build_pdf(unscaled)).islands.len(), islands);
+        assert_eq!(inspect(&build_pdf(scaled)).islands.len(), islands);
+    }
+}
+
+#[test]
+fn cm_rotation_changes_device_space_glyph_origin() {
+    let unrotated = build_pdf(b"BT /F1 12 Tf 72 700 Td (A) Tj ET");
+    let rotated = build_pdf(b"q 0 1 -1 0 0 0 cm BT /F1 12 Tf 72 700 Td (A) Tj ET Q");
+
+    let a = inspect(&unrotated);
+    let b = inspect(&rotated);
+    assert_ne!(a.islands[0].baseline, b.islands[0].baseline);
+}
+
+#[test]
+fn singular_text_matrix_produces_uneditable_island_with_typed_rejection() {
+    let doc = build_pdf(b"BT /F1 12 Tf 0 0 0 0 0 0 Tm (Broken) Tj ET");
+    let graph = inspect(&doc);
+    assert_eq!(graph.islands.len(), 1);
+    assert!(!graph.islands[0].editable);
+    assert!(matches!(
+        &graph.islands[0].rejection,
+        Some(PdfEditError::UnsupportedTransform)
+    ));
+}
+
+#[test]
+fn missing_font_resource_produces_uneditable_island_with_typed_rejection() {
+    let doc = build_pdf(b"BT /F9 12 Tf 72 700 Td (Nope) Tj ET");
+    let graph = inspect(&doc);
+    assert_eq!(graph.islands.len(), 1);
+    assert!(!graph.islands[0].editable);
+    assert!(matches!(
+        &graph.islands[0].rejection,
+        Some(PdfEditError::UnsupportedEncoding)
+    ));
+}
+
+#[test]
+fn malformed_content_stream_is_rejected() {
+    // lopdf's content-stream tokenizer is lenient about unbalanced/unterminated string
+    // operands (it does not error on `b"BT (unterminated"`), so that no longer reaches this
+    // rejection path. `decompress_zlib` is also lenient by design (source-verified: on a bad
+    // zlib/deflate header it just `warn!`s and falls through with whatever partial/empty
+    // output it has, never returning `Err`) — so a bogus `FlateDecode` payload doesn't error
+    // either. lopdf's `decode_filters` DOES return a real `Err` for a filter name it has no
+    // decoder for at all (`_ => Err(Error::Unimplemented("decompression algorithms"))`), so an
+    // unimplemented filter is what deterministically fails here. lopdf 0.45 gained a
+    // RunLengthDecode decoder, so the fixture uses JBIG2Decode (image-only; lopdf has no
+    // decoder for it).
+    let doc = one_page_pdf(PageFixture {
+        content: Stream::new(
+            dictionary! { "Filter" => "JBIG2Decode" },
+            b"irrelevant: JBIG2Decode has no decoder in lopdf".to_vec(),
+        ),
+        helvetica_f1: false,
+        ..PageFixture::for_content(b"")
+    });
+
+    let result = walk_page_graph(&doc, "test-sha", 1);
+    assert!(matches!(result, Err(PdfEditError::MalformedContent)));
+}
+
+#[test]
+fn unknown_page_number_is_malformed_content() {
+    let doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (Hi) Tj ET");
+    let result = walk_page_graph(&doc, "test-sha", 99);
+    assert!(matches!(result, Err(PdfEditError::MalformedContent)));
+}
+
+#[test]
+fn inherited_media_box_from_parent_pages_node_is_used() {
+    // No MediaBox on the page itself: must inherit from Parent.
+    let doc = one_page_pdf(PageFixture {
+        media_box: None,
+        pages_media_box: Some([0, 0, 300, 400]),
+        ..PageFixture::for_content(b"BT /F1 12 Tf 10 10 Td (Hi) Tj ET")
+    });
+
+    let graph = inspect(&doc);
+    assert_eq!(graph.media_box, [0.0, 0.0, 300.0, 400.0]);
+}
+
+#[test]
+fn page_rotation_is_read_and_normalized() {
+    let doc = one_page_pdf(PageFixture {
+        helvetica_f1: false,
+        page_extras: vec![("Rotate", 450.into())], // normalizes to 90
+        ..PageFixture::for_content(b"")
+    });
+
+    let graph = inspect(&doc);
+    assert_eq!(graph.rotation, 90);
+}
+
+#[test]
+fn empty_page_has_no_islands() {
+    let doc = build_pdf(b"");
+    let graph = inspect(&doc);
+    assert!(graph.islands.is_empty());
+}
+
+// -----------------------------------------------------------------------------------
+// Re-encodability: ReverseTable
+// -----------------------------------------------------------------------------------
+
+fn unicode_map(entries: &[(u32, &str)]) -> HashMap<u32, String> {
+    entries.iter().map(|(c, s)| (*c, s.to_string())).collect()
+}
+
+fn width_map(entries: &[(u32, f64)]) -> HashMap<u32, f64> {
+    entries.iter().copied().collect()
+}
+
+#[test]
+fn reverse_table_encodes_exactly_and_names_every_missing_character() {
+    // 160 aliases the space; "fi" is a ligature value; code 68 has a zero width.
+    let table = ReverseTable::build(
+        1,
+        &unicode_map(&[
+            (65, "A"),
+            (66, "B"),
+            (32, " "),
+            (160, " "),
+            (67, "fi"),
+            (68, "D"),
+        ]),
+        &width_map(&[
+            (65, 500.0),
+            (66, 600.0),
+            (32, 250.0),
+            (160, 250.0),
+            (67, 700.0),
+            (68, 0.0),
+        ]),
+        &CodePolicy::Any,
+    )
+    .expect("table");
+    // The identity byte wins the alias.
+    assert_eq!(
+        table.encode("AB A").expect("encodes").bytes,
+        vec![65, 66, 32, 65]
+    );
+    // Ligature value, zero-width glyph and an unknown character are all unencodable, named
+    // once each in first-appearance order. Nothing is substituted.
+    assert_eq!(table.encode("ACDA!C").err(), Some(vec!['C', 'D', '!']));
+}
+
+#[test]
+fn encoded_run_advance_mirrors_the_walker_pen_rules() {
+    let table = ReverseTable::build(
+        1,
+        &unicode_map(&[(65, "A"), (66, "B"), (32, " ")]),
+        &width_map(&[(65, 500.0), (66, 600.0), (32, 250.0)]),
+        &CodePolicy::Any,
+    )
+    .expect("table");
+    let run = table.encode("A B").expect("encodes");
+    // widths 5 + 2.5 + 6 = 13.5; Tc after A and after the space = 2; Tw after the space = 2;
+    // nothing after the last glyph; Tz 0.5 scales the lot.
+    let advance = run.advance(10.0, 1.0, 2.0, 0.5);
+    assert!((advance - 8.75).abs() < 1e-9, "{advance}");
+}
+
+#[test]
+fn reverse_table_cid_leaves_ambiguous_characters_unencodable() {
+    let table = ReverseTable::build(
+        2,
+        &unicode_map(&[(1, "H"), (2, "i"), (3, "i")]),
+        &width_map(&[(1, 600.0), (2, 300.0), (3, 300.0)]),
+        &CodePolicy::Any,
+    )
+    .expect("table");
+    assert_eq!(table.encode("H").expect("encodes").bytes, vec![0, 1]);
+    assert_eq!(table.encode("Hi").err(), Some(vec!['i']));
+}
+
+#[test]
+fn reverse_table_honours_policy_and_reports_the_blocker() {
+    let unicode = unicode_map(&[(65, "A"), (66, "B")]);
+    let widths = width_map(&[(65, 500.0), (66, 500.0)]);
+    let only =
+        ReverseTable::build(1, &unicode, &widths, &CodePolicy::Only([65].into())).expect("table");
+    assert_eq!(only.encode("B").err(), Some(vec!['B']));
+    assert_eq!(
+        ReverseTable::build(
+            1,
+            &unicode,
+            &widths,
+            &CodePolicy::Refuse(PdfEditBlocker::UnsupportedFontType)
         )
-        .expect("table");
-        assert_eq!(table.encode("H").expect("encodes").bytes, vec![0, 1]);
-        assert_eq!(table.encode("Hi").err(), Some(vec!['i']));
-    }
+        .err(),
+        Some(PdfEditBlocker::UnsupportedFontType)
+    );
+    // Codes with no explicit width are not evidence the glyph exists.
+    assert_eq!(
+        ReverseTable::build(1, &unicode, &HashMap::new(), &CodePolicy::Any).err(),
+        Some(PdfEditBlocker::NoReversibleEncoding)
+    );
+}
 
-    #[test]
-    fn reverse_table_honours_policy_and_reports_the_blocker() {
-        let unicode = unicode_map(&[(65, "A"), (66, "B")]);
-        let widths = width_map(&[(65, 500.0), (66, 500.0)]);
-        let only = ReverseTable::build(1, &unicode, &widths, &CodePolicy::Only([65].into()))
-            .expect("table");
-        assert_eq!(only.encode("B").err(), Some(vec!['B']));
+// -----------------------------------------------------------------------------------
+// Re-encodability: page graph
+// -----------------------------------------------------------------------------------
+
+use crate::test_fixtures::{
+    custom_page_pdf, differences_encoding, helvetica_font, identity_h_font, strict_to_unicode_cmap,
+    subset_type1_font,
+};
+
+fn saved(doc: &Document) -> Vec<u8> {
+    let mut out = Vec::new();
+    doc.clone().save_to(&mut out).expect("fixture saves");
+    out
+}
+
+#[test]
+fn editable_island_serializes_additive_fields_without_changing_existing_names() {
+    let graph = inspect(&build_pdf(b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET"));
+    let island = &graph.islands[0];
+    assert!(island.editable);
+    assert_eq!(island.edit_blocker, None);
+    assert!(island.substitution_editable);
+    let layout = island.layout.expect("layout captured");
+    assert_eq!(layout.axis, (1.0, 0.0));
+    assert_eq!(layout.font_size, 12.0);
+
+    let json = serde_json::to_value(island).expect("serializes");
+    assert_eq!(json["editable"], true);
+    assert_eq!(json["rejection"], serde_json::Value::Null);
+    assert_eq!(json["editBlocker"], serde_json::Value::Null);
+    assert_eq!(json["substitutionEditable"], true);
+    assert!(json.get("layout").is_none(), "layout is not on the wire");
+}
+
+#[test]
+fn embedded_symbolic_font_without_encoding_is_not_editable() {
+    // A subset font with a built-in encoding and no /Encoding, no ToUnicode (TeX math fonts):
+    // the engine would decode its codes as StandardEncoding, which the file does not say.
+    let doc = custom_page_pdf(
+        |d| vec![("F1", subset_type1_font(d, 65, &[500, 600], None, None))],
+        &[b"BT /F1 12 Tf 72 700 Td (AB) Tj ET"],
+        false,
+    );
+    let graph = inspect(&doc);
+    let island = &graph.islands[0];
+    assert_eq!(island.text, "AB");
+    assert!(!island.quads.is_empty(), "still a real, selectable island");
+    assert!(!island.editable);
+    assert_eq!(
+        island.edit_blocker,
+        Some(PdfEditBlocker::NoReversibleEncoding)
+    );
+    assert!(matches!(
+        island.rejection,
+        Some(PdfEditError::UnsupportedEncoding)
+    ));
+    assert!(island.substitution_editable);
+
+    let json = serde_json::to_value(island).expect("serializes");
+    assert_eq!(json["editBlocker"], "no_reversible_encoding");
+    assert_eq!(json["rejection"]["code"], "unsupported_encoding");
+}
+
+#[test]
+fn encoding_dictionary_the_library_cannot_read_is_refused() {
+    // No /Type: the PDF library silently falls back to StandardEncoding for this dictionary.
+    let encoding = differences_encoding(
+        None,
+        false,
+        vec![Object::Integer(65), Object::Name(b"A".to_vec())],
+    );
+    let doc = custom_page_pdf(
+        |d| vec![("F1", subset_type1_font(d, 65, &[500], Some(encoding), None))],
+        &[b"BT /F1 12 Tf 72 700 Td (A) Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert!(!island.editable);
+    assert_eq!(
+        island.edit_blocker,
+        Some(PdfEditBlocker::NoReversibleEncoding)
+    );
+}
+
+#[test]
+fn differences_without_base_encoding_define_only_the_listed_codes() {
+    let encoding = differences_encoding(
+        None,
+        true,
+        vec![
+            Object::Integer(65),
+            Object::Name(b"A".to_vec()),
+            Object::Name(b"B".to_vec()),
+        ],
+    );
+    // Widths exist for 65..=67, but only 65 and 66 are in /Differences.
+    let doc = custom_page_pdf(
+        |d| {
+            vec![(
+                "F1",
+                subset_type1_font(d, 65, &[500, 600, 700], Some(encoding), None),
+            )]
+        },
+        &[b"BT /F1 12 Tf 72 700 Td (AB) Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert!(island.editable, "{:?}", island.edit_blocker);
+    assert_eq!(island.edit_blocker, None);
+
+    #[cfg(feature = "edit")]
+    {
+        let page_id = *doc.get_pages().get(&1).expect("page");
         assert_eq!(
-            ReverseTable::build(
-                1,
-                &unicode,
-                &widths,
-                &CodePolicy::Refuse(PdfEditBlocker::UnsupportedFontType)
-            )
-            .err(),
-            Some(PdfEditBlocker::UnsupportedFontType)
+            encode_for_font(&doc, page_id, "F1", "BA")
+                .ok()
+                .map(|r| r.bytes),
+            Some(vec![66, 65])
         );
-        // Codes with no explicit width are not evidence the glyph exists.
+        // 'C' decodes (Standard base) at 67 and has a width, but the file does not define it.
+        assert!(matches!(
+            encode_for_font(&doc, page_id, "F1", "ABC"),
+            Err(ReencodeFailure::MissingGlyphs(chars)) if chars == vec!['C']
+        ));
+    }
+}
+
+#[test]
+fn simple_font_with_only_a_to_unicode_cmap_is_editable() {
+    let cmap = strict_to_unicode_cmap(&[(1, 'H'), (2, 'i')]);
+    let doc = custom_page_pdf(
+        |d| {
+            vec![(
+                "F1",
+                subset_type1_font(d, 1, &[600, 300], None, Some(&cmap)),
+            )]
+        },
+        &[b"BT /F1 12 Tf 72 700 Td <0102> Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "Hi");
+    assert!(island.editable, "{:?}", island.edit_blocker);
+}
+
+#[test]
+fn kerned_tj_island_spans_several_operands_and_is_editable() {
+    let graph = inspect(&build_pdf(b"BT /F1 12 Tf 72 700 Td [(Hel) -20 (lo)] TJ ET"));
+    let island = &graph.islands[0];
+    assert_eq!(island.text, "Hello");
+    assert_eq!(island.locator.spans.len(), 2);
+    assert!(island.editable, "{:?}", island.edit_blocker);
+}
+
+#[test]
+fn mixed_fonts_or_sizes_in_one_island_are_not_editable() {
+    let two_fonts = custom_page_pdf(
+        |d| vec![("F1", helvetica_font(d)), ("F2", helvetica_font(d))],
+        &[b"BT /F1 12 Tf 72 700 Td (Hi) Tj /F2 12 Tf (Yo) Tj ET"],
+        false,
+    );
+    let island = &inspect(&two_fonts).islands[0];
+    assert_eq!(island.text, "HiYo");
+    assert!(!island.editable);
+    assert_eq!(island.edit_blocker, Some(PdfEditBlocker::MixedTextState));
+
+    let two_sizes = build_pdf(b"BT /F1 12 Tf 72 700 Td (Hi) Tj /F1 14 Tf (Yo) Tj ET");
+    let island = &inspect(&two_sizes).islands[0];
+    assert_eq!(island.text, "HiYo");
+    assert_eq!(island.edit_blocker, Some(PdfEditBlocker::MixedTextState));
+}
+
+#[test]
+fn unmapped_glyph_blocks_editing_instead_of_being_dropped_silently() {
+    // CID 2 has a width but no ToUnicode entry: the island text would omit it.
+    let doc = custom_page_pdf(
+        |d| vec![("F1", identity_h_font(d, &[(1, 600), (2, 300)], &[(1, 'H')]))],
+        &[b"BT /F1 12 Tf 72 700 Td <00010002> Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "H");
+    assert!(!island.editable);
+    assert_eq!(island.edit_blocker, Some(PdfEditBlocker::UnmappedGlyphs));
+}
+
+#[test]
+fn identity_h_font_with_to_unicode_and_widths_is_editable_with_two_byte_codes() {
+    let doc = custom_page_pdf(
+        |d| {
+            vec![(
+                "F1",
+                identity_h_font(d, &[(1, 600), (2, 300)], &[(1, 'H'), (2, 'i')]),
+            )]
+        },
+        &[b"BT /F1 12 Tf 72 700 Td <00010002> Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "Hi");
+    assert!(island.editable, "{:?}", island.edit_blocker);
+
+    #[cfg(feature = "edit")]
+    {
+        let page_id = *doc.get_pages().get(&1).expect("page");
         assert_eq!(
-            ReverseTable::build(1, &unicode, &HashMap::new(), &CodePolicy::Any).err(),
-            Some(PdfEditBlocker::NoReversibleEncoding)
+            encode_for_font(&doc, page_id, "F1", "iH")
+                .ok()
+                .map(|r| r.bytes),
+            Some(vec![0, 2, 0, 1])
         );
     }
+}
 
-    // -----------------------------------------------------------------------------------
-    // Re-encodability: page graph
-    // -----------------------------------------------------------------------------------
+#[test]
+fn type3_font_island_is_rejected_with_a_typed_blocker() {
+    let doc = custom_page_pdf(
+        |d| {
+            vec![(
+                "F1",
+                d.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type3" }),
+            )]
+        },
+        &[b"BT /F1 12 Tf 72 700 Td (Hi) Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert!(!island.editable);
+    assert_eq!(
+        island.edit_blocker,
+        Some(PdfEditBlocker::UnsupportedFontType)
+    );
+    assert!(!island.substitution_editable);
+}
 
-    use crate::test_fixtures::{
-        custom_page_pdf, differences_encoding, helvetica_font, identity_h_font,
-        strict_to_unicode_cmap, subset_type1_font,
+#[test]
+fn contents_as_indirect_array_is_walked_with_text_state_carried_across_streams() {
+    // `uscis-i9.pdf`: `/Contents 1636 0 R` is an array of eight streams, and `Tf` lives in an
+    // earlier stream than the string it selects.
+    let doc = custom_page_pdf(
+        |d| vec![("F1", helvetica_font(d))],
+        &[b"BT /F1 12 Tf 72 700 Td ", b"(Hello) Tj ET"],
+        true,
+    );
+    let page_dict = doc
+        .get_object(*doc.get_pages().get(&1).expect("page"))
+        .expect("page object")
+        .as_dict()
+        .expect("page dict")
+        .clone();
+    assert!(matches!(
+        page_dict.get(b"Contents"),
+        Ok(Object::Reference(_))
+    ));
+
+    let graph = page_graph_from_bytes(&saved(&doc), 1).expect("indirect /Contents array");
+    let island = &graph.islands[0];
+    assert_eq!(island.text, "Hello");
+    assert_eq!(island.locator.spans[0].contents_index, 1);
+    assert!(island.editable, "{:?}", island.edit_blocker);
+}
+
+#[test]
+fn build_spans_merges_contiguous_glyphs_and_splits_on_gap() {
+    let addr_a = super::SourceAddress {
+        stream_ref: (1, 0),
+        contents_index: 0,
+        operator_index: 0,
+        operand_index: 0,
     };
+    let make_glyph = |unicode: &str, glyph_start: u32, glyph_end: u32| PositionedGlyph {
+        page: 1,
+        unicode: unicode.to_string(),
+        cid: unicode.as_bytes().first().copied().unwrap_or(0) as u32,
+        origin: (0.0, 0.0),
+        quad: [0.0; 8],
+        source: addr_a.with_glyph((glyph_start, glyph_end)),
+        font_id: "F1".to_string(),
+        font_size: 12.0,
+        pen_advance: 6.0,
+        text_matrix: Matrix::IDENTITY,
+        ctm: Matrix::IDENTITY,
+        writing_direction: WritingDirection::LeftToRight,
+        paint: PaintState {
+            render_mode: TextRenderMode::Fill,
+            fill_color: None,
+            stroke_color: None,
+        },
+    };
+    let run = vec![
+        make_glyph("A", 0, 1),
+        make_glyph("B", 1, 2),
+        make_glyph("C", 5, 6),
+    ];
+    let spans = build_spans(&run);
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans[0].expected_text, "AB");
+    assert_eq!(spans[1].expected_text, "C");
+}
 
-    fn saved(doc: &Document) -> Vec<u8> {
-        let mut out = Vec::new();
-        doc.clone().save_to(&mut out).expect("fixture saves");
-        out
-    }
+// -------------------------------------------------------------------------------------
+// Astra read of 0.2.1, 2026-10-11: findings 2, 3, 10, 11, 12 (inspection side)
+// -------------------------------------------------------------------------------------
 
-    #[test]
-    fn editable_island_serializes_additive_fields_without_changing_existing_names() {
-        let graph = inspect(&build_pdf(b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET"));
-        let island = &graph.islands[0];
-        assert!(island.editable);
-        assert_eq!(island.edit_blocker, None);
-        assert!(island.substitution_editable);
-        let layout = island.layout.expect("layout captured");
-        assert_eq!(layout.axis, (1.0, 0.0));
-        assert_eq!(layout.font_size, 12.0);
+/// One Identity-H page: `/W` entries `(cid, width)` and the given CMap body, showing `hex`.
+fn cid_page(cmap_body: &str, cids: &[u32], hex: &str) -> Document {
+    let widths: Vec<(u32, i64)> = cids.iter().map(|cid| (*cid, 500)).collect();
+    let body = cmap_body.to_string();
+    let content = format!("BT /F1 12 Tf 72 700 Td <{hex}> Tj ET");
+    crate::test_fixtures::custom_page_pdf(
+        |d| {
+            vec![(
+                "F1",
+                crate::test_fixtures::identity_h_font_with_cmap(
+                    d,
+                    &widths,
+                    crate::test_fixtures::raw_to_unicode_cmap(&body),
+                ),
+            )]
+        },
+        &[content.as_bytes()],
+        false,
+    )
+}
 
-        let json = serde_json::to_value(island).expect("serializes");
-        assert_eq!(json["editable"], true);
-        assert_eq!(json["rejection"], serde_json::Value::Null);
-        assert_eq!(json["editBlocker"], serde_json::Value::Null);
-        assert_eq!(json["substitutionEditable"], true);
-        assert!(json.get("layout").is_none(), "layout is not on the wire");
-    }
+#[test]
+fn finding2_array_form_bfrange_maps_each_code_to_its_own_destination() {
+    // `<0001> <0003> [<0041> <005A> <0042>]` is A, Z, B. The old reader took the first
+    // destination as a scalar start and invented A, B, C.
+    let doc = cid_page(
+        "1 beginbfrange\n<0001> <0003> [<0041> <005A> <0042>]\nendbfrange",
+        &[1, 2, 3],
+        "000100020003",
+    );
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "AZB");
+    assert!(island.editable, "{:?}", island.edit_blocker);
+}
 
-    #[test]
-    fn embedded_symbolic_font_without_encoding_is_not_editable() {
-        // A subset font with a built-in encoding and no /Encoding, no ToUnicode (TeX math fonts):
-        // the engine would decode its codes as StandardEncoding, which the file does not say.
-        let doc = custom_page_pdf(
-            |d| vec![("F1", subset_type1_font(d, 65, &[500, 600], None, None))],
-            &[b"BT /F1 12 Tf 72 700 Td (AB) Tj ET"],
-            false,
-        );
-        let graph = inspect(&doc);
-        let island = &graph.islands[0];
-        assert_eq!(island.text, "AB");
-        assert!(!island.quads.is_empty(), "still a real, selectable island");
-        assert!(!island.editable);
-        assert_eq!(
-            island.edit_blocker,
-            Some(PdfEditBlocker::NoReversibleEncoding)
-        );
-        assert!(matches!(
-            island.rejection,
-            Some(PdfEditError::UnsupportedEncoding)
-        ));
-        assert!(island.substitution_editable);
+#[test]
+fn finding2_array_shorter_than_its_range_maps_only_what_is_listed() {
+    let doc = cid_page(
+        "1 beginbfrange\n<0001> <0003> [<0041>]\nendbfrange",
+        &[1, 2, 3],
+        "000100020003",
+    );
+    let island = &inspect(&doc).islands[0];
+    // Codes 2 and 3 are unmapped (never B and C), so the island cannot be edited at all.
+    assert_eq!(island.text, "A");
+    assert!(!island.editable);
+    assert_eq!(island.edit_blocker, Some(PdfEditBlocker::UnmappedGlyphs));
+}
 
-        let json = serde_json::to_value(island).expect("serializes");
-        assert_eq!(json["editBlocker"], "no_reversible_encoding");
-        assert_eq!(json["rejection"]["code"], "unsupported_encoding");
-    }
+#[test]
+fn finding2_scalar_bfrange_still_increments_and_a_bad_form_makes_the_font_non_editable() {
+    let doc = cid_page(
+        "1 beginbfrange\n<0001> <0003> <0041>\nendbfrange",
+        &[1, 2, 3],
+        "000100020003",
+    );
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "ABC");
+    assert!(island.editable, "{:?}", island.edit_blocker);
 
-    #[test]
-    fn encoding_dictionary_the_library_cannot_read_is_refused() {
-        // No /Type: the PDF library silently falls back to StandardEncoding for this dictionary.
-        let encoding = differences_encoding(
-            None,
-            false,
-            vec![Object::Integer(65), Object::Name(b"A".to_vec())],
-        );
-        let doc = custom_page_pdf(
-            |d| vec![("F1", subset_type1_font(d, 65, &[500], Some(encoding), None))],
-            &[b"BT /F1 12 Tf 72 700 Td (A) Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert!(!island.editable);
-        assert_eq!(
-            island.edit_blocker,
-            Some(PdfEditBlocker::NoReversibleEncoding)
-        );
-    }
-
-    #[test]
-    fn differences_without_base_encoding_define_only_the_listed_codes() {
-        let encoding = differences_encoding(
-            None,
-            true,
-            vec![
-                Object::Integer(65),
-                Object::Name(b"A".to_vec()),
-                Object::Name(b"B".to_vec()),
-            ],
-        );
-        // Widths exist for 65..=67, but only 65 and 66 are in /Differences.
-        let doc = custom_page_pdf(
-            |d| {
-                vec![(
-                    "F1",
-                    subset_type1_font(d, 65, &[500, 600, 700], Some(encoding), None),
-                )]
-            },
-            &[b"BT /F1 12 Tf 72 700 Td (AB) Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert!(island.editable, "{:?}", island.edit_blocker);
-        assert_eq!(island.edit_blocker, None);
-
-        #[cfg(feature = "edit")]
-        {
-            let page_id = *doc.get_pages().get(&1).expect("page");
-            assert_eq!(
-                encode_for_font(&doc, page_id, "F1", "BA")
-                    .ok()
-                    .map(|r| r.bytes),
-                Some(vec![66, 65])
-            );
-            // 'C' decodes (Standard base) at 67 and has a width, but the file does not define it.
-            assert!(matches!(
-                encode_for_font(&doc, page_id, "F1", "ABC"),
-                Err(ReencodeFailure::MissingGlyphs(chars)) if chars == vec!['C']
-            ));
-        }
-    }
-
-    #[test]
-    fn simple_font_with_only_a_to_unicode_cmap_is_editable() {
-        let cmap = strict_to_unicode_cmap(&[(1, 'H'), (2, 'i')]);
-        let doc = custom_page_pdf(
-            |d| {
-                vec![(
-                    "F1",
-                    subset_type1_font(d, 1, &[600, 300], None, Some(&cmap)),
-                )]
-            },
-            &[b"BT /F1 12 Tf 72 700 Td <0102> Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "Hi");
-        assert!(island.editable, "{:?}", island.edit_blocker);
-    }
-
-    #[test]
-    fn kerned_tj_island_spans_several_operands_and_is_editable() {
-        let graph = inspect(&build_pdf(b"BT /F1 12 Tf 72 700 Td [(Hel) -20 (lo)] TJ ET"));
-        let island = &graph.islands[0];
-        assert_eq!(island.text, "Hello");
-        assert_eq!(island.locator.spans.len(), 2);
-        assert!(island.editable, "{:?}", island.edit_blocker);
-    }
-
-    #[test]
-    fn mixed_fonts_or_sizes_in_one_island_are_not_editable() {
-        let two_fonts = custom_page_pdf(
-            |d| vec![("F1", helvetica_font(d)), ("F2", helvetica_font(d))],
-            &[b"BT /F1 12 Tf 72 700 Td (Hi) Tj /F2 12 Tf (Yo) Tj ET"],
-            false,
-        );
-        let island = &inspect(&two_fonts).islands[0];
-        assert_eq!(island.text, "HiYo");
-        assert!(!island.editable);
-        assert_eq!(island.edit_blocker, Some(PdfEditBlocker::MixedTextState));
-
-        let two_sizes = build_pdf(b"BT /F1 12 Tf 72 700 Td (Hi) Tj /F1 14 Tf (Yo) Tj ET");
-        let island = &inspect(&two_sizes).islands[0];
-        assert_eq!(island.text, "HiYo");
-        assert_eq!(island.edit_blocker, Some(PdfEditBlocker::MixedTextState));
-    }
-
-    #[test]
-    fn unmapped_glyph_blocks_editing_instead_of_being_dropped_silently() {
-        // CID 2 has a width but no ToUnicode entry: the island text would omit it.
-        let doc = custom_page_pdf(
-            |d| vec![("F1", identity_h_font(d, &[(1, 600), (2, 300)], &[(1, 'H')]))],
-            &[b"BT /F1 12 Tf 72 700 Td <00010002> Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "H");
-        assert!(!island.editable);
-        assert_eq!(island.edit_blocker, Some(PdfEditBlocker::UnmappedGlyphs));
-    }
-
-    #[test]
-    fn identity_h_font_with_to_unicode_and_widths_is_editable_with_two_byte_codes() {
-        let doc = custom_page_pdf(
-            |d| {
-                vec![(
-                    "F1",
-                    identity_h_font(d, &[(1, 600), (2, 300)], &[(1, 'H'), (2, 'i')]),
-                )]
-            },
-            &[b"BT /F1 12 Tf 72 700 Td <00010002> Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "Hi");
-        assert!(island.editable, "{:?}", island.edit_blocker);
-
-        #[cfg(feature = "edit")]
-        {
-            let page_id = *doc.get_pages().get(&1).expect("page");
-            assert_eq!(
-                encode_for_font(&doc, page_id, "F1", "iH")
-                    .ok()
-                    .map(|r| r.bytes),
-                Some(vec![0, 2, 0, 1])
-            );
-        }
-    }
-
-    #[test]
-    fn type3_font_island_is_rejected_with_a_typed_blocker() {
-        let doc = custom_page_pdf(
-            |d| {
-                vec![(
-                    "F1",
-                    d.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type3" }),
-                )]
-            },
-            &[b"BT /F1 12 Tf 72 700 Td (Hi) Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert!(!island.editable);
-        assert_eq!(
-            island.edit_blocker,
-            Some(PdfEditBlocker::UnsupportedFontType)
-        );
-        assert!(!island.substitution_editable);
-    }
-
-    #[test]
-    fn contents_as_indirect_array_is_walked_with_text_state_carried_across_streams() {
-        // `uscis-i9.pdf`: `/Contents 1636 0 R` is an array of eight streams, and `Tf` lives in an
-        // earlier stream than the string it selects.
-        let doc = custom_page_pdf(
-            |d| vec![("F1", helvetica_font(d))],
-            &[b"BT /F1 12 Tf 72 700 Td ", b"(Hello) Tj ET"],
-            true,
-        );
-        let page_dict = doc
-            .get_object(*doc.get_pages().get(&1).expect("page"))
-            .expect("page object")
-            .as_dict()
-            .expect("page dict")
-            .clone();
-        assert!(matches!(
-            page_dict.get(b"Contents"),
-            Ok(Object::Reference(_))
-        ));
-
-        let graph = page_graph_from_bytes(&saved(&doc), 1).expect("indirect /Contents array");
-        let island = &graph.islands[0];
-        assert_eq!(island.text, "Hello");
-        assert_eq!(island.locator.spans[0].contents_index, 1);
-        assert!(island.editable, "{:?}", island.edit_blocker);
-    }
-
-    #[test]
-    fn build_spans_merges_contiguous_glyphs_and_splits_on_gap() {
-        let addr_a = super::SourceAddress {
-            stream_ref: (1, 0),
-            contents_index: 0,
-            operator_index: 0,
-            operand_index: 0,
-        };
-        let make_glyph = |unicode: &str, glyph_start: u32, glyph_end: u32| PositionedGlyph {
-            page: 1,
-            unicode: unicode.to_string(),
-            cid: unicode.as_bytes().first().copied().unwrap_or(0) as u32,
-            origin: (0.0, 0.0),
-            quad: [0.0; 8],
-            source: addr_a.with_glyph((glyph_start, glyph_end)),
-            font_id: "F1".to_string(),
-            font_size: 12.0,
-            pen_advance: 6.0,
-            text_matrix: Matrix::IDENTITY,
-            ctm: Matrix::IDENTITY,
-            writing_direction: WritingDirection::LeftToRight,
-            paint: PaintState {
-                render_mode: TextRenderMode::Fill,
-                fill_color: None,
-                stroke_color: None,
-            },
-        };
-        let run = vec![
-            make_glyph("A", 0, 1),
-            make_glyph("B", 1, 2),
-            make_glyph("C", 5, 6),
-        ];
-        let spans = build_spans(&run);
-        assert_eq!(spans.len(), 2);
-        assert_eq!(spans[0].expected_text, "AB");
-        assert_eq!(spans[1].expected_text, "C");
-    }
-
-    // -------------------------------------------------------------------------------------
-    // Astra read of 0.2.1, 2026-10-11: findings 2, 3, 10, 11, 12 (inspection side)
-    // -------------------------------------------------------------------------------------
-
-    /// One Identity-H page: `/W` entries `(cid, width)` and the given CMap body, showing `hex`.
-    fn cid_page(cmap_body: &str, cids: &[u32], hex: &str) -> Document {
-        let widths: Vec<(u32, i64)> = cids.iter().map(|cid| (*cid, 500)).collect();
-        let body = cmap_body.to_string();
-        let content = format!("BT /F1 12 Tf 72 700 Td <{hex}> Tj ET");
-        crate::test_fixtures::custom_page_pdf(
-            |d| {
-                vec![(
-                    "F1",
-                    crate::test_fixtures::identity_h_font_with_cmap(
-                        d,
-                        &widths,
-                        crate::test_fixtures::raw_to_unicode_cmap(&body),
-                    ),
-                )]
-            },
-            &[content.as_bytes()],
-            false,
-        )
-    }
-
-    #[test]
-    fn finding2_array_form_bfrange_maps_each_code_to_its_own_destination() {
-        // `<0001> <0003> [<0041> <005A> <0042>]` is A, Z, B. The old reader took the first
-        // destination as a scalar start and invented A, B, C.
-        let doc = cid_page(
-            "1 beginbfrange\n<0001> <0003> [<0041> <005A> <0042>]\nendbfrange",
-            &[1, 2, 3],
-            "000100020003",
-        );
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "AZB");
-        assert!(island.editable, "{:?}", island.edit_blocker);
-    }
-
-    #[test]
-    fn finding2_array_shorter_than_its_range_maps_only_what_is_listed() {
-        let doc = cid_page(
-            "1 beginbfrange\n<0001> <0003> [<0041>]\nendbfrange",
-            &[1, 2, 3],
-            "000100020003",
-        );
-        let island = &inspect(&doc).islands[0];
-        // Codes 2 and 3 are unmapped (never B and C), so the island cannot be edited at all.
-        assert_eq!(island.text, "A");
-        assert!(!island.editable);
-        assert_eq!(island.edit_blocker, Some(PdfEditBlocker::UnmappedGlyphs));
-    }
-
-    #[test]
-    fn finding2_scalar_bfrange_still_increments_and_a_bad_form_makes_the_font_non_editable() {
-        let doc = cid_page(
-            "1 beginbfrange\n<0001> <0003> <0041>\nendbfrange",
-            &[1, 2, 3],
-            "000100020003",
-        );
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "ABC");
-        assert!(island.editable, "{:?}", island.edit_blocker);
-
-        // Unbalanced array: the table is not exact, so the font is not reversibly encoded even
-        // though a bfchar before it maps every code on the page.
-        let doc = cid_page(
-            "3 beginbfchar\n<0001> <0041>\n<0002> <0042>\n<0003> <0043>\nendbfchar\n\
+    // Unbalanced array: the table is not exact, so the font is not reversibly encoded even
+    // though a bfchar before it maps every code on the page.
+    let doc = cid_page(
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0042>\n<0003> <0043>\nendbfchar\n\
              1 beginbfrange\n<0004> <0005> [<0044>\nendbfrange",
         &[1, 2, 3],
         "000100020003",
@@ -1234,8 +1232,7 @@ fn a_malformed_w_entry_makes_the_widths_incomplete() {
         Object::Integer(4),
         Object::Integer(600),
     ]);
-    let (_, widths, complete, _) =
-        parse_cid_widths_within(&doc, &font, MAX_CID_WIDTH_ASSIGNMENTS);
+    let (_, widths, complete, _) = parse_cid_widths_within(&doc, &font, MAX_CID_WIDTH_ASSIGNMENTS);
     assert!(!complete);
     assert_eq!(widths.get(&1), Some(&500.0));
     assert!(!widths.contains_key(&3));
@@ -1349,467 +1346,466 @@ fn finding3_q_restores_the_text_state_parameters_but_not_the_text_matrix() {
         b"BT /F1 10 Tf 2 Tc 3 Tw 50 Tz 14 TL 5 Ts 1 Tr ET \
           q BT /F2 20 Tf 9 Tc 8 Tw 100 Tz 7 TL 1 Ts 0 Tr ET Q \
           BT 72 700 Td T* (C) Tj ET",
+    );
+    let graph = inspect(&doc);
+    let island = graph
+        .islands
+        .iter()
+        .find(|island| !island.text.is_empty())
+        .expect("a decoded island");
+    assert_eq!(island.appearance.font_id, "F1", "Q restores Tf's font");
+    assert_eq!(island.text, "C", "decoded through F1, not F2 (67 -> Z)");
+    let layout = island.layout.expect("layout");
+    assert_eq!(layout.font_size, 10.0);
+    assert_eq!(layout.char_spacing, 2.0);
+    assert_eq!(layout.word_spacing, 3.0);
+    assert_eq!(layout.horizontal_scale, 0.5);
+    // T* moves down by the restored TL (14), not the inner one (7).
+    assert_eq!(island.baseline[1], 686.0);
+    // Ts 5 lifts the glyph box: bottom edge = 686 - 0.25 * 10 + 5.
+    assert!((island.quads[0][1] - (686.0 - 2.5 + 5.0)).abs() < 1e-9);
+
+    // The text matrix is not part of the graphics state: the pen carries on past the Q.
+    let doc = gs_font_doc(b"BT /F1 10 Tf 72 700 Td (A) Tj q (B) Tj Q (C) Tj ET");
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "ABC");
+    let lefts: Vec<f64> = island.quads.iter().map(|quad| quad[0]).collect();
+    assert_eq!(lefts, vec![72.0, 77.0, 82.0]);
+}
+
+#[test]
+fn finding3_an_unmatched_q_is_ignored_and_a_font_set_inside_q_does_not_leak() {
+    // Code 67 is C in F1 and Z in F2. The Q at the very start has nothing to restore.
+    let doc = gs_font_doc(
+        b"Q BT /F1 10 Tf 72 700 Td (A) Tj ET q BT /F2 10 Tf ET Q BT 82 700 Td (C) Tj ET",
+    );
+    let graph = inspect(&doc);
+    assert!(graph.islands.iter().any(|island| island.text.contains('C')));
+    assert!(graph
+        .islands
+        .iter()
+        .all(|island| !island.text.contains('Z')));
+}
+
+#[test]
+fn graphics_state_nesting_beyond_the_cap_is_malformed_content_not_an_unbounded_stack() {
+    let deep = "q ".repeat(MAX_GRAPHICS_STATE_DEPTH + 1);
+    let doc = build_pdf(deep.as_bytes());
+    assert!(matches!(
+        walk_page_graph(&doc, "test-sha", 1),
+        Err(PdfEditError::MalformedContent)
+    ));
+
+    // Balanced, and well past anything a producer writes, still walks.
+    let mut content = "q ".repeat(1_000).into_bytes();
+    content.extend_from_slice(b"BT /F1 12 Tf 72 700 Td (Hi) Tj ET ");
+    content.extend_from_slice("Q ".repeat(1_000).as_bytes());
+    let graph = inspect(&build_pdf(&content));
+    assert_eq!(graph.islands[0].text, "Hi");
+}
+
+#[test]
+fn finding4_word_spacing_applies_to_code_32_whatever_it_decodes_to() {
+    // Code 32 is the letter x here. Tw 10 moves the pen 10 pt past it, so the island is
+    // 5 + (5 + 10) + 5 = 25 pt wide (the old reader said 15), and the jump is not a gap.
+    let doc = custom_page_pdf(
+        |d| vec![("F1", crate::test_fixtures::code_32_letter_font(d))],
+        &[b"BT /F1 10 Tf 10 Tw 72 700 Td (a b) Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "axb");
+    assert!((extent(island) - 25.0).abs() < 1e-9, "{}", extent(island));
+    assert!(island.gaps.is_empty(), "the Tw jump is not a word gap");
+    assert!(island.editable, "{:?}", island.edit_blocker);
+    let flags: Vec<bool> = island.run.iter().map(|item| item.word_space).collect();
+    assert_eq!(flags, vec![false, true, false]);
+}
+
+#[test]
+fn finding4_a_space_reached_through_another_code_takes_no_word_spacing() {
+    // The space is code 5. Tw applies to code 32 only, so the island is 5 + 2.5 + 5 = 12.5 pt
+    // (the old reader added Tw because the character was a space).
+    let doc = custom_page_pdf(
+        |d| vec![("F1", crate::test_fixtures::code_5_space_font(d))],
+        &[b"BT /F1 10 Tf 10 Tw 72 700 Td <610562> Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "a b");
+    assert!((extent(island) - 12.5).abs() < 1e-9, "{}", extent(island));
+    assert!(island.run.iter().all(|item| !item.word_space));
+}
+
+#[test]
+fn finding4_multi_byte_codes_never_take_word_spacing() {
+    // CID 32 maps to a space in an Identity-H font; Tw is for single-byte code 32 only.
+    let doc = custom_page_pdf(
+        |d| {
+            vec![(
+                "F1",
+                identity_h_font(
+                    d,
+                    &[(1, 500), (32, 250), (2, 500)],
+                    &[(1, 'A'), (32, ' '), (2, 'B')],
+                ),
+            )]
+        },
+        &[b"BT /F1 10 Tf 10 Tw 72 700 Td <000100200002> Tj ET"],
+        false,
+    );
+    let island = &inspect(&doc).islands[0];
+    assert_eq!(island.text, "A B");
+    assert!((extent(island) - 12.5).abs() < 1e-9, "{}", extent(island));
+}
+
+#[test]
+fn finding4_single_byte_code_32_still_takes_word_spacing_when_it_is_a_space() {
+    let graph = inspect(&build_pdf(b"BT /F1 10 Tf 10 Tw 72 700 Td (a b) Tj ET"));
+    let island = &graph.islands[0];
+    assert_eq!(island.text, "a b");
+    // a 5.56 + space 2.78 + Tw 10 + b 5.56 (Helvetica: 556, 278, 556).
+    assert!((extent(island) - (5.56 + 2.78 + 10.0 + 5.56)).abs() < 1e-9);
+    assert!(island.run[1].word_space);
+}
+
+#[cfg(feature = "edit")]
+#[test]
+fn finding4_encoded_runs_charge_word_spacing_by_code() {
+    let doc = custom_page_pdf(
+        |d| vec![("F1", crate::test_fixtures::code_32_letter_font(d))],
+        &[b"BT /F1 10 Tf 72 700 Td (aab) Tj ET"],
+        false,
+    );
+    let page_id = *doc.get_pages().get(&1).expect("page");
+    let run = encode_for_font(&doc, page_id, "F1", "axb")
+        .ok()
+        .expect("encodes");
+    assert_eq!(run.bytes, vec![97, 32, 98]);
+    assert!(!run.word_space_at(0) && run.word_space_at(1) && !run.word_space_at(2));
+    assert!(!run.ends_with_word_space());
+    // widths 15 + Tc 0 + Tw 10 after the middle code; nothing after the last glyph.
+    assert!((run.advance(10.0, 0.0, 10.0, 1.0) - 25.0).abs() < 1e-9);
+    let lone = encode_for_font(&doc, page_id, "F1", "x")
+        .ok()
+        .expect("encodes");
+    assert!(lone.ends_with_word_space());
+}
+
+#[test]
+fn finding2_the_resource_fingerprint_reads_inherited_resources_and_notices_a_hidden_font() {
+    let doc =
+        crate::test_fixtures::inherited_resources_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
+    let before = resource_fingerprint(&doc).expect("fingerprint");
+    let names: Vec<(&[u8], &[u8])> = before[&1]
+        .keys()
+        .map(|(category, name)| (category.as_slice(), name.as_slice()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![(&b"Font"[..], &b"F1"[..]), (&b"XObject"[..], &b"Im1"[..])]
+    );
+    assert!(resources_preserved(&before, &before));
+
+    // What the old composer wrote: page-local resources holding only the new font.
+    let mut hidden = doc.clone();
+    let page_id = *hidden.get_pages().get(&1).expect("page");
+    let font = *hidden
+        .objects
+        .keys()
+        .next()
+        .expect("an object to point the new font at");
+    if let Ok(Object::Dictionary(page)) = hidden.get_object_mut(page_id) {
+        page.set(
+            "Resources",
+            dictionary! { "Font" => dictionary! { "VREdit1" => font } },
         );
-        let graph = inspect(&doc);
-        let island = graph
-            .islands
-            .iter()
-            .find(|island| !island.text.is_empty())
-            .expect("a decoded island");
-        assert_eq!(island.appearance.font_id, "F1", "Q restores Tf's font");
-        assert_eq!(island.text, "C", "decoded through F1, not F2 (67 -> Z)");
-        let layout = island.layout.expect("layout");
-        assert_eq!(layout.font_size, 10.0);
-        assert_eq!(layout.char_spacing, 2.0);
-        assert_eq!(layout.word_spacing, 3.0);
-        assert_eq!(layout.horizontal_scale, 0.5);
-        // T* moves down by the restored TL (14), not the inner one (7).
-        assert_eq!(island.baseline[1], 686.0);
-        // Ts 5 lifts the glyph box: bottom edge = 686 - 0.25 * 10 + 5.
-        assert!((island.quads[0][1] - (686.0 - 2.5 + 5.0)).abs() < 1e-9);
-
-        // The text matrix is not part of the graphics state: the pen carries on past the Q.
-        let doc = gs_font_doc(b"BT /F1 10 Tf 72 700 Td (A) Tj q (B) Tj Q (C) Tj ET");
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "ABC");
-        let lefts: Vec<f64> = island.quads.iter().map(|quad| quad[0]).collect();
-        assert_eq!(lefts, vec![72.0, 77.0, 82.0]);
     }
+    assert!(!resources_preserved(
+        &before,
+        &resource_fingerprint(&hidden).expect("fingerprint")
+    ));
 
-    #[test]
-    fn finding3_an_unmatched_q_is_ignored_and_a_font_set_inside_q_does_not_leak() {
-        // Code 67 is C in F1 and Z in F2. The Q at the very start has nothing to restore.
-        let doc = gs_font_doc(
-            b"Q BT /F1 10 Tf 72 700 Td (A) Tj ET q BT /F2 10 Tf ET Q BT 82 700 Td (C) Tj ET",
-        );
-        let graph = inspect(&doc);
-        assert!(graph.islands.iter().any(|island| island.text.contains('C')));
-        assert!(graph
-            .islands
-            .iter()
-            .all(|island| !island.text.contains('Z')));
-    }
-
-    #[test]
-    fn graphics_state_nesting_beyond_the_cap_is_malformed_content_not_an_unbounded_stack() {
-        let deep = "q ".repeat(MAX_GRAPHICS_STATE_DEPTH + 1);
-        let doc = build_pdf(deep.as_bytes());
-        assert!(matches!(
-            walk_page_graph(&doc, "test-sha", 1),
-            Err(PdfEditError::MalformedContent)
-        ));
-
-        // Balanced, and well past anything a producer writes, still walks.
-        let mut content = "q ".repeat(1_000).into_bytes();
-        content.extend_from_slice(b"BT /F1 12 Tf 72 700 Td (Hi) Tj ET ");
-        content.extend_from_slice("Q ".repeat(1_000).as_bytes());
-        let graph = inspect(&build_pdf(&content));
-        assert_eq!(graph.islands[0].text, "Hi");
-    }
-
-    #[test]
-    fn finding4_word_spacing_applies_to_code_32_whatever_it_decodes_to() {
-        // Code 32 is the letter x here. Tw 10 moves the pen 10 pt past it, so the island is
-        // 5 + (5 + 10) + 5 = 25 pt wide (the old reader said 15), and the jump is not a gap.
-        let doc = custom_page_pdf(
-            |d| vec![("F1", crate::test_fixtures::code_32_letter_font(d))],
-            &[b"BT /F1 10 Tf 10 Tw 72 700 Td (a b) Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "axb");
-        assert!((extent(island) - 25.0).abs() < 1e-9, "{}", extent(island));
-        assert!(island.gaps.is_empty(), "the Tw jump is not a word gap");
-        assert!(island.editable, "{:?}", island.edit_blocker);
-        let flags: Vec<bool> = island.run.iter().map(|item| item.word_space).collect();
-        assert_eq!(flags, vec![false, true, false]);
-    }
-
-    #[test]
-    fn finding4_a_space_reached_through_another_code_takes_no_word_spacing() {
-        // The space is code 5. Tw applies to code 32 only, so the island is 5 + 2.5 + 5 = 12.5 pt
-        // (the old reader added Tw because the character was a space).
-        let doc = custom_page_pdf(
-            |d| vec![("F1", crate::test_fixtures::code_5_space_font(d))],
-            &[b"BT /F1 10 Tf 10 Tw 72 700 Td <610562> Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "a b");
-        assert!((extent(island) - 12.5).abs() < 1e-9, "{}", extent(island));
-        assert!(island.run.iter().all(|item| !item.word_space));
-    }
-
-    #[test]
-    fn finding4_multi_byte_codes_never_take_word_spacing() {
-        // CID 32 maps to a space in an Identity-H font; Tw is for single-byte code 32 only.
-        let doc = custom_page_pdf(
-            |d| {
-                vec![(
-                    "F1",
-                    identity_h_font(
-                        d,
-                        &[(1, 500), (32, 250), (2, 500)],
-                        &[(1, 'A'), (32, ' '), (2, 'B')],
-                    ),
-                )]
-            },
-            &[b"BT /F1 10 Tf 10 Tw 72 700 Td <000100200002> Tj ET"],
-            false,
-        );
-        let island = &inspect(&doc).islands[0];
-        assert_eq!(island.text, "A B");
-        assert!((extent(island) - 12.5).abs() < 1e-9, "{}", extent(island));
-    }
-
-    #[test]
-    fn finding4_single_byte_code_32_still_takes_word_spacing_when_it_is_a_space() {
-        let graph = inspect(&build_pdf(b"BT /F1 10 Tf 10 Tw 72 700 Td (a b) Tj ET"));
-        let island = &graph.islands[0];
-        assert_eq!(island.text, "a b");
-        // a 5.56 + space 2.78 + Tw 10 + b 5.56 (Helvetica: 556, 278, 556).
-        assert!((extent(island) - (5.56 + 2.78 + 10.0 + 5.56)).abs() < 1e-9);
-        assert!(island.run[1].word_space);
-    }
-
-    #[cfg(feature = "edit")]
-    #[test]
-    fn finding4_encoded_runs_charge_word_spacing_by_code() {
-        let doc = custom_page_pdf(
-            |d| vec![("F1", crate::test_fixtures::code_32_letter_font(d))],
-            &[b"BT /F1 10 Tf 72 700 Td (aab) Tj ET"],
-            false,
-        );
-        let page_id = *doc.get_pages().get(&1).expect("page");
-        let run = encode_for_font(&doc, page_id, "F1", "axb")
-            .ok()
-            .expect("encodes");
-        assert_eq!(run.bytes, vec![97, 32, 98]);
-        assert!(!run.word_space_at(0) && run.word_space_at(1) && !run.word_space_at(2));
-        assert!(!run.ends_with_word_space());
-        // widths 15 + Tc 0 + Tw 10 after the middle code; nothing after the last glyph.
-        assert!((run.advance(10.0, 0.0, 10.0, 1.0) - 25.0).abs() < 1e-9);
-        let lone = encode_for_font(&doc, page_id, "F1", "x")
-            .ok()
-            .expect("encodes");
-        assert!(lone.ends_with_word_space());
-    }
-
-    #[test]
-    fn finding2_the_resource_fingerprint_reads_inherited_resources_and_notices_a_hidden_font() {
-        let doc = crate::test_fixtures::inherited_resources_pdf(
-            b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET",
-        );
-        let before = resource_fingerprint(&doc).expect("fingerprint");
-        let names: Vec<(&[u8], &[u8])> = before[&1]
-            .keys()
-            .map(|(category, name)| (category.as_slice(), name.as_slice()))
-            .collect();
-        assert_eq!(
-            names,
-            vec![(&b"Font"[..], &b"F1"[..]), (&b"XObject"[..], &b"Im1"[..])]
-        );
-        assert!(resources_preserved(&before, &before));
-
-        // What the old composer wrote: page-local resources holding only the new font.
-        let mut hidden = doc.clone();
-        let page_id = *hidden.get_pages().get(&1).expect("page");
-        let font = *hidden
-            .objects
-            .keys()
-            .next()
-            .expect("an object to point the new font at");
-        if let Ok(Object::Dictionary(page)) = hidden.get_object_mut(page_id) {
-            page.set(
-                "Resources",
-                dictionary! { "Font" => dictionary! { "VREdit1" => font } },
-            );
-        }
-        assert!(!resources_preserved(
-            &before,
-            &resource_fingerprint(&hidden).expect("fingerprint")
-        ));
-
-        // Adding a font next to the inherited ones is fine.
-        let mut added = doc.clone();
-        let page_id = *added.get_pages().get(&1).expect("page");
-        let pages_resources = {
-            let parent = added
-                .get_object(page_id)
-                .expect("page")
-                .as_dict()
-                .expect("dict")
-                .get(b"Parent")
-                .expect("parent")
-                .as_reference()
-                .expect("reference");
-            added
-                .get_object(parent)
-                .expect("pages")
-                .as_dict()
-                .expect("dict")
-                .get(b"Resources")
-                .expect("resources")
-                .as_dict()
-                .expect("dict")
-                .clone()
-        };
-        let mut resources = pages_resources;
-        let mut fonts = resources
-            .get(b"Font")
-            .expect("fonts")
+    // Adding a font next to the inherited ones is fine.
+    let mut added = doc.clone();
+    let page_id = *added.get_pages().get(&1).expect("page");
+    let pages_resources = {
+        let parent = added
+            .get_object(page_id)
+            .expect("page")
             .as_dict()
             .expect("dict")
-            .clone();
-        fonts.set("VREdit1", font);
-        resources.set("Font", Object::Dictionary(fonts));
-        if let Ok(Object::Dictionary(page)) = added.get_object_mut(page_id) {
-            page.set("Resources", Object::Dictionary(resources));
-        }
-        assert!(resources_preserved(
-            &before,
-            &resource_fingerprint(&added).expect("fingerprint")
-        ));
+            .get(b"Parent")
+            .expect("parent")
+            .as_reference()
+            .expect("reference");
+        added
+            .get_object(parent)
+            .expect("pages")
+            .as_dict()
+            .expect("dict")
+            .get(b"Resources")
+            .expect("resources")
+            .as_dict()
+            .expect("dict")
+            .clone()
+    };
+    let mut resources = pages_resources;
+    let mut fonts = resources
+        .get(b"Font")
+        .expect("fonts")
+        .as_dict()
+        .expect("dict")
+        .clone();
+    fonts.set("VREdit1", font);
+    resources.set("Font", Object::Dictionary(fonts));
+    if let Ok(Object::Dictionary(page)) = added.get_object_mut(page_id) {
+        page.set("Resources", Object::Dictionary(resources));
     }
+    assert!(resources_preserved(
+        &before,
+        &resource_fingerprint(&added).expect("fingerprint")
+    ));
+}
 
-    // -----------------------------------------------------------------------------------
-    // Fourth Astra read, 2026-10-11: findings 9, 10 and 11
-    // -----------------------------------------------------------------------------------
+// -----------------------------------------------------------------------------------
+// Fourth Astra read, 2026-10-11: findings 9, 10 and 11
+// -----------------------------------------------------------------------------------
 
-    #[test]
-    fn finding9_a_removed_glyphs_pen_number_reproduces_its_step_bit_for_bit() {
-        // Whole-number widths with Tc and Tw at zero (the usual case) come back as integers whose
-        // walker step equals the glyph's own advance exactly.
-        for (width, size) in [(667.0, 12.0), (722.0, 11.0), (278.0, 9.5), (556.0, 10.0)] {
-            let advance = width / 1000.0 * size;
-            let number = pen_adjustment(advance, size).expect("expressible");
-            assert_eq!(number, -width);
-            assert_eq!(-(number / 1000.0) * size, advance);
-        }
-        // A Tc folded into the advance is not a whole number but is still reproduced closely.
-        let advance = 556.0 / 1000.0 * 12.0 + 0.3;
-        let number = pen_adjustment(advance, 12.0).expect("expressible");
-        assert!((-(number / 1000.0) * 12.0 - advance).abs() < 1e-5);
-        // No font size, no way to say it.
-        assert_eq!(pen_adjustment(5.0, 0.0), None);
-        assert_eq!(pen_adjustment(f64::NAN, 12.0), None);
+#[test]
+fn finding9_a_removed_glyphs_pen_number_reproduces_its_step_bit_for_bit() {
+    // Whole-number widths with Tc and Tw at zero (the usual case) come back as integers whose
+    // walker step equals the glyph's own advance exactly.
+    for (width, size) in [(667.0, 12.0), (722.0, 11.0), (278.0, 9.5), (556.0, 10.0)] {
+        let advance = width / 1000.0 * size;
+        let number = pen_adjustment(advance, size).expect("expressible");
+        assert_eq!(number, -width);
+        assert_eq!(-(number / 1000.0) * size, advance);
     }
+    // A Tc folded into the advance is not a whole number but is still reproduced closely.
+    let advance = 556.0 / 1000.0 * 12.0 + 0.3;
+    let number = pen_adjustment(advance, 12.0).expect("expressible");
+    assert!((-(number / 1000.0) * 12.0 - advance).abs() < 1e-5);
+    // No font size, no way to say it.
+    assert_eq!(pen_adjustment(5.0, 0.0), None);
+    assert_eq!(pen_adjustment(f64::NAN, 12.0), None);
+}
 
-    /// The objects `Content::decode` built: each operation, each operand, and the items of every
-    /// array and dictionary operand.
-    fn objects_built(content: &Content) -> usize {
-        fn count(object: &Object) -> usize {
-            match object {
-                Object::Array(items) => 1 + items.iter().map(count).sum::<usize>(),
-                Object::Dictionary(dict) => 1 + dict.iter().map(|(_, v)| count(v)).sum::<usize>(),
-                _ => 1,
-            }
+/// The objects `Content::decode` built: each operation, each operand, and the items of every
+/// array and dictionary operand.
+fn objects_built(content: &Content) -> usize {
+    fn count(object: &Object) -> usize {
+        match object {
+            Object::Array(items) => 1 + items.iter().map(count).sum::<usize>(),
+            Object::Dictionary(dict) => 1 + dict.iter().map(|(_, v)| count(v)).sum::<usize>(),
+            _ => 1,
         }
-        content
-            .operations
-            .iter()
-            .map(|op| 1 + op.operands.iter().map(count).sum::<usize>())
-            .sum()
     }
+    content
+        .operations
+        .iter()
+        .map(|op| 1 + op.operands.iter().map(count).sum::<usize>())
+        .sum()
+}
 
-    #[test]
-    fn finding14_the_parser_never_builds_more_objects_than_it_has_bytes() {
-        // The charge is one token per byte, so it is only sound if no input makes the parser build
-        // more objects than bytes. These parse, and the count is checked.
-        let parses: [&[u8]; 6] = [
-            b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
-            b"[(a)(b)(c)]TJ",
-            b"q q q Q Q Q",
-            b"/A/B/C gs",
-            b"<< /MCID 0 >> BDC EMC",
-            b"(x)'(y)'",
-        ];
-        for sample in parses {
-            let parsed = Content::decode(sample).expect("parses");
-            let objects = objects_built(&parsed);
+#[test]
+fn finding14_the_parser_never_builds_more_objects_than_it_has_bytes() {
+    // The charge is one token per byte, so it is only sound if no input makes the parser build
+    // more objects than bytes. These parse, and the count is checked.
+    let parses: [&[u8]; 6] = [
+        b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET",
+        b"[(a)(b)(c)]TJ",
+        b"q q q Q Q Q",
+        b"/A/B/C gs",
+        b"<< /MCID 0 >> BDC EMC",
+        b"(x)'(y)'",
+    ];
+    for sample in parses {
+        let parsed = Content::decode(sample).expect("parses");
+        let objects = objects_built(&parsed);
+        assert!(
+            objects <= sample.len(),
+            "{:?}: {objects} objects from {} bytes",
+            String::from_utf8_lossy(sample),
+            sample.len()
+        );
+    }
+    // Operands and operators with no whitespace between them (the shape the old run-counting
+    // bound saw as one token), signs, nested containers and bare names. Whether the parser
+    // accepts each is the parser's business; what it builds, if anything, is counted.
+    let hostile: [&[u8]; 7] = [
+        b"0q0q0q0q0q0q0q0q",
+        b"-1q+2Q.5q-.5Q",
+        b"[0][0]Q[0][0]q",
+        b"[[0]]Q[[1]]q",
+        b"()()()()Tj",
+        b"/A/B/C/D/E/F",
+        b"<</A 0/B[1 2]>>BDC",
+    ];
+    for sample in hostile {
+        if let Ok(parsed) = Content::decode(sample) {
             assert!(
-                objects <= sample.len(),
-                "{:?}: {objects} objects from {} bytes",
-                String::from_utf8_lossy(sample),
-                sample.len()
+                objects_built(&parsed) <= sample.len(),
+                "{:?}",
+                String::from_utf8_lossy(sample)
             );
         }
-        // Operands and operators with no whitespace between them (the shape the old run-counting
-        // bound saw as one token), signs, nested containers and bare names. Whether the parser
-        // accepts each is the parser's business; what it builds, if anything, is counted.
-        let hostile: [&[u8]; 7] = [
-            b"0q0q0q0q0q0q0q0q",
-            b"-1q+2Q.5q-.5Q",
-            b"[0][0]Q[0][0]q",
-            b"[[0]]Q[[1]]q",
-            b"()()()()Tj",
-            b"/A/B/C/D/E/F",
-            b"<</A 0/B[1 2]>>BDC",
-        ];
-        for sample in hostile {
-            if let Ok(parsed) = Content::decode(sample) {
-                assert!(
-                    objects_built(&parsed) <= sample.len(),
-                    "{:?}",
-                    String::from_utf8_lossy(sample)
-                );
-            }
-        }
     }
+}
 
-    #[test]
-    fn finding14_adjacent_operands_and_operators_are_charged_by_the_byte_before_parsing() {
-        // `0q` repeated is an operand and an operator per two bytes with no whitespace: a count of
-        // runs of regular characters saw one run for the whole stream and let it through.
-        let units: [&[u8]; 5] = [b"0q", b"-1q", b"[0]Q", b"()Tj", b"/A/B"];
-        for unit in units {
-            let flood = unit.repeat(MAX_CONTENT_TOKENS_PER_PAGE / unit.len() + 1);
-            assert!(flood.len() > MAX_CONTENT_TOKENS_PER_PAGE);
-            for strict in [false, true] {
-                assert!(
-                    matches!(
-                        ContentBudget::new().parse(&flood, strict),
-                        Err(PdfEditError::MalformedContent)
-                    ),
-                    "{:?} strict={strict}",
-                    String::from_utf8_lossy(unit)
-                );
-            }
-        }
-        // Within the page, what is parsed is charged byte for byte, whatever the parser made of it.
-        let mut budget = ContentBudget::new();
-        let _ = budget.parse(&b"0q".repeat(10), false);
-        assert_eq!(budget.tokens, MAX_CONTENT_TOKENS_PER_PAGE - 20);
-    }
-
-    #[test]
-    fn finding10_the_content_budget_charges_every_listing_and_refuses_before_parsing() {
-        let mut budget = ContentBudget::new();
-        let flood = "1 ".repeat(MAX_CONTENT_TOKENS_PER_PAGE + 1);
-        assert!(matches!(
-            budget.parse(flood.as_bytes(), false),
-            Err(PdfEditError::MalformedContent)
-        ));
-
-        // The same stream, listed repeatedly, is charged each time.
-        let mut doc = Document::with_version("1.7");
-        let id = doc.add_object(Stream::new(
-            dictionary! {},
-            vec![b' '; MAX_PAGE_CONTENT_BYTES / 4 + 1],
-        ));
-        let mut budget = ContentBudget::new();
-        let mut decoded = 0;
-        while budget.decode_stream(&doc, id).is_ok() {
-            decoded += 1;
+#[test]
+fn finding14_adjacent_operands_and_operators_are_charged_by_the_byte_before_parsing() {
+    // `0q` repeated is an operand and an operator per two bytes with no whitespace: a count of
+    // runs of regular characters saw one run for the whole stream and let it through.
+    let units: [&[u8]; 5] = [b"0q", b"-1q", b"[0]Q", b"()Tj", b"/A/B"];
+    for unit in units {
+        let flood = unit.repeat(MAX_CONTENT_TOKENS_PER_PAGE / unit.len() + 1);
+        assert!(flood.len() > MAX_CONTENT_TOKENS_PER_PAGE);
+        for strict in [false, true] {
             assert!(
-                decoded <= 4,
-                "the page budget never lets a fifth listing through"
+                matches!(
+                    ContentBudget::new().parse(&flood, strict),
+                    Err(PdfEditError::MalformedContent)
+                ),
+                "{:?} strict={strict}",
+                String::from_utf8_lossy(unit)
             );
         }
-        assert_eq!(decoded, 3);
     }
+    // Within the page, what is parsed is charged byte for byte, whatever the parser made of it.
+    let mut budget = ContentBudget::new();
+    let _ = budget.parse(&b"0q".repeat(10), false);
+    assert_eq!(budget.tokens, MAX_CONTENT_TOKENS_PER_PAGE - 20);
+}
 
-    #[test]
-    fn a_stream_ending_in_operands_is_read_and_one_ending_in_anything_else_is_refused() {
-        // `/Artifact <</MCID 0>>` are the operands of a `BDC` the next stream holds (the IRS forms
-        // cut their pages' `/Contents` there); the strict parser alone refuses such a stream.
-        let cut: &[u8] = b"q /Artifact <</MCID 0>> ";
-        assert!(Content::decode_strict(cut).is_err());
-        let mut doc = Document::with_version("1.7");
-        let mut add = |bytes: &[u8]| doc.add_object(Stream::new(dictionary! {}, bytes.to_vec()));
-        let cut_id = add(cut);
-        let clean_id = add(b"q Q");
-        let open_string = add(b"q (open");
-        let open_array = add(b"q [ (a) 20 ");
-        let stray_byte = add(b"q \x01 Q");
+#[test]
+fn finding10_the_content_budget_charges_every_listing_and_refuses_before_parsing() {
+    let mut budget = ContentBudget::new();
+    let flood = "1 ".repeat(MAX_CONTENT_TOKENS_PER_PAGE + 1);
+    assert!(matches!(
+        budget.parse(flood.as_bytes(), false),
+        Err(PdfEditError::MalformedContent)
+    ));
 
-        // Read: the stream's own operations, without the operator appended to close it, charged
-        // for both parses (the refused one and the closed one).
-        let mut budget = ContentBudget::new();
-        let operators: Vec<String> = budget
-            .content_to_read(&doc, cut_id)
-            .expect("operands at the end are read")
-            .operations
-            .into_iter()
-            .map(|op| op.operator)
-            .collect();
-        assert_eq!(operators, ["q"]);
-        assert_eq!(
-            budget.tokens,
-            MAX_CONTENT_TOKENS_PER_PAGE - (cut.len() + (cut.len() + OPERANDS_CLOSER.len()))
+    // The same stream, listed repeatedly, is charged each time.
+    let mut doc = Document::with_version("1.7");
+    let id = doc.add_object(Stream::new(
+        dictionary! {},
+        vec![b' '; MAX_PAGE_CONTENT_BYTES / 4 + 1],
+    ));
+    let mut budget = ContentBudget::new();
+    let mut decoded = 0;
+    while budget.decode_stream(&doc, id).is_ok() {
+        decoded += 1;
+        assert!(
+            decoded <= 4,
+            "the page budget never lets a fifth listing through"
         );
+    }
+    assert_eq!(decoded, 3);
+}
 
-        // A stream that parses as it stands is charged once and is read as before.
-        let mut budget = ContentBudget::new();
-        let operators: Vec<String> = budget
-            .content_to_read(&doc, clean_id)
-            .expect("a clean stream is read")
-            .operations
-            .into_iter()
-            .map(|op| op.operator)
-            .collect();
-        assert_eq!(operators, ["q", "Q"]);
-        assert_eq!(budget.tokens, MAX_CONTENT_TOKENS_PER_PAGE - 3);
+#[test]
+fn a_stream_ending_in_operands_is_read_and_one_ending_in_anything_else_is_refused() {
+    // `/Artifact <</MCID 0>>` are the operands of a `BDC` the next stream holds (the IRS forms
+    // cut their pages' `/Contents` there); the strict parser alone refuses such a stream.
+    let cut: &[u8] = b"q /Artifact <</MCID 0>> ";
+    assert!(Content::decode_strict(cut).is_err());
+    let mut doc = Document::with_version("1.7");
+    let mut add = |bytes: &[u8]| doc.add_object(Stream::new(dictionary! {}, bytes.to_vec()));
+    let cut_id = add(cut);
+    let clean_id = add(b"q Q");
+    let open_string = add(b"q (open");
+    let open_array = add(b"q [ (a) 20 ");
+    let stray_byte = add(b"q \x01 Q");
 
-        // Nothing but operands is allowed after the last operation: a string or array left open,
-        // or a byte that is no token, still fails.
-        for refused in [open_string, open_array, stray_byte] {
-            assert!(matches!(
-                ContentBudget::new().content_to_read(&doc, refused),
-                Err(PdfEditError::MalformedContent)
-            ));
-        }
+    // Read: the stream's own operations, without the operator appended to close it, charged
+    // for both parses (the refused one and the closed one).
+    let mut budget = ContentBudget::new();
+    let operators: Vec<String> = budget
+        .content_to_read(&doc, cut_id)
+        .expect("operands at the end are read")
+        .operations
+        .into_iter()
+        .map(|op| op.operator)
+        .collect();
+    assert_eq!(operators, ["q"]);
+    assert_eq!(
+        budget.tokens,
+        MAX_CONTENT_TOKENS_PER_PAGE - (cut.len() + (cut.len() + OPERANDS_CLOSER.len()))
+    );
 
-        // The second parse is charged before it allocates: a page with less left than it needs is
-        // refused, not read for free.
-        let mut budget = ContentBudget::new();
-        budget.tokens = cut.len() + 1;
+    // A stream that parses as it stands is charged once and is read as before.
+    let mut budget = ContentBudget::new();
+    let operators: Vec<String> = budget
+        .content_to_read(&doc, clean_id)
+        .expect("a clean stream is read")
+        .operations
+        .into_iter()
+        .map(|op| op.operator)
+        .collect();
+    assert_eq!(operators, ["q", "Q"]);
+    assert_eq!(budget.tokens, MAX_CONTENT_TOKENS_PER_PAGE - 3);
+
+    // Nothing but operands is allowed after the last operation: a string or array left open,
+    // or a byte that is no token, still fails.
+    for refused in [open_string, open_array, stray_byte] {
         assert!(matches!(
-            budget.content_to_read(&doc, cut_id),
+            ContentBudget::new().content_to_read(&doc, refused),
             Err(PdfEditError::MalformedContent)
         ));
     }
 
-    #[test]
-    fn finding11_an_operand_past_the_glyph_budget_is_refused_before_anything_is_reserved() {
-        let budget = DecodeBudget {
-            glyphs: 10,
-            bytes: 1 << 20,
-        };
-        assert!(budget.ensure_glyphs(10).is_ok());
-        assert!(matches!(
-            budget.ensure_glyphs(11),
-            Err(PdfEditError::TextOverflow)
-        ));
-    }
+    // The second parse is charged before it allocates: a page with less left than it needs is
+    // refused, not read for free.
+    let mut budget = ContentBudget::new();
+    budget.tokens = cut.len() + 1;
+    assert!(matches!(
+        budget.content_to_read(&doc, cut_id),
+        Err(PdfEditError::MalformedContent)
+    ));
+}
 
-    #[test]
-    fn finding10_the_fingerprint_is_refused_not_truncated_past_its_bound() {
-        // One shared /Resources of 70 000 names inherited by 40 pages is 2.8 million entries.
-        let mut doc = Document::with_version("1.7");
-        let pages_id = doc.new_object_id();
-        let mut fonts = Dictionary::new();
-        for n in 0..70_000 {
-            fonts.set(format!("F{n}"), Object::Dictionary(Dictionary::new()));
-        }
-        let mut kids = Vec::new();
-        for _ in 0..40 {
-            let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages_id });
-            kids.push(Object::Reference(page));
-        }
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => kids,
-                "Count" => 40,
-                "Resources" => dictionary! { "Font" => Object::Dictionary(fonts) },
-            }),
-        );
-        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog);
-        assert!(matches!(
-            resource_fingerprint(&doc),
-            Err(PdfEditError::MalformedContent)
-        ));
+#[test]
+fn finding11_an_operand_past_the_glyph_budget_is_refused_before_anything_is_reserved() {
+    let budget = DecodeBudget {
+        glyphs: 10,
+        bytes: 1 << 20,
+    };
+    assert!(budget.ensure_glyphs(10).is_ok());
+    assert!(matches!(
+        budget.ensure_glyphs(11),
+        Err(PdfEditError::TextOverflow)
+    ));
+}
+
+#[test]
+fn finding10_the_fingerprint_is_refused_not_truncated_past_its_bound() {
+    // One shared /Resources of 70 000 names inherited by 40 pages is 2.8 million entries.
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let mut fonts = Dictionary::new();
+    for n in 0..70_000 {
+        fonts.set(format!("F{n}"), Object::Dictionary(Dictionary::new()));
     }
+    let mut kids = Vec::new();
+    for _ in 0..40 {
+        let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages_id });
+        kids.push(Object::Reference(page));
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => 40,
+            "Resources" => dictionary! { "Font" => Object::Dictionary(fonts) },
+        }),
+    );
+    let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog);
+    assert!(matches!(
+        resource_fingerprint(&doc),
+        Err(PdfEditError::MalformedContent)
+    ));
+}

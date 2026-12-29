@@ -704,7 +704,10 @@ pub(super) fn parent_chain_is_bounded(doc: &Document, page_id: ObjectId) -> bool
     false
 }
 
-pub(super) fn resolve_page_fonts(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
+pub(super) fn resolve_page_fonts(
+    doc: &Document,
+    page_id: ObjectId,
+) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
     page_fonts(doc, page_id, &mut PageFontBudget::new())
 }
 
@@ -1036,7 +1039,10 @@ pub fn standard14_width(base_font: &[u8], code: u32) -> Option<f64> {
         .map(|width| f64::from(*width))
 }
 
-pub(super) fn parse_simple_widths(doc: &Document, font_dict: &Dictionary) -> (f64, i64, i64, Vec<f64>) {
+pub(super) fn parse_simple_widths(
+    doc: &Document,
+    font_dict: &Dictionary,
+) -> (f64, i64, i64, Vec<f64>) {
     let first_char = font_dict
         .get(b"FirstChar")
         .ok()

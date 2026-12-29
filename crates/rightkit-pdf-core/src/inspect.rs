@@ -265,11 +265,7 @@ impl ContentBudget {
     /// whose stored size alone exceeds them is refused without decoding. Exhaustion is malformed
     /// content.
     #[doc(hidden)]
-    pub fn decode_stream(
-        &mut self,
-        doc: &Document,
-        id: ObjectId,
-    ) -> Result<Vec<u8>, PdfEditError> {
+    pub fn decode_stream(&mut self, doc: &Document, id: ObjectId) -> Result<Vec<u8>, PdfEditError> {
         let stream = doc
             .get_object(id)
             .map_err(|_| PdfEditError::MalformedContent)?
@@ -588,10 +584,7 @@ const MAX_FINGERPRINT_ENTRIES: usize = 1 << 21;
 /// True when every page in `before` still resolves every resource name it resolved, to the same
 /// target. An edit may add resources (a new font); it must never hide one the page already used.
 #[doc(hidden)]
-pub fn resources_preserved(
-    before: &ResourceFingerprint,
-    after: &ResourceFingerprint,
-) -> bool {
+pub fn resources_preserved(before: &ResourceFingerprint, after: &ResourceFingerprint) -> bool {
     before.iter().all(|(page, names)| {
         after.get(page).is_some_and(|now| {
             names
