@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Plugin packages are unpacked under resource limits: 64 MiB compressed, 4096 entries, 32 MiB per file and 64 MiB in total. Only regular files and directories are accepted, and a refused package leaves nothing behind.
+
 ## 0.6.1
 
 - Preserve untracked diffs and counts when an untracked file is edited again by checking Git index membership for `WorkspaceMutationKind::Modified` in `DaemonRunChangesSink::record_mutations`.

@@ -73,9 +73,15 @@ pub fn list_playlist_entries(
     limit: u32,
     should_cancel: &impl Fn() -> bool,
 ) -> Result<Vec<String>, PlaylistErr> {
-    let mut cmd = crate::process::fetch_command(ytdlp_cmd).map_err(PlaylistErr::Failed)?;
-    cmd.command_mut()
-        .args(build_ytdlp_enumerate_args(url, limit));
+    crate::ssrf_proxy::require_web_url(url).map_err(PlaylistErr::Failed)?;
+    let egress = crate::ssrf_proxy::EgressProxy::start()
+        .map_err(|e| PlaylistErr::Failed(format!("start the local fetch proxy: {e}")))?;
+    let cmd = crate::process::proxied_fetch_command(
+        ytdlp_cmd,
+        &build_ytdlp_enumerate_args(url, limit),
+        &egress,
+    )
+    .map_err(PlaylistErr::Failed)?;
     let options = StreamOptions::new()
         .timeout(ENUMERATE_TIMEOUT)
         .stdout_tail_cap(crate::process::FETCH_STDOUT_CAP);
@@ -144,13 +150,14 @@ mod tests {
 
     #[test]
     fn missing_executable_is_a_typed_error_not_a_panic() {
-        let Err(PlaylistErr::Failed(err)) = list_playlist_entries(&[], "u", 5, &|| false) else {
+        let url = "https://example.com/list";
+        let Err(PlaylistErr::Failed(err)) = list_playlist_entries(&[], url, 5, &|| false) else {
             panic!("an empty command must fail");
         };
         assert!(err.contains("empty"), "{err}");
         let Err(PlaylistErr::Failed(err)) = list_playlist_entries(
             &["definitely-not-a-real-yt-dlp-binary".to_string()],
-            "u",
+            url,
             5,
             &|| false,
         ) else {

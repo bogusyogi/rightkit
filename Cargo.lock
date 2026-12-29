@@ -11397,7 +11397,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -12524,7 +12524,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon-remote"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -12533,6 +12533,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hyper",
  "hyper-util",
+ "rcgen",
  "rightkit-child-process",
  "rightkit-contracts",
  "rightkit-daemon",
@@ -13892,7 +13893,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-fetch"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rightkit-child-process",
  "rightkit-ffmpeg",
@@ -15179,7 +15180,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-stream-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "fs4",
@@ -15187,6 +15188,7 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
+ "rightkit-http",
  "rightkit-sidecar",
  "serde_json",
  "tempfile",
