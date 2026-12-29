@@ -212,7 +212,7 @@ pub(crate) fn bounded_listing_description(description: &str) -> String {
 /// of a provider request is.
 pub(crate) fn listing_schema(schema: &Value) -> Value {
     if crate::tool_options::tool_schema_strict_enums() {
-        crate::registry::enum_for_strict_validators(schema.clone())
+        crate::capability::enum_for_strict_validators(schema.clone())
     } else {
         schema.clone()
     }

@@ -75,12 +75,12 @@ pub trait AdvisorBackend: Send + Sync {
 /// without disturbing a call already in flight (it already holds its own
 /// cloned/read snapshot of the credential).
 ///
-/// Each session gets one `Arc<RwLock<crate::cloudflare::CloudflareConfig>>`
+/// Each session gets one `Arc<RwLock<crate::cloud_config::CloudflareConfig>>`
 /// cell. Swapping the value is a single `write()` guard; readers never see a
 /// torn value — an in-progress `read()` still observes the old value in full,
 /// and any `read()` started after `store_cloudflare_credential` returns sees
 /// the new value in full.
-type CloudflareCredentialCell = Arc<RwLock<crate::cloudflare::CloudflareConfig>>;
+type CloudflareCredentialCell = Arc<RwLock<crate::cloud_config::CloudflareConfig>>;
 
 fn cloudflare_credential_registry() -> &'static Mutex<HashMap<String, CloudflareCredentialCell>> {
     static REGISTRY: OnceLock<Mutex<HashMap<String, CloudflareCredentialCell>>> = OnceLock::new();
@@ -90,7 +90,7 @@ fn cloudflare_credential_registry() -> &'static Mutex<HashMap<String, Cloudflare
 /// Mid-session Cloudflare credential refresh. Swaps (or creates) the cell for
 /// `session_id` so the next lookup via [`cloudflare_credential`] observes the
 /// new token.
-pub fn update_cloudflare_credential(session_id: &str, config: crate::cloudflare::CloudflareConfig) {
+pub fn update_cloudflare_credential(session_id: &str, config: crate::cloud_config::CloudflareConfig) {
     let mut registry = cloudflare_credential_registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -111,7 +111,7 @@ pub fn update_cloudflare_credential(session_id: &str, config: crate::cloudflare:
 /// `session_id`, if `update_cloudflare_credential` has ever been called for
 /// it. Falls back to `ToolContext::cloudflare_config` (the session-start
 /// value) when absent.
-pub fn cloudflare_credential(session_id: &str) -> Option<crate::cloudflare::CloudflareConfig> {
+pub fn cloudflare_credential(session_id: &str) -> Option<crate::cloud_config::CloudflareConfig> {
     let registry = cloudflare_credential_registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -133,7 +133,7 @@ pub fn retire_cloudflare_credential(session_id: &str) {
         .remove(session_id);
 }
 
-type FlyioCredentialCell = Arc<RwLock<crate::flyio::FlyioConfig>>;
+type FlyioCredentialCell = Arc<RwLock<crate::cloud_config::FlyioConfig>>;
 
 fn flyio_credential_registry() -> &'static Mutex<HashMap<String, FlyioCredentialCell>> {
     static REGISTRY: OnceLock<Mutex<HashMap<String, FlyioCredentialCell>>> = OnceLock::new();
@@ -142,7 +142,7 @@ fn flyio_credential_registry() -> &'static Mutex<HashMap<String, FlyioCredential
 
 /// Mid-session Fly.io credential refresh, mirroring
 /// [`update_cloudflare_credential`].
-pub fn update_flyio_credential(session_id: &str, config: crate::flyio::FlyioConfig) {
+pub fn update_flyio_credential(session_id: &str, config: crate::cloud_config::FlyioConfig) {
     let mut registry = flyio_credential_registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -160,7 +160,7 @@ pub fn update_flyio_credential(session_id: &str, config: crate::flyio::FlyioConf
 }
 
 /// Read the current mid-session-refreshed Fly.io credential for `session_id`.
-pub fn flyio_credential(session_id: &str) -> Option<crate::flyio::FlyioConfig> {
+pub fn flyio_credential(session_id: &str) -> Option<crate::cloud_config::FlyioConfig> {
     let registry = flyio_credential_registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -638,13 +638,13 @@ pub struct ToolContext {
     /// arguments never set it: the token goes to this address.
     pub github_api_base: Option<String>,
     /// Optional web search config.
-    pub web_search_config: Option<crate::web_search::WebSearchConfig>,
+    pub web_search_config: Option<crate::cloud_config::WebSearchConfig>,
     /// Per-session image-provider credentials supplied directly by a host.
     /// They are deliberately separate from text-provider credentials: an
     /// image route can only select a key for its own provider slug.
     pub image_provider_keys: HashMap<String, String>,
     /// Optional Cloudflare account credential for native deployment tools.
-    pub cloudflare_config: Option<crate::cloudflare::CloudflareConfig>,
+    pub cloudflare_config: Option<crate::cloud_config::CloudflareConfig>,
     /// Optional user-connected cloud agent endpoint credential (ENG-62),
     /// scoped to this session's `Cloud` execution target only (ENG-65). See
     /// `crate::cloud_endpoint::target_credential` for the session+target
@@ -653,7 +653,7 @@ pub struct ToolContext {
     pub cloud_endpoint_config: Option<crate::cloud_endpoint::CloudEndpointConfig>,
     /// Session-start Fly.io credential; `crate::context::flyio_credential`
     /// supersedes it after a mid-session refresh.
-    pub flyio_config: Option<crate::flyio::FlyioConfig>,
+    pub flyio_config: Option<crate::cloud_config::FlyioConfig>,
     /// Optional sub-agent spawner (only present when the orchestration layer is wired in).
     pub spawner: Option<Arc<dyn SubagentSpawner>>,
     /// Optional live supervisor for typed child wait & subtree interruption.
@@ -664,14 +664,14 @@ pub struct ToolContext {
     pub credential_requester: Option<Arc<dyn CredentialRequester>>,
     /// Optional registry of background shells, shared across a session's tool calls.
     #[cfg(feature = "host")]
-    pub background_shells: Option<crate::background_shell::BgStore>,
+    pub background_shells: Option<crate::shell_model::BgStore>,
     /// Session-owned read receipts and per-path workspace mutation locks.
     pub file_service: Arc<crate::file_service::FileService>,
     /// Optional registry of browser sessions, shared across a session's tool calls.
     #[cfg(feature = "host")]
-    pub browser_sessions: Option<crate::browser::BrowserStore>,
+    pub browser_sessions: Option<crate::browser_store::BrowserStore>,
     /// Optional registry of durable/background task records, shared across a session's tool calls.
-    pub task_store: Option<crate::task_tools::TaskStore>,
+    pub task_store: Option<crate::task_model::TaskStore>,
     /// Optional selected execution backend for process-spawning tools.
     pub execution_backend: Option<String>,
     /// Optional selected execution workspace id for backend-routed process-spawning tools.
@@ -826,7 +826,7 @@ impl ToolContext {
         self
     }
 
-    pub fn with_web_search_config(mut self, config: crate::web_search::WebSearchConfig) -> Self {
+    pub fn with_web_search_config(mut self, config: crate::cloud_config::WebSearchConfig) -> Self {
         self.web_search_config = Some(config);
         self
     }
@@ -847,7 +847,7 @@ impl ToolContext {
         self
     }
 
-    pub fn with_cloudflare_config(mut self, config: crate::cloudflare::CloudflareConfig) -> Self {
+    pub fn with_cloudflare_config(mut self, config: crate::cloud_config::CloudflareConfig) -> Self {
         self.cloudflare_config = Some(config);
         self
     }
@@ -889,7 +889,7 @@ impl ToolContext {
     }
 
     #[cfg(feature = "host")]
-    pub fn with_background_shells(mut self, store: crate::background_shell::BgStore) -> Self {
+    pub fn with_background_shells(mut self, store: crate::shell_model::BgStore) -> Self {
         self.background_shells = Some(store);
         self
     }
@@ -900,12 +900,12 @@ impl ToolContext {
     }
 
     #[cfg(feature = "host")]
-    pub fn with_browser_sessions(mut self, store: crate::browser::BrowserStore) -> Self {
+    pub fn with_browser_sessions(mut self, store: crate::browser_store::BrowserStore) -> Self {
         self.browser_sessions = Some(store);
         self
     }
 
-    pub fn with_task_store(mut self, store: crate::task_tools::TaskStore) -> Self {
+    pub fn with_task_store(mut self, store: crate::task_model::TaskStore) -> Self {
         self.task_store = Some(store);
         self
     }
@@ -1122,8 +1122,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn cloudflare_config(token: &str) -> crate::cloudflare::CloudflareConfig {
-        crate::cloudflare::CloudflareConfig {
+    fn cloudflare_config(token: &str) -> crate::cloud_config::CloudflareConfig {
+        crate::cloud_config::CloudflareConfig {
             api_token: token.to_string(),
             account_id: "acct-1".to_string(),
         }

@@ -13,5 +13,4 @@ mod tool_and_rich_readers;
 pub use tool_and_rich_readers::*;
 mod pdf;
 pub use pdf::*;
-mod paths;
-pub use paths::*;
+pub use crate::path_access::*;

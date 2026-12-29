@@ -20,8 +20,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(windows))]
 use tokio::io::AsyncWrite;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-mod process_model;
-pub use process_model::*;
+pub use crate::shell_model::*;
 mod typed_line;
 pub use typed_line::*;
 mod spawn;

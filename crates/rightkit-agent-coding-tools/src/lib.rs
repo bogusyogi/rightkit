@@ -43,6 +43,14 @@ macro_rules! host_option {
     };
 }
 
+pub mod browser_store;
+pub mod capability;
+pub mod cloud_config;
+pub mod path_access;
+#[cfg(feature = "host")]
+pub mod shell_model;
+pub mod shell_options;
+pub mod task_model;
 pub mod advisor_tool;
 pub mod apply_patch;
 pub mod artifact_crud;

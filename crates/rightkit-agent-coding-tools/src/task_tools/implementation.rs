@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+pub use crate::task_model::*;
 mod create_tool;
 pub use create_tool::*;
 mod other_tools;

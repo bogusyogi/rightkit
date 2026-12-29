@@ -1574,7 +1574,7 @@ impl FileService {
         };
         if !expected.complete && !hashline_validated {
             // Reading again cannot help here, so the refusal must not ask for it.
-            if let Some(line) = crate::read_file::first_cut_line(path) {
+            if let Some(line) = crate::path_access::first_cut_line(path) {
                 return Err(MutationError::InvalidIntent(format!(
                     "Refusing mutation of '{}': line {line} is longer than 2,000 characters, so read_file can never show this file whole. Edit it with an exact old_string, or use fresh HashLine anchors.",
                     path.display()
@@ -2003,7 +2003,7 @@ fn execute_one(
 ) -> Result<(String, Vec<WorkspaceMutation>), String> {
     preflight(operation, ctx)?;
     let raw = operation.path.as_deref().expect("preflight requires path");
-    let path = crate::read_file::resolve_in_workspace(raw, &ctx.workspace_root)?;
+    let path = crate::path_access::resolve_in_workspace(raw, &ctx.workspace_root)?;
     match operation.operation.as_str() {
         "stat" => {
             let metadata = std::fs::symlink_metadata(&path)
@@ -2036,15 +2036,15 @@ fn execute_one(
 
 fn check_policy(class: CapabilityClass, path: &Path, ctx: &ToolContext) -> Result<(), String> {
     let access = if class == CapabilityClass::ReadFile {
-        crate::read_file::PathAccess::Read
+        crate::path_access::PathAccess::Read
     } else {
-        crate::read_file::PathAccess::Write
+        crate::path_access::PathAccess::Write
     };
-    crate::read_file::enforce_path_deny(ctx, path, access)?;
+    crate::path_access::enforce_path_deny(ctx, path, access)?;
     if class != CapabilityClass::ReadFile {
         crate::durable_write::require_path_authorization(path, ctx)?;
     }
-    let policy_path = crate::read_file::policy_target_path(path, &ctx.workspace_root);
+    let policy_path = crate::path_access::policy_target_path(path, &ctx.workspace_root);
     let verdict = PermissionEngine::new().evaluate(
         class,
         ctx.permission_mode,

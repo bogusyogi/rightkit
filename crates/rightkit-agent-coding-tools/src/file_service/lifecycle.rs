@@ -164,7 +164,7 @@ pub(crate) fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
             .into_iter()
             .flatten()
         {
-            let path = match crate::read_file::resolve_in_workspace(raw, &ctx.workspace_root) {
+            let path = match crate::path_access::resolve_in_workspace(raw, &ctx.workspace_root) {
                 Ok(path) => path,
                 Err(error) => return ToolResult::error(error),
             };
@@ -187,7 +187,7 @@ pub(crate) fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
     let mut prepared = Vec::with_capacity(operations.len());
     for operation in &operations {
         let raw = operation.path.as_deref().expect("preflight requires path");
-        let path = match crate::read_file::resolve_in_workspace(raw, &ctx.workspace_root) {
+        let path = match crate::path_access::resolve_in_workspace(raw, &ctx.workspace_root) {
             Ok(path) => path,
             Err(error) => return ToolResult::error(error),
         };
@@ -222,7 +222,7 @@ pub(crate) fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
                 });
             }
             "copy" | "move" => {
-                let destination = match crate::read_file::resolve_in_workspace(
+                let destination = match crate::path_access::resolve_in_workspace(
                     operation
                         .destination
                         .as_deref()
@@ -444,7 +444,7 @@ pub(crate) fn preflight(operation: &FileOperation, ctx: &ToolContext) -> Result<
         .path
         .as_deref()
         .ok_or_else(|| format!("{} requires 'path'.", operation.operation))?;
-    let path = crate::read_file::resolve_in_workspace(path_raw, &ctx.workspace_root)?;
+    let path = crate::path_access::resolve_in_workspace(path_raw, &ctx.workspace_root)?;
     // Whatever was approved, the folder the session works in is not an entry to remove.
     if matches!(operation.operation.as_str(), "delete" | "trash" | "move")
         && matches!(
@@ -458,7 +458,7 @@ pub(crate) fn preflight(operation: &FileOperation, ctx: &ToolContext) -> Result<
     if matches!(operation.operation.as_str(), "copy" | "move") {
         // The source's bytes are read (copy) or relocated (move): a read-denied
         // source must never be duplicated to a readable location.
-        crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Read)?;
+        crate::path_access::enforce_path_deny(ctx, &path, crate::path_access::PathAccess::Read)?;
     }
     if operation.operation == "mkdir" {
         if path.exists() {
@@ -475,7 +475,7 @@ pub(crate) fn preflight(operation: &FileOperation, ctx: &ToolContext) -> Result<
             .as_deref()
             .ok_or_else(|| format!("{} requires 'destination'.", operation.operation))?;
         let destination =
-            crate::read_file::resolve_in_workspace(destination_raw, &ctx.workspace_root)?;
+            crate::path_access::resolve_in_workspace(destination_raw, &ctx.workspace_root)?;
         check_policy(CapabilityClass::WriteFile, &destination, ctx)?;
         if path == destination {
             return Err("Source and destination resolve to the same path.".to_string());
@@ -510,7 +510,7 @@ pub(crate) fn copy_or_move(
         return Err(format!("Source '{}' does not exist.", source.display()));
     }
     reject_symlink(&source)?;
-    let destination = crate::read_file::resolve_in_workspace(
+    let destination = crate::path_access::resolve_in_workspace(
         operation
             .destination
             .as_deref()

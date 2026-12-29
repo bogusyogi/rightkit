@@ -1,9 +1,23 @@
-use super::*;
+//! Workspace path containment and the path-deny rules.
+
+// `read_file` — read a file from the workspace, with optional line offset/limit.
+
+use crate::context::ToolContext;
+use crate::tool_trait::{Tool, ToolResult};
+use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
+use rightkit_pdf::inspect::text::{PdfTextError, PdfTextReader};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Component, Path, PathBuf};
+pub use hashline::*;
+pub use tool_and_rich_readers::*;
+pub use pdf::*;
+pub use paths::*;
 
 /// Lexically normalize a path, resolving `.` and `..` components without
 /// touching the filesystem. A leading `..` that climbs above the base is
 /// preserved so the workspace boundary check below can reject it.
-pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
+pub fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -84,7 +98,7 @@ pub fn resolve_path(path_str: &str, workspace_root: &Path) -> PathBuf {
 /// this keeps "create a new file at foo/bar.txt" working while still
 /// resolving through any symlink/junction ancestor so the check below sees
 /// where the path *actually* lands on disk, not just its lexical spelling.
-pub(crate) fn canonicalize_for_boundary_check(path: &Path) -> PathBuf {
+pub fn canonicalize_for_boundary_check(path: &Path) -> PathBuf {
     if let Ok(canon) = path.canonicalize() {
         return canon;
     }
@@ -163,7 +177,7 @@ pub fn resolve_in_workspace(path_str: &str, workspace_root: &Path) -> Result<Pat
     }
 }
 
-pub(crate) fn policy_target_path(path: &Path, workspace_root: &Path) -> String {
+pub fn policy_target_path(path: &Path, workspace_root: &Path) -> String {
     let canonical_root = workspace_root
         .canonicalize()
         .unwrap_or_else(|_| normalize_lexical(workspace_root));
@@ -180,12 +194,12 @@ pub(crate) fn policy_target_path(path: &Path, workspace_root: &Path) -> String {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PathAccess {
+pub enum PathAccess {
     Read,
     Write,
 }
 
-pub(crate) fn default_path_deny() -> &'static rightkit_agent_policy::DenyGlobSet {
+pub fn default_path_deny() -> &'static rightkit_agent_policy::DenyGlobSet {
     static DEFAULT: std::sync::OnceLock<rightkit_agent_policy::DenyGlobSet> =
         std::sync::OnceLock::new();
     DEFAULT.get_or_init(rightkit_agent_policy::DenyGlobSet::new)
@@ -198,7 +212,7 @@ pub(crate) fn default_path_deny() -> &'static rightkit_agent_policy::DenyGlobSet
 /// through the deepest existing ancestor of a not-yet-created target). A match
 /// on ANY form denies; no form can lift a deny. Paths that land outside the
 /// workspace are tested by their absolute canonical spelling.
-pub(crate) fn enforce_path_deny(
+pub fn enforce_path_deny(
     ctx: &ToolContext,
     path: &Path,
     access: PathAccess,
@@ -243,9 +257,8 @@ pub(crate) fn enforce_path_deny(
 }
 
 #[cfg(all(test, windows))]
-pub(crate) mod symlink_escape_tests {
-    use super::*;
-    use tempfile::tempdir;
+pub mod symlink_escape_tests {
+        use tempfile::tempdir;
 
     #[test]
     fn windows_scope_equivalence_preserves_boundaries() {
@@ -282,9 +295,8 @@ pub(crate) mod symlink_escape_tests {
 }
 
 #[cfg(test)]
-pub(crate) mod empty_root_tests {
-    use super::*;
-    use tempfile::tempdir;
+pub mod empty_root_tests {
+        use tempfile::tempdir;
 
     #[test]
     fn resolve_in_workspace_rejects_empty_root() {
@@ -299,4 +311,64 @@ pub(crate) mod empty_root_tests {
         let ok = resolve_in_workspace("sample.rs", dir.path()).expect("real root resolves");
         assert!(ok.starts_with(dir.path()));
     }
+}
+pub const MAX_TEXT_LINE_BYTES: usize = MAX_TEXT_LINE_SCALARS * 4;
+
+/// The 1-based number of the first line of `path` that `read_file` cannot show whole.
+pub fn first_cut_line(path: &Path) -> Option<usize> {
+    let mut reader = BufReader::new(std::fs::File::open(path).ok()?);
+    let mut number = 0;
+    while let Some((_, cut)) = read_text_line(&mut reader).ok()? {
+        number += 1;
+        if cut {
+            return Some(number);
+        }
+    }
+    None
+}
+
+/// Consume one line without allowing an unterminated multi-gigabyte line to
+/// allocate proportionally. The reader retains at most enough UTF-8 bytes for
+/// 2,000 Unicode scalars, discarding the rest until its delimiter.
+pub fn read_text_line(reader: &mut impl BufRead) -> std::io::Result<Option<(String, bool)>> {
+    let mut kept = Vec::with_capacity(MAX_TEXT_LINE_BYTES);
+    let mut saw_bytes = false;
+    let mut truncated = false;
+    loop {
+        let buffer = reader.fill_buf()?;
+        if buffer.is_empty() {
+            if !saw_bytes {
+                return Ok(None);
+            }
+            break;
+        }
+        saw_bytes = true;
+        let take = buffer
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|index| index + 1)
+            .unwrap_or(buffer.len());
+        let available = MAX_TEXT_LINE_BYTES.saturating_sub(kept.len());
+        let copy = take.min(available);
+        kept.extend_from_slice(&buffer[..copy]);
+        truncated |= copy < take;
+        let completed = buffer[take - 1] == b'\n';
+        reader.consume(take);
+        if completed {
+            break;
+        }
+    }
+    if kept.ends_with(b"\n") {
+        kept.pop();
+    }
+    if kept.ends_with(b"\r") {
+        kept.pop();
+    }
+    let text = String::from_utf8_lossy(&kept);
+    let scalar_count = text.chars().count();
+    let content = text.chars().take(MAX_TEXT_LINE_SCALARS).collect::<String>();
+    Ok(Some((
+        content,
+        truncated || scalar_count > MAX_TEXT_LINE_SCALARS,
+    )))
 }

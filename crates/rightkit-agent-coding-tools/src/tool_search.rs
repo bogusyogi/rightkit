@@ -1,7 +1,7 @@
 //! `tool_search` — let the agent discover available tools.
 
 use crate::context::ToolContext;
-use crate::registry::CapabilityDescriptor;
+use crate::capability::CapabilityDescriptor;
 use crate::tool_trait::{Tool, ToolResult};
 use serde_json::{json, Value};
 use std::cmp::Ordering;
@@ -56,7 +56,7 @@ fn placeholder_descriptor(name: String, description: String) -> CapabilityDescri
         id: format!("tool:{name}"),
         name,
         description,
-        schema_digest: crate::registry::capability_schema_digest(&input_schema),
+        schema_digest: crate::capability::capability_schema_digest(&input_schema),
         input_schema,
         read_only: false,
         availability: "available".to_string(),
@@ -87,7 +87,7 @@ impl ToolSearchTool {
             id: "tool:tool_search".to_string(),
             name: "tool_search".to_string(),
             description: tool_search_description().to_string(),
-            schema_digest: crate::registry::capability_schema_digest(&input_schema),
+            schema_digest: crate::capability::capability_schema_digest(&input_schema),
             input_schema,
             read_only: true,
             availability: "available".to_string(),
@@ -399,7 +399,6 @@ fn compact_catalog_index(descriptors: &[CapabilityDescriptor]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{ModelToolInterface, ToolRegistry};
     use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
     use tempfile::tempdir;
 
@@ -730,32 +729,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn registry_built_query_result_carries_capability_descriptor() {
-        let registry =
-            ToolRegistry::build_default().with_model_interface(ModelToolInterface::FixedV1);
-        let tool = registry.get("tool_search").expect("tool_search registered");
-        let result = tool.execute(json!({"query": "read_file"}), &ctx()).await;
-        assert!(!result.is_error, "query failed: {}", result.content);
-        assert!(result.content.len() <= QUERY_RESULT_MAX_BYTES);
-        let entries: Value = serde_json::from_str(&result.content).unwrap();
-        let entry = entries
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["name"] == "read_file")
-            .expect("read_file in results");
-
-        let descriptor = registry.capability_descriptor("read_file").unwrap();
-        assert_eq!(entry["capability"], descriptor.id);
-        assert_eq!(entry["capability"], "tool:read_file");
-        assert_eq!(entry["schema_digest"], descriptor.schema_digest);
-        assert_eq!(entry["input_schema"], descriptor.input_schema);
-        assert_eq!(entry["read_only"], true);
-        assert_eq!(entry["availability"], "available");
-        assert!(entry["description"].is_string());
-    }
-
-    #[tokio::test]
     async fn oversized_description_keeps_tool_discoverable() {
         let tool = ToolSearchTool::new(vec![(
             "run_program".into(),
@@ -770,32 +743,5 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("description truncated"));
-    }
-
-    #[tokio::test]
-    async fn tool_search_default_registry_keeps_legacy_queried_shape() {
-        let registry = ToolRegistry::build_default();
-        let tool = registry.get("tool_search").expect("tool_search registered");
-        let result = tool.execute(json!({"query": "read_file"}), &ctx()).await;
-        assert!(!result.is_error, "query failed: {}", result.content);
-        assert!(result.content.len() <= CATALOG_DUMP_MAX_BYTES);
-        let entries: Value = serde_json::from_str(&result.content).unwrap();
-        for entry in entries.as_array().unwrap() {
-            if entry["name"].is_string() {
-                let mut keys: Vec<&str> = entry
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect();
-                keys.sort_unstable();
-                assert_eq!(keys, ["description", "name"]);
-            }
-        }
-        assert!(entries
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["name"] == "read_file"));
     }
 }

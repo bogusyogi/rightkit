@@ -1,19 +1,35 @@
-use super::*;
+//! The data model of a background shell; launching and tools live above it.
+
+use crate::lock_recover::lock_recover;
+use rightkit_agent_engine_runtime_resources::BoundedOutput;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+#[cfg(not(windows))]
+use tokio::io::AsyncWrite;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+pub use process_model::*;
+pub use typed_line::*;
+pub use spawn::*;
+pub use managed_channel::*;
+pub use foreground_tools::*;
 
 
-pub(crate) static SHELL_SEQ: AtomicU64 = AtomicU64::new(0);
+pub static SHELL_SEQ: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn next_shell_sequence() -> u64 {
+pub fn next_shell_sequence() -> u64 {
     SHELL_SEQ.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Process-wide "a background shell appeared or changed state" signal. Waiters
 /// subscribe and await `changed()` instead of waking on a timer, so an idle
 /// session costs zero wakeups and a completion is observed immediately.
-pub(crate) static SHELL_EVENTS: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
+pub static SHELL_EVENTS: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
     std::sync::OnceLock::new();
 
-pub(crate) fn shell_events() -> &'static tokio::sync::watch::Sender<u64> {
+pub fn shell_events() -> &'static tokio::sync::watch::Sender<u64> {
     SHELL_EVENTS.get_or_init(|| tokio::sync::watch::channel(0).0)
 }
 
@@ -23,7 +39,7 @@ pub fn subscribe_shell_events() -> tokio::sync::watch::Receiver<u64> {
 }
 
 /// Announce that a shell was inserted into a store or changed status.
-pub(crate) fn notify_shell_event() {
+pub fn notify_shell_event() {
     shell_events().send_modify(|version| *version = version.wrapping_add(1));
 }
 
@@ -123,7 +139,7 @@ pub enum UnacknowledgedInputDecision {
 /// `BgShell::attach` currently reports lease conflicts as strings. Keep the
 /// foreground operation from treating unrelated failures as reconciliation
 /// requests by recognizing only its exact unacknowledged-input error.
-pub(crate) fn is_unacknowledged_input_error(error: &str) -> bool {
+pub fn is_unacknowledged_input_error(error: &str) -> bool {
     error.starts_with("process lease has unacknowledged input in sequence range [")
         && error.ends_with(
             "); reattach must explicitly reconcile or reject it via reattach_after_reconciling_input rather than resume ambiguously",
@@ -131,17 +147,17 @@ pub(crate) fn is_unacknowledged_input_error(error: &str) -> bool {
 }
 
 #[derive(Debug)]
-pub(crate) struct ProcessLease {
-    pub(crate) epoch: u64,
-    pub(crate) next_input_sequence: u64,
-    pub(crate) last_acked_input_sequence: u64,
-    pub(crate) attached: bool,
+pub struct ProcessLease {
+    pub epoch: u64,
+    pub next_input_sequence: u64,
+    pub last_acked_input_sequence: u64,
+    pub attached: bool,
 }
 
 impl ProcessLease {
     /// Range of input sequence numbers that were written but never
     /// acknowledged, if any. See `ProcessLeaseSnapshot::unacknowledged_input`.
-    pub(crate) fn unacknowledged_input_range(&self) -> Option<(u64, u64)> {
+    pub fn unacknowledged_input_range(&self) -> Option<(u64, u64)> {
         if self.next_input_sequence > self.last_acked_input_sequence {
             Some((self.last_acked_input_sequence, self.next_input_sequence))
         } else {
@@ -149,7 +165,7 @@ impl ProcessLease {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> ProcessLeaseSnapshot {
+    pub fn snapshot(&self) -> ProcessLeaseSnapshot {
         ProcessLeaseSnapshot {
             epoch: self.epoch,
             next_input_sequence: self.next_input_sequence,
@@ -168,7 +184,7 @@ pub struct BgExecutionTarget {
 }
 
 /// One bounded slice of a background shell's output.
-pub(crate) struct OutputWindow {
+pub struct OutputWindow {
     pub bytes: Vec<u8>,
     pub start: usize,
     pub next_offset: usize,
@@ -181,31 +197,31 @@ pub(crate) struct OutputWindow {
 /// A single background process and its accumulated output.
 pub struct BgShell {
     pub command: String,
-    pub(crate) process_kind: String,
-    pub(crate) execution_target: BgExecutionTarget,
+    pub process_kind: String,
+    pub execution_target: BgExecutionTarget,
     /// What the launch adapter reported about the process boundary (rule 55). `None` when the
     /// launch path reports no proof.
-    pub(crate) launch_proof: Option<rightkit_sandbox::execution::SandboxProcessProof>,
-    pub(crate) pid: Mutex<Option<u32>>,
-    pub(crate) started_at_ns: u128,
+    pub launch_proof: Option<rightkit_sandbox::execution::SandboxProcessProof>,
+    pub pid: Mutex<Option<u32>>,
+    pub started_at_ns: u128,
     /// When output last arrived and when the process ended, for the
     /// "running for / quiet for" figures. One mutex, written in `append`
     /// (every output path funnels through it) and `set_status`.
-    pub(crate) clock: Mutex<ShellClock>,
-    pub(crate) output: Mutex<BoundedOutput>,
+    pub clock: Mutex<ShellClock>,
+    pub output: Mutex<BoundedOutput>,
     /// Byte offset already returned by `get_shell_output`, for incremental reads.
-    pub(crate) cursor: Mutex<usize>,
-    pub(crate) status: Mutex<BgStatus>,
-    pub(crate) kill_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
-    pub(crate) stdin: tokio::sync::Mutex<Option<BackgroundStdin>>,
-    pub(crate) channel: Mutex<rightkit_sandbox::execution::ExecutionChannel>,
-    pub(crate) control_tx: Option<tokio::sync::mpsc::Sender<ManagedProcessControl>>,
-    pub(crate) persistence: ProcessPersistence,
-    pub(crate) lease: tokio::sync::Mutex<ProcessLease>,
+    pub cursor: Mutex<usize>,
+    pub status: Mutex<BgStatus>,
+    pub kill_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    pub stdin: tokio::sync::Mutex<Option<BackgroundStdin>>,
+    pub channel: Mutex<rightkit_sandbox::execution::ExecutionChannel>,
+    pub control_tx: Option<tokio::sync::mpsc::Sender<ManagedProcessControl>>,
+    pub persistence: ProcessPersistence,
+    pub lease: tokio::sync::Mutex<ProcessLease>,
     /// #291: shared-input arbitration between an attached human and the agent.
-    pub(crate) human: Mutex<HumanInput>,
+    pub human: Mutex<HumanInput>,
     /// The command typed into the process and not yet run.
-    pub(crate) typed: TypedInput,
+    pub typed: TypedInput,
 }
 
 /// #291: the human always wins the shared PTY input. After any human input the
@@ -217,28 +233,28 @@ pub const MAX_AGENT_QUEUE_BYTES: usize = 64 * 1024;
 /// Agent input held back for a typing human. Its lease sequence was already
 /// reserved when it was queued.
 #[derive(Debug)]
-pub(crate) struct QueuedAgentInput {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) epoch: u64,
-    pub(crate) sequence: u64,
+pub struct QueuedAgentInput {
+    pub bytes: Vec<u8>,
+    pub epoch: u64,
+    pub sequence: u64,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct HumanInput {
+pub struct HumanInput {
     /// A human client is attached to this PTY.
-    pub(crate) attached: bool,
+    pub attached: bool,
     /// When the human last pressed a key or pasted.
-    pub(crate) last_input: Option<std::time::Instant>,
-    pub(crate) queue: Vec<QueuedAgentInput>,
-    pub(crate) drain_running: bool,
+    pub last_input: Option<std::time::Instant>,
+    pub queue: Vec<QueuedAgentInput>,
+    pub drain_running: bool,
     /// Held writes that could not be delivered (rule 29, D31), oldest first, until taken.
-    pub(crate) failures: Vec<String>,
+    pub failures: Vec<String>,
 }
 
 impl HumanInput {
     /// Time left until the human counts as idle; zero when no human is attached
     /// or they have been quiet for [`HUMAN_IDLE`].
-    pub(crate) fn wait_until_idle(&self, now: std::time::Instant) -> std::time::Duration {
+    pub fn wait_until_idle(&self, now: std::time::Instant) -> std::time::Duration {
         if !self.attached {
             return std::time::Duration::ZERO;
         }
@@ -248,7 +264,7 @@ impl HumanInput {
         }
     }
 
-    pub(crate) fn queued_bytes(&self) -> usize {
+    pub fn queued_bytes(&self) -> usize {
         self.queue.iter().map(|q| q.bytes.len()).sum()
     }
 }
@@ -266,10 +282,10 @@ pub enum AgentInputOutcome {
 }
 
 #[cfg(windows)]
-pub(crate) type BackgroundStdin = crate::sandbox::AsyncStdin;
+pub type BackgroundStdin = crate::sandbox::AsyncStdin;
 
 #[cfg(not(windows))]
-pub(crate) type BackgroundStdin = std::pin::Pin<Box<dyn AsyncWrite + Send>>;
+pub type BackgroundStdin = std::pin::Pin<Box<dyn AsyncWrite + Send>>;
 
 impl BgShell {
     /// True when the launch proof says the process runs outside the sandbox (`enforced: false`),
@@ -280,13 +296,13 @@ impl BgShell {
             .is_some_and(|proof| !proof.enforced)
     }
 
-    pub(crate) fn append(&self, chunk: &[u8]) {
+    pub fn append(&self, chunk: &[u8]) {
         lock_recover(&self.output, "background_shell.output").push(chunk);
         if !chunk.is_empty() {
             lock_recover(&self.clock, "background_shell.clock").last_output_ns = Some(now_ns());
         }
     }
-    pub(crate) fn set_status(&self, st: BgStatus) {
+    pub fn set_status(&self, st: BgStatus) {
         if !matches!(st, BgStatus::Running | BgStatus::Unknown) {
             lock_recover(&self.clock, "background_shell.clock")
                 .ended_ns
@@ -295,7 +311,7 @@ impl BgShell {
         *lock_recover(&self.status, "background_shell.status") = st;
         notify_shell_event();
     }
-    pub(crate) fn drain_new_payload(&self) -> (Vec<u8>, bool) {
+    pub fn drain_new_payload(&self) -> (Vec<u8>, bool) {
         let buf = lock_recover(&self.output, "background_shell.output");
         let mut cur = lock_recover(&self.cursor, "background_shell.cursor");
         let total = buf.total_bytes() as usize;
@@ -318,7 +334,7 @@ impl BgShell {
     /// returned, so remaining bytes are delivered on the next call.
     /// When the retained window no longer covers the request (output was
     /// truncated), a bounded snapshot is returned with `gap = true`.
-    pub(crate) fn read_window(&self, since: Option<usize>, max_bytes: usize) -> OutputWindow {
+    pub fn read_window(&self, since: Option<usize>, max_bytes: usize) -> OutputWindow {
         let buf = lock_recover(&self.output, "background_shell.output");
         let mut cur = lock_recover(&self.cursor, "background_shell.cursor");
         let total = buf.total_bytes() as usize;
@@ -588,7 +604,7 @@ impl BgShell {
     /// Send every held agent write, in order. A held write that cannot be delivered (a stale
     /// lease epoch, or the process refusing the bytes) is reported to the agent in the process
     /// output and kept in [`Self::take_input_failures`], never dropped silently (rule 29, D31).
-    pub(crate) async fn flush_agent_queue(&self) -> Result<(), String> {
+    pub async fn flush_agent_queue(&self) -> Result<(), String> {
         let pending =
             std::mem::take(&mut lock_recover(&self.human, "background_shell.human").queue);
         let mut remaining = pending.into_iter();
@@ -626,8 +642,8 @@ impl BgShell {
     }
     /// Tell the agent a held write was lost: a line in the process output (read with the next
     /// output poll) and an entry for [`Self::take_input_failures`].
-    pub(crate) fn report_lost_input(&self, reason: String) {
-        self.append(format!("\n[{}: {reason}]\n", crate::shell::shell_notice_label()).as_bytes());
+    pub fn report_lost_input(&self, reason: String) {
+        self.append(format!("\n[{}: {reason}]\n", crate::shell_options::shell_notice_label()).as_bytes());
         lock_recover(&self.human, "background_shell.human")
             .failures
             .push(reason);
@@ -638,7 +654,7 @@ impl BgShell {
     }
     /// Background task that returns the lease to the agent once the human is
     /// idle (or detached) and sends what it queued.
-    pub(crate) fn ensure_agent_drain(self: &Arc<Self>) {
+    pub fn ensure_agent_drain(self: &Arc<Self>) {
         {
             let mut human = lock_recover(&self.human, "background_shell.human");
             if human.drain_running {
@@ -760,7 +776,7 @@ impl BgShell {
     pub fn last_line(&self) -> String {
         last_line_of(&self.output_snapshot())
     }
-    pub(crate) fn set_pid(&self, pid: Option<u32>) {
+    pub fn set_pid(&self, pid: Option<u32>) {
         *lock_recover(&self.pid, "background_shell.pid") = pid;
     }
     pub fn output_snapshot(&self) -> String {
@@ -817,7 +833,7 @@ impl BgShell {
     }
 }
 
-pub(crate) fn now_ns() -> u128 {
+pub fn now_ns() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -827,8 +843,8 @@ pub(crate) fn now_ns() -> u128 {
 /// The value `last_acked_input_sequence` takes once input `sequence` is acknowledged: `sequence`
 /// itself by default, `sequence + 1` (the number of inputs acknowledged) with
 /// `shell::set_process_lease_ack_counts`.
-pub(crate) fn acknowledged_after(sequence: u64) -> u64 {
-    if crate::shell::process_lease_ack_counts() {
+pub fn acknowledged_after(sequence: u64) -> u64 {
+    if crate::shell_options::process_lease_ack_counts() {
         sequence.saturating_add(1)
     } else {
         sequence
@@ -836,9 +852,9 @@ pub(crate) fn acknowledged_after(sequence: u64) -> u64 {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ShellClock {
-    pub(crate) last_output_ns: Option<u128>,
-    pub(crate) ended_ns: Option<u128>,
+pub struct ShellClock {
+    pub last_output_ns: Option<u128>,
+    pub ended_ns: Option<u128>,
 }
 
 /// Timing facts of one background process (nanoseconds since the Unix epoch).
@@ -927,9 +943,20 @@ pub fn last_line_of(output: &str) -> String {
 
 pub type BgStore = Arc<Mutex<HashMap<String, Arc<BgShell>>>>;
 
-pub(crate) enum ManagedProcessControl {
+pub enum ManagedProcessControl {
     Resize(
         rightkit_sandbox::execution::PtySize,
         tokio::sync::oneshot::Sender<Result<(), String>>,
     ),
+}
+
+#[derive(Default)]
+pub struct TypedInput {
+    /// Held by agent input from its judgement to its delivery (or queueing), and by the delivery
+    /// of held input, so nothing is judged while other agent bytes are on the way.
+    pub gate: tokio::sync::Mutex<()>,
+    /// Where a script file named by typed input is looked up.
+    pub workspace_root: Mutex<std::path::PathBuf>,
+    /// What the agent typed and had written that no line end or Ctrl-C has finished.
+    pub kept: Mutex<Vec<u8>>,
 }

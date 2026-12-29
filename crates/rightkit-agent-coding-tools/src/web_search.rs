@@ -1,5 +1,6 @@
 //! `web_search` — provider-agnostic web search.
 
+pub use crate::cloud_config::WebSearchConfig;
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_http::Request;
@@ -31,13 +32,6 @@ fn provider_endpoint(provider: &str, default: &str) -> String {
     .map(|value| value.trim().to_string())
     .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
     .unwrap_or_else(|| default.to_string())
-}
-
-/// Configuration for the web search provider.
-#[derive(Debug, Clone)]
-pub struct WebSearchConfig {
-    pub provider: String,
-    pub api_key: String,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

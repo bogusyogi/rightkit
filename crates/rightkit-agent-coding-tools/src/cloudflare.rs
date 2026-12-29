@@ -1,5 +1,6 @@
 //! Typed Cloudflare API tool shared by desktop & iOS runtimes.
 
+pub use crate::cloud_config::CloudflareConfig;
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
@@ -8,22 +9,6 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
-
-#[derive(Clone, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CloudflareConfig {
-    pub api_token: String,
-    pub account_id: String,
-}
-
-impl std::fmt::Debug for CloudflareConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CloudflareConfig")
-            .field("api_token", &"<redacted>")
-            .field("account_id", &self.account_id)
-            .finish()
-    }
-}
 
 pub struct CloudflareTool;
 

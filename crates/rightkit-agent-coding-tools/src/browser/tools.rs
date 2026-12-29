@@ -128,7 +128,7 @@ impl Tool for BrowserOpenTool {
         };
         let summary = state_summary(&session, "Opened.").await;
         let mut open = store.lock().await;
-        open.insert(session.id.clone(), Arc::clone(&session));
+        open.insert(session.id.clone(), session.clone());
         // Paused while this one launched: asked under the store's lock, so either the pause
         // found it in the store or it is seen here.
         if store_paused(&store) {
@@ -626,7 +626,11 @@ impl Tool for BrowserCloseTool {
         let Some(store) = ctx.browser_sessions.clone() else {
             return ToolResult::error("Browser sessions are not available in this context.");
         };
-        let removed = store.lock().await.remove(id);
+        let removed = store
+            .lock()
+            .await
+            .remove(id)
+            .and_then(|session| session.downcast::<BrowserSession>().ok());
         match removed {
             Some(session) => {
                 session.shutdown().await;

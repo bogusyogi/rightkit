@@ -3,22 +3,6 @@ use super::*;
 
 pub(crate) static TASK_SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskRecord {
-    pub node: TaskNode,
-    #[serde(default)]
-    pub kind: String,
-    #[serde(default)]
-    pub command: Option<String>,
-    #[serde(default)]
-    pub shell_id: Option<String>,
-    #[serde(default)]
-    pub output: String,
-}
-
-pub type TaskStore = Arc<Mutex<HashMap<String, TaskRecord>>>;
-
 pub struct TaskCreateTool;
 pub struct TaskUpdateTool;
 pub struct TaskGetTool;

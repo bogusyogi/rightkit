@@ -177,7 +177,7 @@ impl SandboxConfig {
     #[cfg(target_os = "linux")]
     pub fn confine(&self, command: &mut std::process::Command) -> std::io::Result<()> {
         use std::os::unix::process::CommandExt as _;
-        if crate::shell::sandbox_policy_confinement() {
+        if crate::shell_options::sandbox_policy_confinement() {
             let policy = self.rightkit_policy()?;
             return rightkit_sandbox::confine_command(command, &policy);
         }
@@ -267,7 +267,7 @@ pub fn confine_driver_command(
         // terminal, so no write or ioctl on terminal devices, and metadata only on the granted
         // roots and their ancestors (RightKit #711). The blanket /etc read goes with it, so the
         // certificate store is listed, as on Linux.
-        if crate::shell::sandbox_strict_driver_profile() {
+        if crate::shell_options::sandbox_strict_driver_profile() {
             policy = policy
                 .allow_tty(false)
                 .allow_global_metadata(false)

@@ -8,6 +8,7 @@
 //! request hardening of `crate::cloudflare::CloudflareTool`: HTTPS bearer
 //! auth, 15s timeout, redirects disabled, bounded response size.
 
+pub use crate::cloud_config::FlyioConfig;
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
@@ -17,17 +18,6 @@ use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const FLY_MACHINES_API_BASE: &str = "https://api.machines.dev/v1";
-
-/// User-supplied Fly.io credential. The token is the user's own Fly.io API
-/// token (personal access token or org-scoped deploy token); the host app never
-/// issues or proxies it.
-#[derive(Debug, Clone, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FlyioConfig {
-    pub api_token: String,
-    /// Fly.io org slug (e.g. "personal") the app/machine belongs to.
-    pub org_slug: String,
-}
 
 pub struct FlyioTool;
 

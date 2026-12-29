@@ -46,13 +46,13 @@ pub use tools::*;
 
 /// Per-the host app-session map of live browser sessions, keyed by the id handed back
 /// from `browser_open`.
-pub type BrowserStore = Arc<Mutex<HashMap<String, Arc<BrowserSession>>>>;
+pub use crate::browser_store::BrowserStore;
 
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The stores the operator has paused: a pause also has to reach the browsers opened after it.
 static PAUSED_STORES: std::sync::Mutex<
-    Vec<std::sync::Weak<Mutex<HashMap<String, Arc<BrowserSession>>>>>,
+    Vec<std::sync::Weak<Mutex<HashMap<String, Arc<dyn std::any::Any + Send + Sync>>>>>,
 > = std::sync::Mutex::new(Vec::new());
 
 /// Pauses or resumes the opening of browsers into `store`. Open ones take
@@ -2135,7 +2135,13 @@ async fn session_of(ctx: &ToolContext, id: &str) -> Result<Arc<BrowserSession>, 
         .browser_sessions
         .as_ref()
         .ok_or_else(|| ToolResult::error("Browser sessions are not available in this context."))?;
-    store.lock().await.get(id).cloned().ok_or_else(|| {
+    store
+        .lock()
+        .await
+        .get(id)
+        .cloned()
+        .and_then(|session| session.downcast::<BrowserSession>().ok())
+        .ok_or_else(|| {
         ToolResult::error(format!(
             "No open browser session '{id}'. Open one with browser_open, or it was closed."
         ))

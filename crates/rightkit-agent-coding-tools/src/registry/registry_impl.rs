@@ -1,8 +1,9 @@
 use super::lazy_loading::is_core_tool;
 use super::native_types::{
-    CapabilityDescriptor, ModelToolInterface, RegistrationScopeId, ScopedRegistrationError,
+    ModelToolInterface, RegistrationScopeId, ScopedRegistrationError,
     ToolCapability, ToolRegistry,
 };
+use crate::capability::{capability_schema_digest, CapabilityDescriptor};
 use crate::tool_trait::Tool;
 #[cfg(feature = "host")]
 use std::path::PathBuf;
@@ -1023,11 +1024,6 @@ impl MobileToolCapabilities {
     pub fn capabilities(&self) -> &[String] {
         &self.fetched_resource_packs
     }
-}
-
-pub(crate) fn capability_schema_digest(input_schema: &serde_json::Value) -> String {
-    let bytes = serde_json::to_vec(input_schema).unwrap_or_default();
-    rightkit_fs::digest::sha256_bytes(&bytes)
 }
 
 fn descriptor_for_tool(tool: &dyn Tool) -> CapabilityDescriptor {

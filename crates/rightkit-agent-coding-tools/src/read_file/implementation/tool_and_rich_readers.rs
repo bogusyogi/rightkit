@@ -7,7 +7,6 @@ pub struct ReadFileTool;
 pub(crate) const DEFAULT_LINE_CAP: usize = 2000;
 pub(crate) const MAX_TEXT_OUTPUT_BYTES: usize = 128 * 1024;
 pub(crate) const MAX_TEXT_LINE_SCALARS: usize = 2_000;
-pub(crate) const MAX_TEXT_LINE_BYTES: usize = MAX_TEXT_LINE_SCALARS * 4;
 pub(crate) const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 pub(crate) const MAX_NOTEBOOK_BYTES: usize = 16 * 1024 * 1024;
@@ -392,65 +391,6 @@ pub(crate) fn read_text_file_window(
         shown_end: first_cut.unwrap_or(shown_to),
         reached_eof: reached_eof && first_cut.is_none(),
     })
-}
-
-/// The 1-based number of the first line of `path` that `read_file` cannot show whole.
-pub(crate) fn first_cut_line(path: &Path) -> Option<usize> {
-    let mut reader = BufReader::new(std::fs::File::open(path).ok()?);
-    let mut number = 0;
-    while let Some((_, cut)) = read_text_line(&mut reader).ok()? {
-        number += 1;
-        if cut {
-            return Some(number);
-        }
-    }
-    None
-}
-
-/// Consume one line without allowing an unterminated multi-gigabyte line to
-/// allocate proportionally. The reader retains at most enough UTF-8 bytes for
-/// 2,000 Unicode scalars, discarding the rest until its delimiter.
-pub(crate) fn read_text_line(reader: &mut impl BufRead) -> std::io::Result<Option<(String, bool)>> {
-    let mut kept = Vec::with_capacity(MAX_TEXT_LINE_BYTES);
-    let mut saw_bytes = false;
-    let mut truncated = false;
-    loop {
-        let buffer = reader.fill_buf()?;
-        if buffer.is_empty() {
-            if !saw_bytes {
-                return Ok(None);
-            }
-            break;
-        }
-        saw_bytes = true;
-        let take = buffer
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map(|index| index + 1)
-            .unwrap_or(buffer.len());
-        let available = MAX_TEXT_LINE_BYTES.saturating_sub(kept.len());
-        let copy = take.min(available);
-        kept.extend_from_slice(&buffer[..copy]);
-        truncated |= copy < take;
-        let completed = buffer[take - 1] == b'\n';
-        reader.consume(take);
-        if completed {
-            break;
-        }
-    }
-    if kept.ends_with(b"\n") {
-        kept.pop();
-    }
-    if kept.ends_with(b"\r") {
-        kept.pop();
-    }
-    let text = String::from_utf8_lossy(&kept);
-    let scalar_count = text.chars().count();
-    let content = text.chars().take(MAX_TEXT_LINE_SCALARS).collect::<String>();
-    Ok(Some((
-        content,
-        truncated || scalar_count > MAX_TEXT_LINE_SCALARS,
-    )))
 }
 
 pub(crate) fn read_rich_file_in_process(path: &Path, args: &Value) -> Option<ToolResult> {

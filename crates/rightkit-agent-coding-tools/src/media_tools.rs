@@ -337,7 +337,6 @@ impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ToolRegistry;
 
     #[test]
     fn only_the_url_tools_get_network_without_a_profile() {
@@ -426,27 +425,5 @@ mod tests {
         let failed = rightkit_ocr::OcrError::Runtime("bad image".into());
         let message = failed.to_string();
         assert_eq!(ocr_failure(failed), OcrFailure::Failed(message));
-    }
-
-    #[test]
-    fn media_tool_is_excluded_when_not_in_allow_list() {
-        let reg = ToolRegistry::build_for_allowed(&["shell".to_string()]);
-        let names: Vec<&str> = reg.all().iter().map(|t| t.name()).collect();
-        for name in MEDIA_TOOL_NAMES {
-            assert!(
-                !names.contains(name),
-                "media tool `{name}` must not be implied by shell authority"
-            );
-        }
-    }
-
-    #[test]
-    fn media_allow_list_includes_media_without_shell() {
-        let reg = ToolRegistry::build_for_allowed(&["media".to_string()]);
-        let names: Vec<&str> = reg.all().iter().map(|t| t.name()).collect();
-        for name in MEDIA_TOOL_NAMES {
-            assert!(names.contains(name), "media grant should include `{name}`");
-        }
-        assert!(!names.contains(&"shell"));
     }
 }

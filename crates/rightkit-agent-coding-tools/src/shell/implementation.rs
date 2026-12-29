@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 mod host_options;
+pub use crate::shell_options::*;
 pub use host_options::*;
 mod tools;
 pub use tools::*;

@@ -24,22 +24,17 @@ pub(crate) const KNOWN_FIRST_WORDS: &[&str] = &[
     "nice", "xargs", "timeout",
 ];
 pub(crate) const TYPED_NOTE: &str = "Nothing from this call was sent; send the command as one line.";
-
-#[derive(Default)]
-pub(crate) struct TypedInput {
-    /// Held by agent input from its judgement to its delivery (or queueing), and by the delivery
-    /// of held input, so nothing is judged while other agent bytes are on the way.
-    pub(crate) gate: tokio::sync::Mutex<()>,
-    /// Where a script file named by typed input is looked up.
-    pub(crate) workspace_root: Mutex<std::path::PathBuf>,
-    /// What the agent typed and had written that no line end or Ctrl-C has finished.
-    pub(crate) kept: Mutex<Vec<u8>>,
+/// The typed-line rules over a [`BgShell`].
+pub(crate) trait TypedShell {
+    fn typed_refusal(&self, held: Vec<u8>, input: &[u8], eof: bool) -> Option<String>;
+    fn record_agent_input(&self, input: &[u8]);
+    fn held_agent_input(&self, epoch: u64) -> Vec<u8>;
 }
 
-impl BgShell {
+impl TypedShell for BgShell {
     /// Why `input` may not be written after what the agent already typed into the process and
     /// after `held`, its input still waiting for a person.
-    pub(crate) fn typed_refusal(&self, held: Vec<u8>, input: &[u8], eof: bool) -> Option<String> {
+    fn typed_refusal(&self, held: Vec<u8>, input: &[u8], eof: bool) -> Option<String> {
         let mut before = lock_recover(&self.typed.kept, "background_shell.typed").clone();
         before.extend(held);
         let root = lock_recover(&self.typed.workspace_root, "background_shell.typed").clone();
@@ -47,7 +42,7 @@ impl BgShell {
     }
 
     /// Keeps agent input that was written. A person's input is not kept.
-    pub(crate) fn record_agent_input(&self, input: &[u8]) {
+    fn record_agent_input(&self, input: &[u8]) {
         keep_typed(
             &mut lock_recover(&self.typed.kept, "background_shell.typed"),
             input,
@@ -55,7 +50,7 @@ impl BgShell {
     }
 
     /// Agent input waiting for a person to go idle, under the lease it would be written with.
-    pub(crate) fn held_agent_input(&self, epoch: u64) -> Vec<u8> {
+    fn held_agent_input(&self, epoch: u64) -> Vec<u8> {
         lock_recover(&self.human, "background_shell.human")
             .queue
             .iter()
