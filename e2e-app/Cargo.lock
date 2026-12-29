@@ -6643,10 +6643,8 @@ dependencies = [
  "libc",
  "rightkit-child-process",
  "rightkit-fs",
- "ring",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "windows 0.61.3",
  "windows-registry",
 ]
