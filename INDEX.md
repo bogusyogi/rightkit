@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (308)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -69,7 +69,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-app-update` | crates.io | 0.2.2 | 0.2.2 | ok | allowlisted-fetch-bridge, update-boot-probation | Native half of Right Suite app updates that the Tauri shell does not carry: the failed-boot sentinel and BootStage probation after an update, and an allowlisted, redacted fetch bridge over rightkit-http. |
 | `rightkit-apple-ops` | crates.io | 0.2.2 | 0.2.2 | ok | apple-ops | Apple ops: App Store Connect API and upload, build analysis, preflight, profiling and SwiftUI traces |
 | `rightkit-approvals` | crates.io | 0.2.5 | 0.2.5 | ok | approvals | One approvals core for every app: a pending request bound to a digest of its exact arguments, destination, expiry and revision; one decision rule; single-use claims; a Store trait with in-memory and file stores; a Proof trait for who decided. |
-| `rightkit-asr` | crates.io | 0.6.1 | 0.6.1 | ok | speech-recognition | Parakeet ONNX + Whisper (CoreML / whisper.cpp) speech decoding runtime for Right Suite applications |
+| `rightkit-asr` | crates.io | 0.7.0 | 0.6.1 | not yet published | speech-recognition | Parakeet ONNX + Whisper (CoreML / whisper.cpp) speech decoding runtime for Right Suite applications |
 | `rightkit-assist` | crates.io | 0.1.4 | 0.1.3 | not yet published | agent-noticing-loop | The noticing loop for an always-on assistant: signals, sorting in code, booking extraction, a tools-off triage contract, typed facts, checks, standing instructions and occurrences, over a storage trait. Pure logic, no network, no model calls. |
 | `rightkit-audio` | crates.io | 0.4.11 | 0.4.11 | ok | audio | Reusable audio primitives: typed FFmpeg filter graphs, loudness gates, room tone, ducking, WAV I/O, and cpal capture with resample/downmix/recovery. |
 | `rightkit-autoedit` | crates.io | 0.2.3 | 0.2.3 | ok | video-autoedit | Automatic editing for Right Suite video apps: transcript-driven cut engine (retakes, fillers, silences), editorial engine, named cut variants, and scoped editing rules with their resolution matrix. |
@@ -129,8 +129,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-dictation-command-host` | crates.io | 0.4.5 | 0.4.5 | ok | dictation-command-host | Dictation command host: voice command dispatch (keys, app launch, Shortcuts, power with confirmation), text delivery and insertion, focus checks and screen capture for a dictation app. |
 | `rightkit-dictation-core` | crates.io | 0.4.0 | 0.4.0 | ok | dictation | Dictation core: engine wire protocol and validation, provider key handoff, recording session state machine, wake word state, mic selection and audio conditioning. |
 | `rightkit-dictation-engine` | crates.io | 0.4.1 | 0.4.1 | ok | dictation-engine | Dictation engine: the speech engine sidecar binary and library facade over the dictation runtime, inference, text pipeline and command host, with engine contract tests and fixtures. |
-| `rightkit-dictation-ffi` | crates.io | 0.2.4 | 0.2.4 | ok | dictation-ffi | Stable C surface for native shells over the dictation text pipeline, ASR audio conditioning and Parakeet detokenization. |
-| `rightkit-dictation-inference` | crates.io | 0.3.4 | 0.3.4 | ok | dictation-inference | Dictation inference: Parakeet TDT on CoreML and ONNX Runtime, Whisper, keyword spotting, VAD, calibration, file transcription and the ASR timeline, for a push-to-talk dictation engine. |
+| `rightkit-dictation-ffi` | crates.io | 0.2.5 | 0.2.4 | not yet published | dictation-ffi | Stable C surface for native shells over the dictation text pipeline, ASR audio conditioning and Parakeet detokenization. |
+| `rightkit-dictation-inference` | crates.io | 0.3.5 | 0.3.4 | not yet published | dictation-inference | Dictation inference: Parakeet TDT on CoreML and ONNX Runtime, Whisper, keyword spotting, VAD, calibration, file transcription and the ASR timeline, for a push-to-talk dictation engine. |
 | `rightkit-dictation-models` | crates.io | 0.4.0 | 0.4.0 | ok | dictation-models | Dictation model store: speech model catalog, shared model leases and paths, downloads with grants and verification, on top of rightkit-models. |
 | `rightkit-dictation-pill` | crates.io | 0.4.3 | 0.4.2 | not yet published | dictation-pill | The dictation pill: a recording capsule, a hint card and a clip card drawn as native layered overlays (Windows backend), plus the platform-neutral session logic around a pill (the full-screen and foreground guardian, the generation-stamped event queue, native-view bridge helpers). Controller and logic only: every painter, layout size, font, colour, motion curve, label, window name, policy, persisted key and file name is supplied by the host. |
 | `rightkit-dictation-runtime` | crates.io | 0.4.7 | 0.4.7 | ok | dictation-runtime | Dictation engine runtime: the JSON-RPC sidecar worker (recording, finalize, polish, delivery decisions), speech service, IPC, crash capture and engine paths for a push-to-talk dictation engine. |
@@ -177,6 +177,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-ingest-tauri` | crates.io | 0.2.0 | 0.2.0 | ok | ingest-tauri | Tauri side of a desktop ingestion app over rightkit-ingest-protocol: the window shell, its commands, the engine supervisor, licence, agreement, sync and diagnostics, over a host-supplied identity. |
 | `rightkit-instance` | crates.io | 0.2.0 | 0.2.0 | ok | instance | Single instance and second-launch forwarding without Tauri over rightkit-daemon, with the legacy tauri-plugin-single-instance socket and window handoff. |
 | `rightkit-job-queue` | crates.io | 0.6.8 | 0.6.8 | ok | persistent-jobs | Persistent job store, runner, and stdio/CLI command contract for Right Suite engines. |
+| `rightkit-kws` | crates.io | 0.1.0 | none recorded | never published |  | Streaming keyword spotting (Zipformer2 transducer on ONNX Runtime) for Right Suite applications |
 | `rightkit-launcher` | crates.io | 0.2.6 | 0.2.6 | ok | command-launcher | Portable command launcher core: calculator and unit conversion that never hand typed text to an evaluator, user items and snippets, word lookup, currency rates, notes, custom commands and the file search. |
 | `rightkit-launcher-win` | crates.io | 0.3.0 | 0.3.0 | ok | launcher-win | Windows launcher services for Store apps, snippet expansion, type-ahead and launcher chat. |
 | `rightkit-ledger` | private | 0.1.1 | none recorded | private | finance-ledger | Typed finance records (account, transaction, bill, budget, liability, holding) in minor units with currency, with namespace, person, book, scope, source, evidence, interval, status, provenance, verification and retention, and the read side of the ledger port: a host-built authentication context, per-verb exposure and minimised facts for a model. No transfer or trade operation exists. Pure logic and plain values; no storage, no network, no clock. |

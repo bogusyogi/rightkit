@@ -81,7 +81,7 @@ impl TraceConfig {
 /// Which spotter produced a record. Hashes are FNV-1a 64 and identify, not authenticate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceIdentity {
-    /// `rightkit-asr` crate version.
+    /// `rightkit-kws` crate version.
     pub crate_version: &'static str,
     /// Hash of the keyword list text.
     pub keywords_fnv64: u64,

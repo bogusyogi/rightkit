@@ -31,8 +31,8 @@
 //!   every detection bit-identical where their preconditions hold (see each).
 //!
 //! ```no_run
-//! # fn run(pcm: &[f32]) -> rightkit_asr::Result<()> {
-//! use rightkit_asr::kws::{KeywordSpotter, KeywordSpotterConfig, Keywords};
+//! # fn run(pcm: &[f32]) -> rightkit_kws::Result<()> {
+//! use rightkit_kws::{KeywordSpotter, KeywordSpotterConfig, Keywords};
 //! let dir = std::path::Path::new("kws");
 //! let config = KeywordSpotterConfig::new(
 //!     dir.join("encoder.int8.onnx"),
@@ -56,19 +56,24 @@
 
 mod context_graph;
 mod decoder;
+mod error;
 mod fbank;
 mod keywords;
 mod kissfft;
+#[cfg(feature = "kws-ffi")]
+pub mod kws_ffi;
 mod math;
 mod model;
 mod onset;
 mod shared;
+pub mod static_ort;
 mod trace;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+pub use error::{Error, Result};
 pub use fbank::FbankConfig;
 pub use keywords::{encode_keywords, EncodedKeywords, SymbolTable};
 pub use onset::{
@@ -76,7 +81,6 @@ pub use onset::{
     OnsetEstimate,
 };
 
-use crate::error::{Error, Result};
 use context_graph::ContextGraph;
 use decoder::{DecoderOptions, DecoderResult, Detected};
 use fbank::{FbankTables, OnlineFbank};

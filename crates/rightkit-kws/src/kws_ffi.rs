@@ -1,4 +1,4 @@
-//! C surface for streaming keyword spotting on [`crate::kws`] (feature `kws-ffi`).
+//! C surface for streaming keyword spotting on [`rightkit_kws`](crate) (feature `kws-ffi`).
 //!
 //! The entry points mirror the Sherpa-ONNX C API calls a two-stage keyword cascade
 //! makes (`SherpaOnnxCreateKeywordSpotter`, `SherpaOnnxCreateKeywordStream`,
@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::kws::{
+use crate::{
     KeywordResult, KeywordSpotter, KeywordSpotterConfig, KeywordStream, Keywords,
 };
 
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn result_json_keeps_sherpa_shape_and_two_decimal_timestamps() {
-        // rightkit_asr::kws converts frames exactly as Sherpa's Convert() does.
+        // rightkit_kws converts frames exactly as Sherpa's Convert() does.
         let frame_seconds = (10.0f64 / 1000.0 * 4.0) as f32;
         let result = KeywordResult {
             keyword: "KEYWORD_STOP".into(),

@@ -3,6 +3,10 @@
 All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
+## 0.7.0
+
+- **Breaking**: `kws`, `kws_ffi` and `static_ort` moved to the new `rightkit-kws` crate and are re-exported under the same paths. Fallible `kws` calls now return `rightkit_kws::Error`; `?` into `rightkit_asr::Result` still works. Not compiled.
+
 ## 0.6.1
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.
