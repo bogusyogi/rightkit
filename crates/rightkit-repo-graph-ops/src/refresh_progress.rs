@@ -111,6 +111,12 @@ pub struct BatchRecord {
 /// Digest of the inputs every batch of a plan shares.
 pub struct PlanDigest(xxhash_rust::xxh3::Xxh3);
 
+impl Default for PlanDigest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PlanDigest {
     pub fn new() -> Self {
         Self(xxhash_rust::xxh3::Xxh3::new())

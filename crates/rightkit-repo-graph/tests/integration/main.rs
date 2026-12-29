@@ -1,4 +1,7 @@
 //! The one integration test binary of this crate.
+//!
+//! The state root is set once per process and some journeys set environment variables, so every
+//! test runs alone in a child process of this binary.
 mod bounded_answers;
 mod construction_queue;
 mod dirty_overlay_scope;
@@ -29,3 +32,26 @@ mod secret_and_excluded_scope;
 mod service_last_error;
 mod status_during_rebuild;
 mod watch_transient_noise;
+
+/// True in the child that runs `name` by itself. The parent starts that child, requires that it
+/// ran exactly this one test and passed, and returns false.
+fn alone(name: &str) -> bool {
+    const ALONE: &str = "RK_REPO_GRAPH_TEST_ALONE";
+    let name = name.split_once("::").expect("a test inside a module").1;
+    if std::env::var(ALONE).is_ok_and(|running| running == name) {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", name, "--test-threads=1", "--include-ignored"])
+        .env(ALONE, name)
+        .output()
+        .expect("start the test alone");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "{name} alone: {}\n{stdout}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}

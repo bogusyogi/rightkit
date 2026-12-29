@@ -115,6 +115,12 @@ fn triple(source: &str, target: &str, relation: &str) -> (String, String, String
 
 #[test]
 fn include_macros_and_build_scripts_name_the_files_they_read() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::include_macros_and_build_scripts_name_the_files_they_read"
+    )) {
+        return;
+    }
     let found = inputs(&built());
     for expected in [
         triple("package.json", "crates/app/src/main.rs", "include_str"),
@@ -148,6 +154,12 @@ fn include_macros_and_build_scripts_name_the_files_they_read() {
 
 #[test]
 fn manifests_name_their_members_and_path_dependencies() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::manifests_name_their_members_and_path_dependencies"
+    )) {
+        return;
+    }
     let found = inputs(&built());
     for expected in [
         triple("crates/app/Cargo.toml", "Cargo.toml", "workspace_member"),
@@ -194,6 +206,12 @@ fn manifests_name_their_members_and_path_dependencies() {
 
 #[test]
 fn impact_on_package_json_names_the_rust_file_that_embeds_it() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::impact_on_package_json_names_the_rust_file_that_embeds_it"
+    )) {
+        return;
+    }
     let generation = built();
     let readers: BTreeSet<&str> = generation
         .edges

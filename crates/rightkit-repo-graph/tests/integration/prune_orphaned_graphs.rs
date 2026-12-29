@@ -132,6 +132,12 @@ fn write_baseline(root: &Path) -> PathBuf {
 
 #[test]
 fn a_deleted_repositorys_graph_is_pruned_and_every_other_graph_stays() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_deleted_repositorys_graph_is_pruned_and_every_other_graph_stays"
+    )) {
+        return;
+    }
     let parent = scratch("repos");
     let tree = scratch("tree");
     let state = shared_state();
@@ -255,6 +261,12 @@ fn a_deleted_repositorys_graph_is_pruned_and_every_other_graph_stays() {
 
 #[test]
 fn an_idle_workflow_checkouts_graph_is_pruned_while_its_checkout_exists() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::an_idle_workflow_checkouts_graph_is_pruned_while_its_checkout_exists"
+    )) {
+        return;
+    }
     let parent = scratch("wf-repos");
     let state = shared_state();
     let workflow = repository(&parent, "e064");
@@ -306,6 +318,12 @@ fn an_idle_workflow_checkouts_graph_is_pruned_while_its_checkout_exists() {
 
 #[test]
 fn named_snapshots_of_every_generation_survive_a_writer_open() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::named_snapshots_of_every_generation_survive_a_writer_open"
+    )) {
+        return;
+    }
     let parent = scratch("snap-repos");
     let _state = shared_state();
     let root = repository(&parent, "snap");
@@ -364,6 +382,12 @@ fn named_snapshots_of_every_generation_survive_a_writer_open() {
 
 #[test]
 fn a_set_aside_store_is_deleted_once_its_replacement_holds_what_it_held() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_set_aside_store_is_deleted_once_its_replacement_holds_what_it_held"
+    )) {
+        return;
+    }
     shared_state();
     let parent = scratch("swap-repos");
     let state = scratch("swap-state");
@@ -492,6 +516,12 @@ fn named(db: &Path) -> Vec<String> {
 
 #[test]
 fn retiring_a_legacy_graph_keeps_its_named_snapshots() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::retiring_a_legacy_graph_keeps_its_named_snapshots"
+    )) {
+        return;
+    }
     shared_state();
     let parent = scratch("legacy-repos");
     let root = repository(&parent, "legacy");
@@ -552,6 +582,12 @@ fn backdate(dir: &Path, at: std::time::SystemTime) {
 
 #[test]
 fn a_long_idle_graph_nothing_names_is_pruned() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_long_idle_graph_nothing_names_is_pruned"
+    )) {
+        return;
+    }
     shared_state();
     let state = scratch("idle-state");
     let blueprint = state.join("blueprint");

@@ -73,6 +73,12 @@ fn request(root: &Path, id: &str, method: Operation, deadline_ms: u64) -> Bluepr
 
 #[test]
 fn status_answers_building_while_a_large_tree_builds_in_batches() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::status_answers_building_while_a_large_tree_builds_in_batches"
+    )) {
+        return;
+    }
     let root = scratch("repository");
     let state = scratch("state");
     repository(&root);

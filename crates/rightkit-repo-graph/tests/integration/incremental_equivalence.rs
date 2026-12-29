@@ -278,6 +278,12 @@ fn dump(root: &Path, state: &Path) -> Vec<String> {
 
 #[test]
 fn refreshed_store_equals_a_fresh_build() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::refreshed_store_equals_a_fresh_build"
+    )) {
+        return;
+    }
     let state = state_dir();
     for seed in SEEDS {
         let live = scratch(&format!("live-{seed}"));

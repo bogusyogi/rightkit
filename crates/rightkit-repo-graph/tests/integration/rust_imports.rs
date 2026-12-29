@@ -103,6 +103,12 @@ fn files(generation: &GraphGeneration, source: &str) -> BTreeSet<String> {
 
 #[test]
 fn use_paths_resolve_to_module_files_with_a_resolved_tier() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::use_paths_resolve_to_module_files_with_a_resolved_tier"
+    )) {
+        return;
+    }
     let generation = built();
 
     let main = imported(&generation, APP_MAIN);
@@ -151,6 +157,12 @@ fn use_paths_resolve_to_module_files_with_a_resolved_tier() {
 
 #[test]
 fn files_that_use_a_module_are_the_incoming_imports_of_its_file() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::files_that_use_a_module_are_the_incoming_imports_of_its_file"
+    )) {
+        return;
+    }
     let generation = built();
     let library = format!("file:{CORE}/lib.rs");
     let callers: BTreeSet<&str> = generation
@@ -165,6 +177,12 @@ fn files_that_use_a_module_are_the_incoming_imports_of_its_file() {
 
 #[test]
 fn rust_module_surface_is_parsed_not_unsupported() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::rust_module_surface_is_parsed_not_unsupported"
+    )) {
+        return;
+    }
     let generation = built();
     let node = generation
         .nodes
@@ -244,6 +262,12 @@ const CRATE_ROOTS: &[(&str, &str)] = &[
 
 #[test]
 fn lib_and_main_sharing_a_directory_are_separate_crate_roots() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::lib_and_main_sharing_a_directory_are_separate_crate_roots"
+    )) {
+        return;
+    }
     let root = scratch("roots");
     for (path, text) in CRATE_ROOTS {
         let target = root.join(path);
@@ -322,6 +346,12 @@ const DISCOVERY: &[(&str, &str)] = &[
 
 #[test]
 fn disabled_target_discovery_keeps_only_declared_targets() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::disabled_target_discovery_keeps_only_declared_targets"
+    )) {
+        return;
+    }
     let root = scratch("discovery");
     for (path, text) in DISCOVERY {
         let target = root.join(path);

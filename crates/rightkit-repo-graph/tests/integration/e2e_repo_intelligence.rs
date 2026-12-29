@@ -91,6 +91,12 @@ fn build(root: &Path) -> Value {
 
 #[test]
 fn findings_export_sarif_after_build() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::findings_export_sarif_after_build"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -117,6 +123,12 @@ fn findings_export_sarif_after_build() {
 
 #[test]
 fn findings_over_changed_files_are_not_called_current() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::findings_over_changed_files_are_not_called_current"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();

@@ -60,6 +60,12 @@ fn assert_populated(answer: &Value, key: &str, needle: &str) {
 
 #[test]
 fn architecture_orientation_populates_owner_component_config_and_claims() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::architecture_orientation_populates_owner_component_config_and_claims"
+    )) {
+        return;
+    }
     let root = scratch("repo");
     let state = scratch("state");
     write(

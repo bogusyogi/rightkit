@@ -24,6 +24,12 @@ pub struct DeniedRetry {
     waits: u32,
 }
 
+impl Default for DeniedRetry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DeniedRetry {
     const WAIT: Duration = Duration::from_millis(50);
     const PER_READ: u32 = 3;

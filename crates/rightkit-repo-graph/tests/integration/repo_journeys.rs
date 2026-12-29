@@ -218,6 +218,12 @@ fn worktree_digest(root: &Path) -> BTreeMap<String, Vec<u8>> {
 
 #[test]
 fn multi_language_build_indexes_symbols_and_resolves_references() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::multi_language_build_indexes_symbols_and_resolves_references"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -286,6 +292,12 @@ fn multi_language_build_indexes_symbols_and_resolves_references() {
 
 #[test]
 fn expand_and_impact_follow_call_chains() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::expand_and_impact_follow_call_chains"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -319,6 +331,12 @@ fn expand_and_impact_follow_call_chains() {
 
 #[test]
 fn edits_are_reported_stale_then_incremental_refresh_converges() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::edits_are_reported_stale_then_incremental_refresh_converges"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -391,6 +409,12 @@ fn edits_are_reported_stale_then_incremental_refresh_converges() {
 
 #[test]
 fn persisted_generation_survives_restart_and_fails_closed_on_mismatch() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::persisted_generation_survives_restart_and_fails_closed_on_mismatch"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -421,6 +445,12 @@ fn persisted_generation_survives_restart_and_fails_closed_on_mismatch() {
 
 #[test]
 fn corrupt_store_is_reported_and_rebuild_recovers() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::corrupt_store_is_reported_and_rebuild_recovers"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -448,6 +478,12 @@ fn corrupt_store_is_reported_and_rebuild_recovers() {
 
 #[test]
 fn ignored_and_vendored_paths_are_not_indexed() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::ignored_and_vendored_paths_are_not_indexed"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -481,6 +517,12 @@ fn ignored_and_vendored_paths_are_not_indexed() {
 
 #[test]
 fn snapshot_then_edit_reports_changed_files() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::snapshot_then_edit_reports_changed_files"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -521,6 +563,12 @@ fn snapshot_then_edit_reports_changed_files() {
 
 #[test]
 fn architecture_orientation_names_the_relevant_files_for_a_task() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::architecture_orientation_names_the_relevant_files_for_a_task"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();
@@ -535,6 +583,12 @@ fn architecture_orientation_names_the_relevant_files_for_a_task() {
 
 #[test]
 fn invalid_roots_and_cancelled_requests_are_typed_failures() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::invalid_roots_and_cancelled_requests_are_typed_failures"
+    )) {
+        return;
+    }
     let _serial = serial();
     // Relative / missing roots are refused rather than silently indexing the cwd.
     let missing = cli::run_one_shot(
@@ -577,6 +631,12 @@ fn graph_is_absent_or_unpublished(root: &Path) -> bool {
 /// generation is opt-in (`generateDocs: true`): a default build and refresh leave user files alone.
 #[test]
 fn bug_build_leaves_user_working_tree_unchanged() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::bug_build_leaves_user_working_tree_unchanged"
+    )) {
+        return;
+    }
     let _serial = serial();
     let repo = fixture();
     let r = repo.path();

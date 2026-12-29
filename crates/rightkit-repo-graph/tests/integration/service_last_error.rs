@@ -25,6 +25,12 @@ fn scratch(name: &str) -> PathBuf {
 
 #[test]
 fn a_failed_rebuild_is_recorded_and_survives_the_next_healthy_start() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_failed_rebuild_is_recorded_and_survives_the_next_healthy_start"
+    )) {
+        return;
+    }
     let root = scratch("service");
     let blocked = root.join(".agent");
     fs::write(&blocked, "not a folder\n").expect("block the state folder");

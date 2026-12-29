@@ -245,6 +245,9 @@ fn append(root: &Path, path: &str, text: &str) {
 
 #[test]
 fn same_file_calls() {
+    if !crate::alone(concat!(module_path!(), "::same_file_calls")) {
+        return;
+    }
     refresh_equals_build("same_file_calls", |root| {
         append(
             root,
@@ -256,6 +259,9 @@ fn same_file_calls() {
 
 #[test]
 fn ambiguous_call() {
+    if !crate::alone(concat!(module_path!(), "::ambiguous_call")) {
+        return;
+    }
     refresh_equals_build("ambiguous_call", |root| {
         append(
             root,
@@ -267,6 +273,9 @@ fn ambiguous_call() {
 
 #[test]
 fn framework() {
+    if !crate::alone(concat!(module_path!(), "::framework")) {
+        return;
+    }
     refresh_equals_build("framework", |root| {
         append(root, "web/Screen.tsx", "export const marker = 1;\n");
     });
@@ -274,6 +283,9 @@ fn framework() {
 
 #[test]
 fn deleted_user() {
+    if !crate::alone(concat!(module_path!(), "::deleted_user")) {
+        return;
+    }
     refresh_equals_build("deleted_user", |root| {
         fs::remove_file(root.join("web/Screen.tsx")).expect("delete the command's caller");
         fs::remove_file(root.join("src/commands.rs")).expect("delete the command");

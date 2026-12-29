@@ -85,6 +85,12 @@ fn edge_ids(result: &Value) -> Vec<String> {
 
 #[test]
 fn status_is_never_refused_and_impact_pages_to_the_end() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::status_is_never_refused_and_impact_pages_to_the_end"
+    )) {
+        return;
+    }
     let root = scratch("repository");
     let state = scratch("state");
     repository(&root);

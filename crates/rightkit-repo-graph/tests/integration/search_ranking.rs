@@ -133,6 +133,12 @@ fn ids(candidates: &[Value]) -> Vec<String> {
 
 #[test]
 fn a_central_file_outranks_leaves_and_survives_a_small_byte_bound() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_central_file_outranks_leaves_and_survives_a_small_byte_bound"
+    )) {
+        return;
+    }
     let root = scratch("repository");
     let state = scratch("state");
     repository(&root, LEAVES);

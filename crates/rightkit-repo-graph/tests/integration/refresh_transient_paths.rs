@@ -72,6 +72,12 @@ fn refresh(root: &Path, kind: &str, paths: &[&str]) -> Value {
 
 #[test]
 fn a_vanished_untracked_path_leaves_the_generation_current() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_vanished_untracked_path_leaves_the_generation_current"
+    )) {
+        return;
+    }
     use_shared_state();
     let root = scratch("repo");
     write(&root, "src/a.rs", "pub fn alpha() {}\n");
@@ -113,6 +119,12 @@ fn a_vanished_untracked_path_leaves_the_generation_current() {
 
 #[test]
 fn a_deleted_folder_removes_every_stored_file_beneath_it_like_a_full_build() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_deleted_folder_removes_every_stored_file_beneath_it_like_a_full_build"
+    )) {
+        return;
+    }
     use_shared_state();
     let root = scratch("repo-folder");
     write(&root, "src/a.rs", "pub fn alpha() {}\n");
@@ -199,6 +211,12 @@ fn symbol_evidence(root: &Path) -> Vec<String> {
 
 #[test]
 fn a_refreshed_file_keeps_the_symbol_enrichment_a_full_build_gives_it() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_refreshed_file_keeps_the_symbol_enrichment_a_full_build_gives_it"
+    )) {
+        return;
+    }
     use_shared_state();
     let live = scratch("repo-enrich-live");
     fixture(&live, TS_BEFORE, JAVA_BEFORE);
@@ -256,6 +274,12 @@ fn sealed_fixture(root: &Path, a: &str, doc: &str, with_b: bool) {
 
 #[test]
 fn a_one_file_refresh_seals_the_source_hash_a_full_build_gives() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_one_file_refresh_seals_the_source_hash_a_full_build_gives"
+    )) {
+        return;
+    }
     use_shared_state();
     let live = scratch("repo-sealed-live");
     sealed_fixture(&live, "pub fn alpha() {}\n", GENERATED_DOC, true);
@@ -310,6 +334,12 @@ fn a_one_file_refresh_seals_the_source_hash_a_full_build_gives() {
 
 #[test]
 fn the_call_edge_filter_and_the_config_lookup_are_index_lookups() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::the_call_edge_filter_and_the_config_lookup_are_index_lookups"
+    )) {
+        return;
+    }
     use_shared_state();
     let root = scratch("repo-plan");
     sealed_fixture(&root, "pub fn alpha() {}\n", GENERATED_DOC, true);
@@ -397,6 +427,12 @@ fn stored_hashes(root: &Path) -> std::collections::BTreeMap<String, String> {
 
 #[test]
 fn a_rename_handed_to_the_batches_stores_every_rewritten_referrer_with_its_real_hash() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_rename_handed_to_the_batches_stores_every_rewritten_referrer_with_its_real_hash"
+    )) {
+        return;
+    }
     use_shared_state();
     let live = scratch("repo-rename-hash");
     hash_fixture(&live, SHAPES_BEFORE);
@@ -452,6 +488,12 @@ fn a_rename_handed_to_the_batches_stores_every_rewritten_referrer_with_its_real_
 
 #[test]
 fn a_one_file_edit_rewrites_its_referrer_and_stores_the_hashes_a_full_build_stores() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_one_file_edit_rewrites_its_referrer_and_stores_the_hashes_a_full_build_stores"
+    )) {
+        return;
+    }
     use_shared_state();
     let live = scratch("repo-edit-hash");
     hash_fixture(&live, SHAPES_BEFORE);
@@ -489,6 +531,12 @@ fn a_one_file_edit_rewrites_its_referrer_and_stores_the_hashes_a_full_build_stor
 /// so nothing after it reached the graph.
 #[test]
 fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_file_the_build_leaves_out_does_not_fail_the_refresh"
+    )) {
+        return;
+    }
     use_shared_state();
     let root = scratch("repo-left-out");
     for name in ["keep", "grows", "goes", "folder", "binary", "closes"] {
@@ -565,6 +613,12 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
 #[cfg(unix)]
 #[test]
 fn a_new_file_that_may_not_be_read_is_named_unread() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_new_file_that_may_not_be_read_is_named_unread"
+    )) {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt as _;
     use_shared_state();
     let root = scratch("repo-new-closed");
@@ -610,6 +664,12 @@ fn a_new_file_that_may_not_be_read_is_named_unread() {
 #[cfg(unix)]
 #[test]
 fn a_folder_closed_after_the_build_keeps_its_files() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_folder_closed_after_the_build_keeps_its_files"
+    )) {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt as _;
     use_shared_state();
     let root = scratch("repo-closed-later");
@@ -643,6 +703,12 @@ fn a_folder_closed_after_the_build_keeps_its_files() {
 #[cfg(unix)]
 #[test]
 fn a_repository_with_an_unreadable_folder_still_refreshes() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_repository_with_an_unreadable_folder_still_refreshes"
+    )) {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt as _;
     use_shared_state();
     let root = scratch("repo-closed-folder");

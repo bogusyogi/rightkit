@@ -19,6 +19,12 @@ fn wait_for_event(watcher: &mut NativeWatcher, file: &str) -> bool {
 
 #[test]
 fn native_backend_reports_created_and_modified_source_files() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::native_backend_reports_created_and_modified_source_files"
+    )) {
+        return;
+    }
     // The only test in this binary: keep the watcher's git away from the developer's config.
     let none =
         std::env::temp_dir().join(format!("rk-native-watch-no-config-{}", std::process::id()));

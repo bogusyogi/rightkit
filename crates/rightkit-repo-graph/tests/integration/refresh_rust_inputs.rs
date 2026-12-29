@@ -278,6 +278,12 @@ const PACKAGE: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
 /// `util.rs` imports `crate::foo::X`; until `foo.rs` exists that path lands on `lib.rs`.
 #[test]
 fn creating_a_module_file_moves_the_paths_that_name_it() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::creating_a_module_file_moves_the_paths_that_name_it"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "module_created",
         |root| {
@@ -297,6 +303,12 @@ fn creating_a_module_file_moves_the_paths_that_name_it() {
 /// the path dependency makes it a declared one.
 #[test]
 fn adding_a_path_dependency_moves_the_paths_through_the_library() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::adding_a_path_dependency_moves_the_paths_through_the_library"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "path_dependency",
         |root| {
@@ -327,6 +339,12 @@ fn adding_a_path_dependency_moves_the_paths_through_the_library() {
 /// `workspace = true`); creating `core/src/thing.rs` moves the path it names.
 #[test]
 fn creating_a_module_file_moves_a_name_only_library_user() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::creating_a_module_file_moves_a_name_only_library_user"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "name_only_user",
         |root| {
@@ -351,6 +369,12 @@ fn creating_a_module_file_moves_a_name_only_library_user() {
 /// anywhere in the repository; creating `elsewhere/widget.rs` gives it a match.
 #[test]
 fn creating_a_file_moves_the_suffix_match_of_an_unowned_file() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::creating_a_file_moves_the_suffix_match_of_an_unowned_file"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "suffix_fallback",
         |root| {
@@ -371,6 +395,12 @@ fn creating_a_file_moves_the_suffix_match_of_an_unowned_file() {
 /// no root, and the edge its `use` made must be derived again, as a full build derives it.
 #[test]
 fn removing_a_mod_line_from_a_shared_directory_root_moves_the_files_it_owned() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::removing_a_mod_line_from_a_shared_directory_root_moves_the_files_it_owned"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "mod_line_removed",
         |root| {
@@ -391,6 +421,12 @@ fn removing_a_mod_line_from_a_shared_directory_root_moves_the_files_it_owned() {
 /// `main.rs` embeds `data.txt`, which does not exist until the edit creates it.
 #[test]
 fn creating_an_included_file_adds_its_file_input_edge() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::creating_an_included_file_adds_its_file_input_edge"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "include_created",
         |root| {
@@ -408,6 +444,12 @@ fn creating_an_included_file_adds_its_file_input_edge() {
 /// The reverse: deleting the embedded file removes the edge.
 #[test]
 fn deleting_an_included_file_removes_its_file_input_edge() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::deleting_an_included_file_removes_its_file_input_edge"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "include_deleted",
         |root| {
@@ -431,6 +473,12 @@ fn deleting_an_included_file_removes_its_file_input_edge() {
 /// budget by choosing the set again.
 #[test]
 fn a_manifest_edit_in_a_batched_refresh_moves_the_unchanged_files_edges() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_manifest_edit_in_a_batched_refresh_moves_the_unchanged_files_edges"
+    )) {
+        return;
+    }
     refresh_equals_build_in(
         "batched_manifest",
         2,
@@ -468,6 +516,12 @@ fn a_manifest_edit_in_a_batched_refresh_moves_the_unchanged_files_edges() {
 /// it by name, here `workspace = true`, whose files hold edges into the library's modules.
 #[test]
 fn a_modify_of_a_library_moves_the_edges_of_a_workspace_name_dependent() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_modify_of_a_library_moves_the_edges_of_a_workspace_name_dependent"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "workspace_name_dependent",
         |root| {
@@ -505,6 +559,12 @@ fn a_modify_of_a_library_moves_the_edges_of_a_workspace_name_dependent() {
 
 #[test]
 fn manifest_edit_keeps_the_crate_root_edge() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::manifest_edit_keeps_the_crate_root_edge"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "crate_root_manifest",
         |root| {
@@ -523,6 +583,12 @@ fn manifest_edit_keeps_the_crate_root_edge() {
 
 #[test]
 fn repaired_crate_root_keeps_its_edge() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::repaired_crate_root_keeps_its_edge"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "crate_root_dependent",
         |root| {
@@ -549,6 +615,12 @@ fn repaired_crate_root_keeps_its_edge() {
 
 #[test]
 fn removed_tauri_command_loses_its_handler_edge() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::removed_tauri_command_loses_its_handler_edge"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "tauri_both_sides",
         |root| {
@@ -576,6 +648,12 @@ fn removed_tauri_command_loses_its_handler_edge() {
 
 #[test]
 fn entrypoint_facts_keep_the_program_and_no_argument() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::entrypoint_facts_keep_the_program_and_no_argument"
+    )) {
+        return;
+    }
     let facts = rightkit_repo_graph::providers::sql::extract_dockerfile_facts(
         "ENTRYPOINT [\"/usr/bin/app\", \"--password=hunter2\"]\nENTRYPOINT TOKEN=hunter2 run\nENTRYPOINT /bin/sh -c hunter2\n",
     );
@@ -585,6 +663,12 @@ fn entrypoint_facts_keep_the_program_and_no_argument() {
 
 #[test]
 fn full_build_reads_terraform_and_dockerfiles() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::full_build_reads_terraform_and_dockerfiles"
+    )) {
+        return;
+    }
     refresh_equals_build(
         "infra_text",
         |root| {

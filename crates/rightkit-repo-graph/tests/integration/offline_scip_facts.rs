@@ -92,6 +92,12 @@ fn healthy_index() -> Value {
 
 #[test]
 fn offline_scip_index_yields_exact_definitions_and_cross_file_references() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::offline_scip_index_yields_exact_definitions_and_cross_file_references"
+    )) {
+        return;
+    }
     let repo = tempdir().unwrap();
     write_index(repo.path(), "index.scip.json", &healthy_index());
     let result = collect_from(repo.path(), "index.scip.json");
@@ -193,6 +199,12 @@ fn offline_scip_index_yields_exact_definitions_and_cross_file_references() {
 
 #[test]
 fn unusable_indexes_degrade_to_ast_without_fabricating_facts() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::unusable_indexes_degrade_to_ast_without_fabricating_facts"
+    )) {
+        return;
+    }
     let repo = tempdir().unwrap();
     let root = repo.path();
 

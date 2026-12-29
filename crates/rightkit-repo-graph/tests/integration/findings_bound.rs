@@ -151,6 +151,12 @@ fn answer(text: &str) -> &str {
 
 #[test]
 fn a_requested_budget_bounds_the_findings_answer() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_requested_budget_bounds_the_findings_answer"
+    )) {
+        return;
+    }
     let root = scratch("corpus");
     let state = scratch("state");
     copy_tree(&corpus(), &root);
@@ -193,6 +199,12 @@ fn a_requested_budget_bounds_the_findings_answer() {
 /// before this version.
 #[test]
 fn published_packages_have_no_findings() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::published_packages_have_no_findings"
+    )) {
+        return;
+    }
     for package in ["agent-ui-approvals", "settings-ui", "media-ui"] {
         let root = scratch(&format!("{package}-corpus"));
         let state = scratch(&format!("{package}-state"));
@@ -214,6 +226,12 @@ fn published_packages_have_no_findings() {
 /// sources with three lines appended to `backends.ts`, each naming a binding `core.ts` lacks.
 #[test]
 fn type_imports_of_missing_names_are_still_reported() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::type_imports_of_missing_names_are_still_reported"
+    )) {
+        return;
+    }
     let root = scratch("missing-corpus");
     let state = scratch("missing-state");
     copy_tree(&package_sources("settings-ui"), &root);
@@ -241,6 +259,12 @@ fn type_imports_of_missing_names_are_still_reported() {
 /// so only the `.js` specifier with no source behind it is `module-not-found` (BP002, rightkit#1839).
 #[test]
 fn a_js_specifier_resolves_to_its_typescript_source() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_js_specifier_resolves_to_its_typescript_source"
+    )) {
+        return;
+    }
     let root = scratch("js-specifier");
     let state = scratch("js-specifier-state");
     fs::create_dir_all(root.join("src")).expect("create src");

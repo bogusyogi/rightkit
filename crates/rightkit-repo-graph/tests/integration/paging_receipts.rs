@@ -110,6 +110,12 @@ fn walk(
 
 #[test]
 fn receipts_over_their_reserve_lose_no_search_candidate_or_impact_edge() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::receipts_over_their_reserve_lose_no_search_candidate_or_impact_edge"
+    )) {
+        return;
+    }
     let root = scratch("repository");
     let state = scratch("state");
     repository(&root);

@@ -129,6 +129,12 @@ fn impacted_names(root: &Path, id: &str, seed: &str) -> BTreeSet<String> {
 
 #[test]
 fn pins_notices_and_env_keys_reach_impact_and_the_federated_bridge() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::pins_notices_and_env_keys_reach_impact_and_the_federated_bridge"
+    )) {
+        return;
+    }
     let provider = repository("provider", PROVIDER_FILES);
     let consumer = repository("consumer", CONSUMER_FILES);
     let state = scratch("state");

@@ -432,6 +432,12 @@ fn finish_and_compare(case: &str, run: &Interrupted) -> serde_json::Value {
 /// the same store a full build makes, and leaves no `refresh-progress/` behind.
 #[test]
 fn a_stopped_refresh_resumes_from_its_saved_batches() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_stopped_refresh_resumes_from_its_saved_batches"
+    )) {
+        return;
+    }
     let run = interrupted("resume", 2);
     let attempt = finish_and_compare("resume", &run);
     assert_eq!(attempt["batchesReused"], 2, "{attempt}");
@@ -445,6 +451,12 @@ fn a_stopped_refresh_resumes_from_its_saved_batches() {
 /// store still equals a full build of the tree as it now is.
 #[test]
 fn a_change_inside_a_saved_batch_discards_the_saved_prefix() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_change_inside_a_saved_batch_discards_the_saved_prefix"
+    )) {
+        return;
+    }
     let run = interrupted("resume_inside", 1);
     let target = saved_paths(&run.saved[0])
         .into_iter()
@@ -466,6 +478,12 @@ fn a_change_inside_a_saved_batch_discards_the_saved_prefix() {
 /// does not hold also discards it: the plan digest covers every file of the delta.
 #[test]
 fn a_change_in_a_later_batch_discards_the_saved_prefix() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_change_in_a_later_batch_discards_the_saved_prefix"
+    )) {
+        return;
+    }
     let run = interrupted("resume_later", 1);
     let held: std::collections::HashSet<String> = saved_paths(&run.saved[0]).into_iter().collect();
     let target = (0..FILLERS)

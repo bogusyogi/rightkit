@@ -42,6 +42,9 @@ fn config(root: &Path) -> SnapshotConfig {
 
 #[test]
 fn transient_names_are_recognised() {
+    if !crate::alone(concat!(module_path!(), "::transient_names_are_recognised")) {
+        return;
+    }
     for name in [
         "sedAbC123",
         "sed7Hk2Qz",
@@ -76,6 +79,12 @@ fn transient_names_are_recognised() {
 
 #[test]
 fn atomic_save_is_one_change_to_the_target() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::atomic_save_is_one_change_to_the_target"
+    )) {
+        return;
+    }
     let root = scratch("atomic");
     fs::write(root.join("a.rs"), "fn a() {}\n").expect("seed");
     let mut watcher = NativeWatcher::new(config(&root)).expect("watcher");
@@ -105,6 +114,12 @@ fn atomic_save_is_one_change_to_the_target() {
 
 #[test]
 fn scratch_files_alone_report_nothing() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::scratch_files_alone_report_nothing"
+    )) {
+        return;
+    }
     let root = scratch("scratch-only");
     fs::write(root.join("a.rs"), "fn a() {}\n").expect("seed");
     let mut watcher = NativeWatcher::new(config(&root)).expect("watcher");
@@ -123,6 +138,12 @@ fn scratch_files_alone_report_nothing() {
 
 #[test]
 fn a_busy_path_is_held_until_it_settles() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_busy_path_is_held_until_it_settles"
+    )) {
+        return;
+    }
     let root = scratch("settle");
     fs::write(root.join("a.rs"), "fn a() {}\n").expect("seed");
     let mut watcher = NativeWatcher::new(config(&root)).expect("watcher");

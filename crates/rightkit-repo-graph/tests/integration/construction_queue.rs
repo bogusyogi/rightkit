@@ -111,6 +111,12 @@ fn wait_for_progress(root: &Path, id: &str) {
 
 #[test]
 fn a_cancelled_construction_records_its_error_stage_and_elapsed_time() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_cancelled_construction_records_its_error_stage_and_elapsed_time"
+    )) {
+        return;
+    }
     let _serial = serial();
     let root = scratch("failed");
     large_repository(&root);
@@ -170,6 +176,12 @@ fn construction_child() {
 
 #[test]
 fn a_killed_construction_is_marked_abandoned_by_the_next_process() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_killed_construction_is_marked_abandoned_by_the_next_process"
+    )) {
+        return;
+    }
     let _serial = serial();
     let root = scratch("killed");
     large_repository(&root);
@@ -238,6 +250,12 @@ fn a_killed_construction_is_marked_abandoned_by_the_next_process() {
 
 #[test]
 fn a_second_process_cannot_build_a_repository_another_process_is_building() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_second_process_cannot_build_a_repository_another_process_is_building"
+    )) {
+        return;
+    }
     let _serial = serial();
     let root = scratch("lease");
     large_repository(&root);
@@ -286,6 +304,12 @@ fn a_second_process_cannot_build_a_repository_another_process_is_building() {
 /// A build killed before its schema is committed leaves a store file without tables.
 #[test]
 fn a_store_file_without_a_schema_is_built_again() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_store_file_without_a_schema_is_built_again"
+    )) {
+        return;
+    }
     let _serial = serial();
     let root = scratch("no-schema");
     fs::write(root.join("a.ts"), module(0)).expect("write module");
@@ -307,6 +331,12 @@ fn a_store_file_without_a_schema_is_built_again() {
 /// answers `building`; once that builder is killed it answers `missing` again.
 #[test]
 fn status_reads_building_before_the_seed_and_missing_after_the_builder_is_killed() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::status_reads_building_before_the_seed_and_missing_after_the_builder_is_killed"
+    )) {
+        return;
+    }
     let _serial = serial();
     let root = scratch("preseed");
     large_repository(&root);
@@ -350,6 +380,12 @@ fn status_reads_building_before_the_seed_and_missing_after_the_builder_is_killed
 
 #[test]
 fn a_burst_wider_than_one_request_still_refreshes_every_path() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_burst_wider_than_one_request_still_refreshes_every_path"
+    )) {
+        return;
+    }
     let _serial = serial();
     let root = scratch("wide");
     fs::write(root.join("seed.ts"), module(0)).expect("seed");
@@ -446,6 +482,12 @@ impl BlueprintOperation for CountingOperation {
 
 #[test]
 fn a_save_burst_settles_into_at_most_one_refresh_per_event_kind() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_save_burst_settles_into_at_most_one_refresh_per_event_kind"
+    )) {
+        return;
+    }
     let _serial = serial();
     let root = scratch("burst");
     fs::write(root.join("a.ts"), module(0)).expect("seed a");

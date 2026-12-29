@@ -35,6 +35,12 @@ fn watched(root: &Path) -> BTreeSet<String> {
 
 #[test]
 fn the_scan_and_the_watcher_leave_out_the_same_files() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::the_scan_and_the_watcher_leave_out_the_same_files"
+    )) {
+        return;
+    }
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     for (path, text) in [
@@ -71,6 +77,12 @@ fn the_scan_and_the_watcher_leave_out_the_same_files() {
 #[cfg(unix)]
 #[test]
 fn a_folder_or_file_without_read_permission_does_not_stop_the_snapshot() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_folder_or_file_without_read_permission_does_not_stop_the_snapshot"
+    )) {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt as _;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -113,6 +125,12 @@ fn a_folder_or_file_without_read_permission_does_not_stop_the_snapshot() {
 #[cfg(unix)]
 #[test]
 fn a_folder_that_closes_while_watched_deletes_nothing_until_it_can_be_read() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_folder_that_closes_while_watched_deletes_nothing_until_it_can_be_read"
+    )) {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt as _;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -160,6 +178,12 @@ fn a_folder_that_closes_while_watched_deletes_nothing_until_it_can_be_read() {
 #[cfg(unix)]
 #[test]
 fn a_folder_closed_at_the_start_asks_for_a_discovery_when_it_opens_or_vanishes() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_folder_closed_at_the_start_asks_for_a_discovery_when_it_opens_or_vanishes"
+    )) {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt as _;
     for vanishes in [false, true] {
         let temp = tempfile::tempdir().unwrap();
@@ -199,6 +223,12 @@ fn a_folder_closed_at_the_start_asks_for_a_discovery_when_it_opens_or_vanishes()
 #[cfg(windows)]
 #[test]
 fn a_file_held_without_read_sharing_does_not_stop_the_snapshot() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_file_held_without_read_sharing_does_not_stop_the_snapshot"
+    )) {
+        return;
+    }
     use std::os::windows::fs::OpenOptionsExt as _;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
