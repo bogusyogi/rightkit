@@ -34,7 +34,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, ValidateRect, RGN_OR,
+    CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::RemoteDesktop::{
@@ -55,7 +55,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WM_APP, WM_CANCELMODE,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_PAINT, WM_QUIT, WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE,
+    WM_MOUSEMOVE, WM_QUIT, WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE,
     WNDCLASSEXW, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT,
     WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
@@ -1081,14 +1081,6 @@ impl Owner {
                 MA_NOACTIVATE as LRESULT
             }
             WM_ERASEBKGND => 1,
-            WM_PAINT => {
-                // The contents come from UpdateLayeredWindow; there is nothing to paint here.
-                // SAFETY: validates the whole client area of this window.
-                unsafe {
-                    ValidateRect(hwnd, std::ptr::null());
-                }
-                0
-            }
             WM_MOUSEMOVE => {
                 self.on_mouse_move(lparam);
                 0
@@ -1185,6 +1177,9 @@ impl Owner {
                 }
                 0
             }
+            // This includes WM_PAINT. Capture exclusion can invalidate a hidden layered
+            // window before its first frame. ValidateRect alone can leave that work pending
+            // and spin the owner. Let Windows finish the paint cycle, even before show.
             // SAFETY: default handling of a message this window does not take.
             _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
