@@ -2,6 +2,7 @@
 
 ## 0.3.1
 
+- Fixed: on a computer where the state folder did not exist yet, Windows kept the memory store's key under the plain path and looked for it under the canonical one at the next start, so the encrypted store could not be opened. The folder is made before the key is named, and a key kept under the plain path is still found.
 - Fixed: include `tests/llmlingua_golden.json` in the packaged crate so library tests compiled from the unpacked package (including `--features llmlingua-onnx`) find the embedded golden reference file.
 
 ## 0.3.0
