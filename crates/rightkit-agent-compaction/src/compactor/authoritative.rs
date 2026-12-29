@@ -1071,6 +1071,8 @@ impl Compactor {
     /// Replay a persisted authoritative boundary without invoking a model.
     /// Used only to reconstruct the compact engine context after daemon restart;
     /// the separate human-facing transcript remains complete.
+    // Public signature kept through the crate split; group the arguments at the next breaking version.
+    #[allow(clippy::too_many_arguments)]
     pub fn replay_authoritative_boundary(
         &self,
         transcript: &mut Transcript,
