@@ -2,13 +2,13 @@ use super::*;
 
 #[path = "openapi_components_learning.rs"]
 mod openapi_components_learning;
-use openapi_components_learning::*;
+pub(super) use openapi_components_learning::*;
 #[path = "openapi_components_skillopt.rs"]
 mod openapi_components_skillopt;
-use openapi_components_skillopt::*;
+pub(super) use openapi_components_skillopt::*;
 #[path = "openapi_components_observability.rs"]
 mod openapi_components_observability;
-use openapi_components_observability::*;
+pub(super) use openapi_components_observability::*;
 
 pub(crate) fn runtime_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
