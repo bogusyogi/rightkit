@@ -135,4 +135,94 @@ final class TranscriptStoreTests: XCTestCase {
         """
         XCTAssertEqual(try JSONDecoder().decode(TranscriptTombstone.self, from: Data(tombstone.utf8)).remoteRecordNames, ["a"])
     }
+
+    func testSynchronousMutationObserverCanReadLibraryWithoutDeadlock() throws {
+        final class ObservedCounts: @unchecked Sendable {
+            private let lock = NSLock()
+            private var values: [Int] = []
+            func append(_ count: Int) { lock.withLock { values.append(count) } }
+            var all: [Int] { lock.withLock { values } }
+        }
+
+        let store = library()
+        let notified = expectation(description: "inline observer read updated library without deadlock")
+        notified.expectedFulfillmentCount = 6
+
+        let observedCounts = ObservedCounts()
+        let observer = NotificationCenter.default.addObserver(
+            forName: store.configuration.didMutate,
+            object: nil,
+            queue: nil
+        ) { _ in
+            observedCounts.append(store.all().count)
+            notified.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let first = try store.upsert(text: "one")
+        XCTAssertTrue(store.update(first.id) { $0.text = "one-edited" })
+        let batch = store.upsertBatch([
+            .init(id: UUID(), text: "two"),
+            .init(id: UUID(), text: "three"),
+        ])
+        XCTAssertEqual(batch.count, 2)
+        XCTAssertTrue(store.remove(first.id))
+        XCTAssertTrue(store.removeBatch(Set(batch.map(\.id))))
+        XCTAssertTrue(store.replaceAll([first]))
+
+        wait(for: [notified], timeout: 2.0)
+        XCTAssertEqual(observedCounts.all, [1, 1, 3, 2, 0, 1])
+    }
+
+    func testExternalAudioFilesWithSameBasenameKeepDistinctRecordSpecificCopies() throws {
+        let store = library()
+        let dirA = root.appendingPathComponent("ext-a", isDirectory: true)
+        let dirB = root.appendingPathComponent("ext-b", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+
+        let audioA = dirA.appendingPathComponent("recording.m4a")
+        let audioB = dirB.appendingPathComponent("recording.m4a")
+        let bytesA = Data("first-recording-bytes".utf8)
+        let bytesB = Data("second-recording-bytes".utf8)
+        try bytesA.write(to: audioA)
+        try bytesB.write(to: audioB)
+
+        let recordA = try store.upsert(text: "first", audioURL: audioA)
+        let recordB = try store.upsert(text: "second", audioURL: audioB)
+
+        XCTAssertEqual(recordA.audioRelativePath, "Audio/\(recordA.id.uuidString)-recording.m4a")
+        XCTAssertEqual(recordB.audioRelativePath, "Audio/\(recordB.id.uuidString)-recording.m4a")
+        XCTAssertNotEqual(recordA.audioRelativePath, recordB.audioRelativePath)
+
+        let urlA = try XCTUnwrap(store.audioURL(for: recordA))
+        let urlB = try XCTUnwrap(store.audioURL(for: recordB))
+        XCTAssertEqual(try Data(contentsOf: urlA), bytesA)
+        XCTAssertEqual(try Data(contentsOf: urlB), bytesB)
+    }
+
+    func testExternalAudioCopyFailureAndMetadataSaveFailureCleanUpStagedAudio() throws {
+        let store = library()
+        let missing = root.appendingPathComponent("does-not-exist.m4a")
+        XCTAssertThrowsError(try store.upsert(text: "missing audio", audioURL: missing)) { error in
+            XCTAssertEqual(error as? TranscriptLibraryError, .writeFailed)
+        }
+        XCTAssertTrue(store.all().isEmpty)
+
+        // Stage a valid external audio file, but force the library metadata write to fail by
+        // placing a directory at the temporary save path (`TranscriptLibrary.json.tmp`).
+        let source = root.appendingPathComponent("valid.m4a")
+        try Data("audio-payload".utf8).write(to: source)
+        let tempSavePath = root.appendingPathComponent("TranscriptLibrary.json.tmp")
+        try FileManager.default.createDirectory(at: tempSavePath, withIntermediateDirectories: true)
+
+        XCTAssertThrowsError(try store.upsert(text: "will fail save", audioURL: source)) { error in
+            XCTAssertEqual(error as? TranscriptLibraryError, .writeFailed)
+        }
+        XCTAssertTrue(store.all().isEmpty)
+
+        let audioDir = root.appendingPathComponent("Audio", isDirectory: true)
+        let stagedFiles = (try? FileManager.default.contentsOfDirectory(atPath: audioDir.path)) ?? []
+        XCTAssertTrue(stagedFiles.isEmpty, "newly copied audio must be removed when metadata save fails")
+    }
 }

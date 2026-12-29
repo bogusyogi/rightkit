@@ -78,4 +78,8 @@ public enum MessageOutbox {
             }
         }
     }
+
+    public static func earliestLeaseExpiry(_ jobs: [JobRecord<OutboxMessage>]) -> Date? {
+        jobs.compactMap(\.claimLeaseUntil).min()
+    }
 }

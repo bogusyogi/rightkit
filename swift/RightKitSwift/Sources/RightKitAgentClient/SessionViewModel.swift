@@ -57,6 +57,15 @@ public final class SessionViewModel {
 
     @ObservationIgnored let outboxQueue: JobQueue<OutboxMessage>?
     @ObservationIgnored var outboxDraining = false
+    @ObservationIgnored var outboxDrainPending = false
+    @ObservationIgnored var outboxStopped = false
+    @ObservationIgnored nonisolated(unsafe) var outboxWakeTask: Task<Void, Never>?
+    @ObservationIgnored var outboxNow: @Sendable () -> Date = Date.init
+    @ObservationIgnored var outboxSleep: @Sendable (TimeInterval) async throws -> Void = { seconds in
+        guard seconds > 0 else { return }
+        let clamped = min(seconds, TimeInterval(UInt64.max / 1_000_000_000))
+        try await Task.sleep(nanoseconds: UInt64((clamped * 1_000_000_000).rounded(.up)))
+    }
     @ObservationIgnored var outboxRemoved: Set<String> = []
     @ObservationIgnored let sessionId: String
     @ObservationIgnored let client: any DaemonClienting
@@ -122,12 +131,14 @@ public final class SessionViewModel {
     }
 
     deinit {
+        outboxWakeTask?.cancel()
         for observer in lifecycleObservers {
             NotificationCenter.default.removeObserver(observer)
         }
     }
 
     public func start() {
+        outboxStopped = false
         syncTranscript()
         Task { [weak self] in await self?.loadModels() }
         Task { [weak self] in await self?.drainOutbox() }
@@ -138,6 +149,8 @@ public final class SessionViewModel {
 
     public func stop() {
         turnRunning = false
+        outboxStopped = true
+        cancelOutboxWake()
         #if os(iOS)
         lifecycleCoordinator.stop()
         #endif
@@ -215,8 +228,14 @@ public final class SessionViewModel {
     func setConnectionState(_ state: ConnectionLifecycleState) {
         connectionState = state
         online = state.isOnline
-        if state.isOnline, !outbox.isEmpty, !outboxPaused, !outboxDraining {
-            Task { [weak self] in await self?.drainOutbox() }
+        if !state.isOnline {
+            cancelOutboxWake()
+        } else if outboxQueue != nil, !outboxPaused, !outboxStopped {
+            if outboxDraining {
+                outboxDrainPending = true
+            } else {
+                Task { [weak self] in await self?.drainOutbox() }
+            }
         }
     }
 }

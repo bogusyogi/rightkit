@@ -29,10 +29,43 @@ struct IngestSyncLedger: Codable, Equatable {
 
     var hasRegisteredMac: Bool { !macs.isEmpty }
 
+    /// Reverse index `artifact UUID -> canonical synced item ID` built in a single O(n) pass.
+    /// Duplicate mappings for the same artifact resolve deterministically, preferring the artifact's
+    /// own lowercased UUID if present, then the lexicographically smallest key.
+    func artifactToItemID() -> [UUID: String] {
+        var reverse: [UUID: String] = [:]
+        reverse.reserveCapacity(items.count)
+        for (itemID, entry) in items {
+            let artifact = entry.artifact
+            guard let existing = reverse[artifact] else {
+                reverse[artifact] = itemID
+                continue
+            }
+            let canonicalSelf = artifact.uuidString.lowercased()
+            if itemID == canonicalSelf || (existing != canonicalSelf && itemID < existing) {
+                reverse[artifact] = itemID
+            }
+        }
+        return reverse
+    }
+
     func itemID(forArtifact artifact: UUID) -> String? {
-        items.first { $0.value.artifact == artifact }?.key
+        let canonicalSelf = artifact.uuidString.lowercased()
+        var best: String?
+        for (itemID, entry) in items where entry.artifact == artifact {
+            guard let current = best else {
+                best = itemID
+                continue
+            }
+            if itemID == canonicalSelf || (current != canonicalSelf && itemID < current) {
+                best = itemID
+            }
+        }
+        return best
     }
 }
+
+struct IngestSyncLedgerNotLoaded: Error {}
 
 final class IngestSyncLedgerStore {
     private let url: URL
@@ -63,24 +96,24 @@ final class IngestSyncLedgerStore {
         isLoaded = true
     }
 
-    func mutate(_ change: (inout IngestSyncLedger) -> Void) {
+    func mutate(_ change: (inout IngestSyncLedger) -> Void) throws {
         var next = ledger
         change(&next)
         guard next != ledger else { return }
+        try save(next)
         ledger = next
-        save()
     }
 
-    func replace(_ next: IngestSyncLedger) {
+    func replace(_ next: IngestSyncLedger) throws {
+        try save(next)
         ledger = next
-        save()
     }
 
-    private func save() {
-        guard isLoaded else { return }
-        if let data = try? JSONEncoder.syncStable.encode(ledger) {
-            try? data.write(to: url, options: .atomic)
-        }
+    private func save(_ candidate: IngestSyncLedger) throws {
+        guard isLoaded else { throw IngestSyncLedgerNotLoaded() }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder.syncStable.encode(candidate)
+        try data.write(to: url, options: .atomic)
     }
 }
 

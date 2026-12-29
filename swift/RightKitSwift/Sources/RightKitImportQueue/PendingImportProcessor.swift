@@ -210,7 +210,7 @@ public actor PendingImportProcessor {
                     ]
                 )
                 historyWasWritten = true
-                try verifyCompleted(payload.id, text: result.text, in: library)
+                try verifyCompleted(payload.id, text: result.text, requiresAudio: true, in: library)
                 return
             }
 
@@ -256,11 +256,22 @@ public actor PendingImportProcessor {
         }
     }
 
-    private func verifyCompleted(_ id: UUID, text: String, in library: TranscriptFileLibrary) throws {
+    private func verifyCompleted(
+        _ id: UUID,
+        text: String,
+        requiresAudio: Bool = false,
+        in library: TranscriptFileLibrary
+    ) throws {
         guard let saved = library.all().first(where: { $0.id == id }),
               saved.text == text,
               saved.metadata["importState"] == "completed" else {
             throw PendingImportError.historyWriteFailed
+        }
+        if requiresAudio {
+            guard let audioURL = library.audioURL(for: saved),
+                  FileManager.default.fileExists(atPath: audioURL.path) else {
+                throw PendingImportError.historyWriteFailed
+            }
         }
     }
 

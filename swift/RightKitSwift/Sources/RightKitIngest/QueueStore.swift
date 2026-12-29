@@ -34,6 +34,9 @@ public final class QueueStore: ObservableObject {
     /// pass, and the runner's between-stage checks stop it there.
     private var runningJobID: UUID?
     private var runningTask: Task<JobOutcome, Error>?
+    /// Active async Mac dispatch attempt token per job id. Cancel/remove/retry invalidates the token
+    /// so a returning `macDispatcher` call cannot overwrite the new state and cancels any accepted remote request.
+    private var activeMacDispatches: [UUID: UUID] = [:]
     /// Set when `queue.json` exists but was neither read nor set aside; it is then never
     /// written over.
     private var persistBlocked = false
@@ -131,17 +134,23 @@ public final class QueueStore: ObservableObject {
 
     public func retry(_ id: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        activeMacDispatches.removeValue(forKey: id)
         jobs[index].stage = .queued
         jobs[index].pct = 0
         jobs[index].error = nil
+        jobs[index].macRequestID = nil
+        jobs[index].macDetail = nil
         persist()
         pump()
     }
 
     public func remove(_ id: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        let hadActiveDispatch = activeMacDispatches.removeValue(forKey: id) != nil
         if id == runningJobID { runningTask?.cancel() }
-        if jobs[index].stage == .queuedOnMac, let requestID = jobs[index].macRequestID {
+        if !hadActiveDispatch,
+           (jobs[index].stage == .queuedOnMac || jobs[index].stage == .queued),
+           let requestID = jobs[index].macRequestID {
             macCancelHandler?(requestID)
         }
         if let name = jobs[index].importedFileName {
@@ -155,9 +164,19 @@ public final class QueueStore: ObservableObject {
     /// moves to `.cancelled`, keeps its imported file, and can be retried.
     public func cancel(_ id: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        let hadActiveDispatch = activeMacDispatches.removeValue(forKey: id) != nil
+        if hadActiveDispatch {
+            jobs[index].stage = .cancelled
+            jobs[index].pct = 0
+            jobs[index].macDetail = nil
+            persist()
+            return
+        }
         switch jobs[index].stage {
         case .queued:
+            if let requestID = jobs[index].macRequestID { macCancelHandler?(requestID) }
             jobs[index].stage = .cancelled
+            jobs[index].macDetail = nil
             persist()
         case .detecting, .downloading, .transcribing, .writing:
             if id == runningJobID { runningTask?.cancel() }
@@ -216,9 +235,14 @@ public final class QueueStore: ObservableObject {
             // host's reason why it could not). Decided by the
             // existing classifier, not by user choice.
             if job.kind.needsDesktopPipeline, let dispatcher = macDispatcher {
-                let outcome = await dispatcher(job)
-                applyMacOutcome(outcome, to: &job)
-                replace(job)
+                switch await dispatchToMac(&job, dispatcher: dispatcher) {
+                case .apply:
+                    replace(job)
+                case .superseded:
+                    break
+                case .persistFailed:
+                    return
+                }
                 continue
             }
             let fileURL = job.importedFileName.map { importsDirectory.appendingPathComponent($0) }
@@ -238,6 +262,8 @@ public final class QueueStore: ObservableObject {
             }
             runningJobID = job.id
             runningTask = task
+            var shouldReplace = true
+            var shouldAbortDrain = false
             do {
                 let outcome = try await task.value
                 let artifact = try artifacts.save(outcome: outcome, job: job)
@@ -262,9 +288,18 @@ public final class QueueStore: ObservableObject {
             } catch let error where macDispatcher != nil && Self.shouldFallBackToMac(after: error, kind: job.kind) {
                 // Private / sign-in-only post: needs the Mac's signed-in
                 // browser profile, so hand it to the Mac instead of failing.
+                runningJobID = nil
+                runningTask = nil
                 if let dispatcher = macDispatcher {
-                    let outcome = await dispatcher(job)
-                    applyMacOutcome(outcome, to: &job)
+                    switch await dispatchToMac(&job, dispatcher: dispatcher) {
+                    case .apply:
+                        shouldReplace = true
+                    case .superseded:
+                        shouldReplace = false
+                    case .persistFailed:
+                        shouldReplace = false
+                        shouldAbortDrain = true
+                    }
                 }
             } catch {
                 job.stage = .error
@@ -275,8 +310,56 @@ public final class QueueStore: ObservableObject {
             runningTask = nil
             // A deleted-while-running job is gone from `jobs`; replace() is a
             // no-op for it by construction.
-            replace(job)
+            if shouldReplace {
+                replace(job)
+            }
+            if shouldAbortDrain {
+                return
+            }
         }
+    }
+
+    private enum MacDispatchResult {
+        case apply
+        case superseded
+        case persistFailed
+    }
+
+    private func dispatchToMac(
+        _ job: inout Job,
+        dispatcher: @MainActor (Job) async -> MacDispatchOutcome
+    ) async -> MacDispatchResult {
+        guard let index = jobs.firstIndex(where: { $0.id == job.id }),
+              jobs[index].stage != .cancelled else {
+            return .superseded
+        }
+        let previousRequestID = jobs[index].macRequestID
+        if job.macRequestID == nil {
+            let requestID = previousRequestID ?? UUID().uuidString.lowercased()
+            job.macRequestID = requestID
+            jobs[index].macRequestID = requestID
+            guard persist() else {
+                jobs[index].macRequestID = previousRequestID
+                job.macRequestID = previousRequestID
+                return .persistFailed
+            }
+        }
+        let attempt = UUID()
+        activeMacDispatches[job.id] = attempt
+        let outcome = await dispatcher(job)
+        let stillActive = activeMacDispatches[job.id] == attempt
+        if stillActive {
+            activeMacDispatches.removeValue(forKey: job.id)
+        }
+        let liveJob = jobs.first(where: { $0.id == job.id })
+        guard stillActive, let liveJob, liveJob.stage != .cancelled else {
+            if case .queued(let requestID) = outcome {
+                macCancelHandler?(requestID)
+            }
+            return .superseded
+        }
+        applyMacOutcome(outcome, to: &job)
+        return .apply
     }
 
     private func update(_ id: UUID, _ mutate: (inout Job) -> Void) {

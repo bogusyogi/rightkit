@@ -280,6 +280,7 @@ let package = Package(
         .testTarget(name: "RightKitSendTests", dependencies: ["RightKitSend"]),
         // Durable FIFO job queue on one atomically written file (rightkit#762).
         .target(name: "RightKitJobQueue"),
+        .testTarget(name: "RightKitJobQueueTests", dependencies: ["RightKitJobQueue"]),
         // Line-JSON framing and request/response envelope for the CLI helper protocol (rightkit#762).
         .target(name: "RightKitCLIProtocol"),
         // Outbound URL policy against server-side request forgery (rightkit#762).
@@ -303,7 +304,7 @@ let package = Package(
         .target(name: "CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
         .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitCloudSync", "RightKitDaemonClient", "RightKitJobQueue", "RightKitLiveActivity", "RightKitStore"]),
-        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitCloudSync", "RightKitLiveActivity", "RightKitStore"]),
+        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitCloudSync", "RightKitJobQueue", "RightKitLiveActivity", "RightKitStore"]),
         // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
         // link normalizing. Foundation; the export menu is iOS only.
         // File browser data: listing, search, read, contained write and revision caches under a workspace root.

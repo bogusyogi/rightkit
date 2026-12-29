@@ -25,7 +25,9 @@ public actor CheckGate<Value: Sendable> {
         inflight = (id, task)
         do {
             let value = try await task.value
-            cached = (now(), value)
+            if id == counter {
+                cached = (now(), value)
+            }
             if inflight?.id == id { inflight = nil }
             return value
         } catch {

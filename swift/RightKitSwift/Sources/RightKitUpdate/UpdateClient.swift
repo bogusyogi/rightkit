@@ -68,6 +68,7 @@ public actor UpdateClient {
     private var generation = 0
     private var available: (release: UpdateRelease, generation: Int)?
     private var staged: (handle: StagedUpdateHandle, bundle: StagedBundle, generation: Int)?
+    private var installing = false
 
     public private(set) var status: UpdateStatus = .idle
 
@@ -113,10 +114,12 @@ public actor UpdateClient {
                 case let .fresh(release, etag): return UpdateOutcome(release: release, unchanged: false, etag: etag)
                 }
             }
+            guard myGeneration == generation else { return status }
             var release = outcome.release
             if outcome.unchanged { release = lastRelease } else { lastRelease = outcome.release; etag = outcome.etag }
             guard let release else {
                 available = nil
+                staged = nil
                 set(.upToDate)
                 return status
             }
@@ -125,16 +128,20 @@ public actor UpdateClient {
             else { throw UpdateError.invalidFeed("version is not a semantic version") }
             guard candidate > current else {
                 available = nil
+                staged = nil
                 set(.upToDate)
                 return status
             }
             let eligible = await isEligible(release)
+            guard myGeneration == generation else { return status }
             available = eligible ? (release, myGeneration) : nil
             staged = nil
             set(.available(version: release.version, tier: release.tier, eligible: eligible))
         } catch let error as UpdateError {
+            guard myGeneration == generation else { return status }
             set(.error(Self.message(error)))
         } catch {
+            guard myGeneration == generation else { return status }
             set(.error("update check failed"))
         }
         return status
@@ -145,6 +152,7 @@ public actor UpdateClient {
         guard let installer else { throw UpdateError.unsupported("this platform installs updates through the App Store") }
         guard let (release, forGeneration) = available else { throw UpdateError.nothingAvailable }
         guard await isEligible(release) else { throw UpdateError.notEligible }
+        guard generation == forGeneration else { throw UpdateError.staleHandle }
         guard let asset = release.asset else { throw UpdateError.missingAsset }
         guard asset.url.scheme?.lowercased() == "https" else { throw UpdateError.insecureURL }
         let work = workRoot.appendingPathComponent("rightkit-update-\(UUID().uuidString)", isDirectory: true)
@@ -171,7 +179,9 @@ public actor UpdateClient {
         } catch {
             try? FileManager.default.removeItem(at: work)
             let mapped = Self.map(error)
-            set(.error(Self.message(mapped)))
+            if generation == forGeneration {
+                set(.error(Self.message(mapped)))
+            }
             throw mapped
         }
     }
@@ -179,16 +189,26 @@ public actor UpdateClient {
     /// Installs the update `handle` names, if it is still the current one and the host says it is safe.
     public func installStaged(_ handle: StagedUpdateHandle) async throws {
         guard let installer else { throw UpdateError.unsupported("this platform installs updates through the App Store") }
-        guard let current = staged, current.handle == handle, current.generation == generation else { throw UpdateError.staleHandle }
+        guard !installing else { throw UpdateError.deferred }
+        guard let initial = staged, initial.handle == handle, initial.generation == generation else { throw UpdateError.staleHandle }
         guard await canInstall() else { throw UpdateError.deferred }
+        guard !installing else { throw UpdateError.deferred }
+        guard let current = staged, current.handle == handle, current.generation == generation else { throw UpdateError.staleHandle }
+        let installGeneration = current.generation
+        installing = true
+        defer { installing = false }
         do {
             try await installer.install(current.bundle)
         } catch {
             let mapped = Self.map(error)
-            set(.error(Self.message(mapped)))
+            if generation == installGeneration {
+                set(.error(Self.message(mapped)))
+            }
             throw mapped
         }
-        set(.installed(version: current.handle.version))
+        if generation == installGeneration {
+            set(.installed(version: current.handle.version))
+        }
     }
 
     /// Opens the installed app after this process exits. Call after ``installStaged(_:)``, then quit.
