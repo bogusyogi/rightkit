@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- Requires `rightkit-pdf` 0.5.0. Not compiled.
+
 ## 0.10.0
 
 - Breaking: needs tauri 2.13. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.

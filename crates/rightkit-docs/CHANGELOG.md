@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12
+
+- Requires `rightkit-pdf` 0.5.0. Not compiled.
+
 ## 0.1.11
 
 - Fixed: a `w:t` whose `xml:space` is single-quoted gets one `xml:space="preserve"`, not a second attribute. Not compiled.
