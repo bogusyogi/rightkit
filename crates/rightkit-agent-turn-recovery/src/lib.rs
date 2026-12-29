@@ -72,7 +72,10 @@ pub use self_review::{
 #[cfg(test)]
 mod tests {
     #[test]
-    fn an_artifact_kind_outside_the_list_is_refused() {
-        assert!(crate::parse_artifact_kind("no-such-kind").is_none());
+    fn an_artifact_kind_outside_the_list_is_other() {
+        assert_eq!(
+            crate::parse_artifact_kind("no-such-kind"),
+            crate::ArtifactKind::Other
+        );
     }
 }
