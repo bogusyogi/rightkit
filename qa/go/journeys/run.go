@@ -80,9 +80,10 @@ type Result struct {
 
 const usage = `usage:
   qa-journeys check [--root DIR]
-  qa-journeys run   [--root DIR] --commit SHA --stored FILE --out NEWDIR [--id ID]...
+  qa-journeys run   [--root DIR] --commit SHA --stored FILE... --out NEWDIR [--id ID]...
 
-FILE is the reply of "gate stored --commit SHA --to build" for SHA ("-" reads standard input). Set the app's own switch
+FILE is the reply of "gate stored --commit SHA --to build --workspace ID" ("-" reads standard input). Give the test program's first,
+then "--stored FILE" again for the app and for right-ctl, whose record may be of another repository or commit. Set the app's own switch
 for journeys in the environment: without it they skip themselves, and a skipped journey is not a pass.`
 
 type idList []string
@@ -100,11 +101,11 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprintln(stderr, usage) }
 	root := flags.String("root", ".", "")
-	var commit, stored, out string
-	var ids idList
+	var commit, out string
+	var ids, stored idList
 	if args[0] == "run" {
 		flags.StringVar(&commit, "commit", "", "")
-		flags.StringVar(&stored, "stored", "", "")
+		flags.Var(&stored, "stored", "")
 		flags.StringVar(&out, "out", "", "")
 		flags.Var(&ids, "id", "")
 	}
@@ -138,18 +139,25 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%d journeys: %d in Go, %d only declared, %d groups\n", len(m.Journeys), inGo, declared, groups)
 		return 0
 	}
-	if commit == "" || stored == "" || out == "" {
+	if commit == "" || len(stored) == 0 || out == "" {
 		return refuse(errors.New("run needs --commit, --stored and --out"))
 	}
 	picked, err := m.Select(ids, Platform())
 	if err != nil {
 		return refuse(err)
 	}
-	record, err := readRecord(stored, stdin)
-	if err != nil {
-		return refuse(err)
+	var records []gateoutput.Record
+	for i, file := range stored {
+		if file == "-" && slices.Contains(stored[:i], file) {
+			return refuse(errors.New("standard input holds one record"))
+		}
+		record, err := readRecord(file, stdin)
+		if err != nil {
+			return refuse(err)
+		}
+		records = append(records, record)
 	}
-	return execute(*root, stored, out, text, commit, record, m, picked, stdout, stderr)
+	return execute(*root, stored, out, text, commit, records, m, picked, stdout, stderr)
 }
 
 func readRecord(file string, stdin io.Reader) (gateoutput.Record, error) {

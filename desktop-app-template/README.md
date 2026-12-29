@@ -102,7 +102,9 @@ Build the private entry and Go journey program through Gate. Run
 `qa-journeys check --root .` to check the mappings. For a run, set
 `RIGHTAPP_QA=1`, `RIGHTAPP_DEV` and `RIGHTCTL` to absolute executable paths,
 and `RIGHTAPP_QA_EVIDENCE` to an existing absolute evidence directory. Supply
-Gate's stored build record and the exact commit to `qa-journeys run`. The
+Gate's stored records of `qa-go`, `rightapp-dev` and RightKit's
+`rightkit-agent-tools`, one `--stored` each, and the exact commit to
+`qa-journeys run`. The
 journey runner skips unarmed tests, and a skip never passes.
 
 The private binary is never packaged, signed or published. The release entry

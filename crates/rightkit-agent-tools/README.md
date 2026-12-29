@@ -8,7 +8,7 @@ Catalog capability: `agent-tools`.
 
 | Tool family | Backend | Feature |
 |---|---|---|
-| `<app>.*` | Each app's in-app control service, over `rightkit-daemon`. It exists only in development and QA builds (`rightkit-qa` feature `control`, compiled only with debug assertions); release builds ship no in-app control surface. `right-ctl` is a developer and agent tool that drives it. | none |
+| `<app>.*` | Each app's own control service, over `rightkit-daemon`. A shipped app hosts `health` and the commands it lists, for signed callers (`serve_public_commands`). The private `<app>-dev` entry also hosts the owner's session (`rightkit-qa-host`), which `right-ctl qa open` admits. | none |
 | `desktop.*` | `rightkit-automation` (macOS accessibility tree, Windows UI Automation) | `automation` |
 | `browser.*` | `rightkit-browser` (Chrome DevTools Protocol) | `browser` |
 | `speech.*` | `rightkit-speech-client` (shared speech service) | `speech` | Registered for an app whose profile has `AppProfile::with_speech()` (the built-in HeardRight profile sets it); `speech_tools(suite, role)` takes the caller's `HostRole`.
@@ -17,7 +17,7 @@ Exposure rules are built in and cannot be loosened (`exposure` module). No paste
 
 ## When to use it
 
-- For an installed (release) Right Suite app, agents use the `desktop.*` family through `right-ctl`: OS accessibility (macOS Accessibility, Windows UI Automation), in the background, by process id, with no app code. The `<app>.*` family is for development and QA builds only.
+- For an installed (release) Right Suite app, agents use the `desktop.*` family through `right-ctl`: OS accessibility (macOS Accessibility, Windows UI Automation), in the background, by process id, with no app code. Of the `<app>.*` family it answers only the public commands it lists.
 - Use it when a caller needs one allowlisted, journaled tool surface across apps.
 
 Do not use it to take foreground input or to click the screen with computer-use tools on Right Suite apps. Do not use it for dictation or text delivery; the exposure rules block those.

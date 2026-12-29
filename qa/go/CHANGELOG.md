@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Breaking: a manifest with `dev` journeys needs `[programs]` with `app` & `controller`. The runner compares the session's app & `right-ctl` with the files Gate stored; a session of any other file does not qualify. `--stored` is given once for each Gate record, the test program's first.
+- Fixed: a failed close or clean-up replaced every test's outcome with a failure. The tests keep what they reported & the program & the verdict fail.
+
 - Bind isolated controller calls, session lookup & cleanup to the same private suite directory. Reject a missing or conflicting root before launching.
 
 - Run exact selections with bounded workers, explicit reset policies, checked Gate outputs and redacted v2 evidence. Reject a missing account pool. Require independent isolation or a verified snapshot at session close.
