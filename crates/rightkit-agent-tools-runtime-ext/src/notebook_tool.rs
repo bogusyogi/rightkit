@@ -8,7 +8,7 @@ use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const MAX_NOTEBOOK_CELL_SOURCE_BYTES: usize = 1024 * 1024;
 

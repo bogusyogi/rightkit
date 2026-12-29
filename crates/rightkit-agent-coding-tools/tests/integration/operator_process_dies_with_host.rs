@@ -69,7 +69,11 @@ async fn host_role() {
 
 fn kill_the_host_and_expect_no_job(channel: &str, tag: String) {
     let mut host = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "host_role", "--nocapture"])
+        .args([
+            "--exact",
+            "operator_process_dies_with_host::host_role",
+            "--nocapture",
+        ])
         .env(CHANNEL, channel)
         .env(TAG, &tag)
         .stdout(Stdio::piped())
