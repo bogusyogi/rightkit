@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed Telegram session binding updates in `channels::telegram` to serialize snapshots and atomic temp-file/rename persistence under a single lock, update in-memory bindings only after disk write succeeds, and return an error reply on persistence failure.
+- Fixed Telegram proactive reply delivery in `telegram_poll` (adding `TelegramBot::sequenced_event_replies_after`) to classify and retry transient `sendMessage` rejections (429/5xx) with bounded backoff, track per-reply chunk checkpoints, and advance chat event cursors only after confirmed sends.
+
 ## 0.4.0
 - Fixed: Telegram `/status` always answered "idle", because it read streamed deltas that history does not keep. It now shows the latest finished reply, and says when the session cannot be read. Not compiled.
 - Fixed: the first message from a chat after a restart or `/session` replayed the session's whole history into Telegram, with live approval buttons for settled calls. A chat now starts at the session's last event. **Breaking:** `DaemonClient` needs `newest_events`. Not compiled.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Fixed `calendar_poll::event_print` to include `event.cancelled`, and added `google::events_with_deleted` (requiring `rightkit-google-apis` 0.3.1) so cancelled calendar events retire their stored facts without retiring live events omitted by pagination.
+- Fixed `calendar_checks::calendar_conflict` (with `LocalDateTime::{utc_offset_secs, utc_unix_secs}`) to compute `expires_at` and day cutoffs from the true UTC end instant of offset-bearing events while keeping local wall-clock time for display text.
+
 ## 0.1.3
 - Fixed: a decision check's date must exist in its month (`2026-02-31` is refused). Not compiled.
 - Fixed: a proposed mail trigger's sender must be an address or `@domain`; a plain word that could never match is refused. Not compiled.

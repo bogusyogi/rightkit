@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed `calendar::calendar_list` to load spacing candidates in one extended-window query and compute nearest distinct unfinished neighbors per `(account, platform)` in O(N log N) instead of querying `spacing_candidates` per entry.
+- Fixed `calendar::with_effective` to evaluate preparation deadlines in `i128` so large `prep_minutes` values cannot overflow or wrap.
+
 ## 0.3.0
 - Security (not compiled): a posted link's host comes from `rightkit_http::parse_url_target` (new `rightkit-http` 0.4.4 dependency), not a text split.
 - Breaking for dependents: requires `rightkit-platform-rules` 0.2.0, whose `Catalog` is in `variants::VariantStore` and other public signatures.

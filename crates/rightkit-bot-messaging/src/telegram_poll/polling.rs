@@ -80,7 +80,9 @@ async fn run_telegram_bot_with_api_base(
     let mut offset: i64 = 0;
     let mut chat_event_seq: HashMap<i64, i64> = HashMap::new();
     let mut chat_event_sessions: HashMap<i64, String> = HashMap::new();
+    let mut pending_reply_chunks: HashMap<i64, PendingReplyChunk> = HashMap::new();
     let mut poll_backoff = TelegramPollBackoff::new(retry_delay);
+    let send_retry_delay = retry_delay.min(Duration::from_millis(500));
 
     update_status(&runtime_status, |status| {
         status.started_at = Some(status_timestamp());
@@ -192,11 +194,29 @@ async fn run_telegram_bot_with_api_base(
 
             // The cursor is taken before the message is submitted, so its own reply is past it.
             if authorized_update {
-                follow_chat(&bot, chat_id, &mut chat_event_sessions, &mut chat_event_seq).await;
+                follow_chat(
+                    &bot,
+                    chat_id,
+                    &mut chat_event_sessions,
+                    &mut chat_event_seq,
+                    &mut pending_reply_chunks,
+                )
+                .await;
             }
 
             match bot.handle(tg_update).await {
-                Ok(reply) => send_reply(&http, &api_base_url, &bot_token, reply).await,
+                Ok(reply) => {
+                    if let Err(err) =
+                        send_reply(&http, &api_base_url, &bot_token, reply, send_retry_delay).await
+                    {
+                        tracing::warn!(
+                            chat_id = %chat_id,
+                            next_chunk = err.next_chunk,
+                            error = %err.error,
+                            "telegram sendMessage failed"
+                        );
+                    }
+                }
                 Err(e) => {
                     tracing::warn!(chat_id = %chat_id, error = %e, "telegram update handler error");
                 }
@@ -204,17 +224,88 @@ async fn run_telegram_bot_with_api_base(
 
             if authorized_update {
                 // `/session` may have moved the chat.
-                follow_chat(&bot, chat_id, &mut chat_event_sessions, &mut chat_event_seq).await;
+                follow_chat(
+                    &bot,
+                    chat_id,
+                    &mut chat_event_sessions,
+                    &mut chat_event_seq,
+                    &mut pending_reply_chunks,
+                )
+                .await;
                 update_chat_cursors(&runtime_status, &chat_event_seq, &chat_event_sessions);
             }
         }
 
         for (chat_id, after_seq) in chat_event_seq.iter_mut() {
-            match bot.event_replies_after(*chat_id, *after_seq).await {
+            let current_session = chat_event_sessions
+                .get(chat_id)
+                .cloned()
+                .unwrap_or_default();
+            match bot
+                .sequenced_event_replies_after(*chat_id, *after_seq)
+                .await
+            {
                 Ok((next_seq, replies)) => {
-                    *after_seq = next_seq;
-                    for reply in replies {
-                        send_reply(&http, &api_base_url, &bot_token, reply).await;
+                    let mut delivery_blocked = false;
+                    for (reply_seq, reply) in replies {
+                        let start_chunk = pending_reply_chunks
+                            .get(chat_id)
+                            .filter(|p| p.session_id == current_session && p.event_seq == reply_seq)
+                            .map(|p| p.next_chunk)
+                            .unwrap_or(0);
+                        match send_reply_from(
+                            &http,
+                            &api_base_url,
+                            &bot_token,
+                            reply,
+                            start_chunk,
+                            send_retry_delay,
+                        )
+                        .await
+                        {
+                            Ok(()) => {
+                                pending_reply_chunks.remove(chat_id);
+                                *after_seq = (*after_seq).max(reply_seq);
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    chat_id = %chat_id,
+                                    event_seq = reply_seq,
+                                    next_chunk = err.next_chunk,
+                                    retryable = err.retryable,
+                                    ambiguous = err.ambiguous,
+                                    error = %err.error,
+                                    "telegram proactive reply delivery failed"
+                                );
+                                update_status(&runtime_status, |status| {
+                                    status.last_error_at = Some(status_timestamp());
+                                    status.last_error =
+                                        Some(format!("sendMessage error: {}", err.error));
+                                });
+                                if err.retryable {
+                                    // Hold `*after_seq` behind `reply_seq` and checkpoint the first
+                                    // unconfirmed chunk so the next poll resumes without skipping
+                                    // remaining chunks/buttons or duplicating confirmed chunks.
+                                    pending_reply_chunks.insert(
+                                        *chat_id,
+                                        PendingReplyChunk {
+                                            session_id: current_session.clone(),
+                                            event_seq: reply_seq,
+                                            next_chunk: err.next_chunk,
+                                        },
+                                    );
+                                    delivery_blocked = true;
+                                    break;
+                                }
+                                // Ambiguous (may have been delivered) or permanent rejection: do
+                                // not blindly re-send the ambiguous chunk; advance past it.
+                                pending_reply_chunks.remove(chat_id);
+                                *after_seq = (*after_seq).max(reply_seq);
+                            }
+                        }
+                    }
+                    if !delivery_blocked {
+                        *after_seq = (*after_seq).max(next_seq);
                     }
                 }
                 Err(e) => {
@@ -230,6 +321,14 @@ async fn run_telegram_bot_with_api_base(
     }
 }
 
+/// Chunk-level checkpoint for a proactive reply whose delivery paused on a retryable rejection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingReplyChunk {
+    session_id: String,
+    event_seq: i64,
+    next_chunk: usize,
+}
+
 /// Start following the chat's session from its last event, when the chat is not already following
 /// it. When that cannot be read the chat is not followed, rather than sent the whole history.
 async fn follow_chat<D: DaemonClient>(
@@ -237,11 +336,13 @@ async fn follow_chat<D: DaemonClient>(
     chat_id: i64,
     sessions: &mut HashMap<i64, String>,
     cursors: &mut HashMap<i64, i64>,
+    pending_chunks: &mut HashMap<i64, PendingReplyChunk>,
 ) {
     let session_id = bot.session_for_chat(chat_id);
     if sessions.get(&chat_id) == Some(&session_id) {
         return;
     }
+    pending_chunks.remove(&chat_id);
     match bot.latest_seq(&session_id).await {
         Ok(seq) => {
             sessions.insert(chat_id, session_id);

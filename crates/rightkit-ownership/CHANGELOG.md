@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.13
+
+- Added `tests/fixtures/appkit-autorelease/**` to package `include` so packaged unit tests carry the fixtures embedded by `src/autorelease.rs`.
+
 ## 0.4.12
 
 - The embedded catalog no longer lists the Node release tool, which left the repository; `scripts/ownership/catalog.mjs` writes the catalog in this crate directly. (bogusyogi/rightkit#2960)

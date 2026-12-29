@@ -58,6 +58,13 @@ fn zone_offset_secs(zone: &str) -> Option<i32> {
     valid_offset_secs(secs).then_some(secs)
 }
 
+fn parse_clock_field(text: &str) -> Option<u32> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<u32>().ok()
+}
+
 fn parse_rfc822(text: &str) -> Option<i64> {
     // Drop an optional "Mon," weekday.
     let body = match text.split_once(',') {
@@ -77,10 +84,10 @@ fn parse_rfc822(text: &str) -> Option<i64> {
     let clock = parts.next()?;
     let zone = parts.next().unwrap_or("GMT");
     let mut fields = clock.split(':');
-    let hour: i64 = fields.next()?.parse().ok()?;
-    let minute: i64 = fields.next()?.parse().ok()?;
-    let second: i64 = match fields.next() {
-        Some(s) => s.parse().ok()?,
+    let hour = parse_clock_field(fields.next()?)?;
+    let minute = parse_clock_field(fields.next()?)?;
+    let second = match fields.next() {
+        Some(s) => parse_clock_field(s)?,
         None => 0,
     };
     if fields.next().is_some() || hour > 23 || minute > 59 || second > 60 {
@@ -90,5 +97,11 @@ fn parse_rfc822(text: &str) -> Option<i64> {
         return None;
     }
     let offset = zone_offset_secs(zone)? as i64;
-    Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset)
+    Some(
+        days_from_civil(year, month, day) * 86_400
+            + i64::from(hour) * 3600
+            + i64::from(minute) * 60
+            + i64::from(second)
+            - offset,
+    )
 }

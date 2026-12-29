@@ -6551,7 +6551,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.12"
+version = "0.4.13"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -6567,7 +6567,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.23.1",
  "fontdb 0.24.0",

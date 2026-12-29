@@ -3,6 +3,8 @@
 //! `resolve_failure` and `engine.clock`. A brief is versioned content a calendar entry points at; an entry
 //! has a revision, an approval state and a state of its own. Every command checks its scope against a stored
 //! channel (`foreign_scope` otherwise). Nothing here publishes anything.
+use std::collections::HashMap;
+
 use rightkit_social_publish::calendar_time::{self as time, Fold};
 use rightkit_social_publish::util::{
     bad, db_err, in_txn, invalid_transition, non_empty, parse_input, require_channel, to_value,
@@ -84,7 +86,8 @@ fn prep_minutes(raw: Option<i64>) -> Result<i64, Fail> {
 fn with_effective(mut entry: CalendarEntry, now: i64, prep: i64) -> Result<CalendarEntry, Fail> {
     let scheduled = time::parse_instant(&entry.scheduled_at, "scheduled_at")?;
     let pending = matches!(entry.state.as_str(), "draft" | "media_pending");
-    entry.effective_state = if pending && now > scheduled - prep * 60 {
+    let deadline = i128::from(scheduled) - i128::from(prep) * 60;
+    entry.effective_state = if pending && i128::from(now) > deadline {
         "late".to_string()
     } else {
         entry.state.clone()
@@ -589,6 +592,96 @@ pub fn calendar_get(store: &dyn CalendarStore, input: Value) -> Result<Value, Fa
     to_value(&present(store, entry, now, prep, spacing)?)
 }
 
+/// Compute the nearest distinct unfinished neighbor within `spacing` minutes for every entry in
+/// `loaded` in O(N log N) time, grouped by `(account, platform)` and breaking distance ties by
+/// lexicographically smallest `entry_id`.
+fn list_spacing_conflicts(
+    loaded: &[(CalendarEntry, i64)],
+    spacing: i64,
+) -> HashMap<String, SpacingConflict> {
+    let mut out = HashMap::new();
+    if spacing == 0 {
+        return out;
+    }
+    let window = spacing * 60;
+    let mut groups: HashMap<(&str, &str), Vec<(i64, &str)>> = HashMap::new();
+    for (entry, at) in loaded {
+        if UNFINISHED.contains(&entry.state.as_str()) {
+            groups
+                .entry((entry.scope.account.as_str(), entry.platform.as_str()))
+                .or_default()
+                .push((*at, entry.entry_id.as_str()));
+        }
+    }
+    for mut items in groups.into_values() {
+        if items.len() < 2 {
+            continue;
+        }
+        items.sort_unstable();
+        let mut runs: Vec<(i64, usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < items.len() {
+            let at = items[i].0;
+            let mut j = i + 1;
+            while j < items.len() && items[j].0 == at {
+                j += 1;
+            }
+            runs.push((at, i, j));
+            i = j;
+        }
+        for (r, &(at, start, end)) in runs.iter().enumerate() {
+            if end - start > 1 {
+                let first_id = items[start].1;
+                let second_id = items[start + 1].1;
+                for &(_, entry_id) in &items[start..end] {
+                    let with_id = if entry_id == first_id {
+                        second_id
+                    } else {
+                        first_id
+                    };
+                    out.insert(
+                        entry_id.to_string(),
+                        SpacingConflict {
+                            with_entry_id: with_id.to_string(),
+                            minimum_spacing_minutes: spacing,
+                        },
+                    );
+                }
+            } else {
+                let entry_id = items[start].1;
+                let mut best: Option<(i64, &str)> = None;
+                if r > 0 {
+                    let (prev_at, prev_start, _) = runs[r - 1];
+                    let gap = at.saturating_sub(prev_at);
+                    if gap < window {
+                        best = Some((gap, items[prev_start].1));
+                    }
+                }
+                if r + 1 < runs.len() {
+                    let (next_at, next_start, _) = runs[r + 1];
+                    let gap = next_at.saturating_sub(at);
+                    if gap < window {
+                        let cand = (gap, items[next_start].1);
+                        if best.is_none_or(|b| cand < b) {
+                            best = Some(cand);
+                        }
+                    }
+                }
+                if let Some((_, with_id)) = best {
+                    out.insert(
+                        entry_id.to_string(),
+                        SpacingConflict {
+                            with_entry_id: with_id.to_string(),
+                            minimum_spacing_minutes: spacing,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `calendar.list`: entries in scope, `from` inclusive to `to` exclusive, ordered by `scheduled_at`
 /// then entry id.
 pub fn calendar_list(store: &dyn CalendarStore, input: Value) -> Result<Value, Fail> {
@@ -611,12 +704,26 @@ pub fn calendar_list(store: &dyn CalendarStore, input: Value) -> Result<Value, F
             return Err(bad("from must be before to"));
         }
     }
-    let from = from.map(time::format_instant);
-    let to = to.map(time::format_instant);
+    let window = spacing * 60;
+    let query_from = from.map(|f| time::format_instant(f.saturating_sub(window)));
+    let query_to = to.map(|t| time::format_instant(t.saturating_add(window)));
     require_channel(store, &req.scope)?;
+    let raw_entries = store.list_entries(&req.scope, query_from.as_deref(), query_to.as_deref())?;
+    let mut loaded: Vec<(CalendarEntry, i64)> = Vec::with_capacity(raw_entries.len());
+    for entry in raw_entries {
+        let at = time::parse_instant(&entry.scheduled_at, "scheduled_at")?;
+        loaded.push((entry, at));
+    }
+    let mut conflicts = list_spacing_conflicts(&loaded, spacing);
     let mut entries = Vec::new();
-    for entry in store.list_entries(&req.scope, from.as_deref(), to.as_deref())? {
-        entries.push(present(store, entry, now, prep, spacing)?);
+    for (entry, at) in loaded {
+        if from.is_some_and(|f| at < f) || to.is_some_and(|t| at >= t) {
+            continue;
+        }
+        let mut entry = with_effective(entry, now, prep)?;
+        entry.dst = dst_note(&entry);
+        entry.conflict = conflicts.remove(&entry.entry_id);
+        entries.push(entry);
     }
     to_value(&CalendarListOutput {
         scope: req.scope,
@@ -883,4 +990,275 @@ pub fn calendar_resolve_failure(store: &dyn CalendarStore, input: Value) -> Resu
         );
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_social_publish::util::ChannelLookup;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FakeCalendarStore {
+        entries: Vec<CalendarEntry>,
+        list_calls: AtomicUsize,
+        spacing_calls: AtomicUsize,
+    }
+
+    impl FakeCalendarStore {
+        fn new(entries: Vec<CalendarEntry>) -> Self {
+            Self {
+                entries,
+                list_calls: AtomicUsize::new(0),
+                spacing_calls: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl ChannelLookup for FakeCalendarStore {
+        fn channel_known(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, Fail> {
+            Ok(true)
+        }
+    }
+
+    impl WriteTxn for FakeCalendarStore {
+        fn write_txn(&self, body: &mut dyn FnMut() -> Result<(), Fail>) -> Result<(), Fail> {
+            body()
+        }
+    }
+
+    impl CalendarStore for FakeCalendarStore {
+        fn brief(&self, _: &Scope, _: &str, _: Option<i64>) -> Result<Option<BriefRow>, Fail> {
+            Ok(None)
+        }
+        fn insert_brief(&self, _: &Scope, _: &str, _: &BriefRow) -> Result<(), Fail> {
+            Ok(())
+        }
+        fn load_entry(&self, _: &Scope, entry_id: &str) -> Result<Option<CalendarEntry>, Fail> {
+            Ok(self
+                .entries
+                .iter()
+                .find(|e| e.entry_id == entry_id)
+                .cloned())
+        }
+        fn insert_entry(&self, _: &CalendarEntry) -> Result<(), Fail> {
+            Ok(())
+        }
+        fn update_entry(&self, _: &CalendarEntry, _: i64) -> Result<bool, Fail> {
+            Ok(false)
+        }
+        fn write_approval(&self, _: &ApprovalWrite<'_>) -> Result<(), Fail> {
+            Ok(())
+        }
+        fn write_state(&self, _: &StateWrite<'_>) -> Result<bool, Fail> {
+            Ok(false)
+        }
+        fn list_entries(
+            &self,
+            scope: &Scope,
+            from: Option<&str>,
+            to: Option<&str>,
+        ) -> Result<Vec<CalendarEntry>, Fail> {
+            self.list_calls.fetch_add(1, Ordering::SeqCst);
+            let mut matched: Vec<CalendarEntry> = self
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.scope == *scope
+                        && from.is_none_or(|f| e.scheduled_at.as_str() >= f)
+                        && to.is_none_or(|t| e.scheduled_at.as_str() < t)
+                })
+                .cloned()
+                .collect();
+            matched.sort_by(|a, b| {
+                a.scheduled_at
+                    .cmp(&b.scheduled_at)
+                    .then_with(|| a.entry_id.cmp(&b.entry_id))
+            });
+            Ok(matched)
+        }
+        fn spacing_candidates(
+            &self,
+            entry: &CalendarEntry,
+            lower: &str,
+            upper: &str,
+        ) -> Result<Vec<(String, String)>, Fail> {
+            self.spacing_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.entry_id != entry.entry_id
+                        && e.scope.account == entry.scope.account
+                        && e.platform == entry.platform
+                        && UNFINISHED.contains(&e.state.as_str())
+                        && e.scheduled_at.as_str() > lower
+                        && e.scheduled_at.as_str() < upper
+                })
+                .map(|e| (e.entry_id.clone(), e.scheduled_at.clone()))
+                .collect())
+        }
+        fn put_resolution(&self, _: &FailureResolution<'_>) -> Result<(), Fail> {
+            Ok(())
+        }
+    }
+
+    fn scope() -> Scope {
+        Scope {
+            venture: "v1".into(),
+            channel: "c1".into(),
+            account: "acct1".into(),
+        }
+    }
+
+    fn entry(id: &str, platform: &str, scheduled_at: &str, state: &str) -> CalendarEntry {
+        CalendarEntry {
+            scope: scope(),
+            entry_id: id.into(),
+            brief_id: "b1".into(),
+            brief_revision: 1,
+            platform: platform.into(),
+            format: "short".into(),
+            caption: "cap".into(),
+            media: Vec::new(),
+            scheduled_at: scheduled_at.into(),
+            timezone: "UTC".into(),
+            local_time: scheduled_at.trim_end_matches('Z').into(),
+            state: state.into(),
+            effective_state: String::new(),
+            paused_from: None,
+            revision: 1,
+            approval_state: "none".into(),
+            approved_entry_revision: None,
+            approved_by: None,
+            policy_revision: None,
+            rejection_reason: None,
+            updated_at: "2026-06-15T00:00:00Z".into(),
+            first_comment: None,
+            settings: Vec::new(),
+            dst: DstNote::default(),
+            conflict: None,
+        }
+    }
+
+    #[test]
+    fn calendar_list_computes_spacing_in_one_load_including_boundary_entries() {
+        let store = FakeCalendarStore::new(vec![
+            // Just before `from` (10:00): 09:50 is 10m before 10:00 (< 15m), 09:45 is exactly 15m.
+            entry("before-close", "x", "2026-06-15T09:50:00Z", "scheduled"),
+            entry("before-exact", "yt", "2026-06-15T09:45:00Z", "scheduled"),
+            // Inside [10:00, 12:00):
+            entry("in-start-x", "x", "2026-06-15T10:00:00Z", "draft"),
+            entry("in-start-yt", "yt", "2026-06-15T10:00:00Z", "draft"),
+            // Coincident triple at 10:30 on "x": smallest distinct entry_id must win.
+            entry("co-c", "x", "2026-06-15T10:30:00Z", "draft"),
+            entry("co-a", "x", "2026-06-15T10:30:00Z", "draft"),
+            entry("co-b", "x", "2026-06-15T10:30:00Z", "ready"),
+            // Finished entry at same instant must not conflict or cause conflicts.
+            entry("done-at-1030", "x", "2026-06-15T10:30:00Z", "published"),
+            // Equidistant neighbors: 11:00 (id "eq-z") and 11:20 (id "eq-a") around 11:10 -> "eq-a".
+            entry("eq-z", "ig", "2026-06-15T11:00:00Z", "draft"),
+            entry("eq-mid", "ig", "2026-06-15T11:10:00Z", "draft"),
+            entry("eq-a", "ig", "2026-06-15T11:20:00Z", "draft"),
+            // Near `to` (12:00): 11:55 is 10m before 12:05 (outside `[from, to)`).
+            entry("in-end-x", "x", "2026-06-15T11:55:00Z", "draft"),
+            entry("after-close", "x", "2026-06-15T12:05:00Z", "scheduled"),
+        ]);
+
+        let raw = calendar_list(
+            &store,
+            serde_json::json!({
+                "scope": scope(),
+                "from": "2026-06-15T10:00:00Z",
+                "to": "2026-06-15T12:00:00Z",
+                "now": "2026-06-15T09:00:00Z",
+                "min_spacing_minutes": 15
+            }),
+        )
+        .unwrap();
+        assert_eq!(store.list_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            store.spacing_calls.load(Ordering::SeqCst),
+            0,
+            "calendar.list must not call spacing_candidates per entry"
+        );
+
+        let out: CalendarListOutput = serde_json::from_value(raw).unwrap();
+        let by_id: HashMap<&str, Option<&str>> = out
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.entry_id.as_str(),
+                    e.conflict.as_ref().map(|c| c.with_entry_id.as_str()),
+                )
+            })
+            .collect();
+        // Entries outside [from, to) are not returned.
+        assert!(!by_id.contains_key("before-close"));
+        assert!(!by_id.contains_key("before-exact"));
+        assert!(!by_id.contains_key("after-close"));
+        // Boundary conflicts are still detected.
+        assert_eq!(by_id["in-start-x"], Some("before-close"));
+        assert_eq!(by_id["in-start-yt"], None);
+        assert_eq!(by_id["in-end-x"], Some("after-close"));
+        // Coincident entries pick smallest distinct ID.
+        assert_eq!(by_id["co-a"], Some("co-b"));
+        assert_eq!(by_id["co-b"], Some("co-a"));
+        assert_eq!(by_id["co-c"], Some("co-a"));
+        assert_eq!(by_id["done-at-1030"], None);
+        // Equidistant tie-break picks smaller ID.
+        assert_eq!(by_id["eq-mid"], Some("eq-a"));
+    }
+
+    #[test]
+    fn large_prep_minutes_does_not_overflow_in_get_or_list() {
+        let store = FakeCalendarStore::new(vec![
+            entry("e-draft", "x", "2026-06-15T12:00:00Z", "draft"),
+            entry("e-ready", "x", "2026-06-15T12:00:00Z", "ready"),
+        ]);
+
+        for prep in [i64::MAX / 60, i64::MAX / 60 + 1, i64::MAX] {
+            let got: CalendarEntry = serde_json::from_value(
+                calendar_get(
+                    &store,
+                    serde_json::json!({
+                        "scope": scope(),
+                        "entry_id": "e-draft",
+                        "now": "2026-06-15T10:00:00Z",
+                        "prep_minutes": prep,
+                        "min_spacing_minutes": 0
+                    }),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(got.effective_state, "late", "prep={prep}");
+
+            let listed: CalendarListOutput = serde_json::from_value(
+                calendar_list(
+                    &store,
+                    serde_json::json!({
+                        "scope": scope(),
+                        "now": "2026-06-15T10:00:00Z",
+                        "prep_minutes": prep,
+                        "min_spacing_minutes": 0
+                    }),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let draft = listed
+                .entries
+                .iter()
+                .find(|e| e.entry_id == "e-draft")
+                .unwrap();
+            let ready = listed
+                .entries
+                .iter()
+                .find(|e| e.entry_id == "e-ready")
+                .unwrap();
+            assert_eq!(draft.effective_state, "late", "prep={prep}");
+            assert_eq!(ready.effective_state, "ready", "prep={prep}");
+        }
+    }
 }

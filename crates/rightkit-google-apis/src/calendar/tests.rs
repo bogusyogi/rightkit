@@ -477,3 +477,31 @@ fn a_meet_link_and_a_reminder_are_sent_only_when_asked_for() {
         }})
     );
 }
+
+#[test]
+fn cancelled_events_and_show_deleted_query_are_propagated() {
+    let live_query = event_list_query("2026-06-01T00:00:00Z", "2026-06-30T00:00:00Z", false);
+    assert!(!live_query.iter().any(|(k, _)| *k == "showDeleted"));
+
+    let with_deleted_query = event_list_query("2026-06-01T00:00:00Z", "2026-06-30T00:00:00Z", true);
+    assert!(with_deleted_query
+        .iter()
+        .any(|(k, v)| *k == "showDeleted" && v == "true"));
+
+    let confirmed: RawEvent = from_str(&make_event_json(r#""status": "confirmed""#)).unwrap();
+    let (ev, cancelled) = parse_event_with_cancelled(confirmed, "primary");
+    assert_eq!(ev.id, "evt123");
+    assert!(!cancelled);
+
+    let cancelled_full: RawEvent = from_str(&make_event_json(r#""status": "cancelled""#)).unwrap();
+    let (ev, cancelled) = parse_event_with_cancelled(cancelled_full, "primary");
+    assert_eq!(ev.id, "evt123");
+    assert!(cancelled);
+
+    let cancelled_stub: RawEvent =
+        from_str(r#"{"id": "evt_deleted", "status": "cancelled"}"#).unwrap();
+    let (ev, cancelled) = parse_event_with_cancelled(cancelled_stub, "cal_work");
+    assert_eq!(ev.id, "evt_deleted");
+    assert_eq!(ev.calendar_id, "cal_work");
+    assert!(cancelled);
+}
