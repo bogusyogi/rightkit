@@ -23,15 +23,17 @@ const (
 )
 
 type Session struct {
-	Schema       string   `json:"schema"`
-	App          string   `json:"app"`
-	WorkerPID    int      `json:"worker_pid"`
-	AppPID       int      `json:"app_pid"`
-	AppSHA256    string   `json:"app_sha256"`
-	HelperSHA256 string   `json:"helper_sha256"`
-	Reset        string   `json:"reset"`
-	Baselines    []string `json:"baselines"`
-	Close        string   `json:"close"`
+	Schema    string `json:"schema"`
+	App       string `json:"app"`
+	WorkerPID int    `json:"worker_pid"`
+	AppPID    int    `json:"app_pid"`
+	AppSHA256 string `json:"app_sha256"`
+	// AppCodeSHA256 is CodeDigest of a Mac app; empty for any other program.
+	AppCodeSHA256 string   `json:"app_code_sha256,omitempty"`
+	HelperSHA256  string   `json:"helper_sha256"`
+	Reset         string   `json:"reset"`
+	Baselines     []string `json:"baselines"`
+	Close         string   `json:"close"`
 }
 
 func Digest(path string) (string, error) {
@@ -76,6 +78,9 @@ func Read(file, app, reset string, pid int, tests []string) (*Session, error) {
 		if b, err := hex.DecodeString(sum); err != nil || len(b) != sha256.Size || strings.ToLower(sum) != sum {
 			return nil, bad
 		}
+	}
+	if b, err := hex.DecodeString(s.AppCodeSHA256); s.AppCodeSHA256 != "" && (err != nil || len(b) != sha256.Size || strings.ToLower(s.AppCodeSHA256) != s.AppCodeSHA256) {
+		return nil, bad
 	}
 	want, got := slices.Clone(tests), slices.Clone(s.Baselines)
 	slices.Sort(want)

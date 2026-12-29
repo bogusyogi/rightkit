@@ -40,18 +40,18 @@ func TestNestedFixtureChecksWholeRepository(t *testing.T) {
 	git("add", "--", "fixture/journeys.toml", "shared.go")
 	git("-c", "user.name=Fixture", "-c", "user.email=journey@example.invalid", "commit", "-qm", "Nested fixture")
 	record := gateoutput.Record{Commit: git("rev-parse", "HEAD"), Tree: git("rev-parse", "HEAD^{tree}")}
-	if err := checkCheckout(dir, "-", record); err != nil {
+	if err := checkCheckout(dir, []string{"-"}, record); err != nil {
 		t.Fatal(err)
 	}
 	write("other.go", "package other\n")
-	if err := checkCheckout(dir, "-", record); err == nil {
+	if err := checkCheckout(dir, []string{"-"}, record); err == nil {
 		t.Fatal("untracked sibling accepted")
 	}
 	if err := os.Remove(filepath.Join(root, "other.go")); err != nil {
 		t.Fatal(err)
 	}
 	write("shared.go", "package changed\n")
-	if err := checkCheckout(dir, "-", record); err == nil {
+	if err := checkCheckout(dir, []string{"-"}, record); err == nil {
 		t.Fatal("modified shared source accepted")
 	}
 }

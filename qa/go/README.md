@@ -44,6 +44,10 @@ The procedure for a run, with its environment and its refusals, is [docs/RUNNING
 `journeys` (command `cmd/qa-journeys`) runs the Go journeys that an app lists in `journeys.toml`. It compiles nothing. An entry names its test next to its other keys:
 
 ```toml
+[programs]
+app = "rightapp-dev/release/rightapp-dev"
+controller = "rightkit-agent-tools/release/right-ctl"
+
 [[journey]]
 id = "J-002"
 batch = "launch"
@@ -59,6 +63,10 @@ go = { output = "qa-go/qa-desktop", dir = "qa/go/desktop", test = "TestLaunch" }
 ```
 
 Use the Gate workspace & stored program name without an executable suffix in `output`. Use the Go package folder in `dir`. Give one exact name or a list in `test`. A group names `members` instead of its own test. Each member must be a runnable leaf on every platform of the group.
+
+`[programs]` names the private dev app & the `right-ctl` that drives it, each a Gate output. Every `dev` journey needs both. The runner refuses the run if Gate did not store them, and a session that ran any other file does not qualify. Give `--stored` once for each Gate record: the test program's first, then the app's & `right-ctl`'s. The app must be of the tested commit; `right-ctl` may come from another repository or commit. A Mac dev app may be signed after the build: the runner then compares the program without its signature. This needs a build for one processor.
+
+A program that fails after its tests reported, or whose session did not close verified, makes the verdict `failed` & is listed with its reason. Its tests keep the outcomes they reported.
 
 1. Run the stored `qa-journeys check --root DIR` before launch. It validates the manifest, test functions, folders, platform bindings & unique mappings. A declared journey is coverage still owed.
 2. Save `gate stored . --workspace ID --commit SHA --to build` output outside the app. Use the complete revision & keep the source checkout clean. Run `qa-journeys run --root DIR --commit SHA --stored FILE --out NEWDIR`. Keep that new directory outside the app. Provide any required app opt-in separately. Only request an external, physical, manual or foreground case by exact `--id` with separate authorization.

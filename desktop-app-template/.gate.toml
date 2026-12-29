@@ -1,5 +1,18 @@
 include_go = false
 
+# The private tester entry a desktop journey drives. It embeds the built web page, so vite runs first.
+[workspace.rightapp-dev]
+dir = "."
+kind = "cargo"
+systems = ["macos", "windows"]
+b = [
+  { cmd = "pnpm exec vite build", reads = ["index.html", "package.json", "src", "tsconfig.json", "vite.config.ts"] },
+  "cargo clippy --locked --release -p rightapp-dev -p rightapp-engine --all-targets --no-deps -- -D warnings",
+]
+build = [
+  { cmd = "cargo build --locked --release -p rightapp-dev -p rightapp-engine", outputs = ["release/rightapp-dev{exe}", "release/rightapp-engine{exe}"] },
+]
+
 [workspace.qa-go]
 dir = "qa/go"
 kind = "go"

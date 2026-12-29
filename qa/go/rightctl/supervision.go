@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,10 @@ func (u *Suite) supervise(file string) error {
 		return errors.New("cannot identify right-ctl")
 	}
 	u.observation = &observation.Session{Schema: observation.Schema, App: u.config.App, WorkerPID: os.Getpid(), Reset: reset, AppSHA256: app, HelperSHA256: helper}
+	if runtime.GOOS == "darwin" {
+		// A signature added after the build changes only app_sha256. An app this cannot read must match Gate's file exactly.
+		u.observation.AppCodeSHA256, _ = observation.CodeDigest(u.config.AppExe)
+	}
 	controller := &supervision{}
 	u.config.control = controller
 	go func(config Config) {

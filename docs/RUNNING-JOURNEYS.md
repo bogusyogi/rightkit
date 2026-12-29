@@ -10,8 +10,13 @@ Use the [shared architecture](design/SUITE-QA-ARCHITECTURE.md) & [test standard]
 
 ```sh
 qa-journeys check --root .
-gate stored . --commit "$SHA" --to build | qa-journeys run --root . --commit "$SHA" --stored - --out "$OUT" --id "$CASE"
+gate stored . --commit "$SHA" --to build --workspace "$QA_WORKSPACE" > "$QA"
+gate stored . --commit "$SHA" --to build --workspace "$DEV_WORKSPACE" > "$APP"
+gate stored "$RIGHTKIT" --commit "$RIGHTKIT_SHA" --to build --workspace rightkit-agent-tools > "$TOOLS"
+qa-journeys run --root . --commit "$SHA" --stored "$QA" --stored "$APP" --stored "$TOOLS" --out "$OUT" --id "$CASE"
 ```
+
+Keep the three records outside the checkout. The first holds the test program. `[programs]` in `journeys.toml` names the dev app & `right-ctl` in the other two, & the runner grades a desktop session only if it ran exactly those files. A run without desktop cases needs the first record alone.
 
 The same arguments work in PowerShell with variables set for that session. Omit `--id` only when the complete selection is appropriate. A skipped or unrun case never counts as a pass. The runner returns 0 for success, 1 for a failed run & 2 for refusal or no execution.
 
@@ -21,4 +26,4 @@ Declare `surface = "dev"`, a named `batch` & `reset = "verified"` or `"restart"`
 
 Run through `rightctl.NewSuite`, call `suite.Run` in the test program's `TestMain` & obtain a session for each leaf. Verify the external observation before grading it. At cleanup, reset the fixture, read its state back & call `BaselineVerified` only on success. If a journey has already failed, call `RecoveryVerified` only after independent successful cleanup & readback. Never call either method on reset failure. A recovery receipt preserves failure & forces a fresh process for the next case.
 
-Inspect each leaf, worker identity, private app & helper digests, observed effect, baseline & close result. Treat missing cleanup as blocked. Preserve pending journals for the recovery owner. Report actual versus expected & sanitized evidence. Never publish, sign for release or package the dev entry.
+Inspect each leaf, worker identity, private app & helper digests, observed effect, baseline & close result. A failed close or clean-up fails the program & the verdict; each test keeps the outcome it reported. Preserve pending journals for the recovery owner. Report actual versus expected & sanitized evidence. Never publish, sign for release or package the dev entry.

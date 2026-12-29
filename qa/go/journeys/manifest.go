@@ -42,9 +42,14 @@ type GoTest struct {
 	Tests       []string
 }
 
+// Programs is [programs]: the private dev app and the right-ctl that drives it, each "<gate workspace>/<program>" without ".exe".
+type Programs struct{ App, Controller string }
+
 // Manifest is a checked journeys.toml.
 type Manifest struct {
-	App      string
+	App string
+	// Programs names the Gate outputs a desktop session must run. It is empty in an app that has none.
+	Programs Programs
 	Journeys []Journey
 }
 
@@ -64,7 +69,7 @@ func ReadManifest(root, text string) (*Manifest, error) {
 	}
 	for key := range doc {
 		switch key {
-		case "app", "version", "journey", "tests":
+		case "app", "version", "journey", "tests", "programs":
 		default:
 			return nil, fmt.Errorf("unsupported manifest key %q", key)
 		}
@@ -79,6 +84,11 @@ func ReadManifest(root, text string) (*Manifest, error) {
 	m := &Manifest{}
 	if m.App, _ = doc["app"].(string); !idForm.MatchString(m.App) {
 		return nil, fmt.Errorf("app is missing")
+	}
+	if programs, exists := doc["programs"]; exists {
+		if m.Programs, err = readPrograms(programs); err != nil {
+			return nil, err
+		}
 	}
 	entries, _ := doc["journey"].([]any)
 	if len(entries) == 0 {
@@ -102,6 +112,21 @@ func ReadManifest(root, text string) (*Manifest, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+func readPrograms(spec any) (Programs, error) {
+	table, _ := spec.(map[string]any)
+	app, _ := table["app"].(string)
+	controller, _ := table["controller"].(string)
+	if len(table) != 2 || app == "" || controller == "" {
+		return Programs{}, fmt.Errorf("programs must contain exactly app and controller")
+	}
+	for _, ref := range []string{app, controller} {
+		if _, err := gateoutput.ParseRef(ref); err != nil {
+			return Programs{}, err
+		}
+	}
+	return Programs{App: app, Controller: controller}, nil
 }
 
 func readJourney(root string, table map[string]any) (Journey, error) {
