@@ -547,12 +547,14 @@ pub fn mark_outcome_unknown(db: &Db, job_id: &str, error: &JobError) -> GenResul
 
 /// What an owner [`resolve`] did.
 #[derive(Debug)]
+// Waived crate-wide in the crate this came from; boxing `Job` would change the public API.
+#[allow(clippy::large_enum_variant)]
 pub enum Resolved {
     /// The job was held and the decision was applied (status and spend ledger moved together).
     Applied,
     /// RightKit refused with `illegal_transition` because the job had already been settled (the
     /// runner's outcome was stored first). Nothing was changed; this is the job as it stands.
-    AlreadySettled(Box<Job>),
+    AlreadySettled(Job),
 }
 
 /// The note returned with [`Resolved::AlreadySettled`].
@@ -580,7 +582,7 @@ pub fn resolve(db: &Db, job_id: &str, how: &Resolution) -> GenResult<Resolved> {
         Err(e) if e.code == "illegal_transition" => {
             let job = get_job(db, job_id)?;
             if job.is_terminal() {
-                Ok(Resolved::AlreadySettled(Box::new(job)))
+                Ok(Resolved::AlreadySettled(job))
             } else {
                 Err(GenError::new("not_outcome_unknown", e.message))
             }

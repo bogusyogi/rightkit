@@ -3,7 +3,6 @@
 ## 0.3.1
 
 - Split into `rightkit-media-gen-core`, `-providers` and `-local` 0.1.0; every public path is re-exported here, so callers do not change. Items those crates share are now public. Compiled and tested on Linux.
-- `store::Resolved::AlreadySettled` now holds `Box<Job>` (clippy `large_enum_variant`).
 
 ## 0.3.0
 
