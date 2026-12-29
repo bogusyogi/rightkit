@@ -1,6 +1,8 @@
 package signed
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/binary"
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -94,8 +97,23 @@ func signedProgram(t *testing.T, leaf *x509.Certificate, key *ecdsa.PrivateKey) 
 	digest.Write(program[:checksum])
 	digest.Write(program[checksum+4 : entry])
 	digest.Write(program[entry+8:])
+	cms := authenticodeFor(t, leaf, key, digest.Sum(nil))
+
+	record := make([]byte, (8+len(cms)+7)&^7)
+	le.PutUint32(record, uint32(8+len(cms)))
+	le.PutUint16(record[4:], 0x200)
+	le.PutUint16(record[6:], 2)
+	copy(record[8:], cms)
+	le.PutUint32(program[entry:], size)
+	le.PutUint32(program[entry+4:], uint32(len(record)))
+	return append(program, record...)
+}
+
+// authenticodeFor is a Windows signature block by leaf that vouches for digest.
+func authenticodeFor(t *testing.T, leaf *x509.Certificate, key *ecdsa.PrivateKey, digest []byte) []byte {
+	t.Helper()
 	sha := der(0x30, oid(2, 16, 840, 1, 101, 3, 4, 2, 1))
-	content := append(der(0x30, oid(1, 3, 6, 1, 4, 1, 311, 2, 1, 15)), der(0x30, sha, marshal(digest.Sum(nil)))...)
+	content := append(der(0x30, oid(1, 3, 6, 1, 4, 1, 311, 2, 1, 15)), der(0x30, sha, marshal(digest))...)
 	contentDigest := sha256.Sum256(content)
 	attributes := der(0x30, oid(1, 2, 840, 113549, 1, 9, 4), der(0x31, marshal(contentDigest[:])))
 	asSet := sha256.Sum256(der(0x31, attributes))
@@ -106,17 +124,8 @@ func signedProgram(t *testing.T, leaf *x509.Certificate, key *ecdsa.PrivateKey) 
 	timestamp := der(0x30, oid(1, 3, 6, 1, 4, 1, 311, 3, 3, 1), der(0x31, der(0x30)))
 	signer := der(0x30, marshal(1), der(0x30, leaf.RawIssuer, marshal(leaf.SerialNumber)), sha, der(0xa0, attributes),
 		der(0x30, oid(1, 2, 840, 10045, 4, 3, 2)), marshal(signature), der(0xa1, timestamp))
-	cms := der(0x30, oid(1, 2, 840, 113549, 1, 7, 2), der(0xa0, der(0x30, marshal(1), der(0x31, sha),
+	return der(0x30, oid(1, 2, 840, 113549, 1, 7, 2), der(0xa0, der(0x30, marshal(1), der(0x31, sha),
 		der(0x30, oid(1, 3, 6, 1, 4, 1, 311, 2, 1, 4), der(0xa0, der(0x30, content))), der(0xa0, leaf.Raw), der(0x31, signer))))
-
-	record := make([]byte, (8+len(cms)+7)&^7)
-	le.PutUint32(record, uint32(8+len(cms)))
-	le.PutUint16(record[4:], 0x200)
-	le.PutUint16(record[6:], 2)
-	copy(record[8:], cms)
-	le.PutUint32(program[entry:], size)
-	le.PutUint32(program[entry+4:], uint32(len(record)))
-	return append(program, record...)
 }
 
 func TestOnlyOurSignatureFromATrustedRootOverTheseBytes(t *testing.T) {
@@ -149,4 +158,38 @@ func TestOnlyOurSignatureFromATrustedRootOverTheseBytes(t *testing.T) {
 	check("added to", append(append([]byte(nil), good...), make([]byte, 8)...), root, "is not signed")
 	otherRoot, other, otherKey := certificates(t, "Someone Else")
 	check("another publisher", signedProgram(t, other, otherKey), otherRoot, "it is signed by")
+}
+
+// A size too large for a signed number must not count back into the signed part of a package.
+func TestAnMSIXEntryCannotReachPastTheSignature(t *testing.T) {
+	ownRoots, system := signingRoots, askSystem
+	t.Cleanup(func() { signingRoots, askSystem = ownRoots, system })
+	root, leaf, key := certificates(t, windowsPublisher)
+	signingRoots, askSystem = x509.NewCertPool(), false
+	signingRoots.AddCert(root)
+
+	var out bytes.Buffer
+	z := zip.NewWriter(&out)
+	add := func(name string, body []byte, claimed uint64) {
+		w, err := z.CreateRaw(&zip.FileHeader{Name: name, Method: zip.Store, CompressedSize64: claimed, UncompressedSize64: uint64(len(body))})
+		if err == nil {
+			_, err = w.Write(body)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("payload", []byte("x"), math.MaxUint64)
+	signature := append([]byte("PKCX"), authenticodeFor(t, leaf, key, []byte("APPX"))...)
+	add("AppxSignature.p7x", signature, uint64(len(signature)))
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "app.msix")
+	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Tools{}).File(path, false); err == nil || !strings.Contains(err.Error(), "added after signing") {
+		t.Errorf("want the entry refused, got %v", err)
+	}
 }

@@ -153,7 +153,8 @@ func verifyMSIX(path string) error {
 		if err != nil {
 			return err
 		}
-		if f.Name != signatureName && offset+int64(f.CompressedSize64) > int64(start) {
+		// The size is what the package claims: compared so that no value of it can wrap around.
+		if f.Name != signatureName && (offset > int64(start) || f.CompressedSize64 > uint64(int64(start)-offset)) {
 			return fmt.Errorf("%s was added after signing", f.Name)
 		}
 	}
