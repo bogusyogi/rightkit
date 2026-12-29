@@ -25,6 +25,20 @@ pub struct DetokPolicy {
 }
 
 impl DetokPolicy {
+    /// This policy for a model that declares its one language: a declared
+    /// language other than English keeps `um`, which is a word there. No
+    /// declared language, or English, leaves the policy as it is.
+    pub fn for_language(self, code: Option<&str>) -> Self {
+        let other = code
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .is_some_and(|c| !c.to_ascii_lowercase().starts_with("en"));
+        Self {
+            keep_um: self.keep_um || other,
+            ..self
+        }
+    }
+
     /// Intended first-party behavior for macOS after 62ecdfdd and current Windows.
     pub const fn canonical_rust() -> Self {
         Self {

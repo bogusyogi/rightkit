@@ -107,6 +107,22 @@ fn um_is_a_filler_unless_the_speech_is_known_to_be_non_english() {
         "Ich treffe dich fünf"
     );
 
+    let declared = |code| english.for_language(code);
+    assert_eq!(
+        assemble_timed_pieces(&german, declared(Some("de"))).text,
+        "Ich treffe dich um fünf"
+    );
+    assert_eq!(
+        assemble_timed_pieces(&german, declared(Some("pt-BR"))).text,
+        "Ich treffe dich um fünf"
+    );
+    for unknown_or_english in [None, Some(""), Some("en"), Some("EN-us")] {
+        assert_eq!(
+            assemble_timed_pieces(&german, declared(unknown_or_english)).text,
+            "Ich treffe dich fünf"
+        );
+    }
+
     assert_eq!(strip_mandatory_fillers_text("uh um homem"), "um homem");
     assert_eq!(strip_mandatory_fillers_text_for("Uh, um, hello", false), "um, hello");
     assert_eq!(strip_mandatory_fillers_text_for("Uh, um, hello", true), "hello");

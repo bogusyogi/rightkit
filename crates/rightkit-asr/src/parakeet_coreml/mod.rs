@@ -429,7 +429,7 @@ impl CoreMlParakeet {
             crate::decoder_tdt::DurationMode::Predicted,
             &|id| Some(self.pieces.get(id).cloned().unwrap_or_default()),
             crate::decoder_tdt::MissingText::Empty,
-            detok,
+            detok.for_language(self.meta.language()),
             HOP,
             SR,
         )
@@ -453,7 +453,7 @@ impl CoreMlParakeet {
                 end: start + dur_frames as f32 * FRAME_SECONDS,
             })
             .collect();
-        assemble_timed_pieces(&decoded, detok)
+        assemble_timed_pieces(&decoded, detok.for_language(self.meta.language()))
     }
 
     /// The one long-form route (padded window, quiet cut, seam stitching).
