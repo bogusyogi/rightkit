@@ -148,7 +148,7 @@ struct Outcome {
 }
 
 impl Outcome {
-    #[allow(dead_code)]
+    #[cfg(target_os = "macos")]
     const DONE: Outcome = Outcome {
         played: false,
         opened_search: false,
@@ -157,7 +157,7 @@ impl Outcome {
 }
 
 /// Percent-encodes a query for a `spotify:search:` URI: every byte but an unreserved one.
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg(any(target_os = "macos", windows))]
 fn encode_query(query: &str) -> String {
     let mut out = String::with_capacity(query.len() * 3);
     for byte in query.bytes() {

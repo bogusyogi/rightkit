@@ -536,6 +536,9 @@ features = "circle-keys,devicelink"
 [workspace.rightkit-remote-gateway]
 features = "agent-run,engine-door,mcp-server,profile"
 
+[workspace.rightkit-remote-gateway-tools]
+features = "profile"
+
 [workspace.rightkit-spend]
 features = "project-budgets"
 
@@ -1297,7 +1300,7 @@ package = [
 dir = "."
 kind = "node"
 systems = ["macos"]
-extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "crates/rightkit-remote-gateway/src/settings.rs", "crates/rightkit-remote-gateway/src/owner_settings.rs"]
+extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "crates/rightkit-remote-gateway-tools/src/settings.rs", "crates/rightkit-remote-gateway-tools/src/owner_settings.rs"]
 timeout_s = 3600
 # The link probe one folder down takes RightKitSwift by path: it must still build against it (its own run-probe.sh reads the binary).
 tests = ["swift build", "swift build --scratch-path .build/offscreen-qa --target RightKitDictationPill -Xswiftc -DRIGHTKIT_OFFSCREEN_QA", "swift test", "node scripts/mesh-ffi-header.mjs", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=iOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=watchOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]

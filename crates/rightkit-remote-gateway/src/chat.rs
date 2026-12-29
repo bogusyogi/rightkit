@@ -8,8 +8,7 @@ use super::settings::Settings;
 use super::{Refusal, Result};
 use serde_json::Value;
 
-/// The chat kinds remote tools can read and name: `<kind>:<id>` with one of these kinds.
-pub const CHAT_KINDS: &[&str] = &["claude", "codex", "muse"];
+pub use rightkit_remote_gateway_tools::CHAT_KINDS;
 
 /// The chat named as `<id>` or `<kind>:<id>` for a kind in `CHAT_KINDS`, split.
 pub(crate) fn parse(chat: &str) -> Result<(Option<&str>, &str)> {

@@ -190,7 +190,7 @@ fn shape(fields: &mut Map<String, Value>, args: &Value) {
     // A chat terminal call: the kind and the first eight characters of the chat id, like chat_read.
     if let Some(chat) = args["chat"].as_str() {
         let (kind, id) = chat.split_once(':').unwrap_or(("", chat));
-        let kind = if super::chat::CHAT_KINDS.contains(&kind) {
+        let kind = if super::CHAT_KINDS.contains(&kind) {
             kind
         } else {
             ""
@@ -291,7 +291,7 @@ fn facts(call: &Call, result: &super::Result<Value>) -> Map<String, Value> {
     }
     if let Some(chat) = &call.chat {
         let (kind, id) = chat.split_once(':').unwrap_or(("", chat));
-        let kind = if super::chat::CHAT_KINDS.contains(&kind) {
+        let kind = if super::CHAT_KINDS.contains(&kind) {
             kind
         } else {
             ""

@@ -427,7 +427,7 @@ fn check_in(dir: &Path, client: &str, act: bool) -> Result<()> {
 }
 
 /// Held for as long as a tool call runs; a pause waits for it to be dropped.
-pub(crate) struct Running {
+pub struct Running {
     _lock: Option<File>,
 }
 
@@ -446,7 +446,7 @@ fn enter_in(dir: &Path, client: &str) -> Result<Running> {
 }
 
 /// Marks a call that reads or drives the screen as running, or refuses it.
-pub(crate) fn enter() -> Result<Running> {
+pub fn enter() -> Result<Running> {
     match folder() {
         Some(dir) => enter_in(&dir, &crate::approvals::current_client()),
         None => Ok(Running { _lock: None }),

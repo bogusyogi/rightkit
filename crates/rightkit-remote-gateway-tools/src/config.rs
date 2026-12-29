@@ -70,6 +70,6 @@ pub(crate) fn installed() -> Option<&'static GatewayConfig> {
 
 /// The host's product name for messages an owner or an agent reads (`RightKit` until the host is
 /// installed).
-pub(crate) fn product() -> &'static str {
+pub fn product() -> &'static str {
     rightkit_app_host::host().product_name()
 }

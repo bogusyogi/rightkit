@@ -87,7 +87,7 @@ pub struct Item {
 
 /// A character that would make what an owner reads differ from what is typed or run: a control, a
 /// direction override or isolate, or one that draws nothing.
-pub(crate) fn hides_in_display(c: char) -> bool {
+pub fn hides_in_display(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -504,13 +504,11 @@ fn file_request(
         scope,
         origin,
         bind,
-        summary,
-        Value::Null,
+        (summary, Value::Null),
     )
 }
 
 /// `file_request` with the request's display-only `detail` (see `Item::detail`).
-#[allow(clippy::too_many_arguments)]
 fn file_request_detail(
     filer: &str,
     client: &str,
@@ -518,8 +516,8 @@ fn file_request_detail(
     scope: &str,
     origin: &str,
     bind: &str,
-    summary: &str,
-    detail: Value,
+    // What the owner is shown: the summary and the display-only detail.
+    (summary, detail): (&str, Value),
 ) -> Result<String> {
     if !is_engine() {
         return Err(not_engine());
@@ -752,8 +750,7 @@ pub fn request_act_held_detail(
         tool,
         origin_name(origin),
         bind,
-        summary,
-        detail,
+        (summary, detail),
     ) {
         Ok(id) => filed_act(&id, &format!("{tool} on this target")),
         Err(refusal) => refusal,

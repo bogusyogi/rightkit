@@ -717,7 +717,7 @@ fn jpeg_header(bytes: &[u8]) -> Option<ImageHeader> {
 /// `*.key`, `*.p12`, `*.pfx`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `credentials*.json` and
 /// `.netrc`. The credential folders are `confine::sensitive`'s; this is the file-name list every
 /// door adds.
-pub(super) fn secret_file(path: &Path) -> bool {
+pub fn secret_file(path: &Path) -> bool {
     let Some(name) = path
         .file_name()
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
