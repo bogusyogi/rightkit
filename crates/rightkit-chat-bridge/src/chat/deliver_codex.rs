@@ -452,7 +452,7 @@ const TERMINAL_THREAD: &str = "source = 'cli' AND (originator IS NULL OR origina
 /// The Codex home holds thousands of entries and the roster asks once for every chat every two
 /// seconds, so a database that was found is kept for 30 seconds, for as long as it still exists.
 /// A miss is never kept: the database can be created at any moment.
-fn highest_db(prefix: &str) -> Option<PathBuf> {
+pub(super) fn highest_db(prefix: &str) -> Option<PathBuf> {
     highest_db_in(&codex_home(), prefix, scan_highest_db)
 }
 
@@ -551,7 +551,7 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodexThread> {
 
 /// The Codex state database, opened read-only: never created, no journal change, no bootstrap
 /// statement. A busy database is waited for 250 ms.
-fn open_state(path: &Path) -> Result<rusqlite::Connection, rusqlite::Error> {
+pub(super) fn open_state(path: &Path) -> Result<rusqlite::Connection, rusqlite::Error> {
     let mut options = DbOptions::new(path);
     options.busy_timeout = Duration::from_millis(250);
     options.open_read_only().map_err(|error| match error {
@@ -875,7 +875,7 @@ fn thread_text_as(
 
 /// Where a thread's last turn stands, from its rollout file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RunState {
+pub(super) enum RunState {
     /// The last lifecycle event is a turn starting.
     Running,
     /// The last turn finished normally.
@@ -1091,7 +1091,7 @@ fn thread_run_state(id: &str) -> RunState {
 }
 
 /// The thread's run state and when its rollout recorded it (unix seconds).
-fn thread_run(id: &str) -> (RunState, Option<u64>) {
+pub(super) fn thread_run(id: &str) -> (RunState, Option<u64>) {
     match rollout_path_of(id) {
         Some(path) => rollout_run_state(&path),
         None => (RunState::Unknown, None),
@@ -1236,10 +1236,15 @@ fn consumed_soon(message_id: &str) -> bool {
 fn queued_receipt(thread: &str, message_id: &str) -> Receipt {
     let state = thread_run_state(thread);
     // Without `[features] hooks = true` Codex runs none of the host app's hooks, so hidden delivery is off.
-    let place = if super::install::hooks_feature_on() {
-        "Queued in the Codex thread"
+    let place = if !super::install::hooks_feature_on() {
+        "Queued in the Codex app; hidden delivery is off".to_string()
+    } else if super::codex_health::hook_trouble().is_some() {
+        super::brand::branded(&format!(
+            "Queued in the Codex app as a visible message, because Codex does not run @product@'s hook (its owner can {})",
+            super::codex_health::advice()
+        ))
     } else {
-        "Queued in the Codex app; hidden delivery is off"
+        "Queued in the Codex thread".to_string()
     };
     if state == RunState::Stopped {
         return Receipt::held(format!(
@@ -1370,6 +1375,12 @@ fn deliver_by_hook(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
                     }
                     None => {}
                 }
+            }
+            if super::codex_health::hook_trouble().is_some() {
+                return Some(shim::queued(&super::brand::branded(&format!(
+                    "Queued behind this Codex chat's running work until its run ends, because Codex does not run @product@'s hook (its owner can {}).",
+                    super::codex_health::advice()
+                ))));
             }
             Some(shim::queued(&super::brand::branded(
                 "Queued behind this Codex chat's running work: it is in @product@'s inbox and the chat reads it after its next tool call or when its run ends.",

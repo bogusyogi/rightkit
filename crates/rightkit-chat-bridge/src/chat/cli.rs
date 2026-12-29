@@ -2086,32 +2086,24 @@ fn codex_hook_line() -> String {
     } else {
         String::new()
     };
-    let restart = if install::hooks_present()
-        && install::hooks_feature_on()
-        && codex_restart_needed(heartbeat)
-    {
-        "; restart the Codex app: no Codex hook has run since it started"
-    } else {
-        ""
+    let trouble = match chat::codex_health::hook_trouble() {
+        Some(trouble) => codex_trouble_text(trouble, chat::envelope::now_ms()),
+        None => String::new(),
     };
-    format!("Codex hooks: {present}; {last}{feature}{restart}")
+    format!("Codex hooks: {present}; {last}{feature}{trouble}")
 }
 
-/// Whether the Codex app must be restarted for its enabled hooks to run: no Codex hook ran
-/// (`last_hook`, unix seconds) since a running Codex process started, or none ever ran. Read-only.
-fn codex_restart_needed(last_hook: Option<u64>) -> bool {
-    use sysinfo::{ProcessesToUpdate, System};
-    let Some(last) = last_hook else {
-        return true;
+fn codex_trouble_text(trouble: chat::codex_health::HookTrouble, now_ms: u64) -> String {
+    let ago = since_text(now_ms.saturating_sub(trouble.last_secs.saturating_mul(1000)));
+    let what = if trouble.failed_calls == 0 {
+        format!("a Codex chat ran {ago} ago without them")
+    } else {
+        format!(
+            "{} calls failed since, the last {ago} ago",
+            trouble.failed_calls
+        )
     };
-    let Ok(mut system) = System::new() else {
-        return false;
-    };
-    system.refresh_processes(ProcessesToUpdate::All, true);
-    system.processes().values().any(|p| {
-        let name = p.name().to_string_lossy().to_lowercase();
-        (name == "codex" || name == "codex.exe") && p.start_time() > last
-    })
+    format!("; NOT RUNNING: {what}; {}", chat::codex_health::advice())
 }
 
 /// `@cli@ chat whoami`: the proof trace of this command's sender (`chat::whoami`).
@@ -2463,6 +2455,7 @@ fn status(machine: bool) -> Result<(), String> {
                    "chatReceiptNotices": store.receipt_notices(),
                    "codexHooksInstalled": install::hooks_present(),
                    "codexHookLastRunSecs": chat::codex_hook::newest_heartbeat(),
+                   "codexHookTrouble": chat::codex_health::hook_trouble(),
                    "claudeHookLastRunSecs": chat::codex_hook::newest_claude_heartbeat(),
                    "museHookLastRunSecs": chat::codex_hook::newest_hook_heartbeat("muse"),
                    "chatMuse": store.muse_chats(),
