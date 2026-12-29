@@ -130,6 +130,10 @@ right-ctl qa close
 - **Crash-safe local recovery:** Local file snapshots and their manifest hashes are journalled before the app mutates state. If `<app>-dev` crashes (`SIGSEGV` / `SIGKILL`), the crash is a test finding, and `<app>-dev --qa-restore` (or the next `open`/`close`) restores and hash-verifies before any new run can start. If required access or recovery fails, mark that journey blocked. Metadata-only watching is never treated as restoration.
 - **Pre-approval for irreversible external effects:** Local snapshot/restore **cannot** undo external side effects—including **cloud sync, license/session rotation, paid API requests, or OS permission changes**. Require **explicit owner approval before** running any journey with irreversible external effects; reporting them afterward is not a safeguard.
 
+### Journey Surfaces
+
+Use the `dev` surface for desktop UI journeys against the private dev process. Use the `package` surface for artifact checks without launching the installed app. There is no `installed` surface: an installed-app smoke check belongs outside `qa-journeys` and cannot qualify the private process. The HeardRight pilot requires `rightkit-qa-host` 0.4.1 and `rightkit-agent-tools` 0.5.2, or compatible later versions: earlier hosts ignored the private suite folder and could meet the installed app.
+
 ## 7. QA Report (For the Owner, Not the Publisher)
 
 Each QA session produces one human- and agent-readable report in the existing results path:
