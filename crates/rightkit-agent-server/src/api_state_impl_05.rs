@@ -198,6 +198,26 @@ impl DaemonState {
         source_label: Option<&str>,
         target_label: Option<&str>,
     ) -> Result<i64, String> {
+        self.submit_remote_channel_text_with_nonce(
+            id,
+            channel_id,
+            text,
+            source_label,
+            target_label,
+            None,
+        )
+        .await
+    }
+
+    pub async fn submit_remote_channel_text_with_nonce(
+        &self,
+        id: &str,
+        channel_id: &str,
+        text: &str,
+        source_label: Option<&str>,
+        target_label: Option<&str>,
+        nonce: Option<String>,
+    ) -> Result<i64, String> {
         let live = self
             .get_session(id)
             .ok_or_else(|| format!("session '{id}' not found"))?;
@@ -229,7 +249,7 @@ impl DaemonState {
             seq: user_seq,
             created_at: user_created_at.clone(),
             text: text.to_string(),
-            nonce: None,
+            nonce,
             trust: Some(trust.clone()),
             attachments: Vec::new(),
         });

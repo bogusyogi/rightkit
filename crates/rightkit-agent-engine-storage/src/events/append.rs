@@ -9,7 +9,7 @@ use rightkit_db::rusqlite;
 /// replayed) and the live row carries a small, valid-JSON stub.
 pub const MAX_EVENT_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
 
-const OVERSIZED_PAYLOAD_REASON: &str = "oversized-payload-spilled";
+pub(crate) const OVERSIZED_PAYLOAD_REASON: &str = "oversized-payload-spilled";
 
 /// Deterministic stub for an oversized payload. It does not decode as a
 /// protocol event, so replay pages skip it; a resume puts the full payload
@@ -53,7 +53,7 @@ pub(crate) fn spill_oversized_payload(
     Ok(Some(oversized_payload_stub(kind, payload_json)))
 }
 
-fn is_oversized_payload_stub(payload_json: &str) -> bool {
+pub(crate) fn is_oversized_payload_stub(payload_json: &str) -> bool {
     payload_json.contains("\"oversizedPayloadSpilled\":true")
         && serde_json::from_str::<serde_json::Value>(payload_json)
             .ok()

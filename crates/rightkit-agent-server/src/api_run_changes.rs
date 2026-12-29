@@ -1221,20 +1221,15 @@ impl RunChangeStore {
             }
         }
         let max = request.max_diff_bytes.unwrap_or(MAX_DIFF_BYTES);
-        let clipped: Vec<ChangeEntry> = if request.path.is_some() {
-            entries
-                .into_iter()
-                .map(|mut e| {
-                    if e.diff.len() > max {
-                        e.diff.truncate(max);
-                        e.truncated = true;
-                    }
-                    e
-                })
-                .collect()
-        } else {
-            entries
-        };
+        let clipped: Vec<ChangeEntry> = entries
+            .into_iter()
+            .map(|mut e| {
+                if truncate_diff_to_cap(&mut e.diff, max) {
+                    e.truncated = true;
+                }
+                e
+            })
+            .collect();
         Some(RunChangesInventory {
             run_id: resolved_run_id,
             workspace_root: request.workspace_root,
@@ -1664,6 +1659,13 @@ impl RunChangeStore {
                 "That change was already undone.",
             );
         }
+        if entry.truncated {
+            return refuse(
+                StatusCode::CONFLICT,
+                Some(&entry),
+                "This diff was truncated at the storage limit; use the whole-file action instead of single-hunk apply.",
+            );
+        }
         let proposal = entry.proposal.clone();
         if proposal
             .as_ref()
@@ -1735,7 +1737,7 @@ impl RunChangeStore {
             Ok((path, Some(text), changed))
         };
 
-        let new_diff = if held {
+        let (new_diff, new_truncated, additions, deletions) = if held {
             if keep {
                 let root = match canonical_workspace_root(&request.workspace_root) {
                     Ok(root) => root,
@@ -1769,7 +1771,10 @@ impl RunChangeStore {
                 project_root = Some(root);
             }
             // Undo of a held hunk: dropped from the list; the project was never touched.
-            diff_without_hunk(&header, &hunks, index)
+            let mut remaining_diff = diff_without_hunk(&header, &hunks, index);
+            let (adds, dels) = diff_counts(&remaining_diff);
+            let truncated = truncate_diff_to_cap(&mut remaining_diff, MAX_DIFF_BYTES);
+            (remaining_diff, truncated, adds, dels)
         } else {
             let stored_root = match canonical_workspace_root(&entry.workspace_root) {
                 Ok(root) => root,
@@ -1807,15 +1812,21 @@ impl RunChangeStore {
             updated.size_bytes = std::fs::metadata(&path)
                 .map(|m| m.len())
                 .unwrap_or(updated.size_bytes);
-            observed_diff(
+            let observed = observed_diff(
                 &stored_root.to_string_lossy(),
                 &entry.path,
                 ChangeClassification::Tracked,
+            );
+            (
+                observed.diff,
+                observed.truncated,
+                observed.additions,
+                observed.deletions,
             )
         };
         let remaining = split_hunks(&new_diff).1.len();
-        let (additions, deletions) = diff_counts(&new_diff);
         updated.diff = new_diff;
+        updated.truncated = new_truncated;
         updated.additions = additions;
         updated.deletions = deletions;
         if remaining == 0 {
@@ -1912,6 +1923,29 @@ impl RunChangeStore {
     }
 
     pub fn diff_body(&self, request: DiffBodyRequest) -> DiffBodyResponse {
+        self.diff_body_inner(request, false)
+            .expect("unchecked diff_body never returns an error")
+    }
+
+    pub fn diff_body_checked(
+        &self,
+        request: DiffBodyRequest,
+    ) -> Result<DiffBodyResponse, (StatusCode, &'static str, String)> {
+        self.diff_body_inner(request, true)
+    }
+
+    fn diff_body_inner(
+        &self,
+        request: DiffBodyRequest,
+        strict: bool,
+    ) -> Result<DiffBodyResponse, (StatusCode, &'static str, String)> {
+        if strict && request.window == Some(0) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "invalid_diff_body_window",
+                "window must be at least 1".to_string(),
+            ));
+        }
         let record = self.inner.read().expect("run_changes lock poisoned");
         let by_id = request
             .mutation_id
@@ -1936,7 +1970,7 @@ impl RunChangeStore {
         let entry = match entry {
             Some(e) => e,
             None => {
-                return DiffBodyResponse {
+                return Ok(DiffBodyResponse {
                     path: request.path,
                     rows: Vec::new(),
                     truncated: false,
@@ -1944,18 +1978,37 @@ impl RunChangeStore {
                     hunk_decisions: Vec::new(),
                     hunks: Vec::new(),
                     search: None,
-                }
+                })
             }
         };
         let rows = split_diff_rows(&entry.diff, request.split);
         let total = rows.len();
-        let window = request.window.unwrap_or(256) as usize;
+        let window = request.window.unwrap_or(256).max(1) as usize;
+        let rev = short_hex(&rightkit_fs::digest::sha256_bytes(entry.diff.as_bytes()));
         let cursor = request.cursor.as_deref().unwrap_or("");
-        let start: usize = cursor.parse().unwrap_or(0);
-        let end = (start + window).min(total);
+        let start: usize = if cursor.is_empty() {
+            0
+        } else if let Some((cursor_rev, offset_str)) = cursor.split_once(':') {
+            if cursor_rev != rev {
+                if strict {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        "stale_diff_cursor",
+                        "diff changed since cursor was issued; restart paging from cursor null"
+                            .to_string(),
+                    ));
+                }
+                total
+            } else {
+                offset_str.parse::<usize>().unwrap_or(0).min(total)
+            }
+        } else {
+            cursor.parse::<usize>().unwrap_or(0).min(total)
+        };
+        let end = start.saturating_add(window).min(total);
         let slice = rows[start..end].to_vec();
         let next_cursor = if end < total {
-            Some(end.to_string())
+            Some(format!("{rev}:{end}"))
         } else {
             None
         };
@@ -1970,7 +2023,7 @@ impl RunChangeStore {
                 term: term.clone(),
             }
         });
-        DiffBodyResponse {
+        Ok(DiffBodyResponse {
             path: entry.path,
             rows: slice,
             truncated: entry.truncated,
@@ -1978,7 +2031,7 @@ impl RunChangeStore {
             hunk_decisions: derive_hunk_decisions(&entry.diff, request.split),
             hunks: hunk_infos(&entry.diff),
             search: stats,
-        }
+        })
     }
 
     pub fn reset(&self, run_id: &str, workspace_root: &str) -> bool {
@@ -2048,15 +2101,13 @@ impl rightkit_agent_engine_core::RunChangesSink for DaemonRunChangesSink {
                 _ => None,
             };
             let observed_classification = match mutation.kind {
-                rightkit_agent_coding_tools::WorkspaceMutationKind::Created => {
+                rightkit_agent_coding_tools::WorkspaceMutationKind::Created
+                | rightkit_agent_coding_tools::WorkspaceMutationKind::Modified => {
                     if git_path_is_tracked(&workspace, &path) {
                         ChangeClassification::Tracked
                     } else {
                         ChangeClassification::Untracked
                     }
-                }
-                rightkit_agent_coding_tools::WorkspaceMutationKind::Modified => {
-                    ChangeClassification::Tracked
                 }
                 rightkit_agent_coding_tools::WorkspaceMutationKind::Deleted => {
                     ChangeClassification::Deleted
@@ -2071,8 +2122,7 @@ impl rightkit_agent_engine_core::RunChangesSink for DaemonRunChangesSink {
             } else {
                 ChangeOutcome::Complete
             };
-            let diff = observed_diff(&workspace, &path, observed_classification);
-            let (additions, deletions) = diff_counts(&diff);
+            let observed = observed_diff(&workspace, &path, observed_classification);
             let exists = mutation.path.exists();
             let undo = match &mutation.kind {
                 rightkit_agent_coding_tools::WorkspaceMutationKind::Created => Some(UndoBody {
@@ -2107,10 +2157,10 @@ impl rightkit_agent_engine_core::RunChangesSink for DaemonRunChangesSink {
                 classification,
                 outcome,
                 stage: ChangeStage::Unstaged,
-                additions,
-                deletions,
-                diff,
-                truncated: false,
+                additions: observed.additions,
+                deletions: observed.deletions,
+                diff: observed.diff,
+                truncated: observed.truncated,
                 anchor_status: if exists {
                     AnchorStatus::Live
                 } else {
@@ -2174,20 +2224,58 @@ fn git_path_is_tracked(workspace_root: &str, path: &str) -> bool {
         .is_some_and(|output| output.success)
 }
 
-fn observed_diff(workspace_root: &str, path: &str, classification: ChangeClassification) -> String {
+struct ObservedDiff {
+    diff: String,
+    truncated: bool,
+    additions: i64,
+    deletions: i64,
+}
+
+fn truncate_diff_to_cap(diff: &mut String, max_bytes: usize) -> bool {
+    if diff.len() <= max_bytes {
+        return false;
+    }
+    let boundary = diff.floor_char_boundary(max_bytes);
+    diff.truncate(boundary);
+    true
+}
+
+fn observed_diff(
+    workspace_root: &str,
+    path: &str,
+    classification: ChangeClassification,
+) -> ObservedDiff {
     let output = match classification {
         ChangeClassification::Untracked => {
             // Containment was validated before this call. Keep Git operands
             // relative so Windows extended canonical paths never reach Git.
             let null_path = if cfg!(windows) { "NUL" } else { "/dev/null" };
-            managed_git_output(
+            managed_git_bounded_diff(
                 workspace_root,
                 &["diff", "--no-index", "--no-ext-diff", "--", null_path, path],
+                MAX_DIFF_BYTES,
             )
         }
-        _ => managed_git_output(workspace_root, &["diff", "--no-ext-diff", "--", path]),
+        _ => managed_git_bounded_diff(
+            workspace_root,
+            &["diff", "--no-ext-diff", "--", path],
+            MAX_DIFF_BYTES,
+        ),
     };
-    output.map(|out| out.stdout).unwrap_or_default()
+    match output {
+        Some(out) => ObservedDiff {
+            diff: out.stdout,
+            truncated: out.truncated,
+            additions: out.additions,
+            deletions: out.deletions,
+        },
+        None => ObservedDiff {
+            diff: String::new(),
+            truncated: false,
+            additions: 0,
+            deletions: 0,
+        },
+    }
 }
 
 fn diff_counts(diff: &str) -> (i64, i64) {
@@ -2339,6 +2427,7 @@ fn ensure_classification(workspace_root: &str, incoming: &ChangeEntry) -> Change
                 } else if looks_binary(b) {
                     entry.classification = ChangeClassification::Binary;
                     entry.diff = String::new();
+                    entry.truncated = false;
                 } else if metadata_large(&path) {
                     entry.classification = ChangeClassification::TooLarge;
                 } else if looks_generated(&path) {
@@ -2349,6 +2438,15 @@ fn ensure_classification(workspace_root: &str, incoming: &ChangeEntry) -> Change
     } else if entry.classification == ChangeClassification::Tracked {
         entry.classification = ChangeClassification::Deleted;
         entry.anchor_status = AnchorStatus::Vanished;
+    }
+    if entry.diff.len() > MAX_DIFF_BYTES {
+        if entry.additions == 0 && entry.deletions == 0 {
+            let (additions, deletions) = diff_counts(&entry.diff);
+            entry.additions = additions;
+            entry.deletions = deletions;
+        }
+        truncate_diff_to_cap(&mut entry.diff, MAX_DIFF_BYTES);
+        entry.truncated = true;
     }
     entry
 }
@@ -2486,6 +2584,46 @@ fn managed_git_output(
             args,
             workspace_root,
             std::time::Duration::from_secs(5),
+        ))
+        .ok()
+}
+
+fn managed_git_bounded_diff(
+    workspace_root: &str,
+    args: &[&str],
+    max_stdout_bytes: usize,
+) -> Option<crate::api_environments::BoundedManagedDiffOutput> {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+            return tokio::task::block_in_place(|| {
+                handle.block_on(crate::api_environments::run_managed_process_bounded_diff(
+                    "git",
+                    args,
+                    workspace_root,
+                    std::time::Duration::from_secs(5),
+                    max_stdout_bytes,
+                ))
+            })
+            .ok();
+        }
+        return std::thread::scope(|scope| {
+            scope
+                .spawn(|| managed_git_bounded_diff(workspace_root, args, max_stdout_bytes))
+                .join()
+                .ok()
+                .flatten()
+        });
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?
+        .block_on(crate::api_environments::run_managed_process_bounded_diff(
+            "git",
+            args,
+            workspace_root,
+            std::time::Duration::from_secs(5),
+            max_stdout_bytes,
         ))
         .ok()
 }
@@ -3499,8 +3637,10 @@ async fn post_diff_body_handler(
     Json(body): Json<DiffBodyRequest>,
 ) -> impl IntoResponse {
     let store = run_changes_store(&state);
-    let response = store.diff_body(body);
-    (StatusCode::OK, Json(response))
+    match store.diff_body_checked(body) {
+        Ok(response) => (StatusCode::OK, Json(json!(response))),
+        Err((status, code, message)) => (status, Json(json!({"error": code, "message": message}))),
+    }
 }
 
 async fn post_reset_handler(
@@ -3604,5 +3744,492 @@ mod fingerprint_tests {
         let after = fingerprint_path(&path).expect("fingerprint");
         assert_ne!(before, after);
         assert!(!before.starts_with("size:"));
+    }
+}
+
+#[cfg(test)]
+mod audit_regression_tests {
+    use super::*;
+    use rightkit_agent_coding_tools::{WorkspaceMutation, WorkspaceMutationKind};
+    use rightkit_agent_engine_core::RunChangesSink;
+
+    fn sandbox_scratch_dir() -> tempfile::TempDir {
+        use rightkit_agent_coding_tools::process_resource_authority as authority;
+        let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
+        if cfg!(windows) {
+            tempfile::TempDir::new().expect("tempdir")
+        } else {
+            let program = std::env::current_exe().expect("current_exe");
+            tempfile::TempDir::new_in(program.parent().expect("exe parent")).expect("tempdir")
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .expect("git executes");
+        assert!(status.success(), "git {args:?} failed with {status}");
+    }
+
+    fn init_git_repo(scratch: &Path) -> PathBuf {
+        let root = rightkit_fs::canonicalize_plain(scratch)
+            .expect("canonical scratch")
+            .join("repo");
+        let no_hooks = scratch.join("no-hooks");
+        std::fs::create_dir_all(&root).expect("repo dir");
+        std::fs::create_dir_all(&no_hooks).expect("hooks dir");
+        std::fs::write(root.join("seed.txt"), "seed\n").expect("seed file");
+        git(&root, &["init", "-q"]);
+        git(
+            &root,
+            &["config", "core.hooksPath", no_hooks.to_str().unwrap()],
+        );
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "initial"]);
+        root
+    }
+
+    fn sample_entry(
+        workspace: &str,
+        mutation_id: &str,
+        path: &str,
+        diff: String,
+        additions: i64,
+    ) -> ChangeEntry {
+        ChangeEntry {
+            mutation_id: mutation_id.to_string(),
+            workspace_root: workspace.to_string(),
+            path: path.to_string(),
+            original_path: None,
+            classification: ChangeClassification::Tracked,
+            outcome: ChangeOutcome::Complete,
+            stage: ChangeStage::Unstaged,
+            additions,
+            deletions: 0,
+            diff,
+            truncated: false,
+            anchor_status: AnchorStatus::Live,
+            anchor_offset: 0,
+            captured_at: now_iso(),
+            fingerprint: String::new(),
+            size_bytes: 0,
+            modified_at: None,
+            undo: None,
+            last_error: None,
+            proposal: None,
+        }
+    }
+
+    #[test]
+    fn untracked_file_created_then_edited_preserves_full_diff_and_counts() {
+        let scratch = sandbox_scratch_dir();
+        let repo = init_git_repo(scratch.path());
+        let store_dir = scratch.path().join("store");
+        let store = RunChangeStore::open(&store_dir).expect("open store");
+        let sink = DaemonRunChangesSink {
+            store: Arc::clone(&store),
+        };
+        let run_id = "sess-untracked--1";
+        sink.begin_run("sess-untracked", run_id, &repo)
+            .expect("begin_run");
+
+        let file_path = repo.join("notes.txt");
+        std::fs::write(&file_path, "alpha\nbeta\n").expect("create untracked file");
+        sink.record_mutations(
+            "sess-untracked",
+            run_id,
+            &repo,
+            "call_create",
+            &[WorkspaceMutation {
+                path: file_path.clone(),
+                kind: WorkspaceMutationKind::Created,
+                previous_content: None,
+            }],
+            false,
+        )
+        .expect("record create");
+
+        // Second edit reports Modified on the still-untracked file.
+        std::fs::write(&file_path, "alpha\nbeta\ngamma\ndelta\n").expect("edit untracked file");
+        sink.record_mutations(
+            "sess-untracked",
+            run_id,
+            &repo,
+            "call_edit",
+            &[WorkspaceMutation {
+                path: file_path.clone(),
+                kind: WorkspaceMutationKind::Modified,
+                previous_content: Some("alpha\nbeta\n".to_string()),
+            }],
+            false,
+        )
+        .expect("record second edit");
+
+        let ws = repo.to_string_lossy().into_owned();
+        let inv = store
+            .inventory(
+                run_id,
+                InventoryRequest {
+                    run_id: run_id.to_string(),
+                    workspace_root: ws.clone(),
+                    path: Some("notes.txt".to_string()),
+                    max_diff_bytes: None,
+                },
+            )
+            .expect("inventory present");
+        assert_eq!(inv.entries.len(), 1);
+        let entry = &inv.entries[0];
+        assert_eq!(entry.classification, ChangeClassification::Untracked);
+        assert_eq!(entry.additions, 4);
+        assert_eq!(entry.deletions, 0);
+        assert!(entry.diff.contains("+alpha"), "diff: {}", entry.diff);
+        assert!(entry.diff.contains("+delta"), "diff: {}", entry.diff);
+
+        let body = store
+            .diff_body_checked(DiffBodyRequest {
+                run_id: run_id.to_string(),
+                workspace_root: ws,
+                path: "notes.txt".to_string(),
+                split: false,
+                cursor: None,
+                window: None,
+                search: None,
+                mutation_id: None,
+            })
+            .expect("diff body");
+        let added: Vec<&str> = body
+            .rows
+            .iter()
+            .filter(|row| row.kind == "add")
+            .map(|row| row.text.as_str())
+            .collect();
+        assert_eq!(added, vec!["alpha", "beta", "gamma", "delta"]);
+    }
+
+    #[test]
+    fn diff_body_rejects_zero_window_and_handles_shrinking_diff_without_panic() {
+        let scratch = tempfile::tempdir().expect("tempdir");
+        let ws_dir = scratch.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).expect("ws dir");
+        std::fs::write(ws_dir.join("f.txt"), "hello\n").expect("write file");
+        let ws = ws_dir
+            .canonicalize()
+            .expect("canon")
+            .to_string_lossy()
+            .into_owned();
+        let store = RunChangeStore::open(scratch.path().join("store")).expect("open store");
+        let run_id = "sess-page--1";
+
+        let large_diff = "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,0 +1,10 @@\n+1\n+2\n+3\n+4\n+5\n+6\n+7\n+8\n+9\n+10\n".to_string();
+        store
+            .record_checked(
+                run_id,
+                CaptureSnapshotRequest {
+                    run_id: run_id.to_string(),
+                    workspace_root: ws.clone(),
+                    entries: vec![sample_entry(&ws, "m1", "f.txt", large_diff, 10)],
+                    expected_index_fingerprint: None,
+                },
+            )
+            .expect("capture large");
+
+        // Zero window is rejected by the checked route path.
+        let err = store
+            .diff_body_checked(DiffBodyRequest {
+                run_id: run_id.to_string(),
+                workspace_root: ws.clone(),
+                path: "f.txt".to_string(),
+                split: false,
+                cursor: None,
+                window: Some(0),
+                search: None,
+                mutation_id: None,
+            })
+            .expect_err("window 0 must be rejected");
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert_eq!(err.1, "invalid_diff_body_window");
+
+        // Unchecked diff_body still makes forward progress when given window 0.
+        let bounded = store.diff_body(DiffBodyRequest {
+            run_id: run_id.to_string(),
+            workspace_root: ws.clone(),
+            path: "f.txt".to_string(),
+            split: false,
+            cursor: None,
+            window: Some(0),
+            search: None,
+            mutation_id: None,
+        });
+        assert_eq!(bounded.rows.len(), 1);
+        assert!(bounded
+            .next_cursor
+            .as_deref()
+            .is_some_and(|c| c.ends_with(":1")));
+
+        // Page halfway through the large diff.
+        let page1 = store
+            .diff_body_checked(DiffBodyRequest {
+                run_id: run_id.to_string(),
+                workspace_root: ws.clone(),
+                path: "f.txt".to_string(),
+                split: false,
+                cursor: None,
+                window: Some(6),
+                search: None,
+                mutation_id: None,
+            })
+            .expect("page 1");
+        assert_eq!(page1.rows.len(), 6);
+        let stale_cursor = page1.next_cursor.clone().expect("cursor after page 1");
+
+        // Now shrink the entry under the same path to just 1 added line (3 rows total).
+        let small_diff =
+            "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,0 +1,1 @@\n+only\n"
+                .to_string();
+        store
+            .record_checked(
+                run_id,
+                CaptureSnapshotRequest {
+                    run_id: run_id.to_string(),
+                    workspace_root: ws.clone(),
+                    entries: vec![sample_entry(&ws, "m2", "f.txt", small_diff, 1)],
+                    expected_index_fingerprint: None,
+                },
+            )
+            .expect("capture small");
+
+        // Checked path signals stale cursor (409 Conflict) rather than panicking.
+        let stale_err = store
+            .diff_body_checked(DiffBodyRequest {
+                run_id: run_id.to_string(),
+                workspace_root: ws.clone(),
+                path: "f.txt".to_string(),
+                split: false,
+                cursor: Some(stale_cursor.clone()),
+                window: Some(6),
+                search: None,
+                mutation_id: None,
+            })
+            .expect_err("stale cursor must signal restart");
+        assert_eq!(stale_err.0, StatusCode::CONFLICT);
+        assert_eq!(stale_err.1, "stale_diff_cursor");
+
+        // Unchecked path treats stale cursor as exhausted without panicking.
+        let exhausted = store.diff_body(DiffBodyRequest {
+            run_id: run_id.to_string(),
+            workspace_root: ws.clone(),
+            path: "f.txt".to_string(),
+            split: false,
+            cursor: Some(stale_cursor),
+            window: Some(6),
+            search: None,
+            mutation_id: None,
+        });
+        assert!(exhausted.rows.is_empty());
+        assert!(exhausted.next_cursor.is_none());
+
+        // Legacy out-of-range numeric cursor and saturating overflow never panic.
+        let out_of_range = store
+            .diff_body_checked(DiffBodyRequest {
+                run_id: run_id.to_string(),
+                workspace_root: ws,
+                path: "f.txt".to_string(),
+                split: false,
+                cursor: Some(usize::MAX.to_string()),
+                window: Some(u32::MAX),
+                search: None,
+                mutation_id: None,
+            })
+            .expect("out-of-range bare cursor is exhausted");
+        assert!(out_of_range.rows.is_empty());
+        assert!(out_of_range.next_cursor.is_none());
+    }
+
+    #[test]
+    fn inventory_truncates_multibyte_utf8_at_char_boundary() {
+        let scratch = tempfile::tempdir().expect("tempdir");
+        let ws_dir = scratch.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).expect("ws dir");
+        std::fs::write(ws_dir.join("utf8.txt"), "héllo 🦀 world\n").expect("write file");
+        let ws = ws_dir
+            .canonicalize()
+            .expect("canon")
+            .to_string_lossy()
+            .into_owned();
+        let store = RunChangeStore::open(scratch.path().join("store")).expect("open store");
+        let run_id = "sess-utf8--1";
+
+        // Bytes: '+' (0), 'h' (1), 'é' (2..4), 'l' (4), 'l' (5), 'o' (6), ' ' (7), '🦀' (8..12)
+        let diff = "+héllo 🦀 world\n".to_string();
+        store
+            .record_checked(
+                run_id,
+                CaptureSnapshotRequest {
+                    run_id: run_id.to_string(),
+                    workspace_root: ws.clone(),
+                    entries: vec![sample_entry(&ws, "m1", "utf8.txt", diff.clone(), 1)],
+                    expected_index_fingerprint: None,
+                },
+            )
+            .expect("capture");
+
+        for (limit, expected_diff, expected_truncated) in [
+            (3, "+h", true),         // inside 2-byte 'é'
+            (4, "+hé", true),        // immediately after 'é'
+            (10, "+héllo ", true),   // inside 4-byte '🦀'
+            (12, "+héllo 🦀", true), // immediately after '🦀'
+            (diff.len(), diff.as_str(), false),
+        ] {
+            let inv = store
+                .inventory(
+                    run_id,
+                    InventoryRequest {
+                        run_id: run_id.to_string(),
+                        workspace_root: ws.clone(),
+                        path: Some("utf8.txt".to_string()),
+                        max_diff_bytes: Some(limit),
+                    },
+                )
+                .expect("inventory");
+            assert_eq!(inv.entries.len(), 1);
+            assert_eq!(inv.entries[0].diff, expected_diff, "limit={limit}");
+            assert_eq!(
+                inv.entries[0].truncated, expected_truncated,
+                "limit={limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_diff_is_bounded_on_persist_and_reopen_and_refuses_hunk_apply() {
+        let scratch = sandbox_scratch_dir();
+        let repo = init_git_repo(scratch.path());
+        let store_dir = scratch.path().join("store");
+
+        // Create a tracked file and then grow it by >200 KiB (3,500 lines).
+        let big_file = repo.join("large.txt");
+        std::fs::write(&big_file, "initial\n").expect("write initial");
+        git(&repo, &["add", "large.txt"]);
+        git(&repo, &["commit", "-q", "-m", "add large.txt"]);
+
+        let mut large_content = String::with_capacity(230 * 1024);
+        large_content.push_str("initial\n");
+        for i in 0..3_500 {
+            large_content.push_str(&format!(
+                "line-{i:04}-payload-é-0123456789abcdef0123456789abcdef\n"
+            ));
+        }
+        assert!(large_content.len() > 200 * 1024);
+        std::fs::write(&big_file, &large_content).expect("write oversized edit");
+
+        let run_id = "sess-oversized--1";
+        let ws = repo.to_string_lossy().into_owned();
+        {
+            let store = RunChangeStore::open(&store_dir).expect("open store");
+            let sink = DaemonRunChangesSink {
+                store: Arc::clone(&store),
+            };
+            sink.begin_run("sess-oversized", run_id, &repo)
+                .expect("begin_run");
+            sink.record_mutations(
+                "sess-oversized",
+                run_id,
+                &repo,
+                "call_big",
+                &[WorkspaceMutation {
+                    path: big_file.clone(),
+                    kind: WorkspaceMutationKind::Modified,
+                    previous_content: Some("initial\n".to_string()),
+                }],
+                false,
+            )
+            .expect("record oversized git edit");
+
+            // Also verify direct capture boundary enforces MAX_DIFF_BYTES.
+            let mut raw_diff = String::from(
+                "diff --git a/seed.txt b/seed.txt\n--- a/seed.txt\n+++ b/seed.txt\n@@ -1,1 +1,3501 @@\n seed\n",
+            );
+            for i in 0..3_500 {
+                raw_diff.push_str(&format!(
+                    "+direct-{i:04}-payload-é-0123456789abcdef0123456789abcdef\n"
+                ));
+            }
+            assert!(raw_diff.len() > 200 * 1024);
+            store
+                .record_checked(
+                    "sess-direct--1",
+                    CaptureSnapshotRequest {
+                        run_id: "sess-direct--1".to_string(),
+                        workspace_root: ws.clone(),
+                        entries: vec![sample_entry(&ws, "direct:1", "seed.txt", raw_diff, 0)],
+                        expected_index_fingerprint: None,
+                    },
+                )
+                .expect("direct oversized capture");
+        }
+
+        // Reopen store from disk and assert both entries are persisted bounded.
+        let reopened = RunChangeStore::open(&store_dir).expect("reopen store");
+        let git_inv = reopened
+            .inventory(
+                run_id,
+                InventoryRequest {
+                    run_id: run_id.to_string(),
+                    workspace_root: ws.clone(),
+                    path: None,
+                    max_diff_bytes: None,
+                },
+            )
+            .expect("reopened git inventory");
+        assert_eq!(git_inv.entries.len(), 1);
+        let git_entry = &git_inv.entries[0];
+        assert!(git_entry.diff.len() <= MAX_DIFF_BYTES);
+        assert!(git_entry.truncated);
+        assert_eq!(git_entry.additions, 3_500);
+        assert_eq!(git_entry.deletions, 0);
+
+        let direct_inv = reopened
+            .inventory(
+                "sess-direct--1",
+                InventoryRequest {
+                    run_id: "sess-direct--1".to_string(),
+                    workspace_root: ws.clone(),
+                    path: None,
+                    max_diff_bytes: None,
+                },
+            )
+            .expect("reopened direct inventory");
+        assert_eq!(direct_inv.entries.len(), 1);
+        assert!(direct_inv.entries[0].diff.len() <= MAX_DIFF_BYTES);
+        assert!(direct_inv.entries[0].truncated);
+        assert_eq!(direct_inv.entries[0].additions, 3_500);
+
+        // Single-hunk apply must refuse truncated entries rather than apply an incomplete patch.
+        let hunk_id = hunk_infos(&git_entry.diff)
+            .first()
+            .map(|h| h.hunk_id.clone())
+            .unwrap_or_else(|| "0-00000000".to_string());
+        let (status, resp) = reopened.decide_hunk(HunkDecisionRequest {
+            run_id: run_id.to_string(),
+            workspace_root: ws,
+            path: "large.txt".to_string(),
+            mutation_id: Some(git_entry.mutation_id.clone()),
+            hunk_id,
+            action: "undo".to_string(),
+        });
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(!resp.applied);
+        assert!(resp
+            .conflict_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("truncated")));
     }
 }

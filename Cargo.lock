@@ -11207,7 +11207,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-runtime-middleware"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "rightkit-fs",
  "serde",
@@ -11217,14 +11217,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-runtime-resources"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-fs",
 ]
 
 [[package]]
 name = "rightkit-agent-engine-storage"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rightkit-agent-engine-protocol",
  "rightkit-child-process",
@@ -11397,7 +11397,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -13863,7 +13863,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "async-trait",
  "futures",
