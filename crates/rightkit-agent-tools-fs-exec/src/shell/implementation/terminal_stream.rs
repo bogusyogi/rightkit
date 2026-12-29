@@ -40,6 +40,7 @@ pub struct AnsiStreamSanitizer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SanitizerState {
     /// Not currently inside any escape sequence.
+    #[default]
     Normal,
     /// Saw ESC (0x1B); waiting on the next byte to classify the sequence.
     SawEsc,
