@@ -140,7 +140,10 @@ impl FrameRing {
             return None;
         }
         let mut data = Vec::with_capacity((to - from) as usize * self.dim);
-        for frame in self.frames.range((from - self.first) as usize..(to - self.first) as usize) {
+        for frame in self
+            .frames
+            .range((from - self.first) as usize..(to - self.first) as usize)
+        {
             data.extend_from_slice(frame);
         }
         Some(EncoderOut {
@@ -208,9 +211,7 @@ pub(crate) fn plan_beam_start(requested_frame: i64, ring_first: i32, ring_end: i
     let origin_clamped = requested_frame < 0;
     let wanted = requested_frame.max(0);
     let ring_truncated = wanted < i64::from(ring_first);
-    let start = wanted
-        .max(i64::from(ring_first))
-        .min(i64::from(ring_end));
+    let start = wanted.max(i64::from(ring_first)).min(i64::from(ring_end));
     BeamStart {
         requested_frame,
         start_frame: start as i32,
@@ -351,7 +352,10 @@ mod tests {
         // The cascade's origin 0, candidate start 16,000 request is frame -25 (see the
         // inference test): clamped to frame 0 with a ring that still holds it.
         let clamped = plan_beam_start(-25, 0, 100);
-        assert_eq!((clamped.start_frame, clamped.state()), (0, "origin_clamped"));
+        assert_eq!(
+            (clamped.start_frame, clamped.state()),
+            (0, "origin_clamped")
+        );
         // The same -25 when the ring has moved on is both, in separate flags.
         let both = plan_beam_start(-25, 40, 200);
         assert!(both.origin_clamped && both.ring_truncated);

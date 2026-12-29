@@ -26,9 +26,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::{
-    KeywordResult, KeywordSpotter, KeywordSpotterConfig, KeywordStream, Keywords,
-};
+use crate::{KeywordResult, KeywordSpotter, KeywordSpotterConfig, KeywordStream, Keywords};
 
 /// Model files inside the published zipformer KWS payload directory.
 pub const ENCODER_FILE: &str = "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx";
@@ -154,9 +152,7 @@ pub unsafe extern "C" fn rightkit_asr_kws_spotter_create(
 /// `spotter` must be null or a pointer returned by `rightkit_asr_kws_spotter_create`
 /// that is not used again and not released twice.
 #[no_mangle]
-pub unsafe extern "C" fn rightkit_asr_kws_spotter_destroy(
-    spotter: *mut RightKitAsrKwsSpotter,
-) {
+pub unsafe extern "C" fn rightkit_asr_kws_spotter_destroy(spotter: *mut RightKitAsrKwsSpotter) {
     if !spotter.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(spotter) })));
     }
@@ -469,7 +465,9 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 #[no_mangle]
 pub unsafe extern "C" fn rightkit_asr_string_free(value: *mut c_char) {
     if !value.is_null() {
-        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { CString::from_raw(value) })));
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(unsafe { CString::from_raw(value) })
+        }));
     }
 }
 

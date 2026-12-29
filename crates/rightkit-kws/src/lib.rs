@@ -87,13 +87,13 @@ use fbank::{FbankTables, OnlineFbank};
 use math::Math;
 use model::{StateTensor, Zipformer2Transducer};
 use onset::OnsetHistory;
-pub use trace::{
-    FiringTrace, StepTrace, TraceClock, TraceConfig, TraceHypothesis, TraceIdentity, TraceMatch,
-    TraceExtension, TraceGapDrop, TraceMerge, TraceMergeSide, TracePath, TraceRecords, TraceTop,
-};
 use shared::{plan_beam_start, shared_onset_retention, FrameRing, SharedFrontEnd};
 pub use shared::{BeamStart, BeamStream, FrontEndConfig, DEFAULT_RING_FRAMES};
 use trace::TraceState;
+pub use trace::{
+    FiringTrace, StepTrace, TraceClock, TraceConfig, TraceExtension, TraceGapDrop, TraceHypothesis,
+    TraceIdentity, TraceMatch, TraceMerge, TraceMergeSide, TracePath, TraceRecords, TraceTop,
+};
 
 /// Where the keyword list comes from. One keyword per line: tokens from `tokens.txt`,
 /// then optional `:boost`, `#threshold` and `@label` (Sherpa's format), for example
@@ -382,7 +382,8 @@ pub struct KwsModel {
 impl KwsModel {
     /// Load the three sessions `config` names. Keywords and decoder settings are ignored.
     pub fn load(config: &KeywordSpotterConfig) -> Result<Arc<Self>> {
-        let feature_dim = FbankTables::new(&config.features, Math::new(config.portable_math))?.dim();
+        let feature_dim =
+            FbankTables::new(&config.features, Math::new(config.portable_math))?.dim();
         let sessions = Zipformer2Transducer::load(
             &config.encoder,
             &config.decoder,
@@ -410,7 +411,9 @@ impl KwsModel {
     /// The sessions. A panic inside a call leaves them usable (the decoder cache is
     /// insert-only), so a poisoned lock is taken over.
     fn lock(&self) -> MutexGuard<'_, Zipformer2Transducer> {
-        self.sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Refuse a config that describes another model than this one.
@@ -521,8 +524,13 @@ impl KeywordSpotter {
         {
             fricative.validate().map_err(Error::Config)?;
         }
-        if config.shared_front_end.is_some_and(|front_end| !front_end.valid()) {
-            return Err(Error::Config("shared_front_end ring_frames must be 16 to 4096".into()));
+        if config
+            .shared_front_end
+            .is_some_and(|front_end| !front_end.valid())
+        {
+            return Err(Error::Config(
+                "shared_front_end ring_frames must be 16 to 4096".into(),
+            ));
         }
         if config
             .stale_gap_frames
@@ -530,9 +538,10 @@ impl KeywordSpotter {
         {
             return Err(Error::Config("stale_gap_frames must be 1 to 1000".into()));
         }
-        let symbols = SymbolTable::parse(&std::fs::read_to_string(&config.tokens).map_err(
-            |e| Error::Config(format!("read {}: {e}", config.tokens.display())),
-        )?)?;
+        let symbols = SymbolTable::parse(
+            &std::fs::read_to_string(&config.tokens)
+                .map_err(|e| Error::Config(format!("read {}: {e}", config.tokens.display())))?,
+        )?;
         let keywords_text = match &config.keywords {
             Keywords::File(path) => std::fs::read_to_string(path)
                 .map_err(|e| Error::Config(format!("read {}: {e}", path.display())))?,
@@ -667,18 +676,22 @@ impl KeywordSpotter {
                 .filter(|_| traced)
                 .map(|(config, identity)| TraceState::new(*config, Arc::clone(identity))),
             // An untraced stream is a throwaway one (a fresh decode); it never owns a ring.
-            shared: self.shared.filter(|_| traced).map(|front_end| SharedFrontEnd {
-                id: shared::next_front_end_id(),
-                ring: FrameRing::new(front_end.ring_frames),
-                onset: self.onset.as_ref().map(|config| {
-                    let mut config = config.clone();
-                    let (encoder, feature) = shared_onset_retention(front_end.ring_frames, &config);
-                    config.encoder_history = encoder;
-                    config.feature_history = feature;
-                    OnsetHistory::new(config, self.fbank.first_bin_from(onset::HIGH_BAND_HZ))
+            shared: self
+                .shared
+                .filter(|_| traced)
+                .map(|front_end| SharedFrontEnd {
+                    id: shared::next_front_end_id(),
+                    ring: FrameRing::new(front_end.ring_frames),
+                    onset: self.onset.as_ref().map(|config| {
+                        let mut config = config.clone();
+                        let (encoder, feature) =
+                            shared_onset_retention(front_end.ring_frames, &config);
+                        config.encoder_history = encoder;
+                        config.feature_history = feature;
+                        OnsetHistory::new(config, self.fbank.first_bin_from(onset::HIGH_BAND_HZ))
+                    }),
+                    epoch: 0,
                 }),
-                epoch: 0,
-            }),
         }
     }
 
@@ -738,7 +751,11 @@ impl KeywordSpotter {
         if let Some(history) = stream.onset.as_mut() {
             history.push_features(chunk_start, &features, self.fbank.dim());
         }
-        if let Some(history) = stream.shared.as_mut().and_then(|shared| shared.onset.as_mut()) {
+        if let Some(history) = stream
+            .shared
+            .as_mut()
+            .and_then(|shared| shared.onset.as_mut())
+        {
             history.push_features(chunk_start, &features, self.fbank.dim());
         }
         if let Some(trace) = stream.trace.as_mut() {
@@ -753,7 +770,9 @@ impl KeywordSpotter {
             history.push_encoder(stream.result.frame_offset, &encoder_out);
         }
         if let Some(shared) = stream.shared.as_mut() {
-            shared.ring.push_chunk(stream.result.frame_offset, &encoder_out);
+            shared
+                .ring
+                .push_chunk(stream.result.frame_offset, &encoder_out);
             if let Some(history) = shared.onset.as_mut() {
                 history.push_encoder(stream.result.frame_offset, &encoder_out);
             }
@@ -939,7 +958,8 @@ impl KeywordSpotter {
             || ours.context_size != theirs.context_size
         {
             return Err(Error::Config(
-                "shared front end: the beam and the front end differ in model files or features".into(),
+                "shared front end: the beam and the front end differ in model files or features"
+                    .into(),
             ));
         }
         front_end_spotter.check_owner(front_end)?;
@@ -971,7 +991,8 @@ impl KeywordSpotter {
     /// [`Self::decode_beam`] fails with the explicit reason instead of the beam stalling.
     pub fn beam_ready(&self, beam: &BeamStream, front_end: &KeywordStream) -> bool {
         front_end.shared.as_ref().is_some_and(|shared| {
-            beam.check_source(shared.id, shared.epoch).is_err() || beam.next_frame < shared.ring.end()
+            beam.check_source(shared.id, shared.epoch).is_err()
+                || beam.next_frame < shared.ring.end()
         })
     }
 
@@ -995,7 +1016,9 @@ impl KeywordSpotter {
         let per_call = (self.model.chunk_shift / 4).max(1) as i32;
         let to = (beam.next_frame + per_call).min(end);
         let Some(out) = shared.ring.slice(beam.next_frame, to) else {
-            return Err(Error::Model("frames the beam needs were evicted from the ring".into()));
+            return Err(Error::Model(
+                "frames the beam needs were evicted from the ring".into(),
+            ));
         };
         if let Some(trace) = beam.trace.as_mut() {
             trace.set_clock(
@@ -1173,6 +1196,9 @@ mod fricative_config_tests {
         onset.fricative.window_ms = 1_000;
         onset.fricative.floor_ms = 2_000;
         config.onset = Some(onset);
-        assert!(matches!(KeywordSpotter::new(&config), Err(Error::Config(_))));
+        assert!(matches!(
+            KeywordSpotter::new(&config),
+            Err(Error::Config(_))
+        ));
     }
 }

@@ -84,7 +84,9 @@ impl FricativeParams {
             if (low..=high).contains(&value) {
                 Ok(())
             } else {
-                Err(format!("fricative {name} must be {low} to {high} ms, got {value}"))
+                Err(format!(
+                    "fricative {name} must be {low} to {high} ms, got {value}"
+                ))
             }
         };
         range("window_ms", self.window_ms, 30, 1_000)?;
@@ -381,8 +383,12 @@ impl OnsetHistory {
         fired_frame: i32,
     ) -> std::result::Result<(), &'static str> {
         let c = &self.config;
-        let encoder_need = (emitted - c.align_lead_frames as i32 - c.posterior_max_frames as i32).max(0);
-        if self.encoder.is_empty() || self.encoder_first > encoder_need || self.encoder_end() < fired_frame + 1 {
+        let encoder_need =
+            (emitted - c.align_lead_frames as i32 - c.posterior_max_frames as i32).max(0);
+        if self.encoder.is_empty()
+            || self.encoder_first > encoder_need
+            || self.encoder_end() < fired_frame + 1
+        {
             return Err("encoder_history_evicted");
         }
         let d4 = if c.fricative.enabled {
@@ -931,7 +937,9 @@ fn fricative_onset(
         return Err(FloorUnsupported);
     }
     let search_start = anchor.checked_sub(window).ok_or(FloorUnsupported)?;
-    let floor_start = search_start.checked_sub(floor_len).ok_or(FloorUnsupported)?;
+    let floor_start = search_start
+        .checked_sub(floor_len)
+        .ok_or(FloorUnsupported)?;
     if floor_start < energy_first {
         return Err(FloorUnsupported);
     }
@@ -1053,7 +1061,10 @@ mod tests {
         let (mut full, high) = envelope();
         assert_eq!(initial_fricative_onset(&full, &high, 34, 11), None);
         assert_eq!(initial_fricative_onset(&full, &high, 34, 12), Some(24));
-        assert_eq!(initial_fricative_onset(&full[20..], &high[20..], 14, 30), None);
+        assert_eq!(
+            initial_fricative_onset(&full[20..], &high[20..], 14, 30),
+            None
+        );
         full[22] = f32::NAN;
         assert_eq!(initial_fricative_onset(&full, &high, 34, 30), None);
     }
@@ -1142,7 +1153,10 @@ mod tests {
             min_run_ms: 20,
             ..FricativeParams::DEFAULT
         };
-        assert_eq!(d4(&energy, ANCHOR, &params), Err(FricativeAbstain::Ambiguous));
+        assert_eq!(
+            d4(&energy, ANCHOR, &params),
+            Err(FricativeAbstain::Ambiguous)
+        );
     }
 
     #[test]
@@ -1192,7 +1206,10 @@ mod tests {
         );
         assert_eq!(fricative_stream_frame(50, 50), Ok(0));
         assert_eq!(fricative_stream_frame(70, 50), Ok(20));
-        assert_eq!(FricativeAbstain::BeforeEpoch.as_str(), "abstain:before_epoch");
+        assert_eq!(
+            FricativeAbstain::BeforeEpoch.as_str(),
+            "abstain:before_epoch"
+        );
         assert_ne!(
             FricativeAbstain::BeforeEpoch.as_str(),
             FricativeAbstain::FloorUnsupported.as_str()

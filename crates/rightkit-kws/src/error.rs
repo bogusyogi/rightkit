@@ -57,6 +57,9 @@ mod tests {
     fn messages_keep_the_rightkit_asr_wording() {
         assert_eq!(Error::Config("x".into()).to_string(), "Config error: x");
         assert_eq!(Error::Model("x".into()).to_string(), "Model error: x");
-        assert_eq!(Error::Audio("x".into()).to_string(), "Audio processing error: x");
+        assert_eq!(
+            Error::Audio("x".into()).to_string(),
+            "Audio processing error: x"
+        );
     }
 }

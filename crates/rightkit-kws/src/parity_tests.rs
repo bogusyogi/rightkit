@@ -19,7 +19,10 @@ fn repeated_keyword_takes_the_later_phrase_and_threshold_and_the_larger_boost() 
     // Token score 2 plus the end node's output score (node score 4).
     assert_eq!(s2, 6.0);
     let end = g.state(g.matched(b).unwrap());
-    assert_eq!((end.phrase.as_str(), end.ac_threshold, end.level), ("B", 0.2, 2));
+    assert_eq!(
+        (end.phrase.as_str(), end.ac_threshold, end.level),
+        ("B", 0.2, 2)
+    );
 }
 
 #[test]
@@ -77,6 +80,9 @@ fn fbank_refuses_audio_after_input_finished() {
     f.accept_waveform(&[0.1; 1_000]).unwrap();
     let before = f.num_frames_ready();
     f.input_finished();
-    assert!(f.num_frames_ready() > before, "flush releases the tail frames");
+    assert!(
+        f.num_frames_ready() > before,
+        "flush releases the tail frames"
+    );
     assert!(f.accept_waveform(&[0.1; 160]).is_err());
 }
