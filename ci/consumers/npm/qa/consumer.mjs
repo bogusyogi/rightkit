@@ -110,23 +110,15 @@ try {
     return { checks: written.checks.length, artifacts: written.artifacts.length, drift: drift.length };
   });
 
-  await scenario('root-contract-refusal-and-installed-stage', () => {
-    const bad = { cargoToml: '', rustSource: '', packageScripts: { 'build:release': 'tauri build --features qa-native' } };
-    const issues = root.validateLegacyWdioQaContract(bad);
-    assert(issues.includes('Cargo.toml must declare tauri-plugin-wdio-webdriver'));
-    assert(issues.some(issue => issue.includes('must not enable qa-native')));
-    assert.throws(() => root.assertNativeQaContract(bad), /legacy WDIO QA contract failed/);
-    const good = {
-      cargoToml: 'tauri-plugin-wdio-webdriver = { version = "1", optional = true }\nqa-native = ["dep:tauri-plugin-wdio-webdriver"]\n',
-      rustSource: '#[cfg(feature = "qa-native")]\ntauri_plugin_wdio_webdriver::init();\n// RIGHTKIT_QA_NATIVE\n',
-      packageScripts: {},
-    };
-    const acceptedIssues = root.validateLegacyWdioQaContract(good);
-    assert.deepEqual(acceptedIssues, []);
-    assert.equal(root.INSTALLED_QA_STAGE_ENV, 'RIGHT_RELEASE_QA_STAGE');
-    assert.equal(root.isInstalledQaMode({ RIGHT_RELEASE_QA_STAGE: ' Installed ' }), true);
-    assert.equal(root.isInstalledQaMode({}), false);
-    return { refusedIssues: issues.length, acceptedIssues: acceptedIssues.length };
+  await scenario('root-refuses-installed-and-retired-runners', () => {
+    assert.throws(() => root.assertNotInstalledApp('/Applications/Sample.app', {
+      platform: 'darwin', roots: ['/Applications'], canonicalize: p => p,
+      env: { RIGHT_RELEASE_QA_STAGE: 'installed' },
+    }), root.InstalledAppRefused);
+    for (const name of ['validateLegacyWdioQaContract', 'assertNativeQaContract', 'isInstalledQaMode']) {
+      assert.equal(name in root, false);
+    }
+    return { installedRefused: true };
   });
 
   await scenario('root-detached-record-round-trip', () => {
@@ -157,18 +149,7 @@ try {
   });
 
   await scenario('ts-hooks-extensionless-and-json-resolution', async () => {
-    // #1088: what rightkit-qa accepts (a native-ui scenario journey with [build] and [tests]) passes the Node reader too.
-    const journeys = await import('@rightkit/qa/journeys');
-    const parsedManifest = journeys.parseManifest([
-      'version = 1', 'app = "fixture"',
-      '[build]', 'command = ["cargo", "build", "--features", "qa-native"]', 'features = ["qa-native"]',
-      '[[build.artifacts]]', 'role = "ui"', 'cargo_target = "fixture"',
-      '[tests]', 'untagged_baseline = 0',
-      '[[journey]]', 'id = "smoke.launch-1"', 'title = "launch"', 'platforms = ["macos"]', 'surface = "native-ui"',
-      'runner = "scenario"', 'entry = "tests/launch.rs"', 'tier = "fast"', 'release_critical = true',
-    ].join('\n'));
-    assert.deepEqual(parsedManifest.problems, []);
-    assert.deepEqual(journeys.validateManifest(parsedManifest.value, { root: tmp, exists: () => true }), []);
+    await assert.rejects(import('@rightkit/qa/journeys'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
     const dir = path.join(tmp, 'hooks');
     mkdirSync(dir);
     writeFileSync(path.join(dir, 'widget.ts'), 'export const x = 1;\n');

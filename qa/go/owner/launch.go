@@ -1,8 +1,6 @@
 package owner
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -278,59 +276,6 @@ func wellFormedToken(t string) bool {
 	return true
 }
 
-// MintToken is token::mint: 32 random bytes as lowercase hex.
-func MintToken() (string, error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", errf("no operating system random source: %v", err)
-	}
-	return hex.EncodeToString(b[:]), nil
-}
-
-// WriteLaunchFile is token::write_launch_file: the token on the first line, then hidden=, mute=
-// and, when label is not nil, label=. token "" mints one; a given token must be 64 lowercase hex
-// characters. The file is owner-only. Returns the token.
-func WriteLaunchFile(path, token string, hidden, mute bool, label *string) (string, error) {
-	t := token
-	if t != "" {
-		if !wellFormedToken(t) {
-			return "", errf("the caller's control token is not a %d-character lowercase hex token", TokenHexLen)
-		}
-	} else {
-		var err error
-		if t, err = MintToken(); err != nil {
-			return "", err
-		}
-	}
-	text, err := launchFileText(t, hidden, mute, label)
-	if err != nil {
-		return "", err
-	}
-	if err := writePrivateFile(path, []byte(text)); err != nil {
-		return "", errf("cannot write the control token file %s: %v", path, err)
-	}
-	return t, nil
-}
-
-// launchFileText is the body of the launch file: the token, then hidden=, mute= and label=.
-func launchFileText(token string, hidden, mute bool, label *string) (string, error) {
-	b2i := func(b bool) string {
-		if b {
-			return "1"
-		}
-		return "0"
-	}
-	text := token + "\nhidden=" + b2i(hidden) + "\nmute=" + b2i(mute) + "\n"
-	if label != nil {
-		l := strings.TrimSpace(*label)
-		if l == "" || strings.ContainsAny(l, "\n\r=") {
-			return "", errf("the window label %q cannot be written to the launch file", l)
-		}
-		text += "label=" + l + "\n"
-	}
-	return text, nil
-}
-
 // ReadTokenFile is token::read_file: the first non-empty line of an absolute path without . or
 // .. components, which must be a 64-character lowercase hex token. Fails closed as the Rust
 // reader does: the file is opened once without following a link and is read only if that same
@@ -560,7 +505,7 @@ type App struct {
 	focus      FocusWatch
 	focusFinal *FocusReport
 	stopped    bool
-	// fixture is non-nil only for a LaunchIsolatedFixture launch; Kind reads it.
+	// Preserve the fixture identity for existing recovery records.
 	fixture *IsolatedFixture
 }
 
@@ -595,190 +540,6 @@ func tailText(s string, max int) string {
 
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
-// Launch is RunningApp::launch: refuse anything unsafe, write the run token, start the app,
-// wait for its owner door and for its ready element. On failure nothing is left running.
-func Launch(spec OwnerLaunch, tracker *Tracker, g Guards) (*App, error) {
-	return launch(spec, tracker, g, nil)
-}
-
-// launch is Launch for both launch types; fx is nil for the installed path and set only by
-// LaunchIsolatedFixture. Every guard below runs for both.
-func launch(spec OwnerLaunch, tracker *Tracker, g Guards, fx *IsolatedFixture) (*App, error) {
-	if !AppNameOK(spec.App) {
-		return nil, errf("app name `%s` must be lowercase letters, digits and dashes", spec.App)
-	}
-	linux := runtime.GOOS == "linux"
-	if linux {
-		if fi, err := os.Stat(spec.Binary); err != nil || !fi.Mode().IsRegular() {
-			return nil, errf("the app binary %s is not a file", spec.Binary)
-		}
-	} else {
-		if g.RequireArmed == nil || g.RequireInstalled == nil {
-			return nil, errf("a launch of the installed app needs the snapshot and installed-location guards (Guards.RequireArmed, Guards.RequireInstalled); none were given, so nothing was started")
-		}
-		if err := g.RequireArmed(); err != nil {
-			return nil, err
-		}
-		if err := g.RequireInstalled(spec.Binary, spec.ProductDirs); err != nil {
-			return nil, err
-		}
-	}
-	if g.RequirePass == nil {
-		return nil, errf("a launch needs the owner-pass guard (Guards.RequirePass); none was given, so nothing was started")
-	}
-	if err := g.RequirePass(spec.App); err != nil {
-		return nil, err
-	}
-	if !filepath.IsAbs(spec.RunDir) {
-		return nil, errf("the run directory must be absolute: %s", spec.RunDir)
-	}
-	if err := os.MkdirAll(spec.RunDir, 0o755); err != nil {
-		return nil, &Error{Msg: err.Error(), Cause: err}
-	}
-	if err := checkEnv(spec); err != nil {
-		return nil, err
-	}
-	if linux {
-		if spec.FreshStart {
-			if err := os.RemoveAll(spec.LinuxHome()); err != nil {
-				return nil, &Error{Msg: err.Error(), Cause: err}
-			}
-		}
-	} else {
-		running, err := g.running(spec.processNames())
-		if err != nil {
-			return nil, err
-		}
-		if len(running) > 0 {
-			return nil, errf("%s is already running (%s); quit it first. One run at a time per app. Nothing was started.", spec.App, strings.Join(running, ", "))
-		}
-		if spec.FreshStart {
-			if g.HoldDataRoots == nil {
-				return nil, errf("fresh_start needs Guards.HoldDataRoots to hold the real data; none was given")
-			}
-			if err := g.HoldDataRoots(); err != nil {
-				return nil, err
-			}
-		}
-	}
-	given := ""
-	if spec.TokenFile != "" {
-		t, err := ReadTokenFile(spec.TokenFile)
-		if err != nil {
-			return nil, err
-		}
-		given = t
-	}
-	tokenFile := filepath.Join(spec.RunDir, tokenFileName)
-	var label *string
-	if spec.WindowLabel != "" {
-		label = &spec.WindowLabel
-	}
-	token, err := WriteLaunchFile(tokenFile, given, spec.Hidden, spec.Mute, label)
-	if err != nil {
-		return nil, err
-	}
-	logPath := filepath.Join(spec.RunDir, "app-"+spec.App+".log")
-	var focus FocusWatch
-	if spec.Hidden && !linux && g.StartFocusWatch != nil {
-		focus = g.StartFocusWatch()
-	}
-	if err := snapMarkStarted(); err != nil {
-		return nil, errors.Join(err, removeTokenFile(tokenFile))
-	}
-	st, err := startApp(spec, tracker, token, tokenFile, logPath, focus)
-	if err != nil {
-		return nil, errors.Join(err, removeTokenFile(tokenFile))
-	}
-	app := &App{
-		OwnerApp:  st.owner,
-		spec:      spec,
-		guards:    g,
-		child:     st.child,
-		pid:       st.pid,
-		token:     token,
-		tokenFile: tokenFile,
-		ownsToken: true,
-		logPath:   logPath,
-		tracker:   tracker,
-		focus:     focus,
-		fixture:   fx,
-	}
-	if err := app.finishLaunch(); err != nil {
-		_, quitErr := app.Quit()
-		return nil, errors.Join(err, quitErr)
-	}
-	return app, nil
-}
-
-func startApp(spec OwnerLaunch, tracker *Tracker, token, tokenFile, logPath string, focus FocusWatch) (started, error) {
-	deadline := time.Now().Add(spec.StartupTimeout)
-	ch, err := spawnProcess(spec, tokenFile, logPath, deadline, focus)
-	if err != nil {
-		return started{}, err
-	}
-	ch.quitGrace = spec.QuitGrace
-	if focus != nil {
-		focus.TrackPrimary(ch.pid)
-	}
-	tracker.Register(ch.pid, spec.App)
-	owner, err := awaitDoor(spec, token, ch.pid, deadline, logPath)
-	if err != nil {
-		stopProcess(ch, ch.pid)
-		tracker.Forget(ch.pid)
-		return started{}, err
-	}
-	owner.SetPid(ch.pid)
-	return started{owner: owner, child: ch, pid: ch.pid}, nil
-}
-
-func awaitDoor(spec OwnerLaunch, token string, pid uint32, deadline time.Time, logPath string) (*OwnerApp, error) {
-	var last error
-	for {
-		left := time.Until(deadline)
-		if left < 0 {
-			left = 0
-		}
-		if left > 5*time.Second {
-			left = 5 * time.Second
-		}
-		owner, err := TryConnect(spec.App, token, left)
-		if err == nil {
-			return owner, nil
-		}
-		last = err
-		if !processAlive(pid) {
-			return nil, errf("%s exited before its owner door came up (pid %d); log tail: %s", spec.App, pid, logTail(logPath))
-		}
-		if !time.Now().Before(deadline) {
-			return nil, errf("no owner door `control-%s-owner` within %dms (last: %v). The owner door is retired: drive the app through its `<app>-dev` entry with `right-ctl qa open`; log tail: %s",
-				spec.App, spec.StartupTimeout.Milliseconds(), last, logTail(logPath))
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// finishLaunch waits for the ready element; the door can answer before the app has created its
-// window, until then "window_not_found" is waited out.
-func (a *App) finishLaunch() error {
-	ready := WaitPresent(a.spec.Ready).WithTimeout(a.spec.StartupTimeout)
-	deadline := time.Now().Add(a.spec.StartupTimeout)
-	_, err := a.OwnerApp.WaitFor(ready, "")
-	for err != nil && strings.Contains(err.Error(), "window_not_found") && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-		_, err = a.OwnerApp.WaitFor(ready, "")
-	}
-	if err != nil {
-		return errf("%s window never became ready: %v; log tail: %s", a.spec.App, err, logTail(a.logPath))
-	}
-	if a.spec.Focus {
-		if _, err := a.OwnerApp.Focus(""); err != nil {
-			return errf("focus requested but the window could not be focused: %v", err)
-		}
-	}
-	return nil
-}
-
 // Owner is RunningApp::owner: the door client.
 func (a *App) Owner() *OwnerApp { return a.OwnerApp }
 
@@ -804,53 +565,6 @@ func (a *App) FocusReport() *FocusReport {
 		return &r
 	}
 	return a.focusFinal
-}
-
-// Restart is RunningApp::restart: end the app and start it again on the same token.
-func (a *App) Restart() error {
-	if a.stopped {
-		return errf("the app was quit; a quit run cannot restart")
-	}
-	endpoint := a.OwnerApp.Endpoint()
-	stopProcess(a.child, a.pid)
-	if processAlive(a.pid) {
-		return errf("%s (pid %d) is still running; it cannot be relaunched", a.spec.App, a.pid)
-	}
-	a.tracker.Forget(a.pid)
-	if endpoint != "" && probeEndpoint(endpoint) {
-		return errf("the owner endpoint of %s is still open after the process ended", a.spec.App)
-	}
-	if a.fixture != nil {
-		if err := a.fixture.verify(a.spec.Binary); err != nil {
-			return err
-		}
-	}
-	if runtime.GOOS != "linux" {
-		if a.guards.RequireArmed == nil {
-			return errf("restart needs Guards.RequireArmed")
-		}
-		if err := a.guards.RequireArmed(); err != nil {
-			return err
-		}
-	}
-	onDisk, err := ReadTokenFile(a.tokenFile)
-	if err != nil {
-		return err
-	}
-	if onDisk != a.token {
-		return errf("the run's token file %s no longer holds this run's token", a.tokenFile)
-	}
-	if err := a.guards.RequirePass(a.spec.App); err != nil {
-		return err
-	}
-	st, err := startApp(a.spec, a.tracker, a.token, a.tokenFile, a.logPath, a.focus)
-	if err != nil {
-		return err
-	}
-	a.OwnerApp = st.owner
-	a.child = st.child
-	a.pid = st.pid
-	return a.finishLaunch()
 }
 
 // Quit is RunningApp::quit: end the app and report what is left: the process, its endpoint, its
