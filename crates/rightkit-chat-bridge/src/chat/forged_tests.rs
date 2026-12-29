@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn link(device: &str, ssh: &str, key: Option<&str>) -> links::Link {

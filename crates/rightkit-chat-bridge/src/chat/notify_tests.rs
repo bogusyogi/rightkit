@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn store(name: &str) -> (std::path::PathBuf, Store) {

@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn session(id: &str, name: &str, liveness: &str) -> chat::LocalSession {

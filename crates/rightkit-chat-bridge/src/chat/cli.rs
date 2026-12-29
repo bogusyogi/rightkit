@@ -26,19 +26,33 @@
 //! when the outcome is unknown; the receipt is printed in every case.
 //! ```
 
+use super as chat;
+use super::Caller;
+use super::Pick;
+use super::SendOutcome;
 use super::brand::brand;
 use super::claude_inbound::Inbound;
-use super::links::{self, Link};
-use super::mesh::{self, MeshChat, MeshFailure, MeshPeer};
+use super::confirm;
+use super::control;
+use super::identify;
+use super::install;
+use super::links;
+use super::links::Link;
+use super::local_identity;
+use super::mesh;
+use super::mesh::MeshChat;
+use super::mesh::MeshFailure;
+use super::mesh::MeshPeer;
+use super::receipts;
 use super::roster;
-use super::said::{self, SaidError};
-use super::store::{Store, Switch};
-use super::{
-    self as chat, Caller, Pick, SendOutcome, confirm, control, identify, install, local_identity,
-    receipts,
-};
-use serde_json::{Value, json};
-use std::io::{Read, Write};
+use super::said;
+use super::said::SaidError;
+use super::store::Store;
+use super::store::Switch;
+use serde_json::Value;
+use serde_json::json;
+use std::io::Read;
+use std::io::Write;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -168,12 +182,16 @@ before something irreversible.";
 const SEND_USAGE: &str = "send needs <chat> and text: @cli@ chat send <chat> [<text>…] \
      [--from CHAT] [--even-if-stale] [--notify] [--stdin] [--json] [--]; or --to/--device/--kind/--all with text; \
      or --self with text";
+
 const CONFIRM_USAGE: &str =
     "confirm needs: @cli@ chat confirm <message-id> --summary \"<exact intended action>\" [--json]";
+
 const SAID_USAGE: &str = "said needs one <message-id|chat>: @cli@ chat said <message-id|chat> \
      [--limit N] [--json]";
+
 /// The body of a `--file` message sent without text.
 const FILES_ONLY_BODY: &str = "(files attached)";
+
 const REPLY_USAGE: &str = "reply needs <message-id> and text: @cli@ chat reply <message-id> \
      [<text>…] [--stdin] [--json] [--]";
 
@@ -449,8 +467,11 @@ impl MeshChat for EngineMesh {
 }
 
 mod dispatch;
+
 pub use dispatch::*;
+
 mod commands;
+
 use commands::*;
 
 #[cfg(test)]

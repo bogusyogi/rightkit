@@ -12027,21 +12027,63 @@ dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
  "rightkit-app-host",
+ "rightkit-chat-bridge-adapters",
+ "rightkit-chat-bridge-core",
+ "rightkit-child-process",
+ "rightkit-device-link-types",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "sysinfo",
+]
+
+[[package]]
+name = "rightkit-chat-bridge-adapters"
+version = "0.1.0"
+dependencies = [
+ "rightkit-ai-accounts",
+ "rightkit-app-host",
+ "rightkit-chat-bridge-core",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-device-link-types",
+ "rightkit-env",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-notifications",
+ "rightkit-time",
+ "rightkit-wait",
+ "ring",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-chat-bridge-core"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "rightkit-ai-accounts",
+ "rightkit-app-host",
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-daemon",
  "rightkit-db",
  "rightkit-device-link-types",
- "rightkit-env",
- "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-hooks",
  "rightkit-logs",
- "rightkit-notifications",
  "rightkit-sidecar",
  "rightkit-time",
- "rightkit-wait",
  "ring",
  "ruzstd",
  "serde",

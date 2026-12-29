@@ -4,6 +4,14 @@
 //! Session discovery, hooks and transcripts stay under their original uid and HOME.
 
 use super::mesh;
+#[cfg(target_os = "linux")]
+pub use linux::broker_request;
+#[cfg(target_os = "linux")]
+pub use linux::engine_call;
+#[cfg(target_os = "linux")]
+pub use linux::forward;
+#[cfg(target_os = "linux")]
+pub use linux::serve;
 use serde_json::Value;
 
 #[cfg(target_os = "linux")]
@@ -332,12 +340,11 @@ mod linux {
     }
 }
 
-#[cfg(target_os = "linux")]
-pub use linux::{broker_request, engine_call, forward, serve};
 #[cfg(not(target_os = "linux"))]
 pub fn forward(_: &mesh::Caller, _: &str, _: &Value) -> Result<Option<Value>, String> {
     Ok(None)
 }
+
 #[cfg(not(target_os = "linux"))]
 pub fn engine_call(_: &str, _: &Value) -> Result<Option<Value>, String> {
     Ok(None)
