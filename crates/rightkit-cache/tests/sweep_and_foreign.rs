@@ -193,3 +193,144 @@ fn the_stale_threshold_is_configurable_and_defaults_to_an_hour() {
         "a 5 minute threshold sweeps a 10 minute old file"
     );
 }
+
+/// Hold an entry undeletable on the current platform until dropped, then release it.
+/// Returns `None` only on Unix when running with root privileges that bypass `0o500` directories.
+#[cfg(windows)]
+fn lock_against_delete(path: &Path) -> Option<impl Drop> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+        .unwrap();
+    Some(file)
+}
+
+#[cfg(unix)]
+struct RestoreDirPerms(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for RestoreDirPerms {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+    }
+}
+
+#[cfg(unix)]
+fn lock_against_delete(path: &Path) -> Option<impl Drop> {
+    use std::os::unix::fs::PermissionsExt;
+    let shard = path.parent().unwrap().to_path_buf();
+    fs::set_permissions(&shard, fs::Permissions::from_mode(0o500)).unwrap();
+    let guard = RestoreDirPerms(shard.clone());
+    // If the process bypasses directory permissions (e.g. root), we cannot block unlink this way.
+    let probe = shard.join(".unlink-perm-probe");
+    if fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .is_ok()
+    {
+        let _ = fs::remove_file(&probe);
+        drop(guard);
+        return None;
+    }
+    Some(guard)
+}
+
+fn keys_in_distinct_shards(count: usize) -> Vec<Key> {
+    let mut keys = Vec::new();
+    let mut shards = std::collections::HashSet::new();
+    let mut i = 0usize;
+    while keys.len() < count {
+        let key = Key::new(&[&format!("shard-key-{i}")]);
+        let shard = key.hash()[..2].to_owned();
+        if shards.insert(shard) {
+            keys.push(key);
+        }
+        i += 1;
+    }
+    keys
+}
+
+#[test]
+fn failed_delete_retains_accounting_in_clear_and_skips_candidate_in_eviction() {
+    let keys = keys_in_distinct_shards(3);
+    let (key_a, key_b, key_c) = (&keys[0], &keys[1], &keys[2]);
+
+    // 1. Partial failure during `try_clear` and `clear`: locked file stays on disk and indexed.
+    {
+        let root = tempfile::tempdir().unwrap();
+        let cache = DiskCache::open(root.path(), Config::new(1 << 20)).unwrap();
+        cache.put(key_a, b"aaaa").unwrap();
+        cache.put(key_b, b"bbbbbb").unwrap();
+        let path_a = cache.get_path(key_a).unwrap();
+        let path_b = cache.get_path(key_b).unwrap();
+
+        let Some(guard) = lock_against_delete(&path_a) else {
+            return;
+        };
+
+        let err = cache
+            .try_clear()
+            .expect_err("locked entry must produce a ClearError");
+        assert_eq!(err.cleared.entries, 1);
+        assert_eq!(err.cleared.bytes, 6);
+        assert_eq!(err.errors.len(), 1);
+        assert!(path_a.exists(), "locked entry must remain on disk");
+        assert!(!path_b.exists(), "unlocked entry must be deleted");
+        assert!(cache.contains(key_a));
+        assert!(!cache.contains(key_b));
+        assert_eq!(cache.stats().entries, 1);
+        assert_eq!(cache.stats().bytes, 4);
+
+        // `clear()` must report zero reclaimed when only the undeletable entry remains.
+        let cleared = cache.clear();
+        assert_eq!((cleared.entries, cleared.bytes), (0, 0));
+        assert_eq!(cache.stats().entries, 1);
+        assert_eq!(cache.stats().bytes, 4);
+
+        let reopened = DiskCache::open_read_only(root.path()).unwrap();
+        assert_eq!(reopened.stats().entries, 1);
+        assert_eq!(reopened.stats().bytes, 4);
+        assert_eq!(reopened.get(key_a).as_deref(), Some(&b"aaaa"[..]));
+
+        drop(guard);
+        let cleared = cache.try_clear().unwrap();
+        assert_eq!((cleared.entries, cleared.bytes), (1, 4));
+        assert!(!path_a.exists());
+        assert_eq!(cache.stats().bytes, 0);
+    }
+
+    // 2. Eviction skips a candidate whose delete fails instead of looping forever.
+    {
+        let root = tempfile::tempdir().unwrap();
+        let cache = DiskCache::open(root.path(), Config::new(10)).unwrap();
+        cache.put(key_a, b"aaaa").unwrap();
+        let path_a = cache.get_path(key_a).unwrap();
+        cache.put(key_b, b"bbbb").unwrap();
+
+        let Some(guard) = lock_against_delete(&path_a) else {
+            return;
+        };
+
+        // Total becomes 14 > 10: LRU candidate `a` fails to delete, so eviction must skip `a`
+        // and evict `b` instead of looping or under-reporting `a`'s bytes.
+        cache.put(key_c, b"cccccc").unwrap();
+        assert!(path_a.exists());
+        assert!(cache.contains(key_a));
+        assert!(!cache.contains(key_b));
+        assert!(cache.contains(key_c));
+        assert_eq!(cache.stats().entries, 2);
+        assert_eq!(cache.stats().bytes, 10);
+        assert_eq!(cache.stats().evictions, 1);
+
+        let reopened = DiskCache::open_read_only(root.path()).unwrap();
+        assert_eq!(reopened.stats().entries, 2);
+        assert_eq!(reopened.stats().bytes, 10);
+
+        drop(guard);
+    }
+}

@@ -389,3 +389,143 @@ fn recovery_keeps_the_journal_when_a_sidecar_cannot_move_back() {
     );
     assert!(d.join("app.sqlite.restore-journal").exists());
 }
+
+#[test]
+fn failed_initial_quarantine_leaves_original_live_store_in_place() {
+    let d = dir("overlong-prev");
+    let live = d.join("app.sqlite");
+    let replacement = d.join("incoming.sqlite");
+    make_db(&live, "old");
+    make_db(&replacement, "new");
+    let overlong_previous = format!(".pre-{}-", "x".repeat(300));
+    let options = RestoreOptions {
+        previous_infix: &overlong_previous,
+        ..RestoreOptions::default()
+    };
+    let error =
+        restore_database(&DbOptions::new(&live), &replacement, &options, &lock()).unwrap_err();
+    let DbError::RestoreFailed {
+        previous,
+        failed_copy,
+        rolled_back,
+        ..
+    } = error
+    else {
+        panic!("expected RestoreFailed, got {error:?}");
+    };
+    assert!(rolled_back, "failed before moving anything: live is intact");
+    assert_eq!(previous, None);
+    assert_eq!(
+        failed_copy, None,
+        "untouched live store must never be quarantined as a failed copy"
+    );
+    assert_eq!(read_mark(&live), "old");
+    assert!(kept(&d, ".restore-failed-").is_empty());
+    assert!(!d.join("app.sqlite.restore-journal").exists());
+}
+
+#[test]
+fn rejected_verify_with_failed_set_aside_never_becomes_kept_placed() {
+    let d = dir("rejected-verify-failed-set-aside");
+    let live = d.join("app.sqlite");
+    let replacement = d.join("incoming.sqlite");
+    make_db(&live, "old");
+    make_db(&replacement, "new");
+    let overlong_failed = format!(".bad-{}-", "y".repeat(300));
+    let verify = |_: &DbOptions| -> std::result::Result<(), String> {
+        Err("schema check rejected replacement".to_string())
+    };
+    let options = RestoreOptions {
+        failed_infix: &overlong_failed,
+        verify: Some(&verify),
+        ..RestoreOptions::default()
+    };
+    let error =
+        restore_database(&DbOptions::new(&live), &replacement, &options, &lock()).unwrap_err();
+    let DbError::RestoreFailed {
+        previous,
+        failed_copy,
+        rolled_back,
+        ..
+    } = error
+    else {
+        panic!("expected RestoreFailed, got {error:?}");
+    };
+    assert!(!rolled_back);
+    let prev = previous.expect("previous store remains kept");
+    assert_eq!(failed_copy, None);
+    assert_eq!(read_mark(&prev), "old");
+    assert_eq!(read_mark(&live), "new");
+    let journal_path = d.join("app.sqlite.restore-journal");
+    let journal_body = fs::read_to_string(&journal_path).unwrap();
+    assert!(
+        journal_body.contains("state=rolling_back\n"),
+        "journal must record rolling_back before moving files: {journal_body}"
+    );
+    assert!(
+        journal_body.contains("failed_copy="),
+        "journal must record failed_copy destination: {journal_body}"
+    );
+
+    // Two consecutive recovery attempts must keep refusing and keep the journal; neither may
+    // return KeptPlaced on a replacement that failed verification.
+    for attempt in 1..=2 {
+        let err = recover_interrupted_restore(&DbOptions::new(&live), &lock()).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                DbError::RestoreFailed {
+                    rolled_back: false,
+                    ..
+                }
+            ),
+            "attempt {attempt} expected unresolved RestoreFailed, got {err:?}"
+        );
+        assert!(
+            journal_path.exists(),
+            "attempt {attempt} must retain the journal"
+        );
+        assert_eq!(read_mark(&prev), "old");
+    }
+}
+
+#[test]
+fn recovery_finishes_rolling_back_once_failed_copy_destination_unblocks() {
+    let d = dir("rolling-back-unblocks");
+    let live = d.join("app.sqlite");
+    let prev = d.join("app.sqlite.pre-restore-42");
+    let failed_dest = d.join("app.sqlite.restore-failed-42");
+    make_db(&live, "rejected-new");
+    make_db(&prev, "original-old");
+    // Block the failed-copy destination on the first recovery attempt.
+    fs::write(&failed_dest, b"obstacle").unwrap();
+    fs::write(
+        d.join("app.sqlite.restore-journal"),
+        "rightkit-db-restore.v1\nstate=rolling_back\nprevious=app.sqlite.pre-restore-42\nfailed_copy=app.sqlite.restore-failed-42\n",
+    )
+    .unwrap();
+
+    // First attempt: obstacle blocks moving aside; journal stays and KeptPlaced is never returned.
+    let err = recover_interrupted_restore(&DbOptions::new(&live), &lock()).unwrap_err();
+    assert!(matches!(
+        err,
+        DbError::RestoreFailed {
+            rolled_back: false,
+            ..
+        }
+    ));
+    assert!(d.join("app.sqlite.restore-journal").exists());
+    assert_eq!(read_mark(&prev), "original-old");
+
+    // Second attempt after clearing the obstacle: sets aside rejected copy and restores original.
+    fs::remove_file(&failed_dest).unwrap();
+    let outcome = recover_interrupted_restore(&DbOptions::new(&live), &lock()).unwrap();
+    assert_eq!(
+        outcome,
+        Some(InterruptedRestore::PutBack { from: prev.clone() })
+    );
+    assert_eq!(read_mark(&live), "original-old");
+    assert_eq!(read_mark(&failed_dest), "rejected-new");
+    assert!(!prev.exists());
+    assert!(!d.join("app.sqlite.restore-journal").exists());
+}

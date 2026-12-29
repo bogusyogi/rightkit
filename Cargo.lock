@@ -11983,7 +11983,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-cache"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
@@ -12574,7 +12574,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.15"
+version = "0.5.16"
 dependencies = [
  "cc",
  "libc 0.2.191",
@@ -13279,7 +13279,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-file-watch"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "notify",
  "rightkit-child-process",
@@ -14227,7 +14227,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-notifications"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "block2",
  "notify-rust",
@@ -15911,7 +15911,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-win-ui"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-fs",
  "rightkit-overlay",

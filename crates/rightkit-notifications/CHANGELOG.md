@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Fixed (`background`, Windows): install a thread-affine RAII COM guard whenever `CoInitializeEx` returns a successful `HRESULT` (`S_OK` or `S_FALSE`), so `CoUninitialize` always runs on drop after notification objects are dropped across both success and error exits.
+
 ## 0.1.4
 - Additive, moved from a host, not compiled: `push::{registration_reply, RegisterRefusal}` and `PhoneAlerts::register_reply`.
 
