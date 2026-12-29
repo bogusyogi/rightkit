@@ -1514,13 +1514,17 @@ setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", re
 tests = ["pnpm run typecheck"]
 
 [workspace.e2e-app]
-b = ["cargo clippy --locked --release -p rke2e-dev -p rke2e-engine -p rke2e-protocol --all-targets --no-deps -- -D warnings"]
+# The dev entry embeds the built web page, so vite runs before anything compiles.
+b = [
+  { cmd = "pnpm exec vite build", reads = ["e2e-app", "packages"] },
+  "cargo clippy --locked --release -p rke2e-dev -p rke2e-engine -p rke2e-protocol --all-targets --no-deps -- -D warnings",
+  "cargo test --locked --release -p rke2e-protocol -p rke2e-engine -p rke2e --no-run",
+]
 dir = "e2e-app"
 kind = "cargo"
 systems = ["macos", "windows"]
 extra_reads = ["e2e-app", "packages"]
 build = [
-  { cmd = "pnpm exec vite build", reads = ["e2e-app", "packages"] },
   { cmd = "cargo build --locked --release -p rke2e-dev -p rke2e-engine", outputs = ["release/rke2e-dev{exe}", "release/rke2e-engine{exe}"] },
 ]
 tests = ["cargo test --locked --release -p rke2e-protocol -p rke2e-engine -p rke2e"]
@@ -1540,7 +1544,10 @@ tests = ["go vet ./...", "go test ./..."]
 
 # Validate the package and journey inputs copied to new apps.
 [workspace.desktop-template]
-b = ["cargo clippy --locked --release -p rightapp-dev -p rightapp-engine --all-targets --no-deps -- -D warnings"]
+b = [
+  "cargo clippy --locked --release -p rightapp-dev -p rightapp-engine --all-targets --no-deps -- -D warnings",
+  "cargo test --locked --release -p rightapp-engine --no-run",
+]
 build = ["cargo build --locked --release -p rightapp-dev -p rightapp-engine"]
 tests = ["cargo test --locked --release -p rightapp-engine"]
 dir = "desktop-app-template"
