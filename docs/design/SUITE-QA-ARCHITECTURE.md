@@ -32,7 +32,7 @@
 Lock in **who owns what** rather than forcing premature abstractions:
 
 - **`rightkit-agent-tools` / `right-ctl` (One CLI, already separate from QA):** Keeps one CLI and the existing production product-command interface (`serve_commands`, `health`, `version`, `list_models`, OS `desktop.*`, `browser.*`, `speech.*`). `right-ctl` can also talk to a private dev app's tester door, but it **never becomes a QA runner**.
-- **The app owns QA:** The tester drives the real app through a thin private entry point (`<app>-dev`) inside the app's existing workspace. Start with HeardRight. Extract shared door/session plumbing into a dev-only `rightkit-qa-host` crate **only when a second app needs the same plumbing**—at which point it becomes a **mandatory RightKit dev-only package** across the suite. Keep app-specific journeys, data handling, and recovery **inside each app**, not in the shared crate. Do **not** build a generic Keychain snapshot engine.
+- **Private entry.** Link the published `rightkit-qa-host` only in `<app>-dev`. Keep app-specific recovery in the app & journey assertions in its external Go tests. HeardRight is the first pilot. Never add a shared Keychain snapshot engine.
 - **`right-ctl qa open` admits the session; the tester judges it; the owner decides what ships:** Production signing, notarization, and publication on **every channel** (not just R2) refuse any build containing the private QA entry point. That is a packaging/distribution check, never a QA pass gate. If any journey or evidence helpers survive, **never** move them into `@rightkit/release`.
 
 ### Historical inventory before migration
@@ -52,7 +52,7 @@ Lock in **who owns what** rather than forcing premature abstractions:
 |---|---|---|
 | **Private dev app** (`<app>-dev`: compiled `app_lib` `rlib` + thin private entry point) | Runs headlessly as the real app on real data and real Keychain. Enforces a one-at-a-time lock against the live app. Runs app-owned snapshot and restore (encrypted / in-Keychain only). Opens a local session-scoped tester door. | Journeys, assertions, screenshot judgment, pass/fail verdicts, publish authority, or customer distribution. |
 | **Agent / human tester** | Opens a session via `right-ctl`, drives the app headlessly (eyes and hands only), inspects real screenshots and observed effects, judges each journey, and writes a clear report for the owner. | Raw secret export, signing, release approval, fake/seeded data, or JS `eval` shortcuts. |
-| **RightKit (`rightkit-agent-tools` / `right-ctl`, plus `rightkit-qa-host` once extracted)** | One agent CLI (`right-ctl`) + production command server, and (once extracted for the 2nd app) shared dev-only door plumbing. | A separate external runner daemon/product, app-specific journeys/recovery, generic Keychain snapshot engines, test verdicts, or release gating. |
+| **RightKit** | `rightkit-agent-tools` provides the public command server & `right-ctl`. The dev-only `rightkit-qa-host` manages private sessions. | App-specific journeys, grading & release approval. |
 | **RustRight Gate** (the build tool) | Builds shipped and private dev targets, enforces zero shared-crate recompilation, and records build hashes. | Admitting, running or judging QA. It stays a build tool. |
 | **The session gate** (`right-ctl qa open`, RightKit) | Is "the gate that allows an agent to run it": admits one agent session on the dev app under the agent's existing launch policy, and refuses when the live app runs or recovery is pending. | A new machine key, enrolled runner, owner prompt or Gate tier. |
 | **RightKit Release (`@rightkit/release`)** | Provenance, production signing/notarization, compiled-unit + string clean scans rejecting QA code at Mac notarization, Win signing, and all release channels (R2, GitHub, updater, installers), plus explicit owner release approval. | Requiring a QA receipt/pass, checking QA status, blocking publication on QA, or hosting QA helpers. |
@@ -100,20 +100,20 @@ The old `--features qa-native` approach flipped a Cargo feature flag on shared c
 ## 6. Session Flow & App-Owned Data Protection
 
 ```text
-right-ctl qa open --app <name>
+right-ctl qa open --app <name> --exe <absolute-path-to-private-dev-binary>
     <app>-dev acquires exclusive profile lock & checks pending recovery BEFORE either app can write;
     starts hidden & muted; refuses if owner's live app is running or prior recovery is pending;
     app-owned hook snapshots local data (hash-journalled) and Keychain (encrypted / in-Keychain only);
     opens local QA door ONLY for the admitted session (bound to app, process, and user)
 
-right-ctl see | click | type | key | scroll | shot | command ...
+right-ctl qa do --app <name> < orders.json
     agent drives the private process as a human tester (eyes & hands only)
 
 right-ctl qa restart --app <name>   (optional: same session, same data)
     tells the app's restore guard first, then stops the app and starts it again;
     the guard follows the new process and restores the data if none comes within 60 s
 
-right-ctl qa close
+right-ctl qa close --app <name>
     closes door, quits, restores local data + Keychain, verifies snapshot hashes,
     reports verified: true or exact differences
 ```
@@ -149,8 +149,8 @@ Each QA session produces one human- and agent-readable report in the existing re
 
 Retire shared execution routes at the shared cutover. App owners remove local runners, pins and scripts as they migrate. Pending journal recovery must remain available without launching an app. A missing dev entry or incomplete recovery blocks that journey. Never fall back to installed software.
 
-1. **Delete `crates/rightkit-qa-driver`** (already deprecated and unpublished).
-2. **Delete the standalone `crates/rightkit-qa` runner product:** `[[bin]] rightkit-qa`, `[[bin]] right-ctl-pass`, runner enrollment (`rightkit.qa-runners/1`), Touch ID runner approval (`approve-runner --host`), and external `--credential-owner` launcher.
+1. **Removed.** The deprecated driver shim is gone. New dev entries use the published host.
+2. **Recovery only.** The standalone runner, enrollment & pass issuer are retired. Keep `rightkit-recover-journal` for pending journals. It cannot run journeys.
 3. **Delete the `crates/rightkit-control` owner QA door** (`pass/` P-256 chip-key verifier, owner-pass minting, `RIGHTKIT_OWNER_KEY`, S8 switch exemptions). **Delete `crates/rightkit-control` completely** once Pulse and CodeRight serve their public commands through `rightkit-agent-tools` `serve_commands`.
 4. **Done, December 2026 (bogusyogi/rightkit#2960):** the Node release tool is gone, and nothing at release reads a QA receipt. `right-upload` keeps the two checks that protect customers: no QA code, and no Linux development key (K12), in anything it uploads (`r2-upload/qa.go`). It does not check that a Linux app carries the owner's real key; that key does not exist yet, and `rightkit-control` must hold it before the first Linux release.
 5. **Retire/delete `packages/qa` (`@rightkit/qa`)** once unused (never fold surviving QA helpers into `@rightkit/release`).
@@ -174,7 +174,7 @@ Using existing release qualification tests in isolation, prove:
    - **4-way zero-rebuild benchmark:** Run cold normal, warm `normal → normal`, warm `normal → dev`, and warm `dev → normal` on Mac (local sign, no notarization) and Dell (unsigned), confirming zero unchanged product crates recompile and the shipped build passes both build-input (compiled-unit) and artifact (string) clean checks.
    - **Scope of first PR:** HeardRight only—thin private entry point, scratch session, real process read-back, and Mac/Dell compile-reuse measurements. No new shared crate, no legacy deletions, and no release changes in that PR.
 2. **HeardRight pilot:** Run full agent-driven headless journeys (including real mic/dictation → single paste, settings/history, and verified encrypted/in-Keychain restore) and verify release decoupling + rejection at Mac notarization, Win signing, and R2 upload.
-3. **Second app & shared extraction:** Migrate the second app (e.g., ViewRight), extract only the genuinely shared dev-only door plumbing into `crates/rightkit-qa-host` (keeping app-specific journeys and recovery inside each app), and register `rightkit-qa-host` as a **mandatory RightKit dev-only package**.
+3. **Subsequent apps.** Reuse the published host & controller. Migrate each app once, verify restoration or isolation on both hosts & remove its obsolete launchers, pins and instructions in that change.
 4. **Complete suite rollout & final deletions:** Migrate Pulse, CodeRight and MailRight, verify every app's exclusion at notarization/signing/upload, and execute final deletion of `rightkit-qa`, `rightkit-control`, `rightkit-qa-driver`, and legacy release-QA code.
 
 ## 10. Risks & Open Points
