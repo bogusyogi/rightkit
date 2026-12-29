@@ -37,6 +37,16 @@ struct Manifest {
     // A 0.4.0 journal contains only roots that existed before the session.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     absent: Vec<Absent>,
+    // Survives popping a restored root, including a crash before the final cleanup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    baselines: Option<Vec<Baseline>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Baseline {
+    live: PathBuf,
+    session: PathBuf,
+    newest: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -465,18 +475,20 @@ impl Recovery {
             });
         }
         forget(&self.folder.join(SESSION_DATA))?;
-        // Copies are discarded as a group. Every result must be safe against every
-        // baseline, even after resuming a partially restored journal out of order.
-        let newest = roots
-            .iter()
-            .map(|root| newest(&working(&root.live)))
-            .min()
-            .flatten();
+        let mut baselines = Vec::new();
+        for root in &roots {
+            baselines.push(Baseline {
+                live: root.live.clone(),
+                session: replaced(&root.live)?,
+                newest: newest(&working(&root.live)),
+            });
+        }
         let manifest = Manifest {
             key,
-            newest,
+            newest: baselines.iter().find_map(|b| b.newest),
             roots,
             absent,
+            baselines: Some(baselines),
         };
         self.write(MANIFEST, &manifest)?;
         for root in &manifest.roots {
@@ -566,9 +578,22 @@ impl Recovery {
             let copy = held(&root.live);
             if copy.exists() {
                 if root.live.exists() {
-                    let session = replaced(&root.live)?;
-                    kept.push(session.clone());
-                    self.write(SESSION_DATA, &kept)?;
+                    let session = match &manifest.baselines {
+                        None => replaced(&root.live)?,
+                        Some(baselines) => baselines
+                            .iter()
+                            .find(|b| b.live == root.live)
+                            .ok_or("missing data root baseline")?
+                            .session
+                            .clone(),
+                    };
+                    if directory(&session)? {
+                        return Err(format!("{} already exists", session.display()));
+                    }
+                    if !kept.contains(&session) {
+                        kept.push(session.clone());
+                        self.write(SESSION_DATA, &kept)?;
+                    }
                     move_folder(&root.live, &session)?;
                 }
                 move_folder(&copy, &root.live)?;
@@ -599,14 +624,8 @@ impl Recovery {
         for root in &manifest.absent {
             root.remove_empty_parents()?;
         }
-        // A newly created root has no earlier work timestamp to compare against.
-        if !asked
-            && !manifest
-                .absent
-                .iter()
-                .any(|root| kept.contains(&root.session))
-        {
-            self.discard_unless_newer(&kept, manifest.newest, newest)?;
+        if !asked {
+            self.discard_unless_newer(&kept, &manifest, newest)?;
         }
         self.clear()
     }
@@ -614,22 +633,39 @@ impl Recovery {
     fn discard_unless_newer(
         &self,
         kept: &[PathBuf],
-        before: Option<i64>,
+        manifest: &Manifest,
         newest: Newest,
     ) -> Result<(), String> {
-        let Some(before) = before else {
+        let Some(baselines) = &manifest.baselines else {
+            // Pre-0.4.1 journals recorded just one date for the whole group.
+            let after = kept.iter().find_map(|folder| newest(folder));
+            if matches!((manifest.newest, after), (Some(b), Some(a)) if a <= b) {
+                let left: Vec<_> = kept.iter().filter(|p| remove(p).is_err()).collect();
+                self.write(SESSION_DATA, &left)?;
+            }
             return Ok(());
         };
-        if kept
-            .iter()
-            .any(|folder| newest(folder).is_none_or(|after| after > before))
-        {
-            return Ok(());
+        // With no work clock anywhere the app cannot distinguish undated user work.
+        let dated = baselines.iter().any(|b| b.newest.is_some());
+        let mut left = Vec::new();
+        for folder in kept {
+            let Some(b) = baselines.iter().find(|b| b.session == *folder) else {
+                // An initially absent root is saved independently of any dated root.
+                left.push(folder);
+                continue;
+            };
+            if !directory(folder)? {
+                continue;
+            }
+            let discard = match (b.newest, newest(folder)) {
+                (Some(before), Some(after)) => after <= before,
+                (None, None) => dated,
+                _ => false,
+            };
+            if !discard || remove(folder).is_err() {
+                left.push(folder);
+            }
         }
-        let left: Vec<&PathBuf> = kept
-            .iter()
-            .filter(|folder| remove(folder).is_err())
-            .collect();
         self.write(SESSION_DATA, &left)
     }
 }
@@ -867,6 +903,8 @@ mod tests {
             fs::write(absent.join("newest"), timestamp).unwrap();
             recovery.restore("k", false, &newest_in_file).unwrap();
             assert!(!absent.exists());
+            assert_eq!(recovery.session_data().len(), 1);
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 3);
             assert!(recovery
                 .session_data()
                 .iter()
@@ -914,6 +952,70 @@ mod tests {
     }
 
     #[test]
+    fn an_undated_webview_does_not_accumulate_unchanged_app_copies() {
+        for reverse in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let recovery = recovery(root.path());
+            let app = data(root.path());
+            fs::write(app.join("newest"), "10").unwrap();
+            let web = root.path().join("web");
+            fs::create_dir(&web).unwrap();
+            let mut roots = [app.clone(), web.clone()];
+            if reverse {
+                roots.reverse();
+            }
+            recovery
+                .snapshot(&roots, "k".into(), &newest_in_file)
+                .unwrap();
+            fs::write(web.join("cache"), b"cache").unwrap();
+            recovery.restore("k", false, &newest_in_file).unwrap();
+            assert_eq!(newest_in_file(&app), Some(10));
+            assert!(!web.join("cache").exists());
+            assert!(recovery.session_data().is_empty());
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 3);
+        }
+    }
+
+    #[test]
+    fn a_new_clock_in_a_previously_undated_root_preserves_just_that_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = recovery(root.path());
+        let app = data(root.path());
+        fs::write(app.join("newest"), "10").unwrap();
+        let web = root.path().join("web");
+        fs::create_dir(&web).unwrap();
+        recovery
+            .snapshot(&[app, web.clone()], "k".into(), &newest_in_file)
+            .unwrap();
+        fs::write(web.join("newest"), "5").unwrap();
+        recovery.restore("k", false, &newest_in_file).unwrap();
+        assert_eq!(recovery.session_data().len(), 1);
+        assert_eq!(newest_in_file(&recovery.session_data()[0]), Some(5));
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 4);
+    }
+
+    #[test]
+    fn an_old_group_baseline_still_discards_unchanged_copies_after_a_cutoff() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = recovery(root.path());
+        let live = data(root.path());
+        fs::write(live.join("newest"), "5").unwrap();
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &newest_in_file)
+            .unwrap();
+        let mut journal = recovery.manifest().unwrap();
+        journal.baselines = None;
+        recovery.write(MANIFEST, &journal).unwrap();
+        let saved = replaced(&live).unwrap();
+        recovery.write(SESSION_DATA, &[&saved]).unwrap();
+        move_folder(&live, &saved).unwrap();
+        recovery.restore("k", false, &newest_in_file).unwrap();
+        assert!(!saved.exists());
+        assert!(recovery.session_data().is_empty());
+        assert_eq!(newest_in_file(&live), Some(5));
+    }
+
+    #[test]
     fn the_previous_manifest_without_absent_roots_still_restores() {
         let root = tempfile::tempdir().unwrap();
         let recovery = recovery(root.path());
@@ -922,12 +1024,22 @@ mod tests {
         recovery
             .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
             .unwrap();
-        let journal: serde_json::Value =
+        let mut journal: serde_json::Value =
             serde_json::from_slice(&fs::read(recovery.folder.join(MANIFEST)).unwrap()).unwrap();
         assert!(journal.get("absent").is_none());
+        assert!(journal
+            .as_object_mut()
+            .unwrap()
+            .remove("baselines")
+            .is_some());
+        recovery.write(MANIFEST, &journal).unwrap();
         dirty(&live);
         recovery.restore("k", false, &no_history).unwrap();
         assert_eq!(read_tree(&live).unwrap(), before);
+        assert_eq!(
+            fs::read(recovery.session_data()[0].join("new.txt")).unwrap(),
+            b"new"
+        );
     }
 
     #[test]
