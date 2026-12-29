@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -183,7 +183,7 @@ fn client() -> Arc<Client> {
     Arc::new(Client::new(cfg))
 }
 
-fn vault(svc: &Service, blob: &PathBuf, keystore: &Store, secretstore: &Store) -> Vault {
+fn vault(svc: &Service, blob: &Path, keystore: &Store, secretstore: &Store) -> Vault {
     Vault::new(
         Config::new(APP, SUBJECT),
         Arc::new(HttpServerKeySource::new(client(), svc.url(), APP)),
@@ -193,7 +193,7 @@ fn vault(svc: &Service, blob: &PathBuf, keystore: &Store, secretstore: &Store) -
             APP,
             SUBJECT,
         )),
-        Arc::new(FileBlob(blob.clone())),
+        Arc::new(FileBlob(blob.to_path_buf())),
     )
 }
 

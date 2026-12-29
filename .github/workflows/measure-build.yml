@@ -109,7 +109,7 @@ jobs:
           test -n "$channel"
           rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt --no-self-update
           rustc --version | grep -F "rustc $channel "
-      # The list publish-owner.yml installs for Tauri crates, plus the ALSA headers the audio crates build against, and /usr/bin/time,
+      # The system headers Tauri crates link, plus the ALSA headers the audio crates build against, and /usr/bin/time,
       # which measure-build.mjs uses for the process times of each program on Linux.
       - name: Install the Linux system libraries RightKit crates build against
         if: ${{ inputs.system == 'linux' }}

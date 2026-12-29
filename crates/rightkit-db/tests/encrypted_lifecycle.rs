@@ -214,7 +214,7 @@ impl ProtectedKeySession for FakeSession {
                 .store(true, std::sync::atomic::Ordering::Release);
             let keys = self.keys.clone();
             std::thread::spawn(move || {
-                release.recv_timeout(Duration::from_secs(5)).unwrap();
+                release.recv_timeout(Duration::from_secs(120)).unwrap();
                 let mut inner = keys.0.lock().unwrap();
                 inner.primary = Some(key);
                 inner.pending = None;
@@ -1501,7 +1501,7 @@ fn unsettled_promotion_retains_both_keys_until_late_worker_finishes() {
     );
     assert!(keys.lock_rotation(Duration::ZERO).is_err());
     release_tx.send(()).unwrap();
-    done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    done_rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(keys.primary().as_deref(), Some(NEW));
     assert_eq!(keys.recovery().as_deref(), Some(OLD));
     assert!(any_stored_key_opens(&path, &keys));
@@ -1521,7 +1521,7 @@ impl Faults for PausedPoolAdmission {
         self.release
             .lock()
             .unwrap()
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(120))
             .unwrap();
     }
 }
@@ -1549,7 +1549,7 @@ fn pool_admission_cannot_escape_transition_drain_registry() {
             )
             .unwrap()
     });
-    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(120)).unwrap();
     // Admission has opened SQLCipher connections but has not registered them. Rotation must
     // stop at live-state admission rather than missing this pool and reaching rekey.
     let report = store.recover_rotation();

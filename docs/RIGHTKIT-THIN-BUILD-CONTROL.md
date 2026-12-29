@@ -1009,6 +1009,8 @@ toolchain, compiler identity, & cache epoch.
 Managed cache environments set `CARGO_INCREMENTAL=0`. Cargo's development
 default produces incremental rustc jobs that sccache refuses, so permitting it
 would make `check`, `test`, & development builds systematically bypass cache.
+The exception is the Gate step of `ci.yml` & `publish.yml`, which sets `CARGO_INCREMENTAL=1`: those jobs restore
+Gate's own build store, not sccache, so an incremental rebuild is what the store saves. Its gain is unmeasured.
 
 `cache.health` is admission proof, not a stats-process result. Periodic
 `CACHE_STATS_SNAPSHOT` events carry cumulative counters independently from job

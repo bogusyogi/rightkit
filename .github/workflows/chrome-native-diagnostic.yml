@@ -2,6 +2,11 @@ name: chrome-native-diagnostic
 
 on:
   workflow_dispatch:
+    inputs:
+      pack_run_id:
+        description: The publish run whose publish-packed artifact is read; it must still be kept
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -29,7 +34,7 @@ jobs:
         with:
           name: publish-packed
           path: ${{ runner.temp }}/chrome-diagnostic-packed
-          run-id: "39496214838"
+          run-id: ${{ inputs.pack_run_id }}
           github-token: ${{ github.token }}
       - name: Provision pinned managed Chrome
         env:

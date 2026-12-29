@@ -55,7 +55,7 @@ pub fn probe(_ctx: &Ctx) -> Result<Value, String> {
     let family = font.family.clone();
 
     // The font's own metrics: the reference the render is checked against.
-    let face = FontFace::parse(font.bytes.clone()).map_err(|e| format!("parse font: {e}"))?;
+    let face = FontFace::parse(font.bytes.to_vec()).map_err(|e| format!("parse font: {e}"))?;
     let short = "RightKit end to end title";
     let long = "RightKit end to end title with a considerably longer second half";
     let m_short = face.measure(short).map_err(|e| e.to_string())?;
@@ -72,7 +72,7 @@ pub fn probe(_ctx: &Ctx) -> Result<Value, String> {
     let expected_short =
         m_short.advance_units as f64 * SIZE_PT / f64::from(m_short.units_per_em) + 2.0 * MARGIN_PT;
 
-    let typesetter = Typesetter::new(FontSource::Bytes(vec![font.bytes.clone()]), 144.0)
+    let typesetter = Typesetter::new(FontSource::Bytes(vec![font.bytes.to_vec()]), 144.0)
         .map_err(|e| format!("typesetter: {e}"))?;
     let (w_short, h_short, bytes_short) = render(&typesetter, &family, short)?;
     let (w_long, h_long, bytes_long) = render(&typesetter, &family, long)?;

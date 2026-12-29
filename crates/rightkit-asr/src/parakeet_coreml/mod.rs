@@ -147,7 +147,7 @@ pub struct CoreMlParakeetOptions {
     pub pruning: PruningMode,
     /// Reuse the TextDecoder output across blank transitions (production).
     pub predictor_cache: bool,
-    /// Detokenizer policy; `canonical_rust()` includes N0 (drops `uh`).
+    /// Detokenizer policy; `canonical_rust()` includes N0 (drops `uh`/`um`).
     /// Use `DetokPolicy::sentencepiece_only(true)` plus guarded digits for
     /// verbatim transcripts (see [`CoreMlParakeetOptions::verbatim`]).
     pub detok: DetokPolicy,
@@ -429,7 +429,7 @@ impl CoreMlParakeet {
             crate::decoder_tdt::DurationMode::Predicted,
             &|id| Some(self.pieces.get(id).cloned().unwrap_or_default()),
             crate::decoder_tdt::MissingText::Empty,
-            detok,
+            detok.for_language(self.meta.language()),
             HOP,
             SR,
         )
@@ -453,7 +453,7 @@ impl CoreMlParakeet {
                 end: start + dur_frames as f32 * FRAME_SECONDS,
             })
             .collect();
-        assemble_timed_pieces(&decoded, detok)
+        assemble_timed_pieces(&decoded, detok.for_language(self.meta.language()))
     }
 
     /// The one long-form route (padded window, quiet cut, seam stitching).

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { main, namedFolders } from "../preflight.mjs";
 import { loadTomlParse } from "./toml-parser.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
-import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, selectionArgs, shardsConfig } from "./shards.mjs";
+import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, selectionArgs, shardsConfig, SWIFT_TEST_FOLDERS } from "./shards.mjs";
 import { readSecretScanRecords, scanCrateForSecrets, scanTargets, unrecordedViolations } from "./secret-scan.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -95,7 +95,7 @@ export async function planCommitted(dir, parent, commit) {
   const all = planFor("linux", ["--universe"]);
   const universe = { rust: all.rust.test, go: all.go, npm: all.npm.test };
   const packages = universe.npm.map((name) => ({ ...json(dir, `${name}/package.json`), dir: name }));
-  const swiftTests = ["swift/RightKitSwift"].filter((name) => fs.existsSync(path.join(dir, name, "Tests")));
+  const swiftTests = SWIFT_TEST_FOLDERS.filter((name) => fs.existsSync(path.join(dir, name, "Tests")));
   const { args } = selectionArgs({ event: "workflow_dispatch", request: { kind: "gate" }, parent });
   const selections = [];
   const counts = {};
@@ -163,6 +163,11 @@ export function filesOfUnits(files, folders) {
   const units = new Set(folders.map((folder) => folder.split("/").slice(0, 2).join("/")));
   return files.filter((file) => units.has(file.split("/").slice(0, 2).join("/")));
 }
+/** The folders a build names that this commit does not have. Skipping them would report a scan that never ran. */
+export function absentFolders(top, folders) {
+  return folders.filter((folder) => !fs.existsSync(path.join(top, folder)));
+}
+
 async function managed() {
   const { commit, parent, source } = managedInputs(root, process.env);
   process.env.RK_TOML_PACKAGE_ROOT = source;
@@ -182,8 +187,10 @@ async function managed() {
   console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
   const code = await main(["--commit", commit], { snapshot: root, folders, sourceBase: parent });
   if (folders) {
+    const absent = absentFolders(root, folders);
+    if (absent.length) { console.error(`preflight: the build names ${absent.join(", ")}, which this commit does not have: nothing there was scanned`); return 1; }
     // A build that names its workspaces dispatches no CI (OD-31), so no CI plan is made for it; the folders it named are still read for secrets.
-    console.log(`preflight: no CI plan for a build that names its workspaces; ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
+    console.log(`preflight: no CI plan for a build that names its workspaces; ${await scanFolders(root, folders)} named directories scanned`);
     return code;
   }
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");

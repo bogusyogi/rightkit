@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { planningWorkflow } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
-export const SCAN_TOOLS_ACTION = "taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283";
+export const SCAN_TOOLS_ACTION = "taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02";
 export const SCAN_TOOLS = "cargo-deny@0.20.2";
 const SCAN_COMMANDS = [/cargo-deny [^\n]*--config deny\.toml --locked check/, /^pnpm audit$/, /^actionlint$/, /xargs -0 shellcheck /];
 export const ACTIONLINT_ENV = { ACTIONLINT_VERSION: "1.7.12", ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" };
