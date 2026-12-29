@@ -73,15 +73,15 @@ pub fn spawn(
     }
     #[cfg(windows)]
     {
-        return windows_backend::spawn(spec, size, program, argv, proof, sandbox_tier, &removed);
+        windows_backend::spawn(spec, size, program, argv, proof, sandbox_tier, &removed)
     }
     #[cfg(target_os = "linux")]
     {
-        return linux_backend::spawn(spec, size, program, argv, proof, sandbox_tier, &removed);
+        linux_backend::spawn(spec, size, program, argv, proof, sandbox_tier, &removed)
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
-        return spawn_portable(spec, size, program, argv, proof, &removed);
+        spawn_portable(spec, size, program, argv, proof, &removed)
     }
     #[cfg(not(any(unix, windows)))]
     Err(EffectExecutionError::InvalidRequest {

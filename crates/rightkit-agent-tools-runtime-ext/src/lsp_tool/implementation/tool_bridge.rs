@@ -283,7 +283,7 @@ pub async fn diagnostics(args: Value, ctx: &ToolContext) -> ToolResult {
                         &d.uri,
                         d.start.line + 1,
                         d.start.character,
-                        &d.severity,
+                        d.severity,
                         &d.message
                     ))
                     .collect::<Vec<_>>()

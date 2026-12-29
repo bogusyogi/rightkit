@@ -37,12 +37,12 @@ pub mod repl_tool;
 #[cfg(feature = "host")]
 pub mod shell;
 
+pub(crate) use rightkit_agent_tool_spi::host_names;
 pub use rightkit_agent_tool_spi::{
     async_inbox, browser_store, capability, cloud_config, cloud_endpoint, context,
     deferred_resolution, effect_receipt_store, file_service, lock_recover, observed_version,
     output_compaction, path_access, task_model, tool_options, tool_trait, visible_subagent_window,
 };
-pub(crate) use rightkit_agent_tool_spi::{durable_write, host_names, http_client, lsp_notify};
 #[cfg(feature = "host")]
 pub use rightkit_agent_tool_spi::{
     no_window, process_resource_authority, sandbox, shell_model, shell_options,

@@ -221,7 +221,6 @@ async fn run_git(
         .await
         .map(|output| ManagedGitOutput {
             status: output.status.success(),
-            stdout: output.stdout,
             stderr: output.stderr,
         })
         .map_err(|error| format!("{surface}: failed to run git: {error}"))
@@ -254,7 +253,7 @@ async fn run_git(
         .map_err(|error| format!("{surface}: failed to run git: {error}"))?;
     let mut stdout = child.take_stdout();
     let mut stderr = child.take_stderr();
-    let (status, out, err) = tokio::join!(
+    let (status, _, err) = tokio::join!(
         child.wait(),
         async {
             let mut bytes = Vec::new();
@@ -273,7 +272,6 @@ async fn run_git(
     );
     Ok(ManagedGitOutput {
         status: status.map_err(|error| format!("{surface}: git wait failed: {error}"))? == 0,
-        stdout: out,
         stderr: err,
     })
 }
@@ -281,14 +279,12 @@ async fn run_git(
 #[cfg(feature = "host")]
 struct ManagedGitOutput {
     status: bool,
-    stdout: Vec<u8>,
     stderr: Vec<u8>,
 }
 
 #[cfg(not(feature = "host"))]
 struct ManagedGitOutput {
     status: bool,
-    stdout: Vec<u8>,
     stderr: Vec<u8>,
 }
 

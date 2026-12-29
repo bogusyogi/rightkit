@@ -366,10 +366,7 @@ impl ScheduleCronTool {
                     return ToolResult::error("mode must be agent or scriptOnly");
                 }
                 let max_runtime_seconds = args["max_runtime_seconds"].as_u64().filter(|v| *v > 0);
-                let id = format!(
-                    "schedule_{}",
-                    uuid::Uuid::new_v4().to_string()[0..8].to_string()
-                );
+                let id = format!("schedule_{}", &uuid::Uuid::new_v4().to_string()[0..8]);
                 let entry = ScheduleEntry {
                     id: id.clone(),
                     cron_expr: encoded_expr,

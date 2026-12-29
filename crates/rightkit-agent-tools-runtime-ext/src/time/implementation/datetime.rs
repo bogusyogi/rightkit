@@ -179,7 +179,7 @@ pub fn utc_at(year: i64, month: u32, day: u32, secs_in_day: i64) -> i64 {
 /// Whether daylight time is in force at `unix`, plus a note when the rule is only an approximation.
 pub fn dst_in_force(def: &ZoneDef, unix: i64) -> (bool, Option<String>) {
     let year = rightkit_time::DateTime::from_unix(unix + def.std_secs, 0)
-        .map(|d| d.year as i64)
+        .map(|d| d.year)
         .unwrap_or(2026);
     let std = def.std_secs;
     let (active, valid_from, always_approx) = match def.rule {

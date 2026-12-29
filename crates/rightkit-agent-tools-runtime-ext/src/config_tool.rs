@@ -143,7 +143,7 @@ impl ConfigTool {
         let mut memory = lock_recover(&self.config, "config_tool.config");
         *memory = config;
 
-        ToolResult::ok(format!("Set config key '{}' to {}", key, value.to_string()))
+        ToolResult::ok(format!("Set config key '{}' to {}", key, value))
     }
 
     fn list_config(&self, ctx: &ToolContext) -> ToolResult {

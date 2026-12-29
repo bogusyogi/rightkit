@@ -60,6 +60,7 @@ pub(super) fn ceiling_for(worktree_path: &Path) -> std::ffi::OsString {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 fn git_reset_hard_command(worktree_path: &Path, target: Option<&str>) -> Result<()> {
     let tgt = target.unwrap_or("HEAD");
     let output = git_command()
@@ -81,6 +82,7 @@ fn git_reset_hard_command(worktree_path: &Path, target: Option<&str>) -> Result<
     Ok(())
 }
 
+#[cfg(test)]
 fn git_clean_fd(worktree_path: &Path, include_ignored: bool) -> Result<()> {
     let flags = if include_ignored { "-fdx" } else { "-fd" };
     let output = git_command()
@@ -99,24 +101,6 @@ fn git_clean_fd(worktree_path: &Path, include_ignored: bool) -> Result<()> {
         );
     }
     Ok(())
-}
-
-/// Resolve HEAD's commit SHA (seam: `git rev-parse HEAD` instead of donor's
-/// `gix`-based resolution; see module doc).
-fn get_head_commit(repo_path: &Path) -> Result<String> {
-    let output = git_command()
-        .current_dir(repo_path)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .context("failed to run git rev-parse HEAD")?;
-    if !output.status.success() {
-        anyhow::bail!(
-            "git rev-parse HEAD failed in {}: {}",
-            repo_path.display(),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// Copy a file (seam: plain `std::fs::copy`, not the donor's CoW reflink;

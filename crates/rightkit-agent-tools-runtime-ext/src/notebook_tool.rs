@@ -8,7 +8,7 @@ use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MAX_NOTEBOOK_CELL_SOURCE_BYTES: usize = 1024 * 1024;
 
@@ -280,7 +280,7 @@ fn is_mutation_operation(operation: Option<&str>) -> bool {
 
 fn authorize_notebook_mutation(
     _path_arg: &str,
-    path: &PathBuf,
+    path: &Path,
     ctx: &ToolContext,
 ) -> Result<(), String> {
     crate::durable_write::require_path_authorization(path, ctx)?;
@@ -307,7 +307,7 @@ fn authorize_notebook_mutation(
     }
 }
 
-fn authorize_notebook_read(path: &PathBuf, ctx: &ToolContext) -> Result<(), String> {
+fn authorize_notebook_read(path: &Path, ctx: &ToolContext) -> Result<(), String> {
     crate::read_file::enforce_path_deny(ctx, path, crate::read_file::PathAccess::Read)?;
     let policy_path = crate::read_file::policy_target_path(path, &ctx.workspace_root);
     let verdict = PermissionEngine::new().evaluate(
@@ -327,7 +327,7 @@ fn authorize_notebook_read(path: &PathBuf, ctx: &ToolContext) -> Result<(), Stri
     }
 }
 
-fn read_cell(path: &PathBuf, index: usize) -> ToolResult {
+fn read_cell(path: &Path, index: usize) -> ToolResult {
     let notebook = match load_notebook(path) {
         Ok(notebook) => notebook,
         Err(error) => return ToolResult::error(error),
@@ -375,7 +375,7 @@ fn read_cell(path: &PathBuf, index: usize) -> ToolResult {
     ))
 }
 
-fn edit_cell(path: &PathBuf, index: usize, source: &str, ctx: &ToolContext) -> ToolResult {
+fn edit_cell(path: &Path, index: usize, source: &str, ctx: &ToolContext) -> ToolResult {
     if let Err(error) = validate_source_size(source) {
         return ToolResult::error(error);
     }
@@ -410,7 +410,7 @@ fn edit_cell(path: &PathBuf, index: usize, source: &str, ctx: &ToolContext) -> T
 }
 
 fn insert_cell(
-    path: &PathBuf,
+    path: &Path,
     index: usize,
     kind: &str,
     source: &str,
@@ -468,7 +468,7 @@ fn insert_cell(
     }
 }
 
-fn delete_cell(path: &PathBuf, index: usize, ctx: &ToolContext) -> ToolResult {
+fn delete_cell(path: &Path, index: usize, ctx: &ToolContext) -> ToolResult {
     if let Err(error) = ctx.file_service.record_read(path, true) {
         return ToolResult::error(error);
     }
@@ -498,7 +498,7 @@ fn delete_cell(path: &PathBuf, index: usize, ctx: &ToolContext) -> ToolResult {
     }
 }
 
-fn load_notebook(path: &PathBuf) -> Result<Value, String> {
+fn load_notebook(path: &Path) -> Result<Value, String> {
     let bytes = crate::read_file::read_bounded_bytes(
         path,
         crate::read_file::MAX_NOTEBOOK_BYTES,
@@ -534,7 +534,7 @@ fn validate_source_size(source: &str) -> Result<(), String> {
     }
 }
 
-fn write_notebook(path: &PathBuf, notebook: &Value, ctx: &ToolContext) -> Result<(), String> {
+fn write_notebook(path: &Path, notebook: &Value, ctx: &ToolContext) -> Result<(), String> {
     let encoded = serde_json::to_vec_pretty(notebook)
         .map_err(|error| format!("Failed to serialize notebook: {error}"))?;
     if encoded.len() > crate::read_file::MAX_NOTEBOOK_BYTES {

@@ -3,7 +3,7 @@
 mod tool_search {
     use crate::registry::{ModelToolInterface, ToolRegistry};
     use crate::tool_search::*;
-    use crate::{Tool, ToolContext};
+    use crate::ToolContext;
     use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
     use serde_json::{json, Value};
     use tempfile::tempdir;
@@ -75,8 +75,7 @@ mod tool_search {
 #[cfg(feature = "host")]
 mod media_tools {
     use crate::media_tools::*;
-    use crate::registry::{ModelToolInterface, ToolRegistry};
-    use crate::Tool;
+    use crate::registry::ToolRegistry;
 
     #[test]
     fn media_tool_is_excluded_when_not_in_allow_list() {

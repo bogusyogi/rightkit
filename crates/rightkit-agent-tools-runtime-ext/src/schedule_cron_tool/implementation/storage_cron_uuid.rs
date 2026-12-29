@@ -38,6 +38,7 @@ pub mod uuid {
             Uuid(format!("{:08x}-{:04x}", nanos, nanos >> 16))
         }
 
+        #[allow(clippy::inherent_to_string)]
         pub fn to_string(&self) -> String {
             self.0.clone()
         }
