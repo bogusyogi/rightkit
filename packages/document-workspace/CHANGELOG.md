@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- Fixed: mirror file-backed drafts into SQLite `view_meta` via `saveViewState` (serialized per path) and flush pending debounced drafts in `flushViewMeta` so unsaved edits survive an abrupt Windows WebView2 stop inside Chromium's ~5 s `localStorage` flush window without losing saved scroll/page state or resurrecting cleared drafts.
+
 ## 0.4.5
 
 - Fixed: a PDF shows the same spot after its scale changes. A reopened PDF could show an earlier page than the saved one, when fit-to-width came after the saved page was restored, and a zoom or a window resize moved the reader to another page.

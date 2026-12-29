@@ -24,7 +24,7 @@ import { recordRecent, type FileEntry } from "../state/library.js";
 import type { DocumentTabs } from "./useDocumentTabs.js";
 import { clearImageEditSnapshot } from "@rightkit/media-ui";
 import { discardDocxExports } from "@rightkit/docx-editor/documents/docx/docxExports";
-import { readFileDraft, clearFileDraft, keepDraftBase, noteReload } from "./documentDrafts.js";
+import { resolveFileDraft, clearFileDraft, keepDraftBase, noteReload } from "./documentDrafts.js";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { logError, logEvent, logPerf } from "@rightkit/document-core/state/diagnostics";
 import { hostAppName } from "../appName.js";
@@ -153,11 +153,28 @@ export function useDocumentLoader({
           discardDocxExports(path);
           clearImageEditSnapshot(path);
         }
+        // HTML always opens in Interactive; Markdown always opens in Preview. Source is a within-session
+        // drawer toggle, NOT a sticky per-file default — so neither format restores a persisted source/
+        // split view (you always land on the rendered view; hit the switch for source).
+        // Seed view state refs BEFORE draft resolution so clearFileDraft preserves saved scroll/page
+        // metadata in SQLite and never gets overwritten afterward by stale loaded.viewMeta.
+        const defaultView = loaded.format === "html" ? "interactive" : "preview";
+        const restoredView =
+          loaded.format === "html"
+            ? "interactive"
+            : isMarkdownFormat(loaded.format)
+              ? "preview"
+              : loaded.lastView;
+        setViews((v) => ({ ...v, [path]: v[path] ?? restoredView ?? defaultView }));
+        viewsRef.current[path] = viewsRef.current[path] ?? restoredView ?? defaultView;
+        viewMetaRef.current[path] = loaded.viewMeta ? { ...loaded.viewMeta } : {};
         // Notepad-style restore for file-backed text (txt, md, mdx, html — the formats whose edits are
         // drafted in useDocumentCreation). Unsaved edits from the last session come back as edits. If
         // the file changed on disk meanwhile, the user picks a version in the conflict dialog; until
         // then the source hash is one no file has, so a save cannot replace the newer file unasked.
-        const draft = capabilitiesFor(loaded.format).canReplace ? readFileDraft(path) : null;
+        const draft = capabilitiesFor(loaded.format).canReplace
+          ? resolveFileDraft(path, loaded.viewMeta)
+          : null;
         const restored = draft && draft.text !== loaded.content ? draft : null;
         const staleDraft = restored !== null && restored.base !== loaded.content;
         if (staleDraft) loaded.sourceSha256 = "stale-draft";
@@ -179,19 +196,6 @@ export function useDocumentLoader({
             setConflict(path);
           }
         } else if (draft) clearFileDraft(path);
-        // HTML always opens in Interactive; Markdown always opens in Preview. Source is a within-session
-        // drawer toggle, NOT a sticky per-file default — so neither format restores a persisted source/
-        // split view (you always land on the rendered view; hit the switch for source).
-        const defaultView = loaded.format === "html" ? "interactive" : "preview";
-        const restoredView =
-          loaded.format === "html"
-            ? "interactive"
-            : isMarkdownFormat(loaded.format)
-              ? "preview"
-              : loaded.lastView;
-        setViews((v) => ({ ...v, [path]: v[path] ?? restoredView ?? defaultView }));
-        viewsRef.current[path] = viewsRef.current[path] ?? restoredView ?? defaultView;
-        viewMetaRef.current[path] = loaded.viewMeta ?? {};
         // Prefetch the renderer's lazy chunk so the FIRST tab activation (after this background
         // open) doesn't pay a 200–1000ms Suspense fallback. Each chunk is small (HTML pulls in
         // CodeMirror via TxtEditor for its source drawer; MD pulls in remark/unified), so warming

@@ -2,7 +2,18 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { saveViewState } from "../state/library.js";
 import { isUntitled, type LoadedDocument, type ViewMeta, type ViewMode } from "@rightkit/document-core/documents/types";
 import { resolveDocumentDrafts } from "./draftResolution.js";
+import {
+  flushDraft,
+  flushDrafts,
+  registerFileDraftDurability,
+  type StampedFileDraft,
+} from "./documentDrafts.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
+
+type StoredViewMeta = ViewMeta & {
+  fileDraft?: StampedFileDraft;
+  draftClearedAt?: number;
+};
 
 /** The longest a flush waits for the backend to answer. */
 const FLUSH_LIMIT_MS = 1000;
@@ -28,37 +39,78 @@ export function useViewState(
   const pendingSaveRef = useRef<{ path: string; timer: ReturnType<typeof setTimeout> } | null>(
     null,
   );
-  const inFlightSavesRef = useRef<Set<Promise<void>>>(new Set());
+  // Serialize saveViewState calls per path so blocking() Rust thread-pool writes cannot commit out
+  // of order (e.g. a flush persist finishing after a subsequent clear on save/discard). Snapshots
+  // are captured synchronously at queue time so dropViewState deleting viewMetaRef[path] cannot
+  // clobber a queued clear/scroll commit.
+  const inFlightByPathRef = useRef<Map<string, Promise<void>>>(new Map());
+  const queuedByPathRef = useRef<Map<string, { mode: ViewMode; meta: ViewMeta | undefined }>>(
+    new Map(),
+  );
 
   const commitViewMeta = useCallback((path: string): Promise<void> => {
     const mode = viewsRef.current[path] ?? "preview";
-    const meta = viewMetaRef.current[path];
-    let pending: Promise<void>;
-    try {
-      pending = Promise.resolve(saveViewState(path, mode, meta)).catch(() => {});
-    } catch {
-      pending = Promise.resolve();
+    const currentMeta = viewMetaRef.current[path];
+    const snapshot = {
+      mode,
+      meta: currentMeta ? ({ ...currentMeta } as ViewMeta) : undefined,
+    };
+
+    const existing = inFlightByPathRef.current.get(path);
+    if (existing) {
+      queuedByPathRef.current.set(path, snapshot);
+      return existing;
     }
-    inFlightSavesRef.current.add(pending);
-    void pending.finally(() => {
-      inFlightSavesRef.current.delete(pending);
-    });
-    return pending;
+
+    let chain!: Promise<void>;
+    const runChain = async (initial: { mode: ViewMode; meta: ViewMeta | undefined }) => {
+      let next: { mode: ViewMode; meta: ViewMeta | undefined } | undefined = initial;
+      try {
+        while (next) {
+          try {
+            await Promise.resolve(saveViewState(path, next.mode, next.meta));
+          } catch {
+            /* ignore */
+          }
+          next = queuedByPathRef.current.get(path);
+          if (next) queuedByPathRef.current.delete(path);
+        }
+      } finally {
+        // Delete synchronously before `chain` settles so a commit queued in the
+        // microtask immediately after `saveViewState` resolves never sees a stale
+        // in-flight entry and parks a snapshot after the loop has already exited.
+        if (inFlightByPathRef.current.get(path) === chain) {
+          inFlightByPathRef.current.delete(path);
+        }
+      }
+    };
+
+    chain = runChain(snapshot);
+    inFlightByPathRef.current.set(path, chain);
+    return chain;
   }, []);
 
   const flushViewMeta = useCallback(
     async (path?: string): Promise<void> => {
+      if (path === undefined) flushDrafts();
+      else flushDraft(path);
       const pending = pendingSaveRef.current;
       if (pending && (path === undefined || pending.path === path)) {
         clearTimeout(pending.timer);
         pendingSaveRef.current = null;
         void commitViewMeta(pending.path);
       }
-      if (inFlightSavesRef.current.size > 0) {
+      const targets =
+        path === undefined
+          ? [...inFlightByPathRef.current.values()]
+          : inFlightByPathRef.current.has(path)
+            ? [inFlightByPathRef.current.get(path) as Promise<void>]
+            : [];
+      if (targets.length > 0) {
         // The window's close waits for this: a save that never answers may not keep it open.
         let limit: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
-          Promise.allSettled([...inFlightSavesRef.current]),
+          Promise.allSettled(targets),
           new Promise<void>((resolve) => {
             limit = setTimeout(resolve, FLUSH_LIMIT_MS);
           }),
@@ -89,6 +141,37 @@ export function useViewState(
     },
     [commitViewMeta],
   );
+
+  // Mirror file-backed text drafts into SQLite `view_meta` immediately so edits survive an abrupt
+  // Windows WebView2 stop inside Chromium's ~5 s localStorage LevelDB flush window.
+  useLayoutEffect(() => {
+    return registerFileDraftDurability({
+      persist: (path, draft) => {
+        if (isUntitled(path)) return;
+        const current = (viewMetaRef.current[path] ?? {}) as StoredViewMeta;
+        const next: StoredViewMeta = { ...current, fileDraft: draft };
+        delete next.draftClearedAt;
+        viewMetaRef.current[path] = next;
+        if (pendingSaveRef.current?.path === path) {
+          clearTimeout(pendingSaveRef.current.timer);
+          pendingSaveRef.current = null;
+        }
+        void commitViewMeta(path);
+      },
+      clear: (path, clearedAt) => {
+        if (isUntitled(path)) return;
+        const current = (viewMetaRef.current[path] ?? {}) as StoredViewMeta;
+        const next: StoredViewMeta = { ...current, draftClearedAt: clearedAt };
+        delete next.fileDraft;
+        viewMetaRef.current[path] = next;
+        if (pendingSaveRef.current?.path === path) {
+          clearTimeout(pendingSaveRef.current.timer);
+          pendingSaveRef.current = null;
+        }
+        void commitViewMeta(path);
+      },
+    });
+  }, [commitViewMeta]);
 
   useEffect(() => {
     const onPageHide = () => {
@@ -125,15 +208,18 @@ export function useViewState(
     drafts: ReturnType<BlockDraftRegistry["snapshotModified"]>;
   } | null>(null);
 
-  const applyViewFor = useCallback(async (path: string, next: ViewMode) => {
-    setViews((v) => ({ ...v, [path]: next }));
-    viewsRef.current[path] = next;
-    if (pendingSaveRef.current?.path === path) {
-      clearTimeout(pendingSaveRef.current.timer);
-      pendingSaveRef.current = null;
-    }
-    if (!isUntitled(path)) await saveViewState(path, next, viewMetaRef.current[path]);
-  }, []);
+  const applyViewFor = useCallback(
+    async (path: string, next: ViewMode) => {
+      setViews((v) => ({ ...v, [path]: next }));
+      viewsRef.current[path] = next;
+      if (pendingSaveRef.current?.path === path) {
+        clearTimeout(pendingSaveRef.current.timer);
+        pendingSaveRef.current = null;
+      }
+      if (!isUntitled(path)) await commitViewMeta(path);
+    },
+    [commitViewMeta],
+  );
 
   // requestViewChange is handed to every live DocumentRouter, whose memo comparator checks it by
   // identity. Read the active path + draft registry through refs so the callback stays stable across
