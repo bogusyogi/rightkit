@@ -10,7 +10,7 @@ import {
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { ViewMeta } from "@rightkit/document-core/documents/types";
-import type { OutlineNode, Size } from "./pdfShared.js";
+import { clampScale, type OutlineNode, type Size } from "./pdfShared.js";
 import { acquireResource } from "@rightkit/document-core/app/resourceCensus";
 import {
   defaultPdfLoadMode,
@@ -18,6 +18,26 @@ import {
   type PreparedPdfLoading,
 } from "./pdfBenchTransport.js";
 import { pdfWasmUrl } from "@rightkit/pdf-ui";
+
+/**
+ * Derive initial rotation, fit mode, and scale from a persisted ViewMeta. Preserving `view.scale`
+ * alongside `view.fit` lets slots mount directly at the saved zoom instead of jumping `1 -> fit`
+ * on reopen while `usePdfFit` still adjusts if the window size changed.
+ */
+export function resolveInitialPdfView(view: ViewMeta | undefined): {
+  rotation: number;
+  fitMode: "width" | "page" | null | undefined;
+  scale: number | undefined;
+} {
+  const rotation = (((view?.rotation ?? 0) % 360) + 360) % 360;
+  const scale =
+    typeof view?.scale === "number" && Number.isFinite(view.scale) && view.scale > 0
+      ? clampScale(view.scale)
+      : undefined;
+  if (view?.fit) return { rotation, fitMode: view.fit, scale };
+  if (scale !== undefined) return { rotation, fitMode: null, scale };
+  return { rotation, fitMode: undefined, scale: undefined };
+}
 
 interface UsePdfDocumentLoaderArgs {
   documentPath: string;
@@ -211,13 +231,10 @@ export function usePdfDocumentLoader({
         const v = first.getViewport({ scale: 1 });
         if (!cancelled && !finalized) {
           setBase({ w: v.width, h: v.height });
-          const view = initialViewRef.current;
-          setRotation((((view?.rotation ?? 0) % 360) + 360) % 360);
-          if (view?.fit) setFitMode(view.fit);
-          else if (view?.scale) {
-            setScale(view.scale);
-            setFitMode(null);
-          }
+          const initial = resolveInitialPdfView(initialViewRef.current);
+          setRotation(initial.rotation);
+          if (initial.scale !== undefined) setScale(initial.scale);
+          if (initial.fitMode !== undefined) setFitMode(initial.fitMode);
         }
       })
       .catch((e) => {
