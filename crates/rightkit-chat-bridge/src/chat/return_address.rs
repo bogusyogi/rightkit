@@ -6,10 +6,14 @@
 //! address is refused with the reason, never matched to another chat. A message id already
 //! delivered is not delivered again.
 
+#[cfg(test)]
 use super::Caller;
+#[cfg(test)]
 use super::random_hex;
+#[cfg(test)]
 use super::store::Store;
 pub use rightkit_chat_bridge_adapters::chat::return_address::*;
+#[cfg(test)]
 use std::time::Duration;
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ fn store(name: &str) -> (std::path::PathBuf, Store) {
 }
 
 fn message(id: &str, notify: bool) -> Envelope {
-    let mut env = store::read_fault_tests::message();
+    let mut env = store::read_fault_fixtures::message();
     env.id = id.to_string();
     env.notify = notify;
     env

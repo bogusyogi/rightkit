@@ -38,7 +38,6 @@
 
 use deliver_codex::DiscoveryError;
 pub use rightkit_chat_bridge_core::chat::*;
-use serde::Serialize;
 use serde_json::json;
 use std::time::Duration;
 
@@ -302,15 +301,14 @@ thread_local! {
 /// that computer gives up on at `links::REMOTE_TIMEOUT`, so it ends with room for ssh to start.
 pub const HUB_VERDICT_WAIT: Duration = Duration::from_secs(15);
 
-pub const _: () =
-    assert!(HUB_VERDICT_WAIT.as_millis() + 5_000 <= links::REMOTE_TIMEOUT.as_millis());
+const _: () = assert!(HUB_VERDICT_WAIT.as_millis() + 5_000 <= links::REMOTE_TIMEOUT.as_millis());
 
 /// How long one chat of a group send waits for its verdict once the hub has the message; past it
 /// the message is reported `queued` and its receipt comes later. One slow chat then never holds
 /// the sender (a 12-chat send took over 4 minutes).
 pub const GROUP_VERDICT_WAIT: Duration = Duration::from_secs(3);
 
-pub const _: () = assert!(GROUP_VERDICT_WAIT.as_millis() < HUB_VERDICT_WAIT.as_millis());
+const _: () = assert!(GROUP_VERDICT_WAIT.as_millis() < HUB_VERDICT_WAIT.as_millis());
 
 /// The listings a group send resolves every pick against (`resolve_target_routed`): each linked
 /// computer is asked once for the whole send, not once per pick (12 picks took 12 s), and the
@@ -570,6 +568,12 @@ pub struct ScanBudget {
     pub left: usize,
 }
 
+impl Default for ScanBudget {
+    fn default() -> ScanBudget {
+        ScanBudget::new()
+    }
+}
+
 impl ScanBudget {
     pub fn new() -> ScanBudget {
         ScanBudget {
@@ -632,7 +636,7 @@ pub struct FileSendFailure {
 /// The most deliveries of one group send that run at once.
 pub const GROUP_SENDS_AT_ONCE: usize = 16;
 
-pub const _: () = assert!(GROUP_SENDS_AT_ONCE > 1 && GROUP_SENDS_AT_ONCE <= FANOUT_LIMIT);
+const _: () = assert!(GROUP_SENDS_AT_ONCE > 1 && GROUP_SENDS_AT_ONCE <= FANOUT_LIMIT);
 
 /// How long a send waits at most for a chat here once the hub has the message, and the sender's
 /// harness and stamp when the caller already read them for the whole send (`None` reads them
@@ -751,8 +755,7 @@ pub const ENVELOPE_MAX_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 /// room for ssh to start and answer.
 pub const HUB_RECEIVE_WAIT: Duration = REPEAT_WAIT.saturating_add(roster::LOOKUP_WAIT);
 
-pub const _: () =
-    assert!(HUB_RECEIVE_WAIT.as_millis() + 5_000 <= links::REMOTE_TIMEOUT.as_millis());
+const _: () = assert!(HUB_RECEIVE_WAIT.as_millis() + 5_000 <= links::REMOTE_TIMEOUT.as_millis());
 
 /// How long a repeat of an id waits in all, over both of its waits (`settled_delivery`), for the
 /// first delivery of that id, still running, to finish. The repeat that matters most is
@@ -765,7 +768,7 @@ pub const _: () =
 /// ends `request_failed` at 30 s and the ssh retry then gets the definite answer.
 pub const REPEAT_WAIT: Duration = Duration::from_secs(50);
 
-pub const _: () = assert!(REPEAT_WAIT.as_millis() + 5_000 <= links::REMOTE_TIMEOUT.as_millis());
+const _: () = assert!(REPEAT_WAIT.as_millis() + 5_000 <= links::REMOTE_TIMEOUT.as_millis());
 
 pub const REPEAT_POLL: Duration = Duration::from_millis(250);
 

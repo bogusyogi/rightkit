@@ -10,6 +10,7 @@
 
 use super::Identity;
 use super::Store;
+#[cfg(test)]
 use super::calls::Authority;
 use super::calls::CallAdapter;
 use super::calls::CallRecord;
@@ -24,6 +25,7 @@ use super::return_address::Scope;
 use super::roster::LocalSession;
 use super::roster::Peer;
 pub use rightkit_chat_bridge_adapters::chat::call_adapters::*;
+#[cfg(test)]
 use std::path::PathBuf;
 
 /// Carries calls from this computer.

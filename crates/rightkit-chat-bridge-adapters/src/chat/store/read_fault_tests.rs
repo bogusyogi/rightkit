@@ -1,25 +1,5 @@
+use super::read_fault_fixtures::{Scratch, abandoned, message};
 use super::*;
-use crate::chat::envelope::Sender;
-use crate::chat::envelope::Target;
-
-/// A store in a temporary folder of its own, removed on drop (after a failure too).
-pub(in crate::chat) struct Scratch(PathBuf);
-
-impl Scratch {
-    pub(in crate::chat) fn new(name: &str) -> (Scratch, Store) {
-        let dir = std::env::temp_dir().join(format!("chat-reads-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("chat")).expect("temp store");
-        let store = Store::new(&dir);
-        (Scratch(dir), store)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn the_users_words_are_stamped_only_after_the_owner_turns_it_on() {
@@ -55,39 +35,6 @@ fn a_damaged_delivery_record_refuses_a_delivery_instead_of_forgetting_it() {
 /// A folder where the file belongs: reading it fails, and not as "not found".
 fn unreadable(path: &Path) {
     fs::create_dir_all(path).expect("folder in place of the file");
-}
-
-pub(in crate::chat) fn message() -> Envelope {
-    Envelope::new(
-        Sender {
-            device: "there".to_string(),
-            session: "s-1".to_string(),
-            name: "chat on there".to_string(),
-            harness: String::new(),
-            device_id: String::new(),
-        },
-        Target {
-            device: "here".to_string(),
-            session: "s-2".to_string(),
-        },
-        "hello",
-    )
-    .expect("envelope")
-}
-
-/// Leave `env` in the record of chat `s-2` as in progress in a process that is gone.
-pub(in crate::chat) fn abandoned(store: &Store, env: &Envelope) {
-    assert_eq!(
-        store.begin_delivery("s-2", env).expect("claim"),
-        Delivery::New
-    );
-    // No process has this pid.
-    let path = store.delivered_path("s-2");
-    let text = fs::read_to_string(&path).expect("record").replace(
-        &format!("\"pid\":{}", std::process::id()),
-        "\"pid\":2147483646",
-    );
-    fs::write(&path, text).expect("record");
 }
 
 #[test]

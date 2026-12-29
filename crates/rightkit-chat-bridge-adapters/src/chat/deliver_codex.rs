@@ -94,12 +94,8 @@ use super::codex_hook;
 use super::deliver_claude::shim;
 use super::store::Store;
 pub use rightkit_chat_bridge_core::chat::deliver_codex::*;
-use serde_json::Value;
 use std::path::PathBuf;
-use std::time::Duration;
 use std::time::Instant;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 /// Delivery through the Codex desktop app's own IPC socket (`~/.codex/ipc/ipc.sock`), ported
 /// from the Codex TUI's IDE-context client (codex-rs `tui/src/ide_context/ipc.rs`, tag
@@ -135,7 +131,7 @@ pub mod app_ipc {
     // A message from another computer arrives over ssh (`links::run`, which gives up at
     // `REMOTE_TIMEOUT`). This route and the slowest route after it must both end inside that, or the
     // sender sees a timeout for a message that was in fact delivered or is still being sent.
-    pub const _: () = assert!(
+    const _: () = assert!(
         DISCOVERY_BUDGET.as_millis() + START_TURN_BUDGET.as_millis() + FALLBACK_RESERVE.as_millis()
             < crate::chat::links::REMOTE_TIMEOUT.as_millis()
     );

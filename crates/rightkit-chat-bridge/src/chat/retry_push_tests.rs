@@ -1,6 +1,6 @@
-use super::store::read_fault_tests::Scratch;
-use super::store::read_fault_tests::abandoned;
-use super::store::read_fault_tests::message;
+use super::store::read_fault_fixtures::Scratch;
+use super::store::read_fault_fixtures::abandoned;
+use super::store::read_fault_fixtures::message;
 use super::*;
 
 #[test]

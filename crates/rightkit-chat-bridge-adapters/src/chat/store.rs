@@ -12,12 +12,20 @@
 //! stolen and the lock file is never deleted. Folders are created 0o700 and files 0o600 on unix, files are opened
 //! without following links, and on Windows a link or reparse point is refused.
 
+#[cfg(test)]
 use super::envelope::Envelope;
+#[cfg(test)]
 use super::envelope::now_ms;
 pub use rightkit_chat_bridge_core::chat::store::*;
+#[cfg(test)]
 use std::fs;
+#[cfg(test)]
 use std::path::Path;
+#[cfg(test)]
 use std::path::PathBuf;
 
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod read_fault_fixtures;
 #[cfg(test)]
-pub(in crate::chat) mod read_fault_tests;
+mod read_fault_tests;

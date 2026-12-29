@@ -16,6 +16,7 @@
 //! token` (observed with agy 1.5.20 on the Dell, bogusyogi/pulse#729).
 
 pub use rightkit_chat_bridge_core::chat::antigravity::*;
+#[cfg(test)]
 use rightkit_db::DbOptions;
 
 #[cfg(test)]

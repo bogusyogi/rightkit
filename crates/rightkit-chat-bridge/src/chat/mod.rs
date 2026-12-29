@@ -37,7 +37,6 @@
 //! return `Refused` (`"Chat is off on <device>"`) and keep no inbox copy.
 
 pub use rightkit_chat_bridge_adapters::chat::*;
-use serde::Serialize;
 use serde_json::json;
 use std::time::Duration;
 

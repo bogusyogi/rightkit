@@ -19,7 +19,9 @@ use super::deliver_codex::terminal_session_threads;
 use super::store::Store;
 pub use rightkit_chat_bridge_core::chat::roster::*;
 use serde_json::Value;
+#[cfg(test)]
 use std::path::PathBuf;
+#[cfg(test)]
 use std::sync::Mutex;
 use std::time::Duration;
 use std::time::Instant;
@@ -383,20 +385,24 @@ pub fn local_sessions_with_terminal(store: &Store) -> Vec<LocalSession> {
     sessions
 }
 
+/// The roster tests that set the Desktop memo or the lookup count run one at a time, and so does a
+/// test elsewhere whose work runs a real roster sweep over the same process-wide memo.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod lock_fixtures {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    pub fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
 #[cfg(test)]
-pub(super) mod lock_tests {
+mod lock_tests {
     use super::*;
     use std::sync::mpsc;
 
-    /// The tests here that set the Desktop memo or the lookup count, one at a time. A test
-    /// elsewhere in the unit binary whose work runs a real roster sweep (`local_sessions`, which
-    /// walks the folders over the same process-wide memo) takes this guard too, so the sweep
-    /// never runs while one of these tests has the memo swapped for its own.
-    static SERIAL: Mutex<()> = Mutex::new(());
-
-    pub(in crate::chat) fn serial() -> std::sync::MutexGuard<'static, ()> {
-        SERIAL.lock().unwrap_or_else(|p| p.into_inner())
-    }
+    use super::lock_fixtures::serial;
 
     fn record(cli: &str) -> DesktopRecord {
         DesktopRecord {

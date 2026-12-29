@@ -2193,7 +2193,7 @@ pub(super) mod test_lane {
 #[cfg(test)]
 mod reply_receipt_tests {
     use super::{reply_settled, retry_outbound};
-    use crate::chat::store::read_fault_tests::{Scratch, message};
+    use crate::chat::store::read_fault_fixtures::{Scratch, message};
 
     #[test]
     fn a_queued_reply_stays_until_it_is_a_day_old() {

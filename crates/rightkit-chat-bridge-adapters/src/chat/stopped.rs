@@ -184,7 +184,7 @@ mod tests {
     const HOUR: u64 = 3_600_000;
 
     fn post(id: &str) -> Envelope {
-        let mut env = store::read_fault_tests::message();
+        let mut env = store::read_fault_fixtures::message();
         env.id = id.to_string();
         env.to.session = CHAT.to_string();
         env
