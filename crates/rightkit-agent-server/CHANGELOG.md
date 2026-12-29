@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.2
+## 0.6.3
 
 - Host options, store writes, session leases, project binding, model policy and terminal status state now live in `rightkit-agent-server-contract`; public paths are unchanged.
 
