@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12
+
+- Fixed a Windows idle CPU loop when a hidden layered overlay was excluded from capture before its first frame. Capture protection stays enabled.
+
 ## 0.1.11
 
 - Added opt-in `offscreen-qa` for dedicated test binaries. Layered windows still render without showing, taking focus or reasserting topmost placement.
