@@ -698,7 +698,7 @@ fn child_dies_when_the_parent_is_sigkilled() {
     let mut parent = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "sigkill_parent_helper",
+            "cli::sigkill_parent_helper",
             "--nocapture",
             "--test-threads=1",
         ])
