@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rightkit_mpv::{Control, EmbeddedConfig, EmbeddedMpv, Source, Status};
+use rightkit_mpv::{Control, EmbeddedConfig, EmbeddedMpv, Source, Status, SubtitleStyle};
 
 /// Half a second of silence, as 8 kHz mono WAV.
 fn silence() -> Vec<u8> {
@@ -60,5 +60,64 @@ fn a_file_plays_pauses_and_ends() {
     assert_eq!(until(&player, |s| s == Status::Paused), Status::Paused);
     player.control(Control::Resume).expect("resumed");
     assert_eq!(until(&player, |s| s == Status::Ended), Status::Ended);
+    player.stop();
+}
+
+#[test]
+#[ignore = "needs a libmpv: set RIGHTKIT_LIBMPV"]
+fn external_subtitle_loads_and_reports_delay() {
+    let library = PathBuf::from(std::env::var_os("RIGHTKIT_LIBMPV").expect("RIGHTKIT_LIBMPV"));
+    let directory = tempfile::tempdir().expect("a directory");
+    let audio = directory.path().join("silence.wav");
+    let srt = directory.path().join("sample.srt");
+    std::fs::write(&audio, silence()).expect("the audio file is written");
+    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,400\nHello\n").expect("the srt is written");
+
+    let player = EmbeddedMpv::start(
+        EmbeddedConfig {
+            library,
+            view: None,
+        },
+        |_| {},
+    )
+    .expect("the player starts");
+    player.control(Control::Volume(0.0)).expect("muted");
+    player.load(&Source::File(audio), None).expect("loaded");
+    assert_eq!(
+        until(&player, |s| s == Status::Playing || s == Status::Ended),
+        Status::Playing
+    );
+    player
+        .control(Control::AddSubtitle {
+            source: Source::File(srt),
+            title: Some("English".into()),
+            lang: Some("eng".into()),
+        })
+        .expect("subtitle added");
+    player
+        .control(Control::SubtitleStyle(SubtitleStyle::TranslucentBox))
+        .expect("subtitle style");
+    player
+        .control(Control::SubtitleDelay(1.5))
+        .expect("subtitle delay");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let s = player.state();
+        if s.subtitle_tracks.iter().any(|t| t.external) && (s.sub_delay - 1.5).abs() < 0.01 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let state = player.state();
+    assert!(
+        state.subtitle_tracks.iter().any(|t| t.external),
+        "external subtitle track was not reported in PlayerState"
+    );
+    assert!(
+        (state.sub_delay - 1.5).abs() < 0.01,
+        "expected sub_delay ~1.5, got {}",
+        state.sub_delay
+    );
     player.stop();
 }

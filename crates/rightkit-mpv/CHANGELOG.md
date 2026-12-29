@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking: `Control`, `SubtitleStyle`, and `PlayerState` are now `#[non_exhaustive]`; `Control` no longer derives `Copy`; `PlayerState` adds `sub_delay: f64`.
+- Typed subtitle controls: `Control::AddSubtitle` (validated `Source`, bounded/control-free `title` and `lang` as separate IPC items; call off the UI thread for remote `https://` URLs), `Control::SubtitleDelay` (`-60..=60` s), `Control::SubtitleScale` (`0.5..=2.5`), `Control::SubtitlePos` (`50..=100`), and `Control::SubtitleStyle` (`DropShadow`, `TranslucentBox`, `HighContrastBox`, setting `sub-border-style`, `sub-back-color`, `sub-outline-size`, and `sub-shadow-offset` together; ASS subtitles keep their own style by default).
+- Observe `sub-delay` in `PlayerState::sub_delay`.
+
 ## 0.2.0
 
 - `libmpv` feature: `EmbeddedMpv` runs mpv inside the app through a libmpv loaded at run time, with the same typed
