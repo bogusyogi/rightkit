@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- The public registry and access methods now use rightkit-agent-gateway 0.5 types.
+
 ## 0.3.0
 - **Breaking:** `DraftFailure::Unimplemented` (reason `internal`) is what the default `forward`, `modify` and `fetch_attachment` return, instead of `no_credentials`. Not compiled.
 
