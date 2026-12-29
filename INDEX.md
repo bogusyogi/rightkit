@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (309)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -42,6 +42,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-gateway` | crates.io | 0.5.0 | 0.4.1 | not yet published | agent-gateway | Core of a local agent gateway, with no product verbs: agent registry (hashed pairing keys, levels, scopes, revoke), the gate's ordered checks over a static method table, one audit row per call, the door a call came by, stable refusal codes, untrusted-content wrapping and secret redaction. |
 | `rightkit-agent-host-traits` | crates.io | 0.1.3 | 0.1.3 | ok | agent-host-traits | Host traits for agent runtimes: a skill catalog the host implements and installs, so RightKit agent crates never load skills themselves. |
 | `rightkit-agent-learning` | crates.io | 0.2.1 | 0.2.0 | not yet published | post-session-agent-learning | Post-session learning for a coding agent (CodeRight): proposal extraction, evaluation and promotion, instincts, regression detection, evaluation-gated workflow proposals and skill optimisation. |
+| `rightkit-agent-llm-providers` | crates.io | 0.1.0 | none recorded | never published |  | Request, response, error and price types of rightkit-llm, plus an opt-in OpenAI-compatible provider protocol for agent hosts. |
+| `rightkit-agent-llm-router` | crates.io | 0.1.0 | none recorded | never published |  | Agent-host LLM adapters: Anthropic client, subscription sign-in, credential broker, model registry and route selection. |
 | `rightkit-agent-local-models` | crates.io | 0.1.8 | 0.1.8 | ok | agent-local-models | Local model primitives for an agent host: hardware report, runtime detection, local model catalog and fit, provider route suggestion and a bounded local inference seam. |
 | `rightkit-agent-orchestration` | crates.io | 0.3.0 | 0.3.0 | ok | agent-orchestration | Agent orchestration runtime: plans, routes, tasks, budgets, grants, escalation, scheduling, delivery, inventories and platform layers |
 | `rightkit-agent-orchestration-handoff` | crates.io | 0.1.4 | 0.1.4 | ok | agent-orchestration-handoff | Agent handoff packets, continuity gate and live state |
@@ -182,7 +184,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-ledger` | private | 0.1.1 | none recorded | private | finance-ledger | Typed finance records (account, transaction, bill, budget, liability, holding) in minor units with currency, with namespace, person, book, scope, source, evidence, interval, status, provenance, verification and retention, and the read side of the ledger port: a host-built authentication context, per-verb exposure and minimised facts for a model. No transfer or trade operation exists. Pure logic and plain values; no storage, no network, no clock. |
 | `rightkit-library` | crates.io | 0.3.3 | 0.3.2 | not yet published | local-artifact-library | Local artifact library: SQLite-backed history/search index (files stay the source of truth) and a deterministic non-LLM enrichment pass (keywords, links, tags, segmentation). |
 | `rightkit-license` | crates.io | 0.3.7 | 0.3.7 | ok | licensing, right-suite-api | Right Suite license enforcement primitive — offline verification of server-signed Ed25519 entitlement tokens. The Rust (security) half of @rightkit/license. |
-| `rightkit-llm` | crates.io | 0.9.2 | 0.9.2 | ok | llm-providers | Brand-neutral BYOK LLM clients: Anthropic Messages and OpenAI-compatible chat, streaming, tool use, route failover with circuit breaker, pricing, and prompt-cache discipline, plus an opt-in provider for installed command-line assistants. |
+| `rightkit-llm` | crates.io | 0.9.3 | 0.9.2 | not yet published | llm-providers | Brand-neutral BYOK LLM clients: Anthropic Messages and OpenAI-compatible chat, streaming, tool use, route failover with circuit breaker, pricing, and prompt-cache discipline, plus an opt-in provider for installed command-line assistants. |
 | `rightkit-local-gen` | crates.io | 0.1.5 | 0.1.5 | ok | local-image-generation | Keyless local image generation: managed sd.cpp server runtime, memory modes, model profiles, durable job store and artifacts |
 | `rightkit-logs` | crates.io | 0.4.10 | 0.4.10 | ok | structured-logging | Privacy-safe local JSONL logging and diagnostics for Right Suite desktop apps. |
 | `rightkit-mail` | crates.io | 0.1.5 | 0.1.5 | ok | mail-client-core | Mail-domain building blocks: Gmail-style search query compiler, SQL predicates and keyset paging, rank fusion, anti-phishing trust heuristics, and remote-image safety checks with a tracker blocklist. |

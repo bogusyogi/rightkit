@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3
+
+- Split into `rightkit-agent-llm-providers` and `rightkit-agent-llm-router`; public paths and feature names are unchanged.
+
 ## 0.9.2
 
 - Fixed: `CacheBreakpointPlanner::plan_for` now preserves valid existing anchors and fills remaining slots up to `cap` from unselected eligible blocks, so sessions that start with short blocks or a partly full plan still acquire cache breakpoints as eligible blocks grow or are appended.
