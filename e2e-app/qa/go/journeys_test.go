@@ -3,9 +3,12 @@
 package rke2eqa
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -21,21 +24,58 @@ import (
 
 var suite *rightctl.Suite
 
-// Resolve only Gate's recorded outputs for this checkout. The launched dev
-// entry inherits the verified engine path through right-ctl.
-func input(ref string) (string, error) {
-	commit, err := exec.Command("git", "rev-parse", "HEAD").Output()
+// Gate drops .gate-inputs after a build. The supervised journey runs later.
+func fixtureInputs() (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	output := func(program string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, program, args...)
+		cmd.SysProcAttr = proc.PlainSysProcAttr()
+		cmd.WaitDelay = time.Second
+		return cmd.Output()
+	}
+	head, err := output("git", "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("resolve checkout commit: %w", err)
+		return nil, fmt.Errorf("resolve checkout commit: %w", err)
 	}
-	if runtime.GOOS == "windows" {
-		ref += ".exe" // Gate records an executable input with its platform name
-	}
-	r, err := gateoutput.ResolveInput(".", strings.TrimSpace(string(commit)), ref)
+	top, err := output("git", "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", fmt.Errorf("BLOCKED: resolve gate input %s: %w", ref, err)
+		return nil, fmt.Errorf("resolve checkout root: %w", err)
 	}
-	return r.Path, nil
+	commit := strings.TrimSpace(string(head))
+	root := strings.TrimRight(string(top), "\r\n")
+	paths := make(map[string]string)
+	for _, group := range []struct {
+		workspace string
+		names     []string
+	}{
+		{"e2e-app", []string{"rke2e-dev", "rke2e-engine"}},
+		{"rightkit-agent-tools", []string{"right-ctl"}},
+	} {
+		raw, err := output("gate", "stored", root, "--commit", commit, "--to", "build", "--workspace", group.workspace)
+		if err != nil {
+			return nil, fmt.Errorf("read Gate outputs for %s: %w", group.workspace, err)
+		}
+		record, err := gateoutput.ParseRecord(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		if err := record.CheckJourneyBuild(group.workspace); err != nil {
+			return nil, err
+		}
+		for _, name := range group.names {
+			ref := group.workspace + "/release/" + name
+			if runtime.GOOS == "windows" {
+				ref += ".exe"
+			}
+			r, err := gateoutput.Resolve(record, commit, ref, func(p string) (io.ReadCloser, error) { return os.Open(p) })
+			if err != nil {
+				return nil, err
+			}
+			paths[name] = r.Path
+		}
+	}
+	return paths, nil
 }
 
 func TestMain(m *testing.M) {
@@ -45,21 +85,12 @@ func TestMain(m *testing.M) {
 		suite = rightctl.NewSuite(rightctl.Config{})
 		os.Exit(suite.Run(m))
 	}
-	dev, err := input("e2e-app/release/rke2e-dev")
+	paths, err := fixtureInputs()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "BLOCKED:", err)
 		os.Exit(1)
 	}
-	engine, err := input("e2e-app/release/rke2e-engine")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	ctl, err := input("rightkit-agent-tools/release/right-ctl")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	dev, engine, ctl := paths["rke2e-dev"], paths["rke2e-engine"], paths["right-ctl"]
 	if err := os.Setenv("RKE2E_ENGINE_BIN", engine); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
