@@ -45,6 +45,8 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 `uichecks` is the Go form of `@rightkit/qa/ui-checks`: `A11yContract`, `TargetSize`, `Motion`, `Contrast`, `OrphanModules` and `Markup` read an app's sources and return findings; `Report` renders them. They start no program: `OrphanModules` reads the tracked files from the git index. Fail the test on every finding and on every error: a source pattern that matches nothing, a missing entry or a check that could never fail is an error. `uichecks/agentui_test.go` runs them over the `agent-ui-*` packages of this repository. Those files are outside the Go module, so Go's test cache does not see them change: run that test with `-count=1` (`go test -count=1 ./uichecks`), as the `qa-owner-go` workspace in `.gate.toml` does.
 ## Running journeys
 
+The procedure for a run, with its environment and its refusals, is [docs/RUNNING-JOURNEYS.md](../../docs/RUNNING-JOURNEYS.md).
+
 `journeys` (command `cmd/qa-journeys`) runs the Go journeys that an app lists in `journeys.toml`. It compiles nothing. An entry names its test next to its other keys:
 
 ```toml

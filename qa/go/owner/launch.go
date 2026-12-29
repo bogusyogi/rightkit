@@ -683,6 +683,9 @@ func launch(spec OwnerLaunch, tracker *Tracker, g Guards, fx *IsolatedFixture) (
 	if spec.Hidden && !linux && g.StartFocusWatch != nil {
 		focus = g.StartFocusWatch()
 	}
+	if err := snapMarkStarted(); err != nil {
+		return nil, errors.Join(err, removeTokenFile(tokenFile))
+	}
 	st, err := startApp(spec, tracker, token, tokenFile, logPath, focus)
 	if err != nil {
 		return nil, errors.Join(err, removeTokenFile(tokenFile))
