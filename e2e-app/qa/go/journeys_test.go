@@ -95,7 +95,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	evidence, err := os.MkdirTemp("", "rke2e-journeys-")
+	// RKE2E_EVIDENCE is an existing folder that keeps the pictures of a passing run too.
+	kept := os.Getenv("RKE2E_EVIDENCE")
+	evidence, err := os.MkdirTemp(kept, "rke2e-journeys-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -106,8 +108,10 @@ func TestMain(m *testing.M) {
 	})
 	code := suite.Run(m)
 	// Evidence contains only this fixture's UI. Keep failed runs for diagnosis.
-	if code == 0 {
+	if code == 0 && kept == "" {
 		_ = os.RemoveAll(evidence)
+	} else {
+		fmt.Fprintln(os.Stderr, "journey pictures:", evidence)
 	}
 	os.Exit(code)
 }
@@ -144,6 +148,7 @@ func TestAppLaunch(t *testing.T) {
 	s.Until("engine doctor appears", 30*time.Second, func() bool {
 		return strings.Contains(strings.Join(s.Texts(`[data-testid="doctor"]`), " "), "rke2e-engine")
 	})
+	s.Screenshot("doctor")
 	s.Restart()
 	s.See(platform)
 	s.None(legal, "accepted legal gate returned after restart")
@@ -157,6 +162,7 @@ func TestFirstRun(t *testing.T) {
 	if !button.State.Disabled {
 		t.Fatal("legal acceptance must require agreement")
 	}
+	s.Screenshot("first-run")
 	agreeIfNeeded(s)
 	s.Restart()
 	s.See(platform)
