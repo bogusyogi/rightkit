@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use data_encoding::HEXLOWER;
 use rightkit_vault_sync::{
-    chain_link, Action, DeviceId, DeviceKeys, Hash, OpDraft, OpKind, PairingProof, Roster,
-    RosterEntry, SignedCheckpoint, SignedOp, ZERO_HASH,
+    Action, DeviceId, DeviceKeys, Hash, OpDraft, OpKind, PairingProof, RosterEntry,
+    SignedCheckpoint, SignedOp, ZERO_HASH,
 };
 use rightkit_vault_sync_server_core::auth::mint_test_jwt;
 use rightkit_vault_sync_server_core::service::*;

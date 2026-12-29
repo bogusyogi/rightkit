@@ -1,5 +1,4 @@
 use crate::support::*;
-use data_encoding::HEXLOWER;
 use rightkit_vault_sync::{
     chain_link, Action, DeviceId, DeviceKeys, OpPage, PairingProof, PushItem, RosterEntry,
     ZERO_HASH,

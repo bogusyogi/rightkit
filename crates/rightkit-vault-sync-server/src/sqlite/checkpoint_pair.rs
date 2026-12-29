@@ -1,5 +1,8 @@
 use super::*;
 
+/// `revoked_seq, sign_key, ck_counter, ck_seq, ck_body` of one `v2_devices` row.
+type CheckpointDeviceRow = (Option<i64>, String, i64, i64, Option<String>);
+
 impl SqliteSyncStore {
     pub(super) async fn load_checkpoint_prefetch_impl(
         &self,
@@ -9,7 +12,7 @@ impl SqliteSyncStore {
         let conn = self.lock_conn()?;
         // `v2_devices` is trusted only because every row is written alongside a verified
         // `v2_roster` entry in the same atomic transaction.
-        let dev_row: Option<(Option<i64>, String, i64, i64, Option<String>)> = conn
+        let dev_row: Option<CheckpointDeviceRow> = conn
             .query_row(
                 "SELECT revoked_seq, sign_key, ck_counter, ck_seq, ck_body FROM v2_devices
                  WHERE app = ?1 AND account_id = ?2 AND device = ?3",

@@ -2,7 +2,7 @@ use crate::support::*;
 use async_trait::async_trait;
 use data_encoding::HEXLOWER;
 use rightkit_vault_sync::{
-    DeviceId, DeviceKeys, Hash, PushItem, Roster, RosterEntry, SignedCheckpoint, ZERO_HASH,
+    DeviceId, DeviceKeys, Hash, PushItem, RosterEntry, SignedCheckpoint, ZERO_HASH,
 };
 use rightkit_vault_sync_server_core::auth::mint_test_jwt;
 use rightkit_vault_sync_server_core::service::*;

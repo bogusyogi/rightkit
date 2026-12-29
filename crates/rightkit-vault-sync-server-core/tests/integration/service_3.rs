@@ -2,7 +2,6 @@ use crate::support::*;
 use data_encoding::BASE64URL_NOPAD;
 use data_encoding::HEXLOWER;
 use rightkit_vault_sync::{DeviceKeys, PushItem, RosterEntry, ZERO_HASH};
-use rightkit_vault_sync_server_core::auth::mint_test_jwt;
 use rightkit_vault_sync_server_core::service::*;
 use rightkit_vault_sync_server_core::*;
 use sha2::Digest as _;
