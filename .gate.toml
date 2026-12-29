@@ -64,7 +64,7 @@ reads = ["package.json"]
 id = "ci-workflow-contracts"
 kind = "node"
 cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/release-app-workflow.test.mjs"
-reads = ["scripts", ".github/workflows", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
+reads = ["scripts", ".github/workflows", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
 
 # The tests of the CI scripts run on what they read (traced): a '!' entry leaves one file out of a folder above it,
 # so a version raise, which changes the feed, the package's version and its changelog, does not run them.
@@ -79,7 +79,7 @@ id = "ci-release-route-contracts"
 kind = "node"
 cmd = "node --test scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/push-range.test.mjs"
 reads = [
-  "scripts", ".github/workflows", "packages/ci",
+  "scripts", ".github/workflows",
   "crates/rightkit-chat-bridge/Cargo.toml", "crates/rightkit-hooks/Cargo.toml",
   "crates/rightkit-mesh-ffi/Cargo.toml", "crates/rightkit-web-session/Cargo.toml",
 ]
@@ -114,7 +114,7 @@ reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "
 [[check]]
 id = "repository-script-contracts"
 kind = "node"
-cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/go-owners.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/swift-root-manifest.test.mjs"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/go-owners.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/swift-root-manifest.test.mjs"
 reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates/rightkit-document-workspace", "crates/rightkit-ffmpeg/catalog", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
 [[check]]
 id = "repository-manifest-contracts"
@@ -256,7 +256,7 @@ extra_build = [
   "cargo build -p rightkit-agent-tools --locked --release --features demo",
   { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 -run ^TestDemo ./programs/rightctl -args \"$GATE_TARGET_DIR\"" },
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 -run TestDemo ./programs/rightctl -args \"%GATE_TARGET_DIR%\"" },
-  "cargo build -p rightkit-agent-tools --locked --release",
+  { cmd = "cargo build -p rightkit-agent-tools --locked --release --features file-commands,grants-sqlite,rightkit-db/bundled", outputs = ["release/right-ctl{exe}"] },
 ]
 extra_tests = [
   { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 -run ^TestDefault ./programs/rightctl -args \"$GATE_TARGET_DIR\"" },
@@ -888,18 +888,6 @@ package = [
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-blender-worker.tgz\"", outputs = ["rightkit-blender-worker.tgz"] },
 ]
 
-[workspace.ci]
-dir = "packages/ci"
-kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
-b = ["node --check cli/right-git.mjs"]
-tests = ["pnpm run test"]
-package = [
-  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-ci.tgz"] },
-  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-ci.tgz"] },
-]
-
 [workspace.config]
 dir = "packages/config"
 kind = "node"
@@ -1506,3 +1494,61 @@ workspace = "qa-owner-go"
 systems = ["macos"]
 cmd = "python3 -B qa/go/measure/test_resources.py"
 reads = ["qa/go/measure"]
+
+# RkE2E is an unpublished fixture. Its dev entry and journey executable are
+# stored for the Go runner; the shipped shell has no QA feature.
+[workspace.e2e-app-node]
+dir = "e2e-app"
+kind = "node"
+extra_reads = ["packages", "e2e-app/package.json", "e2e-app/pnpm-lock.yaml", "e2e-app/pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["e2e-app/package.json", "e2e-app/pnpm-lock.yaml", "e2e-app/pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck"]
+
+[workspace.e2e-app]
+# The dev entry embeds the built web page, so vite runs before anything compiles.
+b = [
+  { cmd = "pnpm exec vite build", reads = ["e2e-app", "packages"] },
+  "cargo clippy --locked --release -p rke2e-dev -p rke2e-engine -p rke2e-protocol --all-targets --no-deps -- -D warnings",
+  "cargo test --locked --release -p rke2e-protocol -p rke2e-engine -p rke2e --no-run",
+]
+dir = "e2e-app"
+kind = "cargo"
+systems = ["macos", "windows"]
+extra_reads = ["e2e-app", "packages"]
+build = [
+  { cmd = "cargo build --locked --release -p rke2e-dev -p rke2e-engine", outputs = ["release/rke2e-dev{exe}", "release/rke2e-engine{exe}"] },
+]
+tests = ["cargo test --locked --release -p rke2e-protocol -p rke2e-engine -p rke2e"]
+
+[workspace.e2e-app-qa]
+dir = "e2e-app/qa/go"
+kind = "go"
+toolchain = "go1.27.5"
+systems = ["macos", "windows"]
+extra_reads = ["qa/go", "e2e-app/journeys.toml"]
+build = [
+  { cmd = "go build ./..." },
+  { systems = ["macos"], cmd = "go test -c -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/rke2e-journeys\" .", outputs = ["rke2e-journeys{exe}"] },
+  { systems = ["windows"], cmd = "go test -c -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\rke2e-journeys.exe\" .", outputs = ["rke2e-journeys{exe}"] },
+]
+tests = ["go vet ./...", "go test ./..."]
+
+# Validate the package and journey inputs copied to new apps.
+[workspace.desktop-template]
+b = [
+  "cargo clippy --locked --release -p rightapp-dev -p rightapp-engine --all-targets --no-deps -- -D warnings",
+  "cargo test --locked --release -p rightapp-engine --no-run",
+]
+build = ["cargo build --locked --release -p rightapp-dev -p rightapp-engine"]
+tests = ["cargo test --locked --release -p rightapp-engine"]
+dir = "desktop-app-template"
+kind = "cargo"
+systems = ["macos", "windows"]
+
+[workspace.desktop-template-qa]
+dir = "desktop-app-template/qa/go"
+kind = "go"
+toolchain = "go1.27.5"
+systems = ["macos", "windows"]
+build = ["go build ./..."]
+tests = ["go vet ./...", "go test ./..."]

@@ -276,7 +276,7 @@ pub fn probe(ctx: &super::Ctx) -> Result<Value, String> {
         "bogus token accepted",
     )?;
     ensure(
-        matches!(reg.authenticate("rkb_nope", ip, &mut limiter, 0), Ok(_)) == false
+        reg.authenticate("rkb_nope", ip, &mut limiter, 0).is_err()
             && matches!(
                 reg.authenticate("rkb_nope", ip, &mut limiter, 0),
                 Err(AuthError::RateLimited { .. })

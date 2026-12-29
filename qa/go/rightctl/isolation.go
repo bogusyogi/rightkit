@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/bogusyogi/rightkit/qa/go/daemon"
 	"github.com/bogusyogi/rightkit/qa/go/internal/jsondoc"
 )
 
@@ -221,4 +222,40 @@ func (s *Session) verifyClose(report []byte) error {
 	}
 	s.closeState = "isolated"
 	return nil
+}
+
+// Never let an isolated session silently use the per-user control folder.
+func (c Config) checkSuiteRoot() error {
+	if c.SuiteRoot == "" {
+		if c.Isolation != nil {
+			return errors.New("an isolated tester needs a private suite folder")
+		}
+		return nil
+	}
+	root, err := resolvedRoot(c.SuiteRoot)
+	if err != nil || filepath.Clean(c.SuiteRoot) != c.SuiteRoot {
+		return errors.New("the suite folder must be a dedicated absolute directory")
+	}
+	info, err := os.Lstat(c.SuiteRoot)
+	if err != nil || !info.IsDir() {
+		return errors.New("the private suite folder must already exist")
+	}
+	user, err := daemon.PerUserDefault()
+	if err != nil {
+		return errors.New("cannot establish the default suite folder")
+	}
+	normal, err := resolvedRoot(user.Root())
+	if err != nil || root == normal {
+		return errors.New("cannot establish a distinct private suite folder")
+	}
+	if c.Isolation == nil {
+		return nil
+	}
+	for _, dir := range c.Isolation.ScratchRoots {
+		scratch, err := resolvedRoot(dir)
+		if err == nil && (root == scratch || strings.HasPrefix(root, scratch+string(filepath.Separator))) {
+			return nil
+		}
+	}
+	return errors.New("the private suite folder must be inside a verified scratch root")
 }

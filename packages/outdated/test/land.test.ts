@@ -205,15 +205,14 @@ describe("land: push policy", () => {
     expect(git(bare, "rev-parse", "main")).toBe(remoteBefore);
   });
 
-  it("pushes with plain git push when policy.land is push, and says why right-git was not used", async () => {
-    const repo = appliedRepo({ policy: { land: "push" }, extraFiles: { ".rightgit.json": { profile: "node" } } });
+  it("pushes with plain git push when policy.land is push", async () => {
+    const repo = appliedRepo({ policy: { land: "push" } });
     const bare = withOrigin(repo);
     const outcome = await runLand({ repo });
     expect(outcome.exitCode).toBe(0);
     expect(outcome.pushed).toBe(true);
     expect(outcome.pushVia).toBe("git");
     expect(git(bare, "rev-parse", "main")).toBe(head(repo));
-    expect(outcome.notes.join(" ")).toMatch(/no lane-trigger API/);
   });
 
   it("keeps the commit and exits 2 when the push fails", async () => {

@@ -173,7 +173,7 @@ pub(crate) fn lattice_pieces(
     }
     if policy.strip_fillers {
         let texts: Vec<&str> = cands.iter().map(|c| c.1.as_str()).collect();
-        let keep = kept_after_filler_strip(&texts);
+        let keep = kept_after_filler_strip(&texts, policy.keep_um);
         cands = keep.into_iter().map(|i| cands[i].clone()).collect();
     }
     cands.retain(|c| !is_skippable_special(&c.1, policy));
@@ -226,6 +226,7 @@ pub(crate) const GREEDY_POLICY: DetokPolicy = DetokPolicy {
     guarded_digit_boundaries: true,
     skip_special_tokens: true,
     strip_fillers: false,
+    keep_um: false,
 };
 
 /// Shape and rate checks for [`ParakeetTDTDecoder::decode_with_timestamps`], run

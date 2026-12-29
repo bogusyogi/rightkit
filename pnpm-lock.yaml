@@ -190,9 +190,6 @@ importers:
 
   .:
     devDependencies:
-      '@rightkit/ci':
-        specifier: workspace:*
-        version: link:packages/ci
       es-module-lexer:
         specifier: 3.0.4
         version: 3.0.4
@@ -574,8 +571,6 @@ importers:
   packages/blender-worker: {}
 
   packages/build-control-policy: {}
-
-  packages/ci: {}
 
   packages/cloudflare-workers: {}
 
@@ -1502,9 +1497,6 @@ importers:
 
   packages/outdated:
     dependencies:
-      '@rightkit/ci':
-        specifier: workspace:^
-        version: link:../ci
       smol-toml:
         specifier: 1.9.1
         version: 1.9.1
