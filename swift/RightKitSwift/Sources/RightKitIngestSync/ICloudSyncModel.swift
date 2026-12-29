@@ -230,7 +230,7 @@ public final class ICloudSyncModel: ObservableObject {
                 )
                 if resolved.status == .done {
                     let snapshot = await self.runner.snapshot
-                    let tombstones = Set(snapshot?.tombstones.keys ?? [])
+                    let tombstones = snapshot.map { Set($0.tombstones.keys) } ?? []
                     self.bridge.reconcileMacCompletions(tombstones: tombstones)
                 }
             }
