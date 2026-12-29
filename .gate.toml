@@ -274,6 +274,9 @@ extra_tests = [
   { systems = ["windows"], cmd = "go -C qa/go test -count=1 -run TestDefault ./programs/rightctl -args \"%GATE_TARGET_DIR%\"" },
 ]
 
+[workspace.rightkit-agent-coding-orchestrator]
+features = "coding-repo-graph"
+
 [workspace.rightkit-agent-orchestration]
 features = "coding,spend"
 # coding-host links the OS credential store: only the supervision tests, which touch none, run with it.

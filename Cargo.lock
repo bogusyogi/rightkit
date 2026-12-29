@@ -10933,6 +10933,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-coding-orchestrator"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "regex",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-tasks",
+ "rightkit-agent-telemetry",
+ "rightkit-cache",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-llm",
+ "rightkit-repo-graph",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
+]
+
+[[package]]
 name = "rightkit-agent-coding-tools"
 version = "0.3.4"
 dependencies = [
@@ -11366,20 +11389,18 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-orchestration"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "hex",
  "regex",
+ "rightkit-agent-coding-orchestrator",
  "rightkit-agent-coding-tools",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-tasks",
- "rightkit-agent-host-traits",
+ "rightkit-agent-platform-assurance",
  "rightkit-agent-policy",
- "rightkit-agent-telemetry",
- "rightkit-cache",
  "rightkit-code-audit-provider-sdk",
- "rightkit-crypto",
  "rightkit-db",
  "rightkit-evidence-contracts",
  "rightkit-fs",
@@ -11394,7 +11415,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "toml 1.2.0+spec-1.1.0",
 ]
 
 [[package]]
@@ -11413,6 +11433,22 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tiktoken-rs",
+]
+
+[[package]]
+name = "rightkit-agent-platform-assurance"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hex",
+ "regex",
+ "rightkit-evidence-contracts",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
