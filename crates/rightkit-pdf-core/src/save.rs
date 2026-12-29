@@ -326,8 +326,7 @@ pub fn stage_prepared_save(
     stage_checked(
         store,
         source_path,
-        expected_source_sha256,
-        actual_source_sha256,
+        (expected_source_sha256, actual_source_sha256),
         None,
         candidate_bytes,
         affected_pages,
@@ -356,8 +355,7 @@ pub fn stage_prepared_save_against_base(
     stage_checked(
         store,
         source_path,
-        expected_source_sha256,
-        actual_source_sha256,
+        (expected_source_sha256, actual_source_sha256),
         Some(base_bytes),
         candidate_bytes,
         affected_pages,
@@ -365,12 +363,10 @@ pub fn stage_prepared_save_against_base(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn stage_checked(
     store: &PdfSaveTokenStore,
     source_path: &str,
-    expected_source_sha256: &str,
-    actual_source_sha256: &str,
+    (expected_source_sha256, actual_source_sha256): (&str, &str),
     base_bytes: Option<&[u8]>,
     candidate_bytes: Vec<u8>,
     affected_pages: Vec<u32>,

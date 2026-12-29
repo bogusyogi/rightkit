@@ -203,13 +203,11 @@ struct Placed {
     icc: Option<usize>,
 }
 
-#[cfg_attr(not(feature = "fonts"), allow(dead_code))]
 struct FontEntry {
     bytes: Vec<u8>,
     face_index: u32,
 }
 
-#[cfg_attr(not(feature = "fonts"), allow(dead_code))]
 struct TextRun {
     font: usize,
     size: f64,
@@ -769,7 +767,6 @@ impl Document {
 }
 
 /// One font ready to write: the subset program and the values of its five objects.
-#[cfg_attr(not(feature = "fonts"), allow(dead_code))]
 struct BuiltFont {
     base_font: String,
     program: Vec<u8>,

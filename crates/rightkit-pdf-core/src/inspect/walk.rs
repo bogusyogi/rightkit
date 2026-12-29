@@ -203,19 +203,14 @@ pub(super) fn glyph_spacing_key(source: &GlyphSourceAddress) -> SpacingKey {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn walk_stream(
     stream: &PageStream,
     content: &Content,
-    page: u32,
-    document_sha256: &str,
-    fonts: &HashMap<Vec<u8>, Rc<BuiltFont>>,
-    ext_gstates: &HashMap<Vec<u8>, bool>,
+    (page, document_sha256): (u32, &str),
+    (fonts, ext_gstates): (&HashMap<Vec<u8>, Rc<BuiltFont>>, &HashMap<Vec<u8>, bool>),
     state: WalkState,
-    glyphs: &mut Vec<PositionedGlyph>,
-    painted_bounds: &mut Vec<PaintedBoundsEntry>,
-    rejections: &mut Vec<PdfTextIsland>,
-    spacing: &mut HashMap<SpacingKey, GlyphSpacing>,
+    (glyphs, painted_bounds): (&mut Vec<PositionedGlyph>, &mut Vec<PaintedBoundsEntry>),
+    (rejections, spacing): (&mut Vec<PdfTextIsland>, &mut HashMap<SpacingKey, GlyphSpacing>),
 ) -> Result<WalkState, PdfEditError> {
     let WalkState {
         mut gs_stack,
@@ -391,16 +386,11 @@ pub(super) fn walk_stream(
                     show_operand(
                         &mut text_state,
                         &source,
-                        0,
-                        operand,
-                        page,
-                        document_sha256,
+                        (0, operand),
+                        (page, document_sha256),
                         &paint,
-                        glyphs,
-                        rejections,
-                        spacing,
-                        preceding,
-                        &mut break_pending,
+                        (&mut *glyphs, &mut *rejections, &mut *spacing),
+                        (preceding, &mut break_pending),
                     )?;
                 }
             }
@@ -411,16 +401,11 @@ pub(super) fn walk_stream(
                     show_operand(
                         &mut text_state,
                         &source,
-                        0,
-                        operand,
-                        page,
-                        document_sha256,
+                        (0, operand),
+                        (page, document_sha256),
                         &paint,
-                        glyphs,
-                        rejections,
-                        spacing,
-                        Vec::new(),
-                        &mut break_pending,
+                        (&mut *glyphs, &mut *rejections, &mut *spacing),
+                        (Vec::new(), &mut break_pending),
                     )?;
                 }
             }
@@ -436,16 +421,11 @@ pub(super) fn walk_stream(
                     show_operand(
                         &mut text_state,
                         &source,
-                        0,
-                        operand,
-                        page,
-                        document_sha256,
+                        (0, operand),
+                        (page, document_sha256),
                         &paint,
-                        glyphs,
-                        rejections,
-                        spacing,
-                        Vec::new(),
-                        &mut break_pending,
+                        (&mut *glyphs, &mut *rejections, &mut *spacing),
+                        (Vec::new(), &mut break_pending),
                     )?;
                 }
             }
@@ -467,16 +447,11 @@ pub(super) fn walk_stream(
                                 show_operand(
                                     &mut text_state,
                                     &source,
-                                    item_idx as u32,
-                                    item,
-                                    page,
-                                    document_sha256,
+                                    (item_idx as u32, item),
+                                    (page, document_sha256),
                                     &paint,
-                                    glyphs,
-                                    rejections,
-                                    spacing,
-                                    preceding,
-                                    &mut break_pending,
+                                    (&mut *glyphs, &mut *rejections, &mut *spacing),
+                                    (preceding, &mut break_pending),
                                 )?;
                             }
                             Object::Integer(_) | Object::Real(_) => {
@@ -569,20 +544,18 @@ pub(super) fn is_empty_string(obj: &Object) -> bool {
 /// Shows one `Tj`/`TJ`-item/`'`/`"` string operand: resolves the active font/matrix validity,
 /// then either appends positioned glyphs (success) or records a typed uneditable island
 /// (unresolved font, or singular CTM/text matrix) — §5.2's "typed uneditable islands" contract.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn show_operand(
     text_state: &mut TextState,
     source: &SourceAddress,
-    operand_index: u32,
-    operand: &Object,
-    page: u32,
-    document_sha256: &str,
+    (operand_index, operand): (u32, &Object),
+    (page, document_sha256): (u32, &str),
     paint: &PaintState,
-    glyphs: &mut Vec<PositionedGlyph>,
-    rejections: &mut Vec<PdfTextIsland>,
-    spacing: &mut HashMap<SpacingKey, GlyphSpacing>,
-    preceding: Vec<GapNumber>,
-    break_pending: &mut bool,
+    (glyphs, rejections, spacing): (
+        &mut Vec<PositionedGlyph>,
+        &mut Vec<PdfTextIsland>,
+        &mut HashMap<SpacingKey, GlyphSpacing>,
+    ),
+    (preceding, break_pending): (Vec<GapNumber>, &mut bool),
 ) -> Result<(), PdfEditError> {
     let mut source_op = source.clone();
     source_op.operand_index = operand_index;

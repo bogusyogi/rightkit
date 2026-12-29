@@ -235,8 +235,7 @@ pub fn compose_candidate_on_base(
                 ..
             } => apply_correct_ocr_text(
                 &mut doc,
-                *page,
-                *rect,
+                (*page, *rect),
                 text,
                 appearance,
                 *cover_color,
@@ -353,7 +352,6 @@ fn back_to_front_order(commands: &[&PdfEditCommand]) -> Vec<usize> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_replace_source_text(
     doc: &mut Document,
     current_sha: &str,
@@ -441,8 +439,7 @@ fn apply_replace_source_text(
             let (block, run) = apply_local_text_object_rewrite(
                 doc,
                 locator.page,
-                page_id,
-                stream_id,
+                (page_id, stream_id),
                 island,
                 after,
                 available_bounds,
@@ -1039,12 +1036,10 @@ fn validate_layout_advance(
 // §9.2 — Local text-object rewrite
 // -------------------------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 fn apply_local_text_object_rewrite(
     doc: &mut Document,
     page: u32,
-    page_id: ObjectId,
-    stream_id: ObjectId,
+    (page_id, stream_id): (ObjectId, ObjectId),
     island: &PdfTextIsland,
     after: &PdfTextEditState,
     available_bounds: PdfRect,
@@ -1581,11 +1576,9 @@ fn pdf_date_now() -> String {
 
 /// Covers one OCR line's proven near-uniform background, then appends a fresh Type0 text object.
 /// Existing page content streams and source operators remain untouched.
-#[allow(clippy::too_many_arguments)]
 fn apply_correct_ocr_text(
     doc: &mut Document,
-    page: u32,
-    rect: PdfRect,
+    (page, rect): (u32, PdfRect),
     text: &str,
     appearance: &PdfTextAppearance,
     cover_color: PdfColor,

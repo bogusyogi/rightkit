@@ -38,7 +38,6 @@
 //! cannot disagree. A font that can never be re-encoded makes the island `editable: false` with a
 //! typed [`PdfEditBlocker`]; a replacement that merely needs a glyph the subset lacks stays
 //! editable and fails at compose time with `PdfEditError::MissingGlyphs` naming the characters.
-#![cfg_attr(not(feature = "edit"), allow(dead_code))]
 
 pub mod text;
 
@@ -447,15 +446,11 @@ pub fn walk_page_graph(
         walk_state = walk_stream(
             &stream,
             &content,
-            page,
-            document_sha256,
-            &fonts,
-            &ext_gstates,
+            (page, document_sha256),
+            (&fonts, &ext_gstates),
             walk_state,
-            &mut glyphs,
-            &mut painted_bounds,
-            &mut rejections,
-            &mut spacing,
+            (&mut glyphs, &mut painted_bounds),
+            (&mut rejections, &mut spacing),
         )?;
     }
 

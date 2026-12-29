@@ -1557,10 +1557,11 @@ pub(super) fn hex_to_unicode_string(tok: &str) -> String {
                 .and_then(|b| u8::from_str_radix(b, 16).ok())
         })
         .collect();
-    #[allow(clippy::chunks_exact_to_as_chunks)] // `as_chunks` availability not pinned here.
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_be_bytes(c))
         .collect();
     String::from_utf16_lossy(&units)
 }

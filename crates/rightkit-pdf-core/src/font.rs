@@ -441,7 +441,6 @@ pub struct EmbeddedPdfFontSubset {
     /// Number of glyphs in `font_program` (subset `maxp.numGlyphs`), for callers that want to
     /// sanity-check `/CIDToGIDMap /Identity` bounds before composing. Not yet read by any caller
     /// in this crate — part of the struct's documented API surface for a future consumer.
-    #[allow(dead_code)]
     pub glyph_count: u16,
 }
 

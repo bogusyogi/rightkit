@@ -58,7 +58,6 @@ pub enum PdfEditError {
     #[error("source operand changed")]
     SourceDigestMismatch,
     #[error("visible text has no unique editable source")]
-    #[allow(dead_code)] // part of §11's complete error taxonomy; not yet raised by any lane.
     NoUniqueMatch,
     #[error("text transform is unsupported")]
     UnsupportedTransform,
@@ -229,7 +228,6 @@ pub struct PdfTextAppearance {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // §6 wire shape; not yet constructed by any lane in this crate.
 pub struct PdfDocumentRevision {
     pub document_sha256: String,
     pub page_count: u32,
@@ -295,7 +293,6 @@ pub struct PdfTextGap {
 /// One element of an island's run, in reading order: a real glyph (with its source bytes) or a
 /// synthesised gap. Crate-private; the composer rebuilds a run from it.
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // read by compose (feature `edit`) only
 #[doc(hidden)]
 pub struct RunItem {
     /// `Some` for a real glyph.
@@ -327,7 +324,6 @@ pub struct RunItem {
 
 /// One numeric `TJ` item that contributes to a word gap.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)]
 #[doc(hidden)]
 pub struct GapNumber {
     pub operator_index: u32,
@@ -362,20 +358,17 @@ pub struct PdfTextIsland {
     pub substitution_editable: bool,
     /// Geometry and spacing the composer needs to measure a replacement exactly. Not on the wire.
     #[serde(skip)]
-    #[allow(dead_code)] // read by compose (feature `edit`) only
     #[doc(hidden)]
     pub layout: Option<IslandLayout>,
     /// Synthesised word gaps inside `text` (additive; empty when the run has real spaces only).
     pub gaps: Vec<PdfTextGap>,
     #[serde(skip)]
-    #[allow(dead_code)] // read by compose (feature `edit`) only
     #[doc(hidden)]
     pub run: Vec<RunItem>,
 }
 
 /// Text-space to device-space measurement context for one island, captured by the walker.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // read by compose (feature `edit`) only
 #[doc(hidden)]
 pub struct IslandLayout {
     /// Device-space vector of one text-space unit along the baseline: the `(a, b)` row of
@@ -572,10 +565,8 @@ pub struct PaintState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WritingDirection {
     LeftToRight,
-    #[allow(dead_code)]
     // classification-only per the doc comment above; §7.3 rejects, never builds, one.
     RightToLeft,
-    #[allow(dead_code)]
     Vertical,
 }
 
@@ -626,7 +617,6 @@ pub struct GlyphSourceAddress {
 pub struct PositionedGlyph {
     pub page: u32,
     pub unicode: String,
-    #[allow(dead_code)] // populated by the walker for a future CID-aware consumer; not yet read.
     pub cid: u32,
     /// Device-space origin: `ctm.transform(text_matrix.origin())`.
     pub origin: (f64, f64),
@@ -771,7 +761,6 @@ impl Default for TextState {
 // walker's internal §8 collision bookkeeping rather than this frozen type — a lane deviation noted
 // for follow-up, not corrected here to avoid a late cross-module rework. Kept for its documented
 // §5.3/§8 role.
-#[allow(dead_code)]
 pub struct PaintedBounds {
     pub page: u32,
     pub bounds: PdfRect,
@@ -962,16 +951,13 @@ pub struct PdfFontCatalogEntry {
 /// family label, is what crosses the Save boundary (§7.2).
 #[derive(Clone, Debug)]
 pub struct ResolvedPdfFont {
-    #[allow(dead_code)] // documented identity per §7.2; current callers key off `family` instead.
     pub id: String,
     pub family: String,
     /// Raw font-program bytes (TrueType/OpenType), suitable for `ttf_parser::Face::parse`. Shared, not copied.
     pub bytes: Arc<[u8]>,
     /// Face index within `bytes`, for font collections (`.ttc`); `0` for a single-face file.
     pub face_index: u32,
-    #[allow(dead_code)] // callers re-derive this via `face_embedding_permissions` before use.
     pub embeddable: bool,
-    #[allow(dead_code)]
     pub subsettable: bool,
 }
 
@@ -1030,7 +1016,6 @@ pub fn expected_text_digest(expected_text: &str) -> String {
 /// still be told apart by their distinct source spans and transforms. Field order below is
 /// significant and part of this function's contract: callers on either side of a save must hash the
 /// same canonicalization to agree on a digest.
-#[allow(clippy::too_many_arguments)]
 pub fn compute_island_digest(
     spans: &[PdfSourceSpan],
     decoded_text: &str,
