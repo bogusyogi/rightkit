@@ -97,6 +97,28 @@ pub(crate) mod test_path {
 }
 
 #[cfg(test)]
+mod scanner_registry_parity {
+    use crate::native_providers::security::scanners::{selector, tool_for, TOOLS};
+
+    #[test]
+    fn defaults_match_registry_selection_authority() {
+        let registry: serde_json::Value =
+            serde_json::from_str(include_str!("../data/registry/providers.json")).unwrap();
+        for tool in TOOLS {
+            let id = format!("security.scanner-{tool}");
+            let provider = registry["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == id)
+                .unwrap();
+            assert_eq!(provider["selector"], selector(tool));
+            assert_eq!(tool_for(&id), Some(*tool));
+        }
+    }
+}
+
+#[cfg(test)]
 mod provider_id_parity {
     use crate::wf_port::wf064::finalize::{RUNTIME_PROVIDER_ID, VISUAL_PROVIDER_ID};
 

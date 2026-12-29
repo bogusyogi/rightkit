@@ -1404,6 +1404,17 @@
       ]
     },
     {
+      "package": "rightkit-code-audit-providers-security",
+      "capability": "code-audit-providers-security",
+      "summary": "Security providers used by the code audit engine; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-code-audit-qualification",
       "capability": "code-audit-qualification",
       "summary": "Qualification tooling for the code audit engine: fixture bench scoring, semantic capsule bridge, assurance record validation and security-control observation; declaration-only detection (no precise implementation fingerprint)",

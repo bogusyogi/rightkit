@@ -2,6 +2,8 @@
 
 ## 0.4.14
 
+- Catalog: added the `code-audit-providers-security` unit.
+
 - Catalog: added the `code-audit-review-runtime` unit.
 
 ## 0.4.13

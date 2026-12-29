@@ -55,8 +55,8 @@ pub const ARTIFACT_KIND: &str = "attack-path-hypotheses";
 pub const REGISTRY_ENTRY_NOTE: &str =
     "security.attack-path-synthesis: role deterministic, phase runtime, runtime-script, consumes security-model + security-candidates, produces attack-path-hypotheses (registered in src/registry/providers.json)";
 
-const OBJECTIVES_JSON: &str = include_str!("../../../data/registry/attack-objectives.json");
-const BRIDGES_JSON: &str = include_str!("../../../data/registry/attack-path-bridges.json");
+const OBJECTIVES_JSON: &str = include_str!("../data/registry/attack-objectives.json");
+const BRIDGES_JSON: &str = include_str!("../data/registry/attack-path-bridges.json");
 
 const HARD_MAX_HOPS: usize = 16;
 const FIELD_KEYS: [&str; 4] = ["subject", "object", "environment", "tenant"];

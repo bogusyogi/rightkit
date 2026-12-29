@@ -90,7 +90,7 @@ pub fn infrastructure_denominator(source: &[String], rendered: &[Value]) -> Valu
 }
 
 /// Existing supported source predicate; selection remains the frozen provider scope.
-pub(super) fn is_iac_path(path: &str) -> bool {
+pub fn is_iac_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.contains("dockerfile")
         || lower.ends_with(".yaml")
@@ -99,7 +99,7 @@ pub(super) fn is_iac_path(path: &str) -> bool {
         || lower.contains("compose")
 }
 
-pub(super) fn config_target(root: &Path, raw: &str) -> Option<String> {
+pub fn config_target(root: &Path, raw: &str) -> Option<String> {
     let path = Path::new(raw);
     let relative = if path.is_absolute() {
         path.strip_prefix(root).ok()?

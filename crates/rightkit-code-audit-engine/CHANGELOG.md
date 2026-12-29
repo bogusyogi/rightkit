@@ -2,6 +2,7 @@
 
 ## 0.2.4
 
+- Moved the security scanner and attack path modules to `rightkit-code-audit-providers-security`; public paths are unchanged.
 - Moved `wf_port`, except `wf064::runtime`, to `rightkit-code-audit-review-runtime`; the public path is unchanged.
 - Split every source file over 2,500 lines into submodules and moved large inline modules to their own files. Grouped integration tests into three test binaries. No public API or behavior change.
 

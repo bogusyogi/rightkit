@@ -513,22 +513,6 @@ pub fn analyze(input: &Value) -> Value {
 mod tests {
     use super::*;
     #[test]
-    fn defaults_match_registry_selection_authority() {
-        let registry: Value =
-            serde_json::from_str(include_str!("../../../data/registry/providers.json")).unwrap();
-        for tool in TOOLS {
-            let id = format!("security.scanner-{tool}");
-            let provider = registry["providers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|p| p["id"] == id)
-                .unwrap();
-            assert_eq!(provider["selector"], selector(tool));
-            assert_eq!(tool_for(&id), Some(*tool));
-        }
-    }
-    #[test]
     fn zero_based_sql_and_workflow_lines_become_one_based() {
         let sql = normalize(
             "squawk",
