@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	}
 	suite = rightctl.NewSuite(rightctl.Config{
 		App: "rightapp-dev", RightCtl: app.Ctl, AppExe: app.Exe,
-		EvidenceRoot: app.Evidence, Window: "main",
+		EvidenceRoot: app.Evidence, Window: "main", SuiteRoot: app.Scratch,
 		Isolation: &rightctl.Isolation{OwnerRoots: app.Owners, ScratchRoots: []string{app.Scratch}},
 	})
 	code := suite.Run(m)
