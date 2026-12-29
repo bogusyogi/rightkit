@@ -336,5 +336,18 @@ let package = Package(
         // AI subscription usage readings: the sources, their credentials, response parsing and the account book. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
         .target(name: "RightKitAIUsage", dependencies: ["CRightKitZstd", "RightKitAgentSessions", "RightKitAppleCredentials", "RightKitCredentials", "RightKitHTTP", "RightKitSystem", .target(name: "RightKitApprovals", condition: .when(platforms: [.macOS]))], path: "swift/RightKitSwift/Sources/RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage", "RightKitAgentSessions", "RightKitSystem", .target(name: "RightKitApprovals", condition: .when(platforms: [.macOS]))], path: "swift/RightKitSwift/Tests/RightKitAIUsageTests"),
+        .testTarget(name: "RightKitActivityClientTests", dependencies: ["RightKitActivityClient", "RightKitEngineClient"], path: "swift/RightKitSwift/Tests/RightKitActivityClientTests"),
+        .testTarget(name: "RightKitAgentMeshLinkTests", dependencies: ["RightKitAgentMeshLink", "RightKitAgentClient", "RightKitMeshLink", "CRightKitMeshFFITestStub"], path: "swift/RightKitSwift/Tests/RightKitAgentMeshLinkTests"),
+        .testTarget(name: "RightKitCLIProtocolTests", dependencies: ["RightKitCLIProtocol"], path: "swift/RightKitSwift/Tests/RightKitCLIProtocolTests"),
+        .testTarget(name: "RightKitCloudProvidersTests", dependencies: ["RightKitCloudProviders", "RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Tests/RightKitCloudProvidersTests"),
+        .testTarget(name: "RightKitDaemonClientTests", dependencies: ["RightKitDaemonClient"], path: "swift/RightKitSwift/Tests/RightKitDaemonClientTests"),
+        .testTarget(name: "RightKitDebugTests", dependencies: ["RightKitDebug", "RightKitStore"], path: "swift/RightKitSwift/Tests/RightKitDebugTests", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitHealthTests", dependencies: ["RightKitHealth"], path: "swift/RightKitSwift/Tests/RightKitHealthTests"),
+        .testTarget(name: "RightKitHubQATests", dependencies: ["RightKitHubQA", "RightKitHub", "RightKitEngineClient"], path: "swift/RightKitSwift/Tests/RightKitHubQATests"),
+        .testTarget(name: "RightKitIngestTests", dependencies: ["RightKitIngest", "RightKitFS"], path: "swift/RightKitSwift/Tests/RightKitIngestTests", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitManagedConfigTests", dependencies: ["RightKitManagedConfig"], path: "swift/RightKitSwift/Tests/RightKitManagedConfigTests"),
+        .testTarget(name: "RightKitMenuBarHelperTests", dependencies: ["RightKitMenuBarHelper", "RightKitActionChannel"], path: "swift/RightKitSwift/Tests/RightKitMenuBarHelperTests"),
+        .testTarget(name: "RightKitMeshLinkTests", dependencies: ["RightKitMeshLink", "RightKitRemoteDesktopViewer", "CRightKitMeshFFITestStub"], path: "swift/RightKitSwift/Tests/RightKitMeshLinkTests"),
+        .testTarget(name: "RightKitUIKitHostTests", dependencies: ["RightKitUIKitHost", "RightKitSpeech"], path: "swift/RightKitSwift/Tests/RightKitUIKitHostTests", swiftSettings: [.swiftLanguageMode(.v5)]),
     ],
 )
