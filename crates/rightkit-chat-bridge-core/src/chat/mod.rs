@@ -36,7 +36,6 @@
 //! `send_text`, `receive`, `deliver_here` and the hub's control and reply paths
 //! return `Refused` (`"Chat is off on <device>"`) and keep no inbox copy.
 
-use deliver_codex::DiscoveryError;
 pub use envelope::Attachment;
 pub use envelope::Envelope;
 pub use envelope::EnvelopeError;
@@ -47,8 +46,6 @@ pub use roster::LocalSession;
 pub use roster::Peer;
 pub use roster::RosterEntry;
 use serde::Serialize;
-use serde_json::json;
-use std::time::Duration;
 pub use store::Store;
 
 #[derive(Debug, thiserror::Error)]

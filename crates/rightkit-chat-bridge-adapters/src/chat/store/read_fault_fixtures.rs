@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 /// A store in a temporary folder of its own, removed on drop (after a failure too).
-pub struct Scratch(PathBuf);
+pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new(name: &str) -> (Scratch, Store) {

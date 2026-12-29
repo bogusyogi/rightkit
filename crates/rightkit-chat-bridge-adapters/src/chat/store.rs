@@ -13,8 +13,6 @@
 //! without following links, and on Windows a link or reparse point is refused.
 
 #[cfg(test)]
-use super::envelope::Envelope;
-#[cfg(test)]
 use super::envelope::now_ms;
 pub use rightkit_chat_bridge_core::chat::store::*;
 #[cfg(test)]

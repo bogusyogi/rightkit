@@ -44,7 +44,6 @@ use super::ChatError;
 use super::Envelope;
 use super::LocalSession;
 use super::Receipt;
-use super::ReceiptState;
 use super::Store;
 use super::codex_hook;
 #[cfg(any(unix, windows))]
@@ -344,7 +343,7 @@ pub const WAKE_WAIT: Duration = Duration::from_secs(60);
 /// answers): inside the 60 s a linked computer's ssh command gives a post (`links::REMOTE_TIMEOUT`).
 pub const WAKE_WAIT_DIRECT: Duration = Duration::from_secs(40);
 
-pub const _: () =
+const _: () =
     assert!(WAKE_WAIT_DIRECT.as_millis() + 5_000 <= super::links::REMOTE_TIMEOUT.as_millis());
 
 /// Held by the wake of an idle Desktop chat running in this process.
