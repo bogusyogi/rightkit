@@ -44,6 +44,24 @@ func TestInstallerAndUninstallerAreBothSigned(t *testing.T) {
 	}
 }
 
+// Tauri invokes the production signing command for each individual program, including helpers.
+// A refusal must happen before contacting a signer. Invalid fixture bytes cannot be signed.
+func TestSigningRejectsPrivatePart(t *testing.T) {
+	dir := t.TempDir()
+	list := filepath.Join(dir, "signed.txt")
+	t.Setenv(signedList, list)
+	t.Setenv("AZURE_SIGNTOOL_PATH", filepath.Join(dir, "unavailable.exe"))
+	for _, file := range []string{"helper.dll", "helper.exe"} {
+		path := write(t, filepath.Join(dir, file), "MZRIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT")
+		if err := SignWindowsFile(path); err == nil || !strings.Contains(err.Error(), "private dev entry point") {
+			t.Errorf("signing %s: %v", file, err)
+		}
+	}
+	if _, err := os.Stat(list); !os.IsNotExist(err) {
+		t.Fatal("recorded a signature for a refused part")
+	}
+}
+
 func TestWindowsSettings(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "app", "src-tauri", "tauri.conf.json"), "{}")

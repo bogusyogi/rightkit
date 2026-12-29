@@ -283,6 +283,16 @@ test("preflight refuses new legacy QA routes in a selected tree, even behind an 
     return git("write-tree");
   };
   for (const [file, source] of [
+    ["crates/rightkit-control-extra/tests/bypass.rs", "use rightkit_control::serve_commands;"],
+    ["other/crates/rightkit-control/src/main.rs", "use rightkit_control::serve_commands;"],
+    ["crates/rightkit-qa-host-extra/Cargo.toml", '[dependencies]\nnew = {package="rightkit-control",version="1"}'],
+    ["crates/rightkit-control/tests/negative.rs", "use rightkit_qa::Session;"],
+    ["crates/rightkit-qa-host/src/negative.rs", "use rightkit_control::Command; use rightkit_qa::Session;"],
+    ["crates/rightkit-qa-host/Cargo.toml", '[dependencies]\nold = {package="rightkit-qa",version="1"}'],
+    ["crates/rightkit-control/examples/client/Cargo.toml", '[dependencies]\nclient = {package="rightkit-control",version="1"}'],
+    ["crates/rightkit-control/other/scripts/legacy.rs", "use rightkit_control::Command;"],
+    ["crates/rightkit-qa-host/src/start.sh", 'echo "rightkit_control::serve_commands"'],
+    ["crates/rightkit-control/tests/pass.rs", 'run("' + retired.ownerPassCommand + '");'],
     ["new/Cargo.toml", '[target.\'cfg(windows)\'.build-dependencies]\nold = { package = "rightkit-qa", version = "1" }'],
     ["new/Cargo.toml", '[workspace.dependencies]\nrightkit-control = "0.6"'],
     ["new/Cargo.toml", '[features]\nqa-native = []'],
@@ -307,6 +317,9 @@ test("preflight refuses new legacy QA routes in a selected tree, even behind an 
     assert.throws(() => selectedRange(dir, selected), /retired QA/, file);
   }
   for (const [file, source] of [
+    ["crates/rightkit-control/tests/service.rs", "use rightkit_control::serve_commands;"],
+    ["crates/rightkit-qa-host/src/fixtures.rs", "use rightkit_control::Command;"],
+    ["crates/rightkit-qa-host/Cargo.toml", '[dependencies]\nservice = {package="rightkit-control",version="1"}'],
     ["new/Cargo.toml", '[dependencies]\nrightkit-qa-host = "0.1"'],
     ["new/package.json", '{"dependencies":{"@rightkit/qa-chrome":"1.2.3"}}'],
     ["new/tool.test.mjs", 'assert.throws(() => parse("' + retired.ownerPassCommand + '"));'],

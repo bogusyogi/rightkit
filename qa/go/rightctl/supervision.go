@@ -69,13 +69,29 @@ func (s *Session) BaselineVerified() {
 		return
 	}
 	s.t.Helper()
-	if !s.open || s.t.Failed() || s.t.Skipped() || s.suite.last != s || s.suite.baseline {
-		s.t.Fatal("a verified baseline needs one live, clean session")
+	s.recordBaseline(false)
+}
+
+// RecoveryVerified records an independent successful reset and readback after
+// a failed journey. Call only after all recovery assertions succeed. It never
+// changes the failed result. The next case must launch a fresh app process.
+func (s *Session) RecoveryVerified() {
+	s.t.Helper()
+	s.recordBaseline(true)
+}
+
+func (s *Session) recordBaseline(recovery bool) {
+	s.t.Helper()
+	u := s.suite
+	if u == nil || u.observation == nil || u.last != s || !s.open || u.blocked || u.baseline ||
+		s.t.Failed() != recovery || s.t.Skipped() || u.config.control == nil || u.config.control.stopped.Load() {
+		s.t.Fatal("baseline requires the current live managed session and matching journey outcome")
 	}
 	s.RequireHealth()
 	test, _, _ := strings.Cut(s.t.Name(), "/")
-	s.suite.observation.Baselines = append(s.suite.observation.Baselines, test)
-	s.suite.baseline = true
+	u.observation.Baselines = append(u.observation.Baselines, test)
+	u.baseline = true
+	u.spoiled = u.spoiled || recovery
 }
 
 func (u *Suite) complete(file string) error {

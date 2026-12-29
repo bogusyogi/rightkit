@@ -232,9 +232,17 @@ func TestMakeRefusesAProgramThatIsNotReady(t *testing.T) {
 			_, err = file.WriteString("RIGHTKIT-QA-CONTROL-" + "SERVER-PRESENT")
 			return errors.Join(err, file.Close())
 		},
+		"private dev entry point": func(_ *bench, _, mac string) error {
+			file, err := os.OpenFile(mac, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return err
+			}
+			_, err = file.WriteString("RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT")
+			return errors.Join(err, file.Close())
+		},
 		"is not a file or a folder": func(_ *bench, _, mac string) error { return os.Symlink(mac, filepath.Join(filepath.Dir(mac), "link")) },
 	} {
-		if runtime.GOOS == "windows" && because != "not signed by us" && because != "signed by team" && because != "QA control server" {
+		if runtime.GOOS == "windows" && because != "not signed by us" && because != "signed by team" && because != "QA control server" && because != "private dev entry point" {
 			continue // Windows words a missing file differently, and a link there needs a right
 		}
 		t.Run(because, func(t *testing.T) {

@@ -68,7 +68,9 @@ func (j *Job) checkWindows(scratch string) (*readyWindows, error) {
 	if err := copyFile(own, trial); err != nil {
 		return nil, err
 	}
-	if err := SignWindowsFile(trial); err != nil {
+	// This private trial is a copy of the scanner itself. It contains all
+	// refusal strings and cannot be used as an application or signed part.
+	if err := sign.WindowsFile(trial); err != nil {
 		return nil, fmt.Errorf("this machine cannot sign: %w", err)
 	}
 	return &r, nil
@@ -274,6 +276,9 @@ func checkSignedList(list string) error {
 
 // SignWindowsFile signs one part of an installer for Tauri, and notes that it did.
 func SignWindowsFile(path string) error {
+	if err := r2upload.CheckWindowsSigningInput(path); err != nil {
+		return err
+	}
 	if err := sign.WindowsFile(path); err != nil {
 		return err
 	}
