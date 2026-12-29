@@ -86,7 +86,7 @@ func TestTheFilesAreTheOnesPublishedWithGate(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"release-manifest.json": "babcd549cecb615144875aca94662cb4512c48dc662f06dbab7daa2c98321482", // it holds the hash of checksums.json, which holds those of the evidence
-		"install.sh":            "3a1bd7ef8ec1357af7324f8fd4ce64ccbab72d9e6dac03be9c8d2c516a3ef584",
+		"install.sh":            "6fed4a3390ebe21f05944f53c55ff808f90495c5de293cdfe8c724a013f3256a", // the published one with two comment lines for shellcheck
 		"install.ps1":           "fb9b9042ecb3a82f0e769a89f6406c38a6390cf06e4b74a404ad1aa6b6cb89fb", // the published one with its last cleanup moved out of the undoing
 	} {
 		content, err := os.ReadFile(filepath.Join(folder, name))

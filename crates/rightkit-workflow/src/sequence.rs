@@ -453,6 +453,7 @@ mod tests {
         let out = run.run_next(&s, &mut d, &mut NoGate).unwrap();
         assert_eq!(out, SequenceOutcome::Done(json!("b")));
         assert_eq!(d.performed, vec!["r1/a/take-0", "r1/b/take-0"]);
+        drop(run); // one writer at a time holds the journal
         let reopened = open(&j, &clock, ReplayPolicy::Unresolved);
         assert_eq!(
             reopened.run().phase(&StepRef {
@@ -472,6 +473,7 @@ mod tests {
         let mut run = open(&j, &clock, ReplayPolicy::Unresolved);
         let first = run.run_next(&s, &mut d, &mut NoGate).unwrap();
         assert!(matches!(first, SequenceOutcome::Unresolved { .. }));
+        drop(run);
         let mut run = open(&j, &clock, ReplayPolicy::Unresolved);
         let again = run.run_next(&s, &mut d, &mut NoGate).unwrap();
         assert!(matches!(again, SequenceOutcome::Unresolved { .. }));
