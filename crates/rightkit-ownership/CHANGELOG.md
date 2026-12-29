@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.14
+
+- Catalog: added the `code-audit-review-runtime` unit.
+
 ## 0.4.13
 
 - Added `tests/fixtures/appkit-autorelease/**` to package `include` so packaged unit tests carry the fixtures embedded by `src/autorelease.rs`.
