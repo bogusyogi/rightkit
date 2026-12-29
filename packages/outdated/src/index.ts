@@ -2,7 +2,7 @@ export { validateManifest, loadManifest, MANIFEST_RELATIVE_PATH, RIGHTKIT_VERSIO
 export type { ManifestValidation } from "./manifest.js";
 export { compareVersions, parsePinned, parseLatest, resolvePolicy, DEFAULT_HELD_PATTERN } from "./compare.js";
 export { checkSources, buildReport, exitCodeFor, cargoDependencies, parseSwiftPackage, parseSwiftProjectYml, pnpmDependencies } from "./check.js";
-export type { CheckDeps, DriftFn, ExecFn, ExecResult } from "./check.js";
+export type { CheckDeps, ExecFn, ExecResult } from "./check.js";
 export { runCheck, runCli } from "./run.js";
 export type { CliIo, CliDeps } from "./run.js";
 export { runApply, writeHeldReport } from "./apply.js";

@@ -1,54 +1,44 @@
-# The proof of this app is its declared user journeys, run against the real built app on the owner's real data under a snapshot and restore
-# (docs/E2E-TESTING-STANDARD.md in RightKit). `rightkit-qa journeys check` validates this file; `rightkit-qa journeys run` builds
-# through the broker, launches outside it and writes the receipt.
 version = 1
 app = "rke2e"
 
-# Every test in the app is tagged (`// rk-test: pure` or `contract`); the count of untagged tests may only fall.
 [tests]
 untagged_baseline = 0
 
-# The app's one QA build: the shell with the control server (qa-native) and the embedded frontend (custom-protocol), and the
-# engine. Features are named package by package so the manifest can list them.
-[build]
-command = ["rustright", "cargo", "build", "--manifest-path", "Cargo.toml", "-p", "rke2e", "-p", "rke2e-engine", "--features", "rke2e/qa-native,rke2e/custom-protocol"]
-features = ["rke2e/custom-protocol", "rke2e/qa-native"]
-
-[[build.artifacts]]
-role = "app"
-cargo_package = "rke2e"
-
-[[build.artifacts]]
-role = "engine"
-cargo_package = "rke2e-engine"
-qa_marker = false
-
 [[journey]]
 id = "J-001"
-title = "The engine answers its command table on the owner's real data under a snapshot and restore, as a sidecar and as a CLI"
+batch = "engine-contract"
+reset = "verified"
+title = "Engine CLI contract and probes in the protected fixture session"
 platforms = ["macos", "windows"]
-surface = "engine"
-runner = "scenario"
-entry = "tests/scenarios/engine-blackbox.scenario.toml"
+surface = "dev"
 tier = "fast"
+class = "core"
+tokens = ["gui-session", "database"]
 release_critical = true
+go = { output = "e2e-app-qa/rke2e-journeys", dir = "qa/go", test = "TestEngineContract" }
 
 [[journey]]
 id = "J-002"
-title = "The app launches hidden on the owner's real data under a snapshot and restore, passes the first-run agreement, supervises its engine and answers the doctor call from the window"
+batch = "app-launch"
+reset = "restart"
+title = "The window completes setup and receives the supervised engine doctor"
 platforms = ["macos", "windows"]
-surface = "native-ui"
-runner = "scenario"
-entry = "tests/scenarios/app-launch.scenario.toml"
+surface = "dev"
 tier = "fast"
+class = "core"
+tokens = ["gui-session", "database"]
 release_critical = true
+go = { output = "e2e-app-qa/rke2e-journeys", dir = "qa/go", test = "TestAppLaunch" }
 
 [[journey]]
 id = "J-003"
-title = "First run records the legal acceptance in the native receipt, keeps the setup progress in the settings document, reports licensing disabled, and is not shown again on relaunch"
+batch = "first-run"
+reset = "restart"
+title = "Legal acceptance persists across a session restart"
 platforms = ["macos", "windows"]
-surface = "native-ui"
-runner = "scenario"
-entry = "tests/scenarios/first-run.scenario.toml"
+surface = "dev"
 tier = "fast"
+class = "core"
+tokens = ["gui-session", "database"]
 release_critical = true
+go = { output = "e2e-app-qa/rke2e-journeys", dir = "qa/go", test = "TestFirstRun" }

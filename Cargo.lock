@@ -11551,7 +11551,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -12267,7 +12267,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-content-views"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "block2",
  "objc2",
@@ -14589,7 +14589,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "cairo-rs",

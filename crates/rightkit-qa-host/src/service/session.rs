@@ -1,8 +1,9 @@
 use super::token;
 use super::OwnerSession;
 use rightkit_daemon::{CallContext, HostExpectation};
+use rightkit_roots::{Suite, SuiteError};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 pub struct Opened {
     pub session: OwnerSession,
@@ -10,6 +11,8 @@ pub struct Opened {
     pub window_label: Option<String>,
     /// Bound by explicit dev entry admission.
     pub tester: Option<HostExpectation>,
+    /// The suite folder of a private session, from the launch file and never from the environment.
+    pub suite: Option<PathBuf>,
 }
 
 static OPENED: OnceLock<Option<Opened>> = OnceLock::new();
@@ -53,12 +56,15 @@ const SUITE_ROOT_ENV: &str = "RIGHTKIT_SUITE_ROOT";
 
 /// The engine a private dev entry attaches to, named by `engine_env` as an absolute path to a file.
 /// Refused unless the session has its own suite folder, without which it would meet the running
-/// `product`.
+/// `product`. Give that folder ([`session_suite`]) to the engine and to every client that attaches to it: the engine's own
+/// `Suite::resolve()` is the user's folder.
 pub fn isolated_engine(engine_env: &str, product: &str) -> Result<PathBuf, String> {
-    engine_in(engine_env, product, |name| std::env::var_os(name))
+    let session = OPENED.get().and_then(Option::as_ref);
+    engine_in(session, engine_env, product, |name| std::env::var_os(name))
 }
 
 fn engine_in(
+    session: Option<&Opened>,
     engine_env: &str,
     product: &str,
     var: impl Fn(&str) -> Option<OsString>,
@@ -68,6 +74,11 @@ fn engine_in(
         Some(_) => Err(format!("{name} is not an absolute path")),
         None => Ok(None),
     };
+    if session.is_some_and(|opened| opened.suite.is_none()) {
+        return Err(format!(
+            "open the session with `right-ctl --suite-root DIR`: without its own suite folder it would meet the running {product}"
+        ));
+    }
     if absolute(SUITE_ROOT_ENV)?.is_none() {
         return Err(format!(
             "{SUITE_ROOT_ENV} is not set, so this session would meet the running {product}"
@@ -80,6 +91,21 @@ fn engine_in(
     }
 }
 
+/// The admitted session's own suite folder, from the one-time launch file. `None` before admission and for a session
+/// opened without one, which shares the user's folder and is therefore not isolated from the running app.
+pub fn session_suite() -> Option<&'static Path> {
+    OPENED.get()?.as_ref()?.suite.as_deref()
+}
+
+/// The suite folder this launch hosts its doors under. Only an admitted session that was opened with a folder of its own
+/// leaves the user's; any other launch, a shipped app's included, cannot.
+pub(super) fn suite(session: Option<&Opened>) -> Result<Suite, SuiteError> {
+    match session.and_then(|opened| opened.suite.as_ref()) {
+        Some(root) => Suite::at(root),
+        None => Suite::resolve(),
+    }
+}
+
 fn opened(launch: token::Launch) -> Opened {
     Opened {
         session: OwnerSession {
@@ -89,6 +115,7 @@ fn opened(launch: token::Launch) -> Opened {
         token: launch.token,
         window_label: launch.window_label,
         tester: None,
+        suite: launch.suite,
     }
 }
 
@@ -121,7 +148,7 @@ mod tests {
         let here = std::env::current_exe().unwrap();
         let root = here.parent().unwrap().to_path_buf();
         let run = |suite: Option<&PathBuf>, engine: Option<&str>| {
-            engine_in("APP_ENGINE", "App", |name| match name {
+            engine_in(None, "APP_ENGINE", "App", |name| match name {
                 SUITE_ROOT_ENV => suite.map(|p| p.clone().into_os_string()),
                 _ => engine.map(OsString::from),
             })
@@ -142,6 +169,34 @@ mod tests {
         assert_eq!(run(Some(&root), Some(file)), Ok(here.clone()));
     }
 
+    #[test]
+    fn a_session_hosts_under_its_own_folder_only_when_the_launch_file_names_one() {
+        let own = std::env::temp_dir();
+        let session =
+            |line: &str| token::parse(&format!("{}\n{line}", "a1".repeat(32))).map(opened);
+        let users = Suite::resolve().unwrap();
+        let private = session(&format!("suite={}\n", own.display())).unwrap();
+        assert_eq!(suite(Some(&private)).unwrap().root(), own);
+        std::env::set_var(SUITE_ROOT_ENV, &own);
+        assert_eq!(
+            suite(Some(&session("").unwrap())).unwrap().root(),
+            users.root()
+        );
+        assert_eq!(suite(None).unwrap().root(), users.root());
+        std::env::remove_var(SUITE_ROOT_ENV);
+        assert!(session("suite=relative\n").is_err());
+
+        let here = std::env::current_exe().unwrap();
+        let engine = |opened: &Opened| {
+            engine_in(Some(opened), "APP_ENGINE", "App", |name| match name {
+                SUITE_ROOT_ENV => Some(own.clone().into_os_string()),
+                _ => Some(here.clone().into_os_string()),
+            })
+        };
+        assert_eq!(engine(&private), Ok(here.clone()));
+        assert!(engine(&session("").unwrap()).is_err_and(|e| e.ends_with("meet the running App")));
+    }
+
     // One test: the environment and the process-wide session are shared by every test here.
     #[test]
     fn a_dev_entry_session_opens_once_and_leaves_no_token_behind() {
@@ -152,19 +207,21 @@ mod tests {
         let file = dir.path().canonicalize().unwrap().join("session.token");
         let tester = std::env::current_exe().unwrap();
         let text = format!(
-            "{}\nhidden=1\nmute=1\ntester={}\n",
+            "{}\nhidden=1\nmute=1\ntester={}\nsuite={}\n",
             "a1".repeat(32),
-            tester.display()
+            tester.display(),
+            dir.path().display()
         );
         assert!(opened(token::parse(&text).unwrap()).tester.is_none());
         rightkit_fs::private::write_private_text(&file, &text).unwrap();
         std::env::set_var(token::ENV_AUTH_FILE, &file);
 
-        assert!(open("app").is_none());
+        assert!(open("app").is_none() && session_suite().is_none());
         assert!(file.exists());
         let session = admit_dev_entry().unwrap();
         assert!(session.hidden && session.mute);
         assert!(!file.exists());
+        assert_eq!(session_suite(), Some(dir.path()));
         assert!(std::env::var_os(token::ENV_AUTH_FILE).is_none());
         assert_eq!(open("app").unwrap().token, "a1".repeat(32));
         assert!(current().is_some());

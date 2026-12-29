@@ -6,7 +6,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { parse as parseToml } from "smol-toml";
-import { driftCommand } from "@rightkit/ci/drift.mjs";
 import { RIGHTKIT_VERSIONS_DEFAULT } from "./manifest.js";
 import { compareVersions, isRegistryVersion, parseLatest, resolvePolicy } from "./compare.js";
 import { fetchJson, fetchText, mapLimit, type FetchLike } from "./http.js";
@@ -29,14 +28,6 @@ export interface ExecResult {
 }
 export type ExecFn = (file: string, args: string[], options: { cwd: string }) => Promise<ExecResult>;
 
-export interface DriftResult {
-  ok: boolean;
-  driftDetected: boolean | null;
-  visibility: { allowed: boolean };
-  errors: string[];
-}
-export type DriftFn = (repoPath: string) => Promise<DriftResult>;
-
 /** Registry answers shared across every manifest in one check run. */
 export interface LookupCache {
   crates: Map<string, Promise<string | null>>;
@@ -46,7 +37,6 @@ export interface LookupCache {
 export interface CheckDeps {
   fetch?: FetchLike;
   exec?: ExecFn;
-  drift?: DriftFn;
 }
 
 export const defaultExec: ExecFn = (file, args, options) =>
@@ -56,16 +46,6 @@ export const defaultExec: ExecFn = (file, args, options) =>
       resolve({ stdout: String(stdout ?? ""), error: error ? error.message : undefined });
     });
   });
-
-const defaultDrift: DriftFn = async (repoPath) => {
-  const result = await driftCommand(repoPath);
-  return {
-    ok: result.ok,
-    driftDetected: result.driftDetected,
-    visibility: { allowed: result.visibility.allowed },
-    errors: result.errors,
-  };
-};
 
 const CONCURRENCY = 4;
 const MANIFEST_CONCURRENCY = 4;
@@ -432,23 +412,6 @@ async function checkRightkit(repo: string, source: Extract<Source, { kind: "righ
     }
   });
 
-  // Workflow drift for repos that carry a right-git manifest, via the git package's drift check.
-  if (fs.existsSync(path.join(repo, ".rightgit.json"))) {
-    const drift = await (deps.drift ?? defaultDrift)(repo);
-    const base = { name: "rightgit-workflows", kind: "rightkit" as const, source: ".rightgit.json" };
-    if (!drift.ok) {
-      results.push(entry(base, config, source.policy, { error: `drift check failed: ${drift.errors.join("; ") || "unknown error"}` }));
-    } else {
-      results.push(
-        entry(base, config, source.policy, {
-          pinned: "installed",
-          latest: "rendered",
-          status: drift.driftDetected ? "outdated" : "current",
-          ...(drift.visibility.allowed ? {} : { reason: "visibility gate did not confirm a public repository" }),
-        }),
-      );
-    }
-  }
   return results;
 }
 

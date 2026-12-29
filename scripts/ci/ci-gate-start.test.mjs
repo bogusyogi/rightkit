@@ -11,7 +11,8 @@ import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProb
 import { crateWorkspaces, pathDependencies, reverseDependents } from "./crate-workspaces.mjs";
 import { cacheArchives, PASS_RECORDS } from "./ci-scans-contract.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
-import { GATE_ON_RUNNER_STEP_NAME } from "../../packages/ci/manifest.mjs";
+
+const GATE_ON_RUNNER_STEP_NAME = "Build the pinned RustRight gate and name its home";
 
 const GATE_CHECKOUT_STEP_NAME = "Check out the RustRight gate at its pinned commit";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");

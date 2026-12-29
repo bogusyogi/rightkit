@@ -656,9 +656,18 @@ mod tests {
         );
 
         *child.lock_child() = taken;
-        tokio::time::timeout(Duration::from_secs(30), child.wait())
-            .await
-            .expect("wait completes within 30s")
-            .expect("wait succeeds after slot restored");
+        // macOS drains the terminal before an exit completes, so the output must be read while waiting.
+        let mut reader = child
+            .take_reader()
+            .expect("take reader")
+            .expect("first take_reader returns Some");
+        let mut output = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let (wait_res, read_res) = tokio::join!(child.wait(), reader.read_to_end(&mut output));
+            wait_res.expect("wait succeeds after slot restored");
+            read_res.expect("read pty output");
+        })
+        .await
+        .expect("wait completes within 30s");
     }
 }

@@ -5,7 +5,7 @@ import * as select from "./select.mjs";
 
 const { selectRust, selectNpm, selectByPaths, selectUnits, changedConfigCrates } = select;
 const members = ["rightkit-chat-bridge", "other", "dependent"].map((name) => ({ name, dir: `crates/${name}` }));
-const packages = ["ci", "other"].map((name) => ({ name: `@rightkit/${name}`, dir: `packages/${name}`, deps: [] }));
+const packages = ["config", "other"].map((name) => ({ name: `@rightkit/${name}`, dir: `packages/${name}`, deps: [] }));
 
 test("S33: select.mjs keeps no reviewed-blob table and no scanUpgrade mode", () => {
   assert.equal(select.reviewedScanUpgrade, undefined);
@@ -22,10 +22,10 @@ test("S33: units are selected from changed paths alone; CI harness gets bounded 
   assert.deepEqual(selectRust({ changedPaths: ["crates/other/CHANGELOG.md"], members }), { all: false, test: [], check: [] });
   assert.deepEqual(selectRust({ changedPaths: [], members, all: true }), { all: true, test: ["dependent", "other", "rightkit-chat-bridge"], check: [] });
   assert.deepEqual(selectNpm({ changedPaths: ["packages/other/index.js"], packages }), { all: false, test: ["packages/other"] });
-  assert.deepEqual(selectNpm({ changedPaths: ["scripts/ci/select.mjs"], packages }), { all: false, test: ["packages/ci"] });
+  assert.deepEqual(selectNpm({ changedPaths: ["scripts/ci/select.mjs"], packages }), { all: false, test: ["packages/config"] });
   for (const harness of ["scripts/ci/gate.mjs", ".github/workflows/ci.yml", "scripts/ci/shards.mjs"]) {
     assert.deepEqual(selectRust({ changedPaths: [harness], members, dependents: () => new Set(["dependent"]) }), { all: false, test: ["rightkit-chat-bridge"], check: ["dependent"] });
-    assert.deepEqual(selectNpm({ changedPaths: [harness], packages }), { all: false, test: ["packages/ci"] });
+    assert.deepEqual(selectNpm({ changedPaths: [harness], packages }), { all: false, test: ["packages/config"] });
   }
   assert.deepEqual(selectByPaths({ changedPaths: ["a/x"], suites: [{ id: "s", paths: ["a"] }, { id: "t", paths: ["b"] }] }), ["s"]);
   assert.deepEqual([...changedConfigCrates({ rust: { a: 1 } }, { rust: { a: 2, b: 1 } })].sort(), ["a", "b"]);
@@ -61,7 +61,7 @@ importers:
         specifier: ^1.0.0
         version: 1.0.0
 
-  packages/ci:
+  packages/config:
     dependencies:
       '@scope/mid':
         specifier: ^2.0.0
@@ -69,9 +69,9 @@ importers:
 
   packages/other:
     dependencies:
-      '@rightkit/ci':
+      '@rightkit/config':
         specifier: 0.1.0
-        version: link:../ci
+        version: link:../config
       old:
         specifier: npm:typescript@${alias}
         version: typescript@${alias}
@@ -112,20 +112,20 @@ snapshots:
 test("a pnpm-lock.yaml change selects the packages whose locked closure changed, never every unit", () => {
   const { parsePnpmLock, changedPnpmImporters } = select;
   const lock = parsePnpmLock(pnpmLock());
-  assert.deepEqual([...lock.importers.get("packages/ci").refs], ["@scope/mid@2.0.0(peer@1.0.0)"]);
+  assert.deepEqual([...lock.importers.get("packages/config").refs], ["@scope/mid@2.0.0(peer@1.0.0)"]);
   assert.deepEqual([...lock.importers.get("packages/other").refs], ["typescript@6.0.3"], "link: is the workspace, an alias names its target");
   assert.deepEqual([...lock.entries.get("@scope/mid@2.0.0(peer@1.0.0)").refs].sort(), ["left-pad@4.0.0", "peer@1.0.0"]);
   for (const [k, e] of lock.entries) for (const r of e.refs) assert.ok(lock.entries.has(r), `${k} -> ${r}`);
   assert.deepEqual(changedPnpmImporters(pnpmLock(), pnpmLock()), { config: false, dirs: new Set() });
-  // A transitive integrity change reaches packages/ci through @scope/mid; a dependent then follows from deps.
+  // A transitive integrity change reaches packages/config through @scope/mid; a dependent then follows from deps.
   const transitive = changedPnpmImporters(pnpmLock(), pnpmLock({ leftIntegrity: "sha512-b" }));
-  assert.deepEqual(transitive, { config: false, dirs: new Set(["packages/ci"]) });
-  assert.deepEqual(selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages: [packages[0], { ...packages[1], deps: ["@rightkit/ci"] }], lockImporters: transitive }), { all: false, test: ["packages/ci", "packages/other"] });
+  assert.deepEqual(transitive, { config: false, dirs: new Set(["packages/config"]) });
+  assert.deepEqual(selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages: [packages[0], { ...packages[1], deps: ["@rightkit/config"] }], lockImporters: transitive }), { all: false, test: ["packages/config", "packages/other"] });
   assert.deepEqual(changedPnpmImporters(pnpmLock(), pnpmLock({ alias: "6.0.4" })).dirs, new Set(["packages/other"]));
   // The configDependencies document (pnpm itself) and an importer that is no package unit stay global inputs.
   const pm = changedPnpmImporters(pnpmLock(), pnpmLock({ pm: "12.30.0" }));
   assert.equal(pm.config, true);
   assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages, lockImporters: pm }), /npm global input/);
-  assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages, lockImporters: { config: false, dirs: new Set([".", "packages/ci"]) } }), /npm global input/);
+  assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages, lockImporters: { config: false, dirs: new Set([".", "packages/config"]) } }), /npm global input/);
   assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml", "package.json"], packages, lockImporters: transitive }), /npm global input/);
 });

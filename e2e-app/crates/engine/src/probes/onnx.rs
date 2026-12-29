@@ -140,7 +140,7 @@ fn run_add(
     let (shape, data) = outputs["z"]
         .try_extract_tensor::<f32>()
         .map_err(|e| format!("extract z: {e}"))?;
-    if &**shape != [4i64] {
+    if **shape != [4i64] {
         return Err(format!("output shape {shape:?}, expected [4]"));
     }
     Ok(data.to_vec())

@@ -4,8 +4,8 @@ import { onlyNewFoldersExcluded, selectRust, selectNpm } from "./select.mjs";
 
 const bridge = "rightkit-chat-bridge";
 const members = [bridge, "dependent", "other", "unrelated"].map((name) => ({ name, dir: `crates/${name}` }));
-const packages = ["ci", "consumer", "other", "unrelated"].map((name) => ({
-  name: `@rightkit/${name}`, dir: `packages/${name}`, deps: name === "consumer" ? ["@rightkit/ci"] : [],
+const packages = ["config", "consumer", "other", "unrelated"].map((name) => ({
+  name: `@rightkit/${name}`, dir: `packages/${name}`, deps: name === "consumer" ? ["@rightkit/config"] : [],
 }));
 const dependents = (names) => new Set(names.includes(bridge) ? ["dependent"] : []);
 const rust = (changedPaths) => selectRust({ changedPaths, members, dependents });
@@ -15,24 +15,24 @@ for (const file of ["ci-plan", "select", "gate-evidence", "ci-plan-command-cover
   test(`planner change ${file} has bounded coverage in both registries`, () => {
     const paths = [`scripts/ci/${file}.mjs`];
     assert.deepEqual(rust(paths), { all: false, test: [bridge], check: ["dependent"] });
-    assert.deepEqual(npm(paths), { all: false, test: ["packages/ci"] });
+    assert.deepEqual(npm(paths), { all: false, test: ["packages/config"] });
   });
 }
 
 test("planning changes add coverage without dropping units or overriding global refusals", () => {
   const paths = ["scripts/ci/ci-plan.mjs", "scripts/ci/select.mjs", "crates/other/src/lib.rs", "packages/other/index.js"];
   assert.deepEqual(rust(paths), { all: false, test: ["other", bridge], check: ["dependent"] });
-  assert.deepEqual(npm(paths), { all: false, test: ["packages/ci", "packages/other"] });
-  assert.deepEqual(npm([...paths, "packages/ci/manifest.mjs"]).test, ["packages/ci", "packages/consumer", "packages/other"]);
+  assert.deepEqual(npm(paths), { all: false, test: ["packages/config", "packages/other"] });
+  assert.deepEqual(npm([...paths, "packages/config/manifest.mjs"]).test, ["packages/config", "packages/consumer", "packages/other"]);
   for (const harness of ["scripts/ci/gate.mjs", ".github/workflows/ci.yml", "scripts/ci/shards.mjs"]) {
     assert.deepEqual(rust([...paths, harness]), { all: false, test: ["other", bridge], check: ["dependent"] });
-    assert.deepEqual(npm([...paths, harness]), { all: false, test: ["packages/ci", "packages/other"] });
+    assert.deepEqual(npm([...paths, harness]), { all: false, test: ["packages/config", "packages/other"] });
   }
   for (const global of [".rightgit.json", "ci/chrome-for-testing.json"]) {
     for (const select of [rust, npm]) assert.throws(() => select([...paths, global]), /global input/);
   }
   assert.throws(() => selectRust({ changedPaths: paths, members: [] }), /requires rightkit-chat-bridge/);
-  assert.throws(() => selectNpm({ changedPaths: paths, packages: [] }), /requires @rightkit\/ci/);
+  assert.throws(() => selectNpm({ changedPaths: paths, packages: [] }), /requires @rightkit\/config/);
 });
 
 test("pnpm-workspace.yaml is covered only when it excludes a folder the base did not have", () => {

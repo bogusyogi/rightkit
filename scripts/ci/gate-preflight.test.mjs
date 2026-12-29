@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { filesOfUnits, managedInputs, planBase, selectedRange } from "./gate-preflight.mjs";
+import { absentFolders, filesOfUnits, managedInputs, planBase, selectedRange } from "./gate-preflight.mjs";
 import { checkForeignSymbols } from "./foreign-symbols.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { RULES, sourceRulesFor } from "../preflight.mjs";
@@ -393,4 +393,9 @@ test("a legacy QA check cannot become a retired run under the same key", (t) => 
     const candidate = save(after);
     assert.throws(() => selectedRange(dir, candidate), /retired QA/, file);
   }
+});
+
+test("a named folder the commit does not have is reported, never counted as scanned", () => {
+  assert.deepEqual(absentFolders(root, ["scripts/ci", "crates/no-such-crate"]), ["crates/no-such-crate"]);
+  assert.match(read("scripts/ci/gate-preflight.mjs"), /if \(absent\.length\) \{.*return 1; \}/);
 });

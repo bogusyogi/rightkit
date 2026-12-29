@@ -7,6 +7,7 @@
 //!   * a Parakeet TDT ONNX export in `<resources>/models/asr/` (`<resources>` = `Contents/Resources` beside a macOS
 //!     `Contents/MacOS` executable, the executable's directory on Windows): `encoder-model.onnx` (+ `.onnx_data` if the
 //!     export has one), `decoder_joint-model.onnx`, `vocab.txt` (`ParakeetTDT::from_pretrained`).
+//!
 //! The CoreML Parakeet and whisper.cpp engines are not exercised here: CoreML needs an `.mlpackage` bundle
 //! (`CoreMlParakeet`), whisper.cpp the catalog-verified library staged as a `whisper-cpp` native library plus a ggml model.
 use rightkit_asr::{

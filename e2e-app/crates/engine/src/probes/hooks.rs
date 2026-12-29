@@ -71,7 +71,7 @@ pub fn probe(ctx: &super::Ctx) -> Result<Value, String> {
             Ok(ModuleOutput::empty())
         }
     });
-    let r = dispatch(ev.clone(), &[deny.clone()], &opts);
+    let r = dispatch(ev.clone(), std::slice::from_ref(&deny), &opts);
     let reply = &r.reply;
     let expected = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "destructive command"}});
     if reply.stdout.as_ref() != Some(&expected) || reply.exit_code != 0 {

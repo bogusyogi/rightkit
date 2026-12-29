@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Fix, Windows: pass a non-empty no-op script (`";"`) to `AddScriptToExecuteOnDocumentCreated` when stripping host scripts on popups (empty string returned `E_INVALIDARG` / `0x80070057`), and set explicit white `background_color` on popup windows so WebView2 does not paint a black surface before the sign-in page renders.
+
 ## 0.2.0
 
 - Breaking: needs tauri 2.13. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.

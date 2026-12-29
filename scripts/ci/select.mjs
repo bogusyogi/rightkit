@@ -11,7 +11,7 @@ const PLANNER_INPUTS = new Set([
 ]);
 const CI_HARNESS_PATTERNS = [
   /^\.github\/workflows\/ci(-closure)?\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/,
-  /^scripts\/ci\/(gate|gate-preflight|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/,
+  /^scripts\/ci\/(gate|gate-preflight|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort|provision-zig)\.mjs$/,
   /^ci\/shards\.json$/,
 ];
 const changesPlanner = (paths) => paths.some((p) => PLANNER_INPUTS.has(p));
@@ -248,7 +248,7 @@ export function selectNpm({ changedPaths, packages, all = false, lockImporters =
   }
   // For planner and CI harness changes, use bounded smoke coverage without selecting the whole consumer graph.
   if (changesPlanner(changedPaths) || changesCiHarness(changedPaths)) {
-    const fixture = "@rightkit/ci";
+    const fixture = "@rightkit/config";
     if (!packages.some((p) => p.name === fixture)) throw new Error(`CI planner coverage requires ${fixture}`);
     selected.add(fixture);
   }
@@ -331,7 +331,7 @@ const BUILD_NAME = /^(?:@[a-z0-9][a-z0-9._-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,63}$
  * selects the package and its workspace dependency closure), in dependency order, one at a time. Nothing
  * outside that closure is built, so an unrelated package that does not build cannot block a publish.
  *
- * `--if-present` lets a selected package without a `build` script pass (a plain-JS unit such as @rightkit/ci,
+ * `--if-present` lets a selected package without a `build` script pass (a plain-JS unit such as @rightkit/build-control-policy,
  * whose closure may hold no `build` script at all, otherwise fails with ERR_PNPM_RECURSIVE_RUN_NO_SCRIPT and
  * nothing can be packed); a `build` script that exists and fails still fails the run. It goes before `run`:
  * pnpm forwards options placed after the script name to the script itself.

@@ -46,7 +46,7 @@ type DesktopWindow struct {
 // DesktopWindows is every window, on screen or not, whose owner's name holds program, ignoring case. No such window is
 // an error.
 func (s *Session) DesktopWindows(program string) ([]DesktopWindow, error) {
-	answer, err := rightCtl(s.config.RightCtl, []string{"run"},
+	answer, err := s.config.rightCtl([]string{"run"},
 		[]map[string]any{{"tool": "desktop.windows", "args": map[string]any{"on_screen_only": false}}})
 	if err != nil {
 		return nil, fmt.Errorf("desktop.windows: %w", err)
