@@ -1022,19 +1022,6 @@ fn home_dir() -> Option<PathBuf> {
     rightkit_agent_config::os_home_dir()
 }
 
-/// Construct the concrete transport for one server config (FM-100 helper).
-/// Extracted from [`build_manager_pooled`] so the single-flight pool can build
-/// the transport inside its `get_or_init` closure without restructuring the
-/// surrounding manager construction.
-#[allow(dead_code)]
-fn build_transport(
-    name: &str,
-    cfg: McpServerConfig,
-    config: &McpConfigFile,
-) -> Arc<dyn McpTransport> {
-    build_transport_with_launcher(name, cfg, config, None)
-}
-
 fn build_transport_with_launcher(
     name: &str,
     cfg: McpServerConfig,

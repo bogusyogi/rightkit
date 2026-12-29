@@ -1,4 +1,3 @@
-#![allow(clippy::empty_line_after_doc_comments)]
 mod helpers;
 
 pub use helpers::{lsp_mcp_tool_definitions, LspBridgeError};

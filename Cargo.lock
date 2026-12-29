@@ -11297,6 +11297,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-mcp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-resources",
+ "rightkit-credentials",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-llm",
+ "rightkit-mcp-core",
+ "rightkit-oauth",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "rightkit-agent-orchestration"
 version = "0.3.0"
 dependencies = [
@@ -13839,28 +13863,28 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.11.2"
+version = "0.12.0"
 dependencies = [
- "async-trait",
- "futures",
+ "rightkit-agent-mcp",
+ "rightkit-mcp-core",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "rightkit-mcp-core"
+version = "0.12.0"
+dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "http",
- "rightkit-agent-config",
- "rightkit-agent-engine-protocol",
- "rightkit-agent-engine-runtime-resources",
- "rightkit-credentials",
  "rightkit-fs",
  "rightkit-http",
- "rightkit-llm",
- "rightkit-oauth",
- "rightkit-sandbox",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
- "tracing",
  "ureq",
  "url",
 ]
