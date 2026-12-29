@@ -1926,7 +1926,6 @@ pub fn effective_sandbox_tier(
 /// Callers derive network access from the returned tier (`!tier.denies_network()`), never from
 /// `network_required` alone, so a WorkspaceWrite workspace has network on Windows as it does
 /// elsewhere.
-#[cfg_attr(not(feature = "host"), allow(dead_code))]
 pub(crate) fn native_launch_tier(
     workspace_root: &Path,
     network_required: bool,
@@ -1934,7 +1933,6 @@ pub(crate) fn native_launch_tier(
     native_launch_tier_from(sandbox_tier_for_workspace(workspace_root), network_required)
 }
 
-#[cfg_attr(not(feature = "host"), allow(dead_code))]
 pub(crate) fn native_launch_tier_from(
     resolved: crate::sandbox::SandboxTier,
     network_required: bool,
@@ -1956,7 +1954,6 @@ pub(crate) fn sandbox_policy_for_workspace(
     rightkit_agent_policy::resolve_sandbox_policy(operator.as_deref(), workspace.as_deref())
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn sandbox_disabled_for_workspace(workspace_root: &Path) -> bool {
     sandbox_tier_for_workspace(workspace_root).is_disabled()
 }

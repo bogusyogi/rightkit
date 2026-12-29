@@ -996,7 +996,6 @@ pub(crate) async fn execute_shell_unguarded(
     } else {
         None
     };
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables, unused_mut))]
     let mut sandbox = local_sandbox_config_for_tier_with_grant(
         &ctx.workspace_root,
         effective_sandbox_tier(&ctx.workspace_root, Some(ctx.sandbox_permission_mode())),

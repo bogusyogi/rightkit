@@ -32,7 +32,6 @@ pub async fn spawn_managed_channel(
 /// caller — it is never inferred from `ExecutionChannel::Pty` or from
 /// `persistence`. PTY does not imply ServiceHost persistence, operator-
 /// terminal ownership or a second registry.
-#[allow(clippy::too_many_arguments)]
 pub async fn spawn_managed_channel_with_kind(
     adapter: Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>,
     spec: rightkit_sandbox::execution::CommandLaunchSpec,

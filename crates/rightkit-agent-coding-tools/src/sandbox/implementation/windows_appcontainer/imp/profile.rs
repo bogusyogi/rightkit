@@ -392,7 +392,6 @@ use super::*;
 
         /// Capability-free token description: no `internetClient` means no
         /// egress, and no broker capabilities means no user-folder access.
-        #[allow(dead_code)]
         pub(crate) fn security_capabilities(&self) -> SECURITY_CAPABILITIES {
             SECURITY_CAPABILITIES {
                 AppContainerSid: self.sid,

@@ -186,7 +186,6 @@ pub(crate) fn output_to_result(
     // child was terminated by a signal.
     #[cfg(unix)]
     let signal = std::os::unix::process::ExitStatusExt::signal(&output.status);
-    #[allow(unused_mut)]
     let mut result = output_parts_to_result(
         output.status.code().unwrap_or(-1),
         output.status.success(),

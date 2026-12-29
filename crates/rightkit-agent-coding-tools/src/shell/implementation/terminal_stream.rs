@@ -53,7 +53,6 @@ pub(crate) enum SanitizerState {
     InOscSawEsc,
     /// Saw a bare ESC not followed by `[` or `]`; the single following byte
     /// (whatever it is) completes this two-byte sequence and is dropped.
-    #[allow(dead_code)]
     SawEscUnknown,
 }
 
