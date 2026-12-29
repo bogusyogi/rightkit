@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-chat-bridge"
-version = "0.3.11"
+version = "0.3.12"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Chat between AI chats: envelopes, linked computers and the device link, native delivery into running Claude and Codex chats (hooks, desktop), receipts, the chat skill and hook installer. The host app supplies its brand and state folder."
@@ -19,33 +19,22 @@ default = []
 harness-vectors = []
 # Test builds only: `RIGHTKIT_CHAT_SSH` names a program run instead of ssh, and
 # `RIGHTKIT_CODEX_BIN` (or `codex` on the search path) the Codex CLI (end-to-end journeys).
-test-overrides = []
+test-overrides = ["rightkit-chat-bridge-core/test-overrides", "rightkit-chat-bridge-adapters/test-overrides"]
 # `reply_source`: the chats as a phone alert worker's reply source.
-reply-watch = ["dep:rightkit-notifications"]
+reply-watch = ["rightkit-chat-bridge-core/reply-watch", "rightkit-chat-bridge-adapters/reply-watch"]
 
 [dependencies]
+rightkit-chat-bridge-core = { version = "0.1.0", path = "../rightkit-chat-bridge-core" }
+rightkit-chat-bridge-adapters = { version = "0.1.0", path = "../rightkit-chat-bridge-adapters" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1" }
-thiserror = { version = "2" }
-ring = "0.17"
-ruzstd = "0.9.1"
 sysinfo = { version = "0.40" }
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
 rightkit-ai-accounts = { version = "0.1.9", path = "../rightkit-ai-accounts" }
-rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
-rightkit-app-settings = { version = "0.4.9", path = "../rightkit-app-settings" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
-rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
-rightkit-daemon = { version = "0.9.14", default-features = false, path = "../rightkit-daemon" }
-rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
 rightkit-fs = { version = "0.5.9", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
-rightkit-hooks = { version = "0.5.0", path = "../rightkit-hooks" }
 rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
-rightkit-notifications = { version = "0.1.4", default-features = false, path = "../rightkit-notifications", optional = true }
-rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
-rightkit-time = { version = "0.1.0", path = "../rightkit-time" }
-# The hub's host loops (src/chat/host.rs).
 rightkit-file-watch = { version = "0.4.6", path = "../rightkit-file-watch", default-features = false }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 
@@ -54,4 +43,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../rightkit-file-watch" }
-windows = { workspace = true }
+
+[dev-dependencies]
+rightkit-chat-bridge-core = { version = "0.1.0", path = "../rightkit-chat-bridge-core", features = ["test-support"] }
+rightkit-chat-bridge-adapters = { version = "0.1.0", path = "../rightkit-chat-bridge-adapters", features = ["test-support"] }

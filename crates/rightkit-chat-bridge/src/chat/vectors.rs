@@ -3,7 +3,10 @@
 //! its own. Nothing in the host app should call this module.
 
 use super::deliver_claude;
-use super::envelope::{Envelope, Sender, Target, known_mode};
+use super::envelope::Envelope;
+use super::envelope::Sender;
+use super::envelope::Target;
+use super::envelope::known_mode;
 
 /// The sender label a Claude chat is shown (`deliver_claude::sender_label`).
 pub fn sender_label(name: &str) -> String {

@@ -1,0 +1,50 @@
+[package]
+name = "rightkit-chat-bridge-adapters"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "The middle layer of rightkit-chat-bridge: routing and sends, the hub, the skill and hook installer, transcript reads and calls. Apps depend on rightkit-chat-bridge."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_chat_bridge_adapters"
+path = "src/lib.rs"
+
+[features]
+default = []
+harness-vectors = []
+test-overrides = ["rightkit-chat-bridge-core/test-overrides"]
+reply-watch = ["dep:rightkit-notifications", "rightkit-chat-bridge-core/reply-watch"]
+# The scratch homes and test lanes a higher crate's tests need (`cfg(test)` does not cross crates).
+test-support = ["rightkit-chat-bridge-core/test-support"]
+
+[dependencies]
+rightkit-chat-bridge-core = { version = "0.1.0", path = "../rightkit-chat-bridge-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1" }
+thiserror = { version = "2" }
+ring = "0.17"
+sysinfo = { version = "0.40" }
+rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
+rightkit-ai-accounts = { version = "0.1.9", path = "../rightkit-ai-accounts" }
+rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
+rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
+rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
+rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
+rightkit-fs = { version = "0.5.9", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
+rightkit-notifications = { version = "0.1.4", default-features = false, path = "../rightkit-notifications", optional = true }
+rightkit-time = { version = "0.1.0", path = "../rightkit-time" }
+rightkit-file-watch = { version = "0.4.6", path = "../rightkit-file-watch", default-features = false }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+
+[target.'cfg(windows)'.dependencies]
+rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../rightkit-file-watch" }
+windows = { workspace = true }
+
+[dev-dependencies]
+rightkit-chat-bridge-core = { version = "0.1.0", path = "../rightkit-chat-bridge-core", features = ["test-support"] }

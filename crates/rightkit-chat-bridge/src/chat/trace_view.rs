@@ -1,10 +1,10 @@
 //! Read-only, body-free send diagnostics. Each source retains its own clock.
-use super::{
-    brand::brand,
-    links,
-    store::Store,
-    trace::{self, Event},
-};
+
+use super::brand::brand;
+use super::links;
+use super::store::Store;
+use super::trace;
+use super::trace::Event;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
