@@ -2,7 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { allowOriginFor, corsHeaders, isLoopbackOrigin } from "../dist/cors.js";
 import { clientIp, hitRateLimit } from "../dist/rate-limit.js";
-import { createWaitlistWorker } from "../dist/index.js";
+import {
+  confirmationIdempotencyKey,
+  createWaitlistWorker,
+  handleWaitlistCoordinatorRequest,
+} from "../dist/index.js";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -170,4 +174,130 @@ test("a preflight from an allowed origin is echoed, and a foreign origin gets th
   assert.equal(allowed.headers.get("Access-Control-Allow-Methods"), "POST, OPTIONS");
   const foreign = await preflight("https://evil.example");
   assert.equal(foreign.headers.get("Access-Control-Allow-Origin"), "https://site.example");
+});
+
+test("simultaneous signups and disjoint updates preserve every field and send at most one confirmation email", async () => {
+  const map = new Map();
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const delayedKv = {
+    async get(key) {
+      await tick();
+      return map.has(key) ? map.get(key) : null;
+    },
+    async put(key, value) {
+      await tick();
+      map.set(key, value);
+    },
+  };
+  const emailRequests = [];
+  const worker = createWaitlistWorker({
+    allowedOrigins: ["https://site.example"],
+    detailFields: [
+      { name: "current_tool", maxLength: 40 },
+      { name: "team_size", maxLength: 20 },
+    ],
+    email: { from: "Product <hello@example.com>", subject: "Welcome", text: "t", html: "<p>h</p>" },
+    fetch: async (_url, init) => {
+      emailRequests.push(init?.headers ?? {});
+      return new Response("{}", { status: 200 });
+    },
+  });
+  const pending = [];
+  const ctx = { waitUntil: (p) => void pending.push(p) };
+  const env = { WAITLIST: delayedKv, RESEND_API_KEY: "test-key" };
+  const post = (body) =>
+    worker.fetch(
+      new Request("https://x.example/waitlist", {
+        method: "POST",
+        headers: { Origin: "https://site.example", "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.5" },
+        body: JSON.stringify(body),
+      }),
+      env,
+      ctx,
+    );
+
+  const [r1, r2] = await Promise.all([
+    post({ email: "User@Example.com", current_tool: "1password" }),
+    post({ email: "user@example.com", team_size: "15" }),
+  ]);
+  await Promise.all(pending);
+  const bodies = [await r1.json(), await r2.json()];
+  assert.equal(bodies.filter((b) => !b.already_subscribed).length, 1);
+  assert.equal(bodies.filter((b) => b.already_subscribed && b.updated).length, 1);
+  assert.equal(emailRequests.length, 1);
+  assert.equal(emailRequests[0]["Idempotency-Key"], await confirmationIdempotencyKey("user@example.com"));
+  const stored = JSON.parse(map.get("user@example.com"));
+  assert.equal(stored.current_tool, "1password");
+  assert.equal(stored.team_size, "15");
+
+  const [u1, u2] = await Promise.all([
+    post({ email: "user@example.com", current_tool: "bitwarden" }),
+    post({ email: "user@example.com", team_size: "42" }),
+  ]);
+  await Promise.all(pending);
+  assert.deepEqual(await u1.json(), { ok: true, already_subscribed: true, updated: true });
+  assert.deepEqual(await u2.json(), { ok: true, already_subscribed: true, updated: true });
+  assert.equal(emailRequests.length, 1);
+  const updated = JSON.parse(map.get("user@example.com"));
+  assert.equal(updated.current_tool, "bitwarden");
+  assert.equal(updated.team_size, "42");
+
+  // Durable Object coordinator path with transactional storage.
+  const mirror = memoryKv();
+  const doMaps = new Map();
+  const doQueues = new Map();
+  const coordinator = {
+    idFromName: (name) => name,
+    get(id) {
+      const name = String(id);
+      let state = doMaps.get(name);
+      if (!state) {
+        const inner = new Map();
+        state = {
+          async get(k) {
+            await tick();
+            return inner.get(k);
+          },
+          async put(k, v) {
+            await tick();
+            inner.set(k, v);
+          },
+          async transaction(fn) {
+            const prev = doQueues.get(name) ?? Promise.resolve();
+            const next = prev.then(() => fn(state), () => fn(state));
+            doQueues.set(name, next.then(() => undefined, () => undefined));
+            return next;
+          },
+        };
+        doMaps.set(name, state);
+      }
+      return {
+        fetch: (input, init) => handleWaitlistCoordinatorRequest(state, new Request(input, init), mirror),
+      };
+    },
+  };
+  const doPending = [];
+  const doEnv = { WAITLIST: mirror, WAITLIST_COORDINATOR: coordinator, RESEND_API_KEY: "test-key" };
+  const postDo = (body) =>
+    worker.fetch(
+      new Request("https://x.example/waitlist", {
+        method: "POST",
+        headers: { Origin: "https://site.example", "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.6" },
+        body: JSON.stringify(body),
+      }),
+      doEnv,
+      { waitUntil: (p) => void doPending.push(p) },
+    );
+  const [d1, d2] = await Promise.all([
+    postDo({ email: "Coord@Example.com", current_tool: "keepass" }),
+    postDo({ email: "coord@example.com", team_size: "100" }),
+  ]);
+  await Promise.all(doPending);
+  const doBodies = [await d1.json(), await d2.json()];
+  assert.equal(doBodies.filter((b) => !b.already_subscribed).length, 1);
+  assert.equal(doBodies.filter((b) => b.already_subscribed && b.updated).length, 1);
+  assert.equal(emailRequests.length, 2);
+  const doStored = JSON.parse(mirror.map.get("coord@example.com"));
+  assert.equal(doStored.current_tool, "keepass");
+  assert.equal(doStored.team_size, "100");
 });

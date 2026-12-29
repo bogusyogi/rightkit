@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.15
+
+- Fixed: `EventLog::poll` now advances a local scan cursor past inspected non-matching entries before waiting, preventing quadratic rescans and false `dropped` gaps when already-inspected unrelated events are evicted while still reporting gaps for unseen evictions.
+
 ## 0.9.14
 
 - Additive: `resident_run::ResidentApp::state_changes` lets an application report its own state changes, and the resident heartbeat then sleeps to its next write or stall deadline instead of reading the state each second (`ticker::spawn_heartbeat_on_deadlines`, `stop::StopSource::nudge`, `stop::StopToken::wait_or_nudge`, `companion::CompanionHost::changed`). The default still polls.

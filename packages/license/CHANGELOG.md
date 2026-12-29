@@ -1,3 +1,7 @@
+## 0.3.9
+
+- Fixed: `createLicenseLifecycleMonitor` tracks a lifecycle generation incremented on `start()` and invalidated on stop so in-flight status checks that settle after stop suppress `afterChange`, listener publication, and boundary timer re-arming.
+
 ## 0.3.8
 
 - `licensingEnabled(client, hasHost)`: false without a native host, without asking the client, else `isLicenseConfigured(await client.status())`. Moved from RightPass; additive. Written, not compiled.

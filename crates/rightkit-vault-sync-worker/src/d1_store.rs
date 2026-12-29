@@ -3182,6 +3182,7 @@ impl SyncStore for D1SyncStore {
                     JsValue::from_str(&acct_prefix),
                 ])
                 .map_err(d1_err)?,
+            bind_scope("DELETE FROM v2_file_tombstones WHERE app = ?1 AND account_id = ?2")?,
         ];
 
         let results = self.db.batch(stmts).await.map_err(d1_err)?;

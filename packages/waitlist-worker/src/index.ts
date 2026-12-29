@@ -21,8 +21,26 @@ export interface KvStore {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
+/** Minimal Durable Object transactional storage subset used by the per-email coordinator. */
+export interface WaitlistDurableStorage {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  put<T = unknown>(key: string, value: T): Promise<void>;
+  transaction<T>(closure: (txn: Pick<WaitlistDurableStorage, "get" | "put">) => Promise<T>): Promise<T>;
+}
+
+export interface WaitlistCoordinatorStub {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+export interface WaitlistCoordinatorNamespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): WaitlistCoordinatorStub;
+}
+
 export interface WaitlistEnv {
   WAITLIST: KvStore;
+  /** Optional Durable Object namespace keyed by normalized email for cross-isolate atomic updates. */
+  WAITLIST_COORDINATOR?: WaitlistCoordinatorNamespace;
   RATELIMIT?: KvStore;
   RESEND_API_KEY?: string;
   /** When set, client IPs are stored as an HMAC with this secret; otherwise as a truncated SHA-256. */
@@ -124,14 +142,140 @@ export async function hashIp(ip: string, secret?: string): Promise<string> {
     .join("");
 }
 
+export async function confirmationIdempotencyKey(normalizedEmail: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`waitlist-confirmation:${normalizedEmail}`));
+  const hex = Array.from(new Uint8Array(bytes))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `waitlist-confirm-${hex}`;
+}
+
+interface WaitlistMutationInput {
+  email: string;
+  source?: string;
+  country: string;
+  user_agent: string;
+  referrer: string;
+  ip_hash: string;
+  details: Record<string, string>;
+}
+
+interface WaitlistMutationOutcome {
+  kind: "created" | "updated" | "duplicate";
+  record: WaitlistRecord;
+  sendConfirmation: boolean;
+}
+
+async function applyWaitlistMutation(
+  readExisting: () => Promise<WaitlistRecord | null>,
+  writeRecord: (record: WaitlistRecord) => Promise<void>,
+  input: WaitlistMutationInput,
+): Promise<WaitlistMutationOutcome> {
+  const existing = await readExisting();
+  if (existing) {
+    if (Object.keys(input.details).length > 0) {
+      const updated: WaitlistRecord = {
+        ...existing,
+        ...input.details,
+        details_updated_at: new Date().toISOString(),
+      };
+      await writeRecord(updated);
+      return { kind: "updated", record: updated, sendConfirmation: false };
+    }
+    return { kind: "duplicate", record: existing, sendConfirmation: false };
+  }
+
+  const record: WaitlistRecord = {
+    email: input.email,
+    signed_up_at: new Date().toISOString(),
+    ...(input.source !== undefined ? { source: input.source } : {}),
+    country: input.country,
+    user_agent: input.user_agent,
+    referrer: input.referrer,
+    ip_hash: input.ip_hash,
+    ...input.details,
+  };
+  await writeRecord(record);
+  return { kind: "created", record, sendConfirmation: true };
+}
+
+/**
+ * Handles one per-email Durable Object coordinator request inside `storage.transaction(...)`.
+ * When `mirrorKv` is supplied, existing KV records are seeded on first access and committed
+ * changes are mirrored back to KV in serialized order.
+ */
+export async function handleWaitlistCoordinatorRequest(
+  storage: WaitlistDurableStorage,
+  request: Request,
+  mirrorKv?: KvStore,
+): Promise<Response> {
+  if (request.method !== "POST") {
+    return new Response(JSON.stringify({ error: "method_not_allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  const input = (await request.json()) as WaitlistMutationInput;
+  const outcome = await storage.transaction(async (txn) => {
+    const readExisting = async (): Promise<WaitlistRecord | null> => {
+      const stored = await txn.get<WaitlistRecord>("record");
+      if (stored) return stored;
+      if (mirrorKv) {
+        const legacy = await mirrorKv.get(input.email);
+        if (legacy) return JSON.parse(legacy) as WaitlistRecord;
+      }
+      return null;
+    };
+    const writeRecord = async (record: WaitlistRecord): Promise<void> => {
+      await txn.put("record", record);
+    };
+    return applyWaitlistMutation(readExisting, writeRecord, input);
+  });
+  if (mirrorKv && outcome.kind !== "duplicate") {
+    await mirrorKv.put(input.email, JSON.stringify(outcome.record));
+  }
+  return new Response(JSON.stringify(outcome), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const kvEmailQueues = new WeakMap<KvStore, Map<string, Promise<unknown>>>();
+
+function serializeByEmail<T>(store: KvStore, normalizedEmail: string, work: () => Promise<T>): Promise<T> {
+  let queues = kvEmailQueues.get(store);
+  if (!queues) {
+    queues = new Map<string, Promise<unknown>>();
+    kvEmailQueues.set(store, queues);
+  }
+  const previous = queues.get(normalizedEmail) ?? Promise.resolve();
+  const result = previous.then(work, work);
+  const settled = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(normalizedEmail, settled);
+  void settled.then(() => {
+    if (queues?.get(normalizedEmail) === settled) {
+      queues.delete(normalizedEmail);
+    }
+  });
+  return result;
+}
+
 async function sendConfirmationEmail(config: WaitlistConfig, toEmail: string, apiKey?: string): Promise<void> {
   const email = config.email;
   if (!email || !apiKey) return;
   const doFetch = config.fetch ?? fetch;
   try {
+    const idempotencyKey = await confirmationIdempotencyKey(toEmail);
     const res = await doFetch(config.resendUrl ?? "https://api.resend.com/emails", {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+      },
       body: JSON.stringify({
         from: email.from,
         to: [toEmail],
@@ -191,28 +335,52 @@ export function createWaitlistWorker(config: WaitlistConfig) {
       if (value) details[field.name] = value;
     }
 
-    const existing = await env.WAITLIST.get(normalized);
-    if (existing) {
-      if (Object.keys(details).length > 0) {
-        const updated = { ...(JSON.parse(existing) as WaitlistRecord), ...details, details_updated_at: new Date().toISOString() };
-        await env.WAITLIST.put(normalized, JSON.stringify(updated));
-        return json({ ok: true, already_subscribed: true, updated: true }, 200);
-      }
-      return json({ ok: true, already_subscribed: true }, 200);
-    }
-
-    const record: WaitlistRecord = {
+    const mutation: WaitlistMutationInput = {
       email: normalized,
-      signed_up_at: new Date().toISOString(),
       ...(recordSource ? { source: typeof payload.source === "string" ? payload.source.slice(0, 40) : "site" } : {}),
       country: request.headers.get("CF-IPCountry") || "unknown",
       user_agent: (request.headers.get("User-Agent") || "").slice(0, 200),
       referrer: (request.headers.get("Referer") || "").slice(0, 200),
       ip_hash: ipHash,
-      ...details,
+      details,
     };
-    await env.WAITLIST.put(normalized, JSON.stringify(record));
-    ctx.waitUntil(sendConfirmationEmail(config, normalized, env.RESEND_API_KEY));
+
+    let outcome: WaitlistMutationOutcome;
+    if (env.WAITLIST_COORDINATOR) {
+      const stub = env.WAITLIST_COORDINATOR.get(env.WAITLIST_COORDINATOR.idFromName(normalized));
+      const coordRes = await stub.fetch("https://waitlist-coordinator/mutate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(mutation),
+      });
+      if (!coordRes.ok) {
+        throw new Error(`Waitlist coordinator failed: status=${coordRes.status}`);
+      }
+      outcome = (await coordRes.json()) as WaitlistMutationOutcome;
+    } else {
+      outcome = await serializeByEmail(env.WAITLIST, normalized, () =>
+        applyWaitlistMutation(
+          async () => {
+            const raw = await env.WAITLIST.get(normalized);
+            return raw ? (JSON.parse(raw) as WaitlistRecord) : null;
+          },
+          async (record) => {
+            await env.WAITLIST.put(normalized, JSON.stringify(record));
+          },
+          mutation,
+        ),
+      );
+    }
+
+    if (outcome.kind === "updated") {
+      return json({ ok: true, already_subscribed: true, updated: true }, 200);
+    }
+    if (outcome.kind === "duplicate") {
+      return json({ ok: true, already_subscribed: true }, 200);
+    }
+    if (outcome.sendConfirmation) {
+      ctx.waitUntil(sendConfirmationEmail(config, normalized, env.RESEND_API_KEY));
+    }
     return json({ ok: true }, 200);
   };
   return {

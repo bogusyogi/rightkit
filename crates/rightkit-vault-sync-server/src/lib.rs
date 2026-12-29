@@ -36,7 +36,7 @@ pub use auth::{
 pub use blobs::FsBlobStore;
 pub use blobs::{
     classify_r2_put_error, validate_blob_key, validate_blob_prefix, BlobEntry, BlobHead,
-    BlobListPage, BlobStore, MemoryBlobStore, NoopBlobStore, PutBlobResult,
+    BlobListPage, BlobStore, BulkListState, MemoryBlobStore, NoopBlobStore, PutBlobResult,
     DEFAULT_FILE_STORAGE_CAP_BYTES, MAX_FILES, MAX_FILE_BYTES,
 };
 pub use crypto::{
@@ -44,7 +44,10 @@ pub use crypto::{
     DalekVerifier, Ed25519StrictVector, Ed25519Verifier, WebAuthnAlg,
 };
 pub use error::{Result, ServerError};
-pub use ledger::{FileCaps, FileLedger, LedgerFile, MemoryFileLedger, LEDGER_SCHEMA_SQL};
+pub use ledger::{
+    FileCaps, FileLedger, LedgerFile, MemoryFileLedger, LEDGER_SCHEMA_SQL,
+    LEDGER_TOMBSTONES_SCHEMA_SQL,
+};
 pub use migrations::{
     is_unique_constraint_error, run_migrations_once, split_sql_statements, MigrationBatchExecutor,
     CREATE_MIGRATIONS_TABLE_SQL,

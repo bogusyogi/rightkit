@@ -2,7 +2,7 @@
 //! and account erase sweeps, shared between Cloudflare R2 (`R2BlobStore` in `rightkit-vault-sync-worker`),
 //! local filesystem (`FsBlobStore` for native self-host), and `MemoryBlobStore` (tests).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -39,6 +39,17 @@ pub struct BlobListPage {
     pub objects: Vec<BlobEntry>,
     pub truncated: bool,
     pub cursor: Option<String>,
+}
+
+/// State held across a multi-page bulk traversal ([`BlobStore::begin_bulk_list`] /
+/// [`BlobStore::next_bulk_page`]).
+#[derive(Clone, Debug)]
+pub enum BulkListState {
+    /// Delegate each page to [`BlobStore::list_prefix`] (R2 / in-memory stores).
+    Paged { cursor: Option<String> },
+    /// Pre-walked ordered snapshot drained in page-sized chunks without re-walking the directory
+    /// tree (`FsBlobStore`).
+    Snapshot { entries: VecDeque<BlobEntry> },
 }
 
 /// Outcome of an atomic conditional [`BlobStore::put_if_absent`] call.
@@ -85,6 +96,57 @@ pub trait BlobStore {
         limit: usize,
         cursor: Option<&str>,
     ) -> Result<BlobListPage>;
+
+    /// Begin a multi-page bulk traversal of `prefix` in lexicographical key order.
+    ///
+    /// Defaults to cursor-paged [`BlobStore::list_prefix`]; [`FsBlobStore`] overrides this to
+    /// walk the filesystem once and drain pages from the resulting ordered snapshot.
+    async fn begin_bulk_list(&self, _prefix: &str) -> Result<BulkListState> {
+        Ok(BulkListState::Paged { cursor: None })
+    }
+
+    /// Fetch the next page of up to `limit` entries from an active [`BulkListState`].
+    async fn next_bulk_page(
+        &self,
+        prefix: &str,
+        limit: usize,
+        state: &mut BulkListState,
+    ) -> Result<BlobListPage> {
+        let effective_limit = limit.max(1);
+        match state {
+            BulkListState::Paged { cursor } => {
+                let page = self
+                    .list_prefix(prefix, effective_limit, cursor.as_deref())
+                    .await?;
+                if page.truncated {
+                    let Some(next) = page.cursor.clone() else {
+                        return Err(ServerError::Storage(
+                            "blob listing truncated without continuation cursor".to_owned(),
+                        ));
+                    };
+                    *cursor = Some(next);
+                } else {
+                    *cursor = None;
+                }
+                Ok(page)
+            }
+            BulkListState::Snapshot { entries } => {
+                let take = effective_limit.min(entries.len());
+                let objects: Vec<BlobEntry> = entries.drain(..take).collect();
+                let truncated = !entries.is_empty();
+                let cursor = if truncated {
+                    objects.last().map(|o| o.key.clone())
+                } else {
+                    None
+                };
+                Ok(BlobListPage {
+                    objects,
+                    truncated,
+                    cursor,
+                })
+            }
+        }
+    }
 }
 
 fn unavailable() -> ServerError {
@@ -424,6 +486,10 @@ fn sync_dir(dir: &std::path::Path) -> Result<()> {
 #[cfg(not(target_arch = "wasm32"))]
 pub struct FsBlobStore {
     root: std::path::PathBuf,
+    #[cfg(test)]
+    metadata_visits: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    dir_reads: std::sync::atomic::AtomicUsize,
 }
 
 /// Holds the date, in milliseconds, of the file stored last, and is the lock for storing one.
@@ -510,7 +576,13 @@ impl FsBlobStore {
         let root = root.into();
         create_private_dir_all(&root).map_err(|e| ServerError::Storage(e.to_string()))?;
         probe_hard_links(&root)?;
-        let store = Self { root };
+        let store = Self {
+            root,
+            #[cfg(test)]
+            metadata_visits: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            dir_reads: std::sync::atomic::AtomicUsize::new(0),
+        };
         let _ = store.cleanup_stale_temps(std::time::Duration::from_secs(3_600));
         Ok(store)
     }
@@ -633,16 +705,65 @@ impl FsBlobStore {
         Ok((dir, owned))
     }
 
-    fn collect_files(
+    fn cmp_entry_key_order(
+        a_name: &str,
+        a_is_dir: bool,
+        b_name: &str,
+        b_is_dir: bool,
+    ) -> std::cmp::Ordering {
+        let a_iter = a_name
+            .as_bytes()
+            .iter()
+            .copied()
+            .chain(a_is_dir.then_some(b'/'));
+        let b_iter = b_name
+            .as_bytes()
+            .iter()
+            .copied()
+            .chain(b_is_dir.then_some(b'/'));
+        a_iter.cmp(b_iter)
+    }
+
+    #[cfg(test)]
+    fn reset_walk_counters(&self) {
+        self.metadata_visits
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        self.dir_reads
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    fn walk_counters(&self) -> (usize, usize) {
+        (
+            self.metadata_visits
+                .load(std::sync::atomic::Ordering::Relaxed),
+            self.dir_reads.load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    /// Walk `dir` in exact lexicographical key order, pruning subtrees strictly behind `cursor`,
+    /// skipping file entries `<= cursor` without calling `metadata()`, and stopping as soon as
+    /// `limit` entries have been collected and one more matching file confirms truncation.
+    /// Returns `true` when additional matching files remain after `out`.
+    fn collect_ordered(
+        &self,
         dir: &std::path::Path,
         logical_prefix: &str,
+        prefix: &str,
+        cursor: Option<&str>,
+        limit: Option<usize>,
         out: &mut Vec<BlobEntry>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let read_dir = match std::fs::read_dir(dir) {
             Ok(rd) => rd,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(err) => return Err(ServerError::Storage(err.to_string())),
         };
+        #[cfg(test)]
+        self.dir_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        let mut entries: Vec<(String, std::fs::DirEntry, bool)> = Vec::new();
         for entry_res in read_dir {
             let entry = entry_res.map_err(|e| ServerError::Storage(e.to_string()))?;
             let name_os = entry.file_name();
@@ -656,10 +777,43 @@ impl FsBlobStore {
             let file_type = entry
                 .file_type()
                 .map_err(|e| ServerError::Storage(e.to_string()))?;
-            let key = format!("{logical_prefix}/{name}");
             if file_type.is_dir() {
-                Self::collect_files(&entry.path(), &key, out)?;
+                entries.push((name.to_owned(), entry, true));
             } else if file_type.is_file() {
+                entries.push((name.to_owned(), entry, false));
+            }
+        }
+        entries.sort_by(|a, b| Self::cmp_entry_key_order(&a.0, a.2, &b.0, b.2));
+
+        for (name, entry, is_dir) in entries {
+            let key = format!("{logical_prefix}/{name}");
+            if is_dir {
+                let dir_prefix = format!("{key}/");
+                if let Some(after) = cursor {
+                    if !after.starts_with(&dir_prefix) && after > dir_prefix.as_str() {
+                        continue;
+                    }
+                }
+                if self.collect_ordered(&entry.path(), &key, prefix, cursor, limit, out)? {
+                    return Ok(true);
+                }
+            } else {
+                if !key.starts_with(prefix) {
+                    continue;
+                }
+                if let Some(after) = cursor {
+                    if key.as_str() <= after {
+                        continue;
+                    }
+                }
+                if let Some(max) = limit {
+                    if out.len() >= max {
+                        return Ok(true);
+                    }
+                }
+                #[cfg(test)]
+                self.metadata_visits
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let meta = entry
                     .metadata()
                     .map_err(|e| ServerError::Storage(e.to_string()))?;
@@ -676,7 +830,7 @@ impl FsBlobStore {
                 });
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     fn hash_file(path: &std::path::Path) -> Result<[u8; 32]> {
@@ -826,28 +980,16 @@ impl BlobStore for FsBlobStore {
     ) -> Result<BlobListPage> {
         let (dir, segments) = self.prefix_dir(prefix)?;
         let logical_base = segments.join("/");
-        let mut all = Vec::new();
-        Self::collect_files(&dir, &logical_base, &mut all)?;
-        all.sort_by(|a, b| a.key.cmp(&b.key));
-
         let effective_limit = limit.max(1);
-        let mut objects = Vec::new();
-        let mut truncated = false;
-        for entry in all {
-            if !entry.key.starts_with(prefix) {
-                continue;
-            }
-            if let Some(after) = cursor {
-                if entry.key.as_str() <= after {
-                    continue;
-                }
-            }
-            if objects.len() >= effective_limit {
-                truncated = true;
-                break;
-            }
-            objects.push(entry);
-        }
+        let mut objects = Vec::with_capacity(effective_limit.min(MAX_FILES));
+        let truncated = self.collect_ordered(
+            &dir,
+            &logical_base,
+            prefix,
+            cursor,
+            Some(effective_limit),
+            &mut objects,
+        )?;
         let next_cursor = if truncated {
             objects.last().map(|o| o.key.clone())
         } else {
@@ -857,6 +999,16 @@ impl BlobStore for FsBlobStore {
             objects,
             truncated,
             cursor: next_cursor,
+        })
+    }
+
+    async fn begin_bulk_list(&self, prefix: &str) -> Result<BulkListState> {
+        let (dir, segments) = self.prefix_dir(prefix)?;
+        let logical_base = segments.join("/");
+        let mut all = Vec::new();
+        let _ = self.collect_ordered(&dir, &logical_base, prefix, None, None, &mut all)?;
+        Ok(BulkListState::Snapshot {
+            entries: all.into(),
         })
     }
 }
@@ -1182,6 +1334,84 @@ mod tests {
                 "expected 503 blob_store_unavailable for {outage_msg}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn fs_blob_store_pagination_and_bulk_list_preserve_order_with_linear_metadata_visits(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let temp = TempBlobDir::new("linear-pagination")?;
+        let store = FsBlobStore::open(&temp.0)?;
+        let payload = b"blob-data".to_vec();
+        let sha: [u8; 32] = Sha256::digest(&payload).into();
+
+        // Mix flat files and nested directories whose names exercise '-', '/', and '0' ASCII
+        // ordering (`a-b` < `a/00` < `a0`).
+        let mut expected = Vec::new();
+        for key in [
+            "ward/alice/a-b",
+            "ward/alice/a/00",
+            "ward/alice/a/01",
+            "ward/alice/a0",
+        ] {
+            block_on(store.put_if_absent(key, payload.clone(), 9, &sha, 1_000))?;
+            expected.push(key.to_owned());
+        }
+        for i in 0..25usize {
+            let key = format!("ward/alice/v2-files/{i:032x}");
+            block_on(store.put_if_absent(&key, payload.clone(), 9, &sha, 1_000))?;
+            expected.push(key);
+        }
+        expected.sort();
+        let total = expected.len();
+
+        // 1. Multi-page `list_prefix` visits file metadata O(N) times total (exactly once per
+        //    returned object across all pages) and preserves exact lexicographical cursor order.
+        store.reset_walk_counters();
+        let mut paged_keys = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0usize;
+        loop {
+            let page = block_on(store.list_prefix("ward/alice/", 5, cursor.as_deref()))?;
+            pages = pages.saturating_add(1);
+            paged_keys.extend(page.objects.into_iter().map(|o| o.key));
+            if !page.truncated {
+                assert!(page.cursor.is_none());
+                break;
+            }
+            cursor = page.cursor;
+            assert!(cursor.is_some());
+        }
+        assert!(pages >= 5, "expected multiple pages, got {pages}");
+        assert_eq!(paged_keys, expected);
+        let (paged_meta_visits, _paged_dir_reads) = store.walk_counters();
+        assert_eq!(
+            paged_meta_visits, total,
+            "list_prefix should stat each returned file once across all pages"
+        );
+
+        // 2. Bulk traversal (`begin_bulk_list` + `next_bulk_page`) walks the directory tree once
+        //    total across all pages and visits each file's metadata exactly once.
+        store.reset_walk_counters();
+        let mut state = block_on(store.begin_bulk_list("ward/alice/"))?;
+        let mut bulk_keys = Vec::new();
+        let mut bulk_pages = 0usize;
+        loop {
+            let page = block_on(store.next_bulk_page("ward/alice/", 5, &mut state))?;
+            bulk_pages = bulk_pages.saturating_add(1);
+            bulk_keys.extend(page.objects.into_iter().map(|o| o.key));
+            if !page.truncated {
+                assert!(page.cursor.is_none());
+                break;
+            }
+            assert!(page.cursor.is_some());
+        }
+        assert_eq!(bulk_pages, pages);
+        assert_eq!(bulk_keys, expected);
+        let (bulk_meta_visits, bulk_dir_reads) = store.walk_counters();
+        assert_eq!(bulk_meta_visits, total);
+        // Directories under `ward/alice/`: root `ward/alice`, `a`, and `v2-files` = 3 dir reads total.
+        assert_eq!(bulk_dir_reads, 3);
         Ok(())
     }
 }

@@ -3509,11 +3509,9 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         }
         let blobs = self.require_blobs()?;
         let prefix = format!("{}/{}/v2-files/", scope.app(), scope.account());
-        let mut cursor: Option<String> = None;
+        let mut bulk = blobs.begin_bulk_list(&prefix).await?;
         loop {
-            let page = blobs
-                .list_prefix(&prefix, MAX_FILES, cursor.as_deref())
-                .await?;
+            let page = blobs.next_bulk_page(&prefix, MAX_FILES, &mut bulk).await?;
             let files: Vec<LedgerFile> = page
                 .objects
                 .iter()
@@ -3532,12 +3530,6 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             if !page.truncated {
                 return Ok(());
             }
-            let Some(next) = page.cursor else {
-                return Err(ServerError::Storage(
-                    "blob listing truncated without continuation cursor".to_owned(),
-                ));
-            };
-            cursor = Some(next);
         }
     }
 
@@ -3854,11 +3846,11 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             return Ok(0);
         }
         let mut deleted = 0u64;
-        let mut cursor: Option<String> = None;
+        let mut bulk = self.blobs.begin_bulk_list(prefix).await?;
         loop {
             let page = self
                 .blobs
-                .list_prefix(prefix, MAX_FILES, cursor.as_deref())
+                .next_bulk_page(prefix, MAX_FILES, &mut bulk)
                 .await?;
             if !page.objects.is_empty() {
                 let keys: Vec<String> = page.objects.into_iter().map(|o| o.key).collect();
@@ -3869,12 +3861,6 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             if !page.truncated {
                 return Ok(deleted);
             }
-            let Some(next) = page.cursor else {
-                return Err(ServerError::Storage(
-                    "blob listing truncated without continuation cursor".to_owned(),
-                ));
-            };
-            cursor = Some(next);
         }
     }
 
@@ -11387,433 +11373,407 @@ mod tests {
         Ok(())
     }
 
+    struct SharedMemoryStore(std::sync::Arc<MemorySyncStore>);
+
+    #[async_trait(?Send)]
+    impl SyncStore for SharedMemoryStore {
+        fn file_ledger(&self) -> &dyn crate::ledger::FileLedger {
+            self.0.file_ledger()
+        }
+        async fn load_roster(&self, scope: &Scope) -> Result<Option<rightkit_vault_sync::Roster>> {
+            self.0.load_roster(scope).await
+        }
+        async fn load_admission_snapshot(
+            &self,
+            scope: &Scope,
+            caller_device: Option<&DeviceId>,
+            check_owner: bool,
+            rate_window_start: i64,
+            rate_cost: u64,
+        ) -> Result<crate::store::AdmissionSnapshot> {
+            self.0
+                .load_admission_snapshot(
+                    scope,
+                    caller_device,
+                    check_owner,
+                    rate_window_start,
+                    rate_cost,
+                )
+                .await
+        }
+        async fn bump_throttle(
+            &self,
+            scope_name: &str,
+            key: &str,
+            window_start: i64,
+        ) -> Result<u64> {
+            self.0.bump_throttle(scope_name, key, window_start).await
+        }
+        async fn claim_owner(
+            &self,
+            scope: &Scope,
+            entry: &RosterEntry,
+            hash: &Hash,
+            entry_json: &str,
+            now_ms: i64,
+        ) -> Result<ClaimOwnerResult> {
+            self.0
+                .claim_owner(scope, entry, hash, entry_json, now_ms)
+                .await
+        }
+        async fn list_roster_page(
+            &self,
+            scope: &Scope,
+            after: u64,
+            limit: usize,
+        ) -> Result<crate::store::RosterPage> {
+            self.0.list_roster_page(scope, after, limit).await
+        }
+        async fn load_roster_append_snapshot(
+            &self,
+            scope: &Scope,
+            entry: &RosterEntry,
+        ) -> Result<crate::store::RosterAppendSnapshot> {
+            self.0.load_roster_append_snapshot(scope, entry).await
+        }
+        async fn append_roster_entry(
+            &self,
+            scope: &Scope,
+            guard: RosterWriteGuard<'_>,
+            entry: &RosterEntry,
+            hash: &Hash,
+            entry_json: &str,
+            now_ms: i64,
+        ) -> Result<AppendRosterResult> {
+            self.0
+                .append_roster_entry(scope, guard, entry, hash, entry_json, now_ms)
+                .await
+        }
+        async fn store_device_challenge(
+            &self,
+            scope: &Scope,
+            challenge_hex: &str,
+            device: &DeviceId,
+            created_at: i64,
+            expires_at: i64,
+        ) -> Result<()> {
+            self.0
+                .store_device_challenge(scope, challenge_hex, device, created_at, expires_at)
+                .await
+        }
+        async fn consume_device_challenge(
+            &self,
+            scope: &Scope,
+            challenge_hex: &str,
+            device: &DeviceId,
+            now_ms: i64,
+            check_owner: bool,
+        ) -> Result<crate::store::DeviceSessionLookup> {
+            self.0
+                .consume_device_challenge(scope, challenge_hex, device, now_ms, check_owner)
+                .await
+        }
+        async fn load_log_snapshot(
+            &self,
+            scope: &Scope,
+            candidate_op_ids: &[String],
+        ) -> Result<LogSnapshot> {
+            self.0.load_log_snapshot(scope, candidate_op_ids).await
+        }
+        async fn load_log_head(&self, scope: &Scope) -> Result<LogHead> {
+            self.0.load_log_head(scope).await
+        }
+        async fn load_floors(&self, scope: &Scope) -> Result<BTreeMap<DeviceId, u64>> {
+            self.0.load_floors(scope).await
+        }
+        async fn load_link_at(&self, scope: &Scope, seq: u64) -> Result<Option<Hash>> {
+            self.0.load_link_at(scope, seq).await
+        }
+        async fn find_op_by_id(&self, scope: &Scope, op_id: &str) -> Result<Option<(u64, Hash)>> {
+            self.0.find_op_by_id(scope, op_id).await
+        }
+        async fn append_log_row(&self, scope: &Scope, row: &NewLogRow) -> Result<AppendRowResult> {
+            self.0.append_log_row(scope, row).await
+        }
+        async fn read_log_page(
+            &self,
+            scope: &Scope,
+            after: u64,
+            limit: usize,
+        ) -> Result<Vec<crate::store::StoredLogRow>> {
+            self.0.read_log_page(scope, after, limit).await
+        }
+        async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>> {
+            self.0.load_erased_at(scope).await
+        }
+        async fn has_any_device(&self, scope: &Scope) -> Result<bool> {
+            self.0.has_any_device(scope).await
+        }
+        async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
+            self.0.load_deployment_owner().await
+        }
+        async fn load_or_create_jwt_secret(&self, candidate: &str, now_ms: i64) -> Result<String> {
+            self.0.load_or_create_jwt_secret(candidate, now_ms).await
+        }
+        async fn load_checkpoint_prefetch(
+            &self,
+            scope: &Scope,
+            cp: &SignedCheckpoint,
+        ) -> Result<crate::store::CheckpointPrefetch> {
+            self.0.load_checkpoint_prefetch(scope, cp).await
+        }
+        async fn put_checkpoint(
+            &self,
+            scope: &Scope,
+            cp: &SignedCheckpoint,
+            body_json: &str,
+            erase_cutoff_ms: i64,
+            now_ms: i64,
+        ) -> Result<PutCheckpointResult> {
+            self.0
+                .put_checkpoint(scope, cp, body_json, erase_cutoff_ms, now_ms)
+                .await
+        }
+        async fn list_checkpoints(
+            &self,
+            scope: &Scope,
+        ) -> Result<Vec<crate::store::StoredCheckpointRow>> {
+            self.0.list_checkpoints(scope).await
+        }
+        async fn open_pair_slot(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            slot: &str,
+            secret_hash: &Hash,
+            now_ms: i64,
+            expires_at: i64,
+        ) -> Result<OpenPairSlotResult> {
+            self.0
+                .open_pair_slot(scope, caller, slot, secret_hash, now_ms, expires_at)
+                .await
+        }
+        async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>> {
+            self.0.get_pair_slot(slot).await
+        }
+        async fn post_pair_message(
+            &self,
+            input: PostPairMessageInput<'_>,
+        ) -> Result<PostPairMessageResult> {
+            self.0.post_pair_message(input).await
+        }
+        async fn get_pair_slot_and_messages(
+            &self,
+            slot: &str,
+            after: u64,
+            limit: u64,
+        ) -> Result<(Option<PairSlotRow>, Vec<crate::store::PairMessageRow>)> {
+            self.0.get_pair_slot_and_messages(slot, after, limit).await
+        }
+        async fn shorten_pair_slot_expiry(&self, slot: &str, new_expires_at: i64) -> Result<()> {
+            self.0.shorten_pair_slot_expiry(slot, new_expires_at).await
+        }
+        async fn delete_pair_slot(&self, slot: &str) -> Result<()> {
+            self.0.delete_pair_slot(slot).await
+        }
+        async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+            self.0.record_recovery_failure(scope, now_ms).await
+        }
+        async fn store_recovery_challenge(
+            &self,
+            scope: &Scope,
+            kind: &str,
+            challenge_hex: &str,
+            lookup: &str,
+            created_at: i64,
+            expires_at: i64,
+        ) -> Result<Option<String>> {
+            self.0
+                .store_recovery_challenge(
+                    scope,
+                    kind,
+                    challenge_hex,
+                    lookup,
+                    created_at,
+                    expires_at,
+                )
+                .await
+        }
+        async fn consume_recovery_challenge(
+            &self,
+            scope: &Scope,
+            kind: &str,
+            challenge_hex: &str,
+            lookup: &str,
+            now_ms: i64,
+        ) -> Result<Option<crate::store::RecoveryChallengeConsumed>> {
+            self.0
+                .consume_recovery_challenge(scope, kind, challenge_hex, lookup, now_ms)
+                .await
+        }
+        async fn update_recovery_webauthn(&self, scope: &Scope, webauthn_json: &str) -> Result<()> {
+            self.0.update_recovery_webauthn(scope, webauthn_json).await
+        }
+        async fn store_recovery_session(
+            &self,
+            scope: &Scope,
+            token_hash_hex: &str,
+            generation: u64,
+            now_ms: i64,
+            expires_at: i64,
+        ) -> Result<bool> {
+            self.0
+                .store_recovery_session(scope, token_hash_hex, generation, now_ms, expires_at)
+                .await
+        }
+        async fn lookup_recovery_session(
+            &self,
+            app: &str,
+            token_hash_hex: &str,
+            now_ms: i64,
+        ) -> Result<Option<crate::store::RecoverySessionRow>> {
+            self.0
+                .lookup_recovery_session(app, token_hash_hex, now_ms)
+                .await
+        }
+        async fn load_recovery_bundle(
+            &self,
+            scope: &Scope,
+        ) -> Result<crate::store::RecoveryBundleData> {
+            self.0.load_recovery_bundle(scope).await
+        }
+        async fn load_recovery_row(
+            &self,
+            scope: &Scope,
+        ) -> Result<Option<crate::store::RecoveryRow>> {
+            self.0.load_recovery_row(scope).await
+        }
+        async fn claim_recovery_enroll(
+            &self,
+            scope: &Scope,
+            generation: u64,
+            now_ms: i64,
+        ) -> Result<bool> {
+            self.0
+                .claim_recovery_enroll(scope, generation, now_ms)
+                .await
+        }
+        async fn release_recovery_enroll(
+            &self,
+            scope: &Scope,
+            generation: u64,
+            claimed_at: i64,
+        ) -> Result<()> {
+            self.0
+                .release_recovery_enroll(scope, generation, claimed_at)
+                .await
+        }
+        async fn complete_recovery_enroll(
+            &self,
+            scope: &Scope,
+            input: CompleteRecoveryEnrollInput<'_>,
+        ) -> Result<u64> {
+            self.0.complete_recovery_enroll(scope, input).await
+        }
+        async fn register_recovery(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            input: RegisterRecoveryInput<'_>,
+        ) -> Result<RegisterRecoveryResult> {
+            self.0.register_recovery(scope, caller, input).await
+        }
+        async fn load_erase_state(&self, scope: &Scope) -> Result<crate::store::EraseState> {
+            self.0.load_erase_state(scope).await
+        }
+        async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
+            self.0.mark_account_erased(scope, now_ms).await
+        }
+        async fn delete_account_rows(&self, scope: &Scope) -> Result<crate::store::EraseDbCounts> {
+            self.0.delete_account_rows(scope).await
+        }
+        async fn clear_erase_pending(&self, scope: &Scope, erase_gen: u64) -> Result<()> {
+            self.0.clear_erase_pending(scope, erase_gen).await
+        }
+        async fn prune_housekeeping(
+            &self,
+            now_ms: i64,
+            erase_marker_ttl_ms: i64,
+        ) -> Result<PruneReport> {
+            self.0.prune_housekeeping(now_ms, erase_marker_ttl_ms).await
+        }
+        async fn charge_rate_limit(
+            &self,
+            scope: &Scope,
+            window_start: i64,
+            cost: u64,
+        ) -> Result<u64> {
+            self.0.charge_rate_limit(scope, window_start, cost).await
+        }
+        async fn prepare_zone(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            zone: &str,
+            max_zones: u64,
+            now_ms: i64,
+        ) -> Result<PrepareZoneResult> {
+            self.0
+                .prepare_zone(scope, caller, zone, max_zones, now_ms)
+                .await
+        }
+        async fn fetch_zone_changes(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            since: u64,
+            limit: usize,
+        ) -> Result<Option<(crate::store::ZoneInfo, Vec<StoredV1Record>)>> {
+            self.0.fetch_zone_changes(scope, zone, since, limit).await
+        }
+        async fn fetch_zone_record(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            name: &str,
+        ) -> Result<Option<(crate::store::ZoneInfo, Option<StoredV1Record>)>> {
+            self.0.fetch_zone_record(scope, zone, name).await
+        }
+        async fn load_zone_save_prefetch(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            names: &[String],
+        ) -> Result<crate::store::ZoneSavePrefetch> {
+            self.0.load_zone_save_prefetch(scope, zone, names).await
+        }
+        async fn commit_zone_writes(
+            &self,
+            scope: &Scope,
+            caller: CallerGuard<'_>,
+            zone: &str,
+            writes: &[PendingZoneWrite],
+            now_ms: i64,
+        ) -> Result<ZoneCommitResult> {
+            self.0
+                .commit_zone_writes(scope, caller, zone, writes, now_ms)
+                .await
+        }
+        async fn load_zone_records_by_names(
+            &self,
+            scope: &Scope,
+            zone: &str,
+            names: &[String],
+        ) -> Result<BTreeMap<String, StoredV1Record>> {
+            self.0.load_zone_records_by_names(scope, zone, names).await
+        }
+    }
+
     #[test]
     fn upload_racing_erase_deletes_blob_and_returns_token_revoked(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         use crate::blobs::{BlobHead, BlobListPage, MemoryBlobStore};
         use std::sync::Arc;
-
-        struct SharedMemoryStore(Arc<MemorySyncStore>);
-
-        #[async_trait(?Send)]
-        impl SyncStore for SharedMemoryStore {
-            fn file_ledger(&self) -> &dyn crate::ledger::FileLedger {
-                self.0.file_ledger()
-            }
-            async fn load_roster(
-                &self,
-                scope: &Scope,
-            ) -> Result<Option<rightkit_vault_sync::Roster>> {
-                self.0.load_roster(scope).await
-            }
-            async fn load_admission_snapshot(
-                &self,
-                scope: &Scope,
-                caller_device: Option<&DeviceId>,
-                check_owner: bool,
-                rate_window_start: i64,
-                rate_cost: u64,
-            ) -> Result<crate::store::AdmissionSnapshot> {
-                self.0
-                    .load_admission_snapshot(
-                        scope,
-                        caller_device,
-                        check_owner,
-                        rate_window_start,
-                        rate_cost,
-                    )
-                    .await
-            }
-            async fn bump_throttle(
-                &self,
-                scope_name: &str,
-                key: &str,
-                window_start: i64,
-            ) -> Result<u64> {
-                self.0.bump_throttle(scope_name, key, window_start).await
-            }
-            async fn claim_owner(
-                &self,
-                scope: &Scope,
-                entry: &RosterEntry,
-                hash: &Hash,
-                entry_json: &str,
-                now_ms: i64,
-            ) -> Result<ClaimOwnerResult> {
-                self.0
-                    .claim_owner(scope, entry, hash, entry_json, now_ms)
-                    .await
-            }
-            async fn list_roster_page(
-                &self,
-                scope: &Scope,
-                after: u64,
-                limit: usize,
-            ) -> Result<crate::store::RosterPage> {
-                self.0.list_roster_page(scope, after, limit).await
-            }
-            async fn load_roster_append_snapshot(
-                &self,
-                scope: &Scope,
-                entry: &RosterEntry,
-            ) -> Result<crate::store::RosterAppendSnapshot> {
-                self.0.load_roster_append_snapshot(scope, entry).await
-            }
-            async fn append_roster_entry(
-                &self,
-                scope: &Scope,
-                guard: RosterWriteGuard<'_>,
-                entry: &RosterEntry,
-                hash: &Hash,
-                entry_json: &str,
-                now_ms: i64,
-            ) -> Result<AppendRosterResult> {
-                self.0
-                    .append_roster_entry(scope, guard, entry, hash, entry_json, now_ms)
-                    .await
-            }
-            async fn store_device_challenge(
-                &self,
-                scope: &Scope,
-                challenge_hex: &str,
-                device: &DeviceId,
-                created_at: i64,
-                expires_at: i64,
-            ) -> Result<()> {
-                self.0
-                    .store_device_challenge(scope, challenge_hex, device, created_at, expires_at)
-                    .await
-            }
-            async fn consume_device_challenge(
-                &self,
-                scope: &Scope,
-                challenge_hex: &str,
-                device: &DeviceId,
-                now_ms: i64,
-                check_owner: bool,
-            ) -> Result<crate::store::DeviceSessionLookup> {
-                self.0
-                    .consume_device_challenge(scope, challenge_hex, device, now_ms, check_owner)
-                    .await
-            }
-            async fn load_log_snapshot(
-                &self,
-                scope: &Scope,
-                candidate_op_ids: &[String],
-            ) -> Result<LogSnapshot> {
-                self.0.load_log_snapshot(scope, candidate_op_ids).await
-            }
-            async fn load_log_head(&self, scope: &Scope) -> Result<LogHead> {
-                self.0.load_log_head(scope).await
-            }
-            async fn load_floors(&self, scope: &Scope) -> Result<BTreeMap<DeviceId, u64>> {
-                self.0.load_floors(scope).await
-            }
-            async fn load_link_at(&self, scope: &Scope, seq: u64) -> Result<Option<Hash>> {
-                self.0.load_link_at(scope, seq).await
-            }
-            async fn find_op_by_id(
-                &self,
-                scope: &Scope,
-                op_id: &str,
-            ) -> Result<Option<(u64, Hash)>> {
-                self.0.find_op_by_id(scope, op_id).await
-            }
-            async fn append_log_row(
-                &self,
-                scope: &Scope,
-                row: &NewLogRow,
-            ) -> Result<AppendRowResult> {
-                self.0.append_log_row(scope, row).await
-            }
-            async fn read_log_page(
-                &self,
-                scope: &Scope,
-                after: u64,
-                limit: usize,
-            ) -> Result<Vec<crate::store::StoredLogRow>> {
-                self.0.read_log_page(scope, after, limit).await
-            }
-            async fn load_erased_at(&self, scope: &Scope) -> Result<Option<i64>> {
-                self.0.load_erased_at(scope).await
-            }
-            async fn has_any_device(&self, scope: &Scope) -> Result<bool> {
-                self.0.has_any_device(scope).await
-            }
-            async fn load_deployment_owner(&self) -> Result<Option<(String, String)>> {
-                self.0.load_deployment_owner().await
-            }
-            async fn load_or_create_jwt_secret(
-                &self,
-                candidate: &str,
-                now_ms: i64,
-            ) -> Result<String> {
-                self.0.load_or_create_jwt_secret(candidate, now_ms).await
-            }
-            async fn load_checkpoint_prefetch(
-                &self,
-                scope: &Scope,
-                cp: &SignedCheckpoint,
-            ) -> Result<crate::store::CheckpointPrefetch> {
-                self.0.load_checkpoint_prefetch(scope, cp).await
-            }
-            async fn put_checkpoint(
-                &self,
-                scope: &Scope,
-                cp: &SignedCheckpoint,
-                body_json: &str,
-                erase_cutoff_ms: i64,
-                now_ms: i64,
-            ) -> Result<PutCheckpointResult> {
-                self.0
-                    .put_checkpoint(scope, cp, body_json, erase_cutoff_ms, now_ms)
-                    .await
-            }
-            async fn list_checkpoints(
-                &self,
-                scope: &Scope,
-            ) -> Result<Vec<crate::store::StoredCheckpointRow>> {
-                self.0.list_checkpoints(scope).await
-            }
-            async fn open_pair_slot(
-                &self,
-                scope: &Scope,
-                caller: CallerGuard<'_>,
-                slot: &str,
-                secret_hash: &Hash,
-                now_ms: i64,
-                expires_at: i64,
-            ) -> Result<OpenPairSlotResult> {
-                self.0
-                    .open_pair_slot(scope, caller, slot, secret_hash, now_ms, expires_at)
-                    .await
-            }
-            async fn get_pair_slot(&self, slot: &str) -> Result<Option<PairSlotRow>> {
-                self.0.get_pair_slot(slot).await
-            }
-            async fn post_pair_message(
-                &self,
-                input: PostPairMessageInput<'_>,
-            ) -> Result<PostPairMessageResult> {
-                self.0.post_pair_message(input).await
-            }
-            async fn get_pair_slot_and_messages(
-                &self,
-                slot: &str,
-                after: u64,
-                limit: u64,
-            ) -> Result<(Option<PairSlotRow>, Vec<crate::store::PairMessageRow>)> {
-                self.0.get_pair_slot_and_messages(slot, after, limit).await
-            }
-            async fn shorten_pair_slot_expiry(
-                &self,
-                slot: &str,
-                new_expires_at: i64,
-            ) -> Result<()> {
-                self.0.shorten_pair_slot_expiry(slot, new_expires_at).await
-            }
-            async fn delete_pair_slot(&self, slot: &str) -> Result<()> {
-                self.0.delete_pair_slot(slot).await
-            }
-            async fn record_recovery_failure(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
-                self.0.record_recovery_failure(scope, now_ms).await
-            }
-            async fn store_recovery_challenge(
-                &self,
-                scope: &Scope,
-                kind: &str,
-                challenge_hex: &str,
-                lookup: &str,
-                created_at: i64,
-                expires_at: i64,
-            ) -> Result<Option<String>> {
-                self.0
-                    .store_recovery_challenge(
-                        scope,
-                        kind,
-                        challenge_hex,
-                        lookup,
-                        created_at,
-                        expires_at,
-                    )
-                    .await
-            }
-            async fn consume_recovery_challenge(
-                &self,
-                scope: &Scope,
-                kind: &str,
-                challenge_hex: &str,
-                lookup: &str,
-                now_ms: i64,
-            ) -> Result<Option<crate::store::RecoveryChallengeConsumed>> {
-                self.0
-                    .consume_recovery_challenge(scope, kind, challenge_hex, lookup, now_ms)
-                    .await
-            }
-            async fn update_recovery_webauthn(
-                &self,
-                scope: &Scope,
-                webauthn_json: &str,
-            ) -> Result<()> {
-                self.0.update_recovery_webauthn(scope, webauthn_json).await
-            }
-            async fn store_recovery_session(
-                &self,
-                scope: &Scope,
-                token_hash_hex: &str,
-                generation: u64,
-                now_ms: i64,
-                expires_at: i64,
-            ) -> Result<bool> {
-                self.0
-                    .store_recovery_session(scope, token_hash_hex, generation, now_ms, expires_at)
-                    .await
-            }
-            async fn lookup_recovery_session(
-                &self,
-                app: &str,
-                token_hash_hex: &str,
-                now_ms: i64,
-            ) -> Result<Option<crate::store::RecoverySessionRow>> {
-                self.0
-                    .lookup_recovery_session(app, token_hash_hex, now_ms)
-                    .await
-            }
-            async fn load_recovery_bundle(
-                &self,
-                scope: &Scope,
-            ) -> Result<crate::store::RecoveryBundleData> {
-                self.0.load_recovery_bundle(scope).await
-            }
-            async fn load_recovery_row(
-                &self,
-                scope: &Scope,
-            ) -> Result<Option<crate::store::RecoveryRow>> {
-                self.0.load_recovery_row(scope).await
-            }
-            async fn claim_recovery_enroll(
-                &self,
-                scope: &Scope,
-                generation: u64,
-                now_ms: i64,
-            ) -> Result<bool> {
-                self.0
-                    .claim_recovery_enroll(scope, generation, now_ms)
-                    .await
-            }
-            async fn release_recovery_enroll(
-                &self,
-                scope: &Scope,
-                generation: u64,
-                claimed_at: i64,
-            ) -> Result<()> {
-                self.0
-                    .release_recovery_enroll(scope, generation, claimed_at)
-                    .await
-            }
-            async fn complete_recovery_enroll(
-                &self,
-                scope: &Scope,
-                input: CompleteRecoveryEnrollInput<'_>,
-            ) -> Result<u64> {
-                self.0.complete_recovery_enroll(scope, input).await
-            }
-            async fn register_recovery(
-                &self,
-                scope: &Scope,
-                caller: CallerGuard<'_>,
-                input: RegisterRecoveryInput<'_>,
-            ) -> Result<RegisterRecoveryResult> {
-                self.0.register_recovery(scope, caller, input).await
-            }
-            async fn load_erase_state(&self, scope: &Scope) -> Result<crate::store::EraseState> {
-                self.0.load_erase_state(scope).await
-            }
-            async fn mark_account_erased(&self, scope: &Scope, now_ms: i64) -> Result<u64> {
-                self.0.mark_account_erased(scope, now_ms).await
-            }
-            async fn delete_account_rows(
-                &self,
-                scope: &Scope,
-            ) -> Result<crate::store::EraseDbCounts> {
-                self.0.delete_account_rows(scope).await
-            }
-            async fn clear_erase_pending(&self, scope: &Scope, erase_gen: u64) -> Result<()> {
-                self.0.clear_erase_pending(scope, erase_gen).await
-            }
-            async fn prune_housekeeping(
-                &self,
-                now_ms: i64,
-                erase_marker_ttl_ms: i64,
-            ) -> Result<PruneReport> {
-                self.0.prune_housekeeping(now_ms, erase_marker_ttl_ms).await
-            }
-            async fn charge_rate_limit(
-                &self,
-                scope: &Scope,
-                window_start: i64,
-                cost: u64,
-            ) -> Result<u64> {
-                self.0.charge_rate_limit(scope, window_start, cost).await
-            }
-            async fn prepare_zone(
-                &self,
-                scope: &Scope,
-                caller: CallerGuard<'_>,
-                zone: &str,
-                max_zones: u64,
-                now_ms: i64,
-            ) -> Result<PrepareZoneResult> {
-                self.0
-                    .prepare_zone(scope, caller, zone, max_zones, now_ms)
-                    .await
-            }
-            async fn fetch_zone_changes(
-                &self,
-                scope: &Scope,
-                zone: &str,
-                since: u64,
-                limit: usize,
-            ) -> Result<Option<(crate::store::ZoneInfo, Vec<StoredV1Record>)>> {
-                self.0.fetch_zone_changes(scope, zone, since, limit).await
-            }
-            async fn fetch_zone_record(
-                &self,
-                scope: &Scope,
-                zone: &str,
-                name: &str,
-            ) -> Result<Option<(crate::store::ZoneInfo, Option<StoredV1Record>)>> {
-                self.0.fetch_zone_record(scope, zone, name).await
-            }
-            async fn load_zone_save_prefetch(
-                &self,
-                scope: &Scope,
-                zone: &str,
-                names: &[String],
-            ) -> Result<crate::store::ZoneSavePrefetch> {
-                self.0.load_zone_save_prefetch(scope, zone, names).await
-            }
-            async fn commit_zone_writes(
-                &self,
-                scope: &Scope,
-                caller: CallerGuard<'_>,
-                zone: &str,
-                writes: &[PendingZoneWrite],
-                now_ms: i64,
-            ) -> Result<ZoneCommitResult> {
-                self.0
-                    .commit_zone_writes(scope, caller, zone, writes, now_ms)
-                    .await
-            }
-            async fn load_zone_records_by_names(
-                &self,
-                scope: &Scope,
-                zone: &str,
-                names: &[String],
-            ) -> Result<BTreeMap<String, StoredV1Record>> {
-                self.0.load_zone_records_by_names(scope, zone, names).await
-            }
-        }
 
         /// Simulates an erase completing right during `put_if_absent` (after admission passed).
         struct EraseDuringPutBlobs {
@@ -14077,6 +14037,133 @@ mod tests {
         assert_eq!(mt_health.status, 200);
         let mt_json: serde_json::Value = serde_json::from_slice(&mt_health.body)?;
         assert!(mt_json.get("claimed").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_delete_during_first_listing_backfill_is_not_resurrected(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        use crate::blobs::{BlobHead, BlobListPage, BlobStore, MemoryBlobStore, PutBlobResult};
+
+        struct DeleteDuringBackfillBlobs {
+            inner: MemoryBlobStore,
+            store: Arc<MemorySyncStore>,
+            scope: Scope,
+            deleted_id: String,
+            fired: AtomicBool,
+        }
+
+        #[async_trait(?Send)]
+        impl BlobStore for DeleteDuringBackfillBlobs {
+            type PutSource = Vec<u8>;
+
+            async fn head(&self, key: &str) -> Result<Option<BlobHead>> {
+                self.inner.head(key).await
+            }
+            async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+                self.inner.get(key).await
+            }
+            async fn put_if_absent(
+                &self,
+                key: &str,
+                source: Vec<u8>,
+                declared_size: u64,
+                sha256: &[u8; 32],
+                now_ms: i64,
+            ) -> Result<PutBlobResult> {
+                self.inner
+                    .put_if_absent(key, source, declared_size, sha256, now_ms)
+                    .await
+            }
+            async fn delete_keys(&self, keys: &[String]) -> Result<usize> {
+                self.inner.delete_keys(keys).await
+            }
+            async fn list_prefix(
+                &self,
+                prefix: &str,
+                limit: usize,
+                cursor: Option<&str>,
+            ) -> Result<BlobListPage> {
+                let page = self.inner.list_prefix(prefix, limit, cursor).await?;
+                if !self.fired.swap(true, Ordering::SeqCst) {
+                    let deleted_key = format!(
+                        "{}/{}/v2-files/{}",
+                        self.scope.app(),
+                        self.scope.account(),
+                        self.deleted_id
+                    );
+                    let _ = self.inner.delete_keys(&[deleted_key]).await?;
+                    self.store
+                        .file_ledger()
+                        .remove(&self.scope, std::slice::from_ref(&self.deleted_id))
+                        .await?;
+                }
+                Ok(page)
+            }
+        }
+
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let d1 = DeviceKeys::generate()?;
+        let shared_store = Arc::new(MemorySyncStore::new());
+        shared_store.seed_roster_entry(&scope, RosterEntry::bootstrap("alice", &d1))?;
+
+        let id_deleted = "00000000000000000000000000000001";
+        let id_kept = "00000000000000000000000000000002";
+        let payload = b"pre-ledger-file".to_vec();
+        let sha: [u8; 32] = Sha256::digest(&payload).into();
+        let inner_blobs = MemoryBlobStore::new();
+        for id in [id_deleted, id_kept] {
+            let key = format!("ward/alice/v2-files/{id}");
+            block_on(inner_blobs.put_if_absent(
+                &key,
+                payload.clone(),
+                u64::try_from(payload.len())?,
+                &sha,
+                NOW_MS,
+            ))?;
+        }
+
+        let blobs = DeleteDuringBackfillBlobs {
+            inner: inner_blobs,
+            store: Arc::clone(&shared_store),
+            scope: scope.clone(),
+            deleted_id: id_deleted.to_owned(),
+            fired: AtomicBool::new(false),
+        };
+        let mut apps = BTreeSet::new();
+        apps.insert("ward".to_owned());
+        let svc = SyncService::with_verifier_and_blobs(
+            SharedMemoryStore(Arc::clone(&shared_store)),
+            ServiceConfig::new(SECRET, apps),
+            DalekVerifier,
+            blobs,
+        );
+        let auth = bearer("alice", "ward", Some(d1.id()))?;
+
+        // First listing triggers backfill while `id_deleted` is deleted between `list_prefix` and
+        // `ledger.backfill`. The deleted ID must NOT be resurrected into the ledger or listing.
+        let list_res = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/files".to_owned(),
+            authorization: Some(auth),
+            now_ms: NOW_MS,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(list_res.status, 200);
+        let list_json: serde_json::Value = serde_json::from_slice(&list_res.body)?;
+        let ids: Vec<&str> = list_json
+            .get("files")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f.get("id").and_then(serde_json::Value::as_str))
+            .collect();
+        assert_eq!(ids, vec![id_kept]);
+        assert!(block_on(shared_store.file_ledger().find(&scope, id_deleted))?.is_none());
+        assert!(block_on(shared_store.file_ledger().is_backfilled(&scope))?);
         Ok(())
     }
 }

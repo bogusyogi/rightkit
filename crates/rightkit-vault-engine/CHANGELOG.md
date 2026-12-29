@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2
+
+- Fixed: `ImportHost` exports (`vault.export.sealed`, `vault.export.open`) now publish with private `ReplaceMode::NoReplace` when `overwrite` is false and map `FsError::AlreadyExists` to `exists`, preventing races from replacing a concurrently created destination file.
+- Fixed: `vault.import.preview` uses `rightkit-vault-import` 0.2.3 `commit::plan_detailed` so preview counts match commit and include per-item placement validation failures.
+
 ## 0.5.1
 
 - Requires `rightkit-vault-sync` 0.2.0. The native sync driver signs a device in again at once when the server asks for the device's own token, instead of up to a minute later.

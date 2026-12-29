@@ -12516,7 +12516,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.14"
+version = "0.9.15"
 dependencies = [
  "core-foundation 0.10.1",
  "futures-util",
@@ -15575,7 +15575,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64ct",
  "psl",
@@ -15615,7 +15615,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-import"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes 0.9.4",
  "argon2",
