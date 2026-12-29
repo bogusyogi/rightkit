@@ -43,5 +43,7 @@ pub use rightkit_sync_transcripts::{recovery_marker, transcripts, RecoveryConsen
 pub use rightkit_sync_transcripts::{swift_native_observer, transcript_host};
 
 // The modules name the core's items as `crate::engine::X` and the like.
-#[allow(unused_imports)]
-use rightkit_sync_core::{engine, error, record, storage, traits};
+#[cfg(feature = "vault")]
+use rightkit_sync_core::storage;
+#[cfg(any(feature = "cipher", feature = "drive", feature = "http"))]
+use rightkit_sync_core::{engine, error, record, traits};

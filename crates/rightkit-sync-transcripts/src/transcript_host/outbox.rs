@@ -72,8 +72,8 @@
 //! consulting ([`Outbox::unproven_among`]) and clearing ([`Outbox::remove`]) all take the same
 //! scope: account A marking or acknowledging an id never changes what account B does with its own
 //! copy of that id. A mark that cannot name its ledger account is not made. Marks from the
-//! previous revision (a bare list of ids, no scope; it never shipped) are QUARANTINED: read, kept
-//! in the file and counted ([`Outbox::count_legacy_unproven`]), but never used as evidence for
+//! previous revision (a bare list of ids, no scope; it never shipped) are QUARANTINED: read and kept
+//! in the file, but never used as evidence for
 //! any account: for every account such an id has no mark.
 //! A legacy mark only ever adds doubt: an id that carries one is never treated as confirmed by
 //! the remote, so a new explicit deletion of it performs its write ([`Outbox::unproven_among`]).
@@ -864,12 +864,6 @@ impl Outbox {
     /// How many scoped marks (all accounts) keep a ledger tombstone without proof.
     pub(crate) fn count_unproven(&self) -> usize {
         self.unproven.values().map(BTreeMap::len).sum()
-    }
-
-    /// How many quarantined legacy (unscoped) marks the file carries: kept, never used.
-    #[allow(dead_code)]
-    pub(crate) fn count_legacy_unproven(&self) -> usize {
-        self.legacy_unproven.len()
     }
 
     /// Record that `ids` are being handed to the engine under `scope` in consent epoch `epoch`.

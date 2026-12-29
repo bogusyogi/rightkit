@@ -6746,14 +6746,25 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
+ "rightkit-sync-core",
  "ring",
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-sync-core"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

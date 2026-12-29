@@ -15210,20 +15210,30 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.9"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "rightkit-child-process",
  "rightkit-db",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-sync-core",
+ "rightkit-sync-transcripts",
  "rightkit-time",
- "rightkit-transcript-library",
  "ring",
  "serde",
  "serde_json",
- "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-sync-core"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -15251,6 +15261,20 @@ dependencies = [
  "tokio",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-sync-transcripts"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-sync-core",
+ "rightkit-transcript-library",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

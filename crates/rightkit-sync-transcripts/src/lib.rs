@@ -13,13 +13,12 @@ pub mod transcripts;
 pub use recovery_marker::{RecoveryConsent, ReplayReceipt};
 
 // The modules name the engine's items as `crate::X`.
-#[cfg(feature = "transcript-host")]
+#[cfg(all(feature = "transcript-host", target_os = "macos"))]
 use rightkit_sync_core::helper;
-use rightkit_sync_core::storage;
-#[allow(unused_imports)]
+use rightkit_sync_core::{field, storage, FieldValue, ItemHeader, Ledger, RawRecord, RecordMapper};
+#[cfg(feature = "transcript-host")]
 use rightkit_sync_core::{
-    field, ApplyOutcome, AuthProvider, Backend, ChangePage, FieldValue, FileStorage, ItemHeader,
-    Ledger, LedgerStorage, LocalStore, PassOutcome, PassReport, RawRecord, RecordMapper,
-    RecordOutcome, SavePolicy, SyncConfig, SyncEngine, SyncEngineBuilder, SyncError, SyncObserver,
-    SyncResult, UnreadableKey, UnreadableRecord,
+    ApplyOutcome, AuthProvider, Backend, ChangePage, FileStorage, LedgerStorage, LocalStore,
+    PassOutcome, PassReport, RecordOutcome, SavePolicy, SyncConfig, SyncEngine, SyncEngineBuilder,
+    SyncError, SyncObserver, SyncResult, UnreadableKey, UnreadableRecord,
 };
