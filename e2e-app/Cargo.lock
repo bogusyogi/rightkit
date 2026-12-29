@@ -6235,7 +6235,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-docs"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "calamine",
  "lopdf 0.47.0",
@@ -6554,13 +6554,28 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.4.1"
+version = "0.5.0"
+dependencies = [
+ "base64 0.23.1",
+ "lopdf 0.47.0",
+ "pdf-extract",
+ "rightkit-pdf-core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "subsetter",
+ "thiserror 2.0.21",
+ "ttf-parser",
+]
+
+[[package]]
+name = "rightkit-pdf-core"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "fontdb 0.24.0",
  "getrandom 0.4.3",
  "lopdf 0.47.0",
- "pdf-extract",
  "rightkit-fs",
  "serde",
  "serde_json",
@@ -6795,7 +6810,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "block2",
  "libc",
