@@ -65,7 +65,7 @@ fn failed_calls(ran: u64) -> Option<HookTrouble> {
 }
 
 /// Codex logs every failed hook call with its plugin and how long it took. A call that began
-/// before the hook last ran is not counted: a hook that is cut off by its time limit did run.
+/// no later than the hook last ran (both in whole seconds) is not counted: a hook that is cut off by its time limit did run.
 fn failed_calls_in(
     conn: &rusqlite::Connection,
     plugin: &str,
@@ -89,7 +89,7 @@ fn failed_calls_in(
         };
         let took = field("ms").and_then(|ms| ms.parse::<u64>().ok());
         let began = ended.saturating_sub(took.unwrap_or(0).div_ceil(1000));
-        if field("plugin") != Some(plugin) || field("failed") != Some("true") || began < ran {
+        if field("plugin") != Some(plugin) || field("failed") != Some("true") || began <= ran {
             continue;
         }
         let known = trouble.get_or_insert(HookTrouble {
@@ -173,6 +173,7 @@ mod tests {
     #[test]
     fn another_plugin_a_finished_call_and_a_call_cut_off_after_it_ran_are_no_trouble() {
         let conn = log(&[
+            (RAN + 1, &call("pulse", 300, "Failed")),
             (RAN + 5, &call("legion", 3, "Failed")),
             (RAN + 6, &call("pulse", 2100, "Completed")),
             (RAN + 9, &call("pulse", 10_000, "Failed")),
