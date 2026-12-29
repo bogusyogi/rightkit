@@ -47,4 +47,24 @@ public protocol IngestSyncHost: AnyObject {
         dispatch: @escaping @MainActor (_ jobID: UUID, _ input: String, _ createdAt: Date) async -> MacQueueOutcome,
         cancel: @escaping @MainActor (_ requestID: String) -> Void
     )
+    /// Routes Mac-bound jobs with a pre-persisted `requestID` when available, so recovery can
+    /// look up an already-submitted remote record instead of creating a duplicate.
+    func connectMacQueue(
+        dispatchWithRequestID: @escaping @MainActor (_ jobID: UUID, _ requestID: String?, _ input: String, _ createdAt: Date) async -> MacQueueOutcome,
+        cancel: @escaping @MainActor (_ requestID: String) -> Void
+    )
+}
+
+public extension IngestSyncHost {
+    func connectMacQueue(
+        dispatchWithRequestID: @escaping @MainActor (_ jobID: UUID, _ requestID: String?, _ input: String, _ createdAt: Date) async -> MacQueueOutcome,
+        cancel: @escaping @MainActor (_ requestID: String) -> Void
+    ) {
+        connectMacQueue(
+            dispatch: { jobID, input, createdAt in
+                await dispatchWithRequestID(jobID, nil, input, createdAt)
+            },
+            cancel: cancel
+        )
+    }
 }

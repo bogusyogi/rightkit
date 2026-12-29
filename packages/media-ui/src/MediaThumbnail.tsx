@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { useMediaAdapters, type MediaAdapters } from "./adapters.js";
 
 export interface MediaThumbnailLabels {
@@ -38,6 +38,14 @@ const AUDIO_GLYPH = (
   </svg>
 );
 
+function applyVideoFrame(video: HTMLVideoElement, frameAt: number): void {
+  if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+  const target = frameAt <= 0 ? 0 : Math.min(frameAt, Math.max(0, video.duration - 0.05));
+  if (video.currentTime !== target) {
+    video.currentTime = target;
+  }
+}
+
 /**
  * Non-interactive tile preview of a video frame or an audio item, for galleries and lists. Renders no controls and
  * takes no focus: it is a picture of the media, and the tile around it is the interactive element. A video shows
@@ -47,14 +55,22 @@ export function MediaThumbnail(props: MediaThumbnailProps) {
   const { src, kind, poster, frameAt = 0, durationLabel, label, className } = props;
   const adapters = useMediaAdapters(props.adapters);
   const labels: MediaThumbnailLabels = { ...DEFAULT_MEDIA_THUMBNAIL_LABELS, ...props.labels };
-  const [failed, setFailed] = useState(false);
   const resolve = (path: string) => adapters.resolveSrc?.(path) ?? path;
+  const resolvedSrc = kind === "video" && !poster ? resolve(src) : poster ? resolve(poster) : "";
+  const mediaKey = `${kind}:${poster ? "poster" : "media"}:${resolvedSrc}`;
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const failed = failedKey === mediaKey;
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const name = label ?? (kind === "audio" ? labels.audio : labels.video);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || failed) return;
+    applyVideoFrame(video, frameAt);
+  }, [frameAt, mediaKey, failed]);
+
   const seekToFrame = (event: SyntheticEvent<HTMLVideoElement>): void => {
-    const video = event.currentTarget;
-    if (!Number.isFinite(video.duration) || video.duration <= 0 || frameAt <= 0) return;
-    video.currentTime = Math.min(frameAt, Math.max(0, video.duration - 0.05));
+    applyVideoFrame(event.currentTarget, frameAt);
   };
 
   let media: ReactNode;
@@ -63,25 +79,28 @@ export function MediaThumbnail(props: MediaThumbnailProps) {
   } else if (kind === "video" && !poster) {
     media = (
       <video
+        key={mediaKey}
+        ref={videoRef}
         className="rk-media-thumb-media"
-        src={resolve(src)}
+        src={resolvedSrc}
         muted
         playsInline
         preload="metadata"
         tabIndex={-1}
         aria-hidden="true"
         onLoadedMetadata={seekToFrame}
-        onError={() => setFailed(true)}
+        onError={() => setFailedKey(mediaKey)}
       />
     );
   } else if (poster) {
     media = (
       <img
+        key={mediaKey}
         className="rk-media-thumb-media"
-        src={resolve(poster)}
+        src={resolvedSrc}
         alt=""
         draggable={false}
-        onError={() => setFailed(true)}
+        onError={() => setFailedKey(mediaKey)}
       />
     );
   } else {

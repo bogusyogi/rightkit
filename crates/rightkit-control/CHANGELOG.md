@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- Documentation: the owner pass is retired and nothing makes one. The owner door opens only for an app's `<app>-dev` entry.
+- Changed: a refusal for want of an owner pass names the way that works, the app's `<app>-dev` entry with `right-ctl qa open`.
+
 ## 0.7.0
 
 - Breaking: the default feature `service` needs tauri 2.13. Its Linux code uses `gtk` 0.19 and `webkit2gtk` 3, as tauri 2.13 does, and one app can hold only one version of `gtk-sys`. Cargo resolves every system at once, so this is true on Windows and macOS too. An app on tauri 2.12 stays on 0.6. This ends the `glib` advisory (RUSTSEC-2024-0429).

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+- Fixed: `Journal::open` acquires a non-blocking exclusive writer lock on a sidecar `.lock` file before replaying or repairing the tail and holds it until drop, returning a `WouldBlock` busy error on overlapping opens.
+- Fixed: `Command::{Grant, Perform, Observe, Cancel}` carry `#[serde(default)] run_id` and `WorkerEndpoint` keys its fence and cancellation maps by `(run_id, step, take)`, with additive `ControllerLink::grant_for_run` and `RemoteDriver::{for_run, with_run_id}`, so a previous run's higher fence no longer blocks a fresh run starting at fence 1 on a reused worker.
+- Fixed: `IdempotencyKey::new` percent-escapes `%` and `/` in `run_id` and `step` so distinct tuples like `("a/b", "c", 0)` and `("a", "b/c", 0)` never collide while preserving the existing key spelling for ordinary IDs across reconnect retries.
+
 ## 0.2.5
 
 - Fixed: issuing an enrolment grant drops the used and expired grants, so the controller's grant map no longer grows for the life of the process. Not compiled.

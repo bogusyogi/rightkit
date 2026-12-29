@@ -127,6 +127,29 @@ pub struct Cleared {
     pub bytes: u64,
 }
 
+/// Partial result from [`DiskCache::try_clear`] when one or more entry files could not be deleted.
+/// Successfully removed entries are reflected in `cleared`; entries that could not be removed
+/// remain indexed and on disk and are listed in `errors`.
+#[derive(Debug)]
+pub struct ClearError {
+    pub cleared: Cleared,
+    pub errors: Vec<(PathBuf, io::Error)>,
+}
+
+impl fmt::Display for ClearError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "cleared {} entry(s) ({} bytes), but {} entry file(s) could not be deleted",
+            self.cleared.entries,
+            self.cleared.bytes,
+            self.errors.len()
+        )
+    }
+}
+
+impl std::error::Error for ClearError {}
+
 /// What [`DiskCache::move_to`] did.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MoveReport {
@@ -301,6 +324,13 @@ fn read_pins(root: &Path) -> io::Result<HashSet<String>> {
         .collect())
 }
 
+enum DropOutcome {
+    Deleted { len: u64, pinned: bool },
+    AlreadyMissing { len: u64, pinned: bool },
+    Failed { path: PathBuf, error: io::Error },
+    Absent,
+}
+
 struct Meta {
     len: u64,
     /// Nanoseconds since the epoch of last use; strictly increasing within a process.
@@ -359,11 +389,6 @@ impl Index {
 
     fn pinned_bytes(&self) -> u64 {
         self.pinned_bytes
-    }
-
-    /// Base name of the least recently used unpinned entry.
-    fn least_recent(&self) -> Option<&str> {
-        self.recency.first().map(|(_, name)| name.as_str())
     }
 
     /// Unpinned entries as `(last use, base name)`, least recently used first.
@@ -999,15 +1024,18 @@ impl DiskCache {
     }
 
     /// Refuse a write of `len` bytes for `name` when pinned entries other than `name` leave no room.
-    /// Checked before any byte is written. A pin added concurrently after this check is not re-checked.
+    /// Called as a fast pre-check before staging bytes and re-checked under `self.lock()` inside
+    /// [`Self::publish`] so concurrent writers cannot exceed `max_bytes`.
     fn check_capacity(&self, name: &str, len: u64) -> io::Result<()> {
+        let st = self.lock();
+        self.check_capacity_locked(&st, name, len)
+    }
+
+    fn check_capacity_locked(&self, st: &State, name: &str, len: u64) -> io::Result<()> {
         let max = self.max_bytes();
-        let pinned = {
-            let st = self.lock();
-            // The entry being replaced does not count against its own write.
-            let own = st.index.get(name).filter(|m| m.pinned).map_or(0, |m| m.len);
-            st.index.pinned_bytes().saturating_sub(own)
-        };
+        // The entry being replaced does not count against its own write.
+        let own = st.index.get(name).filter(|m| m.pinned).map_or(0, |m| m.len);
+        let pinned = st.index.pinned_bytes().saturating_sub(own);
         if pinned.saturating_add(len) > max {
             return Err(pinned_error(pinned, len, max));
         }
@@ -1015,7 +1043,9 @@ impl DiskCache {
     }
 
     /// Move a finished temp file (`tmp`, holding `len` bytes) into place as `name`/`ext`, index it,
-    /// and evict unpinned entries to the cap. On failure the temp file is removed.
+    /// and evict unpinned entries to the cap. Temp-file staging happens before this call; the final
+    /// capacity check, destination selection, rename, index update, pin persistence and eviction
+    /// run under `self.lock()`. On refusal or failure the temp file is removed.
     fn publish(
         &self,
         name: &str,
@@ -1025,27 +1055,36 @@ impl DiskCache {
         pin: bool,
     ) -> io::Result<PutOutcome> {
         let owner_only = self.inner.cfg.owner_only;
-        let dest = self.path_for(name, ext);
-        let prepared = (|| -> io::Result<()> {
-            ensure_dir(dest.parent().expect("sharded path"), owner_only)?;
-            if owner_only {
-                rightkit_fs::private::restrict_owner_only(tmp).map_err(io_other)?;
+        if owner_only {
+            if let Err(e) = rightkit_fs::private::restrict_owner_only(tmp).map_err(io_other) {
+                remove_tmp(tmp);
+                return Err(e);
             }
-            Ok(())
-        })()
-        .and_then(|()| promote(tmp, &dest));
+        }
+        let mut st = self.lock();
+        if self.too_large(len) {
+            remove_tmp(tmp);
+            return Ok(PutOutcome::TooLarge);
+        }
+        if let Err(e) = self.check_capacity_locked(&st, name, len) {
+            remove_tmp(tmp);
+            return Err(e);
+        }
+        let dest = self.path_for(name, ext);
+        let prepared = ensure_dir(dest.parent().expect("sharded path"), owner_only)
+            .and_then(|()| promote(tmp, &dest));
         if let Err(e) = prepared {
             remove_tmp(tmp);
             return Err(e);
         }
-        let mut st = self.lock();
+        let was_pinned = st.index.get(name).is_some_and(|m| m.pinned);
         let used = st.tick();
         self.index_insert(&mut st, name, len, used, ext);
         let persisted = if pin {
             st.index.set_pinned(name, true);
             let persisted = self.persist_pins(&st);
-            // Not durable, so not pinned: the caller gets the error and no pin survives it.
-            if persisted.is_err() {
+            // Not durable, so not newly pinned: the caller gets the error and no new pin survives it.
+            if persisted.is_err() && !was_pinned {
                 st.index.set_pinned(name, false);
             }
             persisted
@@ -1112,6 +1151,35 @@ impl DiskCache {
     /// Make a pinned entry evictable again. Returns `Ok(false)` when the key is absent.
     pub fn unpin(&self, key: &Key) -> io::Result<bool> {
         self.set_pinned(key, false)
+    }
+
+    /// Unpin every pinned entry, making all of them evictable again, and persist the empty pin
+    /// list once. Returns how many entries were unpinned. Fails with `PermissionDenied` on a
+    /// read-only handle; if removing `<root>/.pinned` fails, the in-memory pins are restored.
+    pub fn unpin_all(&self) -> io::Result<usize> {
+        if !self.inner.writable {
+            return Err(read_only_error());
+        }
+        let mut st = self.lock();
+        let pinned_names: Vec<String> = st
+            .index
+            .iter()
+            .filter(|(_, m)| m.pinned)
+            .map(|(n, _)| n.clone())
+            .collect();
+        if pinned_names.is_empty() {
+            return Ok(0);
+        }
+        for name in &pinned_names {
+            st.index.set_pinned(name, false);
+        }
+        if let Err(e) = self.persist_pins(&st) {
+            for name in &pinned_names {
+                st.index.set_pinned(name, true);
+            }
+            return Err(e);
+        }
+        Ok(pinned_names.len())
     }
 
     fn set_pinned(&self, key: &Key, pinned: bool) -> io::Result<bool> {
@@ -1255,18 +1323,28 @@ impl DiskCache {
         Ok(bytes)
     }
 
-    /// Remove one entry. Returns `false` if it was absent or the handle is read-only.
+    /// Remove one entry. Returns `false` if it was absent, the handle is read-only, or the
+    /// underlying file could not be deleted (in which case the entry remains indexed).
     pub fn remove(&self, key: &Key) -> bool {
         if !self.inner.writable {
             return false;
         }
         let name = entry_name(key);
         let mut st = self.lock();
-        self.remove_entry(&mut st, &name).is_some()
+        match self.drop_entry(&mut st, &name) {
+            DropOutcome::Deleted { pinned, .. } | DropOutcome::AlreadyMissing { pinned, .. } => {
+                if pinned {
+                    let _ = self.persist_pins(&st);
+                }
+                true
+            }
+            DropOutcome::Failed { .. } | DropOutcome::Absent => false,
+        }
     }
 
-    /// Remove every entry stored under `Key::grouped(group_parts, ..)`; returns how many were removed.
-    /// A read-only handle removes nothing and returns 0.
+    /// Remove every entry stored under `Key::grouped(group_parts, ..)`; returns how many entries
+    /// were deleted from disk. A read-only handle removes nothing and returns 0. Entries whose
+    /// files fail to delete remain indexed.
     pub fn clear_group(&self, group_parts: &[&str]) -> usize {
         if !self.inner.writable {
             return 0;
@@ -1279,43 +1357,84 @@ impl DiskCache {
             .filter(|n| n.ends_with(&suffix))
             .cloned()
             .collect();
+        let mut removed = 0usize;
         let mut any_pinned = false;
         for n in &names {
-            any_pinned |= self
-                .drop_entry(&mut st, n)
-                .is_some_and(|(_, pinned)| pinned);
-        }
-        if any_pinned {
-            let _ = self.persist_pins(&st);
-        }
-        names.len()
-    }
-
-    /// Remove every entry and report how many entries and bytes were removed. A read-only handle
-    /// removes nothing and reports zero. Files the cache did not write are untouched; see
-    /// [`DiskCache::clear_foreign`].
-    pub fn clear(&self) -> Cleared {
-        if !self.inner.writable {
-            return Cleared::default();
-        }
-        let mut st = self.lock();
-        let names: Vec<String> = st.index.keys().cloned().collect();
-        let mut bytes = 0u64;
-        let mut any_pinned = false;
-        for n in &names {
-            if let Some((len, pinned)) = self.drop_entry(&mut st, n) {
-                bytes += len;
-                any_pinned |= pinned;
+            match self.drop_entry(&mut st, n) {
+                DropOutcome::Deleted { pinned, .. } => {
+                    removed += 1;
+                    any_pinned |= pinned;
+                }
+                DropOutcome::AlreadyMissing { pinned, .. } => {
+                    any_pinned |= pinned;
+                }
+                DropOutcome::Failed { .. } | DropOutcome::Absent => {}
             }
         }
         if any_pinned {
             let _ = self.persist_pins(&st);
         }
-        st.bytes = 0;
-        Cleared {
-            entries: names.len(),
-            bytes,
+        removed
+    }
+
+    /// Remove every entry and report how many entries and bytes were deleted from disk. A read-only
+    /// handle removes nothing and reports zero. Entries whose files cannot be deleted remain
+    /// indexed and are not counted as reclaimed. Files the cache did not write are untouched; see
+    /// [`DiskCache::clear_foreign`] and [`DiskCache::try_clear`].
+    pub fn clear(&self) -> Cleared {
+        if !self.inner.writable {
+            return Cleared::default();
         }
+        let mut st = self.lock();
+        let (cleared, _) = self.clear_locked(&mut st);
+        cleared
+    }
+
+    /// Remove every entry, returning [`Cleared`] when every indexed file was removed (or already
+    /// absent) and [`ClearError`] carrying both the partial reclaimed counts and the per-file
+    /// errors when any deletion failed. Entries whose files failed to delete remain indexed with
+    /// their byte accounting intact. A read-only handle fails with `PermissionDenied`.
+    pub fn try_clear(&self) -> Result<Cleared, ClearError> {
+        if !self.inner.writable {
+            return Err(ClearError {
+                cleared: Cleared::default(),
+                errors: vec![(self.base(), read_only_error())],
+            });
+        }
+        let mut st = self.lock();
+        let (cleared, errors) = self.clear_locked(&mut st);
+        if errors.is_empty() {
+            Ok(cleared)
+        } else {
+            Err(ClearError { cleared, errors })
+        }
+    }
+
+    fn clear_locked(&self, st: &mut State) -> (Cleared, Vec<(PathBuf, io::Error)>) {
+        let names: Vec<String> = st.index.keys().cloned().collect();
+        let mut cleared = Cleared::default();
+        let mut errors = Vec::new();
+        let mut any_pinned = false;
+        for n in &names {
+            match self.drop_entry(st, n) {
+                DropOutcome::Deleted { len, pinned } => {
+                    cleared.entries += 1;
+                    cleared.bytes += len;
+                    any_pinned |= pinned;
+                }
+                DropOutcome::AlreadyMissing { pinned, .. } => {
+                    any_pinned |= pinned;
+                }
+                DropOutcome::Failed { path, error } => {
+                    errors.push((path, error));
+                }
+                DropOutcome::Absent => {}
+            }
+        }
+        if any_pinned {
+            let _ = self.persist_pins(st);
+        }
+        (cleared, errors)
     }
 
     /// The entry count from [`DiskCache::clear`], for callers that only need the number.
@@ -1352,41 +1471,72 @@ impl DiskCache {
         Ok(removed)
     }
 
-    /// Drop `name` from the index and delete its file. Returns the freed length if it was indexed.
-    /// Callers have already checked `writable`.
-    fn remove_entry(&self, st: &mut State, name: &str) -> Option<u64> {
-        let (len, pinned) = self.drop_entry(st, name)?;
-        if pinned {
-            let _ = self.persist_pins(st);
+    /// Delete `name`'s file first, then remove its index and byte accounting. `NotFound` forgets
+    /// the stale index entry as already absent (zero disk bytes reclaimed); any other I/O error
+    /// leaves the index and byte accounting intact. Leaves pin-list persistence to the caller.
+    fn drop_entry(&self, st: &mut State, name: &str) -> DropOutcome {
+        let Some((path, len, pinned)) = st
+            .index
+            .get(name)
+            .map(|m| (self.path_for(name, m.ext.as_deref()), m.len, m.pinned))
+        else {
+            return DropOutcome::Absent;
+        };
+        match fs::remove_file(&path) {
+            Ok(()) => {
+                st.index.remove(name);
+                st.bytes = st.bytes.saturating_sub(len);
+                DropOutcome::Deleted { len, pinned }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                st.index.remove(name);
+                st.bytes = st.bytes.saturating_sub(len);
+                DropOutcome::AlreadyMissing { len, pinned }
+            }
+            Err(error) => DropOutcome::Failed { path, error },
         }
-        Some(len)
     }
 
-    /// Like [`Self::remove_entry`] but leaves the pin list to the caller, which persists once.
-    /// Returns the freed length and whether the entry was pinned.
-    fn drop_entry(&self, st: &mut State, name: &str) -> Option<(u64, bool)> {
-        let m = st.index.remove(name)?;
-        st.bytes = st.bytes.saturating_sub(m.len);
-        let _ = fs::remove_file(self.path_for(name, m.ext.as_deref()));
-        Some((m.len, m.pinned))
-    }
-
-    /// Evict LRU entries until `bytes + reserve <= max_bytes`. Each step takes the front of the
-    /// index's eviction order, so the cost is the entries evicted, not the size of the index.
-    fn evict_locked(&self, st: &mut State, reserve: u64) {
+    /// Evict LRU entries until `bytes + reserve <= max_bytes`. Candidates whose file cannot be
+    /// deleted keep their accounting and are skipped for the rest of this pass to avoid looping.
+    fn evict_locked(&self, st: &mut State, reserve: u64) -> Cleared {
         let cap = self.max_bytes();
-        while st.bytes + reserve > cap {
-            let Some(name) = st.index.least_recent().map(str::to_owned) else {
+        let mut skipped: HashSet<String> = HashSet::new();
+        let mut evicted = Cleared::default();
+        while st.bytes.saturating_add(reserve) > cap {
+            let Some(name) = st
+                .index
+                .recency_order()
+                .find(|(_, name)| !skipped.contains(name))
+                .map(|(_, name)| name.clone())
+            else {
                 break;
             };
-            if self.remove_entry(st, &name).is_some() {
-                st.evictions += 1;
+            match self.drop_entry(st, &name) {
+                DropOutcome::Deleted { len, pinned } => {
+                    if pinned {
+                        let _ = self.persist_pins(st);
+                    }
+                    st.evictions += 1;
+                    evicted.entries += 1;
+                    evicted.bytes += len;
+                }
+                DropOutcome::AlreadyMissing { pinned, .. } => {
+                    if pinned {
+                        let _ = self.persist_pins(st);
+                    }
+                }
+                DropOutcome::Failed { .. } => {
+                    skipped.insert(name);
+                }
+                DropOutcome::Absent => {}
             }
         }
+        evicted
     }
 
     /// Evict one entry on behalf of a [`crate::CacheSet`] combined budget.
-    /// Returns `None` for an absent key or a read-only handle.
+    /// Returns `None` for an absent key, a pinned key, a read-only handle, or a failed delete.
     pub(crate) fn evict_base(&self, name: &str) -> Option<u64> {
         if !self.inner.writable {
             return None;
@@ -1395,9 +1545,22 @@ impl DiskCache {
         if st.index.get(name).is_some_and(|m| m.pinned) {
             return None;
         }
-        let freed = self.remove_entry(&mut st, name)?;
-        st.evictions += 1;
-        Some(freed)
+        match self.drop_entry(&mut st, name) {
+            DropOutcome::Deleted { len, pinned } => {
+                if pinned {
+                    let _ = self.persist_pins(&st);
+                }
+                st.evictions += 1;
+                Some(len)
+            }
+            DropOutcome::AlreadyMissing { len, pinned } => {
+                if pinned {
+                    let _ = self.persist_pins(&st);
+                }
+                Some(len)
+            }
+            DropOutcome::Failed { .. } | DropOutcome::Absent => None,
+        }
     }
 
     /// Change the byte cap without reopening, then evict least-recently-used unpinned entries
@@ -1414,12 +1577,7 @@ impl DiskCache {
         }
         let mut st = self.lock();
         self.inner.budget.store(max_bytes, Ordering::Relaxed);
-        let (evictions, bytes) = (st.evictions, st.bytes);
-        self.evict_locked(&mut st, 0);
-        Ok(Cleared {
-            entries: usize::try_from(st.evictions - evictions).unwrap_or(usize::MAX),
-            bytes: bytes.saturating_sub(st.bytes),
-        })
+        Ok(self.evict_locked(&mut st, 0))
     }
 
     /// Relocate every entry to the root `to`, keeping keys, contents, recency (mtime), pins and

@@ -86,7 +86,7 @@ func TestTheFilesAreTheOnesPublishedWithGate(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"release-manifest.json": "babcd549cecb615144875aca94662cb4512c48dc662f06dbab7daa2c98321482", // it holds the hash of checksums.json, which holds those of the evidence
-		"install.sh":            "3a1bd7ef8ec1357af7324f8fd4ce64ccbab72d9e6dac03be9c8d2c516a3ef584",
+		"install.sh":            "6fed4a3390ebe21f05944f53c55ff808f90495c5de293cdfe8c724a013f3256a", // the published one with two comment lines for shellcheck
 		"install.ps1":           "fb9b9042ecb3a82f0e769a89f6406c38a6390cf06e4b74a404ad1aa6b6cb89fb", // the published one with its last cleanup moved out of the undoing
 	} {
 		content, err := os.ReadFile(filepath.Join(folder, name))
@@ -232,9 +232,17 @@ func TestMakeRefusesAProgramThatIsNotReady(t *testing.T) {
 			_, err = file.WriteString("RIGHTKIT-QA-CONTROL-" + "SERVER-PRESENT")
 			return errors.Join(err, file.Close())
 		},
+		"private dev entry point": func(_ *bench, _, mac string) error {
+			file, err := os.OpenFile(mac, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return err
+			}
+			_, err = file.WriteString("RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT")
+			return errors.Join(err, file.Close())
+		},
 		"is not a file or a folder": func(_ *bench, _, mac string) error { return os.Symlink(mac, filepath.Join(filepath.Dir(mac), "link")) },
 	} {
-		if runtime.GOOS == "windows" && because != "not signed by us" && because != "signed by team" && because != "QA control server" {
+		if runtime.GOOS == "windows" && because != "not signed by us" && because != "signed by team" && because != "QA control server" && because != "private dev entry point" {
 			continue // Windows words a missing file differently, and a link there needs a right
 		}
 		t.Run(because, func(t *testing.T) {

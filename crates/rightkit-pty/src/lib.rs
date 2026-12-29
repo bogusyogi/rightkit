@@ -483,3 +483,182 @@ impl AsyncWrite for PtyWriter {
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt;
+
+    fn term_echo_command() -> PtyCommand {
+        #[cfg(unix)]
+        {
+            let mut cmd = PtyCommand::new("sh");
+            cmd.args(["-c", r#"printf "TERM=%s\n" "$TERM""#]);
+            cmd
+        }
+        #[cfg(windows)]
+        {
+            let mut cmd = PtyCommand::new("cmd");
+            cmd.args(["/C", "echo TERM=%TERM%"]);
+            cmd
+        }
+    }
+
+    #[test]
+    fn pty_size_defaults_pixels_and_validation() {
+        let default_size = PtySize::default();
+        assert_eq!(default_size, PtySize::new(24, 80));
+        assert_eq!(default_size.pixel_width, 0);
+        assert_eq!(default_size.pixel_height, 0);
+
+        let sized = PtySize::new(40, 120).with_pixels(800, 600);
+        assert_eq!(sized.rows, 40);
+        assert_eq!(sized.cols, 120);
+        assert_eq!(sized.pixel_width, 800);
+        assert_eq!(sized.pixel_height, 600);
+        assert!(sized.validate().is_ok());
+
+        for bad in [PtySize::new(0, 80), PtySize::new(24, 0), PtySize::new(0, 0)] {
+            let err = bad.validate().expect_err("zero dimension must fail");
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
+
+    #[test]
+    fn from_argv_rejects_empty_and_spawn_checks_size_and_runtime() {
+        let empty: Vec<&str> = Vec::new();
+        let err = PtyCommand::from_argv(empty).expect_err("empty argv must fail");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        let mut bad_size = PtyCommand::from_argv(["sh", "-c", "true"]).expect("non-empty argv");
+        bad_size.size(PtySize::new(0, 80));
+        let err = bad_size.spawn().expect_err("zero rows must fail");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        let outside_runtime = PtyCommand::new("sh");
+        let err = outside_runtime
+            .spawn()
+            .expect_err("spawn outside tokio runtime must fail");
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+    }
+
+    #[tokio::test]
+    async fn env_remove_term_still_gets_default_xterm_256color() {
+        // Regression for ec1441686b (K-201-5): env_remove("TERM") leaves a ("TERM", None) entry in
+        // std::process::Command::get_envs(), which previously prevented the default TERM from being set.
+        let mut cmd = term_echo_command();
+        cmd.env_remove("TERM");
+        let mut child = cmd.spawn().expect("spawn pty child");
+        let mut reader = child
+            .take_reader()
+            .expect("take reader")
+            .expect("first take_reader returns Some");
+        assert!(
+            child.take_reader().expect("second take_reader").is_none(),
+            "take_reader may only succeed once"
+        );
+
+        let mut output = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let (wait_res, read_res) = tokio::join!(child.wait(), reader.read_to_end(&mut output));
+            let status = wait_res.expect("wait child");
+            assert!(status.success(), "child exited with {status}");
+            read_res.expect("read pty output");
+        })
+        .await
+        .expect("pty child completed within 30s");
+
+        let text = String::from_utf8_lossy(&output);
+        assert!(
+            text.contains("TERM=xterm-256color"),
+            "expected default TERM=xterm-256color in output, got: {text:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_term_is_preserved_without_override() {
+        let mut cmd = term_echo_command();
+        cmd.env("TERM", "vt100");
+        let mut child = cmd.spawn().expect("spawn pty child");
+        let mut reader = child
+            .take_reader()
+            .expect("take reader")
+            .expect("first take_reader returns Some");
+
+        let mut output = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let (wait_res, read_res) = tokio::join!(child.wait(), reader.read_to_end(&mut output));
+            let status = wait_res.expect("wait child");
+            assert!(status.success(), "child exited with {status}");
+            read_res.expect("read pty output");
+        })
+        .await
+        .expect("pty child completed within 30s");
+
+        let text = String::from_utf8_lossy(&output);
+        assert!(
+            text.contains("TERM=vt100"),
+            "expected explicit TERM=vt100 in output, got: {text:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn in_flight_cancel_returns_errors_instead_of_panicking_and_preserves_pid() {
+        // Regression for aa9a9404ec (K-201-4): when a cancel holds the child slot, id() still returns
+        // the spawn-time pid and try_wait/wait/process_handle/cancel return errors instead of panicking.
+        let cmd = term_echo_command();
+        let mut child = cmd.spawn().expect("spawn pty child");
+        let expected_pid = child.id();
+        assert!(expected_pid > 0);
+        assert_eq!(child.size(), PtySize::default());
+
+        let bad_resize = child.resize(PtySize::new(0, 80));
+        assert_eq!(
+            bad_resize.expect_err("zero resize must fail").kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(child.size(), PtySize::default());
+
+        let taken = child.lock_child().take();
+        assert!(taken.is_some());
+
+        assert_eq!(child.id(), expected_pid);
+        assert_eq!(
+            child
+                .try_wait()
+                .expect_err("try_wait during cancel must error")
+                .kind(),
+            io::ErrorKind::Other
+        );
+        assert_eq!(
+            child
+                .process_handle()
+                .expect_err("process_handle during cancel must error")
+                .kind(),
+            io::ErrorKind::Other
+        );
+        assert_eq!(
+            child
+                .wait()
+                .await
+                .expect_err("wait during cancel must error")
+                .kind(),
+            io::ErrorKind::Other
+        );
+        assert_eq!(
+            child
+                .cancel(TerminationOptions::default())
+                .await
+                .expect_err("second cancel during cancel must error")
+                .kind(),
+            io::ErrorKind::Other
+        );
+
+        *child.lock_child() = taken;
+        tokio::time::timeout(Duration::from_secs(30), child.wait())
+            .await
+            .expect("wait completes within 30s")
+            .expect("wait succeeds after slot restored");
+    }
+}

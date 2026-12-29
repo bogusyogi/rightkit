@@ -50,7 +50,7 @@ reads = [
   "Cargo.toml", "INDEX.md", "Package.swift", "README.md", "characterization", "ci",
   "contracts", "crates", "deny.toml", "desktop-app-template", "docs", "e2e-app",
   "infrastructure", "legal", "native-artifacts", "owner-fixes",
-  "package.json", "packages", "pnpm-lock.yaml", "pnpm-workspace.yaml", "release-evidence",
+  "package.json", "packages", "pnpm-lock.yaml", "pnpm-workspace.yaml", "regressions.json", "release-evidence",
   "rust-toolchain.toml", "scripts", "spikes", "swift", "tasks", "vendor",
 ]
 
@@ -108,12 +108,31 @@ cmd = "node --test scripts/ci/ci-gate-start.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "ci/shards.json"]
 
 # The tests of the CI scripts and of preflight itself that no step started (27 December 2026). They run a file at a time side by side, so a slow file holds up the whole check: split it.
+# Split by what each test reads (traced 29 December 2026), because an entry of `reads` is a file or folder, never a pattern: an edit of a
+# crate's source reruns only repository-manifest-contracts. The two scans of every crate in reported-failures.test.mjs run again when the
+# scripts or this file change; the crates a build names are scanned by repository-preflight each time.
 [[check]]
 id = "repository-script-contracts"
 kind = "node"
-cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/gate-plan-selection.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/license-engine-docs.test.mjs scripts/ci/no-live-versions.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/ci/shards.test.mjs scripts/gen-suite-api.test.mjs scripts/generate-index.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/preflight-offline.test.mjs scripts/swift-root-manifest.test.mjs"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/go-owners.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-actionlint.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/swift-root-manifest.test.mjs"
+reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates/rightkit-document-workspace", "crates/rightkit-ffmpeg/catalog", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
+[[check]]
+id = "repository-manifest-contracts"
+kind = "node"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/gate-plan-selection.test.mjs scripts/ci/no-live-versions.test.mjs scripts/ci/shards.test.mjs scripts/generate-index.test.mjs"
 reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
+[[check]]
+id = "license-contract-files"
+kind = "node"
+cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/license-engine-docs.test.mjs scripts/gen-suite-api.test.mjs"
+reads = [".gitattributes", "contracts", "crates/rightkit-credentials", "crates/rightkit-license", "docs", "package.json", "packages", "pnpm-lock.yaml", "scripts", "swift", "rust-toolchain.toml"]
 
+# It runs the whole preflight and accepts any verdict on the crates, so only a change to preflight itself runs it again.
+[[check]]
+id = "preflight-offline"
+kind = "node"
+cmd = "node --test scripts/preflight-offline.test.mjs"
+reads = ["scripts", "ci", ".gate.toml", "package.json", "pnpm-lock.yaml", "regressions.json"]
 [[check]]
 id = "build-control-policy-contracts"
 kind = "node"
@@ -157,9 +176,6 @@ build = [
 # On Windows the control server needs one wv2 feature; the others leave it unused.
 [workspace.rightkit-qa]
 features = "control,in-app-shot,wv2-0_39"
-extra_build = [
-  { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
-]
 
 # The Quick Access fill plans and their tests are in the desktop module, off by default.
 
@@ -176,6 +192,12 @@ features = "live-window-test"
 features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
+
+[workspace.rightkit-daemon-remote]
+features = "remote,relay"
+
+[workspace.rightkit-pipeline]
+features = "channel-recipe"
 
 [workspace.rightkit-password-vault]
 features = "engine,os-keystore,broker,client,protected-unlock,root-key,record-store-libtomcrypt"
@@ -644,7 +666,11 @@ kind = "go"
 toolchain = "go1.27.5"
 # uichecks reads these from outside the Go module, which Go's test cache does not see: hence -count=1.
 extra_reads = ["packages/agent-ui-approvals", "packages/agent-ui-components", "packages/agent-ui-core", "packages/agent-ui-hooks", "packages/agent-ui-settings", "packages/agent-ui-web", "packages/agent-ui-workbench"]
-build = ["go build ./..."]
+build = [
+  { cmd = "go build ./..." },
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/qa-journeys", outputs = ["bin/qa-journeys{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/qa-journeys", outputs = ["bin/qa-journeys{exe}"] },
+]
 tests = ["go vet ./...", "go test ./...", "go test -count=1 ./uichecks"]
 
 [workspace.vault-extension-core]
@@ -825,6 +851,11 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 b = ["node -e \"import('./src/index.mjs')\""]
+tests = [
+  "pnpm run test",
+  { systems = ["windows"], cmd = "py -3.11 -B test/test_agent_rpc.py" },
+  { systems = ["macos", "linux"], cmd = "python3 -B test/test_agent_rpc.py" },
+]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-agent-rpc-client.tgz\"", outputs = ["rightkit-agent-rpc-client.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-agent-rpc-client.tgz\"", outputs = ["rightkit-agent-rpc-client.tgz"] },
@@ -848,6 +879,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 b = ["node -e \"import('./index.js')\""]
+tests = ["pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-blender-worker.tgz\"", outputs = ["rightkit-blender-worker.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-blender-worker.tgz\"", outputs = ["rightkit-blender-worker.tgz"] },
@@ -895,6 +927,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 b = ["node -e \"import('./lib/runtime.mjs')\""]
+tests = ["pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-hooks.tgz\"", outputs = ["rightkit-hooks.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-hooks.tgz\"", outputs = ["rightkit-hooks.tgz"] },
@@ -978,7 +1011,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-qa-chrome.tgz\"", outputs = ["rightkit-qa-chrome.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-qa-chrome.tgz\"", outputs = ["rightkit-qa-chrome.tgz"] },
@@ -1293,7 +1326,7 @@ setup = [{ cmd = "pnpm --dir crates/rightkit-signal-worker install --frozen-lock
 dir = "packages/issues-tracker"
 kind = "node"
 b = ["node --check tracker.mjs", "node --check cli/right-issues.mjs"]
-tests = ["node cli/right-issues.mjs --version"]
+tests = ["node cli/right-issues.mjs --version", "node --test test/*.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-issues-tracker.tgz\"", outputs = ["rightkit-issues-tracker.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-issues-tracker.tgz\"", outputs = ["rightkit-issues-tracker.tgz"] },
@@ -1321,7 +1354,7 @@ setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-send-ui.tgz\"", outputs = ["rightkit-send-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-send-ui.tgz\"", outputs = ["rightkit-send-ui.tgz"] },
@@ -1337,7 +1370,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/social-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-social-ui.tgz\"", outputs = ["rightkit-social-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-social-ui.tgz\"", outputs = ["rightkit-social-ui.tgz"] },

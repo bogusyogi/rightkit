@@ -261,6 +261,6 @@ served=$(openssl s_client -connect "$HOST:443" -servername "$HOST" </dev/null 2>
 systemctl enable --now "$RENEWAL"
 echo "443 serves the renewed certificate, $(openssl x509 -in "$LINEAGE/cert.pem" -noout -enddate); @HTTPS_PORT@ takes it within a day"
 
-PHASE=done
+PHASE="done"
 say "done"
 echo "undo: sudo bash $KIT/harden-live-relay.sh rollback $BACKUP"

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- Fixed: waitlist mutations are now serialized per normalized email (via optional transactional `WAITLIST_COORDINATOR` Durable Object binding or per-email KV serialization fallback) and confirmation emails send a deterministic `Idempotency-Key` header so overlapping initial signups send at most one confirmation email and concurrent disjoint updates preserve every field.
+- Additive: `WaitlistEnv.WAITLIST_COORDINATOR`, `handleWaitlistCoordinatorRequest`, and `confirmationIdempotencyKey`.
+
 ## 0.1.2
 
 - `./cors` and `./rate-limit` entry points.

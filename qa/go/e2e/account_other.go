@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -16,18 +18,32 @@ type Account struct {
 	UID  int
 	GID  int
 	Home string
+	lock *os.File
 }
 
 func claimAccount(t testing.TB) *Account {
 	t.Helper()
+	pool := accountPool(t)
 	entry, err := user.Current()
 	if err != nil {
 		t.Fatalf("current account: %v", err)
 	}
-	return &Account{Name: entry.Username, Home: entry.HomeDir}
+	if !slices.ContainsFunc(pool, func(name string) bool { return strings.EqualFold(name, entry.Username) }) {
+		t.Fatal("BLOCKED: the signed-in session does not belong to an enrolled test account")
+	}
+	lock, err := claimSessionLease(filepath.Join(os.TempDir(), product.TempPrefix+"account.lock"))
+	if err != nil {
+		t.Fatalf("BLOCKED: test account unavailable: %v", err)
+	}
+	return &Account{Name: entry.Username, Home: entry.HomeDir, lock: lock}
 }
 
-func (a *Account) release() {}
+func (a *Account) release() {
+	if a.lock != nil {
+		a.lock.Close()
+		a.lock = nil
+	}
+}
 
 func (a *Account) StateRoot() string {
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), product.Vendor, product.Name)

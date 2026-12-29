@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Fix: `drainAndFinish` now isolates `onQuitReport` failures (both synchronous throws and rejected promises) so `rk_shell_finish_quit` always runs, and resets the cached `quitting` promise on any unsuccessful attempt so subsequent quit retries succeed.
+
 ## 0.1.6
 
 - `lazyTauriTransport({ invoke? })`: `tauriTransport()` that can be built outside Tauri; its calls reject there instead of the construction throwing. Moved from RightPass; additive. Written, not compiled.

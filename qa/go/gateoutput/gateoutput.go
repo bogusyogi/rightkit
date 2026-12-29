@@ -10,6 +10,8 @@
 package gateoutput
 
 import (
+	"github.com/bogusyogi/rightkit/qa/go/internal/jsondoc"
+
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -114,6 +116,8 @@ type Stored struct {
 
 // Workspace is what the gate stored for one workspace. Both lists must be present.
 type Workspace struct {
+	TestsStatus string `json:"tests_status,omitempty"`
+	ClassA      string `json:"class_a,omitempty"`
 	// BuildStatus is empty in a reply of an older gate.
 	BuildStatus string   `json:"build_status,omitempty"`
 	NotStored   []string `json:"not_stored"`
@@ -122,10 +126,16 @@ type Workspace struct {
 
 // Record is the `gate stored` reply.
 type Record struct {
-	Commit     string               `json:"commit"`
-	To         string               `json:"to"`
-	ClassA     string               `json:"class_a"`
-	Workspaces map[string]Workspace `json:"workspaces"`
+	Status      string               `json:"status"`
+	Tree        string               `json:"tree"`
+	BuildDigest string               `json:"build_digest"`
+	TestDigest  string               `json:"test_digest"`
+	BuildStatus string               `json:"build_status"`
+	TestsStatus string               `json:"tests_status"`
+	Commit      string               `json:"commit"`
+	To          string               `json:"to"`
+	ClassA      string               `json:"class_a"`
+	Workspaces  map[string]Workspace `json:"workspaces"`
 }
 
 const maxRecordBytes = 64 << 20
@@ -141,7 +151,7 @@ func ParseRecord(r io.Reader) (Record, error) {
 	if len(data) > maxRecordBytes {
 		return Record{}, fail(CodeBadRecord, "", "the record is larger than %d bytes", maxRecordBytes)
 	}
-	if err := scanDuplicates(data); err != nil {
+	if err := jsondoc.Check(data); err != nil {
 		return Record{}, fail(CodeBadRecord, "", "%v", err)
 	}
 	dec := json.NewDecoder(strings.NewReader(string(data)))
@@ -153,58 +163,6 @@ func ParseRecord(r io.Reader) (Record, error) {
 		return Record{}, fail(CodeBadRecord, "", "data after the JSON document")
 	}
 	return rec, nil
-}
-
-// scanDuplicates walks the token stream and refuses an object that repeats a key, and any
-// malformed JSON or trailing data.
-func scanDuplicates(data []byte) error {
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	if err := scanValue(dec); err != nil {
-		return err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("data after the JSON document")
-	}
-	return nil
-}
-
-func scanValue(dec *json.Decoder) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return fmt.Errorf("malformed JSON: %w", err)
-	}
-	delim, ok := tok.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		seen := map[string]struct{}{}
-		for dec.More() {
-			kt, err := dec.Token()
-			if err != nil {
-				return fmt.Errorf("malformed JSON: %w", err)
-			}
-			key, _ := kt.(string)
-			if _, dup := seen[key]; dup {
-				return fmt.Errorf("duplicate key %q", key)
-			}
-			seen[key] = struct{}{}
-			if err := scanValue(dec); err != nil {
-				return err
-			}
-		}
-	case '[':
-		for dec.More() {
-			if err := scanValue(dec); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := dec.Token(); err != nil { // the closing delimiter
-		return fmt.Errorf("malformed JSON: %w", err)
-	}
-	return nil
 }
 
 // Resolved is a stored output whose bytes were re-hashed and matched the gate's digest.
@@ -317,4 +275,17 @@ func Resolve(record Record, commit, ref string, open func(string) (io.ReadCloser
 		return Resolved{}, fail(CodeDigestMismatch, ref, "%s hashes to %s, not the %s the gate recorded for %s", file, got, want, commit)
 	}
 	return Resolved{Workspace: r.Workspace, Name: r.Name, Step: hit.Step, Path: file, SHA256: got, verified: true}, nil
+}
+
+// CheckJourneyBuild requires current Gate build and linked-test decisions.
+// Historical records remain readable for tools which only inventory artifacts.
+func (r Record) CheckJourneyBuild(workspace string) error {
+	w, ok := r.Workspaces[workspace]
+	if r.Status != "pass" || !isHex64(r.BuildDigest) || (r.TestsStatus == "pass" && !isHex64(r.TestDigest)) || r.To != "build" || !isCommit(r.Tree) || r.BuildStatus != "pass" || (r.TestsStatus != "pass" && r.TestsStatus != "not-required") {
+		return fail(CodeUnverified, workspace, "need a complete build and tests for the named tree")
+	}
+	if !ok || w.BuildStatus != "pass" || (w.ClassA != "" && w.ClassA != "pass") || (w.TestsStatus != "" && w.TestsStatus != "pass" && w.TestsStatus != "not-required") {
+		return fail(CodeUnverified, workspace, "missing or unsuccessful workspace decision")
+	}
+	return nil
 }

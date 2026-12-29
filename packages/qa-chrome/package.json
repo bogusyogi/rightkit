@@ -23,6 +23,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
+    "test": "node --test test/*.test.mjs",
+    "test:assets": "node test/assets.mjs install",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {

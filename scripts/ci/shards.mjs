@@ -268,6 +268,11 @@ export function planHost({ host, label, universe, selection, config = {}, shards
     out.push({ id, kind: "npm", tokens: members.map((d) => `npm:${d}`).join(" "), units: members.length, rust: false, swift: false, cacheKey: "" });
   }
 
+  // One named Gate build for all affected Go workspaces. The coverage check below catches any unknown owner.
+  const go = [...new Set(selection.go ?? [])].sort();
+  const goTokens = go.filter((id) => universe.go?.includes(id)).map((id) => `go:${id}`);
+  if (goTokens.length) out.push({ id: "go", kind: "go", tokens: goTokens.join(" "), units: goTokens.length, rust: false, swift: false, cacheKey: "" });
+
   // Root suites, and the Swift root-manifest describe (a few seconds, macOS only).
   const rootTokens = [...(selection.root ?? []).map((id) => `root:${id}`), ...((selection.swift ?? []).includes(SWIFT_ROOT_MANIFEST) ? [`swift:${SWIFT_ROOT_MANIFEST}`] : [])];
   if (rootTokens.length) out.push({ id: "root", kind: "root", tokens: rootTokens.join(" "), units: rootTokens.length, rust: false, swift: false, cacheKey: "" });
@@ -282,7 +287,7 @@ export function planHost({ host, label, universe, selection, config = {}, shards
 
   const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   // Never silently drop a selected unit because its universe entry or group is missing.
-  const expected = [...tested].map((name) => `rust:${name}`).concat(dependents.map((name) => `rust-check:${name}`), [...npmTested].map((dir) => `npm:${dir}`), rootTokens, (selection.swift ?? []).filter((dir) => dir !== SWIFT_ROOT_MANIFEST).map((dir) => `swift:${dir}`)).sort();
+  const expected = [...tested].map((name) => `rust:${name}`).concat(go.map((name) => `go:${name}`), dependents.map((name) => `rust-check:${name}`), [...npmTested].map((dir) => `npm:${dir}`), rootTokens, (selection.swift ?? []).filter((dir) => dir !== SWIFT_ROOT_MANIFEST).map((dir) => `swift:${dir}`)).sort();
   const actual = [...out, ...closure].flatMap((job) => job.tokens.split(" ")).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${host}: shard plan does not cover every selected unit exactly once`);
   if (new Set([...out, ...closure].map((job) => job.id)).size !== out.length + closure.length) throw new Error(`${host}: duplicate shard id`);
@@ -448,7 +453,7 @@ export function gateStartBase({ head, parent, forked }) {
 
 /** A started run that selects no unit on any runner verifies nothing, and must not end green. */
 export function assertSomethingSelected(selections) {
-  const units = (s) => s.rust.test.length + s.rust.check.length + s.npm.test.length + s.root.length + s.swift.length;
+  const units = (s) => s.rust.test.length + s.rust.check.length + s.npm.test.length + s.root.length + s.swift.length + (s.go?.length ?? 0);
   if (selections.every((s) => units(s) === 0)) throw new Error("nothing selected: this start would verify no unit");
 }
 
@@ -478,10 +483,10 @@ export function selectionArgs({ event, request = null, base = null, parent = nul
  *   rust:<crate>        test, clippy and feature rows of a crate        rust-check:<crate>   compile a dependent
  *   npm:<dir>           npm package tests (dir as in packages/<name>)    root:<suite id>      root node suites
  *   swift:<package id>  Swift package, or swift/root-manifest
- * `known` holds the allowed values: { rust: Set|array, npm, root, swift }. Throws on an unknown token or value.
+ * `known` holds the allowed values: { rust: Set|array, go, npm, root, swift }. Throws on an unknown token or value.
  */
 export function parseSelectTokens(text, known) {
-  const sets = Object.fromEntries(["rust", "npm", "root", "swift"].map((k) => [k, new Set(known?.[k] ?? [])]));
+  const sets = Object.fromEntries(["rust", "go", "npm", "root", "swift"].map((k) => [k, new Set(known?.[k] ?? [])]));
   const selection = { rust: { all: false, test: [], check: [] }, npm: { all: false, test: [] }, root: [], swift: [] };
   const seen = new Set();
   for (const token of String(text ?? "").split(/\s+/).filter(Boolean)) {
@@ -491,10 +496,11 @@ export function parseSelectTokens(text, known) {
     const kind = colon > 0 ? token.slice(0, colon) : "";
     const value = colon > 0 ? token.slice(colon + 1) : "";
     const family = kind === "rust-check" ? "rust" : kind;
-    if (!["rust", "rust-check", "npm", "root", "swift"].includes(kind) || !value) throw new Error(`unknown selection token ${JSON.stringify(token)}`);
+    if (!["rust", "rust-check", "go", "npm", "root", "swift"].includes(kind) || !value) throw new Error(`unknown selection token ${JSON.stringify(token)}`);
     if (!sets[family].has(value)) throw new Error(`${kind} selection names ${JSON.stringify(value)}, which is not a known ${family} unit`);
     if (kind === "rust") selection.rust.test.push(value);
     else if (kind === "rust-check") selection.rust.check.push(value);
+    else if (kind === "go") (selection.go ??= []).push(value);
     else if (kind === "npm") selection.npm.test.push(value);
     else if (kind === "root") selection.root.push(value);
     else selection.swift.push(value);
@@ -544,6 +550,7 @@ export function requiredConsumerLockCommands(rows = []) {
 const declaresWorkspace = (manifest) => /^\s*\[workspace([.][^\]]*)?\]/m.test(manifest);
 export const ownsWorkspace = (name, root = REPO_ROOT) => declaresWorkspace(fs.readFileSync(path.join(root, "crates", name, "Cargo.toml"), "utf8"));
 /** The one command a shard runs for its root-workspace crates, in the host-independent form gate.mjs records it under. */
+export const gateFetchCommand = (names) => ["gate", "fetch", ".", ...names.flatMap((name) => ["--workspace", name])].join(" ");
 export const gateBuildCommand = (names) => ["gate", "build", ".", ...names.flatMap((name) => ["--workspace", name])].join(" ");
 
 /** The argv of each `cargo check` a dependent owes: it only has to keep compiling, with its default features and with each feature set its config names.
@@ -580,7 +587,7 @@ export function requiredShardCommands(tokens, { config = {}, packages = [], swif
     const unit = kind === "rust-check" ? `rust:${name}` : `${kind}:${name}`;
     const entry = config.rust?.[name] ?? {};
     if (kind === "rust-check") for (const args of dependentChecks(name, entry, platform)) add(unit, "cargo", args);
-    else if (kind === "rust" && !owns(name)) gateNames.add(name);
+    else if (kind === "go" || (kind === "rust" && !owns(name))) gateNames.add(name);
     else if (kind === "rust") {
       // The candidate alone says an unknown crate owns its workspace, so it also owes the build and lint `gate build` would have run.
       if (unknown(name)) {
@@ -610,6 +617,8 @@ export function requiredShardCommands(tokens, { config = {}, packages = [], swif
       }
     }
   }
+  const go = parts.filter(([kind]) => kind === "go").map(([, name]) => name).sort();
+  if (go.length) commands.push({ unit: "gate:go-fetch", command: gateFetchCommand(go) });
   if (gateNames.size) commands.push({ unit: "gate:root", command: gateBuildCommand([...gateNames].sort()) });
   if (!commands.length) throw new Error("nonempty shard has no required commands");
   return commands;

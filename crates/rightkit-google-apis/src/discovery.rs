@@ -275,7 +275,7 @@ pub async fn fetch(g: Google, id: String) -> Result<RawMail, Fault> {
 
 /// One calendar event as a loop needs it. Every text field was written by the event's author
 /// (outside text unless the owner made the event).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawEvent {
     pub id: String,
     pub calendar_id: String,
@@ -291,6 +291,37 @@ pub struct RawEvent {
     pub attendee_count: usize,
 }
 
+/// One calendar event returned by [`events_with_deleted`], carrying Google's `status == "cancelled"`
+/// flag so a noticing loop can retire facts for deleted events without retiring live events omitted
+/// by pagination.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CalendarEventRecord {
+    pub event: RawEvent,
+    pub cancelled: bool,
+}
+
+impl CalendarEventRecord {
+    pub fn new(event: RawEvent, cancelled: bool) -> Self {
+        Self { event, cancelled }
+    }
+}
+
+fn raw_event_from_cal(e: calendar::CalEvent) -> RawEvent {
+    RawEvent {
+        id: e.id,
+        calendar_id: e.calendar_id,
+        summary: e.summary,
+        location: e.location,
+        start: e.start,
+        end: e.end,
+        all_day: e.all_day,
+        my_response: e.my_response,
+        organizer: e.organizer,
+        attendee_count: e.attendees.len(),
+    }
+}
+
 /// The two ends of a window (Unix seconds) written as RFC 3339, or [`Fault::BadTime`]. Do this
 /// before the client is built, so a bad time fails first.
 pub fn window(from_secs: i64, to_secs: i64) -> Result<(String, String), Fault> {
@@ -304,7 +335,7 @@ pub fn window(from_secs: i64, to_secs: i64) -> Result<(String, String), Fault> {
 
 /// The events of `calendar_id` between `min` and `max` (RFC 3339, from [`window`]), at most
 /// `limit`, with recurring events as their instances. Read only. Cancelled events are not listed by
-/// Google's default query, so a deleted event is simply not here.
+/// Google's default query; use [`events_with_deleted`] to receive explicit cancellation records.
 pub async fn events(
     g: Google,
     calendar_id: String,
@@ -321,21 +352,31 @@ pub async fn events(
     )
     .await
     .map_err(Fault::Google)?;
+    Ok(paged.items.into_iter().map(raw_event_from_cal).collect())
+}
+
+/// Like [`events`], requesting `showDeleted=true` so explicit cancellation records (`cancelled: true`)
+/// are returned alongside live events without forcing callers to infer deletions from missing items.
+pub async fn events_with_deleted(
+    g: Google,
+    calendar_id: String,
+    min: String,
+    max: String,
+    limit: usize,
+) -> Result<Vec<CalendarEventRecord>, Fault> {
+    let paged = calendar::list_events_with_deleted(
+        &g,
+        &calendar_id,
+        &min,
+        &max,
+        PageCap::new(EVENT_PAGES, limit),
+    )
+    .await
+    .map_err(Fault::Google)?;
     Ok(paged
         .items
         .into_iter()
-        .map(|e| RawEvent {
-            id: e.id,
-            calendar_id: e.calendar_id,
-            summary: e.summary,
-            location: e.location,
-            start: e.start,
-            end: e.end,
-            all_day: e.all_day,
-            my_response: e.my_response,
-            organizer: e.organizer,
-            attendee_count: e.attendees.len(),
-        })
+        .map(|(e, cancelled)| CalendarEventRecord::new(raw_event_from_cal(e), cancelled))
         .collect())
 }
 

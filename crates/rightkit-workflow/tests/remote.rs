@@ -689,3 +689,122 @@ fn bundle_size_and_id_limits_are_enforced_before_any_bytes_are_kept() {
     ));
     assert!(bundles.lock().expect("lock").is_empty());
 }
+
+#[test]
+fn a_second_run_starts_at_fence_one_after_an_earlier_run_reached_fence_two() {
+    let gui = Gui::new();
+    let mut controller = Controller::new();
+    let issued = controller.issue_enrolment("gui-worker").expect("issue");
+    let (addr, _bundles) = start_worker(&issued.code, gui.clone());
+    let mut link: Link = ControllerLink::new(controller, connector(addr, vec![None, None]));
+    link.enrol(&enrolment_request(&issued)).expect("enrol");
+
+    let at = StepRef {
+        step: "open".into(),
+        take: 0,
+    };
+    let spec = step("open");
+
+    // Run 1 reaches fence 2; stale fence 1 within run 1 stays fenced out.
+    link.grant_for_run("run-1", &at, 1).expect("run 1 grant 1");
+    link.grant_for_run("run-1", &at, 2).expect("run 1 grant 2");
+    match link.grant_for_run("run-1", &at, 1) {
+        Err(TransportError::Fenced { current: 2 }) => {}
+        other => panic!("stale fence within run 1 must stay fenced, got {other:?}"),
+    }
+    let key1 = IdempotencyKey::new("run-1", &at);
+    assert!(
+        RemoteDriver::for_run(&mut link, "run-1", at.clone(), 1)
+            .perform(&spec, &key1)
+            .is_err(),
+        "stale fence 1 within run 1 must not perform"
+    );
+    RemoteDriver::for_run(&mut link, "run-1", at.clone(), 2)
+        .perform(&spec, &key1)
+        .expect("run 1 completes at fence 2");
+    assert_eq!(gui.performs.load(Ordering::SeqCst), 1);
+
+    // Run 2 starts fresh at fence 1 on the same reused worker and step coordinate.
+    link.grant_for_run("run-2", &at, 1)
+        .expect("run 2 starts at fence 1");
+    let key2 = IdempotencyKey::new("run-2", &at);
+    RemoteDriver::for_run(&mut link, "run-2", at.clone(), 1)
+        .perform(&spec, &key2)
+        .expect("run 2 performs at fence 1");
+    assert_eq!(gui.performs.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn distinct_run_and_step_tuples_with_slashes_do_not_collide_and_reconnect_dedups() {
+    let step_c = StepRef {
+        step: "c".into(),
+        take: 0,
+    };
+    let step_bc = StepRef {
+        step: "b/c".into(),
+        take: 0,
+    };
+    let key_ab_c = IdempotencyKey::new("a/b", &step_c);
+    let key_a_bc = IdempotencyKey::new("a", &step_bc);
+    let key_escaped = IdempotencyKey::new("a%2Fb", &step_c);
+    assert_ne!(key_ab_c, key_a_bc);
+    assert_ne!(key_ab_c, key_escaped);
+    assert_ne!(key_a_bc, key_escaped);
+    // Ordinary IDs without '/' or '%' keep the legacy spelling for existing runs.
+    assert_eq!(
+        IdempotencyKey::new(
+            "run-1",
+            &StepRef {
+                step: "s0".into(),
+                take: 0,
+            }
+        )
+        .as_str(),
+        "run-1/s0/take-0"
+    );
+
+    let gui = Gui::new();
+    let mut controller = Controller::new();
+    let issued = controller.issue_enrolment("gui-worker").expect("issue");
+    let (addr, _bundles) = start_worker(&issued.code, gui.clone());
+    // Connection 1: enrol. Connection 2: grant + perform for tuple 1, grant + perform for tuple 2.
+    // Connection 3: reconnect and retry tuple 1.
+    let mut link: Link = ControllerLink::new(controller, connector(addr, vec![None, None, None]));
+    let identity = link.enrol(&enrolment_request(&issued)).expect("enrol");
+
+    link.grant_for_run("a/b", &step_c, 1)
+        .expect("grant (a/b, c)");
+    RemoteDriver::for_run(&mut link, "a/b", step_c.clone(), 1)
+        .perform(&step("c"), &key_ab_c)
+        .expect("perform (a/b, c)");
+    assert_eq!(gui.performs.load(Ordering::SeqCst), 1);
+
+    link.grant_for_run("a", &step_bc, 1)
+        .expect("grant (a, b/c)");
+    RemoteDriver::for_run(&mut link, "a", step_bc.clone(), 1)
+        .perform(&step("b/c"), &key_a_bc)
+        .expect("perform (a, b/c)");
+    assert_eq!(
+        gui.performs.load(Ordering::SeqCst),
+        2,
+        "distinct (run, step) tuples must execute two distinct performs"
+    );
+
+    // Reconnect and retry the first tuple: the worker must deduplicate it.
+    let acked = link.acked_seq();
+    link.reconnect(
+        &identity,
+        ReconnectState {
+            last_acked_seq: acked,
+        },
+    )
+    .expect("reconnect");
+    RemoteDriver::for_run(&mut link, "a/b", step_c, 1)
+        .perform(&step("c"), &key_ab_c)
+        .expect("reconnect retry dedups");
+    assert_eq!(
+        gui.performs.load(Ordering::SeqCst),
+        2,
+        "reconnect retry for an existing tuple must not re-run perform"
+    );
+}

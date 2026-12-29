@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { crateWorkspaces } from "./crate-workspaces.mjs";
 import { appliesOn, dependentChecks, groupUnits, parseSelectTokens, parseSteps, planHost, planHygiene, resolveDispatchRequest, rustWeight, sanitizeId, selectionArgs, shardsConfig, summaryVerdict, evidenceVerdict, requiredConsumerLockCommands, requiredShardCommands, scanBase, SWIFT_ROOT_MANIFEST, swiftXcodebuilds } from "./shards.mjs";
 import { scanTargets } from "./secret-scan.mjs";
 import { TEST_COMMAND } from "./test-results.mjs";
@@ -409,6 +410,29 @@ test("each selected crate's own lock is checked in its workspace and one patch c
   assert.deepEqual(patches, []);
 });
 
+test("crates that share the repository's lock are checked once, and a repair patches that one lock", async () => {
+  const source = readFileSync(new URL("./gate.mjs", import.meta.url), "utf8");
+  const start = source.indexOf("async function rustGate");
+  const calls = [];
+  const patches = [];
+  const manifests = { "/repo/crates/a/Cargo.toml": "a", "/repo/crates/b/Cargo.toml": "b", "/repo/crates/own/Cargo.toml": "own" };
+  const found = crateWorkspaces("/repo", {
+    readdir: () => ["a", "b", "own"],
+    exists: (f) => { const file = f.replaceAll("\\", "/"); return file === "/repo/crates" || file in manifests || file === "/repo/crates/own/Cargo.lock"; },
+    readFile: (f) => `[package]\nname = "${manifests[f.replaceAll("\\", "/")]}"\nversion = "0.1.0"\n`,
+  });
+  const rustGate = vm.runInNewContext(`${source.slice(start, source.indexOf("async function npmGate", start))}\nrustGate;`, {
+    path, UNIT_MODE: true, HOST: "windows", STEPS: new Set(["lock"]), requiredConsumerLockCommands,
+    workspaceOf: (name) => found.find((w) => w.name === name),
+    run: async (unit, command, args) => { calls.push(args); return args[0] !== "metadata"; },
+    savePatch: (name, files) => patches.push({ name, files: [...files] }),
+  });
+  await rustGate({ rust: { test: ["b", "a"], check: ["own"] } }, {}, new Map());
+  const asked = (verb) => calls.filter((args) => args[0] === verb).map((args) => args[args.indexOf("--manifest-path") + 1]);
+  assert.deepEqual(asked("metadata"), ["crates/a/Cargo.toml", "crates/own/Cargo.toml"]);
+  assert.deepEqual(asked("update"), ["crates/a/Cargo.toml", "crates/own/Cargo.toml"]);
+  assert.deepEqual(patches, [{ name: "Cargo.lock.patch", files: ["Cargo.lock", "crates/own/Cargo.lock"] }]);
+});
 test("scanBase is the oldest runner base, and empty (scan everything) whenever any runner has no base", () => {
   const a = "a".repeat(40); const b = "b".repeat(40); const m = "c".repeat(40);
   const git = (...args) => (args[0] === "merge-base" && args[1] === a && args[2] === b ? { status: 0, stdout: `${m}\n` } : { status: 1, stdout: "" });

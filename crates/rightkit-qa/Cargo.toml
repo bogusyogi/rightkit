@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-qa"
-version = "0.11.2"
+version = "0.12.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence."
@@ -78,14 +78,9 @@ path = "src/lib.rs"
 name = "rightkit-qa"
 path = "src/bin/rightkit-qa.rs"
 
-[[bin]]
-name = "right-ctl-pass"
-path = "src/bin/right-ctl-pass.rs"
-
 [dev-dependencies]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ring = "0.17"
 libc = "0.2"
 # The drag source of `os_drop`: XDND and XTest over a pure-Rust X connection (no libxcb).
 x11rb = { version = "0.13", default-features = false, features = ["xtest"] }

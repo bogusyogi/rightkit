@@ -64,15 +64,37 @@ impl CacheBreakpointPlanner {
     }
 
     pub fn plan_for(&mut self, blocks: &[CacheableBlock]) -> &[usize] {
+        let cap = self.max.min(MAX_BREAKPOINTS);
         let topology_changed = self.ids.len() > blocks.len()
             || self.ids.iter().zip(blocks).any(|(k, c)| k != &c.id)
             || (self.ids.is_empty() && !blocks.is_empty());
-        let stale = self.plan.iter().any(|&i| match blocks.get(i) {
-            Some(b) => b.volatile || b.approx_tokens < MIN_BREAKPOINT_TOKENS,
-            None => true,
-        });
-        if topology_changed || stale {
+        if topology_changed {
             self.plan = plan_breakpoints(blocks, self.max);
+        } else {
+            let mut kept: Vec<usize> = self
+                .plan
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    blocks
+                        .get(i)
+                        .is_some_and(|b| !b.volatile && b.approx_tokens >= MIN_BREAKPOINT_TOKENS)
+                })
+                .take(cap)
+                .collect();
+            if kept.len() < cap {
+                for (i, b) in blocks.iter().enumerate().rev() {
+                    if kept.len() >= cap {
+                        break;
+                    }
+                    if b.volatile || b.approx_tokens < MIN_BREAKPOINT_TOKENS || kept.contains(&i) {
+                        continue;
+                    }
+                    kept.push(i);
+                }
+                kept.sort_unstable();
+            }
+            self.plan = kept;
         }
         self.ids = blocks.iter().map(|b| b.id.clone()).collect();
         &self.plan
@@ -101,5 +123,59 @@ impl CacheLedger {
         } else {
             self.read_tokens as f64 / total as f64
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(id: &str, approx_tokens: u32, volatile: bool) -> CacheableBlock {
+        CacheableBlock {
+            id: id.into(),
+            approx_tokens,
+            volatile,
+        }
+    }
+
+    #[test]
+    fn initially_empty_plan_fills_when_eligible_block_is_appended_or_grows() {
+        let mut planner = CacheBreakpointPlanner::new(2);
+        let initial = vec![block("b0", 128, false)];
+        assert_eq!(planner.plan_for(&initial), &[] as &[usize]);
+
+        // Growing the short block above MIN_BREAKPOINT_TOKENS fills an available slot.
+        let grown = vec![block("b0", MIN_BREAKPOINT_TOKENS, false)];
+        assert_eq!(planner.plan_for(&grown), &[0]);
+
+        // Starting from an empty plan again, appending a new eligible block selects it.
+        let mut planner2 = CacheBreakpointPlanner::new(2);
+        assert_eq!(planner2.plan_for(&initial), &[] as &[usize]);
+        let appended = vec![block("b0", 128, false), block("b1", 600, false)];
+        assert_eq!(planner2.plan_for(&appended), &[1]);
+    }
+
+    #[test]
+    fn partly_full_plan_preserves_existing_anchors_and_fills_remaining_slots() {
+        let mut planner = CacheBreakpointPlanner::new(2);
+        let turn1 = vec![block("b0", 600, false), block("b1", 100, false)];
+        assert_eq!(planner.plan_for(&turn1), &[0]);
+
+        // Appending an eligible block keeps anchor 0 and fills the second slot with index 2.
+        let turn2 = vec![
+            block("b0", 600, false),
+            block("b1", 100, false),
+            block("b2", 700, false),
+        ];
+        assert_eq!(planner.plan_for(&turn2), &[0, 2]);
+
+        // Once at cap, appending more eligible blocks keeps the warm anchors [0, 2] stable.
+        let turn3 = vec![
+            block("b0", 600, false),
+            block("b1", 100, false),
+            block("b2", 700, false),
+            block("b3", 800, false),
+        ];
+        assert_eq!(planner.plan_for(&turn3), &[0, 2]);
     }
 }

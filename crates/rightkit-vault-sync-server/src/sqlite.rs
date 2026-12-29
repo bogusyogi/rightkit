@@ -8,9 +8,9 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use crate::ledger::{
-    FileCaps, FileLedger, LedgerFile, BACKFILL_SQL, COMMIT_SQL, DUE_SQL, FIND_SQL,
-    IS_BACKFILLED_SQL, LEDGER_SCHEMA_SQL, MARK_BACKFILLED_SQL, PAGE_SQL, RELEASE_SQL, REMOVE_SQL,
-    RESERVE_SQL,
+    FileCaps, FileLedger, LedgerFile, BACKFILL_SQL, CLEAR_TOMBSTONES_SQL, COMMIT_SQL, DUE_SQL,
+    FIND_SQL, IS_BACKFILLED_SQL, LEDGER_SCHEMA_SQL, LEDGER_TOMBSTONES_SCHEMA_SQL,
+    MARK_BACKFILLED_SQL, PAGE_SQL, RELEASE_SQL, REMOVE_SQL, RESERVE_SQL, TOMBSTONE_SQL,
 };
 use rightkit_db::{
     rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior},
@@ -237,8 +237,8 @@ fn ensure_v1_compat_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// SQLite `PRAGMA user_version` for the `0001`..`0007` schema supported by this binary.
-pub const SQLITE_SCHEMA_VERSION: i32 = 7;
+/// SQLite `PRAGMA user_version` for the `0001`..`0008` schema supported by this binary.
+pub const SQLITE_SCHEMA_VERSION: i32 = 8;
 
 /// SQLite-backed [`SyncStore`] for the native self-host carrier.
 pub struct SqliteSyncStore {
@@ -258,6 +258,8 @@ fn initialize_schema(conn: &Connection) -> Result<()> {
         .map_err(|e| ServerError::Storage(e.to_string()))?;
     ensure_v1_compat_columns(conn)?;
     conn.execute_batch(LEDGER_SCHEMA_SQL)
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    conn.execute_batch(LEDGER_TOMBSTONES_SCHEMA_SQL)
         .map_err(|e| ServerError::Storage(e.to_string()))?;
     if user_version < SQLITE_SCHEMA_VERSION {
         conn.execute_batch(&format!("PRAGMA user_version = {SQLITE_SCHEMA_VERSION};"))
@@ -675,10 +677,19 @@ impl FileLedger for SqliteSyncStore {
             .map(|f| (f.id.as_str(), f.size, f.at))
             .collect();
         let json = serde_json::to_string(&rows).map_err(|_| ServerError::Corrupt)?;
-        self.ledger_write(BACKFILL_SQL, params![scope.app(), scope.account(), json])?;
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_err)?;
+        tx.execute(BACKFILL_SQL, params![scope.app(), scope.account(), json])
+            .map_err(db_err)?;
         if done {
-            self.ledger_write(MARK_BACKFILLED_SQL, params![scope.app(), scope.account()])?;
+            tx.execute(MARK_BACKFILLED_SQL, params![scope.app(), scope.account()])
+                .map_err(db_err)?;
+            tx.execute(CLEAR_TOMBSTONES_SQL, params![scope.app(), scope.account()])
+                .map_err(db_err)?;
         }
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
 
@@ -693,7 +704,8 @@ impl FileLedger for SqliteSyncStore {
                 file.sha256,
                 file.at,
                 cap(caps.bytes),
-                cap(caps.files)
+                cap(caps.files),
+                file.expires_at
             ],
         )?;
         Ok(changed > 0)
@@ -726,7 +738,15 @@ impl FileLedger for SqliteSyncStore {
 
     async fn remove(&self, scope: &Scope, ids: &[String]) -> Result<()> {
         let json = serde_json::to_string(ids).map_err(|_| ServerError::Corrupt)?;
-        self.ledger_write(REMOVE_SQL, params![scope.app(), scope.account(), json])?;
+        let mut conn = self.lock_conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_err)?;
+        tx.execute(TOMBSTONE_SQL, params![scope.app(), scope.account(), json])
+            .map_err(db_err)?;
+        tx.execute(REMOVE_SQL, params![scope.app(), scope.account(), json])
+            .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
 
@@ -2915,6 +2935,7 @@ impl SyncStore for SqliteSyncStore {
         for sql in [
             "DELETE FROM v2_files WHERE app = ?1 AND account_id = ?2",
             "DELETE FROM v2_file_usage WHERE app = ?1 AND account_id = ?2",
+            "DELETE FROM v2_file_tombstones WHERE app = ?1 AND account_id = ?2",
         ] {
             tx.execute(sql, params![scope.app(), scope.account()])
                 .map_err(|e| ServerError::Storage(e.to_string()))?;
@@ -6390,6 +6411,151 @@ mod tests {
     }
 
     #[test]
+    fn reservation_expiry_and_tombstones_in_sqlite(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let store = SqliteSyncStore::open_in_memory()?;
+        crate::ledger::tests::assert_reservation_keeps_expiry_and_tombstone_blocks_backfill(
+            store.file_ledger(),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_ttl_upload_preserves_expiration_across_reopen_and_reconcile(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::auth::mint_device_token;
+        use crate::blobs::{BlobStore as _, FsBlobStore, PutBlobResult};
+        use crate::crypto::DalekVerifier;
+        use crate::service::HttpRequest;
+        use sha2::{Digest as _, Sha256};
+
+        const SECRET: &str = "secret-0123456789abcdef0123456789";
+        let temp = TempDbDir::new("ttl-reconcile")?;
+        let db_path = temp.db_path();
+        let blob_dir = temp.0.join("blobs");
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let dev = DeviceKeys::generate()?;
+        let id = "000000000000000000000000000000aa";
+        let key = format!("ward/alice/v2-files/{id}");
+        let body = b"ephemeral-sealed-attachment".to_vec();
+        let sha: [u8; 32] = Sha256::digest(&body).into();
+        let t0: i64 = 1_700_000_000_000;
+        let ttl_ms: i64 = 10_000_000;
+        let expires_at = t0 + ttl_ms;
+
+        let make_config = || {
+            let mut apps = BTreeSet::new();
+            apps.insert("ward".to_owned());
+            let mut cfg = ServiceConfig::new(SECRET, apps);
+            cfg.file_class_ttl_ms.insert("ephemeral".to_owned(), ttl_ms);
+            cfg
+        };
+
+        // 1. Reserve with TTL class and write the blob, then stop BEFORE `commit_file`.
+        {
+            let store = SqliteSyncStore::open(db_path.clone())?;
+            store.seed_roster_entry(&scope, &RosterEntry::bootstrap("alice", &dev), t0)?;
+            let blobs = FsBlobStore::open(blob_dir.clone())?;
+            let cfg = make_config();
+            let reservation = LedgerFile {
+                app: "ward".to_owned(),
+                account: "alice".to_owned(),
+                id: id.to_owned(),
+                size: u64::try_from(body.len())?,
+                sha256: Some(data_encoding::HEXLOWER.encode(&sha)),
+                committed: false,
+                at: t0,
+                expires_at: Some(expires_at),
+            };
+            assert!(block_on(store.file_ledger().reserve(
+                &reservation,
+                FileCaps {
+                    bytes: cfg.file_cap_bytes,
+                    files: cfg.file_cap_count,
+                },
+            ))?);
+            let put = block_on(blobs.put_if_absent(
+                &key,
+                body.clone(),
+                u64::try_from(body.len())?,
+                &sha,
+                t0,
+            ))?;
+            assert_eq!(put, PutBlobResult::Stored);
+        }
+
+        // 2. Reopen SQLite + FsBlobStore and run scheduled reconciliation after the 1-hour
+        //    reservation timeout (before the file's TTL deadline).
+        let store = SqliteSyncStore::open(db_path)?;
+        let blobs = FsBlobStore::open(blob_dir)?;
+        let svc = SyncService::with_verifier_and_blobs(store, make_config(), DalekVerifier, blobs);
+
+        let after_stale = t0 + 3_600_001;
+        block_on(svc.run_scheduled(after_stale))?;
+        let committed = block_on(svc.store().file_ledger().find(&scope, id))?
+            .ok_or("reconciled file missing from ledger")?;
+        assert!(committed.committed);
+        assert_eq!(committed.expires_at, Some(expires_at));
+
+        let live_token = mint_device_token(SECRET, "ward", "alice", dev.id(), after_stale / 1000)?;
+        let live_auth = format!("Bearer {live_token}");
+
+        // Before deadline: file is listed.
+        let list_live = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/files".to_owned(),
+            authorization: Some(live_auth),
+            now_ms: after_stale,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(list_live.status, 200);
+        let live_json: serde_json::Value = serde_json::from_slice(&list_live.body)?;
+        assert_eq!(
+            live_json
+                .get("files")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len),
+            1
+        );
+
+        // 3. Advance past deadline: file is excluded from listings and downloads, then swept.
+        let after_expiry = expires_at + 1;
+        let expired_token =
+            mint_device_token(SECRET, "ward", "alice", dev.id(), after_expiry / 1000)?;
+        let expired_auth = format!("Bearer {expired_token}");
+        let list_expired = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: "/v2/files".to_owned(),
+            authorization: Some(expired_auth.clone()),
+            now_ms: after_expiry,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(list_expired.status, 200);
+        let expired_json: serde_json::Value = serde_json::from_slice(&list_expired.body)?;
+        assert_eq!(
+            expired_json
+                .get("files")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len),
+            0
+        );
+
+        let get_expired = block_on(svc.handle_request(HttpRequest {
+            method: "GET".to_owned(),
+            path: format!("/v2/files/{id}"),
+            authorization: Some(expired_auth),
+            now_ms: after_expiry,
+            ..HttpRequest::default()
+        }));
+        assert_eq!(get_expired.status, 404);
+
+        block_on(svc.run_scheduled(after_expiry))?;
+        assert!(block_on(svc.blobs().head(&key))?.is_none());
+        assert!(block_on(svc.store().file_ledger().find(&scope, id))?.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn file_reservations_cap_commit_once_and_free_what_nobody_finished(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
         let store = SqliteSyncStore::open_in_memory()?;
@@ -6635,6 +6801,7 @@ mod tests {
             "0005_single_owner_claim.sql",
             "0006_file_ledger.sql",
             "0007_deployment_secrets.sql",
+            "0008_file_tombstones.sql",
         ]
         .iter()
         .map(
@@ -6700,8 +6867,8 @@ mod tests {
         let (applied_a, sec_a) = t1.join().map_err(|_| "thread 1 panicked")??;
         let (applied_b, sec_b) = t2.join().map_err(|_| "thread 2 panicked")??;
 
-        // Across both simultaneous first requests, each of the 7 migrations ran strictly ONCE.
-        assert_eq!(applied_a + applied_b, 7);
+        // Across both simultaneous first requests, each of the 8 migrations ran strictly ONCE.
+        assert_eq!(applied_a + applied_b, 8);
         // Both simultaneous first requests converged on the exact same single winning secret.
         assert_eq!(sec_a, sec_b);
         assert!(sec_a == cand_a || sec_a == cand_b);
@@ -6709,7 +6876,7 @@ mod tests {
         let verify_conn = Connection::open(&db_path)?;
         let mig_count: i64 =
             verify_conn.query_row("SELECT COUNT(*) FROM _rk_migrations", [], |r| r.get(0))?;
-        assert_eq!(mig_count, 7);
+        assert_eq!(mig_count, 8);
         let secret_count: i64 =
             verify_conn.query_row("SELECT COUNT(*) FROM v2_deployment_secrets", [], |r| {
                 r.get(0)
@@ -6740,8 +6907,8 @@ mod tests {
                 .collect();
             let newly_applied = block_on(run_migrations_once(&exec, &pairs, 1_700_000_000_010))?;
             assert_eq!(
-                newly_applied, 1,
-                "only 0007_deployment_secrets.sql should run after wrangler takeover"
+                newly_applied, 2,
+                "only 0007_deployment_secrets.sql and 0008_file_tombstones.sql should run after wrangler takeover"
             );
         }
 

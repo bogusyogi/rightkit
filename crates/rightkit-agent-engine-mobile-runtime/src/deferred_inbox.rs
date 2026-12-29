@@ -102,26 +102,22 @@ impl MobileRuntime {
         resolution: DeferredResolution,
     ) -> Result<(), RuntimeError> {
         let key = (self.session_id.clone(), tool_call_id.to_string());
-        // Taking ownership before awaiting on `engine` makes resolution
-        // genuinely single-use even when two iOS callbacks race. The first
-        // caller consumes this session-owned capability; every later caller
-        // gets the explicit "no pending" error below.
-        if deferred_receivers()
+        // Acquire the engine mutex before consuming the session-owned receiver
+        // so dropping this future while waiting on `engine` never strands the
+        // pending call. Removal and resolution then run synchronously with no
+        // `.await` in between, while `_receiver` stays alive through the send.
+        let engine = self.engine.lock().await;
+        let Some(_receiver) = deferred_receivers()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&key)
-            .is_none()
-        {
+        else {
             return Err(RuntimeError::Engine(format!(
                 "no pending deferred tool call '{tool_call_id}'"
             )));
-        }
+        };
 
-        let result = self
-            .engine
-            .lock()
-            .await
-            .resolve_deferred_tool_call(tool_call_id, resolution);
+        let result = engine.resolve_deferred_tool_call(tool_call_id, resolution);
         match result {
             Ok(()) | Err(ResolveError::AlreadyResolvedOrAbandoned) => Ok(()),
             Err(error) => Err(RuntimeError::Engine(error.to_string())),
@@ -173,5 +169,83 @@ impl MobileRuntime {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .retain(|(stored_session_id, _), _| stored_session_id != &session_id);
         self.engine.lock().await.retire_runtime_collaboration();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ProviderConfig, RuntimeConfig};
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    fn test_runtime(session_id: &str, root: std::path::PathBuf) -> MobileRuntime {
+        MobileRuntime::new(RuntimeConfig {
+            session_id: session_id.to_string(),
+            workspace_root: root,
+            provider: ProviderConfig {
+                protocol: "openai".into(),
+                session_id: None,
+                base_url: "https://example.invalid/v1".into(),
+                model: "test-model".into(),
+                api_key: "sk-test".into(),
+                reasoning_effort: None,
+            },
+            mcp_servers: Vec::new(),
+            web_search: None,
+            github_token: None,
+            cloudflare: None,
+            max_iterations: Some(4),
+            permission_mode: None,
+            checkpoint_json: None,
+            bundled_skills_dir: None,
+            storage_dir: None,
+            budget_ceiling_usd: None,
+            workspace_trust: None,
+        })
+        .expect("mobile runtime")
+    }
+
+    #[tokio::test]
+    async fn cancelled_resolve_while_engine_is_locked_does_not_strand_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = test_runtime("deferred-cancel-retry", dir.path().to_path_buf());
+        runtime
+            .defer_inbox_work("call-cancel-1")
+            .await
+            .expect("defer");
+
+        // Hold the engine mutex so the first resolve attempt parks on `.lock().await`.
+        let held = runtime.engine.lock().await;
+        {
+            let mut fut = Box::pin(
+                runtime.resolve_inbox_work("call-cancel-1", DeferredResolution::ok("first")),
+            );
+            let waker = Waker::noop();
+            let mut cx = Context::from_waker(waker);
+            assert!(
+                matches!(fut.as_mut().poll(&mut cx), Poll::Pending),
+                "resolve must wait while engine lock is held"
+            );
+        }
+        drop(held);
+
+        // Retrying after cancellation must succeed and deliver one inbox message.
+        runtime
+            .resolve_inbox_work("call-cancel-1", DeferredResolution::ok("retried"))
+            .await
+            .expect("retry after cancellation must succeed");
+
+        let snapshot = runtime.read_async_inbox(10);
+        assert_eq!(snapshot.messages.len(), 1);
+        assert_eq!(snapshot.messages[0].channel, "deferred_tool_resolution");
+
+        // Resolution stays single-use after a successful delivery.
+        assert!(runtime
+            .resolve_inbox_work("call-cancel-1", DeferredResolution::ok("duplicate"))
+            .await
+            .is_err());
+
+        runtime.retire_deferred_inbox().await;
     }
 }

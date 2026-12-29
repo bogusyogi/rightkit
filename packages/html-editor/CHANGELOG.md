@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+
+- Fix: `HtmlSafeBlockEditor` is now wrapped with `React.forwardRef` so React 18 hosts attach `richEditRef` to the imperative editor handle used by `HtmlRichEditToolbar` and `HtmlDocumentLayout`.
+
 ## 0.3.9
 
 - Security: `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84). A document with two low surrogates in a row made the parser throw.

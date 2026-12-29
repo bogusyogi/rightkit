@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -106,6 +106,12 @@ struct State {
     stopped: HashSet<u64>,
     /// Every id below this is stopped (`stop_all`).
     floor: u64,
+    /// Number of `cut()` hook invocations currently executing outside the lock.
+    cuts_in_flight: usize,
+    /// Generation incremented whenever a `cut()` begins.
+    cut_generation: u64,
+    /// Last `cut_generation` drained by the worker before advancing to the next utterance.
+    drained_generation: u64,
 }
 
 impl State {
@@ -114,10 +120,32 @@ impl State {
     }
 }
 
+#[derive(Default)]
+struct SharedState {
+    state: Mutex<State>,
+    cut_done: Condvar,
+}
+
+struct CutGuard<'a> {
+    shared: &'a SharedState,
+}
+
+impl Drop for CutGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.cuts_in_flight = state.cuts_in_flight.saturating_sub(1);
+        self.shared.cut_done.notify_all();
+    }
+}
+
 /// Speaks utterances in order on one thread.
 pub struct Speaker {
     jobs: Sender<Job>,
-    state: Arc<Mutex<State>>,
+    shared: Arc<SharedState>,
     hooks: StopHooks,
     next_id: AtomicU64,
 }
@@ -131,14 +159,14 @@ impl Speaker {
     {
         let (jobs, job_rx) = channel::<Job>();
         let (ready_tx, ready_rx) = channel::<Result<StopHooks, String>>();
-        let state = Arc::new(Mutex::new(State::default()));
-        let thread_state = Arc::clone(&state);
+        let shared = Arc::new(SharedState::default());
+        let thread_shared = Arc::clone(&shared);
         thread::Builder::new()
             .name("rightkit-speech-out".to_string())
             .spawn(move || match build() {
                 Ok(engine) => {
                     let _ = ready_tx.send(Ok(engine.hooks.clone()));
-                    run(engine, &thread_state, &job_rx, &events);
+                    run(engine, &thread_shared, &job_rx, &events);
                 }
                 Err(message) => {
                     let _ = ready_tx.send(Err(message));
@@ -150,7 +178,7 @@ impl Speaker {
             .map_err(|_| "speech thread ended before it was ready".to_string())??;
         Ok(Self {
             jobs,
-            state,
+            shared,
             hooks,
             next_id: AtomicU64::new(1),
         })
@@ -171,42 +199,62 @@ impl Speaker {
     /// dropped before this returns; if it is waiting, it will not start. Others are untouched. Stopping
     /// speech does not cancel the task whose answer it was.
     pub fn stop(&self, id: UtteranceId) {
-        let was_active = match self.state.lock() {
-            Ok(mut state) => {
-                state.stopped.insert(id.0);
-                state.active == Some(id)
+        let should_cut = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.stopped.insert(id.0);
+            if state.active == Some(id) {
+                state.cuts_in_flight += 1;
+                state.cut_generation = state.cut_generation.wrapping_add(1);
+                true
+            } else {
+                false
             }
-            Err(_) => true,
         };
-        if was_active {
+        if should_cut {
             self.cut();
         }
     }
 
     /// Stop everything, playing and waiting: the barge-in. Returns after the audio is flushed.
     pub fn stop_all(&self) {
-        let any_active = match self.state.lock() {
-            Ok(mut state) => {
-                state.floor = self.next_id.load(Ordering::SeqCst);
-                state.stopped.clear();
-                state.active.is_some()
+        let should_cut = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.floor = self.next_id.load(Ordering::SeqCst);
+            state.stopped.clear();
+            if state.active.is_some() || state.cuts_in_flight > 0 {
+                state.cuts_in_flight += 1;
+                state.cut_generation = state.cut_generation.wrapping_add(1);
+                true
+            } else {
+                false
             }
-            Err(_) => true,
         };
-        if any_active {
+        if should_cut {
             self.cut();
         }
     }
 
     /// Whether an utterance is being said now.
     pub fn is_speaking(&self) -> bool {
-        self.state
+        self.shared
+            .state
             .lock()
             .map(|state| state.active.is_some())
             .unwrap_or(false)
     }
 
     fn cut(&self) {
+        let _guard = CutGuard {
+            shared: &self.shared,
+        };
         (self.hooks.cancel_synthesis)();
         (self.hooks.flush_audio)();
     }
@@ -218,37 +266,74 @@ enum Outcome {
     Failed(String),
 }
 
+fn wait_and_begin(engine: &SpeechEngine, shared: &SharedState, id: UtteranceId) -> bool {
+    let mut state = shared
+        .state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    loop {
+        state = shared
+            .cut_done
+            .wait_while(state, |s| s.cuts_in_flight > 0)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.drained_generation != state.cut_generation {
+            let generation = state.cut_generation;
+            drop(state);
+            // Drain any audio pushed while the previous cut raced the worker, outside the lock
+            // and before the next utterance can start.
+            (engine.hooks.flush_audio)();
+            state = shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if state.cuts_in_flight > 0 || state.cut_generation != generation {
+                continue;
+            }
+            state.drained_generation = generation;
+        }
+        if state.is_stopped(id) {
+            return false;
+        }
+        state.active = Some(id);
+        return true;
+    }
+}
+
 fn run(
     mut engine: SpeechEngine,
-    state: &Arc<Mutex<State>>,
+    shared: &Arc<SharedState>,
     jobs: &Receiver<Job>,
     events: &Sender<SpeechEvent>,
 ) {
     while let Ok(job) = jobs.recv() {
         let id = job.id;
-        let stopped = |state: &Arc<Mutex<State>>| {
-            state
+        let stopped = |shared: &Arc<SharedState>| {
+            shared
+                .state
                 .lock()
                 .map(|state| state.is_stopped(id))
                 .unwrap_or(true)
         };
-        let outcome = if stopped(state) {
+        let outcome = if !wait_and_begin(&engine, shared, id) {
             Outcome::Stopped
         } else {
-            if let Ok(mut state) = state.lock() {
-                state.active = Some(id);
-            }
-            let outcome = speak_one(&mut engine, &job, &|| stopped(state), events);
-            if let Ok(mut state) = state.lock() {
-                state.active = None;
-            }
+            let outcome = speak_one(&mut engine, &job, &|| stopped(shared), events);
+            let mut state = shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.active = None;
             outcome
         };
         if matches!(outcome, Outcome::Stopped) {
             // A push that raced the stop's flush must not play.
             (engine.hooks.flush_audio)();
         }
-        if let Ok(mut state) = state.lock() {
+        {
+            let mut state = shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.stopped.remove(&id.0);
         }
         let event = match outcome {
@@ -427,6 +512,35 @@ impl SpeechSynth for SystemSynth {
     }
 }
 
+/// Maximum mono frames interleaved per `OutputSink::push` call so scratch storage stays bounded
+/// regardless of sentence duration or output ring size.
+#[cfg(any(feature = "playback", test))]
+const MAX_PUSH_FRAMES: usize = 4096;
+
+/// Interleave at most the available whole frames (capped at [`MAX_PUSH_FRAMES`]) into `scratch`
+/// and submit them via `push_interleaved`. When no whole frame fits, still invokes
+/// `push_interleaved(&[])` so device recovery on the underlying output session keeps running.
+#[cfg(any(feature = "playback", test))]
+fn push_bounded_interleaved(
+    mono: &[f32],
+    channels: usize,
+    free_samples: usize,
+    scratch: &mut Vec<f32>,
+    mut push_interleaved: impl FnMut(&[f32]) -> usize,
+) -> usize {
+    let channels = channels.max(1);
+    let frames = mono.len().min(free_samples / channels).min(MAX_PUSH_FRAMES);
+    scratch.clear();
+    if frames == 0 {
+        return push_interleaved(&[]) / channels;
+    }
+    scratch.reserve(frames * channels);
+    for &sample in &mono[..frames] {
+        scratch.extend(std::iter::repeat_n(sample, channels));
+    }
+    push_interleaved(scratch) / channels
+}
+
 /// A cpal output as the sink. Every sample it queues is also written to the echo reference
 /// (`rightkit_audio::echo::reference_tap`), so capture in the same process can take the agent's voice
 /// out of the microphone.
@@ -436,6 +550,7 @@ pub struct OutputSink {
     rate: u32,
     channels: usize,
     capacity_samples: usize,
+    scratch: Vec<f32>,
 }
 
 #[cfg(feature = "playback")]
@@ -449,6 +564,7 @@ impl OutputSink {
             rate: format.sample_rate,
             channels: usize::from(format.channels.max(1)),
             capacity_samples: format.capacity_samples,
+            scratch: Vec::new(),
             session,
         })
     }
@@ -467,11 +583,14 @@ impl SpeechSink for OutputSink {
     }
 
     fn push(&mut self, samples: &[f32]) -> usize {
-        let mut interleaved = Vec::with_capacity(samples.len() * self.channels);
-        for sample in samples {
-            interleaved.extend(std::iter::repeat_n(*sample, self.channels));
-        }
-        let accepted = self.session.push_samples(&interleaved) / self.channels;
+        let free = self.session.free_samples();
+        let accepted = push_bounded_interleaved(
+            samples,
+            self.channels,
+            free,
+            &mut self.scratch,
+            |interleaved| self.session.push_samples(interleaved),
+        );
         if accepted > 0 {
             let reference = resample_linear(
                 &samples[..accepted],
@@ -491,5 +610,281 @@ impl SpeechSink for OutputSink {
 
     fn service(&mut self) {
         self.session.service();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    #[test]
+    fn stopping_one_utterance_waits_for_cut_hooks_before_starting_the_next() {
+        struct ScriptedSynth {
+            b_started: Arc<AtomicBool>,
+        }
+        impl SpeechSynth for ScriptedSynth {
+            fn synthesize(&mut self, text: &str) -> Result<SpeechAudio, String> {
+                if text == "B" {
+                    self.b_started.store(true, Ordering::SeqCst);
+                    Ok(SpeechAudio {
+                        sample_rate: 16_000,
+                        samples: vec![0.75; 16],
+                    })
+                } else {
+                    Ok(SpeechAudio {
+                        sample_rate: 16_000,
+                        samples: vec![0.25; 16],
+                    })
+                }
+            }
+        }
+
+        struct RecordingSink {
+            queued: Arc<Mutex<Vec<f32>>>,
+            played: Arc<Mutex<Vec<f32>>>,
+            allow_drain: Arc<AtomicBool>,
+        }
+        impl SpeechSink for RecordingSink {
+            fn sample_rate(&self) -> u32 {
+                16_000
+            }
+            fn push(&mut self, samples: &[f32]) -> usize {
+                self.queued.lock().unwrap().extend_from_slice(samples);
+                samples.len()
+            }
+            fn queued(&self) -> usize {
+                self.queued.lock().unwrap().len()
+            }
+            fn service(&mut self) {
+                if self.allow_drain.load(Ordering::SeqCst) {
+                    let mut q = self.queued.lock().unwrap();
+                    self.played.lock().unwrap().extend(q.drain(..));
+                }
+            }
+        }
+
+        let queued = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let played = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let allow_drain = Arc::new(AtomicBool::new(false));
+        let b_started = Arc::new(AtomicBool::new(false));
+
+        let (entered_tx, entered_rx) = channel::<()>();
+        let (release_tx, release_rx) = channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
+
+        let queued_for_flush = Arc::clone(&queued);
+        let b_started_for_synth = Arc::clone(&b_started);
+        let queued_for_sink = Arc::clone(&queued);
+        let played_for_sink = Arc::clone(&played);
+        let drain_for_sink = Arc::clone(&allow_drain);
+
+        let (event_tx, event_rx) = channel();
+        let speaker = Arc::new(
+            Speaker::start(
+                move || {
+                    Ok(SpeechEngine {
+                        synth: Box::new(ScriptedSynth {
+                            b_started: b_started_for_synth,
+                        }),
+                        sink: Box::new(RecordingSink {
+                            queued: queued_for_sink,
+                            played: played_for_sink,
+                            allow_drain: drain_for_sink,
+                        }),
+                        hooks: StopHooks {
+                            cancel_synthesis: Arc::new(move || {
+                                if let Some(tx) = entered_tx.lock().unwrap().take() {
+                                    let _ = tx.send(());
+                                }
+                                let _ = release_rx.lock().unwrap().recv();
+                            }),
+                            flush_audio: Arc::new(move || {
+                                queued_for_flush.lock().unwrap().clear();
+                            }),
+                        },
+                    })
+                },
+                event_tx,
+            )
+            .unwrap(),
+        );
+
+        let a = speaker.speak("A");
+        let b = speaker.speak("B");
+
+        // Wait until A is active and has queued audio.
+        assert!(matches!(
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+            SpeechEvent::FirstAudio { id, .. } if id == a
+        ));
+
+        // Stop A on another thread; its cancel hook will block before flush_audio runs.
+        let speaker_for_stop = Arc::clone(&speaker);
+        let stop_thread = thread::spawn(move || speaker_for_stop.stop(a));
+        entered_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+
+        // Worker finishes A while stop(a) is still blocked inside cancel_synthesis.
+        assert_eq!(
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+            SpeechEvent::Stopped { id: a }
+        );
+
+        // Give the worker time to prove it does not advance to B while cut() is in flight.
+        thread::sleep(Duration::from_millis(40));
+        assert!(
+            !b_started.load(Ordering::SeqCst),
+            "utterance B started before stop(A)'s hooks completed"
+        );
+
+        // Now allow B to drain and release stop(A)'s blocking cancellation hook.
+        allow_drain.store(true, Ordering::SeqCst);
+        release_tx.send(()).unwrap();
+        stop_thread.join().unwrap();
+
+        // B must play completely intact with none of its samples flushed by stop(A).
+        assert!(matches!(
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+            SpeechEvent::FirstAudio { id, .. } if id == b
+        ));
+        assert_eq!(
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+            SpeechEvent::Finished { id: b }
+        );
+
+        let b_played = played.lock().unwrap();
+        assert_eq!(b_played.as_slice(), &[0.75; 16]);
+    }
+
+    #[test]
+    fn bounded_interleaved_push_scales_linearly_under_backpressure() {
+        const TOTAL_FRAMES: usize = 1024;
+        const CHANNELS: usize = 2;
+        const RING_CAPACITY_FRAMES: usize = 64;
+
+        struct ThrottledSynth;
+        impl SpeechSynth for ThrottledSynth {
+            fn synthesize(&mut self, _text: &str) -> Result<SpeechAudio, String> {
+                Ok(SpeechAudio {
+                    sample_rate: 16_000,
+                    samples: (0..TOTAL_FRAMES).map(|i| i as f32).collect(),
+                })
+            }
+        }
+
+        struct ThrottledSink {
+            ring: Vec<f32>,
+            capacity_samples: usize,
+            scratch: Vec<f32>,
+            delivered: Arc<Mutex<Vec<f32>>>,
+            interleaved_converted: Arc<AtomicUsize>,
+            empty_pushes: Arc<AtomicUsize>,
+            max_scratch_cap: Arc<AtomicUsize>,
+        }
+
+        impl SpeechSink for ThrottledSink {
+            fn sample_rate(&self) -> u32 {
+                16_000
+            }
+
+            fn push(&mut self, samples: &[f32]) -> usize {
+                let free = self.capacity_samples.saturating_sub(self.ring.len());
+                let converted = Arc::clone(&self.interleaved_converted);
+                let empty_pushes = Arc::clone(&self.empty_pushes);
+                let ring = &mut self.ring;
+                let capacity = self.capacity_samples;
+                let accepted = push_bounded_interleaved(
+                    samples,
+                    CHANNELS,
+                    free,
+                    &mut self.scratch,
+                    |interleaved| {
+                        converted.fetch_add(interleaved.len(), Ordering::Relaxed);
+                        if interleaved.is_empty() {
+                            empty_pushes.fetch_add(1, Ordering::Relaxed);
+                            return 0;
+                        }
+                        let room = capacity.saturating_sub(ring.len());
+                        let whole = (interleaved.len().min(room) / CHANNELS) * CHANNELS;
+                        ring.extend_from_slice(&interleaved[..whole]);
+                        whole
+                    },
+                );
+                self.max_scratch_cap
+                    .fetch_max(self.scratch.capacity(), Ordering::Relaxed);
+                accepted
+            }
+
+            fn queued(&self) -> usize {
+                self.ring.len() / CHANNELS
+            }
+
+            fn service(&mut self) {
+                self.delivered.lock().unwrap().extend(self.ring.drain(..));
+            }
+        }
+
+        let delivered = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let interleaved_converted = Arc::new(AtomicUsize::new(0));
+        let empty_pushes = Arc::new(AtomicUsize::new(0));
+        let max_scratch_cap = Arc::new(AtomicUsize::new(0));
+
+        let delivered_sink = Arc::clone(&delivered);
+        let converted_sink = Arc::clone(&interleaved_converted);
+        let empty_sink = Arc::clone(&empty_pushes);
+        let scratch_sink = Arc::clone(&max_scratch_cap);
+
+        let (event_tx, event_rx) = channel();
+        let speaker = Speaker::start(
+            move || {
+                Ok(SpeechEngine {
+                    synth: Box::new(ThrottledSynth),
+                    sink: Box::new(ThrottledSink {
+                        ring: Vec::new(),
+                        capacity_samples: RING_CAPACITY_FRAMES * CHANNELS,
+                        scratch: Vec::new(),
+                        delivered: delivered_sink,
+                        interleaved_converted: converted_sink,
+                        empty_pushes: empty_sink,
+                        max_scratch_cap: scratch_sink,
+                    }),
+                    hooks: StopHooks {
+                        cancel_synthesis: Arc::new(|| {}),
+                        flush_audio: Arc::new(|| {}),
+                    },
+                })
+            },
+            event_tx,
+        )
+        .unwrap();
+
+        let id = speaker.speak("Long sentence");
+        assert!(matches!(
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+            SpeechEvent::FirstAudio { id: got, .. } if got == id
+        ));
+        assert_eq!(
+            event_rx.recv_timeout(Duration::from_secs(30)).unwrap(),
+            SpeechEvent::Finished { id }
+        );
+
+        let expected: Vec<f32> = (0..TOTAL_FRAMES)
+            .flat_map(|i| [i as f32; CHANNELS])
+            .collect();
+        assert_eq!(delivered.lock().unwrap().as_slice(), expected.as_slice());
+        assert_eq!(
+            interleaved_converted.load(Ordering::Relaxed),
+            TOTAL_FRAMES * CHANNELS,
+            "interleaving work must scale linearly with delivered frames"
+        );
+        assert!(
+            empty_pushes.load(Ordering::Relaxed) > 0,
+            "full ring must still call push_samples(&[]) to service recovery"
+        );
+        assert!(
+            max_scratch_cap.load(Ordering::Relaxed) <= RING_CAPACITY_FRAMES * CHANNELS * 2,
+            "reusable scratch buffer grew beyond ring bound"
+        );
     }
 }

@@ -532,6 +532,10 @@ func (h Harness) RunScenario(t TB, name, tier string, requires []string, body fu
 		name: name, tier: tier, dir: dir, tracker: NewTracker(),
 		harness: h, scratchRoot: scratchRoot, artifacts: map[string]string{},
 	}
+	if err := snapMarkStarted(); err != nil {
+		lock.Release()
+		t.Fatalf("record in the snapshot that the run started: %v", err)
+	}
 	finished := false
 	defer func() {
 		status, reason := CheckPassed, ""

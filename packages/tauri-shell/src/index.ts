@@ -657,17 +657,28 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
     return { outcome, pending, errors: [...errors] };
   };
 
+  const safeReportQuit = (report: QuitReport): void => {
+    try {
+      const result: unknown = reportQuit(report);
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(result).catch(() => undefined);
+      }
+    } catch {
+      // Reporter failures must never block exit or poison subsequent quit attempts.
+    }
+  };
+
   const drainAndFinish = (timeoutMs: number): Promise<QuitReport> => {
     const run = quitting ?? (quitting = (async (): Promise<QuitReport> => {
-      const report = await drain(timeoutMs);
-      if (report.outcome === 'timed-out' || report.errors.length > 0) reportQuit(report);
       try {
+        const report = await drain(timeoutMs);
+        if (report.outcome === 'timed-out' || report.errors.length > 0) safeReportQuit(report);
         await invoke<void>('rk_shell_finish_quit');
+        return report;
       } catch (e) {
         quitting = null;
         throw asShellError(e);
       }
-      return report;
     })());
     return run;
   };
@@ -708,7 +719,7 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
       quitHandlers.add(handler);
       if (!quitListen) {
         quitListen = listen<unknown>(EVENTS.quitRequested, () => {
-          drainAndFinish(defaultTimeout).catch((e: unknown) => reportQuit({ outcome: 'drained', pending: 0, errors: [asShellError(e)] }));
+          drainAndFinish(defaultTimeout).catch((e: unknown) => safeReportQuit({ outcome: 'drained', pending: 0, errors: [asShellError(e)] }));
         }).catch((e: unknown) => {
           quitListen = null;
           throw asShellError(e);

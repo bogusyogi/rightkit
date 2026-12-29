@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readObjects } from "./ci/source-tree.mjs";
+import { PENDING_TEST_BACKFILL, unitTestsPresentProblems } from "./ci/unit-tests-present.mjs";
 import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules } from "./preflight.mjs";
 
 const tree = (t, files) => {
@@ -383,4 +384,128 @@ test("G34 batches moved crates' Git reads independent of crate count and keeps p
   assert.match(many.findings.find((p) => p.subject === pkg(2)).problem, /\(src\/added\.rs, src\/removed\.rs\)/);
   assert.equal(many.starts, one.starts, `1 moved crate started ${one.starts} Git processes; ${count} moved crates started ${many.starts}`);
   t.diagnostic(`G34 Git starts: 1 moved crate = ${one.starts}; ${count} moved crates = ${many.starts}`);
+});
+
+const VALID_REGRESSIONS_JSON = JSON.stringify({
+  schema: 1,
+  project: "rightkit",
+  version: "1",
+  frozen: `1 ${"a".repeat(64)}`,
+  cases: [{
+    id: "R1",
+    cause: "example mistake",
+    platform: "any",
+    trigger: "example trigger",
+    expected: "example expected",
+    observed: "example observed",
+    entry: "scripts/example.mjs",
+    broken: "0".repeat(40),
+    fixed: "1".repeat(40),
+    impact: "high",
+    recurrence: 1,
+    sources: ["commit 1111111"],
+  }],
+});
+
+const EMPTY_BACKFILL = { rust: new Set(), npm: new Set(), swift: new Set() };
+
+test("G46: unit-tests-present refuses untested Rust crates, NPM packages, and non-C Swift library targets", (t) => {
+  const pkgSwift = `let package = Package(
+    name: "RightKitSwift",
+    products: [
+        .library(name: "RightKitAlpha", targets: ["RightKitAlpha"]),
+        .library(name: "RightKitBeta", targets: ["RightKitBeta"]),
+        .library(name: "RightKitPillCABI", targets: ["RightKitPillCABI"]),
+    ],
+    targets: [
+        .target(name: "RightKitAlpha"),
+        .testTarget(name: "RightKitAlphaTests", dependencies: ["RightKitAlpha"]),
+        .target(name: "RightKitBeta"),
+        .target(name: "RightKitPillCABI"),
+        .target(name: "CRightKitEngine"),
+    ]
+)\n`;
+  const { root, files } = tree(t, {
+    ...RIGHTKIT,
+    "regressions.json": VALID_REGRESSIONS_JSON,
+    "crates/rightkit-ok-inline/Cargo.toml": '[package]\nname = "rightkit-ok-inline"\nversion = "0.1.0"\n',
+    "crates/rightkit-ok-inline/src/lib.rs": "#[tokio::test]\nasync fn works() {}\n",
+    "crates/rightkit-ok-dir/Cargo.toml": '[package]\nname = "rightkit-ok-dir"\nversion = "0.1.0"\n',
+    "crates/rightkit-ok-dir/src/lib.rs": "pub fn ok() {}\n",
+    "crates/rightkit-ok-dir/tests/smoke.rs": "#[test]\nfn smoke() {}\n",
+    "crates/rightkit-untested/Cargo.toml": '[package]\nname = "rightkit-untested"\nversion = "0.1.0"\n',
+    "crates/rightkit-untested/src/lib.rs": "pub fn no_tests() {}\n",
+    "packages/ok-file/package.json": '{"name":"@rightkit/ok-file","version":"0.1.0"}\n',
+    "packages/ok-file/src/index.test.ts": "test('ok', () => {});\n",
+    "packages/ok-script/package.json": '{"name":"@rightkit/ok-script","version":"0.1.0","private":true,"scripts":{"test":"node score.mjs --self-test"}}\n',
+    "packages/untested-pkg/package.json": '{"name":"@rightkit/untested-pkg","version":"0.1.0","scripts":{"test":"echo \\"Error: no test specified\\""}}\n',
+    "packages/untested-pkg/src/index.ts": "export const x = 1;\n",
+    "swift/RightKitSwift/Package.swift": pkgSwift,
+  });
+  const findings = unitTestsPresentProblems({ root, files, pending: EMPTY_BACKFILL });
+  assert.deepEqual(
+    findings.map((f) => f.subject).sort(),
+    ["@rightkit/untested-pkg", "RightKitBeta", "rightkit-untested"],
+    `expected exactly the 3 untested units, got: ${JSON.stringify(findings)}`,
+  );
+});
+
+test("G46: unit-tests-present fails when a PENDING_TEST_BACKFILL entry now has tests or was removed", (t) => {
+  const pkgSwift = `let package = Package(
+    name: "RightKitSwift",
+    products: [
+        .library(name: "RightKitFixed", targets: ["RightKitFixed"]),
+    ],
+    targets: [
+        .target(name: "RightKitFixed"),
+        .testTarget(name: "RightKitFixedTests", dependencies: ["RightKitFixed"]),
+    ]
+)\n`;
+  const { root, files } = tree(t, {
+    ...RIGHTKIT,
+    "regressions.json": VALID_REGRESSIONS_JSON,
+    "crates/rightkit-now-tested/Cargo.toml": '[package]\nname = "rightkit-now-tested"\nversion = "0.1.0"\n',
+    "crates/rightkit-now-tested/src/lib.rs": "#[cfg(test)]\nmod tests { #[test] fn t() {} }\n",
+    "packages/now-tested-pkg/package.json": '{"name":"@rightkit/now-tested-pkg","version":"0.1.0"}\n',
+    "packages/now-tested-pkg/src/a.spec.mjs": "test('x', () => {});\n",
+    "swift/RightKitSwift/Package.swift": pkgSwift,
+  });
+  const pending = {
+    rust: new Set(["rightkit-now-tested", "rightkit-deleted-crate"]),
+    npm: new Set(["now-tested-pkg"]),
+    swift: new Set(["RightKitFixed"]),
+  };
+  const findings = unitTestsPresentProblems({ root, files, pending });
+  assert.deepEqual(
+    findings.map((f) => f.subject).sort(),
+    ["RightKitFixed", "now-tested-pkg", "rightkit-deleted-crate", "rightkit-now-tested"],
+  );
+  for (const f of findings) assert.match(f.fix, /PENDING_TEST_BACKFILL/);
+});
+
+test("G46: unit-tests-present requires a valid, frozen schema 1 regressions.json", (t) => {
+  const missing = run("unit-tests-present", t, { ...RIGHTKIT });
+  assert.equal(missing.length, 1);
+  assert.match(missing[0].problem, /regressions\.json is missing/);
+
+  const unfrozen = JSON.parse(VALID_REGRESSIONS_JSON);
+  delete unfrozen.frozen;
+  const unfrozenFindings = run("unit-tests-present", t, {
+    ...RIGHTKIT,
+    "regressions.json": JSON.stringify(unfrozen),
+  });
+  assert.equal(unfrozenFindings.length, 1);
+  assert.match(unfrozenFindings[0].problem, /no frozen seal/);
+
+  const mismatch = JSON.parse(VALID_REGRESSIONS_JSON);
+  mismatch.version = "2";
+  const mismatchFindings = run("unit-tests-present", t, {
+    ...RIGHTKIT,
+    "regressions.json": JSON.stringify(mismatch),
+  });
+  assert.equal(mismatchFindings.length, 1);
+  assert.match(mismatchFindings[0].problem, /frozen seal version/);
+
+  assert.deepEqual(run("unit-tests-present", t, { ...RIGHTKIT, "regressions.json": VALID_REGRESSIONS_JSON }), []);
+  assert.ok(PENDING_TEST_BACKFILL.rust instanceof Set && PENDING_TEST_BACKFILL.npm instanceof Set && PENDING_TEST_BACKFILL.swift instanceof Set);
 });

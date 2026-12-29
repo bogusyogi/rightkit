@@ -160,32 +160,36 @@ public final class TranscriptFileLibrary: @unchecked Sendable {
         metadata: [String: String] = [:],
         mutationOrigin: TranscriptLibraryMutationOrigin = .local
     ) throws -> LibraryTranscript {
-        lock.lock(); defer { lock.unlock() }
-        guard load() else { throw TranscriptLibraryError.unreadable }
-        let now = Date()
-        let relativeAudioPath = audioURL.map(relativeAudioPath(for:))
-        let existing = recordIndex[id]
-        let value = LibraryTranscript(
-            id: id,
-            text: text,
-            rawText: rawText ?? text,
-            createdAt: existing?.createdAt ?? createdAt,
-            updatedAt: now,
-            source: source ?? configuration.defaultSource,
-            audioRelativePath: relativeAudioPath,
-            tags: Array(Set(tags.map(Self.normalizedTag))).sorted(),
-            folder: folder?.trimmingCharacters(in: .whitespacesAndNewlines),
-            metadata: metadata,
-            originDeviceID: existing?.originDeviceID ?? configuration.deviceID()
-        )
-        recordIndex[id] = value
-        if !save(Array(recordIndex.values)) {
-            recordIndex[id] = existing
-            configuration.trace("transcript_library_upsert_save_failed", ["id": id.uuidString])
-            throw TranscriptLibraryError.writeFailed
-        } else {
-            postMutationIfNeeded([id], origin: mutationOrigin)
+        let value: LibraryTranscript = try lock.withLock {
+            guard load() else { throw TranscriptLibraryError.unreadable }
+            let now = Date()
+            let stagedAudio = try audioURL.map { try stageAudio(from: $0, id: id) }
+            let existing = recordIndex[id]
+            let value = LibraryTranscript(
+                id: id,
+                text: text,
+                rawText: rawText ?? text,
+                createdAt: existing?.createdAt ?? createdAt,
+                updatedAt: now,
+                source: source ?? configuration.defaultSource,
+                audioRelativePath: stagedAudio?.relativePath,
+                tags: Array(Set(tags.map(Self.normalizedTag))).sorted(),
+                folder: folder?.trimmingCharacters(in: .whitespacesAndNewlines),
+                metadata: metadata,
+                originDeviceID: existing?.originDeviceID ?? configuration.deviceID()
+            )
+            recordIndex[id] = value
+            if !save(Array(recordIndex.values)) {
+                recordIndex[id] = existing
+                if let copiedURL = stagedAudio?.copiedURL {
+                    try? FileManager.default.removeItem(at: copiedURL)
+                }
+                configuration.trace("transcript_library_upsert_save_failed", ["id": id.uuidString])
+                throw TranscriptLibraryError.writeFailed
+            }
+            return value
         }
+        postMutationIfNeeded([id], origin: mutationOrigin)
         return value
     }
 
@@ -195,65 +199,77 @@ public final class TranscriptFileLibrary: @unchecked Sendable {
         mutationOrigin: TranscriptLibraryMutationOrigin = .local,
         _ change: (inout LibraryTranscript) -> Void
     ) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard load() else { return false }
-        guard let original = recordIndex[id] else { return false }
-        guard !isForeignOrigin(original) else { return false }
-        var record = original
-        change(&record)
-        record.updatedAt = Date()
-        record.tags = Array(Set(record.tags.map(Self.normalizedTag))).sorted()
-        recordIndex[id] = record
-        guard save(Array(recordIndex.values)) else {
-            recordIndex[id] = original
-            configuration.trace("transcript_library_update_save_failed", ["id": id.uuidString])
-            return false
+        let updated: Bool = lock.withLock {
+            guard load() else { return false }
+            guard let original = recordIndex[id] else { return false }
+            guard !isForeignOrigin(original) else { return false }
+            var record = original
+            change(&record)
+            record.updatedAt = Date()
+            record.tags = Array(Set(record.tags.map(Self.normalizedTag))).sorted()
+            recordIndex[id] = record
+            guard save(Array(recordIndex.values)) else {
+                recordIndex[id] = original
+                configuration.trace("transcript_library_update_save_failed", ["id": id.uuidString])
+                return false
+            }
+            return true
         }
-        postMutationIfNeeded([id], origin: mutationOrigin)
-        return true
+        if updated {
+            postMutationIfNeeded([id], origin: mutationOrigin)
+        }
+        return updated
     }
 
     @discardableResult
     public func remove(_ id: UUID, mutationOrigin: TranscriptLibraryMutationOrigin = .local) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard load() else { return false }
-        guard let original = recordIndex[id] else { return true }
-        guard !isForeignOrigin(original) else {
-            configuration.trace("transcript_library_delete_rejected_foreign_origin", ["id": id.uuidString])
-            return false
+        let result: (ok: Bool, didRemove: Bool) = lock.withLock {
+            guard load() else { return (false, false) }
+            guard let original = recordIndex[id] else { return (true, false) }
+            guard !isForeignOrigin(original) else {
+                configuration.trace("transcript_library_delete_rejected_foreign_origin", ["id": id.uuidString])
+                return (false, false)
+            }
+            recordIndex[id] = nil
+            guard save(Array(recordIndex.values)) else {
+                recordIndex[id] = original
+                configuration.trace("transcript_library_delete_failed", ["id": id.uuidString])
+                return (false, false)
+            }
+            return (true, true)
         }
-        recordIndex[id] = nil
-        guard save(Array(recordIndex.values)) else {
-            recordIndex[id] = original
-            configuration.trace("transcript_library_delete_failed", ["id": id.uuidString])
-            return false
+        if result.didRemove {
+            postMutationIfNeeded([id], origin: mutationOrigin)
         }
-        postMutationIfNeeded([id], origin: mutationOrigin)
-        return true
+        return result.ok
     }
 
     @discardableResult
     public func removeBatch(_ ids: Set<UUID>, mutationOrigin: TranscriptLibraryMutationOrigin = .local) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard load() else { return false }
-        var removed: [UUID: LibraryTranscript] = [:]
-        for id in ids {
-            guard let original = recordIndex[id] else { continue }
-            guard !isForeignOrigin(original) else {
-                configuration.trace("transcript_library_delete_rejected_foreign_origin", ["id": id.uuidString])
-                continue
+        let result: (ok: Bool, removedIDs: Set<UUID>) = lock.withLock {
+            guard load() else { return (false, []) }
+            var removed: [UUID: LibraryTranscript] = [:]
+            for id in ids {
+                guard let original = recordIndex[id] else { continue }
+                guard !isForeignOrigin(original) else {
+                    configuration.trace("transcript_library_delete_rejected_foreign_origin", ["id": id.uuidString])
+                    continue
+                }
+                removed[id] = original
+                recordIndex[id] = nil
             }
-            removed[id] = original
-            recordIndex[id] = nil
+            guard !removed.isEmpty else { return (true, []) }
+            guard save(Array(recordIndex.values)) else {
+                for (id, original) in removed { recordIndex[id] = original }
+                configuration.trace("transcript_library_delete_failed", ["count": removed.count])
+                return (false, [])
+            }
+            return (true, Set(removed.keys))
         }
-        guard !removed.isEmpty else { return true }
-        guard save(Array(recordIndex.values)) else {
-            for (id, original) in removed { recordIndex[id] = original }
-            configuration.trace("transcript_library_delete_failed", ["count": removed.count])
-            return false
+        if !result.removedIDs.isEmpty {
+            postMutationIfNeeded(result.removedIDs, origin: mutationOrigin)
         }
-        postMutationIfNeeded(Set(removed.keys), origin: mutationOrigin)
-        return true
+        return result.ok
     }
 
     @discardableResult
@@ -275,26 +291,29 @@ public final class TranscriptFileLibrary: @unchecked Sendable {
         mutationOrigin: TranscriptLibraryMutationOrigin = .local,
         cloudTombstones: () -> Set<UUID> = { [] }
     ) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard load() else { return false }
-        var values = deduplicatedByID(records)
-        if mutationOrigin == .cloudMerge {
-            var merged = Self.indexByID(values)
-            var order = values.map(\.id)
-            for current in recordIndex.values {
-                if let incoming = merged[current.id] {
-                    if current.updatedAt > incoming.updatedAt { merged[current.id] = current }
-                } else {
-                    merged[current.id] = current
-                    order.append(current.id)
+        let savedIDs: Set<UUID>? = lock.withLock {
+            guard load() else { return nil }
+            var values = deduplicatedByID(records)
+            if mutationOrigin == .cloudMerge {
+                var merged = Self.indexByID(values)
+                var order = values.map(\.id)
+                for current in recordIndex.values {
+                    if let incoming = merged[current.id] {
+                        if current.updatedAt > incoming.updatedAt { merged[current.id] = current }
+                    } else {
+                        merged[current.id] = current
+                        order.append(current.id)
+                    }
                 }
+                values = order.compactMap { merged[$0] }
+                let blocked = cloudTombstones()
+                values = deduplicatedByID(values).filter { !blocked.contains($0.id) }
             }
-            values = order.compactMap { merged[$0] }
-            let blocked = cloudTombstones()
-            values = deduplicatedByID(values).filter { !blocked.contains($0.id) }
+            guard save(values) else { return nil }
+            return Set(values.map(\.id))
         }
-        guard save(values) else { return false }
-        postMutationIfNeeded(Set(values.map(\.id)), origin: mutationOrigin)
+        guard let savedIDs else { return false }
+        postMutationIfNeeded(savedIDs, origin: mutationOrigin)
         return true
     }
 
@@ -335,35 +354,39 @@ public final class TranscriptFileLibrary: @unchecked Sendable {
         mutationOrigin: TranscriptLibraryMutationOrigin = .local
     ) -> [LibraryTranscript] {
         guard !requests.isEmpty else { return [] }
-        lock.lock(); defer { lock.unlock() }
-        guard load() else { return [] }
-        var byID = recordIndex
-        let now = Date()
-        var written: [LibraryTranscript] = []
-        written.reserveCapacity(requests.count)
-        for request in requests {
-            let existing = byID[request.id]
-            let value = LibraryTranscript(
-                id: request.id,
-                text: request.text,
-                rawText: request.rawText ?? request.text,
-                createdAt: existing?.createdAt ?? request.createdAt,
-                updatedAt: now,
-                source: request.source ?? configuration.defaultSource,
-                audioRelativePath: existing?.audioRelativePath,
-                tags: Array(Set(request.tags.map(Self.normalizedTag))).sorted(),
-                folder: request.folder?.trimmingCharacters(in: .whitespacesAndNewlines),
-                metadata: request.metadata,
-                originDeviceID: existing?.originDeviceID ?? configuration.deviceID()
-            )
-            byID[request.id] = value
-            written.append(value)
+        let written: [LibraryTranscript] = lock.withLock {
+            guard load() else { return [] }
+            var byID = recordIndex
+            let now = Date()
+            var written: [LibraryTranscript] = []
+            written.reserveCapacity(requests.count)
+            for request in requests {
+                let existing = byID[request.id]
+                let value = LibraryTranscript(
+                    id: request.id,
+                    text: request.text,
+                    rawText: request.rawText ?? request.text,
+                    createdAt: existing?.createdAt ?? request.createdAt,
+                    updatedAt: now,
+                    source: request.source ?? configuration.defaultSource,
+                    audioRelativePath: existing?.audioRelativePath,
+                    tags: Array(Set(request.tags.map(Self.normalizedTag))).sorted(),
+                    folder: request.folder?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    metadata: request.metadata,
+                    originDeviceID: existing?.originDeviceID ?? configuration.deviceID()
+                )
+                byID[request.id] = value
+                written.append(value)
+            }
+            guard save(Array(byID.values)) else {
+                configuration.trace("transcript_library_batch_save_failed", ["count": requests.count])
+                return []
+            }
+            return written
         }
-        guard save(Array(byID.values)) else {
-            configuration.trace("transcript_library_batch_save_failed", ["count": requests.count])
-            return []
+        if !written.isEmpty {
+            postMutationIfNeeded(Set(written.map(\.id)), origin: mutationOrigin)
         }
-        postMutationIfNeeded(Set(written.map(\.id)), origin: mutationOrigin)
         return written
     }
 
@@ -529,17 +552,45 @@ public final class TranscriptFileLibrary: @unchecked Sendable {
         value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    private func relativeAudioPath(for url: URL) -> String {
+    private func stageAudio(from url: URL, id: UUID) throws -> (relativePath: String, copiedURL: URL?) {
         let audioRoot = configuration.directory.appendingPathComponent(configuration.audioDirectoryName, isDirectory: true)
-        try? FileManager.default.createDirectory(
-            at: audioRoot, withIntermediateDirectories: true,
-            attributes: [.protectionKey: Self.protectionClass])
-        let destination = audioRoot.appendingPathComponent(url.lastPathComponent)
-        if url.standardizedFileURL != destination.standardizedFileURL {
-            try? FileManager.default.copyItem(at: url, to: destination)
-            try? FileManager.default.setAttributes(
-                [.protectionKey: Self.protectionClass], ofItemAtPath: destination.path)
+        if url.standardizedFileURL.deletingLastPathComponent() == audioRoot.standardizedFileURL {
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                configuration.trace("transcript_library_audio_missing", ["id": id.uuidString])
+                throw TranscriptLibraryError.writeFailed
+            }
+            return ("\(configuration.audioDirectoryName)/\(url.lastPathComponent)", nil)
         }
-        return "\(configuration.audioDirectoryName)/\(destination.lastPathComponent)"
+        do {
+            try FileManager.default.createDirectory(
+                at: audioRoot, withIntermediateDirectories: true,
+                attributes: [.protectionKey: Self.protectionClass]
+            )
+        } catch {
+            configuration.trace("transcript_library_audio_dir_failed", [
+                "id": id.uuidString,
+                "error": String(error.localizedDescription.prefix(200)),
+            ])
+            throw TranscriptLibraryError.writeFailed
+        }
+        let baseName = url.lastPathComponent
+        var destination = audioRoot.appendingPathComponent("\(id.uuidString)-\(baseName)")
+        if FileManager.default.fileExists(atPath: destination.path) {
+            destination = audioRoot.appendingPathComponent("\(id.uuidString)-\(UUID().uuidString)-\(baseName)")
+        }
+        do {
+            try FileManager.default.copyItem(at: url, to: destination)
+            try? FileManager.default.setAttributes(
+                [.protectionKey: Self.protectionClass], ofItemAtPath: destination.path
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            configuration.trace("transcript_library_audio_copy_failed", [
+                "id": id.uuidString,
+                "error": String(error.localizedDescription.prefix(200)),
+            ])
+            throw TranscriptLibraryError.writeFailed
+        }
+        return ("\(configuration.audioDirectoryName)/\(destination.lastPathComponent)", destination)
     }
 }

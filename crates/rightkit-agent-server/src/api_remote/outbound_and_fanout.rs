@@ -172,6 +172,16 @@ async fn post_remote_channel_fanout_handler(
             Json(json!({"ok": false, "error": "text is required"})),
         );
     }
+    let idempotency_key =
+        match resolve_fanout_idempotency_key(body.idempotency_key.as_deref(), &headers) {
+            Ok(key) => key,
+            Err(message) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"ok": false, "error": message})),
+                )
+            }
+        };
     let Some(storage) = &state.storage else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -243,13 +253,136 @@ async fn post_remote_channel_fanout_handler(
             .or_else(|| binding.target_label.clone())
             .unwrap_or_else(|| redacted_remote_target(&id, &binding.target_key));
         let source = body.source.as_deref().map(clean_remote_source_label);
+
+        let idempotency_claim = if let Some(key) = idempotency_key.as_deref() {
+            let scoped_key = format!("{id}:{}:{key}", binding.id);
+            let digest =
+                fanout_request_digest(&id, &binding.id, session_id, text, source.as_deref());
+            let correlation_id = rightkit_agent_engine_protocol::uuid_v7();
+            let now = crate::api::now_iso();
+            let decision = {
+                let store = storage.lock().await;
+                store.claim_idempotent_request_wire(
+                    session_id,
+                    "remote_fanout",
+                    &scoped_key,
+                    &digest,
+                    &correlation_id,
+                    &now,
+                )
+            };
+            match decision {
+                Ok(ref value) if value["decision"].as_str() == Some("fresh") => {
+                    Some((scoped_key, digest))
+                }
+                Ok(ref value) if value["decision"].as_str() == Some("replay") => {
+                    if let Some(replayed) = value["responseJson"]
+                        .as_str()
+                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                    {
+                        delivered += 1;
+                        results.push(replayed);
+                        continue;
+                    }
+                    failed += 1;
+                    results.push(json!({
+                        "bindingId": binding.id,
+                        "sessionId": session_id,
+                        "targetRedacted": target_redacted,
+                        "status": "failed",
+                        "seq": null,
+                        "error": "stored fanout idempotency receipt could not be decoded",
+                    }));
+                    continue;
+                }
+                Ok(ref value)
+                    if value["decision"].as_str() == Some("pending")
+                        && value["admissionSeq"].as_i64().is_some_and(|seq| seq > 0) =>
+                {
+                    let seq = value["admissionSeq"].as_i64().unwrap_or_default();
+                    let result = json!({
+                        "bindingId": binding.id,
+                        "sessionId": session_id,
+                        "targetRedacted": target_redacted,
+                        "status": "delivered",
+                        "seq": seq,
+                        "error": null,
+                    });
+                    let _ = storage.lock().await.complete_idempotent_request(
+                        session_id,
+                        "remote_fanout",
+                        &scoped_key,
+                        &digest,
+                        &result.to_string(),
+                        &crate::api::now_iso(),
+                    );
+                    delivered += 1;
+                    results.push(result);
+                    continue;
+                }
+                Ok(ref value) if value["decision"].as_str() == Some("pending") => {
+                    failed += 1;
+                    results.push(json!({
+                        "bindingId": binding.id,
+                        "sessionId": session_id,
+                        "targetRedacted": target_redacted,
+                        "status": "failed",
+                        "seq": null,
+                        "error": "duplicate idempotency key is already in progress or has unknown outcome",
+                    }));
+                    continue;
+                }
+                Ok(ref value) if value["decision"].as_str() == Some("conflict") => {
+                    failed += 1;
+                    results.push(json!({
+                        "bindingId": binding.id,
+                        "sessionId": session_id,
+                        "targetRedacted": target_redacted,
+                        "status": "failed",
+                        "seq": null,
+                        "error": "idempotency key was already used with a different payload",
+                    }));
+                    continue;
+                }
+                Ok(_) => {
+                    failed += 1;
+                    results.push(json!({
+                        "bindingId": binding.id,
+                        "sessionId": session_id,
+                        "targetRedacted": target_redacted,
+                        "status": "failed",
+                        "seq": null,
+                        "error": "unexpected idempotency claim decision",
+                    }));
+                    continue;
+                }
+                Err(error) => {
+                    failed += 1;
+                    results.push(json!({
+                        "bindingId": binding.id,
+                        "sessionId": session_id,
+                        "targetRedacted": target_redacted,
+                        "status": "failed",
+                        "seq": null,
+                        "error": format!("idempotency claim failed: {error}"),
+                    }));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+
         let submit = state
-            .submit_remote_channel_text(
+            .submit_remote_channel_text_with_nonce(
                 session_id,
                 &id,
                 text,
                 source.as_deref(),
                 Some(&target_redacted),
+                idempotency_claim
+                    .as_ref()
+                    .map(|(scoped_key, _)| scoped_key.clone()),
             )
             .await;
         let (status, seq, error) = match submit {
@@ -270,6 +403,37 @@ async fn post_remote_channel_fanout_handler(
             "seq": seq,
             "error": error,
         });
+        if let Some((scoped_key, digest)) = idempotency_claim {
+            let store = storage.lock().await;
+            if seq.is_some() {
+                let _ = store.complete_idempotent_request(
+                    session_id,
+                    "remote_fanout",
+                    &scoped_key,
+                    &digest,
+                    &result.to_string(),
+                    &crate::api::now_iso(),
+                );
+            } else if error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("not found"))
+            {
+                let _ = store.release_idempotent_request(
+                    session_id,
+                    "remote_fanout",
+                    &scoped_key,
+                    &digest,
+                );
+            } else {
+                let _ = store.mark_idempotent_request_unknown(
+                    session_id,
+                    "remote_fanout",
+                    &scoped_key,
+                    &digest,
+                    &crate::api::now_iso(),
+                );
+            }
+        }
         record_remote_fanout_delivery(
             storage,
             &id,
@@ -366,4 +530,54 @@ async fn record_remote_fanout_delivery(
     if let Err(e) = store.record_remote_delivery(&row) {
         eprintln!("[remote] failed to record fanout delivery {}: {e}", row.id);
     }
+}
+
+const MAX_FANOUT_IDEMPOTENCY_KEY_BYTES: usize = 256;
+
+fn resolve_fanout_idempotency_key(
+    body_key: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<Option<String>, &'static str> {
+    let raw = match body_key.map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) => Some(key),
+        None => match headers.get("idempotency-key") {
+            Some(value) => {
+                let s = value
+                    .to_str()
+                    .map_err(|_| "idempotency-key header must be valid UTF-8")?
+                    .trim();
+                (!s.is_empty()).then_some(s)
+            }
+            None => None,
+        },
+    };
+    match raw {
+        Some(key) if key.len() > MAX_FANOUT_IDEMPOTENCY_KEY_BYTES => {
+            Err("idempotencyKey must be at most 256 bytes")
+        }
+        Some(key) => Ok(Some(key.to_string())),
+        None => Ok(None),
+    }
+}
+
+fn fanout_request_digest(
+    channel_id: &str,
+    binding_id: &str,
+    session_id: &str,
+    text: &str,
+    source: Option<&str>,
+) -> String {
+    let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
+    for part in [
+        "remote_fanout",
+        channel_id,
+        binding_id,
+        session_id,
+        text,
+        source.unwrap_or(""),
+    ] {
+        hasher.update(part.as_bytes());
+        hasher.update(&[0]);
+    }
+    hasher.finalize()
 }

@@ -5,7 +5,7 @@
 //! hold a read-only connection (`owner::open_owner_read_only`) or, for a write workload, a gated
 //! writer (`owner::WriteGate`). It generates no data.
 
-use crate::timing::percentile_ms;
+use crate::timing::percentile_sorted_ms;
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -86,15 +86,15 @@ fn summarize(workload: &str, samples: &[Sample]) -> LoadSummary {
         .filter(|s| s.err.is_none())
         .map(|s| s.ms)
         .collect();
-    let p50_ms = percentile_ms(&mut ok, 0.50);
-    let p95_ms = percentile_ms(&mut ok, 0.95);
+    ok.sort_unstable();
+    let p50_ms = percentile_sorted_ms(&ok, 0.50);
+    let p95_ms = percentile_sorted_ms(&ok, 0.95);
     LoadSummary {
         workload: workload.to_string(),
         calls: samples.len(),
         errors: samples.iter().filter(|s| s.err.is_some()).count(),
         p50_ms,
         p95_ms,
-        // `percentile_ms` sorted `ok`.
         max_ms: ok.last().copied().unwrap_or(0),
     }
 }

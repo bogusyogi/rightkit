@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7
+
+- Fixed (`DiskCache`): temp-file staging still runs unlocked, while final size/pinned-capacity validation, destination selection, rename promotion, index update, pin persistence, and eviction now serialize under the cache mutex (removing the temp file on refusal), preventing concurrent writes from exceeding `max_bytes` or inverting file contents against indexed byte sizes.
+- Fixed (`DiskCache`): entry deletion now removes the file on disk before updating index and byte accounting (`NotFound` forgets the stale index entry with zero reclaimed bytes; any other I/O error keeps the entry and its bytes indexed, avoids infinite loops by skipping failed candidates during an `evict_locked` pass, and avoids over-reporting reclaimed space in `clear`, `clear_group`, `remove`, and `set_budget`).
+- Added (`DiskCache`): `try_clear() -> Result<Cleared, ClearError>` (preserving partial reclaimed counts alongside per-file deletion errors) and `unpin_all() -> io::Result<usize>`.
+
 ## 0.2.6
 
 - Fixed: a pinned put whose pin list cannot be saved returns the error with the entry unpinned, so no pin is lost on restart without notice. Not compiled.

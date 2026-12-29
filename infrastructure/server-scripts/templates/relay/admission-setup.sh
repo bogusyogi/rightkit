@@ -67,7 +67,7 @@ systemctl restart @NAME@-engine.service
 systemctl enable --now rightkit-mesh-admission.service
 for _ in $(seq 1 15); do [[ -s $GRANTS ]] && break; sleep 2; done
 [[ -s $GRANTS ]] || die "the engine wrote no grant file at $GRANTS (journalctl -u @NAME@-engine)"
-stat -c '%U:%G %a' "$GRANTS" | grep -qx '@NAME@:@ADMIT_GROUP@ 640' || die "grant file is $(stat -c '%U:%G %a' "$GRANTS"), not @NAME@:@ADMIT_GROUP@ 640"
+stat -c '%U:%G %a' "$GRANTS" | grep -x '@NAME@:@ADMIT_GROUP@ 640' >/dev/null || die "grant file is $(stat -c '%U:%G %a' "$GRANTS"), not @NAME@:@ADMIT_GROUP@ 640"
 grep -q "^$BOX_ID" "$GRANTS" || die "grant file does not list the box"
 echo "grant file: $(grep -cvE '^\s*(#|$)' "$GRANTS") entries"
 set -a

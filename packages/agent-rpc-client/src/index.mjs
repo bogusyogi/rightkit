@@ -21,6 +21,8 @@ export class AgentRpc extends EventEmitter {
     this.nextId = 1;
     this.pending = new Map();
     this.exited = false;
+    this.timedOutClosing = false;
+    this._closingPromise = null;
     const argv = [
       'rpc',
       ...(approvalTimeoutSecs ? ['--approval-timeout-secs', String(approvalTimeoutSecs)] : []),
@@ -95,17 +97,25 @@ export class AgentRpc extends EventEmitter {
   }
 
   request(method, params) {
-    if (this.exited) return Promise.reject(new AgentRpcError(-32000, `the ${this.label} rpc process exited`));
+    if (this.exited || this.timedOutClosing) {
+      return Promise.reject(new AgentRpcError(-32000, `the ${this.label} rpc process exited`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       const record = { jsonrpc: '2.0', id, method };
       if (params !== undefined) record.params = params;
-      this.child.stdin.write(`${JSON.stringify(record)}\n`, (err) => {
-        if (err && this.pending.delete(id)) {
+      try {
+        this.child.stdin.write(`${JSON.stringify(record)}\n`, (err) => {
+          if (err && this.pending.delete(id)) {
+            reject(new AgentRpcError(-32000, `the ${this.label} rpc process is not accepting input`));
+          }
+        });
+      } catch {
+        if (this.pending.delete(id)) {
           reject(new AgentRpcError(-32000, `the ${this.label} rpc process is not accepting input`));
         }
-      });
+      }
     });
   }
 
@@ -129,19 +139,39 @@ export class AgentRpc extends EventEmitter {
     return this.request('shutdown');
   }
 
-  async close() {
-    if (!this.exited) {
+  close(options = {}) {
+    if (this.exited) return this.exitPromise;
+    if (this._closingPromise) return this._closingPromise;
+    const rawTimeout = typeof options === 'number' ? options : options?.timeoutMs;
+    const timeoutMs = rawTimeout === undefined ? 10000 : Math.max(0, Number(rawTimeout));
+    this._closingPromise = (async () => {
+      const timeoutError = () =>
+        new AgentRpcError(-32001, `timed out shutting down ${this.label} rpc process`);
+      const forceKill = () => {
+        this.timedOutClosing = true;
+        try {
+          this.child.stdin?.destroy();
+        } catch {}
+        try {
+          this.child.kill('SIGKILL');
+        } catch {}
+        this.failAll(timeoutError());
+      };
+      const timer = setTimeout(forceKill, timeoutMs);
       try {
-        await this.shutdown();
-      } catch (error) {
-        if (!this.exited) this.emit('shutdown-failed', error);
+        if (!this.exited) {
+          try {
+            await this.shutdown();
+          } catch (error) {
+            if (!this.exited) this.emit('shutdown-failed', error);
+          }
+        }
+        return await this.exitPromise;
+      } finally {
+        clearTimeout(timer);
+        if (this.timedOutClosing) this.failAll(timeoutError());
       }
-    }
-    const timer = setTimeout(() => this.child.kill('SIGKILL'), 10000);
-    try {
-      return await this.exitPromise;
-    } finally {
-      clearTimeout(timer);
-    }
+    })();
+    return this._closingPromise;
   }
 }

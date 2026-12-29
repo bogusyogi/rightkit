@@ -148,7 +148,8 @@ fn parse_schedule_command(args: &[&str]) -> Result<LifecycleCommand, String> {
     match subcommand {
         "list" => {
             let mut include_inactive = false;
-            for arg in &args[1..] {
+            // A bare `daemon schedule` has no word here and lists.
+            for arg in args.iter().skip(1) {
                 match *arg {
                     "--all" | "-a" => include_inactive = true,
                     other => return Err(format!("unknown schedule list option: {other}")),

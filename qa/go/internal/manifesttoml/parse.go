@@ -1,4 +1,5 @@
-package owner
+// Package manifesttoml reads the shared, strictly validated subset of TOML used by QA manifests.
+package manifesttoml
 
 import (
 	"fmt"
@@ -7,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// ParseTOML is a minimal strict TOML reader for the subset rightkit-qa.toml uses (standard
+// Parse reads the subset used by the QA manifests (standard
 // library only). It accepts comments, [table] and [[array.of.tables]] headers with dotted and
 // quoted names, key = value with dotted keys, basic and literal one-line strings, integers,
 // floats, booleans, arrays (multi-line, comments and a trailing comma allowed) and one-line inline
@@ -15,7 +16,7 @@ import (
 // duplicate keys, a redefined table, a key that is both a table and a value, trailing text after
 // a value, and bad escapes. Values come back as string, int64, float64, bool, []any and
 // map[string]any (an array of tables is a []any of map[string]any).
-func ParseTOML(text string) (map[string]any, error) {
+func Parse(text string) (map[string]any, error) {
 	text = strings.TrimPrefix(text, "\ufeff")
 	p := &tomlParser{s: text, line: 1}
 	root := map[string]any{}

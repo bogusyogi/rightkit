@@ -71,7 +71,7 @@ async function main() {
   const shards = shardsConfig(JSON.parse(fs.readFileSync(path.join(ROOT, "ci/shards.json"), "utf8")));
 
   const everything = gatePlan("linux", ["--universe"]); // the catalogue of every unit; lists, never runs
-  const universe = { rust: everything.rust.test, npm: everything.npm.test };
+  const universe = { rust: everything.rust.test, go: everything.go, npm: everything.npm.test };
   const packages = universe.npm.map((dir) => ({ ...JSON.parse(fs.readFileSync(path.join(ROOT, dir, "package.json"), "utf8")), dir }));
   const swiftTests = ["swift/RightKitSwift"].filter((dir) => fs.existsSync(path.join(ROOT, dir, "Tests")));
 
@@ -83,7 +83,7 @@ async function main() {
   const output = {};
   const selections = [];
   const evidence = [];
-  const summary = ["## RightKit CI plan", "", "| Runner | Base | Rust crates | Dependents | npm | Root | Swift | Shard jobs | Closure jobs |", "|---|---|---|---|---|---|---|---|---|"];
+  const summary = ["## RightKit CI plan", "", "| Runner | Base | Rust crates | Dependents | Go | npm | Root | Swift | Shard jobs | Closure jobs |", "|---|---|---|---|---|---|---|---|---|---|"];
   for (const runner of RUNNERS) {
     const { args: extra, how } = selectionArgs({ event, request, parent });
     const selection = gatePlan(runner.host, extra);
@@ -102,7 +102,7 @@ async function main() {
     output[`${runner.key}_closure`] = JSON.stringify({ include: plan.closure });
     output[`${runner.key}_closure_count`] = String(plan.closure.length);
     output[`${runner.key}_base`] = selection.base ?? "";
-    summary.push(`| ${runner.label} | ${how}${selection.base ? ` ${selection.base.slice(0, 10)}` : ""} | ${selection.rust.test.length} | ${selection.rust.check.length} | ${selection.npm.test.length} | ${selection.root.length} | ${selection.swift.length} | ${plan.shards.length} | ${plan.closure.length} |`);
+    summary.push(`| ${runner.label} | ${how}${selection.base ? ` ${selection.base.slice(0, 10)}` : ""} | ${selection.rust.test.length} | ${selection.rust.check.length} | ${selection.go?.length ?? 0} | ${selection.npm.test.length} | ${selection.root.length} | ${selection.swift.length} | ${plan.shards.length} | ${plan.closure.length} |`);
   }
   assertSomethingSelected(selections);
   const hygiene = planHygiene(selections);

@@ -32,6 +32,7 @@ const SnapshotMarkerFile = "restore-marker.json"
 
 const (
 	snapshotsDirName  = "snapshots"
+	setAsideDirName   = "set-aside"
 	manifestFileName  = "manifest.json"
 	rootsDirName      = "roots"
 	stateSnapshotting = "snapshotting"
@@ -96,6 +97,9 @@ type snapMarker struct {
 	KeychainPrefix     *string         `json:"keychainPrefix,omitempty"`
 	WebviewIdentifier  *string         `json:"webviewIdentifier,omitempty"`
 	KeychainSha256     *string         `json:"keychainSha256,omitempty"`
+	// Started is false from arming until a scenario or a launch begins (snapMarkStarted). A marker
+	// without it, from rightkit-qa or an older run, says nothing about that.
+	Started *bool `json:"started,omitempty"`
 }
 
 type snapManifest struct {
@@ -523,12 +527,18 @@ type RestoreReport struct {
 	// Discarded: the marker read `snapshotting`, nothing live had been changed, the half-built
 	// snapshot was removed.
 	Discarded bool
+	// SetAside is where the snapshot of a run that never started was moved; live data was not
+	// touched.
+	SetAside string
 }
 
 // Describe is RestoreReport::describe.
 func (r RestoreReport) Describe() string {
 	if r.Discarded {
 		return "snapshot " + r.SnapshotID + " of " + r.App + ": discarded an unfinished snapshot, live data was never touched"
+	}
+	if r.SetAside != "" {
+		return "snapshot " + r.SnapshotID + " of " + r.App + ": its run never started the app, so live data was not touched; the copy was moved to " + r.SetAside
 	}
 	return "snapshot " + r.SnapshotID + " of " + r.App + ": restored " + strconv.Itoa(r.RootsRestored) + " data folder(s), 0 credential item(s), verified against the manifest"
 }
@@ -676,6 +686,7 @@ func armSnapshot(env snapEnv, app string, cfg SnapshotConfig, managed string) (*
 		}
 		marker.ManifestSha256 = &manifestSha
 		marker.State = stateArmed
+		marker.Started = new(bool)
 		if werr := snapWriteMarker(markerPath, &marker); werr != nil {
 			snapDiscard(markerPath, snapDir)
 			return nil, werr
@@ -686,6 +697,54 @@ func armSnapshot(env snapEnv, app string, cfg SnapshotConfig, managed string) (*
 	// Live data was only read: removing the snapshot's own files is safe.
 	snapDiscard(markerPath, snapDir)
 	return nil, errf("snapshot failed before launch: %v", err)
+}
+
+// snapMarkStarted records in the armed marker of this run that the app's data may change from now
+// on. Without that a recovery sets the snapshot aside instead of restoring it.
+func snapMarkStarted() error {
+	path := ArmedMarkerPath()
+	if path == "" {
+		path = os.Getenv(MarkerEnv)
+	}
+	if path == "" {
+		return nil
+	}
+	m, err := readSnapMarker(path)
+	if err != nil {
+		return err
+	}
+	if m.Started == nil || *m.Started {
+		return nil
+	}
+	*m.Started = true
+	return snapWriteMarker(path, &m)
+}
+
+// snapSetAside moves the marker and the snapshot of a run that never started out of the folder
+// recovery reads. The app may have been used since, so its live data is newer than the copy; the
+// copy is the owner's data, so it is kept.
+func snapSetAside(markerPath string, m *snapMarker) (RestoreReport, error) {
+	report := RestoreReport{App: m.App, SnapshotID: m.SnapshotID}
+	managed, err := snapManagedOf(markerPath)
+	if err != nil {
+		return report, err
+	}
+	if !singleComponent(m.App) || !singleComponent(m.SnapshotID) || !samePath(m.SnapshotDir, filepath.Join(filepath.Dir(markerPath), m.SnapshotID)) {
+		return report, errf("the restore marker's snapshot directory differs from its location; marker retained, live data was NOT touched")
+	}
+	parent := filepath.Join(managed, setAsideDirName)
+	if err := snapEnsurePrivateDir(parent); err != nil {
+		return report, err
+	}
+	target := filepath.Join(parent, m.App+"-"+m.SnapshotID)
+	if err := os.Rename(m.SnapshotDir, target); err != nil {
+		return report, errf("cannot set the snapshot aside: %v; live data was NOT touched", err)
+	}
+	if err := os.Rename(markerPath, filepath.Join(target, SnapshotMarkerFile)); err != nil {
+		return report, errf("cannot set %s aside: %v; live data was NOT touched", markerPath, err)
+	}
+	report.SetAside = target
+	return report, nil
 }
 
 func unregisterArmedMarker(markerPath string) {
@@ -950,7 +1009,11 @@ func recoverSnapAll(env snapEnv, managed string) ([]string, error) {
 			notes = append(notes, "snapshot "+m.SnapshotID+" of "+m.App+" is held by the running process "+strconv.FormatUint(uint64(m.OwnerPid), 10)+"; left alone")
 			continue
 		}
-		report, err := restoreSnapMarker(env, markerPath, &m)
+		settle := func() (RestoreReport, error) { return restoreSnapMarker(env, markerPath, &m) }
+		if m.State == stateArmed && m.Started != nil && !*m.Started {
+			settle = func() (RestoreReport, error) { return snapSetAside(markerPath, &m) }
+		}
+		report, err := settle()
 		if err != nil {
 			return notes, errf("crash recovery of snapshot %s of %s FAILED: %v. The marker %s stays; fix the cause and start again. Nothing else will run.", m.SnapshotID, m.App, err, markerPath)
 		}

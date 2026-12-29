@@ -1,7 +1,6 @@
 package registry
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,6 +23,7 @@ type Crate struct {
 	Version  string
 	manifest string
 	needs    []string
+	dev      []string
 }
 
 var crateName = regexp.MustCompile(`^rightkit-[a-z0-9-]+$`)
@@ -90,11 +90,13 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 		if err := p.noSecrets(dir, folder); err != nil {
 			return err
 		}
-		if err := p.passed(c.Name); err != nil {
-			return err
-		}
 		todo = append(todo, c)
 	}
+	start := time.Now()
+	if err := p.admitCrates(todo); err != nil {
+		return err
+	}
+	p.Log(fmt.Sprintf("Gate verified %d builds in %s", len(todo), time.Since(start).Round(time.Millisecond)))
 	if p.CheckOnly {
 		for _, c := range todo {
 			p.Log(fmt.Sprintf("%s %s can be published", c.Name, c.Version))
@@ -104,6 +106,7 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 	if len(todo) == 0 {
 		return nil
 	}
+	prepareEnv := env
 	if runtime.GOOS == "darwin" {
 		token, err := p.Token(cratesToken)
 		if err != nil {
@@ -111,30 +114,31 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 		}
 		env = append(slices.Clone(env), "CARGO_REGISTRY_TOKEN="+token, "CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS=cargo:token")
 	}
-	for i, c := range todo {
-		if err := p.crate(cargo, env, filepath.Join(work, "package-target"), c); err != nil {
-			return fmt.Errorf("%w (%d of %d published; run it again with --resume)", err, i, len(todo))
+	target := filepath.Join(work, "package-target")
+	for sent := 0; sent < len(todo); {
+		group := nextPackages(todo[sent:])
+		sums, err := p.preparePackages(cargo, prepareEnv, target, group)
+		if err != nil {
+			return fmt.Errorf("%w (%d of %d published; run it again with --resume)", err, sent, len(todo))
+		}
+		for _, c := range group {
+			if err := p.uploadCrate(cargo, env, target, c, sums[c.Name]); err != nil {
+				return fmt.Errorf("%w (%d of %d published; run it again with --resume)", err, sent, len(todo))
+			}
+			sent++
 		}
 	}
 	return nil
 }
 
-func (p *Publisher) crate(cargo string, env []string, target string, c Crate) error {
-	args := func(verb string) []string {
-		return []string{verb, "--no-verify", "--locked", "--manifest-path", c.manifest, "--target-dir", target}
-	}
+func (p *Publisher) uploadCrate(cargo string, env []string, target string, c Crate, want string) error {
+	args := []string{"publish", "--no-verify", "--locked", "--manifest-path", c.manifest, "--target-dir", target}
 	folder := filepath.Dir(c.manifest)
-	if _, err := p.Run(Command{Name: cargo, Args: args("package"), Dir: folder, Env: env, Limit: 10 * time.Minute}); err != nil {
-		return fmt.Errorf("packaging %s: %w", c.Name, err)
-	}
-	packed, err := os.ReadFile(filepath.Join(target, "package", c.Name+"-"+c.Version+".crate"))
-	if err != nil {
-		return err
-	}
-	want := fmt.Sprintf("%x", sha256.Sum256(packed))
 	var failed error
 	for tries := 0; ; tries++ {
-		_, failed = p.Run(Command{Name: cargo, Args: args("publish"), Dir: folder, Env: env, Limit: 10 * time.Minute})
+		start := time.Now()
+		_, failed = p.Run(Command{Name: cargo, Args: args, Dir: folder, Env: env, Limit: 10 * time.Minute})
+		p.Log(fmt.Sprintf("%s publish attempt %d took %s", c.Name, tries+1, time.Since(start).Round(time.Millisecond)))
 		if failed == nil || tries == rateLimitWaits {
 			break
 		}
@@ -146,6 +150,10 @@ func (p *Publisher) crate(cargo string, env []string, target string, c Crate) er
 		p.Sleep(wait)
 	}
 	// An upload whose answer was lost is still an upload, so the index decides, not cargo's exit.
+	start := time.Now()
+	defer func() {
+		p.Log(fmt.Sprintf("%s registry verification took %s", c.Name, time.Since(start).Round(time.Millisecond)))
+	}()
 	tries := 20
 	if failed != nil {
 		tries = 2
@@ -245,7 +253,9 @@ func inOrder(metadata []byte, names []string) ([]Crate, error) {
 		c := Crate{Name: pkg.Name, Version: pkg.Version, manifest: pkg.Manifest}
 		for _, d := range pkg.Dependencies {
 			// A dev-dependency may point back at the crate that needs this one, and publishing does not wait for it.
-			if d.Kind != "dev" {
+			if d.Kind == "dev" {
+				c.dev = append(c.dev, d.Name)
+			} else {
 				c.needs = append(c.needs, d.Name)
 			}
 		}

@@ -200,6 +200,7 @@ impl ProposalBuilder {
         let evidence = self
             .evidence
             .ok_or_else(|| "evaluation evidence is required".to_string())?;
+        evidence.validate()?;
         let canonical = serde_json::to_vec(&(
             &self.workflow_id,
             &self.proposed_by,

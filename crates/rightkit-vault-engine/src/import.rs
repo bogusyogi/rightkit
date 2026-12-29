@@ -67,11 +67,10 @@ impl ImportHost {
     fn preview(&self, params: &Value) -> JobResult<Value> {
         let options = place(params)?;
         let (format, batch) = read_source(params)?;
-        let plan = self
-            .vault
-            .get()?
-            .access()
-            .with(|vault| commit::plan(vault, &batch, &options).map_err(import_error))?;
+        let plan =
+            self.vault.get()?.access().with(|vault| {
+                commit::plan_detailed(vault, &batch, &options).map_err(import_error)
+            })?;
         Ok(json!({ "format": format.as_str(), "plan": plan, "report": batch.report }))
     }
 
@@ -99,15 +98,15 @@ impl ImportHost {
         params: &Value,
         make: impl FnOnce(&[rightkit_vault_import::ExportItem]) -> Result<Made, ImportError>,
     ) -> JobResult<Value> {
-        let target = self.target(text(params, "path")?, flag(params, "overwrite")?)?;
+        let overwrite = flag(params, "overwrite")?;
+        let target = self.target(text(params, "path")?, overwrite)?;
         let handle = self.vault.get()?;
         let items = handle
             .access()
             .with(|vault| collect_from_vault(vault).map_err(import_error))?;
         let (bytes, report) = make(&items).map_err(import_error)?;
         drop(items);
-        rightkit_fs::atomic::atomic_write_private(&target, &bytes)
-            .map_err(|e| refuse("io", format!("the export could not be written: {e}")))?;
+        write_export(&target, &bytes, overwrite)?;
         Ok(json!({ "path": target, "bytes": bytes.len(), "report": report }))
     }
 
@@ -251,6 +250,22 @@ fn full_path(given: &str) -> JobResult<PathBuf> {
     }
 }
 
+fn write_export(target: &Path, bytes: &[u8], overwrite: bool) -> JobResult<()> {
+    use std::io::Write as _;
+
+    let mut options = rightkit_fs::atomic::AtomicWriteOptions::from(
+        rightkit_fs::atomic::AtomicOptions::private(),
+    );
+    if !overwrite {
+        options.replace = rightkit_fs::atomic::ReplaceMode::NoReplace;
+    }
+    rightkit_fs::atomic::atomic_write_with_options(target, options, |file| file.write_all(bytes))
+        .map_err(|e| match e {
+            rightkit_fs::FsError::AlreadyExists(_) => refuse("exists", "a file is already there"),
+            other => refuse("io", format!("the export could not be written: {other}")),
+        })
+}
+
 fn import_error(error: ImportError) -> JobError {
     let code = match &error {
         ImportError::Vault(_) => {
@@ -268,4 +283,118 @@ fn import_error(error: ImportError) -> JobError {
         ImportError::Crypto(_) => "crypto",
     };
     refuse(code, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_password_vault::engine::{
+        AgentHook, Caller, CommandSet, SecretKeyStore, Sink, VaultAccess, VaultCommands,
+    };
+    use zeroize::Zeroizing;
+
+    #[derive(Default)]
+    struct MemKeys(Mutex<Option<Zeroizing<Vec<u8>>>>);
+
+    impl SecretKeyStore for MemKeys {
+        fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            Ok(lock(&self.0).clone())
+        }
+
+        fn save(&self, key: &[u8]) -> Result<(), String> {
+            *lock(&self.0) = Some(Zeroizing::new(key.to_vec()));
+            Ok(())
+        }
+    }
+
+    struct NoAgents;
+
+    impl AgentHook for NoAgents {
+        fn call(
+            &self,
+            _: &Caller<'_>,
+            _: &str,
+            _: &Value,
+            _: &VaultAccess<'_>,
+        ) -> JobResult<Value> {
+            Err(JobError::new("unsupported", "no agents here"))
+        }
+
+        fn on_lock(&self) {}
+    }
+
+    #[test]
+    fn export_without_overwrite_preserves_concurrently_created_destination(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let base = std::env::temp_dir().join(format!(
+            "vault-engine-export-race-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        let data = base.join("data");
+        let out = base.join("out");
+        std::fs::create_dir_all(&data)?;
+        std::fs::create_dir_all(&out)?;
+
+        let import = ImportHost::new(&data, "Example Vault", Arc::new(|| {}));
+        let agents = crate::hook(import.clone(), Arc::new(NoAgents));
+        let kdf = KdfParams {
+            memory_kib: 19 * 1024,
+            iterations: 2,
+            lanes: 1,
+        };
+        let vault: Arc<dyn CommandSet> = Arc::new(
+            VaultCommands::new(data.join("vault.rkpv"), kdf, Box::new(MemKeys::default()))
+                .with_agent(agents),
+        );
+        let sink: Sink = Arc::new(|_| {});
+        vault
+            .call(
+                "vault.create",
+                &json!({ "password": "synthetic master password" }),
+                false,
+                &sink,
+            )
+            .map_err(|e| format!("vault.create: {} {}", e.code, e.message))?;
+
+        let dest = out.join("raced-export.csv");
+        let third_party = b"third-party-bytes-must-survive";
+        let params = json!({ "path": dest, "overwrite": false });
+        let Err(err) = import.export(&params, |_items| {
+            // Another writer creates the destination after `target()` checked absence and
+            // before `export()` publishes the generated bytes.
+            std::fs::write(&dest, third_party).map_err(|e| ImportError::Io(e.to_string()))?;
+            Ok((
+                Zeroizing::new(b"exported-vault-bytes".to_vec()),
+                ExportReport {
+                    items: 0,
+                    versions_left_out: 0,
+                    not_carried: Vec::new(),
+                },
+            ))
+        }) else {
+            return Err("export must refuse replacing a concurrently created file".into());
+        };
+        assert_eq!(err.code, "exists");
+        assert_eq!(std::fs::read(&dest)?, third_party);
+
+        // With `overwrite: true`, publication replaces the destination cleanly.
+        let overwrite_params = json!({ "path": dest, "overwrite": true });
+        import
+            .export(&overwrite_params, |_items| {
+                Ok((
+                    Zeroizing::new(b"exported-vault-bytes".to_vec()),
+                    ExportReport {
+                        items: 0,
+                        versions_left_out: 0,
+                        not_carried: Vec::new(),
+                    },
+                ))
+            })
+            .map_err(|e| format!("overwrite export failed: {} {}", e.code, e.message))?;
+        assert_eq!(std::fs::read(&dest)?, b"exported-vault-bytes");
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
 }

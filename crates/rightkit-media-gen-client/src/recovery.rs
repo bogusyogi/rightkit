@@ -75,8 +75,19 @@ impl<R: Runner> Orchestrator<R> {
         }
         let mut driven: Vec<(String, Result<Submission>)> = match only {
             Some(rid) => {
-                let entry = self.request(rid)?;
-                vec![(rid.to_string(), self.resume(&entry))]
+                let journal = self.journal().read()?;
+                let entry = journal
+                    .requests
+                    .get(rid)
+                    .ok_or_else(|| Error::UnknownRequest {
+                        request_id: rid.to_string(),
+                    })?;
+                let open = !journal.imported(rid) || journal.holds(rid);
+                if open {
+                    vec![(rid.to_string(), self.resume(entry))]
+                } else {
+                    Vec::new()
+                }
             }
             None => self.recover()?,
         };

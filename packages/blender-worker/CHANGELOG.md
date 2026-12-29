@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- A job whose `output_dir` holds its own source GLB is refused, as the contract always said. The check's error was swallowed by its own handler, so such a job ran and could write over its source.
+
 ## 0.1.2 (unpublished)
 
 - The unit tests under `worker/tests` are no longer in the package. 0.1.1 as published still had them.

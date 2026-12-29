@@ -149,7 +149,10 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
     const [error, setError] = useState<Error | null>(null);
     const [saveError, setSaveError] = useState<Error | null>(null);
     const localeRef = useRef(locale);
-    /** Bumped by every selection (setLocale); a commit or restore from an older generation is discarded. */
+    /** Last locale known to be persisted; rollback restores this rather than an unsaved visible selection. */
+    const persistedLocale = useRef<Locale>(initialLocale);
+    const hasPersistedSave = useRef(false);
+    /** Bumped by every selection (setLocale) or winning startup restore; commits from older generations are discarded. */
     const selection = useRef(0);
     /** Saves run one at a time, in call order, so a slower older save never lands after a newer one. */
     const saveChain = useRef<Promise<void>>(Promise.resolve());
@@ -173,7 +176,6 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
       const gen = selection.current + 1;
       selection.current = gen;
       const current = () => gen === selection.current;
-      const previous = localeRef.current;
       setLoading(true); setError(null); setSaveError(null);
       try {
         await commit(next, gen);
@@ -183,38 +185,74 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
         throw nextError;
       }
       if (!current()) return;
-      if (!persistence) { setLoading(false); return; }
-      const job = saveChain.current.then(() => persistence.save(next));
+      if (!persistence) { persistedLocale.current = next; setLoading(false); return; }
+      const job = saveChain.current.then(async () => {
+        await persistence.save(next);
+        persistedLocale.current = next;
+        hasPersistedSave.current = true;
+      });
       saveChain.current = job.catch(() => undefined);
       pendingSaves.current += 1; setSaving(true);
       let failure: Error | null = null;
       try { await job; } catch (cause) { failure = toError(cause); }
       pendingSaves.current -= 1; setSaving(pendingSaves.current > 0);
-      // Rollback only while this selection is still the newest: the stored choice did not change, so the shown
-      // language must not either. A superseded failure leaves the newer selection in place.
-      if (failure && current()) await commit(previous, gen).catch(() => undefined);
+      // Rollback only while this selection is still the newest: restore the last successfully persisted
+      // locale (updated in save-chain order even for superseded saves).
+      if (failure && current()) await commit(persistedLocale.current, gen).catch(() => undefined);
       if (current()) { if (failure) setSaveError(failure); setLoading(false); }
       if (failure) throw failure;
     }, [commit]);
     useEffect(() => {
-      // The initial locale is shown without saving; it is already the stored choice (or the default).
-      if (initialLocale !== defaultLocale && !catalogs.has(initialLocale)) void commit(initialLocale, selection.current).catch((cause) => setError(toError(cause)));
-    }, [initialLocale, commit]);
-    useEffect(() => {
-      // Restores the stored choice after mount. A stored tag that no longer resolves is ignored.
-      // An explicit selection made while the read is pending wins: the restore is then discarded.
-      if (!persistence) return;
       let live = true;
-      const gen = selection.current;
+      const startGen = selection.current;
+      const needsInitialLoad = initialLocale !== defaultLocale && !catalogs.has(initialLocale);
+      if (!persistence) {
+        if (needsInitialLoad) {
+          void commit(initialLocale, startGen).catch((cause) => {
+            if (live && selection.current === startGen) setError(toError(cause));
+          });
+        }
+        return () => { live = false; };
+      }
+      let restoredWins = false;
+      if (needsInitialLoad) {
+        void (async () => {
+          try {
+            const nextCatalog = await load(initialLocale);
+            if (!live || restoredWins || selection.current !== startGen) return;
+            setCatalog(nextCatalog); setLocaleState(initialLocale); localeRef.current = initialLocale;
+          } catch (cause) {
+            if (live && !restoredWins && selection.current === startGen) setError(toError(cause));
+          }
+        })();
+      }
+      // Restores the stored choice after mount. A valid restored choice wins over initialLocale,
+      // while an explicit selection made while the read is pending wins over both.
       void (async () => {
         try {
           const stored = await persistence.load();
+          if (!live) return;
           const target = stored === undefined ? undefined : normalizeLocale(stored);
-          if (live && target !== undefined && target !== localeRef.current) await commit(target, gen);
-        } catch (cause) { if (live) setError(toError(cause)); }
+          if (target === undefined) return;
+          if (!hasPersistedSave.current) persistedLocale.current = target;
+          if (selection.current !== startGen) return;
+          if (target !== initialLocale || !needsInitialLoad) {
+            // Loaded first: a stored language that cannot load is reported and leaves the initial one in place.
+            await load(target);
+            if (!live || selection.current !== startGen) return;
+            restoredWins = true;
+            const restoreGen = selection.current + 1;
+            selection.current = restoreGen;
+            if (target !== localeRef.current || !catalogs.has(target)) {
+              await commit(target, restoreGen);
+            }
+          }
+        } catch (cause) {
+          if (live && selection.current === startGen) setError(toError(cause));
+        }
       })();
       return () => { live = false; };
-    }, [commit]);
+    }, [initialLocale, commit]);
     const value = useMemo<I18nValue<C>>(() => ({ locale, catalog, t: catalog, loading, error, setLocale, locales, saving, saveError }), [locale, catalog, loading, error, setLocale, saving, saveError]);
     return <Context.Provider value={value}>{children}</Context.Provider>;
   }

@@ -15,8 +15,8 @@ build = ["rustright", "cargo", "build", "-p", "genright-engine"]
 # the runner takes the executable from the build's compiler-artifact message
 # (`rightkit-qa run --build`) or from --engine / RIGHTKIT_QA_ENGINE.
 
-# ADR-0005 revision 6: one build. The installed app is driven through the owner door of rightkit-control
-# (`control-<app>-owner`), which needs an owner pass for this machine (`right-ctl-pass mint`). There is no QA
+# Superseded ADR-0005 example, for an app that has not moved. The installed app was driven through the owner door of rightkit-control
+# (`control-<app>-owner`), which is retired with the owner pass: use the app's `<app>-dev` entry. There is no QA
 # build of the app, so no cargo feature and no `[ui] build`. Name the installed executable with `--ui-binary`,
 # `RIGHTKIT_QA_UI_BINARY` or `[ui] binaries`.
 [ui]

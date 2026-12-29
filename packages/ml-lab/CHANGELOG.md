@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: `wer/score-asr-wer.mjs` removes the dead `missingRows` filter and computes `missing_hypothesis_ids` in O(N) via `!seenIds.has(id)`.
+
 - Add `coreml/pico_eval.py` (Parakeet CoreML decode, context bias, long audio and the canonical `norm()`)
   and `wer/score-canonical-eval.py` (scores a canonical-eval corpus with that `norm()`), moved from
   HeardRight with their results unchanged. The scorer takes `--report-corpus`, the corpus name its report

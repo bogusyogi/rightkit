@@ -57,22 +57,79 @@ pub fn collect_history_changes(records: &[HistoryRecord]) -> (HashSet<String>, H
 /// than this does not finish inside a pass deadline. Above every caller's "too many changes" limit.
 const DELTA_FETCH_MAX: usize = 150;
 
-/// How many leading records one pass takes: those that name at most `DELTA_FETCH_MAX` messages to
-/// fetch, and at least one record so that the cursor always moves.
-fn records_in_one_pass(records: &[HistoryRecord]) -> usize {
-    let mut named = HashSet::new();
-    for (at, record) in records.iter().enumerate() {
-        let fetched = record
+/// Incrementally accumulates a checkpointable prefix of history records across pages up to
+/// `DELTA_FETCH_MAX` distinct fetched message IDs. Always accepts at least one record so an
+/// indivisible first record still makes progress, and cuts only at a record carrying an `id`.
+struct DeltaPrefix {
+    records: Vec<HistoryRecord>,
+    named: HashSet<String>,
+    last_id_index: Option<usize>,
+    checkpoint: Option<String>,
+}
+
+impl DeltaPrefix {
+    fn new() -> Self {
+        Self {
+            records: Vec::new(),
+            named: HashSet::new(),
+            last_id_index: None,
+            checkpoint: None,
+        }
+    }
+
+    fn fetched_ids(record: &HistoryRecord) -> impl Iterator<Item = &str> {
+        record
             .messages_added
             .iter()
             .chain(&record.labels_added)
-            .chain(&record.labels_removed);
-        named.extend(fetched.map(|m| m.message.id.as_str()));
-        if named.len() > DELTA_FETCH_MAX && at > 0 {
-            return at;
-        }
+            .chain(&record.labels_removed)
+            .map(|m| m.message.id.as_str())
     }
-    records.len()
+
+    fn count_new_ids(&self, record: &HistoryRecord) -> usize {
+        let mut extra = HashSet::new();
+        for id in Self::fetched_ids(record) {
+            if !self.named.contains(id) {
+                extra.insert(id);
+            }
+        }
+        extra.len()
+    }
+
+    fn cut_at_checkpoint(&mut self) -> Option<String> {
+        let idx = self.last_id_index?;
+        self.records.truncate(idx + 1);
+        self.records[idx].id.clone()
+    }
+
+    /// Absorb one page of history records. Returns `true` when the pass is full and checkpointed
+    /// so no further pages should be fetched.
+    fn push_page(&mut self, history: Vec<HistoryRecord>, has_more_pages: bool) -> bool {
+        for record in history {
+            let new_ids = self.count_new_ids(&record);
+            let would_exceed = self.named.len().saturating_add(new_ids) > DELTA_FETCH_MAX;
+            if would_exceed && !self.records.is_empty() {
+                if let Some(cut) = self.cut_at_checkpoint() {
+                    self.checkpoint = Some(cut);
+                    return true;
+                }
+            }
+            for id in Self::fetched_ids(&record) {
+                self.named.insert(id.to_string());
+            }
+            if record.id.is_some() {
+                self.last_id_index = Some(self.records.len());
+            }
+            self.records.push(record);
+        }
+        if has_more_pages && self.named.len() >= DELTA_FETCH_MAX {
+            if let Some(cut) = self.cut_at_checkpoint() {
+                self.checkpoint = Some(cut);
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// One page of `history.list` (only the fields we act on).
@@ -141,8 +198,8 @@ pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
     g: &A,
     start_history_id: &str,
 ) -> Result<DeltaOutcome, GoogleError> {
-    let mut records: Vec<HistoryRecord> = Vec::new();
-    let mut new_history_id: Option<String> = None;
+    let mut prefix = DeltaPrefix::new();
+    let mut mailbox_head_history_id: Option<String> = None;
     let mut page_token: Option<String> = None;
     loop {
         let resp = match g
@@ -163,27 +220,23 @@ pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
             }
             Err(e) => return Err(e),
         };
-        records.extend(resp.history);
         if resp.history_id.is_some() {
-            new_history_id = resp.history_id;
+            mailbox_head_history_id = resp.history_id;
         }
-        match resp.next_page_token {
+        let next_token = resp.next_page_token.filter(|t| !t.is_empty());
+        // Stop fetching further pages once the pass prefix is full and checkpointable at a record
+        // ID; use the mailbox head history ID only on true exhaustion.
+        if prefix.push_page(resp.history, next_token.is_some()) {
+            break;
+        }
+        match next_token {
             Some(t) => page_token = Some(t),
             None => break,
         }
     }
 
-    // A backlog is taken in parts: a pass that runs out of time stores nothing, so it must be one
-    // that can finish.
-    let taken = records_in_one_pass(&records);
-    if taken < records.len() {
-        if let Some(cut) = records[taken - 1].id.clone() {
-            new_history_id = Some(cut);
-            records.truncate(taken);
-        }
-    }
-
-    let (changed_ids, deleted) = collect_history_changes(&records);
+    let new_history_id = prefix.checkpoint.or(mailbox_head_history_id);
+    let (changed_ids, deleted) = collect_history_changes(&prefix.records);
     let mut changed = Vec::with_capacity(changed_ids.len());
     let mut failed = 0usize;
     let mut failed_ids = Vec::new();
@@ -282,5 +335,143 @@ mod tests {
         };
         assert_eq!(cursor(600).await.as_deref(), Some("150"));
         assert_eq!(cursor(150).await.as_deref(), Some("head"));
+    }
+
+    /// Multi-page history stand-in that tracks page request count and starts after `start_history_id`.
+    struct PagedBacklog {
+        total: usize,
+        page_size: usize,
+        fail_after_pages: Option<usize>,
+        requests: std::sync::atomic::AtomicUsize,
+        first_record_messages: Option<usize>,
+    }
+
+    impl PagedBacklog {
+        fn new(total: usize, page_size: usize) -> Self {
+            Self {
+                total,
+                page_size,
+                fail_after_pages: None,
+                requests: std::sync::atomic::AtomicUsize::new(0),
+                first_record_messages: None,
+            }
+        }
+    }
+
+    impl FullSyncApi for PagedBacklog {
+        async fn profile_history_id(&self) -> Result<String, GoogleError> {
+            Ok(String::new())
+        }
+        async fn labels(&self) -> Result<Vec<LabelInfo>, GoogleError> {
+            Ok(Vec::new())
+        }
+        async fn label_ids(&self, _: &str, _: u32) -> Result<Vec<String>, GoogleError> {
+            Ok(Vec::new())
+        }
+        async fn message(&self, _: &str) -> Result<FetchedMessage, GoogleError> {
+            Err(GoogleError::Http {
+                status: 404,
+                body: String::new(),
+            })
+        }
+    }
+
+    impl IncrementalSyncApi for PagedBacklog {
+        async fn history_page(
+            &self,
+            start_history_id: &str,
+            page_token: Option<&str>,
+        ) -> Result<HistoryPage, GoogleError> {
+            let req = self
+                .requests
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            if self.fail_after_pages.is_some_and(|limit| req > limit) {
+                return Err(GoogleError::Http {
+                    status: 500,
+                    body: "later page should not have been fetched".into(),
+                });
+            }
+            let base: usize = start_history_id.parse().unwrap_or(0);
+            let offset: usize = page_token.and_then(|t| t.parse().ok()).unwrap_or(0);
+            let from = base + offset + 1;
+            let to = (from + self.page_size - 1).min(self.total);
+            let history = if from <= self.total {
+                (from..=to)
+                    .map(|n| {
+                        let count = if n == 1 {
+                            self.first_record_messages.unwrap_or(1)
+                        } else {
+                            1
+                        };
+                        let labels_removed = (0..count)
+                            .map(|k| HistMsgWrap {
+                                message: HistMsgRef {
+                                    id: format!("m{n}-{k}"),
+                                },
+                            })
+                            .collect();
+                        HistoryRecord {
+                            id: Some(n.to_string()),
+                            labels_removed,
+                            ..Default::default()
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let next_page_token = (to < self.total).then(|| (offset + self.page_size).to_string());
+            Ok(HistoryPage {
+                history,
+                history_id: Some("head".into()),
+                next_page_token,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn paged_delta_stops_fetching_once_prefix_is_full_and_resumes_at_checkpoint() {
+        let mut api = PagedBacklog::new(600, 60);
+        // 10 pages exist; pass 1 must stop on page 3 (records 1..=180 cut at 150) and never touch page 4.
+        api.fail_after_pages = Some(3);
+        let first = run_delta_sync_typed(&api, "0").await.unwrap();
+        assert_eq!(first.new_history_id.as_deref(), Some("150"));
+        assert_eq!(
+            api.requests.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "should stop after 3 pages instead of downloading all 10"
+        );
+
+        // Next pass starts at "150" and advances to "300" in 3 pages.
+        api.requests.store(0, std::sync::atomic::Ordering::SeqCst);
+        let second = run_delta_sync_typed(&api, "150").await.unwrap();
+        assert_eq!(second.new_history_id.as_deref(), Some("300"));
+        assert_eq!(api.requests.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn paged_delta_stops_at_exact_page_boundary_and_uses_head_only_on_exhaustion() {
+        let mut api = PagedBacklog::new(200, 50);
+        api.fail_after_pages = Some(3);
+        let first = run_delta_sync_typed(&api, "0").await.unwrap();
+        assert_eq!(first.new_history_id.as_deref(), Some("150"));
+        assert_eq!(api.requests.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+        // Remaining 50 records exhaust the mailbox -> cursor advances to mailbox head.
+        api.requests.store(0, std::sync::atomic::Ordering::SeqCst);
+        let second = run_delta_sync_typed(&api, "150").await.unwrap();
+        assert_eq!(second.new_history_id.as_deref(), Some("head"));
+        assert_eq!(api.requests.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn oversized_first_record_makes_progress_without_fetching_further_pages() {
+        let mut api = PagedBacklog::new(20, 5);
+        api.first_record_messages = Some(DELTA_FETCH_MAX + 25);
+        api.fail_after_pages = Some(1);
+        let first = run_delta_sync_typed(&api, "0").await.unwrap();
+        assert_eq!(first.new_history_id.as_deref(), Some("1"));
+        assert_eq!(api.requests.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

@@ -11,8 +11,10 @@
  * app's own Tauri WebView and is unaffected.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { guardProfile } from './profile-guard.js';
+import { sendBrowserClose } from './browser-close.js';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { MANAGED_CURRENT_DIR, MANAGED_PREVIOUS_DIR, chromeForTestingPlatform, managedChromeForTestingRoot, managedExecutable, managedHeadlessShellExecutable, managedVersions } from './install.js';
 import { REMOVER_STOP_WAIT_MS, REMOVE_ABORTED_CODE, removeDirInChild } from './remove-dir.js';
@@ -301,6 +303,14 @@ export interface ChromeForTestingBrowser {
   close(options?: CloseChromeOptions): Promise<ChromeCloseReport>;
 }
 
+// A failed scan or incomplete close must never silently qualify a journey.
+export function requireChromeClosed(report: ChromeCloseReport): void {
+  if (report.exited !== true || report.livenessUnknown || !report.profileRemoved
+    || report.leftoverPids.length !== 0 || !['not-attempted', 'removed'].includes(report.profileRemoval)) {
+    throw new Error('Chrome cleanup incomplete or unverified');
+  }
+}
+
 const MANAGED_FLAGS = /^--(user-data-dir|remote-debugging-port|remote-debugging-pipe)(=|$)/;
 
 /**
@@ -325,7 +335,8 @@ export async function launchChromeForTesting(options: LaunchChromeOptions = {}):
     if (unreadable) throw unreadable;
   }
   const ownsProfile = options.userDataDir === undefined;
-  const profileDir = options.userDataDir === undefined ? mkdtempSync(path.join(tmpdir(), options.profilePrefix ?? 'rk-qa-chrome-')) : path.resolve(options.userDataDir);
+  const guard = ownsProfile ? await guardProfile(options.profilePrefix ?? 'rk-qa-chrome-') : undefined;
+  const profileDir = guard?.dir ?? path.resolve(options.userDataDir!);
   const args = [
     ...(options.headless === false ? [] : ['--headless=new']),
     ...(options.muteAudio === false ? [] : ['--mute-audio']),
@@ -341,14 +352,21 @@ export async function launchChromeForTesting(options: LaunchChromeOptions = {}):
     options.url ?? 'about:blank',
   ];
   // Own process group on Unix so the whole tree can be signalled together.
-  const child = spawn(executablePath, args, {
-    stdio: ['ignore', 'ignore', 'pipe'],
-    detached: process.platform !== 'win32',
-    windowsHide: options.windowsHide ?? true,
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(executablePath, args, {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: options.windowsHide ?? true,
+    });
+  } catch (error) {
+    guard?.recover();
+    throw error;
+  }
   const pid = child.pid;
   if (!pid) {
-    if (ownsProfile) rmSync(profileDir, { recursive: true, force: true });
+    child.once('error', () => {}); // spawn also emits asynchronously
+    guard?.recover();
     throw new Error(`failed to start Chrome for Testing: ${executablePath}`);
   }
   let closing: Promise<ChromeCloseReport> | undefined;
@@ -358,7 +376,14 @@ export async function launchChromeForTesting(options: LaunchChromeOptions = {}):
   process.once('exit', onHostExit);
   const close = (closeOptions: CloseChromeOptions = {}) => {
     process.removeListener('exit', onHostExit);
-    closing ??= closeChromeGracefully({ child, wsEndpoint, profileDir, keepProfile: !ownsProfile, ...closeOptions });
+    closing ??= closeChromeGracefully({ child, wsEndpoint, profileDir, keepProfile: !ownsProfile, ...closeOptions })
+      .then((report) => {
+        guard?.release();
+        return report;
+      }, (error) => {
+        guard?.recover();
+        throw error;
+      });
     return closing;
   };
   let wsEndpoint: string | undefined;
@@ -370,7 +395,7 @@ export async function launchChromeForTesting(options: LaunchChromeOptions = {}):
       // Keep draining after the endpoint line so Chrome never blocks on a full pipe.
       child.stderr!.on('data', (chunk: string) => {
         if (wsEndpoint) return;
-        buf += chunk;
+        buf = (buf + chunk).slice(-8192);
         const match = buf.match(/DevTools listening on (ws:\/\/\S+)/);
         if (match) {
           clearTimeout(timer);
@@ -379,7 +404,7 @@ export async function launchChromeForTesting(options: LaunchChromeOptions = {}):
       });
       child.once('exit', (code, signal) => {
         clearTimeout(timer);
-        reject(new Error(`Chrome for Testing exited early (code ${code}, signal ${signal})\n${buf.slice(-2000)}`));
+        reject(new Error(`Chrome for Testing exited early (code ${code}, signal ${signal})`));
       });
       child.once('error', (error) => {
         clearTimeout(timer);
@@ -708,31 +733,6 @@ function posixProcessesForProfile(profileDir: string, timeoutMs: number): Profil
     }
   }
   return procs;
-}
-
-async function sendBrowserClose(wsEndpoint: string, timeoutMs: number): Promise<void> {
-  timeoutMs = spawnTimeout(timeoutMs, 2_000);
-  if (timeoutMs <= 0) return;
-  await new Promise<void>((resolve) => {
-    let ws: WebSocket;
-    const done = () => {
-      clearTimeout(timer);
-      try { ws.close(); } catch { /* closed */ }
-      resolve();
-    };
-    const timer = setTimeout(done, timeoutMs);
-    try {
-      ws = new WebSocket(wsEndpoint);
-    } catch {
-      clearTimeout(timer);
-      resolve();
-      return;
-    }
-    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
-    ws.onmessage = done;
-    ws.onclose = done;
-    ws.onerror = done;
-  });
 }
 
 /**

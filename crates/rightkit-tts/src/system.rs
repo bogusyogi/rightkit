@@ -2,9 +2,10 @@
 
 use crate::wav;
 use rightkit_transcript::{TimedWord, Transcript};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SentenceChunk {
@@ -152,6 +153,41 @@ pub struct SystemTtsSegment {
     pub end_ms: u64,
 }
 
+static NEXT_SYNTH_DIR: AtomicU64 = AtomicU64::new(0);
+
+struct TempSynthDir {
+    path: PathBuf,
+}
+
+impl TempSynthDir {
+    fn create() -> Result<Self, SystemTtsError> {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        for _ in 0..1024 {
+            let seq = NEXT_SYNTH_DIR.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("rightkit-tts-{pid}-{seq}"));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(SystemTtsError::Unavailable(e.to_string())),
+            }
+        }
+        Err(SystemTtsError::Unavailable(
+            "could not allocate unique temporary synthesis directory".into(),
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempSynthDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SystemTts;
 
@@ -163,6 +199,20 @@ impl SystemTts {
         text: &str,
         options: &SystemTtsOptions,
     ) -> Result<SystemTtsResult, SystemTtsError> {
+        self.synthesize_with(text, options, |out, chunk, opts| {
+            self.render_to(out, chunk, opts)
+        })
+    }
+
+    fn synthesize_with<F>(
+        &self,
+        text: &str,
+        options: &SystemTtsOptions,
+        mut render: F,
+    ) -> Result<SystemTtsResult, SystemTtsError>
+    where
+        F: FnMut(&Path, &str, &SystemTtsOptions) -> Result<(), SystemTtsError>,
+    {
         if text.trim().is_empty() {
             return Err(SystemTtsError::EmptyText);
         }
@@ -170,23 +220,24 @@ impl SystemTts {
         if chunks.is_empty() {
             return Err(SystemTtsError::EmptyText);
         }
-        let dir = std::env::temp_dir().join(format!("rightkit-tts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| SystemTtsError::Unavailable(e.to_string()))?;
-        let result = self.render_segments(&dir, &chunks, options);
-        let _ = std::fs::remove_dir(&dir);
-        result
+        let dir = TempSynthDir::create()?;
+        self.render_segments(dir.path(), &chunks, options, &mut render)
     }
 
-    fn render_segments(
+    fn render_segments<F>(
         &self,
         dir: &Path,
         chunks: &[SentenceChunk],
         options: &SystemTtsOptions,
-    ) -> Result<SystemTtsResult, SystemTtsError> {
+        render: &mut F,
+    ) -> Result<SystemTtsResult, SystemTtsError>
+    where
+        F: FnMut(&Path, &str, &SystemTtsOptions) -> Result<(), SystemTtsError>,
+    {
         let mut decoded = Vec::with_capacity(chunks.len());
         for (index, chunk) in chunks.iter().enumerate() {
             let path = dir.join(format!("segment-{index}.wav"));
-            self.render_to(&path, &chunk.text, options)?;
+            render(&path, &chunk.text, options)?;
             let bytes =
                 std::fs::read(&path).map_err(|e| SystemTtsError::InvalidOutput(e.to_string()))?;
             let audio = wav::decode_pcm16(&bytes)
@@ -381,4 +432,86 @@ fn interpolate_words(text: &str, duration_ms: u64) -> Vec<TimedWord> {
             (e > s).then(|| TimedWord::new(t, s, e))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier, Mutex};
+
+    #[test]
+    fn concurrent_syntheses_use_isolated_temp_dirs_and_clean_up() {
+        let barrier = Arc::new(Barrier::new(2));
+        let dirs = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+
+        let spawn_call = |text: &'static str, samples: Vec<i16>| {
+            let barrier = Arc::clone(&barrier);
+            let dirs = Arc::clone(&dirs);
+            std::thread::spawn(move || {
+                let tts = SystemTts;
+                let opts = SystemTtsOptions::default();
+                tts.synthesize_with(text, &opts, |out, _, _| {
+                    let parent = out.parent().unwrap().to_path_buf();
+                    dirs.lock().unwrap().push(parent);
+                    // Simulate a leftover platform intermediate alongside the WAV file.
+                    std::fs::write(out.with_extension("aiff"), b"aiff-intermediate")
+                        .map_err(|e| SystemTtsError::Command(e.to_string()))?;
+                    std::fs::write(out, wav::encode_pcm16(&samples, 24_000))
+                        .map_err(|e| SystemTtsError::Command(e.to_string()))?;
+                    // Hold both calls between render and read so shared paths would collide.
+                    barrier.wait();
+                    Ok(())
+                })
+                .unwrap()
+            })
+        };
+
+        let a = spawn_call("First sentence.", vec![12_000; 240]);
+        let b = spawn_call("Second sentence.", vec![-12_000; 480]);
+        let res_a = a.join().unwrap();
+        let res_b = b.join().unwrap();
+
+        let (rate_a, pcm_a) = wav::decode_pcm16(&res_a.wav).unwrap();
+        let (rate_b, pcm_b) = wav::decode_pcm16(&res_b.wav).unwrap();
+        assert_eq!(rate_a, 24_000);
+        assert_eq!(rate_b, 24_000);
+        assert_eq!(pcm_a.len(), 240);
+        assert_eq!(pcm_b.len(), 480);
+        assert!(pcm_a.iter().all(|&s| s > 0), "A received B's waveform");
+        assert!(pcm_b.iter().all(|&s| s < 0), "B received A's waveform");
+
+        let recorded = dirs.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert_ne!(recorded[0], recorded[1]);
+        assert!(
+            !recorded[0].exists(),
+            "temp dir A leaked: {:?}",
+            recorded[0]
+        );
+        assert!(
+            !recorded[1].exists(),
+            "temp dir B leaked: {:?}",
+            recorded[1]
+        );
+    }
+
+    #[test]
+    fn failed_synthesis_cleans_up_temp_dir_and_intermediates() {
+        let mut seen_dir = None;
+        let err = SystemTts
+            .synthesize_with(
+                "Failing sentence.",
+                &SystemTtsOptions::default(),
+                |out, _, _| {
+                    seen_dir = Some(out.parent().unwrap().to_path_buf());
+                    std::fs::write(out.with_extension("aiff"), b"partial")
+                        .map_err(|e| SystemTtsError::Command(e.to_string()))?;
+                    Err(SystemTtsError::Command("simulated failure".into()))
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, SystemTtsError::Command(_)));
+        let dir = seen_dir.expect("render closure ran");
+        assert!(!dir.exists(), "temp dir leaked after error: {dir:?}");
+    }
 }

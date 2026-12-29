@@ -17,6 +17,7 @@ public enum MacQueueOutcome: Equatable, Sendable {
 enum MacRouting {
     /// Build the CloudKit request for a Mac-bound job.
     static func request(
+        id: String? = nil,
         input: String,
         createdAt: Date,
         deviceID: String,
@@ -24,6 +25,7 @@ enum MacRouting {
         quality: String? = nil
     ) -> QueueRequestPayload {
         QueueRequestPayload(
+            id: id ?? IngestCloud.newID(),
             url: input,
             mode: mode,
             quality: quality,

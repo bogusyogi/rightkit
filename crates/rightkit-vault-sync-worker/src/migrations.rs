@@ -28,6 +28,10 @@ pub const EMBEDDED_MIGRATIONS: &[(&str, &str)] = &[
         "0007_deployment_secrets.sql",
         include_str!("../migrations/0007_deployment_secrets.sql"),
     ),
+    (
+        "0008_file_tombstones.sql",
+        include_str!("../migrations/0008_file_tombstones.sql"),
+    ),
 ];
 
 #[cfg(test)]
@@ -37,7 +41,7 @@ mod tests {
 
     #[test]
     fn all_embedded_migrations_split_cleanly_including_triggers() {
-        assert_eq!(EMBEDDED_MIGRATIONS.len(), 7);
+        assert_eq!(EMBEDDED_MIGRATIONS.len(), 8);
         for &(id, sql) in EMBEDDED_MIGRATIONS {
             let stmts = split_sql_statements(sql);
             assert!(!stmts.is_empty(), "migration {id} yielded zero statements");

@@ -134,11 +134,12 @@ impl EventLog {
     /// never busy-waits: a poll sleeps on the condition variable until an event or the deadline.
     pub fn poll(&self, after: u64, topics: &[String], wait: Duration) -> PollResult {
         let deadline = Instant::now() + wait;
+        let mut scan_after = after;
         let mut state = self.lock();
         loop {
             let last = state.next_seq - 1;
             let oldest = state.entries.front().map_or(state.next_seq, |e| e.seq);
-            if after > last || after.saturating_add(1) < oldest {
+            if scan_after > last || scan_after.saturating_add(1) < oldest {
                 return PollResult {
                     events: Vec::new(),
                     next: last,
@@ -146,7 +147,7 @@ impl EventLog {
                 };
             }
             // Numbers are contiguous, so the first unread entry is at a fixed offset.
-            let start = ((after + 1 - oldest) as usize).min(state.entries.len());
+            let start = ((scan_after + 1 - oldest) as usize).min(state.entries.len());
             let mut events = Vec::new();
             let mut bytes = 0usize;
             let mut truncated = false;
@@ -179,12 +180,15 @@ impl EventLog {
                     dropped: false,
                 };
             }
-            // Nothing matched everything up to `last`: a later poll starts after it.
+            // Nothing matched everything up to `last`: advance the local cursor before waiting
+            // so already-inspected entries are not rescanned and their later eviction cannot
+            // signal a false gap.
+            scan_after = last;
             let now = Instant::now();
             if state.closed || now >= deadline {
                 return PollResult {
                     events,
-                    next: last,
+                    next: scan_after,
                     dropped: false,
                 };
             }

@@ -1,6 +1,7 @@
 // Pure helpers for a library list (moved from @rightkit/dictation-ui 0.1.0
 // `pages/history/historyUtils`, the half that is not about dictation records).
 
+import { startOfLocalDay } from "../calendar.js";
 import type { LibraryOrigin, LibraryRow } from "../contract.js";
 
 export type DateFilter = "all" | "today" | "yesterday" | "week";
@@ -14,16 +15,15 @@ export type PendingConfirm =
   | null;
 
 export function startOfDay(ms: number) {
-  const d = new Date(ms);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return startOfLocalDay(ms);
 }
 
-export function dayLabel(ms: number) {
-  const today = startOfDay(Date.now());
-  const day = startOfDay(ms);
-  const diffDays = Math.round((today - day) / (24 * 3600_000));
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
+export function dayLabel(ms: number, now = Date.now()) {
+  const today = startOfLocalDay(now);
+  const yesterday = startOfLocalDay(now, -1);
+  const day = startOfLocalDay(ms);
+  if (day === today) return "Today";
+  if (day === yesterday) return "Yesterday";
   const d = new Date(ms);
   return d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 }
@@ -41,9 +41,9 @@ export function formatClip(ms?: number | null): string | null {
 
 export function dateFilterRange(filter: DateFilter, now = Date.now()): { fromMs: number | null; untilMs: number | null } {
   if (filter === "all") return { fromMs: null, untilMs: null };
-  const today = startOfDay(now);
-  if (filter === "today") return { fromMs: today, untilMs: today + 24 * 3600_000 };
-  if (filter === "yesterday") return { fromMs: today - 24 * 3600_000, untilMs: today };
+  const today = startOfLocalDay(now);
+  if (filter === "today") return { fromMs: today, untilMs: startOfLocalDay(now, 1) };
+  if (filter === "yesterday") return { fromMs: startOfLocalDay(now, -1), untilMs: today };
   return { fromMs: now - 7 * 24 * 3600_000, untilMs: null };
 }
 

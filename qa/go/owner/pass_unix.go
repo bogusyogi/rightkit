@@ -3,11 +3,7 @@
 package owner
 
 import (
-	"crypto/ecdsa"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -89,45 +85,5 @@ func EnsurePass(app, keyVariable string) error {
 	if existingPassUsable(dir, app) {
 		return nil
 	}
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("%w (%s is missing or stale): run `right-ctl-pass mint --app %s --days 1`", ErrNoPass, filepath.Join(dir, "pass.json"), app)
-	}
-	keyText := strings.TrimSpace(os.Getenv(keyVariable))
-	if keyText == "" {
-		return fmt.Errorf("%w (%s is missing) and %s is not set, so no pass can be minted and the owner door stays shut", ErrNoPass, filepath.Join(dir, "pass.json"), keyVariable)
-	}
-	return mintLinuxPass(dir, app, keyVariable, keyText)
-}
-
-func mintLinuxPass(dir, app, keyVariable, keyText string) error {
-	der, err := base64.StdEncoding.DecodeString(keyText)
-	if err != nil {
-		return fmt.Errorf("%s is not base64", keyVariable)
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(der)
-	key, ok := parsed.(*ecdsa.PrivateKey)
-	if err != nil || !ok {
-		return fmt.Errorf("%s is not a P-256 PKCS#8 key", keyVariable)
-	}
-	machine, account, err := machineFacts()
-	if err != nil {
-		return fmt.Errorf("cannot read this machine's identity: %w", err)
-	}
-	notAfter := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05Z")
-	record := fmt.Sprintf(`{"apps":["%s"],"machine_id_sha256":"%s","not_after":"%s","os_account_sid":"%s","schema":"rightkit.owner-pass/1"}`, app, machine, notAfter, account)
-	digest := sha256.Sum256([]byte(record))
-	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
-	if err != nil {
-		return fmt.Errorf("signing the pass failed: %w", err)
-	}
-	sig := make([]byte, 64)
-	r.FillBytes(sig[:32])
-	s.FillBytes(sig[32:])
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "pass.json"), []byte(record), 0o600); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "pass.sig"), sig, 0o600)
+	return fmt.Errorf("%w (%s is missing or stale)", ErrNoPass, filepath.Join(dir, "pass.json"))
 }

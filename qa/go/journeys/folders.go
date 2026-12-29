@@ -20,7 +20,7 @@ func (m *Manifest) FolderFaults(root, dir string, excused map[string]string) ([]
 		switch {
 		case j.Go != nil && path.Dir(j.Go.Dir) == dir:
 			named[path.Base(j.Go.Dir)] = true
-		case !j.Declared:
+		case !j.Declared && len(j.Members) == 0:
 			faults = append(faults, j.ID+" names no Go test under "+dir)
 		}
 	}

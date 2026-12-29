@@ -1,0 +1,8 @@
+{
+  "ownerPassCommand": "right-ctl-pass",
+  "legacyCrates": [
+    "rightkit-qa",
+    "rightkit-qa-driver",
+    "rightkit-control"
+  ]
+}

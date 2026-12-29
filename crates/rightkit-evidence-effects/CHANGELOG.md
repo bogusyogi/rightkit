@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Fixed `ArtifactWriter::write_immutable` to write and `sync_all` to a unique sibling temporary file and publish atomically without overwrite, cleaning up the temporary file on failure so an interrupted write never blocks its own retry.
+
 ## 0.1.5
 - Fixed: a tool file replaced while its command runs is no longer sealed: the receipt is unsealed with the gap `executable_changed_during_run`. Not compiled.
 

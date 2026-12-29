@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: on a computer where the state folder did not exist yet, Windows kept the memory store's key under the plain path and looked for it under the canonical one at the next start, so the encrypted store could not be opened. The folder is made before the key is named, and a key kept under the plain path is still found.
+- Fixed: include `tests/llmlingua_golden.json` in the packaged crate so library tests compiled from the unpacked package (including `--features llmlingua-onnx`) find the embedded golden reference file.
+
 ## 0.3.0
 
 - Breaking for dependents: needs `rightkit-context-protocol` 0.4, `rightkit-repo-graph` 0.6, `rightkit-context-core` 0.4, `rightkit-context-federation` 0.4, `rightkit-context-provider-sdk` 0.3, `rightkit-hooks` 0.5, `rightkit-memory-core` 0.4, `rightkit-memory-store` 0.4, `rightkit-memory-client` 0.4, and types of at least one of them are in the public API.

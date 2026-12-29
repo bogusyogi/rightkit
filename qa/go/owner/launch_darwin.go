@@ -119,11 +119,11 @@ func spawnBundle(spec OwnerLaunch, tokenFile, logPath string, deadline time.Time
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "open", args...)
 	cmd.Dir = spec.RunDir
-	if err := cmd.Run(); err != nil {
+	if out, err := cmd.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
 			return nil, errf("`open` did not return within 60s")
 		}
-		return nil, errf("open exited %v", err)
+		return nil, errf("open exited %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	for {
 		if out, err := runBounded(30*time.Second, "ps", "-ax", "-o", "pid=,command="); err == nil {

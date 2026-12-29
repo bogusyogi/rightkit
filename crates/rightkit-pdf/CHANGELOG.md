@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Added `tests/fixtures/proof-text-50page.pdf` to package `include` so packaged unit tests carry the fixture embedded by `src/compose.rs`.
+
 ## 0.4.0
 
 - **Breaking:** `PdfEditError` has new variants `FileNotFound` and `FileNotReadable`; a source that is missing or may not be read is refused as `file_not_found` or `file_not_readable`, not as malformed content. Other read failures are unchanged. Not compiled.

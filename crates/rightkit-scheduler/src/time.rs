@@ -2,6 +2,10 @@ use crate::timezone::time_zone_offset_minutes_at;
 
 use crate::model::UtcMinute;
 
+/// How far back to look for the first occurrence of a repeated wall minute (a DST fold is at most
+/// two hours).
+const FOLD_LOOKBACK_MINUTES: i64 = 180;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalMinuteResolution {
     Gap,
@@ -47,6 +51,49 @@ pub fn current_epoch_millis() -> u128 {
         .unwrap_or_default()
 }
 
+/// Whether the wall minute at UTC minute `u` (offset `cur`) already happened once at an earlier
+/// UTC minute: the second pass through a fall-back overlap.
+fn is_second_occurrence(zone: &str, u: i64, cur: i32) -> Result<bool, String> {
+    if time_zone_offset_minutes_at(zone, u - FOLD_LOOKBACK_MINUTES)? <= cur {
+        return Ok(false);
+    }
+    let local = u + i64::from(cur);
+    for back in 1..=FOLD_LOOKBACK_MINUTES {
+        let earlier = u - back;
+        if earlier + i64::from(time_zone_offset_minutes_at(zone, earlier)?) == local {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Shared DST-aware cron occurrence rule used by both preview ([`next_due_epoch_minute_in_time_zone`])
+/// and execution ([`crate::runner::cron_due`]).
+///
+/// * Spring-forward gap (`cur_offset > prev_offset`): any wall minute skipped in the gap runs once
+///   at `u` (the first minute after the gap), together with `u + cur_offset`.
+/// * Fall-back overlap: the second pass through a repeated wall minute is suppressed unless
+///   `every_hour` is true (a bare `*` hour field).
+pub(crate) fn cron_occurrence_at_minute(
+    expr: &str,
+    zone: &str,
+    every_hour: bool,
+    u: i64,
+    prev_offset: i32,
+    cur_offset: i32,
+) -> Result<bool, String> {
+    if cur_offset > prev_offset {
+        ((u + i64::from(prev_offset))..=(u + i64::from(cur_offset)))
+            .try_fold(false, |hit, local| {
+                cron_matches_local_minute(expr, local).map(|m| hit || m)
+            })
+    } else {
+        // The match first: it is the cheap half, and a preview may search a year of minutes.
+        Ok(cron_matches_local_minute(expr, u + i64::from(cur_offset))?
+            && (every_hour || !is_second_occurrence(zone, u, cur_offset)?))
+    }
+}
+
 pub fn next_due_epoch_minute_in_time_zone(
     expr: &str,
     time_zone: &str,
@@ -57,11 +104,17 @@ pub fn next_due_epoch_minute_in_time_zone(
         return Ok(None);
     }
     let time_zone = normalize_time_zone(time_zone)?;
+    // Validate the expression even when no minute matches.
+    cron_matches_local_minute(expr, 0)?;
+    let every_hour = expr.split_whitespace().nth(1) == Some("*");
+    let mut prev = time_zone_offset_minutes_at(&time_zone, after_epoch_minute)?;
     for offset in 1..=search_limit_minutes {
         let candidate = after_epoch_minute + offset;
-        if cron_matches_in_time_zone(expr, candidate, &time_zone)? {
+        let cur = time_zone_offset_minutes_at(&time_zone, candidate)?;
+        if cron_occurrence_at_minute(expr, &time_zone, every_hour, candidate, prev, cur)? {
             return Ok(Some(candidate));
         }
+        prev = cur;
     }
     Ok(None)
 }

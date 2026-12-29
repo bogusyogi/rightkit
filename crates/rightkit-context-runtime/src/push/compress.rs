@@ -1449,6 +1449,25 @@ mod token_counter_tests {
         assert_eq!(truncate_with("one two three", 8, chars), "one two");
         assert_eq!(truncate_with("one two three", 2, chars), "");
     }
+
+    #[test]
+    fn llmlingua_golden_fixture_is_packaged_and_valid_json() {
+        let golden: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/llmlingua_golden.json"))
+                .expect("packaged llmlingua_golden.json parses");
+        for name in [
+            "01_meeting.txt",
+            "02_readme.txt",
+            "03_incident.txt",
+            "04_doc.txt",
+            "05_plan.txt",
+        ] {
+            assert!(
+                golden[name]["compressed"].as_str().is_some(),
+                "missing compressed golden entry for {name}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

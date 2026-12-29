@@ -55,7 +55,8 @@ public final class IngestStoreSyncHost: IngestSyncHost {
             kind: JobKind(rawValue: transcript.kind ?? "") ?? .unknown,
             sourceInput: transcript.source
         )
-        return try artifacts.save(outcome: outcome, job: Job(input: transcript.source, kind: outcome.kind)).id
+        let artifactID = UUID(uuidString: transcript.id) ?? UUID()
+        return try artifacts.save(outcome: outcome, job: Job(input: transcript.source, kind: outcome.kind), id: artifactID).id
     }
 
     public func deleteSyncLibraryItem(_ id: UUID) throws {
@@ -83,8 +84,20 @@ public final class IngestStoreSyncHost: IngestSyncHost {
         dispatch: @escaping @MainActor (_ jobID: UUID, _ input: String, _ createdAt: Date) async -> MacQueueOutcome,
         cancel: @escaping @MainActor (_ requestID: String) -> Void
     ) {
+        connectMacQueue(
+            dispatchWithRequestID: { jobID, _, input, createdAt in
+                await dispatch(jobID, input, createdAt)
+            },
+            cancel: cancel
+        )
+    }
+
+    public func connectMacQueue(
+        dispatchWithRequestID: @escaping @MainActor (_ jobID: UUID, _ requestID: String?, _ input: String, _ createdAt: Date) async -> MacQueueOutcome,
+        cancel: @escaping @MainActor (_ requestID: String) -> Void
+    ) {
         queue.macDispatcher = { [unavailableMessage] job in
-            switch await dispatch(job.id, job.input, job.createdAt) {
+            switch await dispatchWithRequestID(job.id, job.macRequestID, job.input, job.createdAt) {
             case .queued(let requestID): return .queued(requestID: requestID)
             case .unavailable(let reason): return .unavailable(message: unavailableMessage(reason))
             }

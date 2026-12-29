@@ -26,8 +26,17 @@ pub fn percentile_ms(samples: &mut [u128], p: f64) -> u128 {
         return 0;
     }
     samples.sort_unstable();
-    let idx = ((samples.len() - 1) as f64 * p.clamp(0.0, 1.0)).round() as usize;
-    samples[idx]
+    percentile_sorted_ms(samples, p)
+}
+
+/// Nearest-rank `p` quantile of an already-sorted slice; 0 when empty.
+pub(crate) fn percentile_sorted_ms(sorted: &[u128], p: f64) -> u128 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let rank = ((sorted.len() as f64) * p.clamp(0.0, 1.0)).ceil() as usize;
+    let idx = rank.saturating_sub(1).min(sorted.len() - 1);
+    sorted[idx]
 }
 
 /// Run `f` once as a warmup, then `n` timed times, and report its latency.
@@ -45,11 +54,12 @@ where
         rows = f().map_err(|e| format!("{name} failed: {e}"))?;
         samples.push(started.elapsed().as_millis());
     }
+    samples.sort_unstable();
     Ok(BenchMetric {
         name: name.to_string(),
-        p50_ms: percentile_ms(&mut samples.clone(), 0.50),
-        p95_ms: percentile_ms(&mut samples.clone(), 0.95),
-        max_ms: samples.iter().copied().max().unwrap_or(0),
+        p50_ms: percentile_sorted_ms(&samples, 0.50),
+        p95_ms: percentile_sorted_ms(&samples, 0.95),
+        max_ms: samples.last().copied().unwrap_or(0),
         rows,
         n,
     })
@@ -64,7 +74,16 @@ mod tests {
         let mut s = [5, 1, 4, 2, 3];
         assert_eq!(percentile_ms(&mut s, 0.5), 3);
         assert_eq!(percentile_ms(&mut s, 1.0), 5);
+        assert_eq!(percentile_ms(&mut s, 0.0), 1);
         assert_eq!(percentile_ms(&mut [], 0.5), 0);
+
+        // 12 distinct samples at 0.95: ceil(12 * 0.95) = ceil(11.4) = 12 -> 12th sample.
+        let mut twelve = [12, 3, 7, 1, 9, 5, 11, 2, 8, 4, 10, 6];
+        assert_eq!(percentile_ms(&mut twelve, 0.95), 12);
+
+        // Even sample count at 0.50: ceil(4 * 0.5) = 2 -> 2nd sample.
+        let mut even = [40, 10, 30, 20];
+        assert_eq!(percentile_ms(&mut even, 0.50), 20);
     }
 
     #[test]

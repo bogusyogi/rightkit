@@ -71,6 +71,8 @@ public actor InMemorySyncTransport: SyncTransport {
     public var accountID: String? = "in-memory-account"
     /// Runs inside `fetchChanges` before it reads the zone (to inject mid-sync events).
     public var onFetch: (@Sendable () async -> Void)?
+    /// Runs inside `save` before writes are applied (to inject concurrent remote updates).
+    public var onSave: (@Sendable () async -> Void)?
     public var now: @Sendable () -> Date = { Date() }
 
     public init() {}
@@ -78,6 +80,7 @@ public actor InMemorySyncTransport: SyncTransport {
     public func setAccount(_ state: SyncAccountState) { account = state }
     public func setPageSize(_ size: Int) { pageSize = max(1, size) }
     public func setOnFetch(_ hook: (@Sendable () async -> Void)?) { onFetch = hook }
+    public func setOnSave(_ hook: (@Sendable () async -> Void)?) { onSave = hook }
 
     public func setFailingSaves(_ failures: [String: SyncTransportError]) { failingSaves = failures }
     public func setFailNextFetch(_ error: SyncTransportError?) { failNextFetch = error }
@@ -182,6 +185,7 @@ public actor InMemorySyncTransport: SyncTransport {
 
     public func save(_ writes: [SyncRecordWrite]) async throws -> [String: SyncSaveOutcome] {
         saveCallCount += 1
+        if let onSave { await onSave() }
         if let e = failNextSave { failNextSave = nil; throw e }
         guard zoneExists else { throw SyncTransportError.zoneNotFound }
         var outcomes: [String: SyncSaveOutcome] = [:]
@@ -189,6 +193,12 @@ public actor InMemorySyncTransport: SyncTransport {
             if let e = failingSaves.removeValue(forKey: write.recordName) {
                 outcomes[write.recordName] = .failed(e)
                 continue
+            }
+            if let expected = write.expectedChangeTag {
+                guard let existing = records[write.recordName], existing.changeTag == expected else {
+                    outcomes[write.recordName] = .failed(.serverRecordChanged)
+                    continue
+                }
             }
             var record = records[write.recordName]
                 ?? SyncRecord(recordName: write.recordName, recordType: write.recordType, createdAt: now())
@@ -206,8 +216,10 @@ public actor InMemorySyncTransport: SyncTransport {
     }
 
     private func put(_ record: SyncRecord) {
-        records[record.recordName] = record
         seq += 1
-        log.append((seq, record.recordName, false))
+        var stored = record
+        stored.changeTag = "tag-\(epoch)-\(seq)"
+        records[stored.recordName] = stored
+        log.append((seq, stored.recordName, false))
     }
 }

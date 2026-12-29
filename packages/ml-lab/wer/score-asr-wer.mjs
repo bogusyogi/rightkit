@@ -310,8 +310,7 @@ export function scoreCorpus(hypRows, idToTruth, { terms = [], termGroup = null }
   }
 
   // ids present in truth but absent from hypotheses (availability failures)
-  const missingRows = Object.keys(idToTruth).filter((id) => !seenIds.has(id) || missingTruth.includes(id));
-  const missingFromHyp = Object.keys(idToTruth).filter((id) => !hypRows.some((h) => String(h.id ?? "") === id));
+  const missingFromHyp = Object.keys(idToTruth).filter((id) => !seenIds.has(id));
 
   const corpusAgg = newAgg();
   const byGroup = {};
@@ -499,17 +498,26 @@ function selfTest() {
     assert(result.missing_hypothesis_ids.length === 0, "expected no missing-hypothesis ids");
   }
 
-  // 8. Missing-row / availability-failure accounting.
+  // 8. Missing-row / availability-failure accounting, duplicate first-wins, and reordering.
   {
     const idToTruth = {
       row_x: { clip: "x.wav", gt: "one two three", group: "ami", duration_s: 3 },
       row_y: { clip: "y.wav", gt: "four five six", group: "ami", duration_s: 3 },
+      row_z: { clip: "z.wav", gt: "seven eight nine", group: "ami", duration_s: 3 },
     };
-    const hypRows = [{ id: "row_x", hypothesis: "one two three", decode_s: 0.1 }];
+    const hypRows = [
+      { id: "row_z", hypothesis: "seven eight nine", decode_s: 0.2 },
+      { id: "row_x", hypothesis: "one two three", decode_s: 0.1 },
+      { id: "row_x", hypothesis: "totally wrong duplicate", decode_s: 0.3 },
+    ];
     const result = scoreCorpus(hypRows, idToTruth);
-    assert(result.completion_count === 1, "expected 1 scored row");
-    assert(result.expected_count === 2, "expected 2 truth rows");
-    assert(result.missing_hypothesis_ids.includes("row_y"), "row_y should be reported missing");
+    assert(result.completion_count === 2, "expected 2 scored rows (duplicate ignored)");
+    assert(result.expected_count === 3, "expected 3 truth rows");
+    assert(result.corpus.errors === 0, "first-duplicate policy must keep the first hypothesis");
+    assert(
+      result.missing_hypothesis_ids.length === 1 && result.missing_hypothesis_ids[0] === "row_y",
+      `expected only row_y missing, got ${JSON.stringify(result.missing_hypothesis_ids)}`,
+    );
   }
 
   // 8b. Exact-term recovery over one group, with caller-supplied terms.

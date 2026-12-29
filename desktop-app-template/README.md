@@ -97,7 +97,7 @@ crash reports under `crashes/`; the engine keeps its own files beside them. The 
   release journey runs both in one target. `pnpm test:e2e` runs `rightkit-qa journeys run`.
 - There is one build (ADR-0005, GATE-CONTRACT GC-A07). `rightkit-control` ships in it: its public endpoint serves the app's
   declared commands, and its owner endpoint (DOM, accessibility, screenshot, pointer, keys; no script, no private command) binds
-  only in a session rightkit-qa launched with a valid owner pass for this machine and account. A customer's copy cannot be driven.
+  only in a session of the app's unpublished `<app>-dev` entry (`right-ctl qa open`). A customer's copy cannot be driven.
   `switches.json` lists every environment read in the sources; a new one needs an entry there.
 - Rust tests must be tagged (`// rk-test: pure` for logic with no process, `contract` for a real child process behind a contract); a
   test never launches the app itself. `journeys.toml` `[tests] untagged_baseline = 0`.

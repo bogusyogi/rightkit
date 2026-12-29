@@ -68,7 +68,7 @@ export function missingSymbols({ root, crates, known, read = (f) => readFileSync
   return problems;
 }
 
-export function checkForeignSymbols({ root, only = null, files = null, platform = process.platform, exec = execFileSync } = {}) {
+export function checkForeignSymbols({ root, only = null, files = null, platform = process.platform, exec = execFileSync, symbols = sdkSymbols } = {}) {
   if (platform !== "darwin") return { notRun: "Apple's SDK is only on a Mac" };
   const sdks = ["macosx", "iphoneos"].flatMap((sdk) => { try { return [exec("xcrun", ["--sdk", sdk, "--show-sdk-path"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()]; } catch { return []; } }).filter((dir) => existsSync(dir));
   if (!sdks.length) return { notRun: "no Apple SDK is installed" };
@@ -79,7 +79,9 @@ export function checkForeignSymbols({ root, only = null, files = null, platform 
     if (only && !only.includes(path.basename(dir)) || dir.endsWith("-sys")) continue; // a -sys crate's declarations are generated from its library's header
     if (existsSync(path.join(root, f))) crates.set(dir, [...(crates.get(dir) ?? []), f]);
   }
-  return { problems: missingSymbols({ root, crates, known: sdkSymbols(sdks) }) };
+  // Reading the SDK's lists is the slow part, so only a crate that declares something pays for it.
+  const declares = [...crates.values()].flat().some((f) => f.endsWith(".rs") && declaredForeign(f, readFileSync(path.join(root, f), "utf8")).length);
+  return { problems: declares ? missingSymbols({ root, crates, known: symbols(sdks) }) : [] };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

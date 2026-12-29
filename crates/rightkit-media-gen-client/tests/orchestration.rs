@@ -1241,6 +1241,11 @@ fn an_uncommitted_import_is_held_until_recovery_commits_it_once() {
         .recover_results::<(), &str>(None, false, |_, _| Err("committed twice"))
         .unwrap();
     assert!(again.is_empty(), "{again:?}");
+
+    let targeted = o
+        .recover_results::<(), &str>(Some(rid.as_str()), false, |_, _| Err("committed twice"))
+        .unwrap();
+    assert!(targeted.is_empty(), "{targeted:?}");
 }
 
 #[test]

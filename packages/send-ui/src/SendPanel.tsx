@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import type { SendClient } from "./client.js";
 import { isSendError } from "./client.js";
-import type { Incoming, SendDevice, Transfer, TrustEntry, TrustState } from "./types.js";
+import type { Incoming, SendDevice, SendSnapshot, Transfer, TrustEntry, TrustState } from "./types.js";
 import { useSend } from "./useSend.js";
 import type { UseSendOptions } from "./useSend.js";
 
@@ -272,13 +272,37 @@ function TrustRow(props: {
   );
 }
 
-/** The nearby-sharing screen: devices to send to, requests to answer, transfers and trust. */
-export function SendPanel(props: SendPanelProps) {
-  const { client, pickPaths, className, subscribe, pollMs } = props;
-  const words: SendWords = { ...defaultWords, ...props.words };
-  const { snapshot, trust, defaultState, error, run } = useSend(client, { subscribe, pollMs });
+/** Internal view of the nearby-sharing screen for loading, initial failure, and loaded states. */
+export function SendPanelView(props: {
+  snapshot: SendSnapshot | null;
+  trust: TrustEntry[];
+  defaultState: TrustState;
+  error: unknown;
+  run: <T>(action: (client: SendClient) => Promise<T>) => Promise<T>;
+  reload: () => Promise<void>;
+  pickPaths?: () => Promise<string[]>;
+  words: SendWords;
+  className?: string;
+}) {
+  const { snapshot, trust, defaultState, error, run, reload, pickPaths, words, className } = props;
 
-  if (!snapshot) return <div className={className ?? "rk-send"} aria-busy="true" />;
+  if (!snapshot) {
+    if (error) {
+      return (
+        <div className={className ?? "rk-send"}>
+          <p className="rk-send__warn" role="alert">
+            {words.error(error)}
+          </p>
+          <div className="rk-send__actions">
+            <button type="button" onClick={() => void reload()}>
+              {words.refresh}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return <div className={className ?? "rk-send"} aria-busy="true" />;
+  }
 
   // A failed command is already in `error`; the buttons need no second handler.
   const act = (action: (client: SendClient) => Promise<unknown>) => {
@@ -393,4 +417,12 @@ export function SendPanel(props: SendPanelProps) {
       </Section>
     </div>
   );
+}
+
+/** The nearby-sharing screen: devices to send to, requests to answer, transfers and trust. */
+export function SendPanel(props: SendPanelProps) {
+  const { client, pickPaths, className, subscribe, pollMs } = props;
+  const words: SendWords = { ...defaultWords, ...props.words };
+  const state = useSend(client, { subscribe, pollMs });
+  return <SendPanelView {...state} pickPaths={pickPaths} words={words} className={className} />;
 }

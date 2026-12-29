@@ -1,13 +1,13 @@
 [package]
 name = "rightkit-context-runtime"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
-include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE", "build.rs", "assets/**"]
+include = ["src/**", "data/**", "tests/llmlingua_golden.json", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE", "build.rs", "assets/**"]
 
 [lib]
 name = "rightkit_context_runtime"

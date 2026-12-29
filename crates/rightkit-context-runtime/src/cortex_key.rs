@@ -30,12 +30,36 @@ fn switched_on(switch: &str) -> bool {
     )
 }
 
-fn account(state_root: &Path) -> String {
-    let root = state_root
-        .canonicalize()
-        .unwrap_or_else(|_| state_root.to_path_buf());
+fn account(root: &Path) -> String {
     let digest = rightkit_fs::digest::sha256_bytes(root.to_string_lossy().as_bytes());
     format!("cortex-main-{}", &digest[..32])
+}
+
+/// The accounts the key of `state_root` may be under, the one for a new key first. The folder is
+/// made before it is named: a missing folder has no canonical spelling, and Windows spells the
+/// canonical one differently (`\\?\D:\...`), so a first start used to keep its key under the plain
+/// path, where the next start did not look.
+fn accounts(state_root: &Path) -> Result<Vec<String>, String> {
+    std::fs::create_dir_all(state_root)
+        .map_err(|error| format!("cortex_state_root_unavailable: {error}"))?;
+    let canonical = state_root
+        .canonicalize()
+        .map_err(|error| format!("cortex_state_root_unavailable: {error}"))?;
+    let mut accounts = vec![account(&canonical), account(state_root)];
+    accounts.dedup();
+    Ok(accounts)
+}
+
+fn first_key(
+    accounts: &[String],
+    mut read: impl FnMut(&str) -> Result<Option<[u8; 32]>, String>,
+) -> Result<Option<[u8; 32]>, String> {
+    for account in accounts {
+        if let Some(key) = read(account)? {
+            return Ok(Some(key));
+        }
+    }
+    Ok(None)
 }
 
 fn credentials(service: &str) -> Result<Store, String> {
@@ -131,8 +155,8 @@ pub fn install(
         };
     }
     let store = credentials(settings.service)?;
-    let account = account(state_root);
-    let key = match read_key(&store, &account)? {
+    let accounts = accounts(state_root)?;
+    let key = match first_key(&accounts, |account| read_key(&store, account))? {
         Some(key) => key,
         None if sealed => {
             return Err(
@@ -140,7 +164,7 @@ pub fn install(
                     .to_owned(),
             )
         }
-        None => mint_key(&store, &account)?,
+        None => mint_key(&store, &accounts[0])?,
     };
     db::install_key_provider(Box::new(HeldKey(key)));
     if let Some(_owner) = owner {
@@ -166,10 +190,25 @@ mod tests {
     }
 
     #[test]
-    fn one_state_root_has_one_account() {
-        let root = Path::new("a-state-root-that-does-not-exist");
-        assert_eq!(account(root), account(root));
-        assert!(account(root).starts_with("cortex-main-"));
+    fn a_state_root_keeps_its_account_once_it_exists() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("home").join("state");
+        let first_start = accounts(&root).unwrap();
+        assert_eq!(accounts(&root).unwrap(), first_start);
+        assert!(first_start[0].starts_with("cortex-main-"));
+        assert_eq!(first_start[0], account(&root.canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn a_key_kept_under_the_plain_path_is_still_found() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("state");
+        let plain = account(&root);
+        let found = first_key(&accounts(&root).unwrap(), |name| {
+            Ok((name == plain).then_some([7u8; 32]))
+        });
+        assert_eq!(found, Ok(Some([7u8; 32])));
+        assert_eq!(first_key(&accounts(&root).unwrap(), |_| Ok(None)), Ok(None));
     }
 
     const RESIDENT_STATE: &str = "CORTEX_KEY_TEST_RESIDENT_STATE";

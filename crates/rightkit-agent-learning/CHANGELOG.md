@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed: added `EvalEvidence::validate()` requiring finite percentages in `0.0..=100.0` and finite non-negative ratios (`>= 0.0`), enforced at both `ProposalBuilder::build` and `EvalGate::evaluate` before threshold checks.
+- Fixed: exported canonical `GateOutcome::db_status(&self) -> &'static str` (`"proceed"`, `"blocked"`, `"pending_review"`), used it in `ProposalStore::upsert`, and updated `ProposalStore::list_pending_review` to return both `"pending_review"` and legacy `"hold"` rows.
+
 ## 0.2.0
 
 - Fixed, not compiled: the daily analyzer reported ordinary tool errors as "User frustration detected". It now reads only what the person said while steering. (audit mailright-017-5)

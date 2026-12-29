@@ -259,6 +259,45 @@ impl Store {
         Ok(())
     }
 
+    /// Insert a record only if no row with `rec.id` already exists.
+    ///
+    /// Returns `true` when the row was inserted, `false` when a row with the
+    /// same `id` was already present (leaving the existing row untouched).
+    pub fn insert_if_absent(&self, rec: &HistoryRecord) -> Result<bool> {
+        let changed = self.0.execute(
+            "INSERT INTO transcripts
+             (id, url, kind, title, lang, duration_s, created_at,
+              txt_path, md_path, srt_path, slide_dir, tags, snippet,
+              media_path, media_meta, media_action, srt_text, truncated_at_s)
+             VALUES
+             (:id, :url, :kind, :title, :lang, :duration_s, :created_at,
+              :txt_path, :md_path, :srt_path, :slide_dir, :tags, :snippet,
+              :media_path, :media_meta, :media_action, :srt_text, :truncated_at_s)
+             ON CONFLICT(id) DO NOTHING",
+            named_params! {
+                ":id":          &rec.id,
+                ":url":         &rec.url,
+                ":kind":        &rec.kind,
+                ":title":       &rec.title,
+                ":lang":        &rec.lang,
+                ":duration_s":  &rec.duration_s,
+                ":created_at":  &rec.created_at,
+                ":txt_path":    &rec.txt_path,
+                ":md_path":     &rec.md_path,
+                ":srt_path":    &rec.srt_path,
+                ":slide_dir":   &rec.slide_dir,
+                ":tags":        &rec.tags,
+                ":snippet":     &rec.snippet,
+                ":media_path":  &rec.media_path,
+                ":media_meta":  &rec.media_meta,
+                ":media_action": &rec.media_action,
+                ":srt_text":    &rec.srt_text,
+                ":truncated_at_s": &rec.truncated_at_s,
+            },
+        )?;
+        Ok(changed == 1)
+    }
+
     /// Fetch a single record by `id`, or `None` if it does not exist.
     pub fn get(&self, id: &str) -> Result<Option<HistoryRecord>> {
         let mut stmt = self.0.prepare(
@@ -326,6 +365,20 @@ impl Store {
         source: &Store,
         mut transform: impl FnMut(&mut HistoryRecord),
     ) -> Result<usize> {
+        self.merge_from_store_with_rollback(source, |row| transform(row), |_| {})
+    }
+
+    /// Like [`Store::merge_from_store_with`], but `transform` returns rollback
+    /// state that is passed to `on_conflict` whenever the conditional
+    /// destination-wins insert loses a race against a concurrent writer (or
+    /// fails), so copied artifacts can be cleaned up without overwriting the
+    /// winning destination record.
+    pub fn merge_from_store_with_rollback<T>(
+        &self,
+        source: &Store,
+        mut transform: impl FnMut(&mut HistoryRecord) -> T,
+        mut on_conflict: impl FnMut(T),
+    ) -> Result<usize> {
         const BATCH: usize = 500;
         let mut inserted = 0usize;
         let mut after: Option<(String, String)> = None;
@@ -339,17 +392,21 @@ impl Store {
             let Some(last) = rows.last() else { break };
             after = Some((last.created_at.clone(), last.id.clone()));
             for row in &rows {
-                // Destination wins: if the row already exists in the
-                // destination, skip it entirely — do NOT upsert, because
-                // `upsert` uses `INSERT OR REPLACE` semantics and would
-                // clobber the destination row's fields with the source's.
+                // Fast path: skip rows already present before running any
+                // potentially expensive artifact copy in `transform`.
                 if self.get(&row.id)?.is_some() {
                     continue;
                 }
                 let mut row = row.clone();
-                transform(&mut row);
-                self.upsert(&row)?;
-                inserted += 1;
+                let state = transform(&mut row);
+                match self.insert_if_absent(&row) {
+                    Ok(true) => inserted += 1,
+                    Ok(false) => on_conflict(state),
+                    Err(err) => {
+                        on_conflict(state);
+                        return Err(err);
+                    }
+                }
             }
             if rows.len() < BATCH {
                 break;
@@ -707,6 +764,51 @@ mod schema_version_tests {
         store.0.pragma_update(None, "user_version", 99).unwrap();
         apply_migrations(&store.0, None).unwrap();
         assert_eq!(store.schema_version().unwrap(), 99);
+    }
+
+    #[test]
+    fn merge_from_store_with_preserves_concurrent_destination_insert() {
+        let dir =
+            std::env::temp_dir().join(format!("rk-library-merge-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest_path = dir.join("dest.db");
+
+        let source = Store::open_in_memory();
+        let mut src_row = rec("race-1");
+        src_row.title = Some("from-source".into());
+        source.upsert(&src_row).unwrap();
+
+        let dest_a = Store::open(&dest_path).unwrap();
+        let dest_b = Store::open(&dest_path).unwrap();
+        let mut rolled_back = false;
+
+        let inserted = dest_a
+            .merge_from_store_with_rollback(
+                &source,
+                |row| {
+                    // Simulate another connection inserting the same id while
+                    // `transform` is copying artifacts.
+                    let mut concurrent = rec("race-1");
+                    concurrent.title = Some("from-concurrent-dest".into());
+                    dest_b.upsert(&concurrent).unwrap();
+                    row.title = Some("transformed-source".into());
+                    "staged-artifact"
+                },
+                |staged| {
+                    assert_eq!(staged, "staged-artifact");
+                    rolled_back = true;
+                },
+            )
+            .unwrap();
+
+        assert_eq!(inserted, 0);
+        assert!(rolled_back);
+        let winner = dest_a.get("race-1").unwrap().unwrap();
+        assert_eq!(winner.title.as_deref(), Some("from-concurrent-dest"));
+
+        drop((dest_a, dest_b, source));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

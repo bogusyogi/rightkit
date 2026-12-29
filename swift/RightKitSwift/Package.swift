@@ -280,6 +280,7 @@ let package = Package(
         .testTarget(name: "RightKitSendTests", dependencies: ["RightKitSend"]),
         // Durable FIFO job queue on one atomically written file (rightkit#762).
         .target(name: "RightKitJobQueue"),
+        .testTarget(name: "RightKitJobQueueTests", dependencies: ["RightKitJobQueue"]),
         // Line-JSON framing and request/response envelope for the CLI helper protocol (rightkit#762).
         .target(name: "RightKitCLIProtocol"),
         // Outbound URL policy against server-side request forgery (rightkit#762).
@@ -303,7 +304,7 @@ let package = Package(
         .target(name: "CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
         .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitCloudSync", "RightKitDaemonClient", "RightKitJobQueue", "RightKitLiveActivity", "RightKitStore"]),
-        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitCloudSync", "RightKitLiveActivity", "RightKitStore"]),
+        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitCloudSync", "RightKitJobQueue", "RightKitLiveActivity", "RightKitStore"]),
         // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
         // link normalizing. Foundation; the export menu is iOS only.
         // File browser data: listing, search, read, contained write and revision caches under a workspace root.
@@ -353,5 +354,18 @@ let package = Package(
         .testTarget(name: "RightKitMemoryClientTests", dependencies: ["RightKitMemoryClient", "RightKitEngineClient"]),
         .testTarget(name: "RightKitStorageClientTests", dependencies: ["RightKitStorageClient", "RightKitEngineClient"]),
         .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"]),
+        .testTarget(name: "RightKitActivityClientTests", dependencies: ["RightKitActivityClient", "RightKitEngineClient"]),
+        .testTarget(name: "RightKitAgentMeshLinkTests", dependencies: ["RightKitAgentMeshLink", "RightKitAgentClient", "RightKitMeshLink", "CRightKitMeshFFITestStub"]),
+        .testTarget(name: "RightKitCLIProtocolTests", dependencies: ["RightKitCLIProtocol"]),
+        .testTarget(name: "RightKitCloudProvidersTests", dependencies: ["RightKitCloudProviders", "RightKitCredentials", "RightKitOAuth"]),
+        .testTarget(name: "RightKitDaemonClientTests", dependencies: ["RightKitDaemonClient"]),
+        .testTarget(name: "RightKitDebugTests", dependencies: ["RightKitDebug", "RightKitStore"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitHealthTests", dependencies: ["RightKitHealth"]),
+        .testTarget(name: "RightKitHubQATests", dependencies: ["RightKitHubQA", "RightKitHub", "RightKitEngineClient"]),
+        .testTarget(name: "RightKitIngestTests", dependencies: ["RightKitIngest", "RightKitFS"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitManagedConfigTests", dependencies: ["RightKitManagedConfig"]),
+        .testTarget(name: "RightKitMenuBarHelperTests", dependencies: ["RightKitMenuBarHelper", "RightKitActionChannel"]),
+        .testTarget(name: "RightKitMeshLinkTests", dependencies: ["RightKitMeshLink", "RightKitRemoteDesktopViewer", "CRightKitMeshFFITestStub"]),
+        .testTarget(name: "RightKitUIKitHostTests", dependencies: ["RightKitUIKitHost", "RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
     ],
 )

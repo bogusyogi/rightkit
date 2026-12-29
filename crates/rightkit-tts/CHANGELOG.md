@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4
+
+- Fix: `SystemTts::synthesize` allocates a unique per-synthesis temp directory with an RAII recursive cleanup guard so concurrent calls never collide on `segment-0.wav`/`.aiff` or leave intermediates behind on error.
+- Fix: `Speaker::stop` / `Speaker::stop_all` track in-flight cut generations so the speaking thread waits for cancellation and flush hooks to finish outside the lock before starting the next queued utterance.
+- Fix: `OutputSink::push` bounds stereo/multichannel interleaving to available free whole frames (capped per call) in a reusable scratch buffer while still calling `push_samples(&[])` when full, eliminating quadratic backpressure copying.
+
 ## 0.3.3
 
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.

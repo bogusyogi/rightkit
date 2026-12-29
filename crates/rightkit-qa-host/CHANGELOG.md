@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- The dev entry distinguishes a restored snapshot, data explicitly kept, pending recovery and an isolated copy. An isolated copy never claims to have restored owner data. Pair this host with right-ctl from rightkit-agent-tools 0.5.0 and a tester that compares the owner roots.
+
 ## 0.2.0
 
 - Breaking: needs `rightkit-control` 0.7 and tauri 2.13; `OwnerSession` is the type of that version. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.

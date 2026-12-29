@@ -23,7 +23,8 @@ export function crateWorkspaces(root, io = {}) {
     if (!exists(path.join(root, manifest))) continue;
     const name = manifestFacts(readFile(path.join(root, manifest))).name;
     if (typeof name !== "string") continue;
-    out.push({ name, dir: `crates/${entry}`, manifest, lock: `crates/${entry}/Cargo.lock` });
+    const own = `crates/${entry}/Cargo.lock`;
+    out.push({ name, dir: `crates/${entry}`, manifest, lock: exists(path.join(root, own)) ? own : "Cargo.lock" });
   }
   return out;
 }

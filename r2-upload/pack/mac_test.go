@@ -149,7 +149,8 @@ func TestRefusesBeforeAnyWork(t *testing.T) {
 		change func(job *Job, dir string)
 		want   string
 	}{
-		"QA code": {"RIGHTKIT-QA-CONTROL-SERVER-PRESENT", func(*Job, string) {}, "QA control server"},
+		"QA code":       {"RIGHTKIT-QA-CONTROL-SERVER-PRESENT", func(*Job, string) {}, "QA control server"},
+		"private entry": {"RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT", func(*Job, string) {}, "private dev entry point"},
 		"entitlements for a program that is not there": {"", func(job *Job, dir string) {
 			job.Config.Mac.Entitlements["Contents/MacOS/gone"] = filepath.Join(dir, "helper.plist")
 		}, "Contents/MacOS/gone"},

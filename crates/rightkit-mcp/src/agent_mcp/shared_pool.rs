@@ -14,21 +14,58 @@
 //! lifted verbatim from the donor.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rightkit_agent_engine_runtime_resources::ServiceKey;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::watch;
 
 use crate::agent_mcp::pool::McpTransportPool;
 use crate::agent_mcp::transport::McpTransport;
 
+/// Retained completion state for an in-flight connection attempt.
+#[derive(Clone)]
+enum FlightOutcome {
+    InProgress,
+    Completed(Result<Arc<dyn McpTransport>, String>),
+    Cancelled,
+}
+
 /// Outcome of beginning a connection attempt for a given key.
-/// Lifted verbatim from jcode's `ConnectAttempt`.
 enum ConnectAttempt {
     Connected,
-    Leader(Arc<Notify>),
-    Wait(Arc<Notify>),
+    Leader(Arc<watch::Sender<FlightOutcome>>),
+    Wait(watch::Receiver<FlightOutcome>),
+}
+
+/// Ensures an in-flight entry is removed and waiters are woken if the leader
+/// future is cancelled or panics before `finish_connect` runs.
+struct LeaderFlightGuard<'a> {
+    pool: &'a SharedMcpPool,
+    key: String,
+    tx: Arc<watch::Sender<FlightOutcome>>,
+    finished: bool,
+}
+
+impl Drop for LeaderFlightGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            {
+                let mut connecting = self
+                    .pool
+                    .connecting
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                if connecting
+                    .get(&self.key)
+                    .is_some_and(|current| Arc::ptr_eq(current, &self.tx))
+                {
+                    connecting.remove(&self.key);
+                }
+            }
+            let _ = self.tx.send(FlightOutcome::Cancelled);
+        }
+    }
 }
 
 /// A successfully built shared transport plus the bookkeeping needed to detect
@@ -66,7 +103,7 @@ struct ConnectionFailure {
 /// expires entries after `cache_lifetime` so a dead transport is never served.
 pub struct SharedMcpPool {
     built: Mutex<HashMap<String, BuiltEntry>>,
-    connecting: Mutex<HashMap<String, Arc<Notify>>>,
+    connecting: Mutex<HashMap<String, Arc<watch::Sender<FlightOutcome>>>>,
     last_errors: Mutex<HashMap<String, ConnectionFailure>>,
     cooldown: Duration,
     cache_lifetime: Duration,
@@ -142,7 +179,7 @@ impl SharedMcpPool {
         // surface the cached error instead of rebuilding, preventing reconnect
         // storms. After the window lapses, callers fall through to a real retry.
         {
-            let errors = self.last_errors.lock().await;
+            let errors = self.last_errors.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(failure) = errors.get(&key) {
                 if failure.cooldown_until > Instant::now() {
                     return Err(failure.error.clone());
@@ -150,13 +187,13 @@ impl SharedMcpPool {
             }
         }
         loop {
-            match self.begin_connect(&key).await {
+            match self.begin_connect(&key) {
                 ConnectAttempt::Connected => {
                     // Revalidate against the lower leasing layer before serving
                     // a cached transport: the lower lease may have been evicted
                     // (epoch changed/nonexistent) or the cache lifetime elapsed.
                     let cached = {
-                        let mut built = self.built.lock().await;
+                        let mut built = self.built.lock().unwrap_or_else(|p| p.into_inner());
                         let Some(entry) = built.get_mut(&key) else {
                             continue;
                         };
@@ -183,58 +220,72 @@ impl SharedMcpPool {
                     }
                     continue;
                 }
-                ConnectAttempt::Wait(notify) => {
-                    notify.notified().await;
-                    if self.built.lock().await.contains_key(&key) {
-                        // Re-enter through Connected so every caller, including
-                        // waiters, validates lower-pool epoch before use.
-                        continue;
-                    }
-                    let error = self
-                        .last_errors
-                        .lock()
+                ConnectAttempt::Wait(mut rx) => {
+                    let outcome = match rx
+                        .wait_for(|state| !matches!(state, FlightOutcome::InProgress))
                         .await
-                        .get(&key)
-                        .map(|failure| failure.error.clone())
-                        .unwrap_or_else(|| "build attempt did not produce a transport".to_string());
-                    return Err(error);
+                    {
+                        Ok(state) => state.clone(),
+                        Err(_) => FlightOutcome::Cancelled,
+                    };
+                    if let FlightOutcome::Completed(Err(error)) = outcome {
+                        return Err(error);
+                    }
+                    // On success, re-enter through Connected so every caller
+                    // validates lower-pool epoch before use; on leader
+                    // cancellation, retry or promote this waiter to leader.
+                    continue;
                 }
-                ConnectAttempt::Leader(notify) => {
+                ConnectAttempt::Leader(tx) => {
+                    let mut guard = LeaderFlightGuard {
+                        pool: self,
+                        key: key.clone(),
+                        tx: Arc::clone(&tx),
+                        finished: false,
+                    };
                     let result = build().await;
-                    self.finish_connect(&key, service_key, &notify, &result)
-                        .await;
+                    self.finish_connect(&key, service_key, &tx, &result);
+                    guard.finished = true;
                     return result;
                 }
             }
         }
     }
 
-    async fn begin_connect(&self, name: &str) -> ConnectAttempt {
-        let mut connecting = self.connecting.lock().await;
-        if let Some(notify) = connecting.get(name) {
-            return ConnectAttempt::Wait(Arc::clone(notify));
+    fn begin_connect(&self, name: &str) -> ConnectAttempt {
+        let mut connecting = self.connecting.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(tx) = connecting.get(name) {
+            // Subscribe while holding the map lock so a fast leader completion
+            // can never lose a wakeup between lookup and wait.
+            return ConnectAttempt::Wait(tx.subscribe());
         }
 
-        if self.built.lock().await.contains_key(name) {
+        if self
+            .built
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(name)
+        {
             return ConnectAttempt::Connected;
         }
 
-        let notify = Arc::new(Notify::new());
-        connecting.insert(name.to_string(), Arc::clone(&notify));
-        ConnectAttempt::Leader(notify)
+        let (tx, _rx) = watch::channel(FlightOutcome::InProgress);
+        let tx = Arc::new(tx);
+        connecting.insert(name.to_string(), Arc::clone(&tx));
+        ConnectAttempt::Leader(tx)
     }
 
-    async fn finish_connect(
+    fn finish_connect(
         &self,
         name: &str,
         service_key: Option<ServiceKey>,
-        notify: &Arc<Notify>,
+        tx: &Arc<watch::Sender<FlightOutcome>>,
         result: &Result<Arc<dyn McpTransport>, String>,
     ) {
         match result {
             Ok(transport) => {
                 {
-                    let mut built = self.built.lock().await;
+                    let mut built = self.built.lock().unwrap_or_else(|p| p.into_inner());
                     built.insert(
                         name.to_string(),
                         BuiltEntry {
@@ -246,12 +297,12 @@ impl SharedMcpPool {
                     );
                 }
                 {
-                    let mut errors = self.last_errors.lock().await;
+                    let mut errors = self.last_errors.lock().unwrap_or_else(|p| p.into_inner());
                     errors.remove(name);
                 }
             }
             Err(error) => {
-                let mut errors = self.last_errors.lock().await;
+                let mut errors = self.last_errors.lock().unwrap_or_else(|p| p.into_inner());
                 errors.insert(
                     name.to_string(),
                     ConnectionFailure {
@@ -263,17 +314,16 @@ impl SharedMcpPool {
         }
 
         {
-            let mut connecting = self.connecting.lock().await;
+            let mut connecting = self.connecting.lock().unwrap_or_else(|p| p.into_inner());
             if connecting
                 .get(name)
-                .map(|current| Arc::ptr_eq(current, notify))
-                .unwrap_or(false)
+                .is_some_and(|current| Arc::ptr_eq(current, tx))
             {
                 connecting.remove(name);
             }
         }
 
-        notify.notify_waiters();
+        let _ = tx.send(FlightOutcome::Completed(result.clone()));
     }
 
     /// Stamp the cached entry's lower-lease `epoch`. Called by the live path
@@ -281,7 +331,7 @@ impl SharedMcpPool {
     /// reads can detect that the lower lease was evicted or regenerated.
     /// Refreshes `last_validated` to the moment of this successful validation.
     pub async fn record_epoch(&self, key: &str, epoch: u64) {
-        let mut built = self.built.lock().await;
+        let mut built = self.built.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(entry) = built.get_mut(key) {
             entry.epoch = epoch;
             entry.last_validated = Instant::now();
@@ -291,7 +341,10 @@ impl SharedMcpPool {
     /// Drop the cached entry for `key`. Called by the reaper after the lower
     /// pool evicts the corresponding lease, so a dead transport is not served.
     pub async fn invalidate(&self, key: &str) {
-        self.built.lock().await.remove(key);
+        self.built
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(key);
     }
 
     /// Drop every cached transport tied to an evicted lower-pool service.
@@ -300,7 +353,7 @@ impl SharedMcpPool {
     pub async fn invalidate_service(&self, service_key: &ServiceKey) {
         self.built
             .lock()
-            .await
+            .unwrap_or_else(|p| p.into_inner())
             .retain(|_, entry| entry.service_key.as_ref() != Some(service_key));
     }
 }
@@ -419,5 +472,95 @@ mod tests {
         let leader_result = leader.await.expect("join");
         assert!(leader_result.is_err());
         assert_eq!(waiter.err(), Some("boom".to_string()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn follower_completes_when_leader_finishes_between_lookup_and_wait() {
+        let pool = Arc::new(SharedMcpPool::new());
+        let leader_tx = match pool.begin_connect("race-server") {
+            ConnectAttempt::Leader(tx) => tx,
+            _ => panic!("first caller must be leader"),
+        };
+        let mut follower_rx = match pool.begin_connect("race-server") {
+            ConnectAttempt::Wait(rx) => rx,
+            _ => panic!("second caller must wait on in-flight attempt"),
+        };
+
+        // Barrier forces the leader to remove the connecting entry and publish
+        // completion strictly AFTER the follower looked up the flight and
+        // strictly BEFORE the follower awaits the receiver.
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let leader_task = {
+            let pool = Arc::clone(&pool);
+            let barrier = Arc::clone(&barrier);
+            tokio::spawn(async move {
+                let transport: Arc<dyn McpTransport> = Arc::new(StubTransport::new(vec![]));
+                pool.finish_connect("race-server", None, &leader_tx, &Ok(transport));
+                barrier.wait().await;
+            })
+        };
+
+        barrier.wait().await;
+        leader_task.await.expect("leader join");
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(30),
+            follower_rx.wait_for(|state| !matches!(state, FlightOutcome::InProgress)),
+        )
+        .await
+        .expect("follower must observe retained completion without hanging")
+        .expect("watch sender must remain readable")
+        .clone();
+        assert!(matches!(outcome, FlightOutcome::Completed(Ok(_))));
+
+        // Subsequent call reuses the built transport immediately.
+        let cached = pool
+            .get_or_init("race-server".to_string(), || async {
+                panic!("cached transport must be reused")
+            })
+            .await
+            .expect("cached transport");
+        assert!(cached.list_tools().await.is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_leader_wakes_follower_and_allows_recovery() {
+        let pool = Arc::new(SharedMcpPool::new());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let leader = {
+            let pool = Arc::clone(&pool);
+            tokio::spawn(async move {
+                pool.get_or_init("cancel-server".to_string(), || async move {
+                    let _ = started_tx.send(());
+                    std::future::pending::<Result<Arc<dyn McpTransport>, String>>().await
+                })
+                .await
+            })
+        };
+
+        started_rx.await.expect("leader entered build");
+
+        let follower = {
+            let pool = Arc::clone(&pool);
+            tokio::spawn(async move {
+                pool.get_or_init("cancel-server".to_string(), || async {
+                    Ok::<Arc<dyn McpTransport>, String>(Arc::new(StubTransport::new(vec![])))
+                })
+                .await
+            })
+        };
+
+        // Give follower a moment to register on the in-flight watch receiver, then cancel leader.
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        leader.abort();
+        let _ = leader.await;
+
+        let transport = tokio::time::timeout(Duration::from_secs(30), follower)
+            .await
+            .expect("follower must not hang after leader cancellation")
+            .expect("follower join")
+            .expect("follower should promote to leader and succeed");
+        assert!(transport.list_tools().await.is_ok());
     }
 }

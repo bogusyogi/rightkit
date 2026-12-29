@@ -111,3 +111,61 @@ fn a_waiting_client_is_woken_by_an_event_and_by_shutdown() {
     log.close();
     assert_eq!(waiting.join().unwrap(), (0, next));
 }
+
+#[test]
+fn filtered_poll_advances_cursor_across_unrelated_evictions_without_false_drop() {
+    const WAIT: Duration = Duration::from_secs(30);
+    let batch = MAX_EVENTS / 2;
+    let batches = 4usize;
+    let total_unrelated = (batch * batches) as u64;
+    assert!(total_unrelated as usize > MAX_EVENTS);
+
+    // 1. Evicting unrelated events that the waiting poll already scanned must not report `dropped`,
+    //    and shutdown/timeout returns the advanced cursor.
+    let log = Arc::new(EventLog::default());
+    let start = newest(&log);
+    let waiter_log = Arc::clone(&log);
+    let waiter = std::thread::spawn(move || waiter_log.poll(start, &["mine".to_string()], WAIT));
+    std::thread::sleep(Duration::from_millis(30));
+    for b in 0..batches {
+        for i in 0..batch {
+            log.push("other", &json!(b * batch + i));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    log.close();
+    let reply = waiter.join().unwrap();
+    assert!(!reply.dropped);
+    assert!(reply.events.is_empty());
+    assert_eq!(reply.next, start + total_unrelated);
+
+    // 2. A matching event arriving after >MAX_EVENTS unrelated events is delivered cleanly.
+    let log2 = Arc::new(EventLog::default());
+    let start2 = newest(&log2);
+    let waiter_log2 = Arc::clone(&log2);
+    let waiter2 = std::thread::spawn(move || waiter_log2.poll(start2, &["mine".to_string()], WAIT));
+    std::thread::sleep(Duration::from_millis(30));
+    for b in 0..batches {
+        for i in 0..batch {
+            log2.push("other", &json!(b * batch + i));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    log2.push("mine", &json!("found"));
+    let reply2 = waiter2.join().unwrap();
+    assert!(!reply2.dropped);
+    assert_eq!(reply2.events.len(), 1);
+    assert_eq!(*reply2.events[0].payload, json!("found"));
+    assert_eq!(reply2.next, start2 + total_unrelated + 1);
+
+    // 3. Evicting unseen events before the poll inspects them still reports `dropped: true`.
+    let log3 = EventLog::default();
+    let start3 = newest(&log3);
+    for i in 0..=MAX_EVENTS {
+        log3.push("other", &json!(i));
+    }
+    let reply3 = log3.poll(start3, &["mine".to_string()], WAIT);
+    assert!(reply3.dropped);
+    assert!(reply3.events.is_empty());
+    assert_eq!(reply3.next, start3 + (MAX_EVENTS + 1) as u64);
+}

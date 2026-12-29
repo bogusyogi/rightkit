@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: `useRangePlayback` clamps positions below `startMs` in `onTimeChange` and when `startMs`/`endMs` change via `useEffect`, preserving existing `endMs` pause/loop behavior.
+
 ## 0.3.1
 
 - Fixed: files dropped or picked while an earlier batch was still being added were discarded with no message. The batch waits its turn.

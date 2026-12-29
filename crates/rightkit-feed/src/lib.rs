@@ -438,3 +438,41 @@ fn clean_link(text: &str, max: usize) -> Option<String> {
     }
     Some(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rss_with_pub_date(pub_date: &str) -> Feed {
+        let xml = format!(
+            r#"<rss version="2.0"><channel><title>T</title><item><title>I</title><pubDate>{pub_date}</pubDate></item></channel></rss>"#
+        );
+        parse(xml.as_bytes(), &Limits::default()).unwrap()
+    }
+
+    #[test]
+    fn malformed_signed_rfc822_clock_fields_yield_no_unix_timestamp() {
+        for bad in [
+            "Mon, 02 Jan 2006 -1:00:00 GMT",
+            "Mon, 02 Jan 2006 00:-1:00 GMT",
+            "Mon, 02 Jan 2006 00:00:-1 GMT",
+            "Mon, 02 Jan 2006 +1:00:00 GMT",
+            "Mon, 02 Jan 2006 01:+02:00 GMT",
+            "Mon, 02 Jan 2006 01:02:+03 GMT",
+        ] {
+            let feed = rss_with_pub_date(bad);
+            assert_eq!(feed.items.len(), 1);
+            assert_eq!(feed.items[0].published.as_deref(), Some(bad));
+            assert_eq!(feed.items[0].published_unix, None, "bad={bad}");
+        }
+    }
+
+    #[test]
+    fn valid_and_leap_second_rfc822_dates_still_parse() {
+        let valid = rss_with_pub_date("Mon, 02 Jan 2006 15:04:05 +0000");
+        assert_eq!(valid.items[0].published_unix, Some(1_136_214_245));
+
+        let leap = rss_with_pub_date("Sat, 31 Dec 2016 23:59:60 GMT");
+        assert_eq!(leap.items[0].published_unix, Some(1_483_228_800));
+    }
+}

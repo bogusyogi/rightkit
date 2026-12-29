@@ -47,6 +47,7 @@ use std::time::Duration;
 /// The restore marker's file name, one per app under `<managed root>/snapshots/<app>/`.
 pub const MARKER_FILE: &str = "restore-marker.json";
 const SNAPSHOTS_DIR: &str = "snapshots";
+const SET_ASIDE_DIR: &str = "set-aside";
 const MANIFEST_FILE: &str = "manifest.json";
 const CREDENTIALS_FILE: &str = "credentials.json";
 const ROOTS_DIR: &str = "roots";
@@ -165,6 +166,9 @@ struct Marker {
     webview_identifier: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keychain_sha256: Option<String>,
+    /// The Go kit writes `false` when it arms and `true` just before the app's data may change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1878,6 +1882,7 @@ fn arm_with_protocol(
             .as_ref()
             .map(|id| id.trim().to_string())
             .filter(|_| cfg!(target_os = "macos")),
+        started: None,
     };
     // The marker comes first: nothing is copied or read from the OS store before it exists.
     claim_marker(&marker_path, &marker)?;
@@ -2272,6 +2277,30 @@ fn owner_alive(m: &Marker) -> bool {
     }
 }
 
+/// Moves the marker and the snapshot of a run that never started out of the folder recovery reads.
+/// The app may have been used since, so its live data is newer than the copy; the copy is the
+/// owner's data, so it is kept.
+fn set_aside(managed_root: &Path, marker_path: &Path, marker: &Marker) -> Result<PathBuf> {
+    let snap_dir = Path::new(&marker.snapshot_dir);
+    if !single_component(&marker.app)
+        || !single_component(&marker.snapshot_id)
+        || snap_dir.file_name() != Some(marker.snapshot_id.as_ref())
+        || snap_dir.parent() != marker_path.parent()
+    {
+        return err("the restore marker's snapshot directory differs from its location; marker retained, live data was NOT touched");
+    }
+    let parent = managed_root.join(SET_ASIDE_DIR);
+    ctx(fs::create_dir_all(&parent), "cannot create", &parent)?;
+    let kept = parent.join(format!("{}-{}", marker.app, marker.snapshot_id));
+    ctx(fs::rename(snap_dir, &kept), "cannot set aside", snap_dir)?;
+    ctx(
+        fs::rename(marker_path, kept.join(MARKER_FILE)),
+        "cannot set aside",
+        marker_path,
+    )?;
+    Ok(kept)
+}
+
 /// Restore (or discard) every leftover marker whose owner process is gone. Call it at the start
 /// of every `rightkit-qa` process except a scenario worker. A marker whose owner is still alive
 /// is left alone and reported. An error means a snapshot could not be restored: stop.
@@ -2295,6 +2324,16 @@ pub fn recover_all(managed_root: &Path) -> Result<Vec<String>> {
             ));
             continue;
         }
+        if marker.state == STATE_ARMED && marker.started == Some(false) {
+            let kept = set_aside(managed_root, &marker_path, &marker)?;
+            notes.push(format!(
+                "crash recovery: snapshot {} of {}: its run never started the app, so live data was not touched; the copy was moved to {}",
+                marker.snapshot_id,
+                marker.app,
+                kept.display()
+            ));
+            continue;
+        }
         let report = restore_marker(&marker_path, &mut marker).map_err(|e| {
             Error(format!(
                 "crash recovery of snapshot {} of {} FAILED: {e}. The marker {} stays; fix the cause and start again. Nothing else will run.",
@@ -2306,6 +2345,43 @@ pub fn recover_all(managed_root: &Path) -> Result<Vec<String>> {
         notes.push(format!("crash recovery: {}", report.describe()));
     }
     Ok(notes)
+}
+
+#[cfg(test)]
+mod never_started_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_that_never_started_leaves_live_data_alone() {
+        let root = std::env::temp_dir().join(format!("rkqa-set-aside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let live = root.join("data");
+        fs::create_dir_all(&live).unwrap();
+        fs::write(live.join("note.txt"), "the owner's later work").unwrap();
+        let managed = root.join("managed");
+        let app_dir = managed.join(SNAPSHOTS_DIR).join("sample");
+        let snap_dir = app_dir.join("one");
+        fs::create_dir_all(&snap_dir).unwrap();
+        fs::write(snap_dir.join("copy.txt"), "before").unwrap();
+        let marker = serde_json::json!({
+            "schema": SCHEMA, "snapshotId": "one", "app": "sample", "state": STATE_ARMED,
+            "ownerPid": 4_000_000_000u32, "ownerCommand": null, "createdAt": now_iso(),
+            "snapshotDir": snap_dir, "credentials": [], "started": false,
+            "roots": [{"index": 0, "livePath": live, "existed": true}],
+        });
+        fs::write(app_dir.join(MARKER_FILE), marker.to_string()).unwrap();
+
+        let notes = recover_all(&managed).unwrap();
+        assert!(notes[0].contains("never started"), "{notes:?}");
+        assert!(!app_dir.join(MARKER_FILE).exists());
+        let kept = managed.join(SET_ASIDE_DIR).join("sample-one");
+        assert_eq!(fs::read_to_string(kept.join("copy.txt")).unwrap(), "before");
+        assert_eq!(
+            fs::read_to_string(live.join("note.txt")).unwrap(),
+            "the owner's later work"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 #[cfg(test)]

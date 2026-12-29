@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0
+
+- Breaking: `pass_mint`, the `right-ctl-pass` tool and the Mac key helper are gone. The owner pass is retired: drive an app through its `<app>-dev` entry with `right-ctl qa open`. An owner-door launch on a computer without a pass is refused and says so.
+- Fixed: crash recovery no longer restores a snapshot that the Go kit armed for a run that never started the app. It would have replaced live data the owner had changed since. The copy moves to `<managed root>/set-aside`.
+
 ## 0.11.2
 
 - Requires `rightkit-control` 0.7. It uses only the pass code there, which takes no tauri, so an app on tauri 2.12 can still use this version.

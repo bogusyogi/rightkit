@@ -307,7 +307,11 @@ func (m *Settings) Assemble(from, root string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, "AppxManifest.xml"), manifest, 0o644)
+	if err := os.WriteFile(filepath.Join(root, "AppxManifest.xml"), manifest, 0o644); err != nil {
+		return err
+	}
+	// Inspect the final dependency closure, including runtime DLLs from outside the build.
+	return r2upload.CheckFolderHasNoQACode(root)
 }
 
 func copyFile(from, to string) error {
@@ -419,9 +423,6 @@ func (m *Settings) Pack(from, out string, signed bool, log func(string)) (err er
 	defer os.RemoveAll(scratch)
 	root := filepath.Join(scratch, "root")
 	if err := m.Assemble(from, root); err != nil {
-		return err
-	}
-	if err := r2upload.CheckFolderHasNoQACode(root); err != nil {
 		return err
 	}
 	if signed {

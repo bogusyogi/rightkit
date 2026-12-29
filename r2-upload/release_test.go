@@ -143,6 +143,65 @@ func TestQACodeNeverLeaves(t *testing.T) {
 	refused(t, check([]byte("no program at all")), "found no program inside")
 }
 
+func TestQAIsIndependentOfJourneyOutcome(t *testing.T) {
+	dir := sealed(t, "1.2.3", program, nil)
+	var digest string
+	for _, outcome := range []string{"", "fail", "pass"} {
+		if outcome != "" {
+			if err := os.WriteFile(filepath.Join(dir, "journey-report.json"), []byte(`{"status":"`+outcome+`"}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := NewPlan(dir, Patch, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = CheckNoQACode(p); err != nil {
+			t.Errorf("journey %q affected clean package: %v", outcome, err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "App_1.2.3.zip"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if digest != "" && digest != hash(data) {
+			t.Fatal("artifact changed")
+		}
+		digest = hash(data)
+	}
+}
+
+func TestPrivateOrUnreadablePartRefusesWholeRelease(t *testing.T) {
+	refused(t, CheckNoQACode(&Plan{}), "no files")
+	marked := append(program[:len(program):len(program)], "RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT"...)
+	nested := zipOf(t, "App", marked)
+	deep := program
+	for i := 0; i <= maxNesting; i++ {
+		deep = zipOf(t, "extra.zip", deep)
+	}
+	for _, tc := range []struct {
+		name   string
+		data   []byte
+		reason string
+	}{
+		{"outer.zip", tarGz(t, "inside.zip", nested), "private dev entry point"},
+		{"cut.zip", nested[:8], "cannot be opened"},
+		{"broken.msix", []byte("incomplete archive"), "cannot be opened"},
+		{"unreadable.zip", deep, "too deeply"},
+		{"sample-dev.exe", program, "private dev entry point"},
+		{"helper.zip", zipOf(t, "nested/Sample-DEV", program), "private dev entry point"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for file, body := range map[string][]byte{"clean": program, tc.name: tc.data} {
+				if err := os.WriteFile(filepath.Join(dir, file), body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			refused(t, CheckFolderHasNoQACode(dir), tc.reason)
+		})
+	}
+}
+
 func TestQACodeIsFoundInsideRealInstallers(t *testing.T) {
 	for _, name := range []string{"qa.dmg", "qa-apfs.dmg", "qa-plain.dmg", "qa-setup.exe"} {
 		path := filepath.Join("testdata", name)
@@ -232,11 +291,11 @@ func TestLinuxDevelopmentKeysAreTheOnesRightKitTrusts(t *testing.T) {
 
 // The tool these replace started at 303 lines and reached 97,000. Each of these has one job and room for that job only.
 func TestStaysSmall(t *testing.T) {
-	for job, folders := range map[string][]string{"right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"}, "msix": {"msix"}, "notices": {"notices"},
+	for job, folders := range map[string][]string{"archive": {"internal/archive"}, "right-upload": {".", "cmd/right-upload"}, "right-package": {"pack", "cmd/right-package"}, "msix": {"msix"}, "notices": {"notices"},
 		"signing": {"sign"}, "right-direct": {"direct", "cmd/right-direct"}, "right-listings": {"listings", "cmd/right-listings"}} {
 		// right-upload has two destinations, R2 and GitHub Releases; right-package has a Mac half and a Windows half. Signing was part of
 		// right-package, at 1800, until right-direct needed it too.
-		most := map[string]int{"right-upload": 1700, "right-package": 1600, "msix": 550, "notices": 420, "signing": 400, "right-direct": 1000, "right-listings": 400}[job]
+		most := map[string]int{"archive": 95, "right-upload": 1700, "right-package": 1600, "msix": 550, "notices": 420, "signing": 400, "right-direct": 1000, "right-listings": 400}[job]
 		lines := 0
 		for _, folder := range folders {
 			files, _ := filepath.Glob(folder + "/*.go")

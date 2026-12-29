@@ -101,12 +101,12 @@ impl<T> Clone for Lease<T> {
 
 impl<T> Drop for Lease<T> {
     fn drop(&mut self) {
-        self.entry.leases.fetch_sub(1, Ordering::AcqRel);
         *self
             .entry
             .last_used
             .lock()
             .expect("service last-used lock poisoned") = Instant::now();
+        self.entry.leases.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -229,5 +229,79 @@ mod capacity_tests {
         let refused = registry.acquire(key.clone(), || 1);
         assert!(refused.is_err());
         assert_eq!(refused.err().unwrap().key, key);
+    }
+
+    #[test]
+    fn long_held_lease_updates_last_used_before_publishing_zero_leases() {
+        let registry = Arc::new(SharedServiceRegistry::<u8>::new(1));
+        let key = ServiceKey::new("mcp", ServiceScope::Daemon, "fp-release-order");
+        let lease = registry.acquire(key.clone(), || 1).unwrap();
+        let entry = Arc::clone(&lease.entry);
+
+        // Simulate a lease held longer than the idle threshold.
+        let minimum_idle = if let Some(aged) = Instant::now().checked_sub(Duration::from_secs(120))
+        {
+            *entry.last_used.lock().unwrap() = aged;
+            Duration::from_secs(60)
+        } else {
+            std::thread::sleep(Duration::from_millis(40));
+            Duration::from_millis(30)
+        };
+
+        // Hold `last_used` while another thread drops the final lease. If Drop
+        // published the decrement first, `leases` would become 0 while the old
+        // timestamp is still visible and `evict_idle` could evict immediately.
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let hold_last_used = entry.last_used.lock().unwrap();
+        let drop_thread = {
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                drop(lease);
+            })
+        };
+        barrier.wait();
+        std::thread::sleep(Duration::from_millis(15));
+        assert_eq!(
+            entry.leases.load(Ordering::Acquire),
+            1,
+            "lease count must stay non-zero until last_used is refreshed"
+        );
+        drop(hold_last_used);
+        drop_thread.join().unwrap();
+
+        assert_eq!(entry.leases.load(Ordering::Acquire), 0);
+        assert!(
+            registry.evict_idle(minimum_idle).is_empty(),
+            "newly released long-held lease must not be evicted immediately"
+        );
+
+        // Synchronize a concurrent reaper against release of a long-held lease.
+        for _ in 0..16 {
+            let lease = registry.acquire(key.clone(), || 1).unwrap();
+            let min_idle = if let Some(aged) = Instant::now().checked_sub(Duration::from_secs(120))
+            {
+                *lease.entry.last_used.lock().unwrap() = aged;
+                Duration::from_secs(60)
+            } else {
+                std::thread::sleep(Duration::from_millis(40));
+                Duration::from_millis(30)
+            };
+            let race_barrier = Arc::new(std::sync::Barrier::new(2));
+            let reaper = {
+                let registry = Arc::clone(&registry);
+                let race_barrier = Arc::clone(&race_barrier);
+                std::thread::spawn(move || {
+                    race_barrier.wait();
+                    registry.evict_idle(min_idle)
+                })
+            };
+            race_barrier.wait();
+            drop(lease);
+            assert!(
+                reaper.join().unwrap().is_empty(),
+                "synchronized evict_idle must not evict a lease on release"
+            );
+        }
     }
 }

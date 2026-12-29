@@ -46,16 +46,35 @@ impl Scenario {
     }
 }
 
-/// Stable key for one perform. It is `run/step/take-N`, so a driver or remote
-/// worker can deduplicate across reconnects.
+/// Stable key for one perform. Encodes `(run, step, take)` unambiguously by
+/// percent-escaping `%` and `/` in `run` and `step` before joining with `/`,
+/// so ordinary IDs without `/` or `%` keep the `run/step/take-N` spelling while
+/// distinct tuples can never collide.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IdempotencyKey(String);
+
+fn escape_key_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for ch in segment.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            '/' => out.push_str("%2F"),
+            other => out.push(other),
+        }
+    }
+    out
+}
 
 impl IdempotencyKey {
     /// The key for one `(run, step, take)`. The machine derives its own keys;
     /// this is public so a remote driver and its tests can name one.
     pub fn new(run_id: &str, step: &StepRef) -> Self {
-        Self(format!("{run_id}/{}/take-{}", step.step, step.take))
+        Self(format!(
+            "{}/{}/take-{}",
+            escape_key_segment(run_id),
+            escape_key_segment(&step.step),
+            step.take
+        ))
     }
 
     /// Rebuilds a key received from the controller over the worker wire.

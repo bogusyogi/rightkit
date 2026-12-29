@@ -18,23 +18,36 @@ impl HttpDaemonClient {
     }
 
     /// One daemon call: POST (`body`) or GET (`None`) on `url` with the daemon bearer
-    /// token. Any status is a response; transport failures are `DaemonError::Http`.
-    async fn call(
+    /// token and optional extra headers. Any status is a response; transport failures are
+    /// `DaemonError::Http`.
+    async fn call_with_headers(
         &self,
         url: &str,
         body: Option<&Value>,
+        headers: &[(&str, &str)],
     ) -> Result<rightkit_http::Response, DaemonError> {
-        let request = match body {
+        let mut request = match body {
             Some(body) => rightkit_http::Request::post(url)
                 .bearer(&self.token)
                 .json(body)
                 .map_err(|e| DaemonError::Http(e.to_string()))?,
             None => rightkit_http::Request::get(url).bearer(&self.token),
         };
+        for &(name, value) in headers {
+            request = request.header(name, value);
+        }
         self.client
             .send_any(&request)
             .await
             .map_err(|e| DaemonError::Http(e.to_string()))
+    }
+
+    async fn call(
+        &self,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<rightkit_http::Response, DaemonError> {
+        self.call_with_headers(url, body, &[]).await
     }
 
     async fn ensure_session(
@@ -127,15 +140,32 @@ impl DaemonClient for HttpDaemonClient {
         session_id: &str,
         text: &str,
     ) -> Result<String, DaemonError> {
+        self.submit_channel_message_with_idempotency(channel_id, target_key, session_id, text, None)
+            .await
+    }
+
+    async fn submit_channel_message_with_idempotency(
+        &self,
+        channel_id: &str,
+        target_key: &str,
+        session_id: &str,
+        text: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<String, DaemonError> {
         let url = format!("{}/remote/channels/{}/fanout", self.base_url, channel_id);
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "text": text,
             "source": "telegram-long-poll",
             "targetKey": target_key,
             "sessionId": session_id,
         });
+        let mut headers = Vec::new();
+        if let Some(key) = idempotency_key {
+            body["idempotencyKey"] = Value::String(key.to_string());
+            headers.push(("Idempotency-Key", key));
+        }
 
-        let resp = self.call(&url, Some(&body)).await?;
+        let resp = self.call_with_headers(&url, Some(&body), &headers).await?;
 
         match resp.status {
             404 => Err(DaemonError::SessionNotFound(session_id.to_string())),
