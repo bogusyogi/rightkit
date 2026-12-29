@@ -152,6 +152,7 @@ pub fn workspace_snapshot(
         .and_then(|head| head.shorthand().ok().map(str::to_string))
         .unwrap_or_else(|| "HEAD".to_string());
     let mut opts = git2::StatusOptions::new();
+    opts.update_index(false);
     opts.include_untracked(true).recurse_untracked_dirs(true);
     let statuses = repo.statuses(Some(&mut opts)).ok()?;
     let truncated = statuses.len() > max_status_lines;
@@ -235,6 +236,7 @@ fn summary(repo: &Repository, max_count: usize) -> Result<String, String> {
     // Working tree status
     output.push_str("Status:\n");
     let mut status_opts = git2::StatusOptions::new();
+    status_opts.update_index(false);
     status_opts
         .include_untracked(true)
         .recurse_untracked_dirs(false);
@@ -265,6 +267,7 @@ const MAX_STATUS_ENTRIES: usize = 500;
 
 fn status(repo: &Repository) -> Result<String, String> {
     let mut opts = git2::StatusOptions::new();
+    opts.update_index(false);
     opts.include_untracked(true).recurse_untracked_dirs(true);
     let statuses = repo
         .statuses(Some(&mut opts))
@@ -390,7 +393,7 @@ fn branches(repo: &Repository) -> Result<String, String> {
             (None, None)
         };
         rows.push(json!({
-            "name": branch.name().ok().flatten().unwrap_or("?"),
+            "name": branch.name().ok().unwrap_or("?"),
             "kind": if kind == BranchType::Local { "local" } else { "remote" },
             "head": branch.is_head(),
             "target": target.map(|oid| oid.to_string()),
@@ -454,7 +457,7 @@ fn remote_rows(repo: &Repository) -> Result<Vec<Value>, String> {
         .remotes()
         .map_err(|error| format!("List remotes: {error}"))?;
     let mut rows = Vec::new();
-    for name in names.iter().flatten().flatten() {
+    for name in names.iter().flatten() {
         let remote = repo
             .find_remote(name)
             .map_err(|error| format!("Read remote '{name}': {error}"))?;
@@ -565,5 +568,30 @@ mod tests {
             MAX_STATUS_ENTRIES
         );
         assert_eq!(listed["truncated"], true);
+    }
+
+    // libgit2 2.0 refreshes stale index entries on status by default; a read must not write.
+    #[test]
+    fn status_leaves_the_index_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "same").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("a.txt")).unwrap();
+        index.write().unwrap();
+        // Same content, other time: the entry is stale.
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(
+                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000),
+            )
+            .unwrap();
+        let index_path = dir.path().join(".git/index");
+        let before = std::fs::read(&index_path).unwrap();
+        status(&Repository::open(dir.path()).unwrap()).unwrap();
+        assert_eq!(std::fs::read(&index_path).unwrap(), before);
     }
 }

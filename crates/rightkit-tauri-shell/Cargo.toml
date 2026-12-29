@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.9.9"
+version = "0.10.0"
 # Names this package for `DEP_RIGHTKIT_TAURI_SHELL_COMMANDS` (see build.rs).
 links = "rightkit_tauri_shell"
 edition = "2021"
@@ -85,7 +85,7 @@ menubar-helper = []
 image-pixels = ["dep:image"]
 
 [dependencies]
-tauri = { version = "2.12.4", features = ["tray-icon", "image-png", "image-ico"] }
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "image-ico"] }
 rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }

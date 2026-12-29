@@ -458,8 +458,15 @@ extra_tests = ["cargo test -p rightkit-dictation-models --locked --release --fea
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
 # A build without a cipher must refuse a key.
-extra_b = ["cargo test -p rightkit-db --locked --release --features bundled --test contract --no-run"]
-extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled --test contract"]
+# Apps ship `sqlcipher-system` on macOS; on Windows it clashes with the LibTomCrypt build the tests link there.
+extra_b = [
+  "cargo test -p rightkit-db --locked --release --features bundled --test contract --no-run",
+  { systems = ["macos"], cmd = "cargo test -p rightkit-db --locked --release --features sqlcipher-system,encrypted-lifecycle --tests --no-run" },
+]
+extra_tests = [
+  "cargo test -p rightkit-db --locked --release --features bundled --test contract",
+  { systems = ["macos"], cmd = "cargo test -p rightkit-db --locked --release --features sqlcipher-system,encrypted-lifecycle --tests" },
+]
 
 [workspace.rightkit-device]
 features = "license-client"
@@ -609,6 +616,20 @@ build = [
   { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}"] },
 ]
 tests = ["go vet ./...", "go test ./..."]
+
+# The patched tauri-runtime-wry the apps pin: its own tests. The crash test runs only on Windows.
+# rustdoc reads the crate with debug assertions on, so its examples compile only with the devtools calls in; the consumer
+# below builds without them.
+[workspace.tauri-runtime-wry]
+dir = "vendor/tauri-runtime-wry"
+kind = "cargo"
+features = "devtools"
+
+# tauri on top of the patch, as an app builds it.
+[workspace.tauri-runtime-wry-consumer]
+dir = "ci/consumers/tauri-runtime-wry"
+kind = "cargo"
+extra_reads = ["vendor/tauri-runtime-wry"]
 
 [workspace.rundb-go]
 dir = "rundb"

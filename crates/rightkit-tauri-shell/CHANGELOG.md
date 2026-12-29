@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- Breaking: needs tauri 2.13. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.
+
 ## 0.9.9
 
 - New: `update::github::GitHubUpdates` (feature `update-free`): the update service of a public app released on GitHub. It reads `latest.json` from the repository's newest release and follows GitHub's own redirects, at most two, to `github.com` and `release-assets.githubusercontent.com` only. Signature, key rotation and downgrade checks are the suite's. Every other update client still follows no redirect.

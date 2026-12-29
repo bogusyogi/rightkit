@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10
+
+- Dependency: `rusqlite` 0.41 -> 0.43, with fixes for use-after-free bugs. A consumer that names `rusqlite` types directly moves to 0.43 with this release.
+
 ## 0.4.9
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.

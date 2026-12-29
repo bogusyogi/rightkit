@@ -7,6 +7,6 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-ingest-tauri = { version = "=0.1.0" }
+rightkit-ingest-tauri = { version = "=0.2.0" }
 rightkit-ingest-protocol = { version = "=0.1.0" }
 rightkit-roots = { version = "0.3.0" }

@@ -329,7 +329,9 @@ fn merge_abort(repo: &Repository) -> Result<Value, String> {
     let mut restore = false;
     for path in &touched {
         if head_tree.get_path(path).is_ok() {
-            checkout.path(path.as_path());
+            checkout
+                .path(path.as_path())
+                .map_err(|error| format!("Restore '{}': {error}", path.display()))?;
             restore = true;
         } else if let Err(error) = std::fs::remove_file(workdir.join(path)) {
             if error.kind() != std::io::ErrorKind::NotFound {
@@ -592,7 +594,7 @@ mod tests {
         // merges "main" otherwise passes or fails according to the developer's
         // global git config.
         let mut init_opts = git2::RepositoryInitOptions::new();
-        init_opts.initial_head("main");
+        init_opts.initial_head("main").unwrap();
         let repo = Repository::init_opts(dir.path(), &init_opts).unwrap();
         let mut config = repo.config().unwrap();
         config.set_str("user.name", "Agent Test").unwrap();

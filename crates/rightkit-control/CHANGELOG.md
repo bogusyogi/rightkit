@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- Breaking: the default feature `service` needs tauri 2.13. Its Linux code uses `gtk` 0.19 and `webkit2gtk` 3, as tauri 2.13 does, and one app can hold only one version of `gtk-sys`. Cargo resolves every system at once, so this is true on Windows and macOS too. An app on tauri 2.12 stays on 0.6. This ends the `glib` advisory (RUSTSEC-2024-0429).
+
 ## 0.6.17
 
 - Added: one optional read order restricted to the authenticated tester of a private dev session.

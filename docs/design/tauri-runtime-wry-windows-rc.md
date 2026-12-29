@@ -3,6 +3,11 @@
 Issue: bogusyogi/rightkit#229 (first seen in HeardRight, bogusyogi/heardright#177; all Orthic Tauri apps on
 Windows are exposed). Date: 2026-10-17.
 
+> **2026-12-28:** upstream fixed the crash in 2.13 (tauri-apps/tauri#15411). `vendor/tauri-runtime-wry` is now 2.14.0 for tauri 2.13, with
+> only the WebDriver automation change; see its `PATCH.md`. Sections 1, 2 and 4 are about 2.12, which apps still pin as
+> `trw-2.12.3-rk1`. An app that moves to tauri 2.13 moves its pin to `trw-2.14.0-rk1` in the same change. That tag does not exist
+> until the Windows test has passed.
+
 ## 1. Did upstream fix it? No
 
 Checked on the newest published 2.12 (`tauri-runtime-wry` 2.12.2, git sha `59b63ab5`, from
@@ -134,7 +139,7 @@ not recorded as run for it, so they stand as the proof still owed:
    `Context::run_threaded` relies on deref coercion from `&Arc<..>` to `&..` on Windows (as in HeardRight's
    2.11.4 patch, which compiled).
 2. Run the lib test `worker_handle_clone_drop_preserves_live_event_loop_context` (package `tauri-runtime-wry`,
-   Windows only) from a scratch workspace that patches `tauri-runtime-wry` to this directory. It needs a real
+   Windows only): `gate build . --workspace tauri-runtime-wry`, from `ci/consumers/tauri-runtime-wry`. It needs a real
    Windows event loop but shows no window. Confirm it also fails (or crashes) against unpatched 2.12.2 if
    feasible, so the test is proven to detect the bug.
 3. Build and smoke-run a real Tauri 2.12 app on Windows with the git pin: window opens, `AppHandle` use from a

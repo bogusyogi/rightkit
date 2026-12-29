@@ -177,6 +177,19 @@ pub struct TrayRuntime {
     pub quit_label: String,
 }
 
+/// The icon as it is, or as a macOS template (other systems have no templates).
+fn with_icon(
+    builder: TrayIconBuilder<Wry>,
+    icon: Image<'_>,
+    template: bool,
+) -> TrayIconBuilder<Wry> {
+    if template {
+        builder.icon_templated(icon)
+    } else {
+        builder.icon(icon)
+    }
+}
+
 pub fn install(
     app: &AppHandle<Wry>,
     spec: &TraySpec,
@@ -187,14 +200,14 @@ pub fn install(
         .menu(&menu)
         .tooltip(&spec.tooltip)
         .show_menu_on_left_click(spec.left_click == LeftClick::ShowMenu);
-    #[cfg(target_os = "macos")]
-    {
-        b = b.icon_as_template(spec.template);
-    }
     if let Some(png) = &spec.icon_png {
-        b = b.icon(Image::from_bytes(png).map_err(s)?.to_owned());
+        b = with_icon(
+            b,
+            Image::from_bytes(png).map_err(s)?.to_owned(),
+            spec.template,
+        );
     } else if let Some(icon) = app.default_window_icon() {
-        b = b.icon(icon.clone());
+        b = with_icon(b, icon.clone(), spec.template);
     }
     let main = main_label.to_owned();
     let left = spec.left_click;
@@ -418,14 +431,14 @@ pub fn install_with_options(
         .menu(&menu)
         .tooltip(&spec.tooltip)
         .show_menu_on_left_click(left == LeftClick::ShowMenu);
-    #[cfg(target_os = "macos")]
-    {
-        builder = builder.icon_as_template(spec.template);
-    }
     if let Some(png) = &spec.icon_png {
-        builder = builder.icon(Image::from_bytes(png).map_err(s)?.to_owned());
+        builder = with_icon(
+            builder,
+            Image::from_bytes(png).map_err(s)?.to_owned(),
+            spec.template,
+        );
     } else if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+        builder = with_icon(builder, icon.clone(), spec.template);
     }
     let icon = builder
         .on_menu_event(move |app, event| {

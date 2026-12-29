@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Dependency: `rusqlite` 0.41 -> 0.43, with fixes for use-after-free bugs. A consumer that names `rusqlite` types directly moves to 0.43 with this release.
+
 ## 0.3.0
 
 - Fixed: a loaded graph keeps only evidence relations in the closed vocabulary with bound provenance, as admission does. Not compiled.

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-search"
-version = "0.4.9"
+version = "0.4.10"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -19,7 +19,7 @@ workspace-grep = ["dep:ignore", "dep:regex", "dep:sha2"]
 filename-index = []
 
 [dependencies]
-rusqlite = { version = "0.41", default-features = false, optional = true }
+rusqlite = { version = "0.43", default-features = false, optional = true }
 ignore = { version = "=0.4.33", optional = true }
 regex = { version = "1.13.1", optional = true }
 sha2 = { version = "0.11", optional = true }
@@ -28,7 +28,7 @@ sha2 = { version = "0.11", optional = true }
 # The library leaves the SQLite backend to the application (`default-features = false` above). The test build links one itself, so
 # the crate's test build links on a host with no system SQLite (Windows: `LNK1181 sqlite3.lib`) and runs the same bundled version
 # everywhere. Dev-dependencies do not reach the published library's features.
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 tempfile = "3"
 
 [package.metadata.rightkit]

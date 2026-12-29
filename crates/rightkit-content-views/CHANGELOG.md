@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: needs tauri 2.13. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.
+
 ## 0.1.1
 
 - Fix, Windows: a parked view is not frozen while another view of the same `ProfileSlot` is visible, and one already frozen is woken (still hidden, muted and paused) before such a view opens or shows: freezing it stalled the shared renderer and left the visible page blank. It is frozen again once the last visible view of the slot is hidden or closed.

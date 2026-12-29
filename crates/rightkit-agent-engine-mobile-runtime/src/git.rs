@@ -625,6 +625,7 @@ fn clone_repo(request: &GitRequest, loopback: Option<&str>) -> Result<Value, Str
 
 fn status(repo: &Repository) -> Result<Value, String> {
     let mut options = git2::StatusOptions::new();
+    options.update_index(false);
     options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
@@ -653,7 +654,7 @@ fn status(repo: &Repository) -> Result<Value, String> {
         .branches(Some(BranchType::Local))
         .map_err(|error| format!("List branches: {error}"))?
         .filter_map(Result::ok)
-        .filter_map(|(branch, _)| branch.name().ok().flatten().map(str::to_owned))
+        .filter_map(|(branch, _)| branch.name().ok().map(str::to_owned))
         .collect::<Vec<_>>();
     let remote_url = repo
         .find_remote("origin")
@@ -683,6 +684,7 @@ const WORKTREE_DIFF_LIMIT: usize = 512 * 1024;
 
 fn diff(repo: &Repository) -> Result<Value, String> {
     let mut options = git2::DiffOptions::new();
+    options.update_index(false);
     options.include_untracked(true).recurse_untracked_dirs(true);
     // Against HEAD; a repository without a commit has only new files.
     let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
@@ -761,6 +763,7 @@ fn worktree_label(status: git2::Status) -> Option<&'static str> {
 
 fn has_changes(repo: &Repository) -> Result<bool, String> {
     let mut options = git2::StatusOptions::new();
+    options.update_index(false);
     options.include_untracked(true).recurse_untracked_dirs(true);
     let statuses = repo
         .statuses(Some(&mut options))
@@ -1234,7 +1237,6 @@ fn discover(repo: &Repository) -> Result<Value, String> {
         .map_err(|error| format!("List remotes: {error}"))?
         .iter()
         .flatten()
-        .flatten()
         .filter_map(|name| {
             repo.find_remote(name)
                 .ok()
@@ -1329,7 +1331,9 @@ fn discard(repo: &Repository, paths: Option<&[String]>) -> Result<Value, String>
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force();
     for path in &paths {
-        checkout.path(*path);
+        checkout
+            .path(*path)
+            .map_err(|error| format!("Discard: {error}"))?;
     }
     repo.checkout_index(None, Some(&mut checkout))
         .map_err(|error| format!("Discard: {error}"))?;
@@ -1897,6 +1901,7 @@ fn stash_create(repo: &mut Repository, request: &GitRequest) -> Result<Value, St
     let include_untracked = request.include_untracked.unwrap_or(false);
     if include_untracked {
         let mut options = git2::StatusOptions::new();
+        options.update_index(false);
         options.include_untracked(true).recurse_untracked_dirs(true);
         let runtime_state = repo
             .statuses(Some(&mut options))
@@ -2354,6 +2359,7 @@ struct HydratedFile {
 /// Put the pointer back in every hydrated file. The bytes stay in the LFS cache.
 fn dehydrate_lfs(repo: &Repository) -> Result<Vec<HydratedFile>, String> {
     let mut options = git2::StatusOptions::new();
+    options.update_index(false);
     let statuses = repo
         .statuses(Some(&mut options))
         .map_err(|error| format!("Read status: {error}"))?;
@@ -3242,7 +3248,7 @@ mod tests {
     fn discover_reports_identity_and_default_branch() {
         let directory = tempfile::tempdir().unwrap();
         let mut options = git2::RepositoryInitOptions::new();
-        options.initial_head("master");
+        options.initial_head("master").unwrap();
         let repo = Repository::init_opts(directory.path(), &options).unwrap();
         let sig = git2::Signature::now("Test", "test@test.com").unwrap();
         let tree_id = {
