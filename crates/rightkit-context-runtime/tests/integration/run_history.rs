@@ -38,7 +38,7 @@ fn sorted(rows: &[Row]) -> Vec<String> {
 #[test]
 fn shared_parity_cases_hold_read_stepwise_twice_and_rebuilt() {
     let cases: Value =
-        serde_json::from_str(include_str!("../../../rundb/parity/cases.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../rundb/parity/cases.json")).unwrap();
     let mut failures = Vec::new();
     for case in cases["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
