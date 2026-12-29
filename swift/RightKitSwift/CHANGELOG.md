@@ -1,7 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.17.0 - 2026-12-29
-
+- Fixed (`RightKitLauncher`): search by meaning no longer sends the titles of listed clipboard rows, private ones included, as names. Only sections that hold names are sent.
 - Fixed (`RightKitSystem`): the private IOHID thermal calls are looked up at run time, so a macOS without one of them no longer stops the app from starting. There are then no thermal readings, and `report` hears `hid_thermal.unavailable` with the missing name.
 - Fixed (`RightKitWindowControl`): `RightKitZoomButtonMaximizer` bounds each Accessibility call by what is left of its 120 ms, and reports a click that ran over (`report:`, else the system log). What a click does is unchanged.
 - Fixed (`RightKitRemoteDesktopHost`): the picture comes back after the Mac is unlocked. The bridge watches the console lock for the whole session, not only while capture runs. A session that starts on a locked Mac waits for the unlock. Secure keyboard entry is not forwarded: the protocol has no message for it. Not compiled for macOS.
