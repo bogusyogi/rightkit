@@ -45,10 +45,11 @@ import { crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets } from "./fe
 import { checkArgs, clippyArgs } from "./cargo-args.mjs";
 import { scanRustUnits } from "./crate-scan-workspaces.mjs";
 import { judgeUnit, mergeCounts, ResultScanner, TEST_COMMAND } from "./test-results.mjs";
+import { goOwners, selectGo } from "./go-owners.mjs";
 import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
-import { dependentChecks, gateBuildCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
+import { dependentChecks, gateBuildCommand, gateFetchCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
 import { changedConfigCrates, changedPnpmImporters, onlyNewFoldersExcluded, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -175,10 +176,10 @@ function unitPlan() {
 function selectPlan() {
   const config = readJson("ci/gate.config.json", {});
   const packages = npmPackages();
-  const known = { rust: rustMembers(config).map((m) => m.name), npm: packages.map((p) => p.dir), root: ROOT_SUITES.map((s) => s.id), swift: SWIFT_PACKAGES.map((s) => s.id) };
+  const known = { go: [...goOwners(fs.readFileSync(path.join(ROOT, ".gate.toml"), "utf8")).keys()], rust: rustMembers(config).map((m) => m.name), npm: packages.map((p) => p.dir), root: ROOT_SUITES.map((s) => s.id), swift: SWIFT_PACKAGES.map((s) => s.id) };
   let picked;
   try { picked = parseSelectTokens(SELECT, known); } catch (error) {
-    console.error(`gate: ${error.message}. Usage: --select "rust:<crate> rust-check:<crate> npm:<dir> root:<id> swift:<id>"`);
+    console.error(`gate: ${error.message}. Usage: --select "rust:<crate> rust-check:<crate> go:<workspace> npm:<dir> root:<id> swift:<id>"`);
     process.exit(2);
   }
   return { host: HOST, base: argOf("--base") ?? null, all: false, changedPaths: 0, config, packages, ...picked };
@@ -210,7 +211,13 @@ function plan() {
   }
   const all = wantsAll;
   const head = argOf("--head") ?? "HEAD"; // local preflight may name the verified working tree
-  const changedPaths = all ? [] : git("diff", "--name-only", "--diff-filter=ACDMRTUXB", base, head).stdout.split("\n").filter(Boolean);
+  // No rename folding: a move between owners must select both endpoints, including the deleted path.
+  const diff = all ? null : git("diff", "--name-only", "-z", "--no-renames", base, head);
+  if (diff && diff.status !== 0) throw new Error(`cannot compare ${base} with ${head}`);
+  const changedPaths = diff ? diff.stdout.split("\0").filter(Boolean) : [];
+  const current = goOwners(fs.readFileSync(path.join(ROOT, ".gate.toml"), "utf8"));
+  const old = changedPaths.includes(".gate.toml") ? git("show", `${base}:.gate.toml`) : null;
+  const previous = old ? goOwners(old.status === 0 ? old.stdout : "") : current;
   let configChanged = new Set();
   if (!all) {
     const previous = git("show", `${base}:ci/gate.config.json`);
@@ -233,6 +240,7 @@ function plan() {
   }
   return {
     host: HOST, base, all, changedPaths: changedPaths.length, config, packages,
+    go: all ? [...current.keys()].sort() : selectGo(current, previous, changedPaths),
     rust: selectRust({ changedPaths, members: rustMembers(config), dependents: crateDependents(), configChanged, all }),
     npm: selectNpm({ changedPaths, packages, all, lockImporters, workspaceCovered }),
     root: selectByPaths({ changedPaths, suites: ROOT_SUITES, all }),
@@ -460,12 +468,18 @@ async function gateBuildPerWorkspace(selection, consumers, applies) {
   for (const name of dependents) for (const args of dependentChecks(name, selection.config.rust?.[name])) await run(`rust:${name}`, "cargo", args, { cwd: crateCwd(name), timeoutMinutes: 30, env: assetEnv(selection, name) });
   const names = [...new Set(tested)].filter(applies).sort();
   const own = names.filter((name) => ownsWorkspace(name, ROOT));
-  if (names.length > own.length) {
+  const go = STEPS.has("test") ? selection.go ?? [] : [];
+  const workspaces = [...names.filter((name) => !ownsWorkspace(name, ROOT)), ...go].sort();
+  if (workspaces.length) {
     const gate = process.env.RK_GATE;
     const commit = git("rev-parse", "HEAD").stdout.trim();
-    const workspaces = names.filter((name) => !ownsWorkspace(name, ROOT));
     if (!gate) results.push({ unit: "gate:root", command: "gate build (RK_GATE is unset: the job must build the pinned gate first)", ok: false, code: 1, seconds: 0 });
-    else await run("gate:root", gate, ["build", ROOT, "--commit", commit, ...workspaces.flatMap((name) => ["--workspace", name])], { timeoutMinutes: 60, recordAs: gateBuildCommand(workspaces) });
+    else {
+      // Gate builds with GOPROXY off. A fresh runner must populate precisely these owners' module caches first.
+      const modules = [...go].sort();
+      if (modules.length && !await run("gate:go-fetch", gate, ["fetch", ROOT, "--commit", commit, ...modules.flatMap((name) => ["--workspace", name])], { recordAs: gateFetchCommand(modules) })) return;
+      await run("gate:root", gate, ["build", ROOT, "--commit", commit, ...workspaces.flatMap((name) => ["--workspace", name])], { timeoutMinutes: 60, recordAs: gateBuildCommand(workspaces) });
+    }
   }
   for (const name of own) await run(`rust:${name}`, "cargo", ["test", "--locked", "--release", "--no-fail-fast", "--", "--show-output"], { cwd: crateCwd(name), timeoutMinutes: 30, env: assetEnv(selection, name) });
   for (const name of [...names, ...dependents].sort()) {
@@ -476,7 +490,7 @@ async function gateBuildPerWorkspace(selection, consumers, applies) {
 }
 async function rustGate(selection, config, consumers = new Map()) {
   const { rust } = selection;
-  if (!rust.test.length && !rust.check.length) return;
+  if (!rust.test.length && !rust.check.length && !selection.go?.length) return;
   const applies = (name) => !(config.rust?.[name]?.os) || config.rust[name].os.includes(HOST);
   // Check the selected crates' locks first: a manifest edited without a build leaves its lock stale. The repair is
   // `cargo update --workspace` in the lock's workspace, and the one patch it produces (every changed Cargo.lock) is
@@ -802,7 +816,7 @@ if (process.env.GITHUB_ACTIONS !== "true") {
   console.error("RightKit compiles and tests only in GitHub Actions. Locally: node scripts/ci/gate.mjs --plan [--base <sha>]");
   process.exit(2);
 }
-console.log(`Selection: ${JSON.stringify({ base: selection.base, all: selection.all, rust: selection.rust, npm: selection.npm.test, root: selection.root, swift: selection.swift })}`);
+console.log(`Selection: ${JSON.stringify({ base: selection.base, all: selection.all, rust: selection.rust, go: selection.go, npm: selection.npm.test, root: selection.root, swift: selection.swift })}`);
 // Class A scans run once per CI run, in the hygiene job (step lock), before any compile or test work (class B).
 // ON by default in CI (rightkit#888, Astra policy C): there is no config switch. scansPassed starts false and is true only when
 // this job ran the `scans` step and every planned scan passed, or when the workflow's `needs:` handed this job the hygiene
