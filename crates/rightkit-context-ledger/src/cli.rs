@@ -9,4 +9,3 @@ use std::path::PathBuf;
 
 mod commands;
 pub use commands::{cortex_db_path, state_root};
-use std::time::{Duration, UNIX_EPOCH};

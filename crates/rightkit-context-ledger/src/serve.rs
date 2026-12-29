@@ -13,12 +13,6 @@
 //! endpoint's ops (`pull`, `push`, `blueprint`, `status`, `hook`) are answered in `service`.
 
 use rightkit_context_federation::deadline::Deadline;
-use rightkit_fs::digest::sha256_bytes;
-use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 /// Existing request-owned control passed into Push by the transport integrator.

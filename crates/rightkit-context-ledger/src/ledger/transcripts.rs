@@ -820,15 +820,15 @@ fn first_words(text: &str) -> String {
 }
 
 /// Arguments of `ingest_codex`.
-pub struct IngestCodexArgs<'a> {
-    pub conn: &'a Connection,
-    pub source: &'a Source,
-    pub file: &'a Listed,
-    pub prior: Option<&'a FileRow>,
-    pub denials: &'a Denials,
-    pub now: i64,
-    pub budget: &'a WorkBudget,
-    pub tally: &'a mut Tally,
+struct IngestCodexArgs<'a> {
+    conn: &'a Connection,
+    source: &'a Source,
+    file: &'a Listed,
+    prior: Option<&'a FileRow>,
+    denials: &'a Denials,
+    now: i64,
+    budget: &'a WorkBudget,
+    tally: &'a mut Tally,
 }
 
 // ---- Codex and Claude Code (one JSON object per line) ----
@@ -1070,15 +1070,15 @@ fn each_array_element(
 }
 
 /// Arguments of `ingest_chatgpt`.
-pub struct IngestChatgptArgs<'a> {
-    pub conn: &'a Connection,
-    pub source: &'a Source,
-    pub file: &'a Listed,
-    pub prior: Option<&'a FileRow>,
-    pub denials: &'a Denials,
-    pub now: i64,
-    pub budget: &'a WorkBudget,
-    pub tally: &'a mut Tally,
+struct IngestChatgptArgs<'a> {
+    conn: &'a Connection,
+    source: &'a Source,
+    file: &'a Listed,
+    prior: Option<&'a FileRow>,
+    denials: &'a Denials,
+    now: i64,
+    budget: &'a WorkBudget,
+    tally: &'a mut Tally,
 }
 
 fn ingest_chatgpt(args: IngestChatgptArgs<'_>) -> Result<bool, String> {
