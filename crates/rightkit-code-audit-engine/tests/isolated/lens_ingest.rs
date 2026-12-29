@@ -26,7 +26,7 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-use receipts::authenticate;
+use crate::receipts::authenticate;
 
 const KEY: &[u8] = b"lens-ingest-fixture-signing-key";
 const PROVIDER: &str = "reasoning.naming";

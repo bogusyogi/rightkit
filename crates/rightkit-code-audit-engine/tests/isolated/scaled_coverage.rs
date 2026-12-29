@@ -30,7 +30,7 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-use receipts::authenticate;
+use crate::receipts::authenticate;
 
 /// Plan keys and epoch keys are written under the state root; keep them out of the user's data
 /// folder.

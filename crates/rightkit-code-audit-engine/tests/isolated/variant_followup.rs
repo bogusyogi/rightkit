@@ -30,8 +30,8 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-use budget::record_budget_usage;
-use receipts::{authenticate, verify};
+use crate::budget::record_budget_usage;
+use crate::receipts::{authenticate, verify};
 
 const SCANNER_PROVIDER_ID: &str = "fixture.scanner";
 const DB_SOURCE: &str = "fn run(q: &str) {\n    db.execute(&format!(\"select {q}\"));\n}\n";

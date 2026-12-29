@@ -30,7 +30,7 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-use receipts::authenticate;
+use crate::receipts::authenticate;
 
 const KEY: &[u8] = b"reasoning-packets-fixture-signing-key";
 const RAW_PROVIDER: &str = "reasoning.performance";
