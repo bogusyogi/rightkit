@@ -93,6 +93,17 @@ final class RightKitLauncherSessionTests: XCTestCase {
         XCTAssertEqual(RightKitLauncherQuery.named("disk", in: ["Backup", "Media"], name: { $0 }, allOn: ["disk"]).items.count, 2)
     }
 
+    func testTheNamesSentWithAQueryHoldNoClipboardText() {
+        let rows = [
+            RightKitLauncherItem<Section>(id: "app", section: .apps, .init("Safari", nil, "")) {},
+            RightKitLauncherItem<Section>(id: "clip:a", section: .clipboard, .init("hunter2", nil, "")) {},
+            RightKitLauncherItem<Section>(id: "clip:b", section: .notes, .init("hunter3", nil, ""), clipID: "b") {},
+            RightKitLauncherItem<Section>(id: "word", section: .dictionary, .init("a definition", nil, "")) {},
+            RightKitLauncherItem<Section>(id: "ask", section: .assistant, .init("Ask", nil, "")) {},
+        ]
+        XCTAssertEqual(RightKitLauncherRelatedTexts.names(of: rows), ["Safari"])
+    }
+
     func testAConfirmationStaysUntilItRunsOrTheTextChanges() {
         let session = session()
         var ran = 0

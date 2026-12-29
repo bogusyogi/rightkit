@@ -24,8 +24,9 @@ use std::time::Instant;
 static PLATFORM_CONFIRMATION: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Select a clipboard receipt on Windows and a receipt plus editor readback on
-/// macOS. Call once during host setup, before the first delivery. Other hosts
+/// Windows paste accepts a receipt or an attributable change in the captured
+/// editor. Sending Return additionally requires the latter. macOS requires
+/// both. Call once during host setup, before the first delivery. Other hosts
 /// continue to accept the first supported evidence of a paste.
 /// For ordinary dictation paste with a retained target only, macOS and Windows permit an unreadable field when target checks
 /// pass (it could be a password field). Known secure fields remain blocked.
@@ -92,6 +93,65 @@ fn windows_paste_result(
     readback: bool,
 ) -> Result<(), CopyFallbackReason> {
     paste_outcome(true, receipt, true, !platform && readback)
+}
+
+// Bind proof to the delivery which took the pre-paste snapshot. The target
+// supplies the readback through its retained UIA identity, never by title.
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Copy)]
+struct WindowsConfirmation {
+    platform: bool,
+    baseline: bool,
+    submit: bool,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl WindowsConfirmation {
+    // Only a legacy terminal with an unknown outcome gets a new grace period.
+    // A successful UIA read cannot reset the platform clipboard deadline.
+    fn restore_deadline(
+        self,
+        posted: Instant,
+        now: Instant,
+        receipt_ms: u64,
+        legacy_grace_ms: u64,
+    ) -> Instant {
+        if self.platform {
+            posted + std::time::Duration::from_millis(receipt_ms)
+        } else {
+            now + std::time::Duration::from_millis(legacy_grace_ms)
+        }
+    }
+
+    fn initial_wait(self, receipt_ms: u64, poll_ms: u64) -> std::time::Duration {
+        windows_initial_wait(self.platform && !self.baseline, receipt_ms, poll_ms)
+    }
+
+    fn keep_polling(self, receipt: bool) -> bool {
+        if self.platform {
+            self.baseline && (self.submit || !receipt)
+        } else {
+            !receipt
+        }
+    }
+
+    fn finish(self, receipt: bool, readback: bool) -> Result<(), CopyFallbackReason> {
+        if self.platform && self.submit && !(self.baseline && readback) {
+            return Err(CopyFallbackReason::Other(
+                if self.baseline {
+                    "paste_readback_unconfirmed"
+                } else {
+                    "paste_readback_unavailable"
+                }
+                .into(),
+            ));
+        }
+        windows_paste_result(
+            self.platform && !self.baseline,
+            receipt,
+            self.baseline && readback,
+        )
+    }
 }
 
 /// Report what a fallback did to the clipboard (never any text).
@@ -1844,13 +1904,8 @@ pub fn insert_transcript_tracked(
     (host.mark_paste_issued)();
     steps.push(DeliveryTimingStep::new("paste_keystroke", 0));
 
-    // Ctrl+V is async. Race the two success signals against ONE deadline
-    // (receipt timeout, or the terminal budget): the WM_RENDERFORMAT receipt
-    // (the target requested the promised data) and, when a UIA baseline
-    // exists, attributable readback. Each 5 ms iteration checks the receipt
-    // (condition-variable wait, returns the instant it arrives) and then polls
-    // readback. Whichever lands first wins and ends the wait; readback never
-    // adds latency on top of a receipt wait.
+    // Ctrl+V is async. Race the post-dispatch receipt with readback of the
+    // original editor. Send must still see the insertion before Return.
     let receipt_started = Instant::now();
     let terminal_target = windows_terminal_target(
         target.process_name.as_deref(),
@@ -1876,21 +1931,36 @@ pub fn insert_transcript_tracked(
         host.config.readback_poll_ms
     };
     let mut empty_read_stop: Option<Instant> = None;
-    // In receipt mode wait once for the full receipt budget. A readback
-    // timeout or a missing terminal channel cannot shorten or satisfy it.
+    // A terminal without a baseline has only a receipt channel. Never spend
+    // the whole receipt budget before the first read of a readable editor.
     let platform = platform_confirmation();
-    let mut receipt = promised.wait_for_receipt(windows_initial_wait(
+    let check = WindowsConfirmation {
         platform,
+        baseline: readback_before.is_some(),
+        submit: send_enter,
+    };
+    let mut receipt = promised.wait_for_receipt(check.initial_wait(
         host.config.paste_receipt_timeout_ms,
         host.config.receipt_poll_ms,
     ));
     let mut readback_confirmed = false;
     let mut readback_polls = 0_u32;
+    let mut proof_deadline = race_deadline;
     loop {
-        if platform || receipt.observed() {
+        if !check.keep_polling(receipt.observed()) {
             break;
         }
-        let active_deadline = empty_read_stop.map_or(race_deadline, |stop| race_deadline.min(stop));
+        if receipt.observed() {
+            // The first receipt starts the existing settle budget. Repeated
+            // clipboard reads cannot extend it.
+            proof_deadline = proof_deadline
+                .min(Instant::now() + Duration::from_millis(host.config.enter_insertion_settle_ms));
+        }
+        let active_deadline =
+            empty_read_stop.map_or(proof_deadline, |stop| proof_deadline.min(stop));
+        if Instant::now() >= active_deadline {
+            break;
+        }
         if let Some(before) = readback_before.as_ref() {
             readback_polls = readback_polls.saturating_add(1);
             let poll_deadline =
@@ -1907,7 +1977,7 @@ pub fn insert_transcript_tracked(
             } else {
                 None
             };
-            empty_read_stop = if after.is_none() {
+            empty_read_stop = if !platform && after.is_none() {
                 empty_read_stop.or_else(|| {
                     Some(Instant::now() + Duration::from_millis(EMPTY_READBACK_GRACE_MS))
                 })
@@ -1921,20 +1991,28 @@ pub fn insert_transcript_tracked(
                 break;
             }
         }
-        let active_deadline = empty_read_stop.map_or(race_deadline, |stop| race_deadline.min(stop));
+        let active_deadline =
+            empty_read_stop.map_or(proof_deadline, |stop| proof_deadline.min(stop));
         if Instant::now() >= active_deadline {
             break;
         }
-        receipt = promised.wait_for_receipt(Duration::from_millis(host.config.receipt_poll_ms));
+        let slice = Duration::from_millis(host.config.receipt_poll_ms)
+            .min(active_deadline.saturating_duration_since(Instant::now()));
+        if receipt.observed() {
+            // wait_for_receipt would return immediately for an observed receipt.
+            std::thread::sleep(slice);
+            continue;
+        }
+        receipt = promised.wait_for_receipt(slice);
         if !receipt.observed() && receipt.ownership_lost {
             // wait_for_receipt returns at once after ownership loss; do not spin.
             std::thread::sleep(Duration::from_millis(host.config.receipt_poll_ms));
         }
     }
-    let race_winner = if receipt.observed() {
-        "receipt"
-    } else if readback_confirmed {
+    let race_winner = if readback_confirmed {
         "readback"
+    } else if receipt.observed() {
+        "receipt"
     } else {
         "none"
     };
@@ -1942,7 +2020,7 @@ pub fn insert_transcript_tracked(
     // quiet window below.
     let receipt = promised.receipt();
     steps.push(DeliveryTimingStep::new(
-        if race_winner == "receipt" {
+        if receipt.observed() {
             "paste_receipt_observed"
         } else {
             "paste_receipt_unobserved_readback_pending"
@@ -1955,7 +2033,7 @@ pub fn insert_transcript_tracked(
         &format!(
             "winner={} confirmed={} receipt_observed={} baseline_present={} polls={} elapsed_ms={}",
             race_winner,
-            if race_winner == "receipt" {
+            if readback_polls == 0 && receipt.observed() {
                 "skipped_receipt".to_string()
             } else {
                 readback_confirmed.to_string()
@@ -1969,7 +2047,7 @@ pub fn insert_transcript_tracked(
     // Windows has no key-event probe; the keystroke send itself is the
     // event evidence, so readback alone may confirm when no receipt came.
     let mut paste_unknown = false;
-    if let Err(reason) = windows_paste_result(platform, receipt.observed(), readback_confirmed) {
+    if let Err(reason) = check.finish(receipt.observed(), readback_confirmed) {
         let channel_lost =
             terminal_target && empty_read_stop.is_some_and(|stop| Instant::now() >= stop);
         if !platform && (no_confirm_channel || channel_lost) {
@@ -2013,7 +2091,7 @@ pub fn insert_transcript_tracked(
     // Paste succeeded (receipt or confirmed readback). Return is still gated
     // on a current, positively non-secure destination.
     let mut submit_failed = false;
-    if send_enter {
+    if check.submit {
         // A clipboard receipt proves the target read the clipboard, not that
         // the editor inserted it. Browser editors insert asynchronously, so an
         // Enter sent on the receipt alone can land before the text and be
@@ -2160,21 +2238,26 @@ pub fn insert_transcript_tracked(
     // the receipt-anchored quiet window (200 ms after the last receipt, capped
     // at 1 s) still precedes it. The next delivery waits for this thread.
     let receipt_seen = receipt.observed();
-    let await_late_receipt = paste_unknown;
+    let await_late_receipt = paste_unknown || (platform && !receipt_seen);
     restore_gate::mark_pending(generation);
     let restore_thread = std::thread::Builder::new()
         .name("delivery-clipboard-restore".to_string())
         .spawn(move || {
-            // Unknown terminal paste: restore only if a LATE receipt proves the
-            // terminal eventually read the transcript; otherwise leave it
-            // staged rather than hand the terminal the stale prior contents.
+            // Readback can win before the clipboard worker records a receipt.
+            // Leave the staged contents alone unless a receipt arrives.
             let mut receipt_seen = receipt_seen;
             if await_late_receipt && !receipt_seen {
-                let late_deadline = Instant::now() + Duration::from_millis(host.config.late_receipt_wait_ms);
-                while Instant::now() < late_deadline
-                    && !restore_gate::is_superseded(generation)
-                {
-                    let late = promised.wait_for_receipt(Duration::from_millis(host.config.late_receipt_poll_ms));
+                let late_deadline = check.restore_deadline(
+                    paste_started, Instant::now(), host.config.paste_receipt_timeout_ms,
+                    host.config.late_receipt_wait_ms,
+                );
+                while !restore_gate::is_superseded(generation) {
+                    let remaining = late_deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    let poll = Duration::from_millis(host.config.late_receipt_poll_ms).min(remaining);
+                    let late = promised.wait_for_receipt(poll);
                     if late.observed() {
                         receipt_seen = true;
                         break;
@@ -2186,7 +2269,7 @@ pub fn insert_transcript_tracked(
                 if !receipt_seen {
                     host.log(
                         "delivery_clipboard_restore_skipped",
-                        "reason=unknown_terminal_paste_no_late_receipt transcript_left_on_clipboard=true",
+                        "reason=no_late_receipt transcript_left_on_clipboard=true",
                     );
                     restore_gate::finish(generation);
                     return;
@@ -2431,6 +2514,127 @@ pub fn write_clipboard_text(_text: &str) -> Result<(), CopyFallbackReason> {
 #[cfg(test)]
 mod confirmation_tests {
     use super::*;
+
+    #[test]
+    fn editor_proof_does_not_restart_the_posted_clipboard_budget() {
+        use std::time::Duration;
+        let editor = WindowsConfirmation {
+            platform: true,
+            baseline: true,
+            submit: true,
+        };
+        let posted = Instant::now();
+        let deadline = posted + Duration::from_millis(1500);
+        for spent in [0, 401, 1499, 1501] {
+            let now = posted + Duration::from_millis(spent);
+            assert_eq!(editor.restore_deadline(posted, now, 1500, 5000), deadline);
+        }
+        let legacy = WindowsConfirmation {
+            platform: false,
+            baseline: false,
+            submit: false,
+        };
+        assert_eq!(
+            legacy.restore_deadline(posted, deadline, 1500, 5000),
+            deadline + Duration::from_secs(5)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn editor_must_show_the_new_command_content_before_send() {
+        use rightkit_automation::desktop::uia_worker::{Rules, TextProof};
+        use rightkit_transcript_library::delivery::{
+            insertion_attributable, terminal_grid_insertion_attributable,
+            web_area_editor_is_bindable,
+        };
+        let rules = Rules {
+            collapse_line_break_runs: rightkit_automation::desktop::collapse_line_break_runs,
+            insertion_attributable,
+            terminal_grid_insertion_attributable,
+            web_area_editor_is_bindable,
+        };
+        let document = |s: &str| TextProof {
+            value: Some(String::new()),
+            document: Some(s.into()),
+            terminal_rows: None,
+            terminal_scope_runtime_id: None,
+            terminal_scope_native_window_handle: None,
+        };
+        let before = document("Draft: ");
+        let send = WindowsConfirmation {
+            platform: true,
+            baseline: true,
+            submit: true,
+        };
+        let needle = "Testing 1, 2, 3.";
+        for value in ["Draft: ", "Draft: Testing", "Draft: other text"] {
+            let proof = before.confirms(&document(value), needle, &rules);
+            assert!(send.finish(true, proof).is_err());
+        }
+        let proof = before.confirms(&document("Draft: Testing 1, 2, 3."), needle, &rules);
+        assert!(send.finish(true, proof).is_ok());
+        assert!(send.finish(false, proof).is_ok());
+    }
+
+    #[test]
+    fn dell_readable_editor_can_prove_one_paste_without_a_render_receipt() {
+        let paste = WindowsConfirmation {
+            platform: true,
+            baseline: true,
+            submit: false,
+        };
+        assert_eq!(paste.initial_wait(1500, 5).as_millis(), 5);
+        assert!(paste.keep_polling(false));
+        assert!(paste.finish(false, true).is_ok());
+        assert!(paste.finish(false, false).is_err());
+        assert!(!paste.keep_polling(true));
+        assert!(paste.finish(true, false).is_ok());
+    }
+
+    #[test]
+    fn edge_send_waits_for_attributed_insertion_even_after_clipboard_read() {
+        let send = WindowsConfirmation {
+            platform: true,
+            baseline: true,
+            submit: true,
+        };
+        assert!(send.keep_polling(false));
+        assert!(send.keep_polling(true));
+        assert!(send.finish(true, false).is_err());
+        assert!(send.finish(false, false).is_err());
+        assert!(send.finish(true, true).is_ok());
+        assert!(send.finish(false, true).is_ok());
+        let blind = WindowsConfirmation {
+            baseline: false,
+            ..send
+        };
+        assert!(!blind.keep_polling(true));
+        assert!(blind.finish(true, false).is_err());
+        assert!(blind.finish(false, true).is_err());
+        assert!(blind.finish(true, true).is_err());
+    }
+
+    #[test]
+    fn terminal_and_legacy_paste_retain_their_receipt_contracts() {
+        let terminal = WindowsConfirmation {
+            platform: true,
+            baseline: false,
+            submit: false,
+        };
+        assert_eq!(terminal.initial_wait(1500, 5).as_millis(), 1500);
+        assert!(terminal.finish(true, false).is_ok());
+        assert!(terminal.finish(false, true).is_err());
+        let legacy = WindowsConfirmation {
+            platform: false,
+            baseline: true,
+            submit: false,
+        };
+        assert!(legacy.finish(false, true).is_ok());
+        assert!(legacy.finish(true, false).is_ok());
+        assert!(legacy.finish(false, false).is_err());
+        assert!(!legacy.keep_polling(true));
+    }
 
     #[test]
     fn platform_windows_waits_for_a_receipt_even_when_terminal_readback_is_missing() {

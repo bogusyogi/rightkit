@@ -188,6 +188,17 @@ extension RightKitLauncherItem {
     }
 }
 
+extension RightKitLauncherRelatedTexts {
+    /// The titles that go with a query. Only sections known to hold names: a clipboard row's title is what was
+    /// copied, private or not, and what a host's own section holds is not known here.
+    static func names<Kind: RightKitLauncherSections>(of rows: [RightKitLauncherItem<Kind>]) -> [String] {
+        let named: [Kind] = [
+            .open, .pinned, .apps, .running, .quicklinks, .snippets, .commands, .shortcuts, .files, .notes,
+        ]
+        return rows.filter { $0.clipID == nil && named.contains($0.section) }.map(\.title)
+    }
+}
+
 /// A clipboard entry that may be found by meaning, and the row that shows it.
 public struct RightKitLauncherRelatedClip<Row> {
     public let key: String
