@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -447,12 +446,11 @@ func TestRunRefusesBeforeAnythingStarts(t *testing.T) {
 			}
 		}},
 		"changed program": {says: "hashes to", change: func(t *testing.T, f fixture) {
-			files, err := filepath.Glob(filepath.Join(f.root, "bin", "made-up*"))
-			files = slices.DeleteFunc(files, func(file string) bool { return strings.Contains(file, "made-up-dev") })
-			if err != nil || len(files) != 1 {
-				t.Fatal(files, err)
+			name := "made-up"
+			if Platform() == "windows" {
+				name += ".exe"
 			}
-			if err := os.WriteFile(files[0], []byte("changed"), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(f.root, "bin", name), []byte("changed"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 		}},
