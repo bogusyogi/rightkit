@@ -86,7 +86,8 @@ pub const DENIED_VENDOR_SUBPROCESS_ENV_VARS: &[&str] = &[
 /// This is a defense against argv/shell injection through a hostile model string, not a live
 /// catalogue check — only conservative identifier characters are allowed (ASCII alphanumerics
 /// plus `. - _ : / @`), and leading/trailing whitespace or an empty string are rejected.
-pub(crate) fn validate_model_id(id: &str) -> Result<&str, String> {
+#[doc(hidden)]
+pub fn validate_model_id(id: &str) -> Result<&str, String> {
     let trimmed = id.trim();
     if trimmed.is_empty() {
         return Err("model id must not be empty".to_string());
