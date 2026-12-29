@@ -350,3 +350,124 @@ impl std::fmt::Debug for Activity {
         f.write_str("Activity")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn ack_starts_pending_and_notifies_clones() {
+        let ack = Ack::default();
+        let clone = ack.clone();
+        assert!(!ack.is_done());
+        assert!(!clone.is_done());
+        ack.done();
+        assert!(ack.is_done());
+        assert!(clone.is_done());
+        assert_eq!(format!("{ack:?}"), "Ack");
+    }
+
+    #[test]
+    fn shared_update_wakes_only_on_actual_condition_change() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_hook = Arc::clone(&wakes);
+        let shared = Shared::new(move || {
+            wakes_hook.fetch_add(1, Ordering::SeqCst);
+        });
+
+        shared.update(|c| c.locked = false);
+        assert_eq!(
+            wakes.load(Ordering::SeqCst),
+            0,
+            "no-op update must not wake"
+        );
+
+        shared.update(|c| c.locked = true);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+
+        shared.update(|c| c.locked = true);
+        assert_eq!(
+            wakes.load(Ordering::SeqCst),
+            1,
+            "idempotent update must not wake again"
+        );
+
+        shared.update(|c| {
+            c.on_battery = true;
+            c.saver = true;
+            c.display_off = true;
+        });
+        assert_eq!(wakes.load(Ordering::SeqCst), 2);
+        let cond = *shared
+            .conditions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(
+            cond,
+            Conditions {
+                saver: true,
+                on_battery: true,
+                display_off: true,
+                locked: true,
+            }
+        );
+    }
+
+    #[test]
+    fn shared_events_drain_in_fifo_order_and_suspending_catches_panicking_hook() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_hook = Arc::clone(&wakes);
+        let power = Power {
+            shared: Arc::new(Shared::new(move || {
+                wakes_hook.fetch_add(1, Ordering::SeqCst);
+            })),
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            _reader: None,
+        };
+
+        power.shared.push(Event::Locked);
+        power.shared.push(Event::SessionInactive);
+        power.shared.push(Event::SessionActive);
+        power.shared.push(Event::Unlocked);
+        assert_eq!(wakes.load(Ordering::SeqCst), 4);
+
+        let drained = power.events();
+        assert_eq!(drained.len(), 4);
+        assert!(matches!(drained[0], Event::Locked));
+        assert!(matches!(drained[1], Event::SessionInactive));
+        assert!(matches!(drained[2], Event::SessionActive));
+        assert!(matches!(drained[3], Event::Unlocked));
+        assert!(power.events().is_empty());
+
+        let hook_ran = Arc::new(AtomicUsize::new(0));
+        let hook_flag = Arc::clone(&hook_ran);
+        power.on_suspending(move || {
+            hook_flag.fetch_add(1, Ordering::SeqCst);
+            panic!("simulated hook failure");
+        });
+        assert!(power.take_suspended_at().is_none());
+        power.shared.begin_suspending();
+        assert_eq!(hook_ran.load(Ordering::SeqCst), 1);
+        assert!(power.take_suspended_at().is_some());
+        assert!(
+            power.take_suspended_at().is_none(),
+            "suspended_at is taken once"
+        );
+    }
+
+    #[test]
+    fn activity_and_power_spawn_are_cross_platform_safe() {
+        let activity = Activity::begin("regression-test");
+        assert_eq!(format!("{activity:?}"), "Activity");
+        drop(activity);
+
+        let power = Power::spawn(|| {});
+        let _ = power.conditions();
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            assert!(!power.is_reading());
+            assert_eq!(power.conditions(), Conditions::default());
+        }
+    }
+}
