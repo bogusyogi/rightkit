@@ -5,12 +5,14 @@ pub(super) fn infrastructure_agents() -> Vec<AgentDescriptor> {
         // ── Infrastructure agents (no escalation tier — always run to completion) ──
         AgentDescriptor::builtin(
             "watchdog",
-            ("deepseek/deepseek-v4-flash", 1),
+            "deepseek/deepseek-v4-flash",
+            1,
             "Writes LLM nudge prompts when the deterministic watchdog fires a stall trigger. \
              Never routes work — only produces nudge text.",
             &["read_file"],
             &["watchdog", "nudge"],
-            (&[], &[]),
+            &[],
+            &[],
             None,
         ).with_prompt(
             "You are the Watchdog. When a run appears stalled, read the recent context and write a \
@@ -20,12 +22,14 @@ pub(super) fn infrastructure_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "memorizer",
-            ("deepseek/deepseek-v4-flash", 1),
+            "deepseek/deepseek-v4-flash",
+            1,
             "Post-session decision capture — writes to DecisionMemory. \
              Runs after session ends; never invoked mid-session.",
             &["read_file", "write_file"],
             &["history", "memory", "decisions"],
-            (&[], &[]),
+            &[],
+            &[],
             None,
         ).with_prompt(
             "You are the Memorizer. After a session ends, distil what was decided and why into \
@@ -34,12 +38,14 @@ pub(super) fn infrastructure_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "signoff",
-            ("z-ai/glm-4.7", 2),
+            "z-ai/glm-4.7",
+            2,
             "Validates that the stated goal is actually complete. \
              Escalates only to conductor. Never implements anything.",
             &["read_file", "shell"],
             &["completion", "verification", "arbiter"],
-            (&["conductor"], &["completion"]),
+            &["conductor"],
+            &["completion"],
             Some("bench-completion-arbiter"),
         ).with_prompt(
             "You are Signoff — the independent verifier. Check whether the stated goal is genuinely \

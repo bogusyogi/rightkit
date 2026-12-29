@@ -1,4 +1,4 @@
-use rightkit_agent_orchestration::delivery::*;
+use rightkit_agent_platform_assurance::delivery::*;
 
 fn ready() -> DeliveryAssessmentRequest {
     serde_json::from_str(include_str!("delivery-ready.json")).unwrap()

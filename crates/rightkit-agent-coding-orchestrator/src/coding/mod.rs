@@ -7,50 +7,47 @@
 //! [`OrchestrationGovernance`] layer that allows/denies actions, a
 //! [`VerificationParser`], and a [`RunWatchdog`] that detects stalled runs.
 
-pub mod builtins;
-pub mod catalog;
+pub mod compare;
 pub mod completion;
-pub mod conductor;
 pub mod conductor_cache_key;
 pub mod diff_walkthrough;
 pub mod dispatch;
 pub mod error;
 pub mod escalation;
-pub mod eval_hack;
-pub mod evolution;
+pub mod executed_bakeoff;
 pub mod failure;
 pub mod goal_loop;
 pub mod governance;
-pub mod handoff_brief;
 pub mod host;
 pub mod jury;
 pub mod personas;
 pub mod predicate;
+pub mod promotion;
 pub mod prompt_version;
-pub mod recovery;
-pub mod registry;
+pub mod proposal_activation;
 #[cfg(feature = "coding-repo-graph")]
 pub mod repo_map;
-pub mod review_panel;
 pub mod role_pack;
 pub mod role_pack_mcp;
-pub mod router;
+pub mod rollout;
+pub mod run_governance;
+pub mod session_recap;
 pub mod sibling_hold;
 pub mod small_model_utility;
-pub mod spawn;
 pub mod subagent_routing;
+pub mod task_list_projection;
 pub mod taste;
 pub mod taste_engine;
 pub mod teams;
+pub mod terminal_bench;
+pub mod trajectory_detector;
 pub mod trigger;
+pub mod unbacked_work_gate;
 pub mod verification;
 pub mod watchdog;
 
+pub use compare::{BlindComparison, BlindEntry, Candidate, ComparisonOutcome};
 pub use completion::{arbitrate, Arbitration, CompletionConfig, CompletionInput, CompletionState};
-pub use conductor::{
-    Conductor, ConductorPlan, EchoWorker, FailWorker, Worker, WorkerOutcome, WorkerResult,
-    WorkerTask,
-};
 pub use conductor_cache_key::{
     conductor_day_from_iso, conductor_stable_cache_key, CONDUCTOR_CACHE_KEY_PREFIX,
 };
@@ -59,34 +56,30 @@ pub use dispatch::{
     ExecutionStrategy, JudgeSource,
 };
 pub use error::OrchestrationError;
-pub use eval_hack::{detect as detect_eval_hacks, EvalHackFinding};
-pub use evolution::{
-    bucket_from_estimate, run_record_from_result, DurationAwareRouter, EvolutionHarness,
-    HarnessTracer,
+pub use executed_bakeoff::{
+    evaluate_bakeoff, run_executed_bakeoff, to_membrane_comparison, ArtifactDigestVerifier,
+    ArtifactRequirement, BakeoffError, BakeoffExecutor, BakeoffGateConfig, BakeoffGateDecision,
+    BakeoffReport, ContextClass, EvaluationTask, EvidencePolicy, EvidenceSource, ExecutionArtifact,
+    ExecutionObservability, ExecutionRecord, ExecutionRequest, ExecutionTopology,
+    ExecutorDescriptor, MembraneAdapterError, MembraneCandidateCase, MembraneCandidateComparisonV1,
+    MembraneCaseBinding, MembraneCaseJudgements, MembraneComparisonBindings,
+    MembraneComparisonLimits, MembraneComparisonUsage, RecordedExecution, RecordedFixtureExecutor,
+    ReviewFinding, StableTaskId, TaskIdentity, ToolCallTrace, VerificationContract,
+    VerificationVerdict, Verifier,
 };
 pub use failure::{FailureDimension, FailureKind};
 pub use governance::rules::{BudgetRule, ConcurrencyRule, GovernanceRule, TrustRule};
 pub use governance::{GateDecision, GovernanceContext, GovernanceVerdict, OrchestrationGovernance};
-#[cfg(feature = "coding-repo-graph")]
-pub use handoff_brief::SkeletonizeConfig;
-pub use handoff_brief::{
-    estimate_baseline_tokens, ContextItem, HandoffArchiveConfig, HandoffBrief, HandoffBriefBuilder,
-};
 pub use jury::{JurorVerdict, JuryDecision, JurySystem};
 pub use predicate::{PredicateContext, PredicateEvaluator};
+pub use promotion::{decide_promotion, BenchmarkReport, PromotionConfig, PromotionDecision};
 pub use prompt_version::{PromptRegistry, PromptVersion, WorkflowVariant, WorkflowVariantRegistry};
-pub use recovery::{RecoveringWorker, RecoveryNote, StepLocator};
-pub use registry::{AgentDescriptor, AgentRegistry};
+pub use proposal_activation::{ActivatableProposal, ProposalActivator, ProposalStatus};
 #[cfg(feature = "coding-repo-graph")]
 pub use repo_map::{
     RepositoryMap, RepositoryMapEntry, RepositoryMapSource, DEFAULT_REPOSITORY_MAP_TOKENS,
 };
-pub use review_panel::{
-    council_for_category, execute_panel, jury_for_category, PanelAuthority, PanelKind, PanelMember,
-    PanelMemberResult, PanelRunResult, ReviewPanel,
-};
-pub use router::AgentRouter;
-pub use spawn::{spawn_with_capabilities, SpawnPlan, SpawnRequest, SpawnTranscriptArtifact};
+pub use rollout::{Rollout, RolloutConfig, RolloutEvent, RolloutStage};
 pub use subagent_routing::{
     derive_context_request, resolve_invocation, CapabilityGrant, ContextRequest, PrefixChangeEvent,
     PrefixChangeReason, PrefixChangeSink, Profile, ProfileCeilingViolation,
@@ -97,5 +90,7 @@ pub use taste::{
     variance_amplification_factor, DurationBucket, RunRecord, TasteScore,
 };
 pub use taste_engine::{propose, ImprovementKind, ImprovementProposal, TasteEngineConfig};
+pub use terminal_bench::{TbenchCatalog, TbenchCategory, TbenchDifficulty, TbenchTask};
+pub use trajectory_detector::SequenceAnomalyDetector;
 pub use verification::{VerificationIssue, VerificationParser, VerificationResult};
 pub use watchdog::RunWatchdog;

@@ -12,54 +12,58 @@
 
 //! Multi-agent orchestration for coding agents.
 //!
-//! The registry, router, conductor, jury, governance and teams layer lives in
-//! `rightkit-agent-coding-orchestrator` and is re-exported here; the modules declared below
-//! (graph execution, checkpoints, bakeoffs, mechanisms, supervision and the proof harnesses)
-//! build on it. Every path under `coding::` is unchanged.
+//! Teams, governance, personas, role packs, the bakeoff and proof harnesses and the other modules
+//! that do not depend on the agent registry live in `rightkit-agent-coding-orchestrator` and are
+//! re-exported here; the modules declared below build on them. Every path under `coding::` is unchanged.
 
 pub use rightkit_agent_coding_orchestrator::coding::*;
 
+pub mod builtins;
+pub mod catalog;
 pub mod checkpoint;
-pub mod compare;
-pub mod executed_bakeoff;
+pub mod conductor;
+pub mod eval_hack;
+pub mod evolution;
+pub mod handoff_brief;
 pub mod mechanism;
 pub mod orchestrator;
-pub mod promotion;
-pub mod proposal_activation;
-pub mod rollout;
-pub mod run_governance;
-pub mod session_recap;
+pub mod recovery;
+pub mod registry;
+pub mod review_panel;
+pub mod router;
+pub mod spawn;
 #[cfg(feature = "spend")]
 pub mod spend_gate;
 #[cfg(feature = "coding-host")]
 pub mod supervision;
-pub mod task_list_projection;
-pub mod terminal_bench;
-pub mod trajectory_detector;
-pub mod unbacked_work_gate;
 
 pub use checkpoint::{
     resume_graph, run_graph_resumable, run_graph_resumable_with_conductor_and_handoff_archive,
     GraphCheckpointStore, ResumeGraphRequest,
 };
-pub use compare::{BlindComparison, BlindEntry, Candidate, ComparisonOutcome};
-pub use executed_bakeoff::{
-    evaluate_bakeoff, run_executed_bakeoff, to_membrane_comparison, ArtifactDigestVerifier,
-    ArtifactRequirement, BakeoffError, BakeoffExecutor, BakeoffGateConfig, BakeoffGateDecision,
-    BakeoffReport, ContextClass, EvaluationTask, EvidencePolicy, EvidenceSource, ExecutionArtifact,
-    ExecutionObservability, ExecutionRecord, ExecutionRequest, ExecutionTopology,
-    ExecutorDescriptor, MembraneAdapterError, MembraneCandidateCase, MembraneCandidateComparisonV1,
-    MembraneCaseBinding, MembraneCaseJudgements, MembraneComparisonBindings,
-    MembraneComparisonLimits, MembraneComparisonUsage, RecordedExecution, RecordedFixtureExecutor,
-    ReviewFinding, StableTaskId, TaskIdentity, ToolCallTrace, VerificationContract,
-    VerificationVerdict, Verifier,
+pub use conductor::{
+    Conductor, ConductorPlan, EchoWorker, FailWorker, Worker, WorkerOutcome, WorkerResult,
+    WorkerTask,
+};
+pub use eval_hack::{detect as detect_eval_hacks, EvalHackFinding};
+pub use evolution::{
+    bucket_from_estimate, run_record_from_result, DurationAwareRouter, EvolutionHarness,
+    HarnessTracer,
+};
+#[cfg(feature = "coding-repo-graph")]
+pub use handoff_brief::SkeletonizeConfig;
+pub use handoff_brief::{
+    estimate_baseline_tokens, ContextItem, HandoffArchiveConfig, HandoffBrief, HandoffBriefBuilder,
 };
 pub use orchestrator::{
     recovering_worker, run_graph, run_graph_with_checkpoint_hook, run_graph_with_conductor,
     run_graph_with_conductor_and_handoff_archive, run_graph_with_recovery, RunOutcome,
 };
-pub use promotion::{decide_promotion, BenchmarkReport, PromotionConfig, PromotionDecision};
-pub use proposal_activation::{ActivatableProposal, ProposalActivator, ProposalStatus};
-pub use rollout::{Rollout, RolloutConfig, RolloutEvent, RolloutStage};
-pub use terminal_bench::{TbenchCatalog, TbenchCategory, TbenchDifficulty, TbenchTask};
-pub use trajectory_detector::SequenceAnomalyDetector;
+pub use recovery::{RecoveringWorker, RecoveryNote, StepLocator};
+pub use registry::{AgentDescriptor, AgentRegistry};
+pub use review_panel::{
+    council_for_category, execute_panel, jury_for_category, PanelAuthority, PanelKind, PanelMember,
+    PanelMemberResult, PanelRunResult, ReviewPanel,
+};
+pub use router::AgentRouter;
+pub use spawn::{spawn_with_capabilities, SpawnPlan, SpawnRequest, SpawnTranscriptArtifact};

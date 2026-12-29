@@ -1,4 +1,4 @@
-mod l3_inventory_basic;
+mod delivery;
 mod l4_platform_distribution;
 mod l4_platform_platform;
 mod p5_core_denominators_and_exit;
@@ -9,3 +9,4 @@ mod p5c_smoke;
 mod p5d_kernel;
 mod p6_inventory_artifacts;
 mod role_host_binding;
+mod workplan_validation;

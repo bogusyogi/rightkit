@@ -365,7 +365,6 @@ async fn execute_and_score(
         &record,
         &verdict,
         latency,
-        verified_completion,
     );
     let execution_receipt = digest_fields(receipt_fields.iter().map(String::as_str));
     let failure_type = if verified_completion {
@@ -475,8 +474,8 @@ fn public_execution_receipt_fields(
     record: &ExecutionRecord,
     verdict: &VerificationVerdict,
     latency: u64,
-    verified_completion: bool,
 ) -> Vec<String> {
+    let verified_completion = record.execution_failure.is_none() && verdict.passed;
     let descriptor = executor.descriptor();
     let mut fields: Vec<String> = vec![
         "coderight.executed-bakeoff-execution-receipt.v1",

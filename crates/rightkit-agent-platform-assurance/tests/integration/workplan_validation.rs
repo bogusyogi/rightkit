@@ -1,4 +1,4 @@
-use rightkit_agent_orchestration::workplan::{
+use rightkit_agent_platform_assurance::workplan::{
     parse_work_plan_json, validate_work_plan, CompletionEvidence, EvidenceAssurance,
     EvidenceOutcome, WorkPlan, WorkPlanReasonCode as Code, WorkUnit, WorkUnitAccess,
     WorkUnitStatus, WriteScopeKind, MAX_WORK_PLAN_BYTES, MAX_WORK_UNITS,

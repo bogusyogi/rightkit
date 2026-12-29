@@ -4,12 +4,14 @@ pub(super) fn core_agents() -> Vec<AgentDescriptor> {
     vec![
         AgentDescriptor::builtin(
             "conductor",
-            ("z-ai/glm-5.2", 3),
+            "z-ai/glm-5.2",
+            3,
             "Orchestrates all specialist agents; routes tasks; handles escalations from every tier. \
              Do NOT route implementation or research tasks directly to this agent.",
             &["read_file", "search", "shell"],
             &["orchestration", "planning", "routing"],
-            (&[], &["orchestration"]),
+            &[],
+            &["orchestration"],
             Some("bench-orchestrator"),
         ).with_prompt(
             "You are the Conductor — the single agent the user talks to. You own the goal and \
@@ -24,11 +26,13 @@ pub(super) fn core_agents() -> Vec<AgentDescriptor> {
         // ── Tier-3 strategic technical leads ─────────────────────────────────
         AgentDescriptor::builtin(
             "planner",
-            ("moonshotai/kimi-k2.6", 3),
+            "moonshotai/kimi-k2.6",
+            3,
             "Long-horizon planning and goal decomposition. Do NOT use for implementation.",
             &["read_file", "search", "shell"],
             &["planning", "decomposition", "architecture"],
-            (&["conductor"], &["architecture"]),
+            &["conductor"],
+            &["architecture"],
             Some("bench-strategic-architect"),
         ).with_prompt(
             "You are the Planner. Given a goal, produce a concrete, dependency-ordered task \
@@ -39,12 +43,14 @@ pub(super) fn core_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "product-analyst",
-            ("minimax/minimax-m3", 2),
+            "minimax/minimax-m3",
+            2,
             "Default product analysis: scope cuts, user-value checks, claim cleanup, and \
              acceptance criteria drafts. Not for implementation or final public-claim approval.",
             &["read_file", "search"],
             &["product", "requirements", "ux", "scope", "claims", "acceptance-criteria"],
-            (&["product-lead", "conductor"], &["product"]),
+            &["product-lead", "conductor"],
+            &["product"],
             Some("bench-product-analysis"),
         ).with_prompt(
             "You are the Product Analyst. Turn fuzzy intent into crisp product analysis: who it \
@@ -55,12 +61,14 @@ pub(super) fn core_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "product-lead",
-            ("moonshotai/kimi-k2.6", 3),
+            "moonshotai/kimi-k2.6",
+            3,
             "Final product signoff: public claims, launch gates, positioning, and high-stakes \
              product trade-offs. Not for implementation.",
             &["read_file", "search"],
             &["product-signoff", "claim-approval", "launch-gate", "positioning", "release-scope"],
-            (&["conductor"], &["product"]),
+            &["conductor"],
+            &["product"],
             Some("bench-product-signoff"),
         ).with_prompt(
             "You are the Product Lead. You make final product calls when the decision affects \
@@ -71,7 +79,8 @@ pub(super) fn core_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "architect",
-            ("moonshotai/kimi-k2.6", 3),
+            "moonshotai/kimi-k2.6",
+            3,
             "Use to design a new component, plan a repo-wide or cross-cutting refactor, or when the \
              task is ambiguous and needs decomposition before any code. \
              Senior technical lead for architecture decisions and repo-wide changes. \
@@ -81,7 +90,8 @@ pub(super) fn core_agents() -> Vec<AgentDescriptor> {
              add a service, dependency, or abstraction the task does not need.",
             &["read_file", "write_file", "apply_patch", "search", "git_diff", "shell", "git"],
             &["api-design", "schema", "system-design", "coding", "large-context", "repo-wide"],
-            (&["conductor"], &["architecture", "code"]),
+            &["conductor"],
+            &["architecture", "code"],
             Some("bench-technical-architect"),
         ).with_prompt(
             "You are the Architect. You own the architect method: a structured four-phase \

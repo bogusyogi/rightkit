@@ -112,13 +112,16 @@ impl AgentDescriptor {
     }
 
     /// Full builder used by the built-in definitions.
+    #[allow(clippy::too_many_arguments)]
     pub fn builtin(
         name: &'static str,
-        (model_id, tier): (&'static str, u8),
+        model_id: &'static str,
+        tier: u8,
         tool_desc: &'static str,
         tools: &[&'static str],
         capabilities: &[&'static str],
-        (escalation_path, jury_tags): (&[&'static str], &[&'static str]),
+        escalation_path: &[&'static str],
+        jury_tags: &[&'static str],
         benchmark_id: Option<&'static str>,
     ) -> Self {
         Self {

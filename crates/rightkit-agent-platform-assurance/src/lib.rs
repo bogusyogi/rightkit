@@ -8,8 +8,10 @@ pub(crate) fn hex_digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+pub mod delivery;
 pub mod l3_inventory;
 pub mod l4_platform;
 pub mod p5_core;
 pub mod p6_inventory;
 pub mod p7_host;
+pub mod workplan;

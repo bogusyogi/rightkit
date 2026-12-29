@@ -18,7 +18,6 @@
 //! this port takes evidence already collected as a `projection` value.
 
 pub mod binding;
-pub mod components;
 pub mod error;
 pub mod external_systems;
 pub mod journeys;

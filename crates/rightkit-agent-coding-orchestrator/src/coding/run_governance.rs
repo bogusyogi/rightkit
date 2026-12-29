@@ -132,12 +132,10 @@ pub enum UnbackedVerdict {
     Backed,
     Unbacked {
         attempts: u32,
-        #[allow(dead_code)]
         unbacked_tasks: Vec<String>,
     },
     Refused {
         reason: String,
-        #[allow(dead_code)]
         refused_tasks: Vec<String>,
     },
 }

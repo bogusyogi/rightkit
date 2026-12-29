@@ -4,15 +4,15 @@
 pub mod budget;
 #[cfg(feature = "coding-core")]
 pub mod coding;
-pub mod delivery;
+pub use rightkit_agent_platform_assurance::delivery;
 pub mod engine;
 pub mod error;
 pub mod escalation;
 pub mod grant;
-pub use rightkit_agent_platform_assurance::l3_inventory;
+pub mod l3_inventory;
 pub use rightkit_agent_platform_assurance::l4_platform;
 pub use rightkit_agent_platform_assurance::p5_core;
-pub use rightkit_agent_platform_assurance::p7_host;
+pub mod p7_host;
 pub mod plan;
 pub mod profile;
 pub mod route;
@@ -42,4 +42,4 @@ pub use task::{validate_task, ContextRequest};
 // LEG-026 owns validation.rs; this declaration is intentionally reserved.
 pub use rightkit_agent_platform_assurance::p6_inventory;
 pub mod validation;
-pub mod workplan;
+pub use rightkit_agent_platform_assurance::workplan;

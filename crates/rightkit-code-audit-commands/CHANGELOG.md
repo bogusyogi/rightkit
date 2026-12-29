@@ -1,9 +1,5 @@
 # Changelog
 
-## 0.4.1
-
-- Requires `rightkit-evidence-application` 0.5. Not compiled.
-
 ## 0.4.0
 
 - Breaking for dependents: needs `rightkit-evidence-application` 0.4, `rightkit-evidence-commands` 0.4, and types of at least one of them are in the public API.

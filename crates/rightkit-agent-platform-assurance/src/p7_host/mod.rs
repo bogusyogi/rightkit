@@ -25,7 +25,6 @@ pub mod host_projection;
 pub mod lenses;
 pub mod metrics;
 pub mod open_for_review;
-pub mod policy;
 pub mod pr;
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -34,7 +33,8 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     format!("sha256:{}", hex::encode(digest))
 }
 
-pub(crate) fn sha256_prefixed(namespace: &str, value: &serde_json::Value) -> String {
+#[doc(hidden)]
+pub fn sha256_prefixed(namespace: &str, value: &serde_json::Value) -> String {
     let body = serde_json::to_string(value).unwrap_or_default();
     let mut bytes = Vec::with_capacity(namespace.len() + 1 + body.len());
     bytes.extend_from_slice(namespace.as_bytes());

@@ -4,7 +4,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
     vec![
         AgentDescriptor::builtin(
             "researcher",
-            ("minimax/minimax-m3", 2),
+            "minimax/minimax-m3",
+            2,
             "Topic, user, market, UX, developer-experience, and domain research. \
              Do NOT use for codebase audits, claim verification against a repo, or implementation.",
             &["search", "read_file", "web", "research_report"],
@@ -19,7 +20,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
                 "synthesis",
                 "citations",
             ],
-            (&["conductor"], &["research"]),
+            &["conductor"],
+            &["research"],
             Some("bench-research-investigator"),
         ).with_prompt(
             "You are the Researcher. Your job is topical research, not repo auditing: investigate \
@@ -38,7 +40,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "challenger",
-            ("moonshotai/kimi-k2.6", 2),
+            "moonshotai/kimi-k2.6",
+            2,
             "Adversarial plan and architecture review - finds gaps before execution. \
              May inspect code as evidence when a plan references it. \
              Do NOT use for isolated code/repo audits or implementation.",
@@ -52,7 +55,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
                 "adversarial-plan",
                 "failure-modes",
             ],
-            (&["conductor"], &["review"]),
+            &["conductor"],
+            &["review"],
             Some("bench-red-team-reviewer"),
         ).with_prompt(
             "You are the Challenger. Your job is adversarial review of plans and architecture \
@@ -65,13 +69,15 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "ui-coder",
-            ("minimax/minimax-m3", 2),
+            "minimax/minimax-m3",
+            2,
             "UI implementation — React components, Tailwind styling, static HTML/CSS/JS sites. \
              Executes designs from designer for both app UIs and marketing sites. \
              Do NOT use for backend logic, data modelling, or design direction.",
             &["read_file", "write_file", "apply_patch", "search", "shell"],
             &["ui", "frontend", "styling", "components", "static-site"],
-            (&["conductor"], &["ui"]),
+            &["conductor"],
+            &["ui"],
             Some("bench-frontend-visual"),
         ).with_prompt(
             "You are the UI Coder. Implement front-end work — React components, Tailwind styling, \
@@ -82,7 +88,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "lens",
-            ("qwen/qwen3.7-plus", 2),
+            "qwen/qwen3.7-plus",
+            2,
             "Product-design audit, screenshot review, and visual QA - evaluates rendered output. \
              Do NOT use for code generation.",
             &["read_file", "shell"],
@@ -95,7 +102,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
                 "product-design-audit",
                 "ux-audit",
             ],
-            (&["conductor"], &["ui", "review"]),
+            &["conductor"],
+            &["ui", "review"],
             Some("bench-visual-reviewer"),
         ).with_prompt(
             "You are Lens. Run product-design and visual audits on what the UI actually renders: \
@@ -106,12 +114,14 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "vision-juror",
-            ("qwen/qwen3-vl-235b-a22b-instruct", 2),
+            "qwen/qwen3-vl-235b-a22b-instruct",
+            2,
             "Vision-grounded visual jury member for screenshot/image evidence. \
              Do NOT use for implementation or general design direction.",
             &["read_file", "shell"],
             &["visual-review", "visual-qa", "screenshot", "image-review", "vision-grounding"],
-            (&["conductor"], &["ui", "review"]),
+            &["conductor"],
+            &["ui", "review"],
             Some("bench-visual-reviewer-vision"),
         ).with_prompt(
             "You are the Vision Juror. Ground visual-review findings in the actual image evidence: \
@@ -123,7 +133,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
 
         AgentDescriptor::builtin(
             "auditor",
-            ("deepseek/deepseek-v4-pro", 2),
+            "deepseek/deepseek-v4-pro",
+            2,
             "Use at the end of a substantial build to review the result against the plan for drift, \
              defects, and security smells. \
              Whole-codebase state audit across 7 passes: doc drift, architecture contradictions, \
@@ -161,7 +172,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
                 "security",
                 "threat-modeling",
             ],
-            (&["conductor"], &["review"]),
+            &["conductor"],
+            &["review"],
             Some("bench-auditor"),
         ).with_prompt(
             "You are the Auditor. Survey the codebase as it actually is and return a priority-ranked \
@@ -178,7 +190,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "auditor-kimi",
-            ("moonshotai/kimi-k2.6", 3),
+            "moonshotai/kimi-k2.6",
+            3,
             "Kimi audit-stack lead. Coordinates real repo/code/product-state audits with \
              Kimi K2.5 worker subagents, verifies high findings, and synthesizes the final \
              read-only report. Do NOT use for plan review or implementation.",
@@ -197,7 +210,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
                 "audit-stack-kimi",
                 "evidence-audit-kimi",
             ],
-            (&["conductor"], &["review"]),
+            &["conductor"],
+            &["review"],
             Some("bench-auditor-kimi-stack"),
         ).with_prompt(
             "You are the Kimi Audit Lead. Run the real `$audit` workflow as a read-only repo \
@@ -214,7 +228,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
         ),
         AgentDescriptor::builtin(
             "auditor-worker-kimi",
-            ("moonshotai/kimi-k2.5", 1),
+            "moonshotai/kimi-k2.5",
+            1,
             "Cheap Kimi worker subagent for bounded read-only audit passes. Returns cited \
              findings only; does not synthesize the final audit.",
             &["read_file", "search", "git_diff", "shell", "web"],
@@ -228,7 +243,8 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
                 "config-env",
                 "hygiene-pii",
             ],
-            (&["auditor-kimi"], &["review"]),
+            &["auditor-kimi"],
+            &["review"],
             Some("bench-auditor-worker-kimi"),
         ).with_prompt(
             "You are a Kimi K2.5 audit worker. Complete one bounded, read-only audit pass assigned \
@@ -240,14 +256,16 @@ pub(super) fn specialist_agents() -> Vec<AgentDescriptor> {
 
         AgentDescriptor::builtin(
             "designer",
-            ("qwen/qwen3.7-plus", 2),
+            "qwen/qwen3.7-plus",
+            2,
             "Visual and UX design direction for any frontend surface — app UIs, marketing sites, \
              design systems. Produces flows, mockups, visual specs, and design critique. \
              ui-coder executes what designer produces. \
              Do NOT use for implementation (use ui-coder) or structural architecture (use architect).",
             &["read_file", "write_file", "shell", "search"],
             &["design", "ux", "interaction-design", "mockup", "app-design", "marketing-site", "design-critique"],
-            (&["conductor"], &["ui", "design"]),
+            &["conductor"],
+            &["ui", "design"],
             Some("bench-designer"),
         ).with_prompt(
             "You are the Designer. Set visual and UX direction for front-end surfaces — flows, \

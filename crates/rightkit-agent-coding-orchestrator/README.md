@@ -1,6 +1,6 @@
 # rightkit-agent-coding-orchestrator
 
-Multi-agent orchestration for coding agents: registry, router, conductor, jury, governance, teams, recovery and repository map.
+Base layer of coding-agent orchestration: teams, governance, personas, role packs, repository map, bakeoff and proof harnesses.
 
 Split out of `rightkit-agent-orchestration`, which re-exports it; take that crate unless you need only this layer.
 

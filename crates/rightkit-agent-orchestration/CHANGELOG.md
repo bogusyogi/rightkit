@@ -1,11 +1,8 @@
 # Changelog
 
-## 0.4.0
+## 0.3.1
 
-- Split: `p5_core`, `p6_inventory`, `p7_host`, `l3_inventory` and `l4_platform` now live in `rightkit-agent-platform-assurance`, and the base layer of `coding` in `rightkit-agent-coding-orchestrator`. Both are re-exported here under the same paths and feature names. Not compiled.
-- **Breaking:** `coding::registry::AgentDescriptor::builtin` takes `(model_id, tier)` and `(escalation_path, jury_tags)` as pairs.
-- **Breaking:** `l3_inventory::components::build_component_graph` takes its five expected counts as `ExpectedCounts`.
-- **Breaking:** `p7_host::policy::organization_policy` takes `version`, `digest` and `signature` as `PolicySeal`.
+- Internal split, same public paths, signatures and feature names: parts of `coding`, `l3_inventory`, `l4_platform`, `p5_core`, `p6_inventory` and `p7_host` now live in `rightkit-agent-coding-orchestrator` and `rightkit-agent-platform-assurance` and are re-exported here. Not compiled.
 
 ## 0.3.0
 

@@ -668,7 +668,8 @@ fn source_body(output: &str) -> &str {
 /// Estimate token count for a brief. Uses `bytes / 4` as a rough
 /// approximation (1 token ≈ 4 bytes, about 4 characters of English text).
 fn estimate_tokens(brief: &HandoffBrief) -> usize {
-    let total_chars = brief.task_description.len()
+    #[allow(unused_mut)]
+    let mut total_chars = brief.task_description.len()
         + brief.goal_summary.len()
         + brief.agent_charter.len()
         + brief
@@ -679,12 +680,13 @@ fn estimate_tokens(brief: &HandoffBrief) -> usize {
         + brief.constraints.iter().map(|c| c.len()).sum::<usize>()
         + 100; // overhead for markdown formatting
     #[cfg(feature = "coding-repo-graph")]
-    let total_chars = total_chars
-        + brief
+    {
+        total_chars += brief
             .repository_map
             .as_ref()
             .map(|map| format!("{map}").len())
             .unwrap_or_default();
+    }
 
     total_chars.div_ceil(4) // ceiling division
 }

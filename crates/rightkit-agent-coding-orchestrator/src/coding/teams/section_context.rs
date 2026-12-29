@@ -89,7 +89,7 @@ impl SectionContext {
 
     /// Trusted in-crate setup path. This is intentionally not public: peers
     /// get read-only prompt snapshots through `TeamRuntime`.
-    pub(crate) fn write(
+    pub fn write(
         &mut self,
         section: impl Into<String>,
         owner: impl Into<String>,
@@ -155,7 +155,7 @@ impl SectionContext {
 
     /// Render the owned sections deterministically for conductor prompt
     /// injection, while keeping the ownership labels out of peer prompts.
-    pub(crate) fn prompt_fragment(&self) -> Option<String> {
+    pub fn prompt_fragment(&self) -> Option<String> {
         if self.sections.is_empty() {
             return None;
         }

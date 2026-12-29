@@ -10946,9 +10946,9 @@ dependencies = [
  "regex",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-tasks",
- "rightkit-agent-host-traits",
- "rightkit-agent-policy",
+ "rightkit-agent-telemetry",
  "rightkit-cache",
+ "rightkit-crypto",
  "rightkit-db",
  "rightkit-fs",
  "rightkit-llm",
@@ -11321,22 +11321,23 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-orchestration"
-version = "0.4.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "hex",
+ "regex",
  "rightkit-agent-coding-orchestrator",
  "rightkit-agent-coding-tools",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-tasks",
  "rightkit-agent-platform-assurance",
  "rightkit-agent-policy",
- "rightkit-agent-telemetry",
  "rightkit-code-audit-provider-sdk",
- "rightkit-crypto",
  "rightkit-db",
  "rightkit-evidence-contracts",
  "rightkit-fs",
+ "rightkit-llm",
+ "rightkit-repo-graph",
  "rightkit-sandbox",
  "rightkit-spend",
  "serde",
@@ -12141,7 +12142,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-code-audit-commands"
-version = "0.4.1"
+version = "0.4.0"
 dependencies = [
  "clap",
  "hex",
@@ -13161,7 +13162,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-application"
-version = "0.5.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "rightkit-agent-orchestration",
@@ -13178,7 +13179,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-commands"
-version = "0.4.1"
+version = "0.4.0"
 dependencies = [
  "clap",
  "hex",
@@ -13335,7 +13336,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-github"
-version = "0.5.0"
+version = "0.4.0"
 dependencies = [
  "rightkit-agent-orchestration",
  "rightkit-child-process",

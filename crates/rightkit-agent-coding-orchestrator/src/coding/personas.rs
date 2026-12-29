@@ -24,6 +24,13 @@ pub struct PersonaContract {
     pub version: u32,
 }
 
+/// The built-in coder role pack (TOML).
+pub const CODER_ROLE_PACK: &str = include_str!("../../data/coding/role-packs/coder.v1.toml");
+/// The built-in orchestrator role pack (TOML).
+pub const ORCHESTRATOR_ROLE_PACK: &str = include_str!("../../data/coding/role-packs/orchestrator.v1.toml");
+/// The built-in verifier role pack (TOML).
+pub const VERIFIER_ROLE_PACK: &str = include_str!("../../data/coding/role-packs/verifier.v1.toml");
+
 /// Reasons a persona contract cannot be registered or constructed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersonaError {
@@ -173,9 +180,9 @@ impl PersonaRegistry {
     /// Populate this registry from the built-in role-pack fixtures.
     pub fn register_builtin_role_packs(&mut self) -> Result<(), PersonaError> {
         for raw in [
-            include_str!("../../data/coding/role-packs/coder.v1.toml"),
-            include_str!("../../data/coding/role-packs/orchestrator.v1.toml"),
-            include_str!("../../data/coding/role-packs/verifier.v1.toml"),
+            CODER_ROLE_PACK,
+            ORCHESTRATOR_ROLE_PACK,
+            VERIFIER_ROLE_PACK,
         ] {
             self.register_role_pack(raw)?;
         }
