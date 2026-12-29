@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- The protocol core moved to `rightkit-vault-sync-server-core`; this crate re-exports it under the same paths and keeps the SQLite store and self-host server. No API removals.
+
 ## 0.2.0
 
 - Breaking (`SyncStore`): added required `load_or_create_jwt_secret` method and schema version 7 (`v2_deployment_secrets`) for single-owner self-generated JWT signing secrets.

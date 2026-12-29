@@ -318,12 +318,13 @@ impl FileLedger for MemoryFileLedger {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+/// Ledger contract checks shared by every [`FileLedger`] implementation.
+#[doc(hidden)]
+pub mod testkit {
     use super::*;
     use crate::service::block_on;
 
-    pub(crate) fn assert_reserving_keeps_a_committed_file(ledger: &dyn FileLedger) -> Result<()> {
+    pub fn assert_reserving_keeps_a_committed_file(ledger: &dyn FileLedger) -> Result<()> {
         let scope = Scope::for_authenticated_principal("ward", "alice")?;
         let caps = FileCaps {
             bytes: 100,
@@ -360,12 +361,7 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    #[test]
-    fn reserving_again_keeps_a_committed_file_in_memory() -> Result<()> {
-        assert_reserving_keeps_a_committed_file(&MemoryFileLedger::default())
-    }
-
-    pub(crate) fn assert_reservation_keeps_expiry_and_tombstone_blocks_backfill(
+    pub fn assert_reservation_keeps_expiry_and_tombstone_blocks_backfill(
         ledger: &dyn FileLedger,
     ) -> Result<()> {
         let scope = Scope::for_authenticated_principal("ward", "alice")?;
@@ -422,6 +418,17 @@ pub(crate) mod tests {
         block_on(ledger.backfill(&bob, &[deleted], true))?;
         assert_eq!(block_on(ledger.page(&bob, "", 2_000, 10))?, vec![kept]);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testkit::*;
+    use super::*;
+
+    #[test]
+    fn reserving_again_keeps_a_committed_file_in_memory() -> Result<()> {
+        assert_reserving_keeps_a_committed_file(&MemoryFileLedger::default())
     }
 
     #[test]

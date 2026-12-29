@@ -15716,12 +15716,11 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "axum",
  "data-encoding",
- "ed25519-dalek",
  "hmac",
  "http",
  "p256",
@@ -15729,12 +15728,28 @@ dependencies = [
  "rightkit-http",
  "rightkit-sync",
  "rightkit-vault-sync",
+ "rightkit-vault-sync-server-core",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "rightkit-vault-sync-server-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "data-encoding",
+ "ed25519-dalek",
+ "hmac",
+ "p256",
+ "rightkit-vault-sync",
  "rsa",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]

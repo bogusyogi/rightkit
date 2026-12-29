@@ -358,8 +358,8 @@ pub fn mint_device_token(
 }
 
 /// Helper to sign HS256 JWTs in tests and harnesses.
-#[cfg(test)]
-pub(crate) fn mint_test_jwt(secret: &str, claims: &serde_json::Value) -> Result<String> {
+#[doc(hidden)]
+pub fn mint_test_jwt(secret: &str, claims: &serde_json::Value) -> Result<String> {
     let head_json = serde_json::to_vec(&serde_json::json!({ "alg": "HS256", "typ": "JWT" }))
         .map_err(|e| ServerError::Encoding(e.to_string()))?;
     let body_json = serde_json::to_vec(claims).map_err(|e| ServerError::Encoding(e.to_string()))?;
