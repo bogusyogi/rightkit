@@ -87,7 +87,8 @@ fn db_migrate(
             "graph store is missing",
         ));
     }
-    let connection = store::open_store_read_only(db_path).map_err(crate::engine_support::store_error)?;
+    let connection =
+        store::open_store_read_only(db_path).map_err(crate::engine_support::store_error)?;
     let latest = store::LATEST_SCHEMA_VERSION;
     let base = json!({
         "schemaVersion": 1,

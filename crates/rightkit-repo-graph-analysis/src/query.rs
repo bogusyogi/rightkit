@@ -2323,6 +2323,6 @@ mod tests;
 
 mod paging;
 use paging::*;
-pub use paging::{deliver_page, deliver_cursor_page, fit_any_result, fit_to_byte_ceiling};
+pub use paging::{deliver_cursor_page, deliver_page, fit_any_result, fit_to_byte_ceiling};
 mod search;
 use search::*;

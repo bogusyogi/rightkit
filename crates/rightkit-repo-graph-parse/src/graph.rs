@@ -2014,4 +2014,4 @@ mod lexical;
 use lexical::*;
 mod binding;
 use binding::*;
-pub use binding::{symbol_index, node_labels, node_store_value};
+pub use binding::{node_labels, node_store_value, symbol_index};

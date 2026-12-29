@@ -257,7 +257,10 @@ pub(super) fn apply_seeded_build(
 /// Put the store a failed batched build set aside back in place of the build's seed, sidecars
 /// included, so its named snapshots stay on disk and the next request rebuilds from it. Without a
 /// set-aside store the seed stays: it reads as missing and is built again.
-pub(super) fn restore_quarantined_store(quarantined: &Path, db_path: &Path) -> Result<(), BlueprintError> {
+pub(super) fn restore_quarantined_store(
+    quarantined: &Path,
+    db_path: &Path,
+) -> Result<(), BlueprintError> {
     let sidecar = |path: &Path, suffix: &str| {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
@@ -613,7 +616,9 @@ pub(super) fn source_changed_during_build(expected: &str, observed: &str) -> Blu
         "repository source changed while the generation was built; retry the build",
     );
     error.retryable = true;
-    error.details = Some(Box::new(json!({"expectedSourceHash": expected, "observedSourceHash": observed})));
+    error.details = Some(Box::new(
+        json!({"expectedSourceHash": expected, "observedSourceHash": observed}),
+    ));
     error
 }
 

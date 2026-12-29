@@ -32,7 +32,12 @@ fn write(root: &Path, path: &str, text: &str) {
 /// Runs one Blueprint operation on `root` in a fresh process, with the graph store under `state`.
 fn step(operation: &str, root: &Path, state: &Path) -> String {
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "refresh_rust_inputs::child_step", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "refresh_rust_inputs::child_step",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(STEP, operation)
         .env(ROOT, root)
         .env(STATE, state)

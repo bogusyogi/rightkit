@@ -12,10 +12,15 @@ macro_rules! stderr_line {
     }};
 }
 
-use rightkit_repo_graph_types::{analysis_scope, api, evidence_authority, git_command, identity, model, security};
-use rightkit_repo_graph_store::{delta_store, dirty_files, engine_support, freshness, freshness_receipt, graph_dir, memory, migrations, store, store_delta};
-use rightkit_repo_graph_parse::{graph, resolver_order};
 use rightkit_repo_graph_analysis::lib_redaction;
+use rightkit_repo_graph_parse::{graph, resolver_order};
+use rightkit_repo_graph_store::{
+    delta_store, dirty_files, engine_support, freshness, freshness_receipt, graph_dir, memory,
+    migrations, store, store_delta,
+};
+use rightkit_repo_graph_types::{
+    analysis_scope, api, evidence_authority, git_command, identity, model, security,
+};
 
 pub mod affected_tests;
 pub mod agent_line;

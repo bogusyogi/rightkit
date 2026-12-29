@@ -389,7 +389,12 @@ pub(super) fn symbol_node(
     }
 }
 
-pub(super) fn contains_edge(source: &str, target: &str, file: &FileRecord, tier: ConfidenceTier) -> GraphEdge {
+pub(super) fn contains_edge(
+    source: &str,
+    target: &str,
+    file: &FileRecord,
+    tier: ConfidenceTier,
+) -> GraphEdge {
     edge_record("CONTAINS", source, Some(target), tier, file, true, None)
 }
 

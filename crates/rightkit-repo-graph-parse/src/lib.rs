@@ -2,7 +2,9 @@
 //!
 //! Use it through `rightkit-repo-graph`, which re-exports these modules.
 
-use rightkit_repo_graph_types::{analysis_scope, api, confidence_tiers, evidence_authority, identity, model, qa_env, security};
+use rightkit_repo_graph_types::{
+    analysis_scope, api, confidence_tiers, evidence_authority, identity, model, qa_env, security,
+};
 
 pub mod denied;
 pub mod framework_intelligence;

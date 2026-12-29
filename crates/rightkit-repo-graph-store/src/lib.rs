@@ -12,8 +12,8 @@ macro_rules! stderr_line {
     }};
 }
 
-use rightkit_repo_graph_types::{analysis_scope, api, git_command, identity, model};
 use rightkit_repo_graph_parse::{graph, lib_cli_languages};
+use rightkit_repo_graph_types::{analysis_scope, api, git_command, identity, model};
 
 pub mod answer_label;
 pub mod answer_verify;

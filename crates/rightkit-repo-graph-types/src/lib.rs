@@ -2,7 +2,6 @@
 //!
 //! Use it through `rightkit-repo-graph`, which re-exports these modules.
 
-
 pub mod analysis_scope;
 pub mod api;
 pub mod confidence_tiers;

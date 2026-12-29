@@ -154,7 +154,11 @@ pub(super) fn cursor_lists(request: &BlueprintRequest) -> &'static [&'static str
 }
 
 /// Cut what is not paged until the answer fits with room for timing. Returns the bytes still over.
-pub(super) fn cut_receipts(result: &mut Value, request: &BlueprintRequest, context: &RequestContext) -> usize {
+pub(super) fn cut_receipts(
+    result: &mut Value,
+    request: &BlueprintRequest,
+    context: &RequestContext,
+) -> usize {
     let budget = Limits::from(request, context).bytes;
     let ceiling = budget.saturating_sub(envelope_wrapper_bytes(request));
     let over = |result: &Value| {
@@ -169,7 +173,11 @@ pub(super) fn cut_receipts(result: &mut Value, request: &BlueprintRequest, conte
 }
 
 /// The last resort for a page that cannot get shorter: what is not paged loses its last entries too.
-pub(super) fn fit_shortest_page(result: &mut Value, request: &BlueprintRequest, context: &RequestContext) {
+pub(super) fn fit_shortest_page(
+    result: &mut Value,
+    request: &BlueprintRequest,
+    context: &RequestContext,
+) {
     fit_any_result(result, request, context);
     if !cursor_lists(request).is_empty() && cut_receipts(result, request, context) > 0 {
         let budget = Limits::from(request, context).bytes;
@@ -388,11 +396,7 @@ pub(super) fn envelope_wrapper_bytes(request: &BlueprintRequest) -> usize {
 /// own result are untouched (already within the bound). A larger object result is cut the same way
 /// a query is, and the cut is recorded: an `omissions` receipt array is created when the result
 /// has none, so nothing is dropped silently.
-pub fn fit_any_result(
-    result: &mut Value,
-    request: &BlueprintRequest,
-    context: &RequestContext,
-) {
+pub fn fit_any_result(result: &mut Value, request: &BlueprintRequest, context: &RequestContext) {
     let budget = Limits::from(request, context).bytes;
     if !result.is_object() {
         return;
@@ -464,7 +468,12 @@ pub(super) fn shorten_evidence(result: &mut Value, protected: &[&str]) -> usize 
 
 /// `fit_envelope_bytes` over the lists of at least `shortest` entries: 2 leaves every list one
 /// entry, 1 also empties lists. Evidence is never emptied, only shortened.
-pub(super) fn cut_collections(result: &mut Value, budget: usize, request: &BlueprintRequest, shortest: usize) {
+pub(super) fn cut_collections(
+    result: &mut Value,
+    budget: usize,
+    request: &BlueprintRequest,
+    shortest: usize,
+) {
     if request.input.get("projection").and_then(Value::as_str) == Some("candidates") {
         if let Value::Object(object) = result {
             for section in PRESENTATIONAL_SECTIONS {

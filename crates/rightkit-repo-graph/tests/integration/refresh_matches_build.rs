@@ -48,7 +48,12 @@ const STATE: &str = "RK_B5_STATE";
 /// (outside the repository, as Membrane keeps it).
 fn step(operation: &str, root: &Path, state: &Path) -> String {
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "refresh_matches_build::child_step", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "refresh_matches_build::child_step",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(STEP, operation)
         .env(ROOT, root)
         .env(STATE, state)

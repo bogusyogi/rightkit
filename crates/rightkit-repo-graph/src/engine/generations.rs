@@ -105,7 +105,9 @@ pub(super) fn refuse_oversized_query_load(rows: u64) -> Result<(), BlueprintErro
             "stored generation of {rows} rows is above the {MAX_QUERY_LOAD_ROWS}-row query limit; answered without loading it"
         ),
     );
-    error.details = Some(Box::new(json!({"rows": rows, "limitRows": MAX_QUERY_LOAD_ROWS})));
+    error.details = Some(Box::new(
+        json!({"rows": rows, "limitRows": MAX_QUERY_LOAD_ROWS}),
+    ));
     Err(error)
 }
 
@@ -513,7 +515,11 @@ pub(super) fn fill_orientation_sections(
 /// Bring the stored document projection (documents, claims, claim-code edges, supersession) up to
 /// the published generation. A projection that cannot be produced is reported in the answer as
 /// `state: failed` with its code; it never fails the build or refresh that published the graph.
-pub(super) fn ensure_document_projection(root: &Path, db_path: &Path, context: &RequestContext) -> Value {
+pub(super) fn ensure_document_projection(
+    root: &Path,
+    db_path: &Path,
+    context: &RequestContext,
+) -> Value {
     match refresh_document_projection(root, db_path, context) {
         Ok(summary) => summary,
         Err(error) => json!({"state": "failed", "code": error.code, "message": error.message}),

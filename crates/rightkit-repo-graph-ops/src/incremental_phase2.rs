@@ -668,7 +668,8 @@ pub fn load_inputs(db_path: &Path) -> Result<Phase2Inputs, BlueprintError> {
             "phase2_invalid: the graph store is missing; run blueprint build first",
         ));
     }
-    let connection = store::open_store_read_only(db_path).map_err(crate::engine_support::store_error)?;
+    let connection =
+        store::open_store_read_only(db_path).map_err(crate::engine_support::store_error)?;
     let generation_id = store::read_generation_envelope(&connection)
         .map_err(crate::engine_support::store_error)?
         .and_then(|envelope| envelope.generation_id().map(str::to_owned))

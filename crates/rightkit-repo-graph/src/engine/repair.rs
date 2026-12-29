@@ -458,8 +458,9 @@ pub(super) fn incremental_partial(
     };
     let unsupported = |reason: &str| {
         let mut error = BlueprintError::new("blueprint_incremental_unsupported", reason);
-        error.details =
-            Some(Box::new(json!({"preservedGeneration": true, "pendingChanges": pending_report.clone()})));
+        error.details = Some(Box::new(
+            json!({"preservedGeneration": true, "pendingChanges": pending_report.clone()}),
+        ));
         error
     };
     let log = PhaseLog::new(request);

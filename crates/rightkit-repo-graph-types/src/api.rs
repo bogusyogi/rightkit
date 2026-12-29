@@ -598,8 +598,9 @@ impl BlueprintError {
             "generation_mismatch",
             "request generation does not match served generation",
         );
-        e.details =
-            Some(Box::new(serde_json::json!({"expected":expected.into(),"observed":observed.into()})));
+        e.details = Some(Box::new(
+            serde_json::json!({"expected":expected.into(),"observed":observed.into()}),
+        ));
         e
     }
 }

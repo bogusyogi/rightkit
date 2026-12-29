@@ -32,10 +32,7 @@ impl DeniedRetry {
         Self { waits: 20 }
     }
 
-    pub fn read<T>(
-        &mut self,
-        mut read: impl FnMut() -> std::io::Result<T>,
-    ) -> std::io::Result<T> {
+    pub fn read<T>(&mut self, mut read: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
         let mut answer = read();
         for _ in 0..Self::PER_READ {
             let denied = answer.as_ref().is_err_and(refused);

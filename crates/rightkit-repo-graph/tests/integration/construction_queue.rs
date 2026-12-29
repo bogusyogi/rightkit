@@ -175,7 +175,11 @@ fn a_killed_construction_is_marked_abandoned_by_the_next_process() {
     large_repository(&root);
 
     let mut child = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "construction_queue::construction_child", "--nocapture"])
+        .args([
+            "--exact",
+            "construction_queue::construction_child",
+            "--nocapture",
+        ])
         .env(CHILD_ROOT, &root)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -239,7 +243,11 @@ fn a_second_process_cannot_build_a_repository_another_process_is_building() {
     large_repository(&root);
 
     let mut child = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "construction_queue::construction_child", "--nocapture"])
+        .args([
+            "--exact",
+            "construction_queue::construction_child",
+            "--nocapture",
+        ])
         .env(CHILD_ROOT, &root)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -313,7 +321,11 @@ fn status_reads_building_before_the_seed_and_missing_after_the_builder_is_killed
     assert_eq!(state("preseed-none")["state"], "missing");
 
     let mut child = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "construction_queue::construction_child", "--nocapture"])
+        .args([
+            "--exact",
+            "construction_queue::construction_child",
+            "--nocapture",
+        ])
         .env(CHILD_ROOT, &root)
         .stdout(Stdio::null())
         .stderr(Stdio::null())

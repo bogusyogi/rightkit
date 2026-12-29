@@ -4,12 +4,12 @@
 //! status, and generation-bound query dispatch.  It deliberately has no
 //! resident-service or process dependency.
 
-pub(crate) use crate::engine_support::{
-    is_build_seed, now_unix_ms, open_store, store_error, verified_construction_reason, VerifiedConstructionReason,
-    BATCHED_BUILD_SEED_DIGEST,
-};
 use crate::api::{BlueprintError, BlueprintOperation, BlueprintRequest, RequestContext};
 use crate::delta_store::{self, ApplyOptions, EventKind, FactBatch, FileDelta};
+pub(crate) use crate::engine_support::{
+    is_build_seed, now_unix_ms, open_store, store_error, verified_construction_reason,
+    VerifiedConstructionReason, BATCHED_BUILD_SEED_DIGEST,
+};
 use crate::freshness::{stable_read_with_limit, StableReadError, MAX_SOURCE_FILE_BYTES};
 use crate::graph::{self, GraphGeneration, GraphOptions};
 use crate::model::Operation;
@@ -1094,11 +1094,13 @@ use incremental::*;
 mod repair;
 use repair::*;
 mod construction;
+pub(crate) use construction::refuse_build_seed;
 use construction::*;
-pub(crate) use construction::{refuse_build_seed};
 mod responses;
+pub(crate) use responses::generation_freshness_receipt;
 use responses::*;
-pub(crate) use responses::{generation_freshness_receipt};
 mod generations;
 use generations::*;
-pub(crate) use generations::{load_current_shared, ensure_generation, graph_node_from_store, graph_edge_from_store};
+pub(crate) use generations::{
+    ensure_generation, graph_edge_from_store, graph_node_from_store, load_current_shared,
+};

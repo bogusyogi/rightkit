@@ -62,7 +62,12 @@ fn saved_batches(root: &Path) -> Vec<PathBuf> {
 fn step(operation: &str, root: &Path, state: &Path, stop_after: Option<usize>) -> String {
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     command
-        .args(["--exact", "refresh_resume::child_step", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "refresh_resume::child_step",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(STEP, operation)
         .env(ROOT, root)
         .env(STATE, state);

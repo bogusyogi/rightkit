@@ -245,7 +245,10 @@ pub(super) fn receipt_list<'a>(value: &'a Value, field: &str) -> Option<&'a Vec<
         .and_then(Value::as_array)
 }
 
-pub(super) fn receipt_list_mut<'a>(value: &'a mut Value, field: &str) -> Option<&'a mut Vec<Value>> {
+pub(super) fn receipt_list_mut<'a>(
+    value: &'a mut Value,
+    field: &str,
+) -> Option<&'a mut Vec<Value>> {
     field
         .split('.')
         .try_fold(value, |node, part| node.get_mut(part))
@@ -255,7 +258,11 @@ pub(super) fn receipt_list_mut<'a>(value: &'a mut Value, field: &str) -> Option<
 /// Counter sitting beside a receipt listing: `<leaf><suffix>` in the listing's parent object,
 /// so `invalidatedPaths` keeps `invalidatedPathsCount` at the root and `paths` gets `pathsCount`
 /// beside it in `staleSources`.
-pub(super) fn receipt_counter<'a>(value: &'a Value, field: &str, suffix: &str) -> Option<&'a Value> {
+pub(super) fn receipt_counter<'a>(
+    value: &'a Value,
+    field: &str,
+    suffix: &str,
+) -> Option<&'a Value> {
     let (parent, leaf) = field.rsplit_once('.').unwrap_or(("", field));
     let parent_value = if parent.is_empty() {
         value

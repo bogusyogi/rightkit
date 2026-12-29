@@ -24,16 +24,45 @@ pub mod text_verbs;
 pub mod watch;
 
 // Modules that live in the sibling crates, at the paths they have always had here.
-pub use rightkit_repo_graph_types::{api, confidence_tiers, contracts, evidence_authority, identity, model, security};
-use rightkit_repo_graph_types::{git_command};
-pub use rightkit_repo_graph_parse::{framework_intelligence, graph, lib_cli_languages, module_resolution, portable_identity, providers, resolver_order, schema_extractors, skeletonization, skeletonization_extended, static_provider, structural_intelligence};
-pub use rightkit_repo_graph_store::{answer_label, answer_verify, delta_store, dirty_files, freshness, freshness_receipt, graph_dir, index, inventory_check, memory, merkle_ledger, migrations, ref_rows, store, store_delta};
-pub use rightkit_repo_graph_analysis::{analytics, architecture_model, architecture_views, ast_structural_search, bm25_index, change_impact, contract_registry, conventions, dependency_dag, doc_claims, entry_points, export, file_structure, findings, hybrid_task, lib_application_snapshots, lib_findings_specifier, lib_redaction, liveness, neighborhood, orientation_projection, orientation_sections, process_projection, query, reanchor, recall_circuit, signature_projection, surface_hash, test_recommendation, token_budget, traversal_cursor, traverse_store};
-use rightkit_repo_graph_analysis::{framework_refresh};
-pub use rightkit_repo_graph_ops::{affected_tests, agent_line, base_snapshot, bootstrap, certificate, certificate_issuer, change_baseline, change_delivery, comment_claims, conformance_verifier, delivery_event, diagnostic_problem, diagnostic_store, doc_truth, edge_metrics, embeddings_gate, freshness_observation, git_source_observation, head_move, hook, html_map, incremental_phase2, lib_application_document_truth, lib_application_errors, lib_generated_docs, lib_operations_doctor, lib_operations_repair, lib_operations_support_bundle, lib_rules_baseline, lib_rules_evaluate, lib_rules_exceptions, lib_rules_parser, live_overlay, one_shot_check, orientation_evidence, outcome_suite, publication_policy, rank5_edges, receiver_binding, reconcile_policy, run_ledger, scip_index, sensor_adapters, sensor_key, sensor_scheduler, shared_regression, staged_refresh, store_ops, suppression_detect, work_condition, work_store};
+use rightkit_repo_graph_analysis::framework_refresh;
+pub use rightkit_repo_graph_analysis::{
+    analytics, architecture_model, architecture_views, ast_structural_search, bm25_index,
+    change_impact, contract_registry, conventions, dependency_dag, doc_claims, entry_points,
+    export, file_structure, findings, hybrid_task, lib_application_snapshots,
+    lib_findings_specifier, lib_redaction, liveness, neighborhood, orientation_projection,
+    orientation_sections, process_projection, query, reanchor, recall_circuit,
+    signature_projection, surface_hash, test_recommendation, token_budget, traversal_cursor,
+    traverse_store,
+};
+pub use rightkit_repo_graph_ops::{
+    affected_tests, agent_line, base_snapshot, bootstrap, certificate, certificate_issuer,
+    change_baseline, change_delivery, comment_claims, conformance_verifier, delivery_event,
+    diagnostic_problem, diagnostic_store, doc_truth, edge_metrics, embeddings_gate,
+    freshness_observation, git_source_observation, head_move, hook, html_map, incremental_phase2,
+    lib_application_document_truth, lib_application_errors, lib_generated_docs,
+    lib_operations_doctor, lib_operations_repair, lib_operations_support_bundle,
+    lib_rules_baseline, lib_rules_evaluate, lib_rules_exceptions, lib_rules_parser, live_overlay,
+    one_shot_check, orientation_evidence, outcome_suite, publication_policy, rank5_edges,
+    receiver_binding, reconcile_policy, run_ledger, scip_index, sensor_adapters, sensor_key,
+    sensor_scheduler, shared_regression, staged_refresh, store_ops, suppression_detect,
+    work_condition, work_store,
+};
 use rightkit_repo_graph_ops::{iso_time, refresh_progress};
 use rightkit_repo_graph_parse::denied;
+pub use rightkit_repo_graph_parse::{
+    framework_intelligence, graph, lib_cli_languages, module_resolution, portable_identity,
+    providers, resolver_order, schema_extractors, skeletonization, skeletonization_extended,
+    static_provider, structural_intelligence,
+};
 use rightkit_repo_graph_store::engine_support;
+pub use rightkit_repo_graph_store::{
+    answer_label, answer_verify, delta_store, dirty_files, freshness, freshness_receipt, graph_dir,
+    index, inventory_check, memory, merkle_ledger, migrations, ref_rows, store, store_delta,
+};
+use rightkit_repo_graph_types::git_command;
+pub use rightkit_repo_graph_types::{
+    api, confidence_tiers, contracts, evidence_authority, identity, model, security,
+};
 pub mod analysis_scope {
     pub use rightkit_repo_graph_store::scope_report::scope_value;
     pub use rightkit_repo_graph_types::analysis_scope::*;
@@ -94,4 +123,3 @@ pub mod freshness_barrier;
 pub mod graph_views;
 pub mod hygiene;
 pub mod scope_grant;
-

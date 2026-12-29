@@ -2,9 +2,14 @@
 //!
 //! Use it through `rightkit-repo-graph`, which re-exports these modules.
 
-use rightkit_repo_graph_types::{api, confidence_tiers, contracts, evidence_authority, git_command, identity, model, qa_env, security};
+use rightkit_repo_graph_parse::{
+    framework_intelligence, graph, portable_identity, static_provider, structural_intelligence,
+};
 use rightkit_repo_graph_store::{delta_store, engine_support, graph_dir, memory, store};
-use rightkit_repo_graph_parse::{framework_intelligence, graph, portable_identity, static_provider, structural_intelligence};
+use rightkit_repo_graph_types::{
+    api, confidence_tiers, contracts, evidence_authority, git_command, identity, model, qa_env,
+    security,
+};
 
 pub mod analytics;
 pub mod architecture_model;

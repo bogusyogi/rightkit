@@ -345,8 +345,8 @@ use crate::store_delta::{
     delete_file_state, ensure_watch_state, has_table, insert_dependencies, load_file_state,
     read_clock, read_manifest, read_source_observation, refresh_dependencies,
     refresh_manifest_counts, reseal_generation_identity_delta, root_digest_tx, select_fact_owners,
-    set_clock, unresolve_edges_targeting, update_file_state, upsert_parsed_edge, FileStateRow,
-    upsert_parsed_node, FactOwnerRow,
+    set_clock, unresolve_edges_targeting, update_file_state, upsert_parsed_edge,
+    upsert_parsed_node, FactOwnerRow, FileStateRow,
 };
 use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension};
 use serde_json::{Map, Value};

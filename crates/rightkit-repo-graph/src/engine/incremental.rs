@@ -28,7 +28,10 @@ pub(super) fn request_source_clock(request: &BlueprintRequest) -> i64 {
 }
 
 /// Paths whose stored content hash differs from the scanned one, or that exist on one side only.
-pub(super) fn digest_delta(stored: &[(String, String)], files: &[graph::FileRecord]) -> Vec<String> {
+pub(super) fn digest_delta(
+    stored: &[(String, String)],
+    files: &[graph::FileRecord],
+) -> Vec<String> {
     let strip = |hash: &str| -> String { hash.strip_prefix("xxh128:").unwrap_or(hash).to_owned() };
     let before: HashMap<&str, String> = stored
         .iter()
@@ -54,7 +57,11 @@ pub(super) fn digest_delta(stored: &[(String, String)], files: &[graph::FileReco
 
 /// A stored file the walk may not read keeps what the graph knows of it. Dropping it would lose it
 /// until its next edit, for the watcher saw no change.
-pub(super) fn keep_unread_files(root: &Path, stored: &[(String, String)], scan: &mut graph::ScanReport) {
+pub(super) fn keep_unread_files(
+    root: &Path,
+    stored: &[(String, String)],
+    scan: &mut graph::ScanReport,
+) {
     let kept: Vec<graph::FileRecord> = {
         let read: HashSet<&str> = scan.files.iter().map(|file| file.path.as_str()).collect();
         stored
@@ -200,8 +207,9 @@ pub(super) fn incremental_refresh_locked(
     }
     let unsupported = |reason: &str| {
         let mut error = BlueprintError::new("blueprint_incremental_unsupported", reason);
-        error.details =
-            Some(Box::new(json!({"preservedGeneration": true, "pendingChanges": pending.clone()})));
+        error.details = Some(Box::new(
+            json!({"preservedGeneration": true, "pendingChanges": pending.clone()}),
+        ));
         error
     };
     context.check()?;
@@ -392,7 +400,11 @@ pub(super) fn incremental_refresh_locked(
 
 /// Name the files and folders the discovery could not read, so the service has the watcher look at
 /// them again. Left out where the response has no room for it: the refresh itself succeeded.
-pub(super) fn with_unread_paths(request: &BlueprintRequest, response: Value, unread: &[String]) -> Value {
+pub(super) fn with_unread_paths(
+    request: &BlueprintRequest,
+    response: Value,
+    unread: &[String],
+) -> Value {
     if unread.is_empty() || !response.is_object() {
         return response;
     }
