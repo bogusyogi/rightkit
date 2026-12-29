@@ -363,14 +363,6 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             req.app, req.app
         )));
     }
-    // Asked before anything is recorded or started. An app that cannot run at all, such as one macOS refuses for its signature,
-    // could not restore either, and its session could never be closed.
-    let (status, report, _) = ask_restore(suite, exe, Some(ASK_WAIT))?;
-    if report.is_none() {
-        return Err(failed(format!(
-            "the dev app cannot run: it gave no answer to {RESTORE_FLAG} ({status}); nothing was started or recorded"
-        )));
-    }
     launch(
         suite,
         &req.app,
@@ -435,6 +427,18 @@ fn launch(
     loop {
         if let Ok(Some(status)) = child.try_wait() {
             let _ = std::fs::remove_file(&token_file);
+            // An app the system kills at its start, such as one macOS refuses for its signature, could not restore either, and
+            // its session could never be closed. Only then is it asked here: the question ends a restart that a session of
+            // another suite folder waits for.
+            if flag == SESSION_FLAG
+                && killed(status)
+                && matches!(ask_restore(suite, exe, Some(ASK_WAIT)), Ok((_, None, _)))
+            {
+                clear_session(dir)?;
+                return Err(failed(format!(
+                    "the dev app cannot run: it ended with {status} and gave no answer to {RESTORE_FLAG}; no session is recorded"
+                )));
+            }
             let restore = "run `right-ctl qa close` to restore and clear the session";
             return Err(failed(format!(
                 "the dev app exited with {status} before its door opened ({}); {restore}",
@@ -561,6 +565,22 @@ fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     )
 }
 
+/// Whether the system ended the app: a signal, or on Windows an error status, which reads as a negative code.
+fn killed(status: std::process::ExitStatus) -> bool {
+    status.code().is_none_or(|code| code < 0)
+}
+
+fn clear_session(dir: &Path) -> Result<(), ToolError> {
+    for name in ["session.json", "launch.token"] {
+        match std::fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(failed(format!("cannot clear {name}: {e}"))),
+        }
+    }
+    Ok(())
+}
+
 fn last_json(text: &str) -> Option<Value> {
     text.lines()
         .rev()
@@ -651,13 +671,7 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             alive.join(", ")
         )));
     }
-    for name in ["session.json", "launch.token"] {
-        match std::fs::remove_file(dir.join(name)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(failed(format!("cannot clear {name}: {e}"))),
-        }
-    }
+    clear_session(&dir)?;
     Ok(
         json!({"closed": true, "helpers_stopped": true, "helpers": session.helpers.len(), "log": dir.join("app.log"), "restore": report}),
     )
@@ -836,6 +850,26 @@ mod tests {
         assert!(closed.is_ok(), "{closed:?}");
         let twice = run(&suite, &args("close --app heardright"), || None);
         assert!(twice.is_err(), "{twice:?}");
+    }
+
+    /// The question would end a restart that a session of another suite folder waits for.
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_refuses_to_start_is_not_asked_for_its_restore() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let suite = Suite::at(root.clone()).unwrap();
+        let (exe, asked) = (root.join("dev-app"), root.join("asked"));
+        let body = format!(
+            "#!/bin/sh\nif [ \"$1\" = --qa-restore ]; then touch '{}'; exit 1; fi\nexit 3\n",
+            asked.display()
+        );
+        write_script(&exe, &body);
+        let open = args(&format!("open --app heardright --exe {}", exe.display()));
+        assert!(run(&suite, &open, || None).is_err());
+        assert!(!asked.exists());
+        let dir = session_dir(&suite, "heardright").unwrap();
+        assert!(read_session(&dir).unwrap().is_some());
     }
 
     #[cfg(unix)]

@@ -2,7 +2,7 @@
 
 ## 0.5.3
 
-- Fixed: `right-ctl qa open` first asks the dev app for its restore state. An app that cannot run is refused before anything is recorded; it used to leave a session that no close could clear.
+- Fixed: `right-ctl qa open` leaves no session behind when the system kills the dev app at its start and the app cannot answer for its restore either. Such a session could never be closed.
 - `right-ctl qa close` says why the app could not verify its restore, and counts the processes it saw end (`helpers`).
 - The README describes the public commands that a shipped app hosts.
 
