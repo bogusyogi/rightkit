@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// One lock name & primitive for every built-in ledger writer.
-pub(crate) fn ledger_file_lock(path: &Path) -> Result<rightkit_fs::lock::FileLock, String> {
+/// Shared with the sibling `rightkit-sync` crates; hosts do not call it.
+#[doc(hidden)]
+pub fn ledger_file_lock(path: &Path) -> Result<rightkit_fs::lock::FileLock, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -35,7 +37,8 @@ impl FileStorage {
     }
 
     /// Caller must hold `ledger_file_lock` for this path across validation & replacement.
-    pub(crate) fn save_locked(&self, bytes: &[u8]) -> Result<(), String> {
+    #[doc(hidden)]
+    pub fn save_locked(&self, bytes: &[u8]) -> Result<(), String> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }

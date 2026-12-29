@@ -514,6 +514,9 @@ features = "broker"
 [workspace.rightkit-scheduler]
 features = "sync,jobs"
 
+[workspace.rightkit-sync-transcripts]
+# history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
+features = "history-recovery,transcript-host,transcript-history,rightkit-db/sqlcipher-libtomcrypt"
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
 features = "archive,cipher,drive,http,memory-rows,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"

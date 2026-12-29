@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10
+
+- The engine moved to `rightkit-sync-core` and transcript sync to `rightkit-sync-transcripts`; every public path and feature name is re-exported unchanged.
+
 ## 0.4.9
 
 - Additive: feature `archive`, a sealed transcript archive: `archive::inventory` (read-only), a byte budget that is off by default with a 2 GiB cap, sealed multipart upload and verified restore over `ArchiveStore` (`DirectoryStore` included), reconciliation, deletion markers and availability states.

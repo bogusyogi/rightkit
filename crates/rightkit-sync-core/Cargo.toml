@@ -1,0 +1,27 @@
+[package]
+name = "rightkit-sync-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Engine, ledger, adapter traits and helper-process backend of rightkit-sync."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["sync", "cloudkit", "tombstone", "offline"]
+categories = ["data-structures"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = ["helper", "process-usage"]
+# CloudKit-style helper-process backend (`helper` module, `rightkit-sync-helper/1`).
+helper = []
+# `SyncStatus::process` and its `rightkit-child-process` dependency. Off for Android builds.
+process-usage = ["dep:rightkit-child-process"]
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", optional = true }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json"] }
+
+# One Cargo workspace and lock per crate (rightkit#1285).

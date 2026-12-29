@@ -242,12 +242,6 @@ impl LedgerGuard {
         }
     }
 
-    /// Whether the engine's view is stale: an earlier write was refused or failed.
-    #[allow(dead_code)]
-    pub(super) fn is_diverged(&self) -> bool {
-        self.state.lock().map_or(true, |state| state.diverged)
-    }
-
     /// Compare the disk with this process's view, under the ledger locks.
     pub(super) fn check(&self) -> Result<Disk, String> {
         let state = self.state.lock().map_err(|_| poisoned())?;
