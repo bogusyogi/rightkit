@@ -13,9 +13,16 @@ include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LIC
 name = "rightkit_repo_graph"
 path = "src/lib.rs"
 
+[features]
+default = ["grammars-all"]
+grammars-core = ["rightkit-repo-graph-parse/grammars-core"]
+grammars-systems = ["rightkit-repo-graph-parse/grammars-systems"]
+grammars-web = ["rightkit-repo-graph-parse/grammars-web"]
+grammars-all = ["rightkit-repo-graph-parse/grammars-all"]
+
 [dependencies]
 rightkit-repo-graph-types = { version = "0.1.0", path = "../rightkit-repo-graph-types" }
-rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse" }
+rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse", default-features = false }
 rightkit-repo-graph-store = { version = "0.1.0", path = "../rightkit-repo-graph-store" }
 rightkit-repo-graph-analysis = { version = "0.1.0", path = "../rightkit-repo-graph-analysis" }
 rightkit-repo-graph-ops = { version = "0.1.0", path = "../rightkit-repo-graph-ops" }
@@ -26,14 +33,14 @@ serde_json = { version = "1" }
 thiserror = { version = "2" }
 getrandom = { version = "0.4" }
 tree-sitter = { version = "0.27" }
+rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
+rightkit-file-watch = { version = "0.4.7", path = "../rightkit-file-watch" }
+
+[dev-dependencies]
 tree-sitter-elisp = { version = "=1.7.2" }
 tree-sitter-embedded-template = { version = "=0.25.0" }
 tree-sitter-solidity = { version = "=1.2.13" }
 tree-sitter-tlaplus = { version = "=1.5.0" }
 arborium-rescript = { version = "=2.18.2" }
 rightkit-repo-graph-grammars = { version = "0.1.0", path = "../rightkit-repo-graph-grammars" }
-rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
-rightkit-file-watch = { version = "0.4.7", path = "../rightkit-file-watch" }
-
-[dev-dependencies]
 tempfile = { version = "3" }

@@ -2,6 +2,7 @@
 
 ## 0.6.1
 
+- Language-pack features `grammars-core`, `grammars-systems`, `grammars-web` and `grammars-all` (default). Not compiled.
 - Split into `rightkit-repo-graph-types`, `-parse`, `-store`, `-analysis` and `-ops`, re-exported at the same paths. Not compiled.
 
 ## 0.6.0

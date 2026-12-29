@@ -15,7 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-repo-graph-types = { version = "0.1.0", path = "../rightkit-repo-graph-types" }
-rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse" }
+rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse", default-features = false }
 rightkit-repo-graph-store = { version = "0.1.0", path = "../rightkit-repo-graph-store" }
 rightkit-repo-graph-analysis = { version = "0.1.0", path = "../rightkit-repo-graph-analysis" }
 rightkit-fs = { version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
@@ -25,3 +25,6 @@ thiserror = { version = "2" }
 regex = { version = "1" }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
+
+[dev-dependencies]
+rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse", features = ["grammars-all"] }
