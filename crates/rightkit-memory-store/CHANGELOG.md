@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed: `temporal` now parses UTC timestamps into validated `(epoch_secs, nanos)` instants (checking calendar month/day including leap years and clock ranges, normalizing fractional trailing zeros) and uses instant ordering for interval validation, supersession checks, and as-of queries.
+- Fixed: `temporal` candidate resolution now excludes rows with `invalid_at <= as_of` or `expires_at <= as_of` independently of `valid_at` availability before the unknown-start fallback, so expired facts never shadow valid facts in subsequent scopes.
+
 ## 0.4.0
 
 - Breaking for dependents: needs `rightkit-context-protocol` 0.4, and types of that crate are in the public API.

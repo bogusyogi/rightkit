@@ -168,7 +168,22 @@ pub struct TemporalFactQuery {
     pub as_of: String,
 }
 
-fn valid_instant(value: &str) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ParsedUtcInstant {
+    epoch_secs: i64,
+    nanos: u32,
+}
+
+fn parse_ascii_digits(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    bytes.iter().try_fold(0u32, |acc, &d| {
+        acc.checked_mul(10)?.checked_add((d - b'0') as u32)
+    })
+}
+
+fn parse_utc_instant(value: &str) -> Option<ParsedUtcInstant> {
     let b = value.as_bytes();
     if b.len() < 20
         || b[4] != b'-'
@@ -178,20 +193,60 @@ fn valid_instant(value: &str) -> bool {
         || b[16] != b':'
         || !b.ends_with(b"Z")
     {
-        return false;
+        return None;
     }
-    for (i, c) in b.iter().enumerate() {
-        if matches!(i, 4 | 7 | 10 | 13 | 16) || i == b.len() - 1 {
-            continue;
-        }
-        if i == 19 && *c == b'.' {
-            continue;
-        }
-        if !c.is_ascii_digit() {
-            return false;
-        }
+    let year = parse_ascii_digits(&b[0..4])? as i64;
+    let month = parse_ascii_digits(&b[5..7])?;
+    let day = parse_ascii_digits(&b[8..10])?;
+    let hour = parse_ascii_digits(&b[11..13])?;
+    let minute = parse_ascii_digits(&b[14..16])?;
+    let second = parse_ascii_digits(&b[17..19])?;
+    if !(1..=12).contains(&month)
+        || day == 0
+        || day > rightkit_time::days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
     }
-    true
+    let frac_part = &b[19..b.len() - 1];
+    let nanos = if frac_part.is_empty() {
+        0
+    } else {
+        if frac_part[0] != b'.' || frac_part.len() < 2 {
+            return None;
+        }
+        let frac = &frac_part[1..];
+        if !frac.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        if frac.len() > 9 && frac[9..].iter().any(|&d| d != b'0') {
+            return None;
+        }
+        let mut scaled = 0u32;
+        for k in 0..9 {
+            let digit = frac.get(k).map_or(0, |&d| (d - b'0') as u32);
+            scaled = scaled * 10 + digit;
+        }
+        scaled
+    };
+    let days = rightkit_time::days_from_civil(year, month, day);
+    let epoch_secs = days
+        .checked_mul(86_400)?
+        .checked_add((hour * 3_600 + minute * 60 + second) as i64)?;
+    Some(ParsedUtcInstant { epoch_secs, nanos })
+}
+
+fn valid_instant(value: &str) -> bool {
+    parse_utc_instant(value).is_some()
+}
+
+fn compare_instants(a: &str, b: &str) -> std::cmp::Ordering {
+    match (parse_utc_instant(a), parse_utc_instant(b)) {
+        (Some(pa), Some(pb)) => pa.cmp(&pb),
+        _ => a.cmp(b),
+    }
 }
 
 fn digest<T: Serialize>(value: &T) -> Result<String, String> {
@@ -251,7 +306,7 @@ impl TemporalValidityV1 {
         if let (Some(valid_at), Some(invalid_at)) =
             (self.valid_at.value(), self.invalid_at.as_deref())
         {
-            if invalid_at <= valid_at {
+            if compare_instants(invalid_at, valid_at).is_le() {
                 return Err("temporal_validity_interval_invalid".into());
             }
         }
@@ -360,7 +415,7 @@ impl<D: TemporalDatabase> TemporalFactStore<D> {
                 .map_err(|e| e.to_string())?;
             if current
                 .iter()
-                .any(|(_, old_valid_at)| old_valid_at.as_str() >= valid_at)
+                .any(|(_, old_valid_at)| compare_instants(old_valid_at, valid_at).is_ge())
             {
                 return Err("temporal_validity_conflict".into());
             }
@@ -661,7 +716,10 @@ impl<D: TemporalDatabase> TemporalFactStore<D> {
                         .join(","),
                 );
             }
-            if current.iter().any(|(_, from)| from >= &fact.valid_from) {
+            if current
+                .iter()
+                .any(|(_, from)| compare_instants(from, &fact.valid_from).is_ge())
+            {
                 return Err("temporal_fact_conflict".into());
             }
             for (from_id, _) in current {
@@ -841,19 +899,22 @@ fn load_candidates(
         .map_err(|e| e.to_string())
 }
 
+fn ended_at_or_before(record: &TemporalValidityV1, as_of: &str) -> bool {
+    record
+        .invalid_at
+        .as_deref()
+        .is_some_and(|invalid_at| compare_instants(invalid_at, as_of).is_le())
+        || record
+            .expires_at
+            .as_deref()
+            .is_some_and(|expires_at| compare_instants(expires_at, as_of).is_le())
+}
+
 fn valid_at_requested_time(record: &TemporalValidityV1, as_of: &str) -> bool {
     let Some(valid_at) = record.valid_at.value() else {
         return false;
     };
-    valid_at <= as_of
-        && record
-            .invalid_at
-            .as_deref()
-            .is_none_or(|invalid_at| as_of < invalid_at)
-        && record
-            .expires_at
-            .as_deref()
-            .is_none_or(|expires_at| as_of < expires_at)
+    compare_instants(valid_at, as_of).is_le() && !ended_at_or_before(record, as_of)
 }
 
 fn resolve_candidates(
@@ -872,6 +933,15 @@ fn resolve_candidates(
     let known_valid_times = candidates
         .iter()
         .any(|record| record.valid_at.value().is_some());
+    // Known end bounds (`invalid_at`, `expires_at`) exclude a row at and after
+    // that instant regardless of whether `valid_at` is known.
+    candidates.retain(|record| !ended_at_or_before(record, as_of));
+    if candidates.is_empty() {
+        return TemporalQueryOutcomeV1 {
+            records: Vec::new(),
+            conflict: None,
+        };
+    }
     let valid_now: Vec<_> = candidates
         .iter()
         .filter(|record| valid_at_requested_time(record, as_of))
@@ -1101,7 +1171,10 @@ fn validate_fact(f: &TemporalFact) -> Result<(), String> {
     {
         return Err("temporal_fact_timestamp_invalid".into());
     }
-    if f.valid_until.as_ref().is_some_and(|v| v <= &f.valid_from) {
+    if f.valid_until
+        .as_deref()
+        .is_some_and(|v| compare_instants(v, &f.valid_from).is_le())
+    {
         return Err("temporal_fact_interval_invalid".into());
     }
     if !matches!(
@@ -1303,5 +1376,194 @@ mod tests {
             true,
         );
         assert_eq!(stale.unwrap_err(), "temporal_fact_conflict");
+    }
+
+    #[test]
+    fn parsed_utc_instants_validate_calendar_clock_and_order_fractional_seconds() {
+        // Calendar and clock range checks, including leap years.
+        assert!(valid_instant("2024-02-29T23:59:59.999999999Z"));
+        for bad in [
+            "2026-02-29T00:00:00Z",
+            "2026-00-01T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-01-00T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-01-02T24:00:00Z",
+            "2026-01-02T03:60:00Z",
+            "2026-01-02T03:04:60Z",
+            "2026-01-02T03:04:05.Z",
+        ] {
+            assert!(!valid_instant(bad), "{bad} must be rejected");
+        }
+
+        // Ordering across whole seconds, fractional seconds, and trailing-zero spellings.
+        let t0 = parse_utc_instant("2026-01-02T03:04:05Z").unwrap();
+        let t0_zero = parse_utc_instant("2026-01-02T03:04:05.000Z").unwrap();
+        let t5 = parse_utc_instant("2026-01-02T03:04:05.5Z").unwrap();
+        let t5_zero = parse_utc_instant("2026-01-02T03:04:05.500Z").unwrap();
+        let t678 = parse_utc_instant("2026-01-02T03:04:05.678Z").unwrap();
+        assert_eq!(t0, t0_zero);
+        assert!(t0 < t5);
+        assert_eq!(t5, t5_zero);
+        assert!(t5 < t678);
+
+        // Validation accepts valid whole->fractional intervals and rejects equal trailing-zero bounds.
+        let mut ok_interval = fact("fi-ok", "2026-01-02T03:04:05Z", serde_json::json!("A"));
+        ok_interval.valid_until = Some("2026-01-02T03:04:05.678Z".to_string());
+        assert_eq!(validate_fact_proposal(&ok_interval), Ok(()));
+
+        let mut eq_interval = fact("fi-eq", "2026-01-02T03:04:05Z", serde_json::json!("A"));
+        eq_interval.valid_until = Some("2026-01-02T03:04:05.000Z".to_string());
+        assert_eq!(
+            validate_fact_proposal(&eq_interval),
+            Err("temporal_fact_interval_invalid".to_string())
+        );
+
+        // Supersession and as-of queries order whole and fractional seconds by instant.
+        let store = TemporalFactStore::new(MemDb::open_in_memory());
+        store
+            .record(
+                fact("f0", "2026-01-02T03:04:05Z", serde_json::json!("zero")),
+                true,
+            )
+            .expect("admit whole-second fact");
+        store
+            .record(
+                fact("f5", "2026-01-02T03:04:05.5Z", serde_json::json!("half")),
+                true,
+            )
+            .expect("fractional second later in same second must supersede whole second");
+        assert_eq!(
+            store.record(
+                fact(
+                    "f5-dup-time",
+                    "2026-01-02T03:04:05.500Z",
+                    serde_json::json!("same-instant"),
+                ),
+                true,
+            ),
+            Err("temporal_fact_conflict".to_string()),
+            "equivalent trailing-zero spelling must be rejected as non-advancing"
+        );
+        store
+            .record(
+                fact(
+                    "f678",
+                    "2026-01-02T03:04:05.678Z",
+                    serde_json::json!("later"),
+                ),
+                true,
+            )
+            .expect("later fractional second must supersede earlier fraction");
+
+        let at_zero = store
+            .query_validity(
+                vec!["global".into()],
+                "user".into(),
+                "lives_in".into(),
+                "2026-01-02T03:04:05.000Z".into(),
+            )
+            .unwrap();
+        assert_eq!(at_zero.records.len(), 1);
+        assert_eq!(at_zero.records[0].record_id, "f0");
+
+        let at_half = store
+            .query_validity(
+                vec!["global".into()],
+                "user".into(),
+                "lives_in".into(),
+                "2026-01-02T03:04:05.500Z".into(),
+            )
+            .unwrap();
+        assert_eq!(at_half.records.len(), 1);
+        assert_eq!(at_half.records[0].record_id, "f5");
+
+        let at_later = store
+            .query_validity(
+                vec!["global".into()],
+                "user".into(),
+                "lives_in".into(),
+                "2026-01-02T03:04:05.678Z".into(),
+            )
+            .unwrap();
+        assert_eq!(at_later.records.len(), 1);
+        assert_eq!(at_later.records[0].record_id, "f678");
+    }
+
+    #[test]
+    fn unknown_valid_at_respects_expiry_and_falls_through_to_next_scope() {
+        let store = TemporalFactStore::new(MemDb::open_in_memory());
+        let expiring_unknown_start = TemporalValidityV1 {
+            record_id: "r-local-expiring".into(),
+            subject: "user".into(),
+            predicate: "editor".into(),
+            object: serde_json::json!("vim"),
+            scope_id: "workspace".into(),
+            authority: "A3".into(),
+            valid_at: TemporalInstantV1::unavailable("authored_time_unavailable"),
+            recorded_at: TemporalInstantV1::known("2026-01-01T00:00:00Z"),
+            invalid_at: None,
+            superseded_by: None,
+            revoked: false,
+            independently_verified: false,
+            expires_at: Some("2026-01-02T03:04:05.500Z".into()),
+        };
+        let fallback_global = TemporalValidityV1 {
+            record_id: "r-global-active".into(),
+            subject: "user".into(),
+            predicate: "editor".into(),
+            object: serde_json::json!("helix"),
+            scope_id: "global".into(),
+            authority: "A2".into(),
+            valid_at: TemporalInstantV1::known("2026-01-01T00:00:00Z"),
+            recorded_at: TemporalInstantV1::known("2026-01-01T00:00:00Z"),
+            invalid_at: None,
+            superseded_by: None,
+            revoked: false,
+            independently_verified: false,
+            expires_at: None,
+        };
+        store
+            .record_validity(expiring_unknown_start, false)
+            .expect("admit unknown-start expiring record");
+        store
+            .record_validity(fallback_global, false)
+            .expect("admit fallback record in next scope");
+
+        // Before expiry, the workspace unknown-start record is returned.
+        let before = store
+            .query_validity(
+                vec!["workspace".into(), "global".into()],
+                "user".into(),
+                "editor".into(),
+                "2026-01-02T03:04:05Z".into(),
+            )
+            .unwrap();
+        assert_eq!(before.records.len(), 1);
+        assert_eq!(before.records[0].record_id, "r-local-expiring");
+
+        // At exact expiry (using equivalent fractional spelling), it is excluded and global wins.
+        let at_expiry = store
+            .query_validity(
+                vec!["workspace".into(), "global".into()],
+                "user".into(),
+                "editor".into(),
+                "2026-01-02T03:04:05.5Z".into(),
+            )
+            .unwrap();
+        assert_eq!(at_expiry.records.len(), 1);
+        assert_eq!(at_expiry.records[0].record_id, "r-global-active");
+
+        // After expiry, it stays excluded and global wins.
+        let after_expiry = store
+            .query_validity(
+                vec!["workspace".into(), "global".into()],
+                "user".into(),
+                "editor".into(),
+                "2026-01-03T00:00:00Z".into(),
+            )
+            .unwrap();
+        assert_eq!(after_expiry.records.len(), 1);
+        assert_eq!(after_expiry.records[0].record_id, "r-global-active");
     }
 }

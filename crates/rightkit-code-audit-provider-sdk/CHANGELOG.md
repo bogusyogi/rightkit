@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Fixed: `normalize_coverage` now records explicit gaps when the reported `denominator_digest` disagrees with the requested digest or when `examined > expected`, and requires exact count equality (`examined == expected`) with no gaps to mark coverage complete.
+
 ## 0.1.2
 
 - Fixed: the inference client refuses redirects, so the bearer token is not resent to another host. Not compiled.

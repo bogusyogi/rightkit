@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: `MobileRuntime::resolve_inbox_work` now acquires the engine mutex before removing the deferred receiver and completes removal and resolution synchronously with no `.await` in between, so cancelling the future while waiting on the mutex never strands the pending call.
+
 ## 0.3.0
 
 - Breaking for dependents: needs `rightkit-agent-orchestration` 0.3, `rightkit-agent-engine-core` 0.4, `rightkit-memory-client` 0.4, and types of at least one of them are in the public API.

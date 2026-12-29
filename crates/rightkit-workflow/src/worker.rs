@@ -19,7 +19,6 @@ use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 
 use crate::driver::{IdempotencyKey, Observation, StepDriver};
-use crate::machine::StepRef;
 use crate::protocol::{Command, Handshake, Reply, WireObservation};
 use crate::transport::{Capability, TransportError};
 use crate::wire::{self, Channel, CONTROLLER_TO_WORKER, MAX_CHUNK_BYTES, WORKER_TO_CONTROLLER};
@@ -48,6 +47,9 @@ struct Partial {
     data: Vec<u8>,
 }
 
+/// Coordinate key for per-run, per-step, per-take fences and cancellations.
+type FenceKey = (String, String, u32);
+
 pub struct WorkerEndpoint<D: StepDriver> {
     driver: D,
     label: String,
@@ -58,11 +60,12 @@ pub struct WorkerEndpoint<D: StepDriver> {
     enrolment_attempts: u32,
     session: Option<String>,
     applied: u64,
-    /// Highest grant per step. Never reset, so a stale lease stays stale.
-    fences: BTreeMap<String, u64>,
-    /// Steps cancelled, with the fence the cancel was issued under. A later,
-    /// higher grant supersedes the cancel.
-    cancelled: BTreeMap<String, u64>,
+    /// Highest grant per `(run_id, step, take)`. Never reset, so a stale lease
+    /// within a run stays stale while distinct runs stay independent.
+    fences: BTreeMap<FenceKey, u64>,
+    /// Steps cancelled per `(run_id, step, take)`, with the fence the cancel
+    /// was issued under. A later, higher grant supersedes the cancel.
+    cancelled: BTreeMap<FenceKey, u64>,
     /// Outcome per idempotency key. Kept across sessions so a reconnect
     /// cannot repeat a perform.
     performed: BTreeMap<String, Result<(), String>>,
@@ -320,7 +323,7 @@ impl<D: StepDriver> WorkerEndpoint<D> {
         }
     }
 
-    fn check_fence(&self, step_key: &str, fence: u64) -> Result<(), Reply> {
+    fn check_fence(&self, step_key: &FenceKey, fence: u64) -> Result<(), Reply> {
         let current = self.fences.get(step_key).copied().unwrap_or(0);
         if current == 0 || fence != current {
             return Err(Reply::Fenced { current });
@@ -330,8 +333,13 @@ impl<D: StepDriver> WorkerEndpoint<D> {
 
     fn apply(&mut self, command: Command) -> Reply {
         match command {
-            Command::Grant { step, take, fence } => {
-                let key = StepRef { step, take }.to_string();
+            Command::Grant {
+                run_id,
+                step,
+                take,
+                fence,
+            } => {
+                let key = (run_id, step, take);
                 let current = self.fences.get(&key).copied().unwrap_or(0);
                 if fence == 0 || fence < current {
                     return Reply::Fenced { current };
@@ -343,13 +351,14 @@ impl<D: StepDriver> WorkerEndpoint<D> {
                 items: self.capabilities.clone(),
             },
             Command::Perform {
+                run_id,
                 key,
                 step,
                 take,
                 fence,
                 spec,
             } => {
-                let step_key = StepRef { step, take }.to_string();
+                let step_key = (run_id, step, take);
                 if let Err(reply) = self.check_fence(&step_key, fence) {
                     return reply;
                 }
@@ -375,13 +384,14 @@ impl<D: StepDriver> WorkerEndpoint<D> {
                 }
             }
             Command::Observe {
+                run_id,
                 key,
                 step,
                 take,
                 fence,
                 spec,
             } => {
-                let step_key = StepRef { step, take }.to_string();
+                let step_key = (run_id, step, take);
                 if let Err(reply) = self.check_fence(&step_key, fence) {
                     return reply;
                 }
@@ -395,12 +405,13 @@ impl<D: StepDriver> WorkerEndpoint<D> {
                 Reply::Observed { outcome }
             }
             Command::Cancel {
+                run_id,
                 key: _,
                 step,
                 take,
                 fence,
             } => {
-                let step_key = StepRef { step, take }.to_string();
+                let step_key = (run_id, step, take);
                 if let Err(reply) = self.check_fence(&step_key, fence) {
                     return reply;
                 }
@@ -605,8 +616,9 @@ mod tests {
         }
     }
 
-    fn perform(key: &str, fence: u64) -> Command {
+    fn perform_for(run_id: &str, key: &str, fence: u64) -> Command {
         Command::Perform {
+            run_id: run_id.into(),
             key: key.into(),
             step: "s".into(),
             take: 0,
@@ -615,12 +627,21 @@ mod tests {
         }
     }
 
-    fn grant(fence: u64) -> Command {
+    fn perform(key: &str, fence: u64) -> Command {
+        perform_for("run-1", key, fence)
+    }
+
+    fn grant_for(run_id: &str, fence: u64) -> Command {
         Command::Grant {
+            run_id: run_id.into(),
             step: "s".into(),
             take: 0,
             fence,
         }
+    }
+
+    fn grant(fence: u64) -> Command {
+        grant_for("run-1", fence)
     }
 
     #[test]
@@ -640,6 +661,7 @@ mod tests {
         w.apply(grant(1));
         assert_eq!(
             w.apply(Command::Cancel {
+                run_id: "run-1".into(),
                 key: "k1".into(),
                 step: "s".into(),
                 take: 0,
@@ -656,6 +678,32 @@ mod tests {
         assert_eq!(w.apply(perform("k2", 2)), Reply::Performed);
         // And the old lease stays fenced out.
         assert_eq!(w.apply(grant(1)), Reply::Fenced { current: 2 });
+    }
+
+    #[test]
+    fn fences_and_cancellations_are_isolated_per_run() {
+        let mut w = endpoint();
+        assert_eq!(w.apply(grant_for("run-1", 1)), Reply::Granted);
+        assert_eq!(
+            w.apply(Command::Cancel {
+                run_id: "run-1".into(),
+                key: "k-r1-1".into(),
+                step: "s".into(),
+                take: 0,
+                fence: 1,
+            }),
+            Reply::Cancelled
+        );
+        assert_eq!(w.apply(grant_for("run-1", 2)), Reply::Granted);
+        // Run 1 stays fenced at 2.
+        assert_eq!(w.apply(grant_for("run-1", 1)), Reply::Fenced { current: 2 });
+        assert_eq!(
+            w.apply(perform_for("run-1", "k-r1-stale", 1)),
+            Reply::Fenced { current: 2 }
+        );
+        // Run 2 starts fresh at fence 1 and is neither fenced nor cancelled by run 1.
+        assert_eq!(w.apply(grant_for("run-2", 1)), Reply::Granted);
+        assert_eq!(w.apply(perform_for("run-2", "k-r2-1", 1)), Reply::Performed);
     }
 
     #[test]
