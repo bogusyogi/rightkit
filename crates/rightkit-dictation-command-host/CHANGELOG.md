@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+- Restore the October copy fallback in `paste_delivery`: when an automatic paste cannot happen (no destination, stale editor, failed revalidation, refused insertion), write the transcript to the clipboard. Lossy-snapshot refusals and unconfirmed pastes are unchanged. Written without compiling.
+- The restored fallback overwrites whatever the user copied during the dictation, as October did.
+
 ## 0.4.5
 
 - Check the original Windows editor when the clipboard receipt is missing. In platform mode, require attributable text before sending Enter. Preserve the existing paste-only receipt path for terminals without a readback channel.
