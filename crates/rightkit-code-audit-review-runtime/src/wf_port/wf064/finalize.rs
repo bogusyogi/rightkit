@@ -7,6 +7,10 @@
 //! `facts`/`candidates`/`adjudication` object shapes the JS source consumes.
 
 use serde_json::{json, Map, Value};
+
+/// Provider ids the engine registers; `tests/integration` in the engine holds them equal.
+pub const VISUAL_PROVIDER_ID: &str = "legacy.visual.core";
+pub const RUNTIME_PROVIDER_ID: &str = "legacy.runtime.app";
 use std::collections::BTreeSet;
 
 fn as_array<'a>(value: &'a Value, pointer: &str) -> &'a [Value] {
@@ -559,14 +563,8 @@ pub fn finalize_audit(facts: &Value, candidates: &Value, adjudication: &Value) -
     } else {
         "pass"
     };
-    let visual_status = provider_status(
-        facts,
-        crate::native_providers::legacy::visual::VISUAL_PROVIDER_ID,
-        "visual.core",
-    );
-    let runtime_provider_id = crate::native_providers::legacy_checks::spec("legacy.runtime.app")
-        .expect("runtime provider is declared in the legacy-check registry")
-        .provider_id;
+    let visual_status = provider_status(facts, VISUAL_PROVIDER_ID, "visual.core");
+    let runtime_provider_id = RUNTIME_PROVIDER_ID;
     let runtime_status = provider_status(facts, runtime_provider_id, "runtime.app");
 
     json!({
@@ -619,9 +617,7 @@ mod tests {
     }
 
     fn runtime_provider_id() -> &'static str {
-        crate::native_providers::legacy_checks::spec("legacy.runtime.app")
-            .expect("runtime provider is declared in the legacy-check registry")
-            .provider_id
+        RUNTIME_PROVIDER_ID
     }
 
     #[test]
@@ -648,7 +644,7 @@ mod tests {
     #[test]
     fn registered_visual_and_runtime_ids_report_ready_statuses() {
         let facts = base_facts(json!([
-            {"provider": crate::native_providers::legacy::visual::VISUAL_PROVIDER_ID, "status": "complete", "complete": true},
+            {"provider": VISUAL_PROVIDER_ID, "status": "complete", "complete": true},
             {"provider": runtime_provider_id(), "status": "complete", "complete": true},
         ]));
         let report = finalize_audit(
@@ -665,7 +661,7 @@ mod tests {
     #[test]
     fn registered_incomplete_provider_ids_remain_visible_and_block_pass() {
         let facts = base_facts(json!([
-            {"provider": crate::native_providers::legacy::visual::VISUAL_PROVIDER_ID, "status": "partial", "complete": false},
+            {"provider": VISUAL_PROVIDER_ID, "status": "partial", "complete": false},
             {"provider": runtime_provider_id(), "status": "partial", "complete": false},
         ]));
         let report = finalize_audit(
@@ -683,8 +679,7 @@ mod tests {
             .iter()
             .any(|gap| {
                 gap["kind"] == json!("provider-incomplete")
-                    && gap["provider"]
-                        == json!(crate::native_providers::legacy::visual::VISUAL_PROVIDER_ID)
+                    && gap["provider"] == json!(VISUAL_PROVIDER_ID)
             }));
     }
 
@@ -706,7 +701,7 @@ mod tests {
     fn registered_ids_take_precedence_over_compatibility_aliases() {
         let facts = base_facts(json!([
             {"provider": "visual.core", "status": "legacy"},
-            {"provider": crate::native_providers::legacy::visual::VISUAL_PROVIDER_ID, "status": "current"},
+            {"provider": VISUAL_PROVIDER_ID, "status": "current"},
             {"provider": "runtime.app", "status": "legacy"},
             {"provider": runtime_provider_id(), "status": "current"},
         ]));

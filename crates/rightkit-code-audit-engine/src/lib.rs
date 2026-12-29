@@ -38,7 +38,7 @@ pub mod snapshot;
 pub mod source_cache;
 mod trusted_git;
 mod verify;
-pub mod wf_port;
+pub use rightkit_code_audit_review_runtime::wf_port;
 mod worktree;
 
 pub use dag::topological;
@@ -93,5 +93,21 @@ pub(crate) mod test_path {
             std::env::set_var("GIT_CONFIG_GLOBAL", null);
             std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         });
+    }
+}
+
+#[cfg(test)]
+mod provider_id_parity {
+    use crate::wf_port::wf064::finalize::{RUNTIME_PROVIDER_ID, VISUAL_PROVIDER_ID};
+
+    #[test]
+    fn workflow_port_provider_ids_match_the_registry() {
+        assert_eq!(
+            VISUAL_PROVIDER_ID,
+            crate::native_providers::legacy::visual::VISUAL_PROVIDER_ID
+        );
+        let spec = crate::native_providers::legacy_checks::spec(RUNTIME_PROVIDER_ID)
+            .expect("runtime provider is declared");
+        assert_eq!(spec.provider_id, RUNTIME_PROVIDER_ID);
     }
 }

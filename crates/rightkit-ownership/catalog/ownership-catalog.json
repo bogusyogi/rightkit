@@ -1415,6 +1415,17 @@
       ]
     },
     {
+      "package": "rightkit-code-audit-review-runtime",
+      "capability": "code-audit-review-runtime",
+      "summary": "Audit workflow ports used by the code audit engine; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-color",
       "capability": "video-color",
       "summary": "Colour grading for Right Suite video apps: grade parameters, LUTs and FFmpeg filter rendering, and video scopes (waveform, vectorscope, histogram).; declaration-only detection (no precise implementation fingerprint)",

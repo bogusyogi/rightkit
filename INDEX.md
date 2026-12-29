@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (308)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -92,6 +92,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-code-audit-engine` | crates.io | 0.2.4 | 0.2.2 | not yet published | code-audit-engine | Repository code audit engine: native providers, DAG and scheduler, evidence issuers, findings history and review runtime |
 | `rightkit-code-audit-provider-sdk` | crates.io | 0.1.3 | 0.1.2 | not yet published | code-audit-provider-sdk | Code audit provider SDK: provider registry, source and effect interfaces for audit providers |
 | `rightkit-code-audit-qualification` | crates.io | 0.2.0 | 0.2.0 | ok | code-audit-qualification | Qualification tooling for the code audit engine: fixture bench scoring, semantic capsule bridge, assurance record validation and security-control observation |
+| `rightkit-code-audit-review-runtime` | crates.io | 0.1.0 | none recorded | never published | code-audit-review-runtime | Audit workflow ports used by the RightKit code audit engine |
 | `rightkit-color` | crates.io | 0.1.3 | 0.1.3 | ok | video-color | Colour grading for Right Suite video apps: grade parameters, LUTs and FFmpeg filter rendering, and video scopes (waveform, vectorscope, histogram). |
 | `rightkit-compose` | crates.io | 0.2.5 | 0.2.5 | ok | composition-model | Product-neutral evaluated composition model: layered video, stills, cursor sprites, backgrounds, clipping, shadows, motion blur, overlays and keyframed tracks, with one pure per-frame evaluation shared by preview and export |
 | `rightkit-compositor` | crates.io | 0.2.1 | 0.2.1 | ok | video-compositor | Native wgpu layer compositor for Right Suite video apps: GPU context, layer blending, effect passes and SDF mask feathering, rendering evaluated frame descriptors. Adapted from OpenCut Classic (MIT). |

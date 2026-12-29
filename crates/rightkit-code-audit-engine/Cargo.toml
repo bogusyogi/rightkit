@@ -18,6 +18,7 @@ regex = { version = "1.13.1" }
 async-trait = { version = "0.1.92" }
 rightkit-evidence-contracts = { version = "0.1.0", path = "../rightkit-evidence-contracts" }
 rightkit-evidence-report = { version = "0.1.0", path = "../rightkit-evidence-report" }
+rightkit-code-audit-review-runtime = { version = "0.1.0", path = "../rightkit-code-audit-review-runtime" }
 rightkit-code-audit-provider-sdk = { version = "0.1.0", path = "../rightkit-code-audit-provider-sdk" }
 rightkit-evidence-effects = { version = "0.1.5", path = "../rightkit-evidence-effects" }
 hmac = { version = "0.13.0" }
