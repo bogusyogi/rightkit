@@ -40,12 +40,16 @@ import Testing
     @Test func replayCursorAdmitsStrictlyIncreasingSequencesOnly() {
         var cursor = ReplayCursor()
         #expect(cursor.last == nil)
-        #expect(cursor.admit(5))
+        let admitted1 = cursor.admit(5)
+        #expect(admitted1)
         #expect(cursor.last == 5)
-        #expect(!cursor.admit(5))
-        #expect(!cursor.admit(3))
+        let admitted2 = cursor.admit(5)
+        #expect(!admitted2)
+        let admitted3 = cursor.admit(3)
+        #expect(!admitted3)
         #expect(cursor.last == 5)
-        #expect(cursor.admit(6))
+        let admitted4 = cursor.admit(6)
+        #expect(admitted4)
         #expect(cursor.last == 6)
     }
 
