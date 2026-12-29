@@ -463,3 +463,57 @@ fn scenario_rejects_duplicate_step_ids() {
     };
     assert!(bad.validate().is_err());
 }
+
+#[test]
+fn concurrent_open_is_refused_until_first_handle_closes() {
+    let dir = TempDir::new("concurrent-open");
+    let clock = ManualClock::new(0);
+    let cancel = CancelToken::new();
+    let ctx = ExecContext {
+        worker: "w1",
+        lease_ttl_ms: TTL,
+        policy: policy(),
+        cancel: &cancel,
+    };
+
+    let mut first = Run::open(&dir.journal(), RUN, clock.clone()).unwrap();
+    let busy = Run::open(&dir.journal(), RUN, clock.clone())
+        .err()
+        .expect("second concurrent open must fail");
+    assert!(
+        matches!(&busy, Error::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "expected WouldBlock busy error, got {busy}"
+    );
+
+    let lease = first.acquire(&step("s0", 0), "w1", TTL).unwrap();
+    let mut driver = FakeDriver::new();
+    let phase = first
+        .execute(&lease, &spec("s0"), &mut driver, &ctx)
+        .unwrap();
+    assert_eq!(phase, Phase::Completed);
+    assert_eq!(driver.performs.len(), 1);
+
+    // Still locked while the first handle is open.
+    assert!(matches!(
+        Run::open(&dir.journal(), RUN, clock.clone()),
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock
+    ));
+
+    drop(first);
+
+    // Once closed, reopening succeeds with contiguous sequence numbers and one action.
+    let (_journal, records) = rightkit_workflow::Journal::open(&dir.journal(), RUN).unwrap();
+    assert!(!records.is_empty());
+    for (idx, record) in records.iter().enumerate() {
+        assert_eq!(record.seq, idx as u64 + 1, "sequences must be contiguous");
+    }
+    let dispatches = records
+        .iter()
+        .filter(|r| matches!(r.event, rightkit_workflow::Event::Dispatched))
+        .count();
+    assert_eq!(dispatches, 1, "step must be dispatched exactly once");
+    drop(_journal);
+
+    let reopened = Run::open(&dir.journal(), RUN, clock).unwrap();
+    assert_eq!(reopened.phase(&step("s0", 0)), Phase::Completed);
+}

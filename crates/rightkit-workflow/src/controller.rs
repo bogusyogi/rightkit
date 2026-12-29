@@ -157,11 +157,25 @@ where
         self.channel.is_some()
     }
 
-    /// Grants `fence` for `step` on the worker. A lower fence than the current
-    /// grant is refused.
+    /// Grants `fence` for `step` on the worker without scoping by run ID.
+    /// Prefer [`ControllerLink::grant_for_run`] when a worker serves multiple
+    /// runs so each run keeps its own fencing high-water mark.
     pub fn grant(&mut self, step: &StepRef, fence: u64) -> Result<(), TransportError> {
+        self.grant_for_run("", step, fence)
+    }
+
+    /// Grants `fence` for `(run_id, step)` on the worker. A lower fence than
+    /// the current grant for the same `(run_id, step, take)` is refused, while
+    /// distinct runs maintain independent fence high-water marks.
+    pub fn grant_for_run(
+        &mut self,
+        run_id: &str,
+        step: &StepRef,
+        fence: u64,
+    ) -> Result<(), TransportError> {
         self.ensure_connected()?;
         let command = Command::Grant {
+            run_id: run_id.to_string(),
             step: step.step.clone(),
             take: step.take,
             fence,
@@ -534,6 +548,7 @@ where
 /// and asks again. The worker's dedup makes that safe.
 pub struct RemoteDriver<'a, S, C> {
     link: &'a mut ControllerLink<S, C>,
+    run_id: String,
     step: StepRef,
     fence: u64,
 }
@@ -544,7 +559,34 @@ where
     C: FnMut() -> io::Result<S>,
 {
     pub fn new(link: &'a mut ControllerLink<S, C>, step: StepRef, fence: u64) -> Self {
-        Self { link, step, fence }
+        Self {
+            link,
+            run_id: String::new(),
+            step,
+            fence,
+        }
+    }
+
+    /// Creates a remote driver scoped to `run_id` so grant, perform and observe
+    /// fences are isolated per run on a reused worker.
+    pub fn for_run(
+        link: &'a mut ControllerLink<S, C>,
+        run_id: impl Into<String>,
+        step: StepRef,
+        fence: u64,
+    ) -> Self {
+        Self {
+            link,
+            run_id: run_id.into(),
+            step,
+            fence,
+        }
+    }
+
+    /// Scopes this driver to `run_id`.
+    pub fn with_run_id(mut self, run_id: impl Into<String>) -> Self {
+        self.run_id = run_id.into();
+        self
     }
 }
 
@@ -555,6 +597,7 @@ where
 {
     fn perform(&mut self, step: &StepSpec, key: &IdempotencyKey) -> Result<(), DriverError> {
         let command = Command::Perform {
+            run_id: self.run_id.clone(),
             key: key.as_str().to_string(),
             step: self.step.step.clone(),
             take: self.step.take,
@@ -577,6 +620,7 @@ where
         key: &IdempotencyKey,
     ) -> Result<Observation, DriverError> {
         let command = Command::Observe {
+            run_id: self.run_id.clone(),
             key: key.as_str().to_string(),
             step: self.step.step.clone(),
             take: self.step.take,

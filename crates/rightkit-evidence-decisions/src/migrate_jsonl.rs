@@ -59,15 +59,33 @@ pub fn migrate_jsonl(
 
 pub fn migrate_reader<R: BufRead>(
     store: &mut DecisionStore,
-    reader: R,
+    mut reader: R,
     source: impl Into<String>,
 ) -> Result<MigrationReport, DecisionError> {
     let source = source.into();
     let mut report = MigrationReport::default();
-    for (index, line) in reader.lines().enumerate() {
-        let line_number = index + 1;
-        let raw = match line {
-            Ok(value) => value,
+    let mut buf = Vec::new();
+    let mut line_number = 0usize;
+    loop {
+        buf.clear();
+        let bytes_read = reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|error| DecisionError::Io {
+                path: source.clone(),
+                source: error,
+            })?;
+        if bytes_read == 0 {
+            break;
+        }
+        line_number += 1;
+        if buf.ends_with(b"\n") {
+            buf.pop();
+            if buf.ends_with(b"\r") {
+                buf.pop();
+            }
+        }
+        let raw = match std::str::from_utf8(&buf) {
+            Ok(value) => value.to_owned(),
             Err(error) => {
                 report.malformed.push(MigrationDiagnostic {
                     source: source.clone(),
@@ -127,4 +145,103 @@ pub fn migrate_reader<R: BufRead>(
         }
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::DecisionStatus;
+    use std::io::{self, Cursor, Read};
+
+    fn sample_line(task_id: &str) -> Vec<u8> {
+        let mut record = DecisionRecord::new(
+            "repo-a",
+            "workspace",
+            task_id,
+            "keep migration bounded",
+            DecisionStatus::Accepted,
+        );
+        record.ensure_source_hash().unwrap();
+        let mut bytes = serde_json::to_vec(&record).unwrap();
+        bytes.push(b'\n');
+        bytes
+    }
+
+    struct FailAfterFirstLine {
+        first: Vec<u8>,
+        offset: usize,
+        error_calls: usize,
+    }
+
+    impl Read for FailAfterFirstLine {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let rem = &self.first[self.offset..];
+            if !rem.is_empty() {
+                let n = rem.len().min(buf.len());
+                buf[..n].copy_from_slice(&rem[..n]);
+                self.offset += n;
+                return Ok(n);
+            }
+            self.error_calls += 1;
+            Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "persistent reader failure",
+            ))
+        }
+    }
+
+    impl BufRead for FailAfterFirstLine {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if self.offset < self.first.len() {
+                Ok(&self.first[self.offset..])
+            } else {
+                self.error_calls += 1;
+                Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "persistent reader failure",
+                ))
+            }
+        }
+
+        fn consume(&mut self, amt: usize) {
+            self.offset = (self.offset + amt).min(self.first.len());
+        }
+    }
+
+    #[test]
+    fn persistent_reader_io_error_returns_err_instead_of_looping() {
+        let mut store = DecisionStore::in_memory().unwrap();
+        let mut reader = FailAfterFirstLine {
+            first: sample_line("T-io-1"),
+            offset: 0,
+            error_calls: 0,
+        };
+        let err = migrate_reader(&mut store, &mut reader, "stream.jsonl")
+            .expect_err("underlying I/O error must abort migration");
+        assert!(
+            matches!(err, DecisionError::Io { ref path, ref source }
+                if path == "stream.jsonl" && source.kind() == io::ErrorKind::BrokenPipe),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            reader.error_calls, 1,
+            "must fail immediately on first I/O error"
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_line_records_diagnostic_and_continues_to_valid_line() {
+        let mut store = DecisionStore::in_memory().unwrap();
+        let mut input = Vec::new();
+        input.extend_from_slice(b"\xff\xfe invalid utf8\n");
+        input.extend_from_slice(&sample_line("T-utf8-2"));
+
+        let report = migrate_reader(&mut store, Cursor::new(input), "mixed.jsonl")
+            .expect("invalid UTF-8 line should be reported as malformed, not fatal I/O");
+        assert_eq!(report.malformed.len(), 1);
+        assert_eq!(report.malformed[0].line, 1);
+        assert_eq!(report.malformed[0].source, "mixed.jsonl");
+        assert_eq!(report.inserted.len(), 1);
+        assert_eq!(report.inserted[0].line, 2);
+    }
 }
