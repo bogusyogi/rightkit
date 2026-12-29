@@ -1438,6 +1438,14 @@
       "sha256": "4d9d25b3fe2770da65797b967c44903cde65b22f398454ce3e1945d2de7dde9b",
       "reviewer": "Independent legion:oracle source reviews (claude-haiku-5-5): 61381f876a against 0.14.1 PASS after three failed rounds (unlock, install and sign-out overlaps, key copies, passkey request), and eef31e8118 for pairing, recovery and sync PASS after two failed rounds (lost outbox entry, pairing retry, key copies). After those only VERSION, README and CHANGELOG changed under swift/RightKitSwift. Open: a sync pass that hangs in the host blocks the next; no test fails if the writer stops zeroing its old buffer. The reviewers read source only; Gate ran the tests on the Mac.",
       "reviewRef": "agent-review:oracle-rks-0.16.0-eef31e8118-PASS-2026-12-28"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.17.0",
+      "sha256": "66f757d91f714eff7be859ea33712e07aa32fc8832025c2dc542f60f07ea9935",
+      "reviewer": "Independent legion:oracle source reviews (claude-haiku-5-5) against 0.16.0: remote desktop, terminal, mesh and approvals at 31558393d4 PASS; everything else at 31558393d4 FAIL (search by meaning sent clipboard titles as names), PASS at bfd0e2e10a after the fix. Open, not blocking: RightKitDisplayOff never removes its observers, a clipboard row in a named section without clipID, four mesh-ffi and MeshClient waits.",
+      "reviewRef": "agent-review:oracle-rks-0.17.0-bfd0e2e10a-PASS-2026-12-29"
     }
   ]
 }
