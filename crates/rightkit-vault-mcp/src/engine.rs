@@ -70,6 +70,10 @@ pub enum EngineFailure {
     Halted,
     /// Too many requests; nothing was done.
     RateLimited,
+    /// The engine needs the pairing's capability token and none was given.
+    TokenRequired,
+    /// The pairing has no capability token. The owner pairs it again.
+    RePairRequired,
 }
 
 /// The engine as the tools see it.

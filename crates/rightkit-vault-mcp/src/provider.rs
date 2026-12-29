@@ -634,10 +634,45 @@ mod tests {
         for (code, status) in [
             ("halted", ToolStatus::Denied),
             ("rate_limited", ToolStatus::Unavailable),
+            ("token_required", ToolStatus::Denied),
+            ("re_pair_required", ToolStatus::Denied),
         ] {
             let outcome = engine_outcome(classify(&ServiceError::new(code, "")));
             assert_eq!(outcome.status, status, "{code}");
             assert_eq!(outcome.error_code.as_deref(), Some(code));
         }
+    }
+
+    /// Stands for the engine: it binds only a `hello` that carries the pairing's token.
+    struct Paired;
+
+    impl EngineLink for Paired {
+        fn open(&self) -> Result<u64, EngineFailure> {
+            Ok(1)
+        }
+
+        fn call(&self, _: u64, _: &str, params: Value) -> Result<Value, EngineFailure> {
+            match params["principal_token"].as_str() {
+                Some("at_right") => Ok(json!({ "principal_id": params["principal_id"] })),
+                Some(_) => Err(EngineFailure::Denied),
+                None => Err(EngineFailure::TokenRequired),
+            }
+        }
+    }
+
+    #[test]
+    fn hello_carries_the_token_and_fails_without_the_right_one() -> Result<(), VaultMcpError> {
+        let say = |declaration: SessionDeclaration| {
+            VaultToolProvider::new(Arc::new(Paired), declaration)
+                .map(|provider| provider.session().map(|_| ()))
+        };
+        let declared = || SessionDeclaration::new("ag_1", None);
+        assert_eq!(say(declared())?, Err(EngineFailure::TokenRequired));
+        assert_eq!(
+            say(declared().with_token("at_wrong"))?,
+            Err(EngineFailure::Denied)
+        );
+        assert_eq!(say(declared().with_token("at_right"))?, Ok(()));
+        Ok(())
     }
 }

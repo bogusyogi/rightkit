@@ -117,7 +117,7 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// What the broker tells its host while it runs. No event carries a secret or a token.
+/// What the broker tells its host while it runs. Only [`Event::AgentToken`] carries a secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// An agent of the credential, and the id it must be started with.
