@@ -38,3 +38,17 @@ test("secrets go only to the step that uses them, in the protected environment",
 test("a run script gets what the person typed as a variable, never as text of the script", () => {
   for (const s of steps) assert.doesNotMatch(s.run ?? "", /\$\{\{/, s.name);
 });
+
+test("the built app is the archive the person named, from a draft for that commit", () => {
+  for (const system of ["mac", "windows"]) assert.equal(flow.on.workflow_dispatch.inputs[`${system}_sha256`].default, "");
+  assert.match(steps[0].run, /\$BUILT_SHA256" =~ \^\[0-9a-f\]\{64\}\$/);
+  const run = steps.find((s) => s.name === "Get the built app").run;
+  const order = ["isDraft and .targetCommitish == $commit", "gh release download", "sha256sum --check --strict", "tar -xzf"].map((part) => run.indexOf(part));
+  assert.ok(order[0] >= 0 && order.every((at, n) => n === 0 || at > order[n - 1]), String(order));
+});
+
+test("no code of the app's packages is installed or run; the Tauri CLI is a pinned download", () => {
+  assert.doesNotMatch(text, /pnpm|setup-node|npm install|yarn/);
+  const run = steps.find((s) => s.name === "Install the pinned Tauri CLI").run;
+  assert.match(run, /releases\/download\/tauri-cli-v\d+\.\d+\.\d+\/[\s\S]*[0-9a-f]{64} {2}\$file" \| sha256sum --check --strict[\s\S]*RIGHT_PACKAGE_TAURI_BIN=/);
+});
