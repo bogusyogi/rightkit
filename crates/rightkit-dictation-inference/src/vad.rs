@@ -413,10 +413,10 @@ fn session_options() -> rightkit_vad::SileroOptions {
     }
 }
 
-/// Initialize ORT before a VAD session for startup-order diagnostics.
-/// Production startup continues to initialize lazily from the VAD loader.
-#[doc(hidden)]
-pub fn initialize_ort_for_probe() -> Result<(), String> {
+/// Initialize the bound ORT runtime. An engine calls this at startup, before it loads any model:
+/// a session built first (keyword spotting) settles the environment, and the detector is then
+/// refused for the life of the process.
+pub fn initialize_ort() -> Result<(), String> {
     init_ort()
 }
 

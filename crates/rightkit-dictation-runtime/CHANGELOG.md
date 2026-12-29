@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+
+- **Fixed:** the speech detector loads on macOS again. Keyword spotting built the first ONNX session, so the detector was refused on every start: the opening two-second command probe, silence auto-stop and the silent-recording discard never ran.
+
 ## 0.4.8
 
 - **Fixed:** on Windows a standalone spoken command restores the window captured at recording start before it is dispatched, as in October. Not compiled.
