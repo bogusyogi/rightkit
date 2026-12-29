@@ -31,6 +31,7 @@ import { exportCommit, exportWorktree, gitEnv, listCommitFiles, readJson, readOb
 import { loadTomlParse } from "./ci/toml-parser.mjs";
 import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./ci/trust-roots.mjs";
 import { ungatedPackages, unrunNodeTests } from "./ci/unrun-node-tests.mjs";
+import { unitTestsPresentProblems } from "./ci/unit-tests-present.mjs";
 import { copyProblems } from "./ownership/catalog.mjs";
 
 /** The versions each registry already serves; scripts/refresh-registry-record.mjs brings it up to date. */
@@ -645,6 +646,12 @@ function catalogCurrent({ root, files }) {
   return copyProblems(root).map((problem) => ({ problem, fix: "node scripts/ownership/catalog.mjs (--approve-new-capabilities for a new unit), then commit what it wrote" }));
 }
 
+/** G46: every RightKit crate, workspace NPM package, and non-C Swift library target has tests, and regressions.json is valid and frozen. */
+function unitTestsPresent({ root, files }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  return unitTestsPresentProblems({ root, files });
+}
+
 export const RULES = Object.freeze([
   { id: "eol-pinned", gap: "G25", run: eolPinned },
   { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
@@ -661,6 +668,7 @@ export const RULES = Object.freeze([
   { id: "catalog-current", gap: "G38", run: catalogCurrent },
   { id: "breaking-version", gap: "G39", run: breakingVersion },
   { id: "node-tests-run", gap: "G42", run: nodeTestsRun },
+  { id: "unit-tests-present", gap: "G46", run: unitTestsPresent },
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
   { id: "qa-platform", gap: "G13", run: qaPlatform },
   { id: "test-harness", gap: "G14", run: testHarness },

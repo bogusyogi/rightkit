@@ -1,0 +1,621 @@
+{
+  "schema": 1,
+  "project": "rightkit",
+  "version": "1",
+  "frozen": "1 b129ceb2a7122fdafbe9a41ad6b7117c228bd05b60a32134a08779f2d50e368b",
+  "cases": [
+    {
+      "id": "R1",
+      "cause": "crateWorkspaces recorded crates/<name>/Cargo.lock for every crate even after crates moved to the shared root Cargo.lock",
+      "platform": "any",
+      "trigger": "Run CI lock check on crates sharing the root Cargo.lock after GC-T24",
+      "expected": "Crates without their own Cargo.lock resolve to the repository root Cargo.lock so lock verification and repair run once per lock",
+      "observed": "CI invoked cargo metadata --locked once per crate and attempted to save patches for nonexistent crates/<name>/Cargo.lock files",
+      "entry": "scripts/ci/crate-workspaces.mjs crateWorkspaces / scripts/ci/gate.mjs rustGate",
+      "broken": "98a264dd46ce54bc768ab5f6f141d84b8491c047",
+      "fixed": "bf8f310ff3665fff52800fbadafd26fd1b2b0afb",
+      "impact": "high",
+      "recurrence": 2,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit bf8f310ff3"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R1"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "crateWorkspaces assigns per-crate Cargo.lock to crates sharing the root Cargo.lock",
+        "passed": "PASS R1",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R2",
+      "cause": "selectNpm expanded any pnpm-workspace.yaml edit to every npm package even when it only excluded a brand-new folder",
+      "platform": "any",
+      "trigger": "Add a new folder under packages/ and exclude it in pnpm-workspace.yaml",
+      "expected": "onlyNewFoldersExcluded recognizes exclusions of folders absent from base so selectNpm keeps all=false and selects no unrelated packages",
+      "observed": "Preflight failed on main 26dbf5ee90 because the planner selected all npm packages for an unrelated new excluded folder",
+      "entry": "scripts/ci/select.mjs onlyNewFoldersExcluded / selectNpm",
+      "broken": "26dbf5ee90d491590359ae10ba8904960de17b44",
+      "fixed": "73c1ce6c43a9ce87df51b24eb72d6177d925bcc6",
+      "impact": "high",
+      "recurrence": 2,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 73c1ce6c43"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R2"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "selectNpm expands pnpm-workspace.yaml exclusion of a brand-new folder to all npm packages",
+        "passed": "PASS R2",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R3",
+      "cause": "consumer-locks (G08) checked path crate versions in Cargo.lock but did not detect missing required dependency edges",
+      "platform": "any",
+      "trigger": "Add a required dependency to a crate's Cargo.toml without updating a nested consumer Cargo.lock",
+      "expected": "missingLockEdges reports every dependency required by Cargo.toml that is absent from the path package's Cargo.lock entry",
+      "observed": "Six nested lockfiles omitted required crate dependencies and failed cargo --locked only during native builds",
+      "entry": "scripts/ci/lock-edges.mjs missingLockEdges / scripts/preflight.mjs consumerLocks",
+      "broken": "7f513fcc245e2fc441efc6d01036d953a5cb3e93",
+      "fixed": "11dfe5b8abcc763df9030f10ab106515de6d9f35",
+      "impact": "high",
+      "recurrence": 3,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 11dfe5b8ab"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R3"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "consumer-locks lacks missingLockEdges dependency-edge verification for nested Cargo.lock files",
+        "passed": "PASS R3",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R4",
+      "cause": "rightkit-mpv SubtitleStyle presets omitted sub-border-style and wrote deprecated sub-border-size instead of sub-outline-size",
+      "platform": "any",
+      "trigger": "Switch between SubtitleStyle presets (DropShadow, TranslucentBox, HighContrastBox) in rightkit-mpv",
+      "expected": "Every SubtitleStyle preset sets sub-border-style, sub-back-color, sub-outline-size, and sub-shadow-offset so switching leaves no stale styling",
+      "observed": "Box and outline styles leaked across preset switches because sub-border-style was never reset and sub-outline-size was not set",
+      "entry": "crates/rightkit-mpv/src/lib.rs Control::SubtitleStyle",
+      "broken": "e1d916bea3b77d2575e0b19719db58539b5ed55d",
+      "fixed": "d16f9e20a228bf07b3005df261e2704d20baaa49",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "commit d16f9e20a2"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R4"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "rightkit-mpv SubtitleStyle presets omit sub-border-style or use deprecated sub-border-size",
+        "passed": "PASS R4",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R5",
+      "cause": "checkForeignSymbols walked Apple SDK symbol tables even when selected crates declared no foreign functions",
+      "platform": "any",
+      "trigger": "Run preflight foreign-symbol check on named crates without extern declarations",
+      "expected": "SDK symbol lookup runs only when at least one selected Rust file declares a foreign Apple function",
+      "observed": "Every named-crate preflight spent seconds scanning macOS and iOS SDK .tbd lists unnecessarily",
+      "entry": "scripts/ci/foreign-symbols.mjs checkForeignSymbols",
+      "broken": "bf8f310ff3665fff52800fbadafd26fd1b2b0afb",
+      "fixed": "4f461cd138f80af95064bfdd7d3041a1c19a97c7",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 4f461cd138"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R5"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "checkForeignSymbols scans Apple SDK symbol tables even when no selected crate declares foreign functions",
+        "passed": "PASS R5",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R6",
+      "cause": "scoreCorpus scanned hypRows linearly inside Object.keys(idToTruth).filter for missing hypothesis detection",
+      "platform": "any",
+      "trigger": "Score a large ASR WER corpus with missing or duplicate hypothesis rows",
+      "expected": "Missing hypothesis IDs are computed in O(N) using the seenIds Set with first-duplicate-wins semantics",
+      "observed": "Quadratic O(N*M) missing-clip scan degraded corpus scoring and computed dead missingRows state",
+      "entry": "packages/ml-lab/wer/score-asr-wer.mjs scoreCorpus",
+      "broken": "98a264dd46ce54bc768ab5f6f141d84b8491c047",
+      "fixed": "e77a3159ff290980f94b17d289cb5562ee6d1954",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "audit 06-media-speech-07",
+        "commit e77a3159ff"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R6"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "scoreCorpus uses quadratic hypRows.some scan instead of seenIds Set for missing hypotheses",
+        "passed": "PASS R6",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R7",
+      "cause": "preflight had no node-tests-run (G42) check for committed JS test files or ungated publishable npm packages",
+      "platform": "any",
+      "trigger": "Add a committed *.test.mjs file or publishable npm package without wiring a .gate.toml step",
+      "expected": "unrunNodeTests and ungatedPackages reject any unrun JS test file and any publishable package lacking a gate workspace",
+      "observed": "86 script test files and 4 publishable npm packages never ran under Gate and reached npm unchecked",
+      "entry": "scripts/ci/unrun-node-tests.mjs unrunNodeTests / ungatedPackages",
+      "broken": "bfb8028b1048b3090deefbca9c3168fab51ccd7c",
+      "fixed": "a1e6ab2b287d70a48a9d8cacc88d814ec05dedde",
+      "impact": "high",
+      "recurrence": 3,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit a1e6ab2b28"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R7"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "node-tests-run (G42) check for unrun JS tests and ungated npm packages is missing",
+        "passed": "PASS R7",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R8",
+      "cause": "ci/published-versions.json lacked a refreshedAt timestamp and preflight had no registry-record-fresh (G45) staleness check",
+      "platform": "any",
+      "trigger": "Modify a crate whose live crates.io version is absent from a stale ci/published-versions.json",
+      "expected": "ci/published-versions.json carries refreshedAt and preflight rule registry-record-fresh (G45) flags stale records before batch merge",
+      "observed": "257 registry entries drifted behind crates.io/npm and changed crates silently kept already-published version numbers",
+      "entry": "scripts/preflight.mjs registryRecordFresh / ci/published-versions.json",
+      "broken": "a933bb798f855928759290d9fa141d3291d69029",
+      "fixed": "3ca64cb217b9a49c0b4ca3929ebe54796c4ade0d",
+      "impact": "high",
+      "recurrence": 4,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 3ca64cb217"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R8"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "ci/published-versions.json lacks refreshedAt or preflight lacks registry-record-fresh (G45)",
+        "passed": "PASS R8",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R9",
+      "cause": "vault-web resumed any existing Cloudflare Worker with workers.dev disabled without verifying OWNER_ROOT_SIGN_KEY in Worker settings",
+      "platform": "any",
+      "trigger": "Run Cloudflare vault setup in an account that already has a Worker with the same name and workers.dev disabled",
+      "expected": "Setup fetches /workers/scripts/<name>/settings and refuses to modify the Worker unless OWNER_ROOT_SIGN_KEY matches this vault",
+      "observed": "Setup returned unclaimed whenever workers.dev was disabled, risking overwrite of an unrelated or foreign-vault Worker",
+      "entry": "packages/vault-web/src/cloudflare-setup.ts createCloudflareSetup",
+      "broken": "29004a329c34ebefa3abc99efd398882d950a5ee",
+      "fixed": "ea3fe86148e60c5e5612301bb984ded01e2f235e",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "commit ea3fe86148"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R9"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "vault-web resumes disabled workers.dev Worker without verifying OWNER_ROOT_SIGN_KEY in Worker settings",
+        "passed": "PASS R9",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R10",
+      "cause": "cloudflare-workers build-dist sorted manifest paths with locale-dependent localeCompare instead of code-point order",
+      "platform": "any",
+      "trigger": "Build and verify @rightkit/cloudflare-workers manifest across machines with different locales",
+      "expected": "walkFilesSorted orders directory entries by deterministic code-point comparison matching plain sort()",
+      "observed": "Manifest file order diverged from plain character order and failed verify-package.test.mjs",
+      "entry": "packages/cloudflare-workers/scripts/build-dist.mjs walkFilesSorted",
+      "broken": "da05988f6e7dc65677caf0c3fc6a86d5a6175efe",
+      "fixed": "87156029ce441279e69d499ff4dc347d81f1a0d7",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 87156029ce"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R10"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "cloudflare-workers walkFilesSorted uses locale-dependent localeCompare instead of code-point order",
+        "passed": "PASS R10",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R11",
+      "cause": "cloudflare-workers build-dist parsed wrangler.toml with a hand-rolled line parser that dropped unknown Durable Object migrations",
+      "platform": "any",
+      "trigger": "Bundle Cloudflare Worker wrangler.toml files containing renamed_classes or other TOML migration directives",
+      "expected": "build-dist parses wrangler.toml via smol-toml and forwards each migration entry intact",
+      "observed": "Hand-rolled parser silently skipped unrecognized lines and omitted Durable Object migration fields",
+      "entry": "packages/cloudflare-workers/scripts/build-dist.mjs",
+      "broken": "6fc483496c05b074d7a980ee5e4cb7fa7a67ee6e",
+      "fixed": "93e7c5906bcd420d937aa1b43202fde3c46fa147",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 93e7c5906b"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R11"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "cloudflare-workers build-dist parses wrangler.toml with a hand-rolled parser instead of smol-toml",
+        "passed": "PASS R11",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R12",
+      "cause": "Cloudflare Worker wasm32 cargo builds in .gate.toml omitted --remap-path-prefix=$CARGO_HOME=/cargo",
+      "platform": "any",
+      "trigger": "Build relay, signal, or vault-sync wasm32 Cloudflare Workers for public npm distribution",
+      "expected": "Every wasm32-unknown-unknown build remaps $CARGO_HOME to /cargo and verify-package rejects local machine paths",
+      "observed": "Compiled .wasm binaries leaked the builder machine's local filesystem directories and account name",
+      "entry": ".gate.toml cloudflare-workers / rightkit-vault-sync-worker wasm32 build",
+      "broken": "87156029ce441279e69d499ff4dc347d81f1a0d7",
+      "fixed": "c429d754ddf07379aaebafa15285377e9e13b013",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit c429d754dd"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R12"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "wasm32 Worker builds in .gate.toml omit --remap-path-prefix=$CARGO_HOME=/cargo or local-path guard",
+        "passed": "PASS R12",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R13",
+      "cause": ".gate.toml omitted the macOS sqlcipher-system test build for rightkit-db that shipped apps link",
+      "platform": "any",
+      "trigger": "Upgrade rusqlite or SQLCipher and validate rightkit-db through Gate on macOS",
+      "expected": "[workspace.rightkit-db] compiles and tests --features sqlcipher-system,encrypted-lifecycle on macOS",
+      "observed": "Gate only tested LibTomCrypt and bundled builds, leaving the macOS sqlcipher-system feature combination untested until app builds",
+      "entry": ".gate.toml workspace.rightkit-db",
+      "broken": "1f9ed80ffb6643750775decea8fe913137b783ce",
+      "fixed": "b6209dd5338d897586addfe406f45f83d0ad415c",
+      "impact": "high",
+      "recurrence": 2,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit b6209dd533"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R13"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": ".gate.toml workspace.rightkit-db omits macOS sqlcipher-system,encrypted-lifecycle build and test steps",
+        "passed": "PASS R13",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R14",
+      "cause": "vault-web Cloudflare OAuth revocation had no AbortSignal timeout and double-revoked after prepareOwnerClaim handoff",
+      "platform": "any",
+      "trigger": "Complete or fail Cloudflare vault setup when OAuth revocation stalls or provisionAccount fails",
+      "expected": "revokeOAuthToken passes AbortSignal.timeout(REVOKE_TIMEOUT_MS) and skips duplicate revocation once handed over to provisionAccount",
+      "observed": "Setup could hang indefinitely on a slow revocation response and called /oauth2/revoke twice on failure after prepareOwnerClaim",
+      "entry": "packages/vault-web/src/cloudflare-setup.ts createCloudflareSetup",
+      "broken": "c12fe794c5fc4d6a1a5ea4c57bcfcdb329835ee7",
+      "fixed": "622b554ce578001f423baf26d36441567ff0151d",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 622b554ce5"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R14"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "vault-web Cloudflare OAuth revocation lacks AbortSignal timeout or handedOver double-revoke guard",
+        "passed": "PASS R14",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R15",
+      "cause": "finish_capped returned truncated hook stdout on exit 0 as complete, allowing fail-closed PreToolUse denials to be silently bypassed",
+      "platform": "any",
+      "trigger": "A PreToolUse hook exits 0 while a child process holds stdout open past the 2-second grace window",
+      "expected": "finish_capped tracks whether stream EOF was reached and CappedOutput::into_stdout returns Err when exit-0 stdout is cut inside empty or incomplete JSON",
+      "observed": "Daemon and hook dry-run interpreted cut stdout as no decision and allowed the tool call through",
+      "entry": "crates/rightkit-hooks/src/agent_hooks/registry.rs finish_capped / CappedOutput::into_stdout",
+      "broken": "a30ca1c3de98726ef9a491d0e12e856c4530828e",
+      "fixed": "19cdbbb674b09d103f4497c9aacd09dcac053502",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 19cdbbb674"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R15"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "rightkit-hooks finish_capped returns cut exit-0 stdout without rejecting incomplete JSON decisions",
+        "passed": "PASS R15",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R16",
+      "cause": "rightkit-cloudflare-setup expected apiToken instead of Cloudflare's live HTTP 201 secret field and misreported result-shape errors as non-JSON",
+      "platform": "any",
+      "trigger": "Create a Cloudflare Realtime TURN key against the live Cloudflare API",
+      "expected": "RawCreatedTurn accepts secret with apiToken alias and parse_cf_envelope_with_info decodes CfEnvelope<Value> before typed result deserialization",
+      "observed": "TURN key creation failed with a misleading non-JSON Cloudflare response error",
+      "entry": "crates/rightkit-cloudflare-setup/src/api.rs CloudflareApiClient / parse_cf_envelope_with_info",
+      "broken": "a933bb798f855928759290d9fa141d3291d69029",
+      "fixed": "05eb60eb5f5ef47d93eb23a1637a380dfe4b038a",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "commit 05eb60eb5f"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R16"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "rightkit-cloudflare-setup rejects live HTTP 201 TURN key secret field or misreports envelope result-shape errors",
+        "passed": "PASS R16",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R17",
+      "cause": "TicketSlot::is_head propagated Windows PermissionDenied from delete-pending ticket files as a fatal queue error",
+      "platform": "windows",
+      "trigger": "Wait for the cross-process lock queue on Windows while the preceding waiter unlinks its ticket file",
+      "expected": "On Windows, PermissionDenied while opening an earlier ticket yields Ok(false) so the waiter retries within its deadline",
+      "observed": "Next waiter lost its place and failed the caller with Access is denied",
+      "entry": "crates/rightkit-job-queue/src/lock_queue.rs TicketSlot::is_head",
+      "broken": "3e8258f17a8b2f85e209b0303c6efa401a50ed2c",
+      "fixed": "f63d9fa73e782adf8c8fda6b6d2ea70c5f1f42c2",
+      "impact": "high",
+      "recurrence": 2,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit f63d9fa73e"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R17"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "rightkit-job-queue TicketSlot::is_head propagates Windows delete-pending PermissionDenied instead of retrying",
+        "passed": "PASS R17",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R18",
+      "cause": "IngestSyncBridge.apply discarded ledger progress when a later item in the batch threw, duplicating earlier transcripts on retry",
+      "platform": "any",
+      "trigger": "Apply a multi-item ingest sync batch where item 1 saves to the library and item 2 fails",
+      "expected": "Partial ledger updates for already-applied items are persisted in the catch block before rethrowing the failure",
+      "observed": "Already-saved transcripts had no ledger entry and non-UUID items were imported again on the next sync pass",
+      "entry": "swift/RightKitSwift/Sources/RightKitIngestSync/SyncAdapter.swift IngestSyncBridge.apply",
+      "broken": "cc2fd77377945857f54d532ef12d3582f8b592eb",
+      "fixed": "45f91233f6e86bf7a36ca4d837623d9fff766a24",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 45f91233f6"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R18"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "IngestSyncBridge.apply drops partial ledger progress when a subsequent sync item throws",
+        "passed": "PASS R18",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R19",
+      "cause": "RightKitSensors.swift link-time bound six private IOHID thermal symbols via @_silgen_name",
+      "platform": "macos",
+      "trigger": "Launch a macOS app linking RightKitSystem on a macOS release lacking any of those private IOHID symbols",
+      "expected": "Private IOHID functions are resolved dynamically at runtime via HIDSymbols/dlsym and degrade gracefully when absent",
+      "observed": "Dynamic linker refused to start the app if any private IOHID symbol was unavailable",
+      "entry": "swift/RightKitSwift/Sources/RightKitSystem/RightKitSensors.swift",
+      "broken": "c7bc24f28f056eaf36fd0f8a8454732deb9d2c11",
+      "fixed": "350e1896d8a2317e5c7192bfda098469f2086dc8",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit 350e1896d8"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R19"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "RightKitSensors.swift link-time binds private IOHID thermal symbols via @_silgen_name",
+        "passed": "PASS R19",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R20",
+      "cause": "ChangeCoalescer dropped removals for RenameTarget paths even when seed_existing was never called",
+      "platform": "any",
+      "trigger": "Overwrite an existing file via rename and delete it in the same coalescer batch without prior seed_existing",
+      "expected": "RenameTarget removals are suppressed only after seed_existing sets seeded=true; unseeded watchers still report the removal",
+      "observed": "Plain directory watcher silently dropped the deletion of an existing file overwritten by a rename",
+      "entry": "crates/rightkit-file-watch/src/coalesce.rs ChangeCoalescer::drain",
+      "broken": "45f91233f6e86bf7a36ca4d837623d9fff766a24",
+      "fixed": "c799995b08e2b837174a98017aa87ce87e9bc446",
+      "impact": "high",
+      "recurrence": 2,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "commit c799995b08"
+      ],
+      "check": {
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "R20"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "ChangeCoalescer suppresses RenameTarget removals even when seed_existing was never called",
+        "passed": "PASS R20",
+        "timeout_seconds": 30
+      }
+    }
+  ],
+  "excluded": [
+    {
+      "id": "X1",
+      "reason": "Third-party upstream advisories (glib, rusqlite/SQLCipher, rsa, vite, parse5, semver) originated in external crates/npm packages rather than RightKit source and were resolved by dependency upgrades"
+    },
+    {
+      "id": "X2",
+      "reason": "Historical defects inside the retired Node release and publish scripts (packages/release, rk-pipeline.mjs, check-batches.mjs, publish-batch.mjs, publish-crate-owner.yml) were removed when publishing moved to Go tools (commits 6e5a7bda97, 21f70395a4)"
+    }
+  ],
+  "unknown": [
+    {
+      "id": "U1",
+      "reason": "Intermittent Windows hosted runner TCP drop against live crates.io index in publish-crate-owner-contract test e) before local mock server commit 10ce5f4e2c cannot be deterministically reproduced offline"
+    }
+  ]
+}
