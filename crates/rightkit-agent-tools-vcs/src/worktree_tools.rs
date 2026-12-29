@@ -281,7 +281,6 @@ async fn run_git(
 #[cfg(feature = "host")]
 struct ManagedGitOutput {
     status: bool,
-    #[allow(dead_code)]
     stdout: Vec<u8>,
     stderr: Vec<u8>,
 }

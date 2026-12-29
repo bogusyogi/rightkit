@@ -211,13 +211,10 @@ impl<'a> WorktreeSync<'a> {
         self.sync_worktree_opts(copy_dirty, false)
     }
 
-    #[allow(unused_variables)]
     pub fn sync_worktree_opts(&self, copy_dirty: bool, skip_clean: bool) -> Result<SyncReport> {
         anyhow::bail!("synchronous worktree sync is test-only; use governed async pool API");
     }
 
-    #[allow(unreachable_code)]
-    #[allow(unused_variables)]
     pub fn sync_from_precomputed(
         &self,
         dirty_state: Option<&SourceDirtyState>,

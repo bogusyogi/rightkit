@@ -234,7 +234,6 @@ static SESSION_EXPOSURES: LazyLock<Mutex<HashMap<String, HashMap<String, Session
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[cfg(feature = "host")]
-#[allow(clippy::type_complexity)]
 static DEV_TUNNEL_CONNECTORS: LazyLock<Mutex<HashMap<(String, String), Box<dyn ManagedChild>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 

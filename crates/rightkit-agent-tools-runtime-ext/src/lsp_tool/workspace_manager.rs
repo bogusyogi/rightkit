@@ -84,7 +84,6 @@ async fn cached_entry_with_launcher(
         .clone()
 }
 
-#[allow(dead_code)]
 pub async fn initialized_bridge(
     config: &LspServerConfig,
 ) -> Result<SharedLspBridge, String> {

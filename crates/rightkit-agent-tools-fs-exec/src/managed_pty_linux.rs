@@ -49,7 +49,6 @@ pub(super) fn spawn(
         .try_clone()
         .map_err(|_| EffectExecutionError::SpawnFailed)?;
     // Linux pty path: no Windows console involved.
-    #[allow(clippy::disallowed_methods)]
     let mut command = std::process::Command::new(program);
     command
         .args(argv)

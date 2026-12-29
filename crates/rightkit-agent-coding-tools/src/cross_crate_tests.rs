@@ -3,9 +3,7 @@
 mod tool_search {
     use crate::{Tool, ToolContext};
     use serde_json::{json, Value};
-    #[allow(unused_imports)]
     use crate::registry::{ModelToolInterface, ToolRegistry};
-    #[allow(unused_imports)]
     use crate::tool_search::*;
     use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
     use tempfile::tempdir;
@@ -77,9 +75,7 @@ mod tool_search {
 #[cfg(feature = "host")]
 mod media_tools {
     use crate::Tool;
-    #[allow(unused_imports)]
     use crate::registry::{ModelToolInterface, ToolRegistry};
-    #[allow(unused_imports)]
     use crate::media_tools::*;
 
     #[test]

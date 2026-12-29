@@ -172,7 +172,6 @@ fn is_driver_gateway_name(name: &str) -> bool {
 /// or a licence locator. Names the launch sets explicitly are the caller's deliberate choice and
 /// stay. Empty unless the host turned on [`crate::shell::set_scrub_inherited_credentials`].
 // Windows forwards an allowlist and never inherits, so nothing calls this there.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn inherited_scrubbed_env_names(
     explicit: &[(String, String)],
 ) -> Vec<std::ffi::OsString> {

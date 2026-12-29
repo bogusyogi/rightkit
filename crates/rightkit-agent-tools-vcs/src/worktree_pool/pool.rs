@@ -63,7 +63,6 @@ impl SynchronizedWorktreeDb {
     fn unregister(&self, id: &str) -> Result<bool> {
         self.with(|db| db.unregister(id))
     }
-    #[allow(dead_code)]
     fn unregister_by_path(&self, path: &Path) -> Result<bool> {
         self.with(|db| db.unregister_by_path(path))
     }
@@ -162,7 +161,6 @@ impl WorktreePool {
         Ok(created)
     }
 
-    #[allow(dead_code)]
     fn warm_count(&self) -> Result<usize> {
         let filter = super::db::ListFilter {
             source_repo: Some(self.source.clone()),
@@ -430,7 +428,6 @@ impl WorktreePool {
     }
 
     #[cfg(feature = "host")]
-    #[allow(dead_code)]
     async fn reset_clean_async(&self, worktree: &Path) -> Result<()> {
         let adapter: Arc<dyn ProcessLaunchAdapter> = self
             .process_launch_adapter
@@ -570,7 +567,6 @@ impl WorktreePool {
     }
 
     /// Removes a worktree from disk and the registry (pool shutdown / GC).
-    #[allow(unused_variables)]
     pub fn discard(&self, worktree: &Path) -> Result<()> {
         anyhow::bail!("synchronous worktree discard is test-only; use governed async pool API");
     }

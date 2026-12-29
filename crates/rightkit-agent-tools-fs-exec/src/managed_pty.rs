@@ -83,7 +83,6 @@ pub fn spawn(
     {
         return spawn_portable(spec, size, program, argv, proof, &removed);
     }
-    #[allow(unreachable_code)]
     Err(EffectExecutionError::InvalidRequest {
         field: "execution_channel".to_string(),
         reason: "managed PTY execution is unsupported on this platform".to_string(),

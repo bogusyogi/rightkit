@@ -124,7 +124,6 @@ impl FileVersionGuard {
     /// the caller (e.g. `FileViewerFeature` on the Swift side) should
     /// surface this as a conflict, not overwrite silently and not merely
     /// log an error.
-    #[allow(clippy::result_large_err)]
     pub fn guarded_write(
         &self,
         path: &Path,
