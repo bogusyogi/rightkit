@@ -173,6 +173,7 @@ mod package_tests {
     // rk-test: contract
     #[test]
     fn a_local_file_is_read_no_further_than_the_limit() {
+        use super::super::marketplace::read_file_bounded;
         let scratch = tempfile::tempdir().expect("scratch");
         let path = scratch.path().join("package");
         std::fs::write(&path, [0u8; 9]).expect("write");

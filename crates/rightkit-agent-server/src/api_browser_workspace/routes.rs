@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use super::annotations::{annotation_handler, annotation_send_handler, list_annotations_handler};
 use super::policy::workspace_ssrf_check;
-use super::services::{BrowserSession, BrowserWorkspaceServices, BrowserWorkspaceState};
+use super::services::{
+    browser_session_of, BrowserSession, BrowserWorkspaceServices, BrowserWorkspaceState,
+};
 use super::types::{
     action_error, capability_denied_response as types_capability_denied_response,
     host_policy_approval_required_response, host_policy_blocked_response, internal_error,
@@ -178,7 +180,12 @@ async fn get_workspace_handler<S: BrowserWorkspaceServices>(
         .browser_store(&session_id)
         .ok_or_else(|| super::types::session_not_found(&session_id))?;
 
-    let sessions: Vec<Arc<BrowserSession>> = store.lock().await.values().cloned().collect();
+    let sessions: Vec<Arc<BrowserSession>> = store
+        .lock()
+        .await
+        .values()
+        .filter_map(browser_session_of)
+        .collect();
     let mut summaries = Vec::with_capacity(sessions.len());
     for browser in sessions {
         let console_error_count = browser.console_error_count().await;
@@ -815,7 +822,12 @@ async fn take_control_handler<S: BrowserWorkspaceServices>(
     let owner = WORKSPACE_USER_OWNER.to_string();
     let mut generations = Vec::new();
     if let Some(store) = state.services.browser_store(&session_id) {
-        let browsers: Vec<_> = store.lock().await.values().cloned().collect();
+        let browsers: Vec<_> = store
+            .lock()
+            .await
+            .values()
+            .filter_map(browser_session_of)
+            .collect();
         for browser in &browsers {
             if browser
                 .control_lease()
@@ -878,7 +890,12 @@ async fn release_control_handler<S: BrowserWorkspaceServices>(
     let owner = WORKSPACE_USER_OWNER.to_string();
     let mut generations = Vec::new();
     if let Some(store) = state.services.browser_store(&session_id) {
-        let browsers: Vec<_> = store.lock().await.values().cloned().collect();
+        let browsers: Vec<_> = store
+            .lock()
+            .await
+            .values()
+            .filter_map(browser_session_of)
+            .collect();
         for browser in &browsers {
             if browser.control_lease().owner.as_deref() != Some(owner.as_str()) {
                 return Err(internal_error(
@@ -999,7 +1016,12 @@ async fn host_policy_set_handler<S: BrowserWorkspaceServices>(
         .services
         .set_navigation_trust(&session_id, navigation_trust.clone());
     if let Some(store) = state.services.browser_store(&session_id) {
-        let browsers: Vec<_> = store.lock().await.values().cloned().collect();
+        let browsers: Vec<_> = store
+            .lock()
+            .await
+            .values()
+            .filter_map(browser_session_of)
+            .collect();
         for browser in browsers {
             browser
                 .set_navigation_trust(navigation_trust.clone())

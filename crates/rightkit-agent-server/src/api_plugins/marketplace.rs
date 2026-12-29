@@ -146,7 +146,11 @@ pub(crate) fn verify_marketplace_entry_signature(
 }
 
 /// The whole file, refused once it passes `max` bytes; never more than that is read.
-fn read_file_bounded(path: &std::path::Path, max: usize, label: &str) -> Result<Vec<u8>, String> {
+pub(super) fn read_file_bounded(
+    path: &std::path::Path,
+    max: usize,
+    label: &str,
+) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
