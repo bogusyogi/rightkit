@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Settings, owner settings, the protected store, approvals, unlock, the activity trail, folder confinement and the files, terminal, process, screen, app, media and clipboard tools moved to `rightkit-remote-gateway-tools`, re-exported at the same paths. No behaviour change. Not compiled.
+
 ## 0.4.0
 
 - Use rightkit-agent-gateway 0.5 and rightkit-agent-tools 0.5. Callers of the MCP server supply ToolSpec from that line.

@@ -19,7 +19,7 @@ final class RemoteGatewayPolicyTests: XCTestCase {
     private static let gateway = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("crates/rightkit-remote-gateway/src")
+        .appendingPathComponent("crates/rightkit-remote-gateway-tools/src")
 
     private func matches(_ pattern: String, in text: String) throws -> [[String]] {
         let regex = try NSRegularExpression(pattern: pattern)

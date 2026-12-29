@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Writes settings-manifest/remote-protected-keys.json from the list in rightkit-remote-gateway,
+// Writes settings-manifest/remote-protected-keys.json from the list in rightkit-remote-gateway-tools,
 // which is the source of truth. `--check` fails when the file differs.
 import { readFileSync, writeFileSync } from "node:fs";
 
-const source = new URL("../../../crates/rightkit-remote-gateway/src/settings.rs", import.meta.url);
+const source = new URL("../../../crates/rightkit-remote-gateway-tools/src/settings.rs", import.meta.url);
 const target = new URL("../settings-manifest/remote-protected-keys.json", import.meta.url);
 
 const read = (url) => readFileSync(url, "utf8").replaceAll("\r\n", "\n");

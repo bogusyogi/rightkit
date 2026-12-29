@@ -87,7 +87,7 @@ pub struct Item {
 
 /// A character that would make what an owner reads differ from what is typed or run: a control, a
 /// direction override or isolate, or one that draws nothing.
-pub(crate) fn hides_in_display(c: char) -> bool {
+pub fn hides_in_display(c: char) -> bool {
     c.is_control()
         || matches!(
             c,

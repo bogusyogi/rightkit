@@ -107,7 +107,7 @@ impl Requester {
     pub fn from_params(params: &Value) -> Requester {
         let id = params["fromChat"].as_str().map(str::trim).unwrap_or("");
         let id = match id.split_once(':') {
-            Some((kind, rest)) if super::chat::CHAT_KINDS.contains(&kind) => rest,
+            Some((kind, rest)) if super::CHAT_KINDS.contains(&kind) => rest,
             _ => id,
         };
         if id.is_empty() {
@@ -155,7 +155,7 @@ pub fn effectful(tool: &str) -> bool {
 }
 
 /// The refusal of a tool whose own switch is off, so a tool that cannot run anyway asks nothing.
-pub(crate) fn tool_switch(settings: &Settings, tool: &str) -> Result<()> {
+pub fn tool_switch(settings: &Settings, tool: &str) -> Result<()> {
     match tool {
         "screen.act" => settings.require_screen_act(),
         "apps.launch" => settings.require_launch(),

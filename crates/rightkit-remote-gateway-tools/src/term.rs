@@ -83,7 +83,7 @@ const ENV_EXTRA: &[&str] = &[
 
 /// Gives `command` only the allowlisted environment: the inherited one is dropped, then the
 /// allowlist, the `LC_*` variables and `TERM=dumb` are set.
-pub(super) fn scrubbed(command: &mut OwnedCommand) {
+pub fn scrubbed(command: &mut OwnedCommand) {
     command.env_allowlist_with_defaults(ENV_EXTRA);
     for (key, value) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("LC_") {
@@ -246,7 +246,7 @@ fn registry() -> &'static Mutex<Vec<Arc<Session>>> {
 
 /// The switch and the local grant, checked on every call. A refusal that asks for approval has
 /// the code `approval_required`.
-pub(super) fn gate(settings: &Settings, origin: Origin) -> Result<()> {
+pub fn gate(settings: &Settings, origin: Origin) -> Result<()> {
     settings.require_terminals()?;
     if settings.term_standing {
         return Ok(());

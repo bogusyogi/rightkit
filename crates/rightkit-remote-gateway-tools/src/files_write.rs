@@ -152,14 +152,14 @@ fn clean_name(name: &std::ffi::OsStr) -> Result<String> {
 
 /// A folder to put a new name in, and the name: the requested path's parent resolved and opened
 /// like a read's folder. The handle is kept so the folder can be checked again before the act.
-pub(super) struct Slot {
-    pub(super) folder: Resolved,
-    pub(super) handle: std::fs::File,
-    pub(super) name: String,
-    pub(super) target: PathBuf,
+pub struct Slot {
+    pub folder: Resolved,
+    pub handle: std::fs::File,
+    pub name: String,
+    pub target: PathBuf,
 }
 
-pub(super) fn slot(roots: &[Root], requested: &str) -> Result<Slot> {
+pub fn slot(roots: &[Root], requested: &str) -> Result<Slot> {
     let path = Path::new(requested);
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(invalid("a path with a file name is needed"));
@@ -251,7 +251,7 @@ fn options(replace: ReplaceMode) -> AtomicWriteOptions {
 /// Writes `bytes` to `target` through a temporary sibling: hashed there before the rename, then
 /// `still_ok` (the caller's last look at what is being replaced) runs, then the rename. The target
 /// is read again afterwards and must hold exactly `bytes`.
-pub(super) fn write_verified(
+pub fn write_verified(
     roots: &[Root],
     root: usize,
     target: &Path,
