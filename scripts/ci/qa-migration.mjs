@@ -26,9 +26,17 @@ function sourceLines(file, text) {
 function routes(file, text) {
   const name = path.posix.basename(file);
   const found = [];
+  // The service and the private host exercise their own transport. Treat
+  // only these owners' Rust calls and direct manifests as internal use.
+  // Other legacy commands, packages and nested examples remain forbidden.
+  const controlSource = /^crates\/(?:rightkit-control|rightkit-qa-host)\/(?:src|tests)\/.+\.rs$/.test(file);
+  const controlManifest = /^crates\/(?:rightkit-control|rightkit-qa-host)\/Cargo\.toml$/.test(file);
   const commands = (value, key) => {
     if (typeof value === "string") {
-      for (const match of value.matchAll(executable)) found.push(key + " " + match[0].trim().replace(/^[^\w@-]/, ""));
+      for (const match of value.matchAll(executable)) {
+        if (controlSource && match[0] === "rightkit_control::") continue;
+        found.push(key + " " + match[0].trim().replace(/^[^\w@-]/, ""));
+      }
     } else if (value && typeof value === "object") {
       for (const [k, v] of Object.entries(value)) commands(v, Array.isArray(value) ? key : key + "." + k);
     }
@@ -49,6 +57,7 @@ function routes(file, text) {
       for (const kind of ["dependencies", "dev-dependencies", "build-dependencies"]) {
         for (const [alias, spec] of Object.entries(scope?.[kind] ?? {})) {
           const pkg = spec.package ?? alias;
+          if (controlManifest && pkg === "rightkit-control") continue;
           if (retiredRust.has(pkg)) found.push([where, kind, alias, pkg].join("."));
         }
       }

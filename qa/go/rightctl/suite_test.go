@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/bogusyogi/rightkit/qa/go/internal/observation"
 )
 
 func (j *journey) Failed() bool { return j.failed }
@@ -82,5 +84,53 @@ func TestASuiteThatIsNotRestoredFailsTheRun(t *testing.T) {
 	suite.last = &Session{config: suite.config, open: true}
 	if code := suite.Run(runs(func() int { return 0 })); code != 1 {
 		t.Errorf("a suite that is not restored ends with %d", code)
+	}
+}
+
+func TestRecoveryRequiresFailedJourneyAndLiveOwner(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name                                               string
+		failed, recover, blocked, stopped, owner, recorded bool
+	}{
+		{"healthy", false, false, false, false, true, true},
+		{"recovery", true, true, false, false, true, true},
+		{"failed-as-clean", true, false, false, false, true, false},
+		{"clean-as-recovered", false, true, false, false, true, false},
+		{"blocked", true, true, true, false, true, false},
+		{"controller-lost", true, true, false, true, true, false},
+		{"wrong-owner", true, true, false, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			health := `[{"ok":true,"result":{"app":"app","ownerSession":true}}]`
+			if !tc.owner {
+				health = strings.Replace(health, "Session\":true", "Session\":false", 1)
+			}
+			t.Setenv(answer, health)
+			c := Config{App: "app", RightCtl: exe, AppExe: exe, EvidenceRoot: t.TempDir(), control: &supervision{}}
+			c.control.stopped.Store(tc.stopped)
+			u := NewSuite(c)
+			u.observation = &observation.Session{}
+			u.blocked = tc.blocked
+			run := &journey{TB: t, failed: tc.failed}
+			s := &Session{t: run, config: c, open: true, suite: u}
+			u.last = s
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if tc.recover {
+					s.RecoveryVerified()
+				} else {
+					s.BaselineVerified()
+				}
+			}()
+			<-done
+			if u.baseline != tc.recorded || u.spoiled != (tc.recorded && tc.recover) || run.failed != (tc.failed || !tc.recorded) || len(u.observation.Baselines) != map[bool]int{false: 0, true: 1}[tc.recorded] {
+				t.Fatalf("recorded=%v spoiled=%v failed=%v evidence=%v log=%s", u.baseline, u.spoiled, run.failed, u.observation.Baselines, run.said.String())
+			}
+		})
 	}
 }

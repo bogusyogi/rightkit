@@ -1,10 +1,7 @@
 package r2upload
 
 import (
-	"archive/tar"
-	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/bogusyogi/rightkit/r2-upload/internal/archive"
 )
 
 // qaCode is the text each kind of QA code leaves in a program that contains it. The marks come from
@@ -41,6 +40,9 @@ const maxNesting = 4
 // CheckNoQACode opens every file of the plan and refuses QA code. A file it cannot open, or in which it finds no
 // program at all, is refused too: a check that saw nothing has not passed.
 func CheckNoQACode(plan *Plan) error {
+	if plan == nil || len(plan.Objects) == 0 {
+		return errors.New("no files to check for QA code")
+	}
 	seen := map[string]bool{}
 	for _, object := range plan.Objects {
 		if seen[object.file] {
@@ -70,10 +72,42 @@ func CheckFolderHasNoQACode(folder string) error {
 	return nil
 }
 
+// CheckWindowsSigningInput applies the same exclusions before Tauri signs
+// any individual PE, even a helper added after the initial application scan.
+func CheckWindowsSigningInput(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	var magic [2]byte
+	_, err = io.ReadFull(f, magic[:])
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if string(magic[:]) != "MZ" {
+		return errors.New("not a Windows executable")
+	}
+	n, err := scanFile(path, 1)
+	if err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if n == 0 {
+		return errors.New("no program to check before signing")
+	}
+	return nil
+}
+
 // scanFile returns how many programs it read.
 func scanFile(path string, depth int) (int, error) {
 	if depth > maxNesting {
 		return 0, errors.New("archives are nested too deeply to check for QA code")
+	}
+	entry, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !entry.Mode().IsRegular() {
+		return 0, errors.New("cannot be opened as a regular file")
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -85,7 +119,13 @@ func scanFile(path string, depth int) (int, error) {
 		return 0, err
 	}
 	head := make([]byte, 4)
-	n, _ := io.ReadFull(file, head)
+	if !os.SameFile(entry, info) {
+		return 0, errors.New("file changed while opening")
+	}
+	n, err := io.ReadFull(file, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return 0, err
+	}
 	head = head[:n]
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return 0, err
@@ -97,11 +137,23 @@ func scanFile(path string, depth int) (int, error) {
 	case volumeKind(file) != "":
 		return inFolder(func(dir string) error { return Unpack(path, volumeKind(file), dir) }, depth)
 	case bytes.HasPrefix(head, []byte("PK\x03\x04")):
-		return inFolder(func(dir string) error { return unzip(file, info.Size(), dir) }, depth)
+		return inFolder(func(dir string) error { return archive.Zip(file, info.Size(), dir) }, depth)
 	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
-		return inFolder(func(dir string) error { return gunzip(file, dir) }, depth)
+		return inFolder(func(dir string) error { return archive.Gzip(file, dir) }, depth)
 	case !isProgram(head):
+		lower := strings.ToLower(path)
+		switch filepath.Ext(lower) {
+		case ".msix", ".msixbundle", ".appx", ".appxbundle", ".zip", ".dmg", ".tgz", ".exe", ".dll":
+			return 0, errors.New("cannot be opened to check for QA code")
+		}
+		if strings.HasSuffix(lower, ".tar.gz") {
+			return 0, errors.New("cannot be opened to check for QA code")
+		}
 		return 0, nil
+	}
+	name := strings.ToLower(filepath.Base(path))
+	if strings.HasSuffix(strings.TrimSuffix(name, ".exe"), "-dev") {
+		return 1, errors.New("contains the app's private dev entry point")
 	}
 	installer, err := scanProgram(file)
 	if err == nil && !installer && depth == 0 {
@@ -193,12 +245,12 @@ func scanFolder(root string, depth int) (int, error) {
 	return programs, err
 }
 
-func inFolder(fill func(dir string) error, depth int) (int, error) {
+func inFolder(fill func(dir string) error, depth int) (n int, err error) {
 	dir, err := os.MkdirTemp("", "right-upload-")
 	if err != nil {
 		return 0, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	if err := fill(dir); err != nil {
 		return 0, fmt.Errorf("cannot be opened to check for QA code: %w", err)
 	}
@@ -228,79 +280,6 @@ func volumeKind(file io.ReaderAt) string {
 		return "apfs"
 	}
 	return ""
-}
-
-func unzip(file io.ReaderAt, size int64, dir string) error {
-	archive, err := zip.NewReader(file, size)
-	if err != nil {
-		return err
-	}
-	for i, entry := range archive.File {
-		if !entry.Mode().IsRegular() {
-			continue
-		}
-		body, err := entry.Open()
-		if err != nil {
-			return err
-		}
-		err = save(dir, i, entry.Name, body)
-		body.Close()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// gunzip unpacks a .tar.gz, or the one file of a plain .gz.
-func gunzip(file io.Reader, dir string) error {
-	plain, err := gzip.NewReader(file)
-	if err != nil {
-		return err
-	}
-	inner := filepath.Join(dir, "inner")
-	out, err := os.Create(inner)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, plain); err != nil {
-		return err
-	}
-	if _, err := out.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	archive := tar.NewReader(out)
-	for i := 0; ; i++ {
-		header, err := archive.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			if i == 0 {
-				return nil // not a tar: the one file inside is scanned as it is
-			}
-			return err
-		}
-		if header.Typeflag == tar.TypeReg {
-			if err := save(dir, i, header.Name, archive); err != nil {
-				return err
-			}
-		}
-	}
-	out.Close()
-	return os.Remove(inner)
-}
-
-// save writes an archive entry under a name of our own, so no entry can write outside the folder.
-func save(dir string, index int, name string, body io.Reader) error {
-	base := filepath.Base(filepath.FromSlash(strings.ReplaceAll(name, `\`, "/")))
-	out, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("%d-%s", index, strings.NewReplacer(":", "_", "/", "_").Replace(base))), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, body)
-	return errors.Join(err, out.Close())
 }
 
 // Unpack opens an installer or disk image with 7-Zip.

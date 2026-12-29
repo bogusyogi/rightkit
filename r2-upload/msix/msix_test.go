@@ -135,6 +135,8 @@ func TestEveryLibraryIsInThePackage(t *testing.T) {
 		packed         string // what is in the package beside the program, or
 		refused        string // a part of the reason why there is none
 	}{
+		"private entry":                   {built: files{"Sample.exe": program(x64, gui, nil, nil) + "RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT"}, refused: "private dev entry point"},
+		"private dependency":              {built: files{"Sample.exe": program(x64, gui, []string{"extra.dll"}, nil)}, runtime: files{"extra.dll": program(x64, gui, nil, nil) + "RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT"}, refused: "private dev entry point"},
 		"parts of Windows are not packed": {built: files{"Sample.exe": program(x64, gui, []string{"KERNEL32.dll", "api-ms-win-crt-heap-l1-1-0.dll"}, nil)}},
 		"a library's own libraries come along": {
 			built:   files{"Sample.exe": program(x64, gui, []string{"one.dll"}, nil)},

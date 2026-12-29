@@ -240,6 +240,22 @@ func TestQACodeNeverReachesGitHub(t *testing.T) {
 	}
 }
 
+func TestPrivateEntryStopsBeforeGitHub(t *testing.T) {
+	h, s := newHub(t)
+	p, err := NewPlan(sealed(t, "1.2.3", append(slices.Clone(program), "RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT"...), func(m map[string]any) {
+		m["commit"] = commit
+		m["distribution"] = map[string]any{"provider": "github-releases", "repository": repo, "systems": []string{"darwin"}}
+	}), Patch, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Publish(p, true)
+	refused(t, err, "private dev entry point")
+	if len(h.releases) != 0 {
+		t.Fatal("unexpected GitHub change")
+	}
+}
+
 func TestDownloadsFollowOnlyGitHubsOwnRedirects(t *testing.T) {
 	for address, allowed := range map[string]bool{
 		"https://release-assets.githubusercontent.com/file": true,
