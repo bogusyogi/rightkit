@@ -1,7 +1,6 @@
 use crate::config::QaConfig;
 use crate::control::token;
 use crate::focus_watch::{FocusReport, FocusWatch};
-use crate::installed::{installed_root_of, installed_roots_with, Os};
 use crate::owner::{app_name_ok, Locator, OwnerApp, WaitSpec};
 use crate::process::{is_alive, kill_tree, Tracker};
 use crate::util::{canonical_plain, err, sleep_ms, tail, Error, Result};
@@ -24,7 +23,6 @@ const REMOVED_SWITCHES: &[&str] = &[
 ];
 
 const TOKEN_FILE_NAME: &str = "owner-control.token";
-const HELD_DIR: &str = "held";
 
 /// The retired Linux owner key. A launched app still never receives it.
 const OWNER_KEY_ENV: &str = "RIGHTKIT_OWNER_KEY";
@@ -159,14 +157,6 @@ impl OwnerLaunch {
             Some(parent) => parent.join("rkqa-linux-home"),
             None => self.run_dir.join("home"),
         }
-    }
-
-    fn process_names(&self) -> Vec<String> {
-        let mut names = self.helper_processes.clone();
-        if let Some(own) = self.binary.file_name().and_then(|n| n.to_str()) {
-            names.push(own.to_string());
-        }
-        names
     }
 }
 
@@ -315,24 +305,6 @@ fn find_installed(_exe: &std::ffi::OsStr, _dirs: &[String]) -> Result<PathBuf> {
     err("the owner door has an installed-app launch on Windows and macOS only")
 }
 
-pub fn require_installed(binary: &Path, product_dirs: &[String]) -> Result<()> {
-    let os = Os::current();
-    let home = std::env::var("HOME")
-        .ok()
-        .or_else(|| std::env::var("USERPROFILE").ok())
-        .unwrap_or_default();
-    let roots = installed_roots_with(os, &|k| std::env::var(k).ok(), &home, product_dirs);
-    let resolved = canonical_plain(binary)
-        .map_err(|e| Error(format!("cannot resolve {}: {e}", binary.display())))?;
-    match installed_root_of(os, &resolved.display().to_string(), &roots) {
-        Some(_) => Ok(()),
-        None => err(format!(
-            "{} is not under an installed-apps location; the owner door is driven on the installed package output, never a build output",
-            resolved.display()
-        )),
-    }
-}
-
 fn require_pass() -> Result<()> {
     let dir = rightkit_qa_host::pass::pass_path()
         .ok_or_else(|| Error("this platform has no owner pass location".into()))?;
@@ -450,111 +422,6 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         std::fs::copy(from, to)?;
         Ok(())
     }
-}
-
-fn remove_tree(path: &Path) -> Result<()> {
-    if std::fs::symlink_metadata(path)?.is_dir() {
-        std::fs::remove_dir_all(path)?;
-    } else {
-        std::fs::remove_file(path)?;
-    }
-    Ok(())
-}
-
-fn move_aside(from: &Path, to: &Path) -> Result<()> {
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    if let Err(e) = copy_tree(from, to) {
-        let _ = remove_tree(to);
-        return Err(e);
-    }
-    remove_tree(from)
-}
-
-fn clear_root(live: &Path, dest: &Path, exclude: &[String]) -> Result<()> {
-    move_aside(live, dest)?;
-    for rel in exclude {
-        let kept = dest.join(rel);
-        if std::fs::symlink_metadata(&kept).is_ok() {
-            move_aside(&kept, &live.join(rel))?;
-        }
-    }
-    Ok(())
-}
-
-fn hold_data_roots() -> Result<()> {
-    let marker_path = crate::snapshot::armed_marker_path()
-        .or_else(|| {
-            std::env::var(crate::snapshot::MARKER_ENV)
-                .ok()
-                .map(PathBuf::from)
-        })
-        .ok_or_else(|| {
-            Error("fresh_start needs an armed snapshot to hold the real data; none is armed".into())
-        })?;
-    let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(&marker_path)?)?;
-    if marker["state"].as_str() != Some("armed") {
-        return err("fresh_start needs an armed snapshot; the restore marker is not armed");
-    }
-    let holding = marker["snapshotDir"]
-        .as_str()
-        .map(|dir| Path::new(dir).join(HELD_DIR))
-        .ok_or_else(|| Error("the restore marker names no snapshot folder".into()))?;
-    let roots = marker["roots"]
-        .as_array()
-        .filter(|roots| !roots.is_empty())
-        .ok_or_else(|| {
-            Error("fresh_start has no data roots to hold: the snapshot lists none".into())
-        })?;
-    for root in roots {
-        let index = root["index"]
-            .as_u64()
-            .ok_or_else(|| Error("a snapshot root has no index".into()))?;
-        let live = root["livePath"]
-            .as_str()
-            .map(PathBuf::from)
-            .ok_or_else(|| Error("a snapshot root has no live path".into()))?;
-        let exclude: Vec<String> = root["exclude"]
-            .as_array()
-            .map(|paths| {
-                paths
-                    .iter()
-                    .filter_map(|p| p.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if std::fs::symlink_metadata(&live).is_err() {
-            continue;
-        }
-        let held = holding.join(index.to_string());
-        if held.exists() {
-            let discard = holding.join(format!("{index}-discard"));
-            if discard.exists() {
-                remove_tree(&discard)?;
-            }
-            clear_root(&live, &discard, &exclude)?;
-            remove_tree(&discard)?;
-        } else {
-            clear_root(&live, &held, &exclude)?;
-        }
-    }
-    Ok(())
-}
-
-fn refuse_running(spec: &OwnerLaunch) -> Result<()> {
-    let running = crate::snapshot::running_processes(&spec.process_names())?;
-    if running.is_empty() {
-        return Ok(());
-    }
-    err(format!(
-        "{} is already running ({}); quit it first. One run at a time per app. Nothing was started.",
-        spec.app,
-        running.join(", ")
-    ))
 }
 
 #[derive(Debug, Clone)]
@@ -900,16 +767,14 @@ impl RunningApp {
             ));
         }
         let linux = cfg!(target_os = "linux");
-        if linux {
-            if !spec.binary.is_file() {
-                return err(format!(
-                    "the app binary {} is not a file",
-                    spec.binary.display()
-                ));
-            }
-        } else {
-            crate::snapshot::require_armed()?;
-            require_installed(&spec.binary, &spec.product_dirs)?;
+        if !linux {
+            return err("Retired desktop owner launch. Use the private dev entry via right-ctl.");
+        }
+        if !spec.binary.is_file() {
+            return err(format!(
+                "the app binary {} is not a file",
+                spec.binary.display()
+            ));
         }
         require_pass()?;
         if !spec.run_dir.is_absolute() {
@@ -920,20 +785,13 @@ impl RunningApp {
         }
         std::fs::create_dir_all(&spec.run_dir)?;
         check_env(&spec)?;
-        if linux {
-            if spec.fresh_start {
-                if spec.linux_home().exists() {
-                    std::fs::remove_dir_all(spec.linux_home())?;
-                }
-            } else if !spec.linux_home().exists() {
-                if let Some(profile) = linux_profile_dir(&spec.app).filter(|p| p.is_dir()) {
-                    copy_tree(&profile, &spec.linux_home())?;
-                }
+        if spec.fresh_start {
+            if spec.linux_home().exists() {
+                std::fs::remove_dir_all(spec.linux_home())?;
             }
-        } else {
-            refuse_running(&spec)?;
-            if spec.fresh_start {
-                hold_data_roots()?;
+        } else if !spec.linux_home().exists() {
+            if let Some(profile) = linux_profile_dir(&spec.app).filter(|p| p.is_dir()) {
+                copy_tree(&profile, &spec.linux_home())?;
             }
         }
         let given = match &spec.token_file {
@@ -1089,7 +947,7 @@ impl RunningApp {
             ));
         }
         if !cfg!(target_os = "linux") {
-            crate::snapshot::require_armed()?;
+            return err("Retired desktop owner restart. Use the private dev entry via right-ctl.");
         }
         let on_disk = token::read_file(&self.token_file)?;
         if on_disk != self.token {
@@ -1247,6 +1105,16 @@ impl Drop for RunningApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn retired_launch_refuses_before_creating_state() {
+        let run = std::env::temp_dir().join(format!("retired-launch-{}", std::process::id()));
+        let spec = OwnerLaunch::new("sample", std::env::current_exe().unwrap(), run.clone());
+        let result = RunningApp::launch(spec, &Tracker::new());
+        assert!(matches!(result, Err(Error(message)) if message.contains("Retired desktop")));
+        assert!(!run.exists());
+    }
 
     #[test]
     fn the_installed_app_and_an_unresolved_path_are_refused() {

@@ -190,12 +190,12 @@ const RESERVED_INPUT_KEYS: &[&str] = &[
     "RIGHTKIT_QA_TIER",
     "RIGHTKIT_QA_ENGINE",
     "RIGHTKIT_QA_UI_BINARY",
-    crate::journeys::adapter::ENV_PROTOCOL,
-    crate::journeys::adapter::ENV_SELECTION,
-    crate::journeys::adapter::ENV_RESULTS,
-    crate::journeys::run::QUALIFYING_ENV,
-    crate::journeys::run::RUN_STORE_CAP_ENV,
-    crate::journeys::run::RUN_TOKEN_ENV,
+    "RIGHTKIT_JOURNEYS_PROTOCOL",
+    "RIGHTKIT_JOURNEYS_SELECTION",
+    "RIGHTKIT_JOURNEYS_RESULTS",
+    "RIGHTKIT_QA_QUALIFYING",
+    "RIGHTKIT_QA_RUN_STORE_CAP_BYTES",
+    "RIGHTKIT_QA_RUN_TOKEN",
     crate::storage::HOME_ROOT_ENV,
     crate::storage::HOME_SWEEP_ENV,
     crate::storage::ROOT_CAP_ENV,
@@ -251,7 +251,7 @@ fn validate_inputs(path: &Path, inputs: &BTreeMap<String, String>) -> Result<()>
     Ok(())
 }
 
-/// The kind of a suite run. An explicit request (`rightkit-qa run --kind`, [`crate::suite::SuiteOptions::kind`])
+/// The kind of a suite run. An explicit request
 /// wins. Otherwise the run is `visual` when any selected scenario declares `kind = "visual"`, and
 /// `functional` (the default, no screenshots) when none does.
 pub fn resolve_run_kind(requested: Option<RunKind>, scenarios: &[Scenario]) -> RunKind {
