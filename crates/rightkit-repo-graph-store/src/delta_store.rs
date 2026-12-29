@@ -345,7 +345,7 @@ use crate::store_delta::{
     delete_file_state, ensure_watch_state, has_table, insert_dependencies, load_file_state,
     read_clock, read_manifest, read_source_observation, refresh_dependencies,
     refresh_manifest_counts, reseal_generation_identity_delta, root_digest_tx, select_fact_owners,
-    set_clock, unresolve_edges_targeting, update_file_state, upsert_parsed_edge,
+    set_clock, unresolve_edges_targeting, update_file_state, upsert_parsed_edge, FileStateRow,
     upsert_parsed_node, FactOwnerRow,
 };
 use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension};
@@ -976,13 +976,15 @@ fn apply_file_delta_tx(
         }
         update_file_state(
             tx,
-            &new_path,
-            content_digest_value.as_deref().unwrap_or_default(),
-            applied_clock,
-            delta.file_identity.as_deref(),
-            delta.size.unwrap_or(0),
-            delta.mtime_ms,
-            delta.journal_seq,
+            FileStateRow {
+                path: &new_path,
+                digest: content_digest_value.as_deref().unwrap_or_default(),
+                source_clock: applied_clock,
+                file_identity: delta.file_identity.as_deref(),
+                size: delta.size.unwrap_or(0),
+                mtime_ms: delta.mtime_ms,
+                event_seq: delta.journal_seq,
+            },
         )?;
         if !defer_manifest_counts {
             refresh_manifest_counts(tx, &mut manifest)?;
@@ -1015,13 +1017,15 @@ fn apply_file_delta_tx(
         if !matches!(delta.event_kind, EventKind::Delete) {
             update_file_state(
                 tx,
-                &new_path,
-                content_digest_value.as_deref().unwrap_or_default(),
-                applied_clock,
-                delta.file_identity.as_deref(),
-                delta.size.unwrap_or(0),
-                delta.mtime_ms,
-                delta.journal_seq,
+                FileStateRow {
+                    path: &new_path,
+                    digest: content_digest_value.as_deref().unwrap_or_default(),
+                    source_clock: applied_clock,
+                    file_identity: delta.file_identity.as_deref(),
+                    size: delta.size.unwrap_or(0),
+                    mtime_ms: delta.mtime_ms,
+                    event_seq: delta.journal_seq,
+                },
             )?;
         }
         let suppress_reseal = matches!(delta.event_kind, EventKind::Create | EventKind::Modify)

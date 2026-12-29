@@ -448,7 +448,7 @@ fn identity_from_store(
                 "blueprint_generation_busy",
                 "another over-budget Blueprint generation is still in use; retry when it finishes",
             );
-            error.details = Some(json!({"heldGenerations": held}));
+            error.details = Some(Box::new(json!({"heldGenerations": held})));
             error
         },
         || {

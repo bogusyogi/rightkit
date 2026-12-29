@@ -263,19 +263,28 @@ fn same_generation(conn: &Connection, generation: &GraphGeneration) -> Result<()
     Ok(())
 }
 
+/// How much one dense run may return and how long it may take.
+pub struct DenseBounds<'a> {
+    pub limit: usize,
+    pub deadline: Instant,
+    pub cancellation: &'a CancellationToken,
+}
+
 impl DenseTaskIndex {
     /// Complete or resume derived vectors. Never rank partial coverage.
-    #[allow(clippy::too_many_arguments)] // resume inputs are independent; a wrapper struct would not simplify callers
     pub fn run(
         &mut self,
         conn: &Connection,
         generation: &GraphGeneration,
         embedder: Option<&dyn TaskEmbedder>,
         task: Option<&str>,
-        limit: usize,
-        deadline: Instant,
-        cancellation: &CancellationToken,
+        bounds: DenseBounds<'_>,
     ) -> DenseTaskResult {
+        let DenseBounds {
+            limit,
+            deadline,
+            cancellation,
+        } = bounds;
         let Some(embedder) = embedder else {
             return DenseTaskResult::unavailable("embedder/model missing");
         };
@@ -614,9 +623,11 @@ fn worker() -> Option<&'static mpsc::SyncSender<DenseJob>> {
                                     &job.generation,
                                     embedder.as_deref(),
                                     job.task.as_deref(),
-                                    job.limit,
-                                    job.deadline,
-                                    &job.cancellation,
+                                    DenseBounds {
+                                        limit: job.limit,
+                                        deadline: job.deadline,
+                                        cancellation: &job.cancellation,
+                                    },
                                 )
                             }
                             Err(detail) => DenseTaskResult::incomplete(detail.to_string()),

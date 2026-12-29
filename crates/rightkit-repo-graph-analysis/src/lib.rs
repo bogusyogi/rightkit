@@ -1,7 +1,6 @@
 //! Read side of the repository code graph: queries, traversal, ranking, architecture views and findings.
 //!
 //! Use it through `rightkit-repo-graph`, which re-exports these modules.
-#![allow(clippy::result_large_err)] // errors carry structured diagnostic context by design
 
 use rightkit_repo_graph_types::{api, confidence_tiers, contracts, evidence_authority, git_command, identity, model, qa_env, security};
 use rightkit_repo_graph_store::{delta_store, engine_support, graph_dir, memory, store};

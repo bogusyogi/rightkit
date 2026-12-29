@@ -950,12 +950,14 @@ fn recall_op(
         task_text,
         limits.seeds,
         true,
-        if ranked.is_empty() {
-            None
-        } else {
-            Some(ranked)
+        recall_circuit::TaskSeeds {
+            ranked: if ranked.is_empty() {
+                None
+            } else {
+                Some(ranked)
+            },
+            lane: if hybrid { "hybrid_task" } else { "bm25_task" },
         },
-        if hybrid { "hybrid_task" } else { "bm25_task" },
     );
 
     if resolution.seeds.is_empty() {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking for dependents: needs `rightkit-repo-graph` 0.7 and `rightkit-context-runtime` 0.4, and types of at least one of them are in the public API.
+
 ## 0.4.0
 
 - Breaking for dependents: needs `rightkit-context-protocol` 0.4, `rightkit-repo-graph` 0.6, `rightkit-context-client` 0.3, `rightkit-context-runtime` 0.3, and types of at least one of them are in the public API.

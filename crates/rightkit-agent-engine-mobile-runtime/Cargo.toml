@@ -27,7 +27,7 @@ rightkit-mcp = {version = "0.11.0", path = "../rightkit-mcp", features = ["agent
 rightkit-agent-host-traits = {version = "0.1.0", path = "../rightkit-agent-host-traits"}
 # Host naming only (`app_name`, `state_dir_name`, `host_slug`); no `host-env`, so a phone build reads no environment.
 rightkit-agent-config = {version = "0.2.0", path = "../rightkit-agent-config"}
-rightkit-agent-orchestration = {version = "0.3.0", path = "../rightkit-agent-orchestration", default-features = false, features = ["coding-core"]}
+rightkit-agent-orchestration = {version = "0.4.0", path = "../rightkit-agent-orchestration", default-features = false, features = ["coding-core"]}
 async-trait = {version = "0.1"}
 serde = {version = "1", features = ["derive"]}
 serde_json = {version = "1"}

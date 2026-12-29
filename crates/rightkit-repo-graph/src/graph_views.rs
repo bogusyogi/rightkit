@@ -165,7 +165,7 @@ pub fn audit_projection(
                 "Projected generation does not match the pinned generation from the caller's own build",
             );
             error.details =
-                Some(json!({"expectedGeneration": expected, "observedGeneration": generation_id}));
+                Some(Box::new(json!({"expectedGeneration": expected, "observedGeneration": generation_id})));
             return Err(error);
         }
     }

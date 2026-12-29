@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.6.1
+## 0.7.0
 
+- Breaking: `BlueprintError::details` is `Option<Box<Value>>`; `update_file_state`, `resolve_seeds_native_task_ranked` and `DenseTaskIndex::run` take parameter structs. Not compiled.
 - Language-pack features `grammars-core`, `grammars-systems`, `grammars-web` and `grammars-all` (default). Not compiled.
 - Split into `rightkit-repo-graph-types`, `-parse`, `-store`, `-analysis` and `-ops`, re-exported at the same paths. Not compiled.
 

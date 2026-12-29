@@ -100,9 +100,9 @@ pub struct BlueprintError {
     pub name: &'static str,
     pub code: String,
     pub message: String,
-    pub details: serde_json::Value,
+    pub details: Box<serde_json::Value>,
     pub retryable: bool,
-    pub remediation: Option<Remediation>,
+    pub remediation: Option<Box<Remediation>>,
 }
 
 impl BlueprintError {
@@ -131,9 +131,9 @@ impl BlueprintError {
             name: "BlueprintError",
             code,
             message: message.into(),
-            details,
+            details: Box::new(details),
             retryable,
-            remediation,
+            remediation: remediation.map(Box::new),
         }
     }
 }

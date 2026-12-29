@@ -201,7 +201,7 @@ pub(super) fn incremental_refresh_locked(
     let unsupported = |reason: &str| {
         let mut error = BlueprintError::new("blueprint_incremental_unsupported", reason);
         error.details =
-            Some(json!({"preservedGeneration": true, "pendingChanges": pending.clone()}));
+            Some(Box::new(json!({"preservedGeneration": true, "pendingChanges": pending.clone()})));
         error
     };
     context.check()?;

@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-agent-orchestration = { version = "=0.3.0" }
+rightkit-agent-orchestration = { version = "=0.4.0" }
 

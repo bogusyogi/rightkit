@@ -220,7 +220,7 @@ pub fn assert_publication_candidate(
             "publication_incomplete",
             format!("blueprint publication blocked: {listed}"),
         );
-        error.details = Some(decision);
+        error.details = Some(Box::new(decision));
         return Err(error);
     }
     Ok(decision)
@@ -241,7 +241,7 @@ pub fn assert_complete_file_batches(batches: &[Value], path: &str) -> Result<(),
                 "publication_incomplete",
                 format!("blueprint publication blocked: partial_file_extraction:{path}"),
             );
-            error.details = Some(json!({
+            error.details = Some(Box::new(json!({
                 "schemaVersion": 1,
                 "kind": "BlueprintPublicationDecision",
                 "action": "block",
@@ -253,7 +253,7 @@ pub fn assert_complete_file_batches(batches: &[Value], path: &str) -> Result<(),
                     .cloned()
                     .unwrap_or(Value::Null),
                 "problems": ["partial_file_extraction"],
-            }));
+            })));
             return Err(error);
         }
     }

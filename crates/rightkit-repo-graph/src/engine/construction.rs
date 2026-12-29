@@ -24,12 +24,12 @@ pub(super) fn defer_oversized_rebuild(
             truncation_reasons.join(", ")
         ),
     );
-    error.details = Some(json!({
+    error.details = Some(Box::new(json!({
         "preservedGeneration": preserved_generation, "trigger": "incomplete scan",
         "estimatedRows": rows, "truncationReasons": truncation_reasons,
         "estimatedBytes": crate::memory::estimated_graph_bytes(rows),
         "byteBudget": crate::memory::FULL_GRAPH_BYTE_BUDGET,
-    }));
+    })));
     Err(error)
 }
 
@@ -576,9 +576,9 @@ pub(super) fn construct_and_publish(
                     if let Some(quarantined) = quarantined_to.as_deref() {
                         restore_quarantined_store(quarantined, db_path).map_err(
                             |mut restore| {
-                                restore.details = Some(json!({
+                                restore.details = Some(Box::new(json!({
                                     "failedBuild": {"code": &error.code, "message": &error.message},
-                                }));
+                                })));
                                 restore
                             },
                         )?;
@@ -613,7 +613,7 @@ pub(super) fn source_changed_during_build(expected: &str, observed: &str) -> Blu
         "repository source changed while the generation was built; retry the build",
     );
     error.retryable = true;
-    error.details = Some(json!({"expectedSourceHash": expected, "observedSourceHash": observed}));
+    error.details = Some(Box::new(json!({"expectedSourceHash": expected, "observedSourceHash": observed})));
     error
 }
 
@@ -885,7 +885,7 @@ pub(super) fn construction_in_progress(holder: &rightkit_fs::LeaseInfo) -> Bluep
             holder.pid
         ),
     );
-    error.details = Some(json!({"holderPid": holder.pid}));
+    error.details = Some(Box::new(json!({"holderPid": holder.pid})));
     error
 }
 

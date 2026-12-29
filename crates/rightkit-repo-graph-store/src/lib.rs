@@ -1,7 +1,6 @@
 //! Persistence layer of the repository code graph: SQLite store, migrations, deltas, freshness and graph directories.
 //!
 //! Use it through `rightkit-repo-graph`, which re-exports these modules.
-#![allow(clippy::result_large_err)] // errors carry structured diagnostic context by design
 
 /// Diagnostic line on stderr that can never panic. `eprintln!` panics when stderr is a closed pipe
 /// (a resident outliving its supervisor, or a service with no console); in a watcher thread that

@@ -11298,7 +11298,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-orchestration"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "hex",
@@ -12279,7 +12279,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "rightkit-child-process",
@@ -12314,7 +12314,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-federation"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "gix",
@@ -12357,7 +12357,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "clap",
  "comrak",
@@ -13126,7 +13126,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-application"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "rightkit-agent-orchestration",
@@ -13300,7 +13300,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-github"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rightkit-agent-orchestration",
  "rightkit-child-process",
@@ -14816,7 +14816,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-repo-graph"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "arborium-rescript",
  "getrandom 0.4.3",

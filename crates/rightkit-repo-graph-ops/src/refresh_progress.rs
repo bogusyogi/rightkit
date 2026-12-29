@@ -468,7 +468,7 @@ impl Attempt {
         }
         if let Err(error) = &mut result {
             if !self.published.get() && is_preserving_failure(error) {
-                let mut details = match error.details.take() {
+                let mut details = match error.details.take().map(|details| *details) {
                     Some(Value::Object(details)) => details,
                     _ => serde_json::Map::new(),
                 };
@@ -477,7 +477,7 @@ impl Attempt {
                 details.insert("batchesTotal".into(), json!(self.total.get()));
                 details.insert("progressSaved".into(), json!(self.saved.get()));
                 details.insert("phase".into(), json!(self.phase.get()));
-                error.details = Some(Value::Object(details));
+                error.details = Some(Box::new(Value::Object(details)));
             }
         }
         let line = json!({

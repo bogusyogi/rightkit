@@ -539,7 +539,8 @@ pub struct BlueprintError {
     pub code: String,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub details: Option<Value>,
+    /// Boxed so that `Result<_, BlueprintError>` stays small.
+    pub details: Option<Box<Value>>,
     #[serde(default)]
     pub retryable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -598,7 +599,7 @@ impl BlueprintError {
             "request generation does not match served generation",
         );
         e.details =
-            Some(serde_json::json!({"expected":expected.into(),"observed":observed.into()}));
+            Some(Box::new(serde_json::json!({"expected":expected.into(),"observed":observed.into()})));
         e
     }
 }

@@ -318,7 +318,7 @@ pub fn assert_semantic_conformance(
             "semantic_conformance_failed",
             format!("semantic conformance failed for {name}:\n{listed}"),
         );
-        error.details = Some(report);
+        error.details = Some(Box::new(report));
         return Err(error);
     }
     Ok(report)

@@ -91,7 +91,7 @@ pub(super) fn generation_busy_error(held: usize) -> BlueprintError {
         "blueprint_generation_busy",
         "another over-budget Blueprint generation is still in use; retry when it finishes",
     );
-    error.details = Some(json!({"heldGenerations": held}));
+    error.details = Some(Box::new(json!({"heldGenerations": held})));
     error
 }
 
@@ -105,7 +105,7 @@ pub(super) fn refuse_oversized_query_load(rows: u64) -> Result<(), BlueprintErro
             "stored generation of {rows} rows is above the {MAX_QUERY_LOAD_ROWS}-row query limit; answered without loading it"
         ),
     );
-    error.details = Some(json!({"rows": rows, "limitRows": MAX_QUERY_LOAD_ROWS}));
+    error.details = Some(Box::new(json!({"rows": rows, "limitRows": MAX_QUERY_LOAD_ROWS})));
     Err(error)
 }
 

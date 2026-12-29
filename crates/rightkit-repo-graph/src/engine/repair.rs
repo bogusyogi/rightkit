@@ -459,7 +459,7 @@ pub(super) fn incremental_partial(
     let unsupported = |reason: &str| {
         let mut error = BlueprintError::new("blueprint_incremental_unsupported", reason);
         error.details =
-            Some(json!({"preservedGeneration": true, "pendingChanges": pending_report.clone()}));
+            Some(Box::new(json!({"preservedGeneration": true, "pendingChanges": pending_report.clone()})));
         error
     };
     let log = PhaseLog::new(request);
@@ -938,11 +938,11 @@ pub(super) fn incremental_partial(
             "blueprint_incremental_deferred_memory_budget",
             "one refresh batch is above the partial-refresh budget; refresh deferred, stored generation preserved",
         );
-        error.details = Some(json!({
+        error.details = Some(Box::new(json!({
             "preservedGeneration": true, "trigger": "delta too large for a partial refresh",
             "detail": {"affectedFiles": ordered.len(), "affectedRows": affected_rows, "totalFiles": after_total},
             "generationId": stored.generation_id, "complete": stored.complete, "storedRows": stored_rows,
-        }));
+        })));
         return Err(error);
     }
 

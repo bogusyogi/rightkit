@@ -161,7 +161,7 @@ pub fn store_error(error: StoreError) -> BlueprintError {
     };
     let mut failure = BlueprintError::new(code, error.to_string());
     if let StoreError::GenerationTooLarge { rows, limit } = &error {
-        failure.details = Some(json!({"rows": rows, "limitRows": limit}));
+        failure.details = Some(Box::new(json!({"rows": rows, "limitRows": limit})));
     }
     failure
 }

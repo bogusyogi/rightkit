@@ -339,7 +339,7 @@ pub fn require_exact_on(
                 "blueprint_exact_refused",
                 format!("exact was required and was refused: {}", refusal.code()),
             );
-            error.details = Some(crate::certificate::refusal_value(&refusal));
+            error.details = Some(Box::new(crate::certificate::refusal_value(&refusal)));
             Err(error)
         }
     }

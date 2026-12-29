@@ -23,8 +23,8 @@ fn open_error(error: StoreError) -> BlueprintError {
                     store::LATEST_SCHEMA_VERSION
                 ),
             );
-            failure.details = Some(json!({"schemaVersion": version,
-                "supportedSchemaVersion": store::LATEST_SCHEMA_VERSION}));
+            failure.details = Some(Box::new(json!({"schemaVersion": version,
+                "supportedSchemaVersion": store::LATEST_SCHEMA_VERSION})));
             failure
         }
         _ => crate::engine_support::store_error(error),

@@ -1087,13 +1087,20 @@ pub fn resolve_seeds_native_ranked(
         task,
         max_seeds,
         allow_ambiguous,
-        ranked_task_seeds,
-        "bm25_task",
+        TaskSeeds {
+            ranked: ranked_task_seeds,
+            lane: "bm25_task",
+        },
     )
 }
 
+/// The ranked task candidates and the lane they are reported under.
+pub struct TaskSeeds<'a> {
+    pub ranked: Option<Vec<&'a GraphNode>>,
+    pub lane: &'static str,
+}
+
 /// Ranked task lane supplied by Blueprint's generation-bound hybrid index.
-#[allow(clippy::too_many_arguments)]
 pub fn resolve_seeds_native_task_ranked(
     nodes: &[GraphNode],
     seed_ids: &[String],
@@ -1101,9 +1108,12 @@ pub fn resolve_seeds_native_task_ranked(
     task: &str,
     max_seeds: usize,
     allow_ambiguous: bool,
-    ranked_task_seeds: Option<Vec<&GraphNode>>,
-    task_lane: &'static str,
+    task_seeds: TaskSeeds<'_>,
 ) -> SeedResolution {
+    let TaskSeeds {
+        ranked: ranked_task_seeds,
+        lane: task_lane,
+    } = task_seeds;
     let mut attempts: Vec<Value> = Vec::new();
     let by_id: HashMap<&str, &GraphNode> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
 

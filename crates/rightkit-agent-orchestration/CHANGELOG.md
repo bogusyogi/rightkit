@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for dependents: needs `rightkit-repo-graph` 0.7, and types of that crate are in the public API.
+
 ## 0.3.0
 
 - Breaking for dependents: needs `rightkit-repo-graph` 0.6, and types of that crate are in the public API.

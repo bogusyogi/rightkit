@@ -142,17 +142,27 @@ pub fn load_file_state(tx: &Connection, path: &str) -> rusqlite::Result<Option<F
 }
 
 /// Mirrors `updateFileState`: upsert one `file_state` row.
-#[allow(clippy::too_many_arguments)] // mirrors the `file_state` columns one-to-one
-pub fn update_file_state(
-    tx: &Connection,
-    path: &str,
-    digest: &str,
-    source_clock: i64,
-    file_identity: Option<&str>,
-    size: i64,
-    mtime_ms: Option<f64>,
-    event_seq: Option<i64>,
-) -> rusqlite::Result<()> {
+/// One `file_state` row.
+pub struct FileStateRow<'a> {
+    pub path: &'a str,
+    pub digest: &'a str,
+    pub source_clock: i64,
+    pub file_identity: Option<&'a str>,
+    pub size: i64,
+    pub mtime_ms: Option<f64>,
+    pub event_seq: Option<i64>,
+}
+
+pub fn update_file_state(tx: &Connection, row: FileStateRow<'_>) -> rusqlite::Result<()> {
+    let FileStateRow {
+        path,
+        digest,
+        source_clock,
+        file_identity,
+        size,
+        mtime_ms,
+        event_seq,
+    } = row;
     tx.execute(
         "INSERT INTO file_state(path, content_digest, size, mtime_ms, file_identity, last_event_seq, applied_clock)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)

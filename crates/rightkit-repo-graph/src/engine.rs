@@ -379,7 +379,7 @@ impl NativeBlueprintOperation {
                         "stale_blocked",
                         "Blueprint freshness barrier did not catch up; pass allowStale to accept a stale neighborhood",
                     );
-                    error.details = Some(json!({"receipt": receipt}));
+                    error.details = Some(Box::new(json!({"receipt": receipt})));
                     return Err(error);
                 }
                 let overlay = (!fresh

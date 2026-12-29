@@ -251,7 +251,7 @@ pub fn require_exact(input: &Value, answer: &Value) -> Result<(), crate::api::Bl
                 "blueprint_exact_refused",
                 format!("exact was required and was refused: {}", refusal.code()),
             );
-            error.details = Some(refusal_value(&refusal));
+            error.details = Some(Box::new(refusal_value(&refusal)));
             Err(error)
         }
     }

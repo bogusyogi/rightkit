@@ -74,7 +74,7 @@ fn blueprint_failure(mut error: rightkit_repo_graph::BlueprintError) -> String {
                 summary["phase"] = Value::from(phase);
             }
         }
-        error.details = Some(summary);
+        error.details = Some(Box::new(summary));
         error.remediation = None;
         if error.code.len() > 128 {
             error.code = "blueprint_error".into();
