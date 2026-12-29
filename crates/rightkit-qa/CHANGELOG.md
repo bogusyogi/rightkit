@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.3
+
+- Fixed: crash recovery no longer restores a snapshot that the Go kit armed for a run that never started the app. It would have replaced live data the owner had changed since. The copy moves to `<managed root>/set-aside`.
+
 ## 0.11.2
 
 - Requires `rightkit-control` 0.7. It uses only the pass code there, which takes no tauri, so an app on tauri 2.12 can still use this version.
