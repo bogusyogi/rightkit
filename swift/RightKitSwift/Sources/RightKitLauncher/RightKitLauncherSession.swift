@@ -257,7 +257,7 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
 
     private func findRelated(_ text: String) async {
         guard let call = relatedCall, typed == text, showsList, confirming == nil else { return }
-        let names = items.filter { $0.section != .assistant && $0.section != .web }.map(\.title)
+        let names = RightKitLauncherRelatedTexts.names(of: items)
         guard RightKitLauncherRelatedTexts.eligible(query: text, names: names) else { return }
         let sources = relatedSources()
         let texts = sources.texts
