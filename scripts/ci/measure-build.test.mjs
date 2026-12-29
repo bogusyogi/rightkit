@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  DEFAULT_CRATES, crateList, differingFeatures, fitSize, measureCrate, measureTogether, parseFeatureTree, parseTimeReport, profilesOf,
+  DEFAULT_CRATES, crateList, differingFeatures, fitSize, gateFeatures, measureCrate, measureTogether, parseFeatureTree, parseTimeReport, profilesOf,
   redOnlyTogether, sizesOf, summaryTable, togetherSummary, waitingShare, widthOf,
 } from "./measure-build.mjs";
 
@@ -212,3 +212,11 @@ if (process.platform !== "win32") {
     assert.equal(JSON.parse(fs.readFileSync(path.join(out, "measure-build.json"), "utf8")).mode, "together");
   });
 }
+
+test("a crate is built with the features .gate.toml names for it, and only those", () => {
+  const toml = ["[workspace.rightkit-a]", 'dir = "crates/rightkit-a"', "[workspace.rightkit-b]", "# note", 'features = "one,two"', "", "[workspace.rightkit-c]", 'features = "three"'].join("\n");
+  assert.equal(gateFeatures(toml, "rightkit-a"), "");
+  assert.equal(gateFeatures(toml, "rightkit-b"), "one,two");
+  assert.equal(gateFeatures(toml, "rightkit-c"), "three");
+  assert.equal(gateFeatures(toml, "rightkit-d"), "");
+});

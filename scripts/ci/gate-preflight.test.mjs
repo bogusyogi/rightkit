@@ -124,6 +124,34 @@ test("a dirty source check keeps frozen contents, manifest and waiver guards", (
   }
 });
 
+test("a crate split carries the waivers of the crate its code came from, and no others", (t) => {
+  const { dir, git } = history(t);
+  const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const code = Array.from({ length: 30 }, (_, i) => `pub fn step_${i}() -> u32 { ${i} }\n`).join("");
+  write("crates/old/Cargo.toml", '[package]\nname = "old"\n');
+  write("crates/old/src/lib.rs", "#![allow(\n    clippy::too_many_arguments,\n    clippy::type_complexity\n)]\npub mod part;\npub mod kept;\n");
+  write("crates/old/src/part.rs", code);
+  write("crates/old/src/kept.rs", code.replaceAll("step", "kept"));
+  write("crates/other/Cargo.toml", '[package]\nname = "other"\n');
+  write("crates/other/src/lib.rs", "pub fn other() {}\n");
+  git("add", ".");
+  git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  fs.rmSync(path.join(dir, "crates/old/src/part.rs"));
+  write("crates/new/Cargo.toml", '[package]\nname = "new"\n');
+  const problems = (root, part, other = "pub fn other() {}\n") => {
+    write("crates/new/src/lib.rs", root); write("crates/new/src/part.rs", part); write("crates/other/src/lib.rs", other);
+    git("add", "-A");
+    const tree = git("write-tree");
+    const files = git("ls-files").split("\n");
+    return sourceRulesFor(base).find((r) => r.id === "lint-waiver-added").run({ root: dir, repo: dir, commit: tree, files }).map((p) => p.file);
+  };
+  assert.deepEqual(problems("#![allow(clippy::type_complexity)]\npub mod part;\n", code), [], "the crate root carries a lint its source crate waived");
+  assert.deepEqual(problems("pub mod part;\n", code + '#[allow(clippy::too_many_arguments, reason = "public signature")]\npub fn wide() {}\n'), [], "one item carries it");
+  assert.deepEqual(problems("#![allow(clippy::type_complexity, clippy::unwrap_used)]\npub mod part;\n", code), ["crates/new/src/lib.rs"], "a lint the source crate never waived");
+  assert.deepEqual(problems("pub mod part;\n", code, "#[allow(clippy::type_complexity)]\npub fn other() {}\n"), ["crates/other/src/lib.rs"], "a crate that already existed");
+});
+
 test("committing an unrelated edit cannot hide an earlier frozen-package violation", (t) => {
   const { dir, git } = history(t);
   const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };

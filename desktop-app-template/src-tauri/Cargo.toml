@@ -18,7 +18,7 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-rightkit-agent-tools = "=0.5.1"
+rightkit-agent-tools = "=0.5.2"
 rightkit-roots = "=0.3.6"
 rightapp-protocol = { path = "../crates/protocol" }
 tauri = { version = "2", features = ["protocol-asset"] }
