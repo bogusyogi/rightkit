@@ -1,4 +1,8 @@
 # Changelog
+## 0.5.0
+
+- Breaking: needs `rightkit-agent-coding-tools` 0.4, whose types this API shows.
+
 ## 0.4.1
 
 - Compaction moved to `rightkit-agent-compaction` and turn recovery, verification and tool policy to `rightkit-agent-turn-recovery`. Every public path and feature is re-exported unchanged. Not compiled.

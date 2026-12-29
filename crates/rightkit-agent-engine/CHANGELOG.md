@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking: re-exports `rightkit-agent-engine-core` 0.5.
+
 ## 0.4.0
 
 - Breaking for dependents: needs `rightkit-agent-engine-core` 0.4, and types of that crate are in the public API.

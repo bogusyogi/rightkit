@@ -5941,7 +5941,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agents"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "rightkit-agent-engine-protocol",
  "rightkit-child-process",

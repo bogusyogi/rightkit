@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Requires `rightkit-agent-coding-tools` 0.4.
+
 ## 0.4.1 (unpublished)
 
 - Fixed: for a Claude session `ApprovalResolved` could arrive after the result of the turn it unblocked. It now comes before anything the CLI answers.
