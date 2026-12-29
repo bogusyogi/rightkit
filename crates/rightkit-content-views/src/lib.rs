@@ -1310,9 +1310,10 @@ mod engine {
                 Ok(())
             }));
             // SAFETY: on the UI thread; WebView2 owns the completion handler until invoked.
+            // WebView2 rejects an empty script string with E_INVALIDARG (0x80070057) on popups.
             if let Err(e) = unsafe {
                 page.AddScriptToExecuteOnDocumentCreated(
-                    &HSTRING::from(keep.unwrap_or("")),
+                    &HSTRING::from(keep.unwrap_or(";")),
                     &checked,
                 )
             } && let Some(cb) = done_cell.take()
@@ -1576,6 +1577,7 @@ impl<R: Runtime> Guard<R> {
             WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::External(blank))
                 .window_features(features)
                 .title(self.popup_title.clone())
+                .background_color(Color(255, 255, 255, 255))
                 .devtools(false)
                 .on_permission_request(|_wv, kind| permission(kind))
                 .on_navigation(move |url| {

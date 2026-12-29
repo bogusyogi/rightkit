@@ -84,7 +84,7 @@ export const DOMAINS = [
     "rightkit-workflow", "rightkit-hooks", "@rightkit/hooks"] },
   { id: "qa", name: "QA", packages: ["rightkit-qa", "@rightkit/qa", "@rightkit/qa-chrome"] },
   { id: "release", name: "Release and build tooling", packages: [
-    "@rightkit/ci", "@rightkit/issues-tracker", "@rightkit/outdated", "rightkit-ownership", "rightkit-platform-rules",
+    "@rightkit/issues-tracker", "@rightkit/outdated", "rightkit-ownership", "rightkit-platform-rules",
     "@rightkit/build-control-policy"] },
   { id: "apple", name: "Apple and mobile", packages: ["RightKitSwift", "rightkit-android"] },
 ];

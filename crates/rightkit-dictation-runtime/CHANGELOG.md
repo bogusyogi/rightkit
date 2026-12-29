@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8
+
+- **Fixed:** on Windows a standalone spoken command restores the window captured at recording start before it is dispatched, as in October. Not compiled.
+
 ## 0.4.7
 
 - Prioritize live Mac dictation while leaving queued file work at normal priority.

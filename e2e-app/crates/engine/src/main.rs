@@ -204,7 +204,7 @@ fn main() {
         }
         _ => {}
     }
-    // `app_data_root` makes the process-wide release-or-test decision first (rightkit_daemon::mode), before any store opens.
+    // `app_data_root` makes the process-wide release-or-test decision first (rightkit_roots::mode), before any store opens.
     let data = app_data_root().unwrap_or_else(|e| exit_with("data_root", &e, 1));
     install_process_hook(
         ProcessKind::Engine,

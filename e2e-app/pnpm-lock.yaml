@@ -184,7 +184,6 @@ settings:
 overrides:
   katex: ^0.18.2
   '@rightkit/tauri@0.3.0>@rightkit/logs': 0.1.6
-  '@rightkit/qa@0.6.1>@rightkit/qa-chrome': 0.1.12
 
 importers:
 
@@ -272,12 +271,6 @@ importers:
       '@rightkit/outdated':
         specifier: link:../packages/outdated
         version: link:../packages/outdated
-      '@rightkit/qa':
-        specifier: link:../packages/qa
-        version: link:../packages/qa
-      '@rightkit/qa-chrome':
-        specifier: link:../packages/qa-chrome
-        version: link:../packages/qa-chrome
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.3(vite@8.4.6(jiti@2.7.0))
