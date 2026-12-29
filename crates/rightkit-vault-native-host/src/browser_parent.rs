@@ -75,6 +75,28 @@ fn windows_publisher(browser: Browser, file_name: &str) -> Option<&'static str> 
     }
 }
 
+/// Windows: the product names the signed version resource of a browser image of this file name may carry.
+#[cfg(any(windows, test))]
+fn windows_products(file_name: &str) -> &'static [&'static str] {
+    match file_name.to_ascii_lowercase().as_str() {
+        "chrome.exe" => &["Google Chrome"],
+        "msedge.exe" => &["Microsoft Edge"],
+        "brave.exe" => &["Brave Browser"],
+        "arc.exe" => &["Arc"],
+        "vivaldi.exe" => &["Vivaldi"],
+        "opera.exe" => &["Opera Internet Browser", "Opera GX Internet Browser"],
+        "firefox.exe" => &["Firefox"],
+        _ => &[],
+    }
+}
+
+/// Windows: whether the signed version resource says the file is the browser its name says. A vendor signs more than
+/// browsers, and any of those files can be renamed.
+#[cfg(any(windows, test))]
+fn windows_identity(file_name: &str, product: &str, original_name: &str) -> bool {
+    windows_products(file_name).contains(&product) && original_name.eq_ignore_ascii_case(file_name)
+}
+
 /// Linux: whether `path`, the parent's resolved image, is where a browser of this family is installed.
 #[cfg(any(target_os = "linux", test))]
 fn linux_browser_path(browser: Browser, path: &str) -> bool {
@@ -182,11 +204,16 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use std::ffi::OsString;
-    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use windows_sys::Win32::Foundation::{FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoExW, GetFileVersionInfoSizeExW, VerQueryValueW, FILE_SHARE_READ,
+        FILE_VER_GET_NEUTRAL,
+    };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
@@ -196,7 +223,7 @@ mod platform {
         GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    use super::{windows_publisher, Browser, ParentRefusal};
+    use super::{windows_identity, windows_publisher, Browser, ParentRefusal};
 
     const GONE: ParentRefusal = ParentRefusal("the parent process is gone");
 
@@ -218,15 +245,83 @@ mod platform {
             let behind = parent_of(parent.pid, parent.created)?;
             _launcher = std::mem::replace(&mut parent, behind);
         }
-        let publisher = parent
+        let not_a_browser = ParentRefusal("the parent is not a browser");
+        let name = parent
             .image
             .file_name()
             .and_then(|name| name.to_str())
-            .and_then(|name| windows_publisher(browser, name))
-            .ok_or(ParentRefusal("the parent is not a browser"))?;
-        rightkit_daemon::verify_authenticode(&parent.image, Some(publisher))
-            .map(|_| ())
-            .map_err(|_| ParentRefusal("the parent is not signed by its browser vendor"))
+            .ok_or(not_a_browser)?;
+        let publisher = windows_publisher(browser, name).ok_or(not_a_browser)?;
+        // Held without write or delete sharing until the check ends, so the file that is verified cannot be changed,
+        // renamed or replaced between the questions asked of it.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&parent.image)
+            .map_err(|_| ParentRefusal("the parent's image could not be held"))?;
+        // Asked again now that the path is held: it may have been renamed before that.
+        if open(parent.pid)?.image != parent.image {
+            return Err(GONE);
+        }
+        rightkit_daemon::verify_held_authenticode(&held, Some(publisher))
+            .map_err(|_| ParentRefusal("the parent is not signed by its browser vendor"))?;
+        let (product, original_name) = version_names(&parent.image).ok_or(ParentRefusal(
+            "the parent's version resource could not be read",
+        ))?;
+        if !windows_identity(name, &product, &original_name) {
+            return Err(not_a_browser);
+        }
+        Ok(())
+    }
+
+    /// `ProductName` and `OriginalFilename` of the image's own version resource. `FILE_VER_GET_NEUTRAL` keeps a
+    /// language file beside the image, which its signature does not cover, out of the answer.
+    fn version_names(image: &Path) -> Option<(String, String)> {
+        let wide = |text: &std::ffi::OsStr| text.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+        let path = wide(image.as_os_str());
+        // SAFETY: the path is NUL terminated; the block is as long as the size query says and aligned for the
+        // structure; each value pointer is read only within the length returned with it, while the block lives.
+        unsafe {
+            let mut unused = 0u32;
+            let size = GetFileVersionInfoSizeExW(FILE_VER_GET_NEUTRAL, path.as_ptr(), &mut unused);
+            if size == 0 {
+                return None;
+            }
+            let mut block = vec![0u32; (size as usize).div_ceil(4)];
+            if GetFileVersionInfoExW(
+                FILE_VER_GET_NEUTRAL,
+                path.as_ptr(),
+                0,
+                size,
+                block.as_mut_ptr().cast(),
+            ) == 0
+            {
+                return None;
+            }
+            let query = |key: &str| {
+                let key = wide(key.as_ref());
+                let mut value = std::ptr::null_mut();
+                let mut length = 0u32;
+                let found =
+                    VerQueryValueW(block.as_ptr().cast(), key.as_ptr(), &mut value, &mut length)
+                        != 0;
+                (found && !value.is_null() && length > 0).then_some((value, length as usize))
+            };
+            // The first language and code page pair; its length is in bytes, a string's in characters.
+            let (pair, bytes) = query("\\VarFileInfo\\Translation")?;
+            if bytes < 4 {
+                return None;
+            }
+            let pair = std::slice::from_raw_parts(pair.cast::<u16>(), 2);
+            let string = |name: &str| {
+                let key = format!("\\StringFileInfo\\{:04x}{:04x}\\{name}", pair[0], pair[1]);
+                let (value, length) = query(&key)?;
+                let text = std::slice::from_raw_parts(value.cast::<u16>(), length);
+                let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+                String::from_utf16(&text[..end]).ok()
+            };
+            Some((string("ProductName")?, string("OriginalFilename")?))
+        }
     }
 
     /// The process that started `child`. One created after its child has taken over a dead parent's pid.
@@ -354,6 +449,26 @@ mod tests {
             (Browser::Firefox, "python.exe"),
         ] {
             assert_eq!(windows_publisher(browser, name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_renamed_vendor_binary_is_not_the_browser() {
+        assert!(windows_identity(
+            "MSEDGE.EXE",
+            "Microsoft Edge",
+            "msedge.exe"
+        ));
+        for (product, original_name) in [
+            ("Microsoft\u{ae} Build Tools\u{ae}", "MSBuild.exe"),
+            ("Microsoft Edge", "msedge_proxy.exe"),
+            ("Microsoft Edge WebView2", "msedgewebview2.exe"),
+            ("Microsoft Edge", ""),
+        ] {
+            assert!(
+                !windows_identity("msedge.exe", product, original_name),
+                "{product} {original_name}"
+            );
         }
     }
 
