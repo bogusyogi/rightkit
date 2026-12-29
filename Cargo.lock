@@ -14748,16 +14748,46 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
- "libc 0.2.191",
- "portable-pty",
  "rightkit-agent-engine-attention",
  "rightkit-agent-gateway",
  "rightkit-agent-task-contract",
  "rightkit-agent-task-journal",
  "rightkit-agent-tools",
  "rightkit-app-cli",
+ "rightkit-app-host",
+ "rightkit-automation",
+ "rightkit-chat-bridge",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-device-link-core",
+ "rightkit-docs",
+ "rightkit-engine-host",
+ "rightkit-fs",
+ "rightkit-google-apis",
+ "rightkit-google-identity",
+ "rightkit-http",
+ "rightkit-job-queue",
+ "rightkit-mcp",
+ "rightkit-owner-approvals",
+ "rightkit-remote-gateway-tools",
+ "rightkit-sys",
+ "rightkit-system-monitor",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "sysinfo",
+]
+
+[[package]]
+name = "rightkit-remote-gateway-tools"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "portable-pty",
+ "rightkit-agent-gateway",
  "rightkit-app-host",
  "rightkit-app-settings",
  "rightkit-approvals",
@@ -14769,20 +14799,11 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-device-link-core",
  "rightkit-device-link-types",
- "rightkit-docs",
- "rightkit-engine-host",
  "rightkit-fs",
- "rightkit-google-apis",
- "rightkit-google-identity",
- "rightkit-http",
- "rightkit-job-queue",
  "rightkit-logs",
- "rightkit-mcp",
  "rightkit-owner-approvals",
  "rightkit-profile",
- "rightkit-sys",
  "rightkit-system-monitor",
- "rightkit-time",
  "rightkit-wait",
  "serde",
  "serde_json",

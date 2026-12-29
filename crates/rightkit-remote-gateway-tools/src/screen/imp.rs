@@ -4,6 +4,7 @@ use super::*;
 use crate::approvals;
 use crate::foreground;
 use crate::sensitive;
+use crate::settings::hard_floor;
 use rightkit_automation::InputEvent;
 use rightkit_automation::{
     ActOptions, Action, Admission, Admit, Automation, Button, EffectKind, EffectRequest,
@@ -1963,5 +1964,74 @@ fn auto_refusal(error: AutoError) -> Refusal {
         AutoError::Invalid(_) => Refusal::new("invalid_request", error.to_string()),
         AutoError::Unsupported(_) => Refusal::new("unsupported_platform", error.to_string()),
         _ => Refusal::new("act_failed", error.to_string()),
+    }
+}
+
+const TEXT_MAX: usize = 4096;
+const PATH_ITEMS_MAX: usize = 8;
+const DEFAULT_NODES: u64 = 300;
+const HARD_NODES: u64 = 600;
+const DEFAULT_DEPTH: u64 = 12;
+const HARD_DEPTH: u64 = 20;
+/// Longest element value or name returned, in characters.
+const VALUE_MAX: usize = 500;
+
+/// One `remoteFormFillStanding` entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Scope {
+    app: String,
+    title: Option<String>,
+}
+
+/// `app` or `app::title fragment`, lower case; an entry with no app is dropped.
+fn parse_scope(entries: &[String]) -> Vec<Scope> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let (app, title) = match entry.split_once("::") {
+                Some((app, title)) => (app, Some(title)),
+                None => (entry.as_str(), None),
+            };
+            let app = app.trim().to_lowercase();
+            if app.is_empty() {
+                return None;
+            }
+            let title = title
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty());
+            Some(Scope { app, title })
+        })
+        .collect()
+}
+
+fn in_scope(scope: &[Scope], app_id: &str, title: &str) -> bool {
+    let app = app_id.to_lowercase();
+    let title = title.to_lowercase();
+    scope.iter().any(|s| {
+        s.app == app
+            && s.title
+                .as_ref()
+                .is_none_or(|fragment| title.contains(fragment.as_str()))
+    })
+}
+
+fn text_arg<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match &args[key] {
+        Value::Null => Ok(None),
+        Value::String(text) if text.len() <= TEXT_MAX && !text.contains('\0') => {
+            Ok(Some(text.as_str()))
+        }
+        Value::String(_) => Err(invalid(format!(
+            "{key} is at most {TEXT_MAX} bytes and has no NUL"
+        ))),
+        _ => Err(invalid(format!("{key} must be a string"))),
+    }
+}
+
+fn bool_arg(args: &Value, key: &str) -> Result<bool> {
+    match &args[key] {
+        Value::Null => Ok(false),
+        Value::Bool(b) => Ok(*b),
+        _ => Err(invalid(format!("{key} must be true or false"))),
     }
 }
