@@ -12336,7 +12336,6 @@ dependencies = [
 name = "rightkit-context-ledger"
 version = "0.1.0"
 dependencies = [
- "clap",
  "comrak",
  "flate2",
  "getrandom 0.4.3",
