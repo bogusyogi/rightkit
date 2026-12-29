@@ -1,7 +1,5 @@
 //! The integration tests of the persistent job layer, built as one test program.
 
-#![allow(clippy::result_large_err)]
-
 #[cfg(feature = "service")]
 mod test_programs;
 

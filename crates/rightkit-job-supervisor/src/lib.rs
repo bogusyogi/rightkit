@@ -1,39 +1,50 @@
-#![allow(clippy::result_large_err)] // errors carry structured diagnostic context by design, as in rightkit-agent-orchestration
-#![deny(unsafe_code)]
 //! The database-free half of `rightkit-job-queue`: `JobError`, the stdio/CLI dispatcher,
 //! the engine supervisor and client, the doctor probe and the C ABI. `rightkit-job-queue`
 //! re-exports all of it under its own feature names, so an app keeps depending on that crate.
+//! `unsafe` is denied module by module; only `ffi` and `stdio_takeover` use it.
 
 #[cfg(feature = "supervisor")]
+#[deny(unsafe_code)]
 mod child_supervisor;
 #[cfg(feature = "app-cli")]
+#[deny(unsafe_code)]
 mod cli_error;
 #[cfg(feature = "supervisor")]
+#[deny(unsafe_code)]
 mod client;
 #[cfg(feature = "serve")]
+#[deny(unsafe_code)]
 mod contract;
 #[cfg(feature = "crash")]
+#[deny(unsafe_code)]
 mod crash_observer;
 #[cfg(feature = "daemon")]
+#[deny(unsafe_code)]
 mod daemon_error;
 #[cfg(feature = "doctor")]
+#[deny(unsafe_code)]
 mod doctor_probe;
+#[deny(unsafe_code)]
 mod error;
 #[cfg(feature = "ffi")]
-#[allow(unsafe_code)]
 pub mod ffi;
+#[deny(unsafe_code)]
 mod inline;
 #[cfg(feature = "protocol")]
+#[deny(unsafe_code)]
 mod launch;
+#[deny(unsafe_code)]
 pub mod lease;
 #[cfg(feature = "doctor")]
+#[deny(unsafe_code)]
 mod one_shot;
 #[cfg(feature = "protocol")]
-#[allow(unsafe_code)]
 mod stdio_takeover;
 #[cfg(feature = "supervisor")]
+#[deny(unsafe_code)]
 mod supervisor;
 #[cfg(feature = "protocol")]
+#[deny(unsafe_code)]
 mod wire;
 
 #[cfg(feature = "supervisor")]

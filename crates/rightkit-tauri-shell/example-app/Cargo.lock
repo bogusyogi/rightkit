@@ -2907,7 +2907,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.8"
+version = "0.6.9"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-job-supervisor",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rightkit-job-supervisor"
+version = "0.1.0"
 dependencies = [
  "rightkit-child-process",
  "rightkit-sidecar",
