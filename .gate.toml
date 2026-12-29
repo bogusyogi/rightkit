@@ -1513,6 +1513,7 @@ setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", re
 tests = ["pnpm run typecheck"]
 
 [workspace.e2e-app]
+b = ["cargo clippy --locked -p rke2e-dev -p rke2e-engine -p rke2e-protocol --all-targets --no-deps -- -D warnings"]
 dir = "e2e-app"
 kind = "cargo"
 systems = ["macos", "windows"]
