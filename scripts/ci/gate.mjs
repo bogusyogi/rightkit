@@ -96,7 +96,7 @@ function resolveBase() {
   return git("merge-base", "--is-ancestor", marker, "HEAD").status === 0 ? marker : null;
 }
 
-// One Cargo workspace per crate (crate-workspaces.mjs): { name, dir: "crates/<x>", manifest, lock }.
+// The crates (crate-workspaces.mjs): { name, dir: "crates/<x>", manifest, lock }; lock is the repository's unless the crate keeps its own.
 let WORKSPACES;
 const workspaces = () => (WORKSPACES ??= crateWorkspaces(ROOT));
 function workspaceOf(name) {
@@ -478,13 +478,18 @@ async function rustGate(selection, config, consumers = new Map()) {
   const { rust } = selection;
   if (!rust.test.length && !rust.check.length) return;
   const applies = (name) => !(config.rust?.[name]?.os) || config.rust[name].os.includes(HOST);
-  // Check every selected crate's own lock first: a manifest edited without a build leaves it stale. The repair is
-  // `cargo update --workspace` in that crate's workspace, and the one patch it produces (every changed crates/<x>/Cargo.lock) is
+  // Check the selected crates' locks first: a manifest edited without a build leaves its lock stale. The repair is
+  // `cargo update --workspace` in the lock's workspace, and the one patch it produces (every changed Cargo.lock) is
   // evidence, not a reason to skip the other units. A failed locked metadata result stays red for this run.
   if (STEPS.has("lock")) {
     const repaired = [];
+    // Most crates share the repository's one lock (GC-T24): one question answers for all of them.
+    const locks = new Map();
     for (const name of [...new Set([...rust.test, ...rust.check])].sort()) {
       const { manifest, lock } = workspaceOf(name);
+      if (!locks.has(lock)) locks.set(lock, manifest);
+    }
+    for (const [lock, manifest] of locks) {
       const locked = await run("lock", "cargo", ["metadata", "--manifest-path", manifest, "--locked", "--format-version", "1"], { timeoutMinutes: 15, discardStdout: true });
       if (!locked) {
         await run("lock", "cargo", ["update", "--workspace", "--manifest-path", manifest], { timeoutMinutes: 15 });
