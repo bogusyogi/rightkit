@@ -38,7 +38,7 @@ pub use rightkit_tui_markdown::transcript::markdown;
 pub use rightkit_tui_terminal::transcript::wrap;
 
 pub(crate) use rightkit_tui_markdown::transcript::markdown_render;
-pub(crate) use rightkit_tui_terminal::transcript::{line_truncation, width};
+pub(crate) use rightkit_tui_terminal::transcript::line_truncation;
 
 use crate::component::RenderFrameExt as _;
 use ratatui::layout::Rect;
