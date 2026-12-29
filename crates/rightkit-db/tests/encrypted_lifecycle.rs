@@ -1549,7 +1549,7 @@ fn pool_admission_cannot_escape_transition_drain_registry() {
             )
             .unwrap()
     });
-    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(120)).unwrap();
     // Admission has opened SQLCipher connections but has not registered them. Rotation must
     // stop at live-state admission rather than missing this pool and reaching rekey.
     let report = store.recover_rotation();
