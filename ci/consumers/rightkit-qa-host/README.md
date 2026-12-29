@@ -1,3 +1,7 @@
-# rightkit-qa-host 0.1.0 registry consumer
+# rightkit-qa-host registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-qa-host =0.1.0` exactly. It implements `QaApp` for a made-up app in a temporary folder and starts `enter` with arguments of its own, which must return `Launch::Plain` and touch no data.
+Standalone exact-pin consumer checks plain entry, refusal without a launch
+token, isolated run-folder validation and peer-policy construction. It clears
+the token-file environment variable before checking refusal. It creates no app
+data and opens no user store. Real peer verification and restore require a
+running dev-entry journey.

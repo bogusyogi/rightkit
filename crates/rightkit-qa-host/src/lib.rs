@@ -1,6 +1,5 @@
 //! Private dev-entry support. Product command hosting belongs to rightkit-agent-tools.
 pub mod app_data;
-pub mod pass;
 pub const PROTOCOL: u32 = 2;
 
 #[cfg(feature = "service")]

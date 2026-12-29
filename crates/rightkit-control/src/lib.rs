@@ -3,6 +3,7 @@
 #[cfg(all(target_os = "macos", feature = "live-window-test"))]
 #[doc(hidden)]
 pub use rightkit_qa_host::live;
+pub use rightkit_qa_host::PROTOCOL;
 #[cfg(all(
     feature = "service",
     any(windows, target_os = "macos", target_os = "linux")
@@ -12,4 +13,3 @@ pub use rightkit_qa_host::{admit_dev_entry, isolated_engine};
 pub use rightkit_qa_host::{
     builder, owner_session, CommandError, Control, OwnerSession, PeerPolicy, SigningIdentity,
 };
-pub use rightkit_qa_host::{pass, PROTOCOL};

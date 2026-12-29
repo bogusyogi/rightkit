@@ -12,15 +12,8 @@
 // State: the checks above hold in-memory values only; the scenarios added below are the exception.
 // No network and no real user data in either.
 //
-// Added with rightkit-control 0.6.5 and rightkit-qa 0.10.26 (bogusyogi/rightkit#2212; bogusyogi/orthic#36 26a,
-// 26b), after the checks above, which are unchanged. They start processes, open windows and write temporary
+// The X11 drop scenarios start processes, open windows and write temporary
 // files, and print one PASS or FAIL line per scenario (src/report.rs); any FAIL exits non-zero.
-// - 26a, Linux: the owner door's `storage` order against a real Tauri window this executable hosts with
-//   rightkit-control (src/door.rs): a key the app names with `Control::readable_storage_keys` is read, any
-//   other key and every key of an app that names none is refused with `not_allowed`, no refusal carries a value,
-//   and the refusal of the denied key auth.token names it, in the door's exact words, without its value. An order
-//   with no key and one with a numeric key are refused with `bad_request` and the door's exact words; they are
-//   sent on a raw owner-door connection (rightkit-daemon's Client), because OwnerApp::storage always sends a string.
 // - 26b, Linux: a real XDND drop (src/xdrop.rs) onto a child process that is its own X11 client
 //   (src/xtarget.rs): the crate's report and the child's own log must agree on which window and pid received
 //   the drop; a file name with a `#` arrives as %23 in the bytes the child received; a window that is not
@@ -28,7 +21,6 @@
 //   data. On Windows and macOS `os_drop::drop_on` must refuse.
 use rightkit_qa::check::{check, Expect};
 use rightkit_qa::config::{validate_tier_list, QaConfig, TIERS};
-use rightkit_qa::credential_owner::{DeclaredSet, ExpectedRunner, OwnerHost, SnapshotStore};
 use rightkit_qa::in_app_shot::{parse_args, ShotHost, ShotWindowSpec};
 use rightkit_qa::scenario::{
     ensure_capture_allowed, is_capture_method, scenario_kind, tier_selected,
@@ -41,8 +33,6 @@ use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
-mod door;
 mod report;
 mod xdrop;
 #[cfg(target_os = "linux")]
@@ -59,12 +49,6 @@ const SHOT_HOST: ShotHost = ShotHost {
     default_delay: Duration::from_millis(100),
 };
 
-const SNAPSHOT_STORE: SnapshotStore = SnapshotStore {
-    service: "example.qa-snapshot",
-    mac_app: None,
-};
-static DECLARED: &[DeclaredSet] = &[];
-
 const SAMPLE: &str = r#"
 app = "genright"
 [env]
@@ -77,24 +61,15 @@ mode = "background"
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    // The 26a app and the 26b drop target are this executable started in another role; they never run the checks.
+    // The drop target is this executable started in another role.
     #[cfg(target_os = "linux")]
-    {
-        door::serve_if_asked();
-        xtarget::serve_if_asked();
-    }
+    xtarget::serve_if_asked();
     let shot = parse_args(&SHOT_HOST, ["--shot=fixture.png", "--shot-window=preview"])?
         .expect("an explicit screenshot request parses");
     assert_eq!(shot.path.as_path(), Path::new("fixture.png"));
     assert_eq!(shot.window_label(), "preview");
     assert_eq!(shot.delay, SHOT_HOST.default_delay);
     assert!(parse_args(&SHOT_HOST, ["--shot", "--shot-window=other"]).is_err());
-
-    let runner = ExpectedRunner::new(None, None)?;
-    let invalid_owner = OwnerHost::new("../preview", DECLARED, SNAPSHOT_STORE, "1.0.0", runner);
-    assert!(
-        matches!(invalid_owner, Err(message) if message == "the app name is not a single path component")
-    );
 
     // Run kinds: parse, display, and refusal of an unknown kind.
     assert_eq!(RunKind::parse(" visual ")?, RunKind::Visual);
@@ -203,15 +178,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "a clean output has no leak"
     );
 
-    // 26a and 26b: processes, windows and temporary files; one PASS or FAIL line each.
+    // 26b: processes, windows and temporary files.
     let mut scenarios = report::Report::new();
-    #[cfg(target_os = "linux")]
-    door::run(&mut scenarios);
-    #[cfg(not(target_os = "linux"))]
-    scenarios.not_applicable(
-        "26a-storage-owner-door",
-        "the owner door is hosted on Linux by this patch; on Windows and macOS it opens only for an installed app under an armed snapshot, which a registry consumer cannot have",
-    );
     xdrop::run(&mut scenarios);
     scenarios.finish();
     println!("OK rightkit-qa 0.10.10 (registry consumer, pure public API)");

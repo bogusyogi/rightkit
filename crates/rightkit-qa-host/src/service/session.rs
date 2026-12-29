@@ -1,21 +1,14 @@
 use super::token;
 use super::OwnerSession;
-use crate::pass;
 use rightkit_daemon::{CallContext, HostExpectation};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::time::SystemTime;
-
-const PASS_RECORD: &str = "pass.json";
-const PASS_SIGNATURE: &str = "pass.sig";
-
 pub struct Opened {
     pub session: OwnerSession,
     pub token: String,
     pub window_label: Option<String>,
-    /// Set only by [`admit_dev_entry`]: every order must come from this program. `None` is every
-    /// other session, where each order needs the owner pass.
+    /// Bound by explicit dev entry admission.
     pub tester: Option<HostExpectation>,
 }
 
@@ -99,68 +92,24 @@ fn opened(launch: token::Launch) -> Opened {
     }
 }
 
-pub fn open(app: &'static str) -> Option<&'static Opened> {
-    OPENED.get_or_init(|| compute(app)).as_ref()
+pub fn open(_app: &'static str) -> Option<&'static Opened> {
+    OPENED.get().and_then(Option::as_ref)
 }
 
 pub fn current() -> Option<OwnerSession> {
     OPENED.get().and_then(Option::as_ref).map(|o| o.session)
 }
 
-/// May this caller give orders in this session? A dev entry session is bound to the one program that
-/// opened it (the connection is already bound to this user and this app); any other needs the pass.
+/// Only the tester bound at private admission may issue orders.
 pub fn verify_caller(
-    app: &str,
+    _app: &str,
     tester: Option<&HostExpectation>,
     cx: &CallContext,
 ) -> Result<(), String> {
-    match tester {
-        Some(program) => cx
-            .verify_peer_executable(program)
-            .map(drop)
-            .map_err(|e| format!("the caller is not this session's tester: {e}")),
-        None => verify_pass(app),
-    }
-}
-
-/// What to do instead, ending every refusal for want of an owner pass: the pass is retired and nothing makes one.
-const USE_DEV_ENTRY: &str = "the owner pass is retired, and nothing makes one: drive the app through its `<app>-dev` entry with `right-ctl qa open`";
-
-pub fn verify_pass(app: &str) -> Result<(), String> {
-    let dir = pass::pass_path()
-        .ok_or_else(|| format!("{USE_DEV_ENTRY} (this platform has no owner pass location)"))?;
-    let read = |name: &str| {
-        std::fs::read(dir.join(name))
-            .map_err(|_| format!("{USE_DEV_ENTRY} ({name} is missing on this machine)"))
-    };
-    let record = read(PASS_RECORD)?;
-    let signature = read(PASS_SIGNATURE)?;
-    let facts = pass::machine_facts().map_err(|e| format!("machine facts: {e:?}"))?;
-    pass::verify(&record, &signature, &facts, app, SystemTime::now())
-        .map_err(|e| format!("{USE_DEV_ENTRY} (this machine's old pass was refused: {e:?})"))?;
-    Ok(())
-}
-
-fn compute(app: &str) -> Option<Opened> {
-    let token_var = std::env::var(token::ENV_AUTH_FILE).ok()?;
-    match decide(app, Some(token_var.as_str())) {
-        Ok(opened) => Some(opened),
-        Err(reason) => {
-            eprintln!("rightkit-control: owner door closed for {app}: {reason}");
-            None
-        }
-    }
-}
-
-fn decide(app: &str, token_var: Option<&str>) -> Result<Opened, String> {
-    verify_pass(app)?;
-    let launch = token::load(token_var)?.ok_or_else(|| {
-        format!(
-            "{} is not set; this launch was not started by the QA runner",
-            token::ENV_AUTH_FILE
-        )
-    })?;
-    Ok(opened(launch))
+    let program = tester.ok_or("no private dev session was admitted")?;
+    cx.verify_peer_executable(program)
+        .map(drop)
+        .map_err(|e| format!("the caller is not this session's tester: {e}"))
 }
 
 #[cfg(test)]
@@ -211,6 +160,8 @@ mod tests {
         rightkit_fs::private::write_private_text(&file, &text).unwrap();
         std::env::set_var(token::ENV_AUTH_FILE, &file);
 
+        assert!(open("app").is_none());
+        assert!(file.exists());
         let session = admit_dev_entry().unwrap();
         assert!(session.hidden && session.mute);
         assert!(!file.exists());

@@ -15,14 +15,13 @@ import (
 
 // DefaultGuards returns the real guards of a launch against the installed app, each ported from
 // rightkit-qa: the armed-snapshot check (RequireArmed), the installed-location rule
-// (RequireInstalledFile), the owner-pass check (RequireOwnerPass), the fresh-start data hold
+// (RequireInstalledFile), the fresh-start data hold
 // (HoldDataRoots) and the foreground watch of a hidden launch (StartFocusWatch). The
 // RunningProcesses hook stays nil (the tasklist / ps default).
 func DefaultGuards() Guards {
 	return Guards{
 		RequireArmed:     RequireArmed,
 		RequireInstalled: RequireInstalledFile,
-		RequirePass:      RequireOwnerPass,
 		HoldDataRoots:    HoldDataRoots,
 		StartFocusWatch:  func() FocusWatch { return StartFocusWatch(true) },
 	}
@@ -361,32 +360,6 @@ func RequireArmed() error {
 	return requireArmed(ArmedMarkerPath(), env, readMarker, func(m armedMarker) bool {
 		return markerOwnerAlive(m, uint32(os.Getpid()), processAlive, processFingerprint)
 	})
-}
-
-// ------------------------------------------------------------------------- owner pass
-
-// RequireOwnerPass is require_pass: the owner pass files (pass.json and pass.sig) must exist in the
-// platform's owner-pass folder. Nothing makes a pass any more, so a machine without
-// one is told to use the app's dev entry.
-func RequireOwnerPass(app string) error {
-	_ = app
-	dir, ok := ownerPassDir()
-	return requirePassFiles(dir, ok, func(p string) bool {
-		fi, err := os.Stat(p)
-		return err == nil && fi.Mode().IsRegular()
-	})
-}
-
-func requirePassFiles(dir string, found bool, isFile func(string) bool) error {
-	if !found {
-		return errf("this platform has no owner pass location")
-	}
-	for _, name := range []string{"pass.json", "pass.sig"} {
-		if !isFile(filepath.Join(dir, name)) {
-			return errf("the owner pass is retired, and nothing makes one: drive the app through its `<app>-dev` entry with `right-ctl qa open` (docs/RUNNING-JOURNEYS.md) (%s is missing)", filepath.Join(dir, name))
-		}
-	}
-	return nil
 }
 
 // ------------------------------------------------------------------- fresh-start data hold
