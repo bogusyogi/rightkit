@@ -183,7 +183,6 @@ settings:
 
 overrides:
   '@rightkit/tauri@0.4.7>@rightkit/logs': 0.1.7
-  '@rightkit/qa@0.7.0>@rightkit/qa-chrome': 0.1.12
 
 importers:
 
@@ -244,12 +243,6 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
-      '@rightkit/qa':
-        specifier: 0.7.0
-        version: 0.7.0
-      '@rightkit/qa-chrome':
-        specifier: 0.1.12
-        version: 0.1.12
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.3(vite@8.4.6(jiti@2.7.0))
@@ -344,14 +337,6 @@ packages:
     peerDependenciesMeta:
       '@tauri-apps/plugin-os':
         optional: true
-
-  '@rightkit/qa-chrome@0.1.12':
-    resolution: {integrity: sha512-ZyjFSo3duHHLkshk40kvFYNJq6jwz5lcMEIL+TQsepHKh9Oz1mQ6uiybQTtJX64/bULtd7X4zA5kYYkWmaOI5w==}
-    hasBin: true
-
-  '@rightkit/qa@0.7.0':
-    resolution: {integrity: sha512-544irDx0UiecrTnUyvWg4HeSoDnxK9DBX7WZoYFuheT446k9yF0uYCgQwi/fkLS3CRQSbloqYVudv4fz4S/EJg==}
-    hasBin: true
 
   '@rightkit/react-shell@0.7.10':
     resolution: {integrity: sha512-UX9hXAj2AnqG6Yk0D3hYzAoaI0eAKkrwdYuLf4OWYQO7uBjg6F5MoFfroPlw0uaJQtZKSd7uKV3h4rsxFrUnAw==}
@@ -1171,12 +1156,6 @@ snapshots:
       react: 19.3.1
     optionalDependencies:
       '@tauri-apps/plugin-os': 2.4.0
-
-  '@rightkit/qa-chrome@0.1.12': {}
-
-  '@rightkit/qa@0.7.0':
-    dependencies:
-      '@rightkit/qa-chrome': 0.1.12
 
   '@rightkit/react-shell@0.7.10(@rightkit/platform-ui@0.4.5(@tauri-apps/plugin-os@2.4.0)(react@19.3.1))(@tauri-apps/plugin-os@2.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:

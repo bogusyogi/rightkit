@@ -30,6 +30,10 @@ const ENGINE_BIN: &str = "rightapp-engine";
 /// app-specific in the environment. A call that outlives its deadline kills the engine and fails; it is
 /// never replayed. Restarts are on demand, within 5 per minute.
 pub fn engine_config(engine: PathBuf) -> Result<SupervisorConfig, String> {
+    engine_config_with(engine, vec!["--stdio".into()])
+}
+
+fn engine_config_with(engine: PathBuf, args: Vec<String>) -> Result<SupervisorConfig, String> {
     let restart = RestartPolicy::new(
         RestartMode::OnDemand,
         5,
@@ -40,7 +44,7 @@ pub fn engine_config(engine: PathBuf) -> Result<SupervisorConfig, String> {
     .map_err(|e| e.to_string())?;
     Ok(SupervisorConfig::new(ENGINE_BIN, move || {
         let mut command = OwnedCommand::new(&engine);
-        command.command_mut().arg("--stdio");
+        command.command_mut().args(&args);
         command.windows_hide();
         Ok(command)
     })
@@ -73,8 +77,8 @@ const DEVICE_SERVICE: &str = "app.rightsuite.rightapp";
 const DEVICE_ACCOUNT: &str = "device-id";
 
 /// The app's credential store (namespace = bundle identifier): the device identity and the licence record.
-fn credential_store() -> Result<Store, String> {
-    let namespace = Namespace::new(DEVICE_SERVICE).map_err(|e| e.to_string())?;
+fn credential_store(service: &str) -> Result<Store, String> {
+    let namespace = Namespace::new(service).map_err(|e| e.to_string())?;
     Ok(Store::open(Config::new(namespace)))
 }
 
@@ -93,6 +97,22 @@ fn device_get_or_create(
     device.get_or_create().map_err(|e| e.to_string())
 }
 
+/// Product commands shared by the public command service and the private tester.
+pub fn public_call(app: &tauri::AppHandle, name: &str, args: Value) -> Result<Value, String> {
+    if !matches!(name, "doctor" | "echo") {
+        return Err("unknown product command".into());
+    }
+    let engine = app
+        .try_state::<Arc<EngineSupervisor>>()
+        .ok_or("engine is not ready")?;
+    let args = if args.is_null() {
+        serde_json::json!({})
+    } else {
+        args
+    };
+    engine.call(name, args).map_err(|e| e.to_string())
+}
+
 /// One engine call. The blocking supervisor call runs off the UI thread, so a slow command never
 /// stalls the window.
 #[tauri::command]
@@ -109,9 +129,41 @@ async fn engine_call(
     .map_err(|e| e.to_string())?
 }
 
+/// Explicit runtime dependencies for a caller that owns their selection.
+pub struct Runtime {
+    pub data_root: PathBuf,
+    pub credential_service: String,
+    pub instance_id: String,
+    pub browser_profile: Option<[u8; 16]>,
+    pub engine: Option<(PathBuf, Vec<String>)>,
+    pub host_public_commands: bool,
+}
+
 pub fn run() {
-    // The release-or-test decision comes first (inside app_data_root), before any store, log or credential opens.
-    let data_root = app_data_root().expect("RightApp data root");
+    let runtime = Runtime {
+        data_root: app_data_root().expect("RightApp data root"),
+        credential_service: DEVICE_SERVICE.into(),
+        instance_id: "rightapp".into(),
+        browser_profile: None,
+        engine: None,
+        host_public_commands: true,
+    };
+    run_with(runtime, |builder| builder);
+}
+
+/// Run the same application with caller-supplied runtime dependencies and plugins.
+pub fn run_with(
+    runtime: Runtime,
+    plugins: impl FnOnce(tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry>,
+) {
+    let Runtime {
+        data_root,
+        credential_service,
+        instance_id,
+        browser_profile,
+        engine,
+        host_public_commands,
+    } = runtime;
     install_process_hook(
         ProcessKind::Window,
         CrashConfig::new(
@@ -121,22 +173,30 @@ pub fn run() {
         ),
     );
     // The shell plugin goes first so single-instance arbitration runs before any other plugin works.
-    let shell = Shell::builder("rightapp")
+    let shell = Shell::builder(&instance_id)
         .app_name("RightApp")
         .frameless(true)
         .state_dir(data_root.join("shell"))
         .build()
         .plugin();
-    let builder = tauri::Builder::default().plugin(shell);
-    let store = credential_store().expect("credential store");
+    let builder = plugins(tauri::Builder::default().plugin(shell));
+    let store = credential_store(&credential_service).expect("credential store");
     let device = device_service(store.clone()).expect("device identity store");
     let license = services::license_setup(services::LICENSE.as_ref(), store, &data_root)
         .and_then(|setup| services::license_client(setup, device.clone()))
         .expect("licence client");
-    // The control service serves the app's public commands. Its owner endpoint binds only in a session
-    // of the app's unpublished `<app>-dev` entry (`right-ctl qa open`).
+    let mut context = tauri::generate_context!();
+    if let Some(profile) = browser_profile {
+        for window in &mut context.config_mut().app.windows {
+            window.profile_identifier = Some(profile);
+            window.incognito = true;
+            #[cfg(windows)]
+            {
+                window.data_directory = Some(data_root.join("webview"));
+            }
+        }
+    }
     builder
-        .plugin(rightkit_control::builder::<tauri::Wry>("rightapp").build())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -157,9 +217,33 @@ pub fn run() {
             );
             logs.build = "release".into();
             logs_commands::install(app.handle(), logs)?;
-            let engine = EngineSupervisor::new(engine_config(engine_path(app.handle())?)?);
+            let config = match &engine {
+                Some((path, args)) => engine_config_with(path.clone(), args.clone())?,
+                None => engine_config(engine_path(app.handle())?)?,
+            };
+            let engine = EngineSupervisor::new(config);
             engine.start()?;
             app.manage(Arc::new(engine));
+            if host_public_commands {
+                let suite = rightkit_roots::Suite::per_user_default()
+                    .map_err(|e| std::io::Error::other(e.to_string()))?;
+                let spec = rightkit_agent_tools::PublicCommands::new(
+                    "rightapp",
+                    env!("CARGO_PKG_VERSION"),
+                    vec!["doctor", "echo"],
+                );
+                let handle = app.handle().clone();
+                let hosted = rightkit_agent_tools::serve_public_commands(
+                    &suite,
+                    spec,
+                    move |_caller, name, value| {
+                        public_call(&handle, name, value)
+                            .map_err(|e| rightkit_daemon::ServiceError::new("command_failed", e))
+                    },
+                )
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+                app.manage(hosted);
+            }
             Ok(())
         })
         // The shell's handler! registers its own commands and, with the `logs` feature, rightkit_logs_write/collect/clear.
@@ -167,7 +251,7 @@ pub fn run() {
             device_get_or_create,
             engine_call,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building RightApp")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
