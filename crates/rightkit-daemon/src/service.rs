@@ -19,7 +19,8 @@ use std::sync::Arc;
 
 use crate::contract::{Handler, MethodTable, TableError};
 use crate::registration::{Registration, RegistrationError};
-use crate::server::{host_with_options, HostError, HostOptions, Hosted, ServiceConfig};
+use crate::host_error::{host_with_options, HostError};
+use crate::server::{HostOptions, Hosted, ServiceConfig};
 use rightkit_roots::Suite;
 
 /// Why [`ServiceBuilder::start`] failed.

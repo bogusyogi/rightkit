@@ -29,8 +29,8 @@ pub fn lan_ip() -> Option<IpAddr> {
 /// multicast DNS daemon it holds) lives, so the host keeps it for as long as the service should
 /// be found, for example in a `static` `OnceLock`.
 pub struct Advertisement {
-    #[allow(dead_code)] // held so the registration lives as long as this value
-    daemon: mdns_sd::ServiceDaemon,
+    /// Held so the registration lives as long as this value.
+    _daemon: mdns_sd::ServiceDaemon,
 }
 
 /// Announce one service instance and return the handle that keeps it announced.
@@ -52,7 +52,7 @@ pub fn advertise(
         mdns_sd::ServiceInfo::new(service_type, instance_name, host_name, ip, port, properties)
             .map_err(|error| error.to_string())?;
     daemon.register(info).map_err(|error| error.to_string())?;
-    Ok(Advertisement { daemon })
+    Ok(Advertisement { _daemon: daemon })
 }
 
 /// One service instance found on the network, as the browse resolved it.

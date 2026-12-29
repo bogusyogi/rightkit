@@ -65,6 +65,7 @@ pub mod hang_dump;
 pub mod heartbeat;
 pub mod helper_status;
 mod host_call;
+mod host_error;
 use rightkit_daemon_lan::host_identity;
 pub mod host_link;
 mod incumbent;
@@ -139,6 +140,7 @@ pub use host_call::{
     CallWaits, EngineHost, EngineTrouble, SiblingCallError, ENGINE_ELEVATED, ENGINE_SHUTTING_DOWN,
     ENGINE_STARTING, ENGINE_START_TIMEOUT, ENGINE_UNRESPONSIVE,
 };
+pub use host_error::{host, host_with_options, HostError};
 pub use license_snapshot::{deliver_license_snapshot, SnapshotDeliveryError};
 pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,
@@ -193,7 +195,7 @@ pub use registration::{
     MethodDescriptor, Registration, RegistrationError, ServiceIdentity, TransportProfile,
 };
 pub use server::{
-    host, host_with_options, valid_service_name, CallContext, Emit, Handler, HostError,
+    valid_service_name, CallContext, Emit, Handler,
     HostOptions, Hosted, ServiceConfig, ServiceEvent, ServiceStatus, DEFAULT_FRAME_LIMIT,
     DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_MAX_CONNECTIONS, DEFAULT_RESERVED_SLOTS,
     DEFAULT_WRITE_TIMEOUT, MAX_SERVICE_NAME_LEN,

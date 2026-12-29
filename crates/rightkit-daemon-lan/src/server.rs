@@ -5,7 +5,7 @@ use crate::error::{ServiceError, ERROR_RESPONSE_TOO_LARGE};
 use crate::record::*;
 use crate::takeover_watch::{self, Bell, Wake, TAKEOVER_CHECK_INTERVAL};
 use crate::transport::{
-    self, pid_alive, probe_endpoint, try_endpoint_for, Accepted, Conn, Listener,
+    pid_alive, probe_endpoint, try_endpoint_for, Accepted, Conn, Listener,
     DEFAULT_MAX_PIPE_INSTANCES,
 };
 use rightkit_roots::lock::{try_lock_exclusive, LockedFile};
@@ -375,7 +375,7 @@ impl HostOptions {
 #[derive(Debug)]
 pub enum HostError {
     /// A live host of equal or better rank already serves this service.
-    Held(ServiceRecord),
+    Held(Box<ServiceRecord>),
     /// The incumbent did not release within `takeover_timeout`.
     TakeoverTimeout,
     InvalidName(String),
@@ -730,9 +730,6 @@ impl Drop for Hosted {
 /// Host `cfg.service` on `suite`: discover, rank, take over if outranking,
 /// bind the current-user-only endpoint, publish `service.json`. Chunked calls (`rk.upload`) are
 /// off unless the options set [`HostOptions::max_message`].
-// `HostError::Held` carries the incumbent's record by value so callers can match on it directly;
-// this runs once per host start, so the larger Err is not a hot-path cost.
-#[allow(clippy::result_large_err)]
 pub fn host(
     suite: &Suite,
     cfg: ServiceConfig,
@@ -742,7 +739,6 @@ pub fn host(
 }
 
 /// [`host`] with explicit [`HostOptions`].
-#[allow(clippy::result_large_err)]
 pub fn host_with_options(
     suite: &Suite,
     cfg: ServiceConfig,
@@ -752,7 +748,6 @@ pub fn host_with_options(
     start_host(suite, cfg, handler, options, WatchTuning::PRODUCTION)
 }
 
-#[allow(clippy::result_large_err)]
 fn start_host(
     suite: &Suite,
     cfg: ServiceConfig,
@@ -790,7 +785,7 @@ fn start_host(
             Ok(Some(rec)) if record_process_matches(&rec) && probe_endpoint(&rec.endpoint) => {
                 let their = resolve_rank(&cfg, &rec.role, rec.rank);
                 if their == RANK_UNKNOWN || cfg.rank >= their {
-                    return Err(HostError::Held(rec));
+                    return Err(HostError::Held(Box::new(rec)));
                 }
                 if !requested {
                     let t = TakeoverRequest {
@@ -1634,11 +1629,6 @@ fn serve_conn(s: Arc<Shared>, conn: Conn, mut pre: PreHandshake) {
         .unwrap_or_else(|e| e.into_inner())
         .remove(&id);
     shutdown();
-}
-
-#[allow(dead_code)]
-fn _assert_transport_used() {
-    let _ = transport::current_uid;
 }
 
 #[cfg(test)]

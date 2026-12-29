@@ -315,7 +315,6 @@ fn default_macos_roots() -> Vec<PathBuf> {
 /// Discover the built-in Right Suite apps. Deprecated: use [`discover_apps_in`].
 #[deprecated(since = "0.1.2", note = "use discover_apps_in with your own registry")]
 pub fn discover_apps() -> Vec<InstalledApp> {
-    #[allow(deprecated)]
     discover_apps_in(KNOWN_APPS)
 }
 
@@ -1014,7 +1013,7 @@ fn process_start_ms(pid: u32) -> Option<u128> {
             .find_map(|l| l.strip_prefix("btime "))?
             .parse::<u128>()
             .ok()?;
-        return Some(boot * 1000 + ticks * 1000 / 100);
+        Some(boot * 1000 + ticks * 1000 / 100)
     }
     #[cfg(target_os = "macos")]
     {
@@ -1052,7 +1051,7 @@ fn process_start_ms(pid: u32) -> Option<u128> {
         if rc != 0 || len != std::mem::size_of_val(&info) {
             return None;
         }
-        return Some(u128::from(info[0]) * 1000);
+        Some(u128::from(info[0]) * 1000)
     }
     #[cfg(windows)]
     {
@@ -1093,9 +1092,9 @@ fn process_start_ms(pid: u32) -> Option<u128> {
             return None;
         }
         let ticks = ((creation.high as u128) << 32) | creation.low as u128;
-        return Some(ticks / 10_000 - 11_644_473_600_000);
+        Some(ticks / 10_000 - 11_644_473_600_000)
     }
-    #[allow(unreachable_code)]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     None
 }
 

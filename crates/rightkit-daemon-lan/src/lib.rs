@@ -1,4 +1,3 @@
-#![allow(clippy::result_large_err)] // errors carry structured diagnostic context by design, as in rightkit-daemon
 //! The host layer of `rightkit-daemon`: the loopback HTTP host and its app client, LAN discovery,
 //! and the local host, transport, discovery record and peer checks they are built on.
 //!
@@ -57,8 +56,6 @@ pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,
     SecretError, SECRET_BYTES, SECRET_HEX_LEN,
 };
-#[allow(deprecated)]
-pub use discovery::{discover_apps, KNOWN_APPS};
 pub use error::{
     ConnectError, ServiceError, ERROR_BAD_CHUNK, ERROR_CONNECTION_CLOSED, ERROR_FORBIDDEN,
     ERROR_HOST_HANDOFF, ERROR_HOST_IDENTITY, ERROR_NOT_ALLOWED, ERROR_RATE_LIMITED,
