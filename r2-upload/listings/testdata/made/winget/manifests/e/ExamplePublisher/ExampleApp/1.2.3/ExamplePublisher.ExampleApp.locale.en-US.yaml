@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
+
+PackageIdentifier: ExamplePublisher.ExampleApp
+PackageVersion: 1.2.3
+PackageLocale: en-US
+Publisher: "Example Publisher"
+PackageName: "Example App"
+PackageUrl: https://example.com/app
+License: "AGPL-3.0-only"
+ShortDescription: "Reads and marks up documents"
+ReleaseNotesUrl: https://github.com/example/app/releases/tag/v1.2.3
+ManifestType: defaultLocale
+ManifestVersion: 1.28.0

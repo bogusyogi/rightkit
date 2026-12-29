@@ -151,6 +151,24 @@ The manifest and the installers are the ones published with Gate 0.6.39, to the 
 `install.ps1` accepts only the certificate that signed its own release, so it is made anew each time. Each archive has a provenance and an SBOM
 file because the installers stop without them. They name the archive, its hash and the commit; they do not list the modules inside.
 
+# right-listings
+
+Writes the files by which Homebrew and winget install a public release from GitHub. It uploads nothing.
+
+```
+right-listings --version X.Y.Z --out FOLDER right-listings.json
+```
+
+It asks GitHub for the release `v<version>`, which must be public, and takes each file's hash from there. `FOLDER/homebrew` is laid out as a tap
+repository and `FOLDER/winget` as `microsoft/winget-pkgs`. `listings/testdata/right-listings.json` shows the settings. `cask`, `formula` and
+`winget` may each be left out:
+
+- `cask` is a Mac app with its own updater, so Homebrew leaves updates to the app. `programs` are command-line programs in the app's
+  `Contents/MacOS` that Homebrew puts on the PATH.
+- `formula` is a command-line tool for Mac and Linux. Homebrew enters the archive's folder when the archive holds only that one, and `program`
+  is the path from there.
+- `winget` is a setup file of Tauri's, installed for one person. winget does not put a program inside the app on the PATH: the setup must.
+
 # In CI
 
 `.github/workflows/release-app.yml` runs both tools on a Mac and a Windows runner. It compiles no app: build it anywhere, Linux included, and

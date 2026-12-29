@@ -1,0 +1,24 @@
+cask "{{.Config.Cask.Token}}" do
+  version "{{.Version}}"
+  sha256 "{{.File.SHA256}}"
+
+  url "{{.File.URL}}"
+  name "{{.Config.Name}}"
+  desc "{{.Config.Description}}"
+  homepage "{{.Config.Homepage}}"
+
+  auto_updates true
+{{- if ne .Config.Cask.Processor "universal"}}
+  depends_on arch: :{{.Config.Cask.Processor}}
+{{- end}}
+{{- if .Config.Cask.Macos}}
+  depends_on macos: :{{.Config.Cask.Macos}}
+{{- else}}
+  depends_on :macos
+{{- end}}
+
+  app "{{.Config.Cask.App}}"
+{{- range .Config.Cask.Programs}}
+  binary "#{appdir}/{{$.Config.Cask.App}}/Contents/MacOS/{{.}}"
+{{- end}}
+end

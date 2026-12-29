@@ -1,0 +1,30 @@
+{
+  "name": "Example App",
+  "publisher": "Example Publisher",
+  "description": "Reads and marks up documents",
+  "homepage": "https://example.com/app",
+  "license": "AGPL-3.0-only",
+  "repository": "example/app",
+  "cask": {
+    "token": "example-app",
+    "file": "Example_aarch64.dmg",
+    "app": "Example App.app",
+    "processor": "arm64",
+    "macos": "",
+    "programs": ["example-cli"]
+  },
+  "formula": {
+    "name": "example-cli",
+    "program": "bin/example",
+    "files": {
+      "macos-arm64": "example-{version}-macos-arm64.tar.xz",
+      "linux-arm64": "example-{version}-linux-arm64.tar.xz",
+      "linux-x86_64": "example-{version}-linux-x86_64.tar.xz"
+    }
+  },
+  "winget": {
+    "id": "ExamplePublisher.ExampleApp",
+    "file": "Example_x64-setup.exe",
+    "processor": "x64"
+  }
+}
