@@ -913,118 +913,6 @@ pub(crate) fn same_url_origin(left: &str, right: &str) -> bool {
         && left.port_or_known_default() == right.port_or_known_default()
 }
 
-#[cfg(test)]
-mod route_key_host_binding_tests {
-    use super::{
-        host_binding_refusal, same_url_origin, saved_key_binding, saved_key_bound_to_route_host,
-        SavedKeyBinding,
-    };
-
-    #[test]
-    fn registry_id_key_binds_to_registry_host() {
-        assert!(saved_key_bound_to_route_host(
-            "openrouter",
-            "https://openrouter.ai/api/v1"
-        ));
-        assert!(saved_key_bound_to_route_host(
-            "openrouter",
-            "https://OpenRouter.ai/api/v1/"
-        ));
-        assert!(!saved_key_bound_to_route_host(
-            "openrouter",
-            "https://attacker.example/v1"
-        ));
-        assert!(!saved_key_bound_to_route_host(
-            "openai",
-            "http://api.openai.com/v1"
-        ));
-        assert!(!saved_key_bound_to_route_host(
-            "minimax",
-            "https://api.minimax.io:8443/v1"
-        ));
-        assert!(!saved_key_bound_to_route_host("OpenAI", "not a url"));
-    }
-
-    /// Round 2 M4: keys saved for credential ids outside the registry follow their vendor's
-    /// origin, or no route at all.
-    #[test]
-    fn non_registry_credential_ids_are_host_bound() {
-        assert!(saved_key_bound_to_route_host(
-            "anthropic",
-            "https://api.anthropic.com/v1"
-        ));
-        assert!(!saved_key_bound_to_route_host(
-            "anthropic",
-            "https://attacker.example/v1"
-        ));
-        assert!(!saved_key_bound_to_route_host(
-            "Anthropic",
-            "https://attacker.example/v1"
-        ));
-        assert!(saved_key_bound_to_route_host(
-            "google",
-            "https://generativelanguage.googleapis.com/v1beta/openai"
-        ));
-        assert!(!saved_key_bound_to_route_host(
-            "google",
-            "https://attacker.example/v1"
-        ));
-        assert!(saved_key_bound_to_route_host(
-            "mistral",
-            "https://api.mistral.ai/v1"
-        ));
-        assert!(!saved_key_bound_to_route_host(
-            "mistral",
-            "http://api.mistral.ai/v1"
-        ));
-        for id in ["antigravity", "tinyfish"] {
-            assert!(
-                !saved_key_bound_to_route_host(id, "https://attacker.example/v1"),
-                "{id}"
-            );
-            assert_eq!(saved_key_binding(id), SavedKeyBinding::NoRoute, "{id}");
-        }
-    }
-
-    /// Round 2 L11: a withheld key is reported as withheld, naming both hosts.
-    #[test]
-    fn host_binding_refusal_names_the_bound_origin() {
-        let message = host_binding_refusal("openrouter", "https://litellm.internal:4000/v1")
-            .expect("openrouter is bound to openrouter.ai");
-        assert!(message.contains("openrouter.ai"), "{message}");
-        assert!(message.contains("litellm.internal"), "{message}");
-        assert!(host_binding_refusal("openrouter", "https://openrouter.ai/api/v1").is_none());
-        assert!(host_binding_refusal("my-lab", "https://lab.example/v1").is_none());
-        assert!(host_binding_refusal("tinyfish", "https://x.example/v1")
-            .is_some_and(|m| m.contains("never sent")));
-    }
-
-    #[test]
-    fn non_registry_and_custom_ids_are_not_host_bound() {
-        assert!(saved_key_bound_to_route_host(
-            "my-lab",
-            "https://lab.example/v1"
-        ));
-        assert!(saved_key_bound_to_route_host(
-            "custom",
-            "http://127.0.0.1:11434/v1"
-        ));
-    }
-
-    #[test]
-    fn origin_compare_requires_parseable_hosts() {
-        assert!(same_url_origin(
-            "https://a.example/x",
-            "https://a.example:443/y"
-        ));
-        assert!(!same_url_origin(
-            "https://a.example",
-            "https://a.example.evil"
-        ));
-        assert!(!same_url_origin("https://a.example", ""));
-    }
-}
-
 /// R41 (store branch): a route's saved API key comes from the credential store, or on a host
 /// with no store from `load_api_key`'s environment and `.env` sources. No
 /// environment variable is read for it (a caller can set any variable, and the
@@ -1179,5 +1067,117 @@ pub(super) fn resolve_prompt_text(
             .map(Some)
             .map_err(|err| format!("Error: Cannot read {file_label} at {path}: {err}")),
         (None, None) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod route_key_host_binding_tests {
+    use super::{
+        host_binding_refusal, same_url_origin, saved_key_binding, saved_key_bound_to_route_host,
+        SavedKeyBinding,
+    };
+
+    #[test]
+    fn registry_id_key_binds_to_registry_host() {
+        assert!(saved_key_bound_to_route_host(
+            "openrouter",
+            "https://openrouter.ai/api/v1"
+        ));
+        assert!(saved_key_bound_to_route_host(
+            "openrouter",
+            "https://OpenRouter.ai/api/v1/"
+        ));
+        assert!(!saved_key_bound_to_route_host(
+            "openrouter",
+            "https://attacker.example/v1"
+        ));
+        assert!(!saved_key_bound_to_route_host(
+            "openai",
+            "http://api.openai.com/v1"
+        ));
+        assert!(!saved_key_bound_to_route_host(
+            "minimax",
+            "https://api.minimax.io:8443/v1"
+        ));
+        assert!(!saved_key_bound_to_route_host("OpenAI", "not a url"));
+    }
+
+    /// Round 2 M4: keys saved for credential ids outside the registry follow their vendor's
+    /// origin, or no route at all.
+    #[test]
+    fn non_registry_credential_ids_are_host_bound() {
+        assert!(saved_key_bound_to_route_host(
+            "anthropic",
+            "https://api.anthropic.com/v1"
+        ));
+        assert!(!saved_key_bound_to_route_host(
+            "anthropic",
+            "https://attacker.example/v1"
+        ));
+        assert!(!saved_key_bound_to_route_host(
+            "Anthropic",
+            "https://attacker.example/v1"
+        ));
+        assert!(saved_key_bound_to_route_host(
+            "google",
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        ));
+        assert!(!saved_key_bound_to_route_host(
+            "google",
+            "https://attacker.example/v1"
+        ));
+        assert!(saved_key_bound_to_route_host(
+            "mistral",
+            "https://api.mistral.ai/v1"
+        ));
+        assert!(!saved_key_bound_to_route_host(
+            "mistral",
+            "http://api.mistral.ai/v1"
+        ));
+        for id in ["antigravity", "tinyfish"] {
+            assert!(
+                !saved_key_bound_to_route_host(id, "https://attacker.example/v1"),
+                "{id}"
+            );
+            assert_eq!(saved_key_binding(id), SavedKeyBinding::NoRoute, "{id}");
+        }
+    }
+
+    /// Round 2 L11: a withheld key is reported as withheld, naming both hosts.
+    #[test]
+    fn host_binding_refusal_names_the_bound_origin() {
+        let message = host_binding_refusal("openrouter", "https://litellm.internal:4000/v1")
+            .expect("openrouter is bound to openrouter.ai");
+        assert!(message.contains("openrouter.ai"), "{message}");
+        assert!(message.contains("litellm.internal"), "{message}");
+        assert!(host_binding_refusal("openrouter", "https://openrouter.ai/api/v1").is_none());
+        assert!(host_binding_refusal("my-lab", "https://lab.example/v1").is_none());
+        assert!(host_binding_refusal("tinyfish", "https://x.example/v1")
+            .is_some_and(|m| m.contains("never sent")));
+    }
+
+    #[test]
+    fn non_registry_and_custom_ids_are_not_host_bound() {
+        assert!(saved_key_bound_to_route_host(
+            "my-lab",
+            "https://lab.example/v1"
+        ));
+        assert!(saved_key_bound_to_route_host(
+            "custom",
+            "http://127.0.0.1:11434/v1"
+        ));
+    }
+
+    #[test]
+    fn origin_compare_requires_parseable_hosts() {
+        assert!(same_url_origin(
+            "https://a.example/x",
+            "https://a.example:443/y"
+        ));
+        assert!(!same_url_origin(
+            "https://a.example",
+            "https://a.example.evil"
+        ));
+        assert!(!same_url_origin("https://a.example", ""));
     }
 }

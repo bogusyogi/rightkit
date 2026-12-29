@@ -232,30 +232,6 @@ pub(super) fn is_local_mcp_url(url: &str) -> bool {
     })
 }
 
-#[cfg(test)]
-mod local_url_tests {
-    use super::is_local_mcp_url;
-
-    #[test]
-    fn only_a_loopback_host_is_local() {
-        for url in [
-            "http://localhost:8000/mcp",
-            "https://127.0.0.1",
-            "http://[::1]:1/",
-        ] {
-            assert!(is_local_mcp_url(url), "{url}");
-        }
-        for url in [
-            "https://localhost.evil.example/mcp",
-            "http://127.0.0.1.evil.example",
-            "http://localhost:80@evil.example/",
-            "ftp://localhost/",
-        ] {
-            assert!(!is_local_mcp_url(url), "{url}");
-        }
-    }
-}
-
 pub(super) fn normalize_mcp_trust_preset(preset: &str) -> Option<String> {
     match preset.trim().to_ascii_lowercase().as_str() {
         "local" | "local_dev" | "local-dev" => Some("local_dev".to_string()),
@@ -443,6 +419,30 @@ pub(crate) async fn mcp_transport_from_config(
                 }
             };
             Arc::new(transport)
+        }
+    }
+}
+
+#[cfg(test)]
+mod local_url_tests {
+    use super::is_local_mcp_url;
+
+    #[test]
+    fn only_a_loopback_host_is_local() {
+        for url in [
+            "http://localhost:8000/mcp",
+            "https://127.0.0.1",
+            "http://[::1]:1/",
+        ] {
+            assert!(is_local_mcp_url(url), "{url}");
+        }
+        for url in [
+            "https://localhost.evil.example/mcp",
+            "http://127.0.0.1.evil.example",
+            "http://localhost:80@evil.example/",
+            "ftp://localhost/",
+        ] {
+            assert!(!is_local_mcp_url(url), "{url}");
         }
     }
 }

@@ -1199,96 +1199,6 @@ pub(in super::super) fn rfc3339_utc_secs(ts: &str) -> Option<i64> {
     rightkit_time::DateTime::parse_rfc3339(ts).map(|parsed| parsed.unix_seconds())
 }
 
-#[cfg(test)]
-mod session_view_tests {
-    use super::*;
-
-    #[test]
-    fn live_shell_output_goes_on_past_the_first_64_kib() {
-        let delta = |text: String| {
-            let event =
-                serde_json::json!({"$kind": "toolOutputDelta", "callId": "c", "text": text});
-            match daemon_event_to_timeline_event(&event) {
-                Some(rightkit_terminal_ui::transcript::timeline::DaemonEvent::ToolUpdated {
-                    output_preview,
-                    ..
-                }) => output_preview,
-                other => panic!("not a tool update: {other:?}"),
-            }
-        };
-        delta("x".repeat(64 * 1024));
-        assert_eq!(delta("last line".into()), "last line");
-    }
-
-    #[test]
-    fn continue_in_a_workspace_passes_over_sessions_of_another() {
-        let here = tempfile::tempdir().unwrap();
-        let there = tempfile::tempdir().unwrap();
-        let row = serde_json::json!({"workspaceRoot": there.path().to_str().unwrap()});
-        assert!(!row_is_in_workspace(&row, here.path().to_str().unwrap()));
-        assert!(row_is_in_workspace(&row, there.path().to_str().unwrap()));
-    }
-
-    #[tokio::test]
-    async fn stop_cancels_the_chat_turn_when_the_sub_agent_turn_did_not_settle() {
-        let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
-        let agent = super::super::super::RunCancellation::new();
-        agent
-            .completion
-            .send_replace(Some(Err("feed ended".into())));
-        let chat = super::super::super::RunCancellation::new();
-        chat.settled();
-        *host.agent_turn.lock().unwrap() = Some(agent);
-        *host.turn_cancellation.lock().unwrap() = Some(chat.clone());
-        let stopped = crate::tui_host::TurnHost::cancel_turn(&host).await;
-        assert!(stopped.is_err());
-        assert!(chat.requested.is_cancelled());
-    }
-
-    #[tokio::test]
-    async fn a_stop_that_gave_up_waiting_still_holds_the_sub_agent_turn() {
-        let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
-        let agent = super::super::super::RunCancellation::new();
-        *host.agent_turn.lock().unwrap() = Some(agent.clone());
-        let gave_up = tokio::time::timeout(
-            std::time::Duration::from_millis(20),
-            crate::tui_host::TurnHost::cancel_turn(&host),
-        )
-        .await;
-        assert!(gave_up.is_err());
-        assert!(host.agent_turn.lock().unwrap().is_some());
-        agent.settled();
-        assert!(crate::tui_host::TurnHost::cancel_turn(&host).await.is_ok());
-        assert!(host.agent_turn.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn a_delta_of_another_chat_is_not_shown_in_this_one() {
-        let now = std::time::Instant::now();
-        let delta = |session: &str| (now, serde_json::json!({"sessionId": session, "seq": 1}));
-        let mut pending = vec![delta("a"), delta("b")];
-        let ready = ready_projections(&mut pending, "b", 1);
-        assert_eq!(ready, vec![delta("b").1]);
-        assert!(pending.is_empty());
-    }
-
-    #[test]
-    fn a_declared_route_takes_a_model_it_does_not_list() {
-        let catalog = vec![CatalogRoute {
-            provider: "gw".into(),
-            model: "a".into(),
-            display_name: "A".into(),
-            selectable: true,
-            availability_note: None,
-            is_default: true,
-            capability: None,
-        }];
-        let route = resolve_picker_route(&catalog, "gw::b", None).unwrap();
-        assert_eq!((route.provider.as_str(), route.model.as_str()), ("gw", "b"));
-        assert!(resolve_picker_route(&catalog, "other::b", None).is_err());
-    }
-}
-
 impl EngineTurnHost {
     pub(in super::super) fn spawn_turn_inner(
         &self,
@@ -2322,5 +2232,95 @@ impl EngineTurnHost {
             restored_model.unwrap_or_default(),
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod session_view_tests {
+    use super::*;
+
+    #[test]
+    fn live_shell_output_goes_on_past_the_first_64_kib() {
+        let delta = |text: String| {
+            let event =
+                serde_json::json!({"$kind": "toolOutputDelta", "callId": "c", "text": text});
+            match daemon_event_to_timeline_event(&event) {
+                Some(rightkit_terminal_ui::transcript::timeline::DaemonEvent::ToolUpdated {
+                    output_preview,
+                    ..
+                }) => output_preview,
+                other => panic!("not a tool update: {other:?}"),
+            }
+        };
+        delta("x".repeat(64 * 1024));
+        assert_eq!(delta("last line".into()), "last line");
+    }
+
+    #[test]
+    fn continue_in_a_workspace_passes_over_sessions_of_another() {
+        let here = tempfile::tempdir().unwrap();
+        let there = tempfile::tempdir().unwrap();
+        let row = serde_json::json!({"workspaceRoot": there.path().to_str().unwrap()});
+        assert!(!row_is_in_workspace(&row, here.path().to_str().unwrap()));
+        assert!(row_is_in_workspace(&row, there.path().to_str().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn stop_cancels_the_chat_turn_when_the_sub_agent_turn_did_not_settle() {
+        let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
+        let agent = super::super::super::RunCancellation::new();
+        agent
+            .completion
+            .send_replace(Some(Err("feed ended".into())));
+        let chat = super::super::super::RunCancellation::new();
+        chat.settled();
+        *host.agent_turn.lock().unwrap() = Some(agent);
+        *host.turn_cancellation.lock().unwrap() = Some(chat.clone());
+        let stopped = crate::tui_host::TurnHost::cancel_turn(&host).await;
+        assert!(stopped.is_err());
+        assert!(chat.requested.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn a_stop_that_gave_up_waiting_still_holds_the_sub_agent_turn() {
+        let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
+        let agent = super::super::super::RunCancellation::new();
+        *host.agent_turn.lock().unwrap() = Some(agent.clone());
+        let gave_up = tokio::time::timeout(
+            std::time::Duration::from_millis(20),
+            crate::tui_host::TurnHost::cancel_turn(&host),
+        )
+        .await;
+        assert!(gave_up.is_err());
+        assert!(host.agent_turn.lock().unwrap().is_some());
+        agent.settled();
+        assert!(crate::tui_host::TurnHost::cancel_turn(&host).await.is_ok());
+        assert!(host.agent_turn.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_delta_of_another_chat_is_not_shown_in_this_one() {
+        let now = std::time::Instant::now();
+        let delta = |session: &str| (now, serde_json::json!({"sessionId": session, "seq": 1}));
+        let mut pending = vec![delta("a"), delta("b")];
+        let ready = ready_projections(&mut pending, "b", 1);
+        assert_eq!(ready, vec![delta("b").1]);
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn a_declared_route_takes_a_model_it_does_not_list() {
+        let catalog = vec![CatalogRoute {
+            provider: "gw".into(),
+            model: "a".into(),
+            display_name: "A".into(),
+            selectable: true,
+            availability_note: None,
+            is_default: true,
+            capability: None,
+        }];
+        let route = resolve_picker_route(&catalog, "gw::b", None).unwrap();
+        assert_eq!((route.provider.as_str(), route.model.as_str()), ("gw", "b"));
+        assert!(resolve_picker_route(&catalog, "other::b", None).is_err());
     }
 }

@@ -175,7 +175,7 @@ pub(super) fn render_cli_stream_event(
     value
 }
 
-/// The sequence number of any protocol event. The one definition is RightKit's (#305).
+// The sequence number of any protocol event. The one definition is RightKit's (#305).
 
 /// `--color` resolution: `always`/`never` are absolute; `auto` colors only
 /// when the destination stream is a terminal and `NO_COLOR` is unset.
