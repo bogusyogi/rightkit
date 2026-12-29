@@ -4,6 +4,8 @@ Brand-neutral desktop automation for macOS and Windows, in Rust only. It observe
 
 Catalog capability: `desktop-automation`.
 
+Source lives in three crates, all re-exported here: `rightkit-automation-core` (types, safety policy and the `macos`/`win` backends), `rightkit-automation-desktop` (`desktop`), and this one (engine, control, off-screen).
+
 ```text
 snapshot  ->  stable element ids (AX / UIA), freshness guard
 act       ->  kill switch -> allowlist -> lease fence -> freshness -> secure/credential/risk
