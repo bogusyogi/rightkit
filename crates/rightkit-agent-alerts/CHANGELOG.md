@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - Fixed: `task_results` asks for the running task's status after the event stream reports lost events, so its card comes down and its result is told when it ended among them.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.9
 
 - Fixed (usage_live): a reading asked before `forget` is no longer stored after it, and a Claude Desktop account switched while a poll was running is polled again instead of showing the old account's usage until the timer. Not run on Windows or macOS.
 

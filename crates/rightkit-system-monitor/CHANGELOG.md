@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.3.7
+
 - Additive: `probes::{PanelLeases, Probe, Reading, ProbeState, Answer}`, readings on demand: nothing runs without a panel's lease, the last good value is kept with its age, and an unsupported or failed reading carries no number.
 
 ## 0.3.6

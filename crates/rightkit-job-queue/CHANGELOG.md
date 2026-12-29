@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.8
 
+- Built on `rightkit-disk-cleanup` 0.3.
 - Test: an unrenewed lease stops counting after `TTL` and is pruned after `PRUNE_AFTER`.
 - Test: a lease dated in the future, as after a clock set back, does not count as alive.
 

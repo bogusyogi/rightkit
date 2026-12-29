@@ -34,16 +34,16 @@ rightkit-agent-transcript = { version = "0.2.0", path = "../rightkit-agent-trans
 rightkit-db = { version = "0.5.3", features = ["bundled", "hooks"], path = "../rightkit-db" }
 rightkit-embed = { version = "0.7.2", path = "../rightkit-embed" }
 rightkit-logs = { version = "0.4.9", default-features = false, path = "../rightkit-logs" }
-rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
-rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
-rightkit-sync = { version = "0.4.7", path = "../rightkit-sync" }
+rightkit-daemon = { version = "0.9.14", path = "../rightkit-daemon" }
+rightkit-sync = { version = "0.4.9", path = "../rightkit-sync" }
 rightkit-file-watch = { version = "0.4.2", path = "../rightkit-file-watch" }
 rightkit-hooks = { version = "0.5.0", path = "../rightkit-hooks" }
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
-rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
+rightkit-sys = { version = "0.1.1", path = "../rightkit-sys" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }

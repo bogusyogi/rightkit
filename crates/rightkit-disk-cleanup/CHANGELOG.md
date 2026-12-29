@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- **Breaking:** `Accounting` has a new public field, `provenance`.
 - Fixed: several dead network shares held the drive list up two seconds each; they are now asked at the same time. A share that answers its name but not its size keeps its name on the next listing.
 - Fixed: `duplicates::is_network_path` refused a local long path written with forward slashes (`//?/C:/...`) as a network path.
 - Additive: `Accounting::provenance` (`ByteProvenance`, `ByteSource`) says where the logical, allocated and estimated-reclaim figures of a scan came from; unknown for reports saved earlier.

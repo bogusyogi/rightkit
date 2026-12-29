@@ -60,12 +60,12 @@ rightkit-agent-engine-runtime-resources = { version = "0.1.2", path = "../rightk
 rightkit-agent-engine-storage = { version = "0.4.0", path = "../rightkit-agent-engine-storage", features = ["workflow"] }
 rightkit-workflow = { version = "0.2.4", path = "../rightkit-workflow" , features = ["control_plane", "control_plane_host"] }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
-rightkit-fs = { version = "0.5.2", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 rightkit-file-watch = { version = "0.4.4", path = "../rightkit-file-watch" }
 rightkit-oauth = { version = "0.11.1", path = "../rightkit-oauth", features = ["secrets", "system-sources"], default-features = false }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", features = ["tokio"] }
-rightkit-daemon = { version = "0.9.6", path = "../rightkit-daemon", features = ["local", "remote-loopback", "lan-discovery"], default-features = false }
+rightkit-daemon = { version = "0.9.14", path = "../rightkit-daemon", features = ["local", "remote-loopback", "lan-discovery"], default-features = false }
 rightkit-agent-daemon = { version = "0.3.0", path = "../rightkit-agent-daemon" }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar", features = ["tokio"] }
 rightkit-license = { version = "0.3.5", path = "../rightkit-license", features = ["engine-snapshot", "client"] }
@@ -73,7 +73,7 @@ rightkit-crash = { version = "0.4.3", path = "../rightkit-crash", features = ["s
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", features = ["async", "gzip", "untrusted"] }
 rightkit-credentials = { version = "0.5.10", path = "../rightkit-credentials" }
 rightkit-db = { version = "0.5.11", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
-rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"] }
+rightkit-job-queue = { version = "0.6.8", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"] }
 rightkit-github = { version = "0.4.0", path = "../rightkit-github" }
 rightkit-scheduler = { version = "0.4.0", path = "../rightkit-scheduler" }
 rightkit-context-protocol = { version = "0.4.0", path = "../rightkit-context-protocol" }

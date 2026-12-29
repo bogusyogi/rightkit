@@ -22,7 +22,7 @@ rightkit-llm = {version = "0.9.0", path = "../rightkit-llm", features = ["agent_
 regex = {version = "1", optional = true}
 rightkit-child-process = {version = "0.5.7", path = "../rightkit-child-process", optional = true}
 rightkit-env = {version = "0.1.0", path = "../rightkit-env", optional = true}
-rightkit-sys = {version = "0.1.0", path = "../rightkit-sys", optional = true}
+rightkit-sys = {version = "0.1.1", path = "../rightkit-sys", optional = true}
 thiserror = {version = "2", optional = true}
 tokio = { workspace = true, optional = true }
 

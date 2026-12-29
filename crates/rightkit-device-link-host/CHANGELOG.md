@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - Fixed: switching a phone's `terminal` scope off closes its connections at once, so an open SSH tunnel ends.
 - Additive. `phone_access` lists `desktopRelay` and `relayWorker`; `phone_access_set` takes them. `DeviceLinkHost::sign_signal_post`.

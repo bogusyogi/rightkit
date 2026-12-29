@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.3.3
+
 - Added `display_off`: the `display.sleep` action. A clock-injected rule (all keys up, 300 ms settle, cancel on a new key or a pointer move over 8 px, repeats ignored, fire once), `turn_off` (Mac `pmset displaysleepnow`, Windows `SC_MONITORPOWER`, elsewhere unsupported) and the Windows global shortcut in `display_off::windows`. No keep-awake. The Windows shortcut follows the console display state (`rightkit-power`) and reports off, not observed or woke; `window_shortcuts` state JSON carries `displayOff` `{shortcut, display, error}`. Mac and Windows parts not compiled.
 
 ## 0.3.2
