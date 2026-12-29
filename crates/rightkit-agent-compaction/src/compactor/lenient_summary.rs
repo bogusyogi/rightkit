@@ -10,8 +10,6 @@
 /// struct does not know about is captured in extra rather than causing
 /// the whole summary to be discarded (mirrors goose's
 /// #[serde(flatten)] extra pattern).
-use super::*;
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LenientCompactionSummary {
     #[serde(default, deserialize_with = "coerce_to_string")]

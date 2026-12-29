@@ -59,6 +59,7 @@ fn pinned_registry() -> &'static Mutex<HashMap<String, PinnedContextRegistry>> {
 ///      input in `compact_context`/`compact_context_now`, AND
 ///   2. the pin/unpin FFI surface writing into `pinned_registry()` (via a
 ///      new accessor here) instead of a throwaway `PinnedContextRegistry`.
+///
 /// Until both land, calling `pin`/`unpin` has no effect on real compaction.
 pub fn apply_pinned_context_for(session_id: &str, transcript: &mut Transcript) {
     let guard = pinned_registry()

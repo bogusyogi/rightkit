@@ -8,8 +8,6 @@
 
 /// Minimum number of tokens reserved for the compaction summary, regardless
 /// of the active model's own `max_output` cap.
-use super::*;
-
 pub const MIN_SUMMARY_TOKENS: u32 = 20_000;
 
 /// Suffix of the env var override exposing the active model's own output cap (the full name is

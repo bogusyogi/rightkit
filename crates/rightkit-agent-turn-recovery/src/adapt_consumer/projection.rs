@@ -84,7 +84,7 @@ impl ProjectionRegistry {
     ) -> Vec<ProjectionOutcome> {
         self.projections
             .iter()
-            .filter(|p| p.applies_to().map_or(true, |k| k == kind))
+            .filter(|p| p.applies_to().is_none_or(|k| k == kind))
             .map(|p| {
                 let outcome = match p.regenerate(kind, records) {
                     Ok(digest) => ProjectionResult::Regenerated { digest },
@@ -103,7 +103,7 @@ impl ProjectionRegistry {
     pub fn fail_for(&self, kind: GuidanceKind, error: &str) -> Vec<ProjectionOutcome> {
         self.projections
             .iter()
-            .filter(|p| p.applies_to().map_or(true, |k| k == kind))
+            .filter(|p| p.applies_to().is_none_or(|k| k == kind))
             .map(|p| ProjectionOutcome {
                 projection_id: p.projection_id().to_string(),
                 result: ProjectionResult::Failed {

@@ -2,8 +2,6 @@
 // helpers: the model-facing and operator-facing text of the `repeated_call` Ask.
 
 /// Reason (and policy source) of the Ask raised for a repeated call.
-use super::*;
-
 pub const REPEATED_CALL_REASON: &str = "repeated_call";
 
 /// The Ask's reason line: shown on the approval card and recorded in the span.

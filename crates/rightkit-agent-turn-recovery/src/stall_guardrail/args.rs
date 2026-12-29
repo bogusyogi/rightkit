@@ -5,8 +5,6 @@
 /// Canonicalize the JSON arguments and hash the resulting canonical form.
 /// Two argument-JSONs that differ ONLY by key order — which LLMs frequently
 /// emit — produce the same signature hash.
-use super::*;
-
 pub fn normalize_args_hash(arguments_json: &str) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::Hasher;

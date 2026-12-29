@@ -415,17 +415,9 @@ pub struct CompactionHistoryPosition {
 /// This is the only the host app abstraction that follows compaction fork
 /// pointers. Readers consume its bounded segments without resolving or
 /// mutating fork pointers themselves.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct CompactionRolloutLineage {
     pub segments: Vec<CompactionLineageSegment>,
-}
-
-impl Default for CompactionRolloutLineage {
-    fn default() -> Self {
-        Self {
-            segments: Vec::new(),
-        }
-    }
 }
 
 impl CompactionRolloutLineage {

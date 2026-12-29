@@ -420,7 +420,7 @@ pub fn render_followup_injection_bounded(
 
     let mut truncated_flag = false;
     let push_bounded = |lines: &mut Vec<String>, line: String, truncated: &mut bool| {
-        if lines.len() - 1 >= max_lines {
+        if lines.len() > max_lines {
             *truncated = true;
             return false;
         }

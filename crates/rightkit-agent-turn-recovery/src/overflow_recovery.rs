@@ -36,10 +36,11 @@ pub const MAX_REACTIVE_RETRIES: u8 = 1;
 /// separate from proactive compaction and output-limit recovery so the
 /// engine (and any UI/telemetry projecting turn state) can tell the three
 /// apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ReactiveOverflowState {
     /// No reactive recovery in progress. The default state for every
     /// turn; a turn that never overflows never leaves this state.
+    #[default]
     Idle,
     /// The provider just rejected the in-flight request as a context
     /// overflow. The turn loop must not retry yet — it must first compact.
@@ -53,12 +54,6 @@ pub enum ReactiveOverflowState {
     /// the (repeatedly compacted) context. The turn loop must surface
     /// this to the operator rather than loop again.
     Exhausted { attempts: u8 },
-}
-
-impl Default for ReactiveOverflowState {
-    fn default() -> Self {
-        ReactiveOverflowState::Idle
-    }
 }
 
 impl ReactiveOverflowState {
