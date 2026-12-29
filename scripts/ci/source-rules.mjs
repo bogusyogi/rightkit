@@ -1,6 +1,6 @@
 // Rules over RightKit's committed files that no compiler and no test sees: a defect one of them names reaches an app only at run time.
 import path from "node:path";
-import { waiverKindOf, waiversIn } from "./lint-waivers.mjs";
+import { crateWideAllows, waiverKindOf, waiversIn } from "./lint-waivers.mjs";
 import { git, readJson, readObjects, readText } from "./source-tree.mjs";
 
 const gitLookups = new Map();
@@ -194,6 +194,33 @@ function waiverAnchor(repo, commit) {
     try { return { anchor: gitLookup(["rev-parse", tip + "^1"], { cwd: repo }).trim(), trunk, how: "its first parent (the commit is already on " + trunk + ")" }; } catch { return { anchor: null, trunk, why: "the commit is on " + trunk + " and has no parent" }; }
   } catch (error) { return { anchor: null, trunk, why: String(error.message).split("\n")[0] }; }
 }
+const crateOf = (file) => /^crates\/[^/]+(?=\/)/.exec(file)?.[0] ?? null;
+// Moving code is not adding a waiver (crate splits, rightkit#2960). A renamed file is compared with the file it was. A crate that did not exist at the
+// anchor may keep, for the whole crate or on one item, the lints that the root of a crate it came from already waived crate-wide for that code.
+function movedCode(repo, anchor, commit) {
+  const from = new Map(); const parents = new Map();
+  let fields = [];
+  try { fields = git(["diff", "--name-status", "-z", "-M", "-l0", "--diff-filter=R", anchor, commit ?? "HEAD", "--"], { cwd: repo }).split("\0"); } catch { return { from, allowed: () => new Set() }; }
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const [old, now] = [fields[i + 1], fields[i + 2]];
+    from.set(now, old);
+    const [source, target] = [crateOf(old), crateOf(now)];
+    if (source && target && source !== target) parents.set(target, (parents.get(target) ?? new Set()).add(source));
+  }
+  const known = new Map();
+  const allowed = (file) => {
+    const crate = crateOf(file);
+    if (!crate || !parents.has(crate)) return new Set();
+    if (!known.has(crate)) {
+      const roots = [...parents.get(crate)].map((source) => anchor + ":" + source + "/src/lib.rs");
+      const objects = readObjects(repo, [anchor + ":" + crate + "/Cargo.toml", ...roots]);
+      const isNew = objects.get(anchor + ":" + crate + "/Cargo.toml")?.type !== "blob";
+      known.set(crate, new Set(isNew ? roots.flatMap((root) => objects.get(root)?.type === "blob" ? crateWideAllows(objects.get(root).bytes.toString("utf8")) : []) : []));
+    }
+    return known.get(crate);
+  };
+  return { from, allowed };
+}
 export function lintWaiversAdded({ root, commit, files, repo, sourceBase = null }) {
   const at = sourceBase ? { anchor: sourceBase, how: "the selected source base" } : waiverAnchor(repo, commit);
   if (!at.anchor) return [{ subject: "anchor", problem: "cannot tell which lint waivers this commit adds: " + at.why, fix: "fetch " + at.trunk + " into this repository, then check again" }];
@@ -208,9 +235,13 @@ export function lintWaiversAdded({ root, commit, files, repo, sourceBase = null 
     const now = waiversIn(readText(root, file) ?? "", waiverKindOf(file));
     if (now.length) held.push({ file, now });
   }
-  const anchored = readObjects(repo, held.map(({ file }) => at.anchor + ":" + file));
-  for (const { file, now } of held) {
-    const object = anchored.get(at.anchor + ":" + file);
+  const moved = held.length ? movedCode(repo, at.anchor, commit) : null;
+  const was = (file) => at.anchor + ":" + (moved.from.get(file) ?? file);
+  const anchored = held.length ? readObjects(repo, held.map(({ file }) => was(file))) : new Map();
+  for (const { file, now: all } of held) {
+    const allowed = moved.allowed(file);
+    const now = all.filter((w) => !(w.lints?.length && w.lints.every((lint) => allowed.has(lint))));
+    const object = anchored.get(was(file));
     let before = 0;
     if (object?.type === "blob") { try { before = waiversIn(object.bytes.toString("utf8"), waiverKindOf(file)).length; } catch { before = 0; } }
     if (now.length > before) out.push({ file, subject: file, problem: file + " holds " + now.length + " lint waiver(s), " + before + " at " + at.anchor.slice(0, 12) + " (" + at.how + "): " + (now.length - before) + " added (" + now.map((w) => "line " + w.line + ": " + w.reason).join("; ") + ")", fix: "remove the added waiver and fix what the lint points at; existing waivers are cleaned up by the repository's own chat and none may be added meanwhile" });
