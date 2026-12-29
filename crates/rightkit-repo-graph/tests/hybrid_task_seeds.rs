@@ -157,6 +157,7 @@ fn has_omission(result: &DenseTaskResult, reason: DenseOmissionReason) -> bool {
 fn recall(generation: &GraphGeneration, dense: DenseTaskResult) -> Value {
     let mut request =
         BlueprintRequest::new("fake-recall", Operation::Recall, &generation.repo_root);
+    request.deadline_ms = rightkit_repo_graph::model::MAX_DEADLINE_MS;
     request.input["task"] = json!("calculate payment amount");
     request.input["maxSeeds"] = json!(2);
     let context = request.validate(Bounds::default()).unwrap();

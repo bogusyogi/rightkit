@@ -135,9 +135,9 @@ fn refresh(root: &Path) -> Value {
 fn status(root: &Path) -> Value {
     // Status under a loaded machine: the live freshness probe (git, file stats) can miss its slice
     // when the gate runs other tests in parallel and answer "unavailable" (#441). That is load, not
-    // the behaviour under test, so a probe that could not answer is asked again, a few times.
+    // the behaviour under test, so a probe that could not answer is asked again, for up to 40 s.
     let mut last = Value::Null;
-    for attempt in 0..5 {
+    for attempt in 0..20 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }

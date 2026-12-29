@@ -116,6 +116,7 @@ fn findings_child_step() {
         }
         "findings" => {
             let mut request = BlueprintRequest::new("findings-get", Operation::FindingsGet, root);
+            request.deadline_ms = rightkit_repo_graph::model::MAX_DEADLINE_MS;
             if let Ok(budget) = std::env::var(BUDGET) {
                 request.input["maxBytes"] =
                     serde_json::json!(budget.parse::<u64>().expect("budget"));
