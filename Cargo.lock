@@ -11403,7 +11403,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-orchestration"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "hex",
@@ -12316,7 +12316,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-code-audit-commands"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "hex",
@@ -12489,7 +12489,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "rightkit-child-process",
@@ -12524,7 +12524,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-federation"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "gix",
@@ -12567,7 +12567,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "clap",
  "comrak",
@@ -13352,7 +13352,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-application"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "rightkit-agent-orchestration",
@@ -13369,7 +13369,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-commands"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "hex",
@@ -13526,7 +13526,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-github"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rightkit-agent-orchestration",
  "rightkit-child-process",
@@ -15135,21 +15135,87 @@ dependencies = [
 
 [[package]]
 name = "rightkit-repo-graph"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arborium-rescript",
  "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-db",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-repo-graph-analysis",
+ "rightkit-repo-graph-grammars",
+ "rightkit-repo-graph-ops",
+ "rightkit-repo-graph-parse",
+ "rightkit-repo-graph-store",
+ "rightkit-repo-graph-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tree-sitter",
+ "tree-sitter-elisp",
+ "tree-sitter-embedded-template",
+ "tree-sitter-solidity",
+ "tree-sitter-tlaplus",
+]
+
+[[package]]
+name = "rightkit-repo-graph-analysis"
+version = "0.1.0"
+dependencies = [
  "ignore",
  "regex",
- "rightkit-child-process",
  "rightkit-context-core",
  "rightkit-context-protocol",
  "rightkit-db",
  "rightkit-embed",
- "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-onnx",
+ "rightkit-repo-graph-parse",
+ "rightkit-repo-graph-store",
+ "rightkit-repo-graph-types",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "rightkit-repo-graph-grammars"
+version = "0.1.1"
+dependencies = [
+ "cc",
+ "tree-sitter",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "rightkit-repo-graph-ops"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-repo-graph-analysis",
+ "rightkit-repo-graph-parse",
+ "rightkit-repo-graph-store",
+ "rightkit-repo-graph-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "rightkit-repo-graph-parse"
+version = "0.1.0"
+dependencies = [
+ "arborium-rescript",
+ "ignore",
+ "regex",
+ "rightkit-fs",
  "rightkit-repo-graph-grammars",
+ "rightkit-repo-graph-types",
  "serde",
  "serde_json",
  "tempfile",
@@ -15187,16 +15253,35 @@ dependencies = [
  "tree-sitter-yaml",
  "tree-sitter-zig",
  "unicode-normalization",
+]
+
+[[package]]
+name = "rightkit-repo-graph-store"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rightkit-child-process",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-repo-graph-parse",
+ "rightkit-repo-graph-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
  "xxhash-rust",
 ]
 
 [[package]]
-name = "rightkit-repo-graph-grammars"
-version = "0.1.1"
+name = "rightkit-repo-graph-types"
+version = "0.1.0"
 dependencies = [
- "cc",
- "tree-sitter",
- "tree-sitter-language",
+ "getrandom 0.4.3",
+ "ignore",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]

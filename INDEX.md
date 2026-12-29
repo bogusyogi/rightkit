@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (336)
+## Rust crates (341)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -48,7 +48,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-llm-router` | crates.io | 0.1.0 | none recorded | never published |  | Agent-host LLM adapters: Anthropic client, subscription sign-in, credential broker, model registry and route selection. |
 | `rightkit-agent-local-models` | crates.io | 0.1.8 | 0.1.8 | ok | agent-local-models | Local model primitives for an agent host: hardware report, runtime detection, local model catalog and fit, provider route suggestion and a bounded local inference seam. |
 | `rightkit-agent-mcp` | crates.io | 0.1.0 | none recorded | never published |  | Agent-side MCP client layer: configured servers, shared transports, OAuth sign-in, trust gate and server mode. Apps use it through rightkit-mcp with feature agent_mcp. |
-| `rightkit-agent-orchestration` | crates.io | 0.3.1 | 0.3.0 | not yet published | agent-orchestration | Agent orchestration runtime: plans, routes, tasks, budgets, grants, escalation, scheduling, delivery, inventories and platform layers |
+| `rightkit-agent-orchestration` | crates.io | 0.4.0 | 0.3.0 | not yet published | agent-orchestration | Agent orchestration runtime: plans, routes, tasks, budgets, grants, escalation, scheduling, delivery, inventories and platform layers |
 | `rightkit-agent-orchestration-handoff` | crates.io | 0.1.4 | 0.1.4 | ok | agent-orchestration-handoff | Agent handoff packets, continuity gate and live state |
 | `rightkit-agent-platform-assurance` | crates.io | 0.1.0 | none recorded | never published |  | Agent platform assurance: execution contracts and controls, inventories, host adapters and platform release layers |
 | `rightkit-agent-plugins` | crates.io | 0.2.1 | 0.2.1 | ok | agent-plugins | Agent plugin manifests, discovery and loader |
@@ -99,7 +99,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-clipboard` | crates.io | 0.1.3 | 0.1.3 | ok | clipboard | Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks. |
 | `rightkit-clipboard-history` | crates.io | 0.5.1 | 0.5.1 | ok | clipboard-history | Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets. |
 | `rightkit-cloudflare-setup` | crates.io | 0.1.1 | 0.1.1 | ok | cloudflare-worker-setup | Shared Cloudflare Workers setup client: OAuth PKCE sign-in, SHA-256 verified bundle upload, D1/R2/Durable Objects provisioning, TURN key management, var updates, and ownership tagging without wrangler or Node. |
-| `rightkit-code-audit-commands` | crates.io | 0.4.0 | 0.4.0 | ok | code-audit-commands | Code audit command logic (audit, assurance, coverage, minimize, report, review, rules, verify) as library modules for a host CLI |
+| `rightkit-code-audit-commands` | crates.io | 0.4.1 | 0.4.0 | not yet published | code-audit-commands | Code audit command logic (audit, assurance, coverage, minimize, report, review, rules, verify) as library modules for a host CLI |
 | `rightkit-code-audit-engine` | crates.io | 0.2.3 | 0.2.3 | ok | code-audit-engine | Repository code audit engine: native providers, DAG and scheduler, evidence issuers, findings history and review runtime |
 | `rightkit-code-audit-provider-sdk` | crates.io | 0.1.3 | 0.1.2 | not yet published | code-audit-provider-sdk | Code audit provider SDK: provider registry, source and effect interfaces for audit providers |
 | `rightkit-code-audit-qualification` | crates.io | 0.2.0 | 0.2.0 | ok | code-audit-qualification | Qualification tooling for the code audit engine: fixture bench scoring, semantic capsule bridge, assurance record validation and security-control observation |
@@ -111,13 +111,13 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-content-proof` | crates.io | 0.1.2 | 0.1.2 | ok | content-proof | Exact claim-number reading for content proof review: currency, thousands separators, k/m/bn suffixes, percentages and number words as exact decimals, with tokenization. |
 | `rightkit-content-records` | crates.io | 0.1.0 | 0.1.0 | ok | content-records | Content records: reusable media with stable occurrence ids, per-platform cooldowns, expiry, withdrawal, caption and CTA variants, and experiment verdicts, over a host-implemented ContentStore. |
 | `rightkit-content-views` | crates.io | 0.2.1 | 0.2.1 | ok | embedded-content-views | Remote pages as child web views of a Tauri window: bounds, per-slot profiles, origin rule, popups, no app capability. |
-| `rightkit-context` | crates.io | 0.4.0 | 0.4.0 | ok | context | Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises. |
+| `rightkit-context` | crates.io | 0.5.0 | 0.4.0 | not yet published | context | Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises. |
 | `rightkit-context-client` | crates.io | 0.3.0 | 0.3.0 | ok | context-client | Transport-injected client for canonical context v1 operation envelopes. |
 | `rightkit-context-core` | crates.io | 0.4.0 | 0.4.0 | ok | context-budget | Context budget and lane reconciliation: one cross-provider attention budget whose explicit lanes reconcile every receipt's selected and delivered tokens. |
-| `rightkit-context-federation` | crates.io | 0.4.0 | 0.4.0 | ok | context-federation | Context federation coordinator: immutable provider registry, fan-out of context operations across providers, and skill ranking. |
+| `rightkit-context-federation` | crates.io | 0.5.0 | 0.4.0 | not yet published | context-federation | Context federation coordinator: immutable provider registry, fan-out of context operations across providers, and skill ranking. |
 | `rightkit-context-protocol` | crates.io | 0.4.0 | 0.4.0 | ok | context-protocol | Context protocol contract: typed scope-grant, candidate-set, packet, receipt and knowledge-emission shapes, their canonical JSON Schemas, and the canonical byte/digest contract. |
 | `rightkit-context-provider-sdk` | crates.io | 0.3.0 | 0.3.0 | ok | context-provider-sdk | Context provider SDK: the typed Provider trait, the canonical Fixture shape and the run_conformance harness for adapters implementing context operations. |
-| `rightkit-context-runtime` | crates.io | 0.3.1 | 0.3.0 | not yet published | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
+| `rightkit-context-runtime` | crates.io | 0.4.0 | 0.3.0 | not yet published | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
 | `rightkit-contracts` | crates.io | 0.1.11 | 0.1.11 | ok | content-contracts | Versioned content-pipeline contracts for the Right Suite: content brief, delivery envelope, record session and event, demo plan and daemon API. JSON Schema validation, serde types, and major-version negotiation. |
 | `rightkit-contrast` | crates.io | 0.1.1 | 0.1.1 | ok | color-contrast | Colour contrast owner: WCAG relative luminance, contrast ratio, readable ink and OKLCH conversion for sRGB colours; std only unless the engine commands are enabled. |
 | `rightkit-control` | crates.io | 0.7.2 | 0.7.0 | not yet published | control | Temporary compatibility exports for the RightKit control split. |
@@ -161,8 +161,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-engine-host` | crates.io | 0.2.3 | 0.2.3 | ok | engine-host | Engine binary framework: one command registry served as a headless JSON CLI and as a stdio sidecar, shared wire types, contract and TypeScript export, and the caller side of the same CLI for engine-to-engine calls |
 | `rightkit-env` | crates.io | 0.1.0 | 0.1.0 | ok | env | One owner of process environment reads: text, OS-string, non-empty and presence reads, and the full variable list. |
 | `rightkit-evidence` | crates.io | 0.1.1 | 0.1.1 | ok | evidence | Evidence and spec records: requirement specs, acceptance evidence and verification status for agent work |
-| `rightkit-evidence-application` | crates.io | 0.4.0 | 0.4.0 | ok | evidence-application | In-process evidence application: composes audit, orchestration, policy and report crates behind host-supplied catalog, report and run sources |
-| `rightkit-evidence-commands` | crates.io | 0.4.0 | 0.4.0 | ok | evidence-commands | Evidence, freeze, contract, decision, governance, key, state and run command logic as library modules for a host CLI |
+| `rightkit-evidence-application` | crates.io | 0.4.1 | 0.4.0 | not yet published | evidence-application | In-process evidence application: composes audit, orchestration, policy and report crates behind host-supplied catalog, report and run sources |
+| `rightkit-evidence-commands` | crates.io | 0.4.1 | 0.4.0 | not yet published | evidence-commands | Evidence, freeze, contract, decision, governance, key, state and run command logic as library modules for a host CLI |
 | `rightkit-evidence-contracts` | crates.io | 0.1.1 | 0.1.1 | ok | evidence-contracts | Evidence contracts: plans, providers, findings reports, receipts, traces, source anchors and canonical JSON digests |
 | `rightkit-evidence-decisions` | crates.io | 0.1.3 | 0.1.2 | not yet published | evidence-decisions | Evidence decision store: recorded decisions with SQLite persistence and validation |
 | `rightkit-evidence-effects` | crates.io | 0.1.6 | 0.1.5 | not yet published | evidence-effects | Effect execution with sandboxed child processes and receipts |
@@ -174,7 +174,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-file-watch` | crates.io | 0.4.8 | 0.4.8 | ok | file-watching | Filesystem watching for Right Suite apps: ref-counted async subscribers, debounced file-set and directory watchers, and rename-storm coalescing. |
 | `rightkit-fs` | crates.io | 0.5.9 | 0.5.9 | ok | safe-filesystem | Safe state directories, atomic writes, cross-process locks, owner-only files, and stable file identity for applications. |
 | `rightkit-fsindex` | crates.io | 0.6.8 | 0.6.8 | ok | file-index | Live whole-disk file index: fuzzy name search plus clone- and hard-link-aware folder size rollups on memory-mapped columns |
-| `rightkit-github` | crates.io | 0.4.0 | 0.4.0 | ok | github | GitHub App authority contracts, forge request specs, App state store, webhook verification, installation tokens and device-flow sign-in |
+| `rightkit-github` | crates.io | 0.4.1 | 0.4.0 | not yet published | github | GitHub App authority contracts, forge request specs, App state store, webhook verification, installation tokens and device-flow sign-in |
 | `rightkit-google-apis` | crates.io | 0.3.1 | 0.3.1 | ok | google-workspace-apis | Async Google Workspace REST clients: Gmail (sync, history, batch fetch, MIME, compose, labels, filters, settings, drafts, attachments), Calendar, Drive, People, Tasks and Meet, with desktop OAuth and shared retry/backoff. |
 | `rightkit-google-identity` | crates.io | 0.4.0 | 0.4.0 | ok | google-identity | Google sign-in and Google account storage for Right Suite apps: rightkit-oauth's Google sign-in (feature `google`), the Google APIs client with its sealed token store, and the process-wide runtime that runs its calls. |
 | `rightkit-gpu` | crates.io | 0.1.2 | 0.1.2 | ok | gpu | Shared wgpu device context for Right Suite apps: per-OS backend policy, a crash sentinel around device creation, adapter pick and limits, an exit gate for in-flight GPU work, and a device-memory budget that adapts to out-of-memory. |
@@ -273,8 +273,13 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-remote-gateway-tools` | crates.io | 0.1.0 | none recorded | never published |  | The settings, local approvals, per-chat unlock, activity trail and computer-acting tools (files, terminals, processes, screen, app launch, media, clipboard) of rightkit-remote-gateway. |
 | `rightkit-remote-run` | crates.io | 0.2.0 | 0.2.0 | ok | remote-run | Running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest, output paging and the approved-run engines over a host trait. |
 | `rightkit-remote-terminal` | private | 0.1.0 | none recorded | private | remote-terminal-client | Phone terminal client over SSH on any byte stream: pinned host key, public key auth, PTY, named tmux sessions with reattach. |
-| `rightkit-repo-graph` | crates.io | 0.6.0 | 0.6.0 | ok | repo-graph | Repository code graph: tree-sitter extraction across 30+ languages, symbol/reference graph store, freshness tracking, watch and query. |
+| `rightkit-repo-graph` | crates.io | 0.7.0 | 0.6.0 | not yet published | repo-graph | Repository code graph: tree-sitter extraction across 30+ languages, symbol/reference graph store, freshness tracking, watch and query. |
+| `rightkit-repo-graph-analysis` | crates.io | 0.1.0 | none recorded | never published |  | Read side of the repository code graph: queries, traversal, ranking, architecture views and findings. |
 | `rightkit-repo-graph-grammars` | crates.io | 0.1.1 | 0.1.1 | ok | repo-graph-grammars | Vendored tree-sitter grammars (ql, systemrdl, vue) for the repository graph, with no crates.io equivalent for tree-sitter-language 0.1. |
+| `rightkit-repo-graph-ops` | crates.io | 0.1.0 | none recorded | never published |  | Operations of the repository code graph: rules, diagnostics delivery, certificates, hooks and incremental proof support. |
+| `rightkit-repo-graph-parse` | crates.io | 0.1.0 | none recorded | never published |  | Parsing layer of the repository code graph: tree-sitter extraction, module resolution, language providers and skeletonization. |
+| `rightkit-repo-graph-store` | crates.io | 0.1.0 | none recorded | never published |  | Persistence layer of the repository code graph: SQLite store, migrations, deltas, freshness and graph directories. |
+| `rightkit-repo-graph-types` | crates.io | 0.1.0 | none recorded | never published |  | Shared types of the repository code graph: model, identity, API envelopes, contracts, analysis scope and evidence authority. |
 | `rightkit-research` | crates.io | 0.1.3 | 0.1.3 | ok | research | Research pipeline: sources, claims and evidence with provenance |
 | `rightkit-research-digest` | crates.io | 0.1.0 | 0.1.0 | ok | research-digest | Research digests: dated findings the caller supplies, planned onto free posting slots and applied as draft calendar entries over a host-implemented store port. Fetches nothing. |
 | `rightkit-review` | crates.io | 0.6.2 | 0.6.2 | ok | content-review | Shared review capability for the content pipeline: deterministic checks over a media or text description, declared holds, a capped repair loop, an advisory judge interface, and versioned verdict records. |
