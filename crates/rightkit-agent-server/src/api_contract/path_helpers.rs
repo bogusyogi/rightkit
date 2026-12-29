@@ -1,4 +1,6 @@
-fn openapi_path(path: &str) -> String {
+use super::*;
+
+pub(super) fn openapi_path(path: &str) -> String {
     path.split('/')
         .map(|segment| {
             if let Some(param) = segment.strip_prefix(':') {
@@ -11,7 +13,7 @@ fn openapi_path(path: &str) -> String {
         .join("/")
 }
 
-fn path_parameters(path: &str) -> Vec<Value> {
+pub(super) fn path_parameters(path: &str) -> Vec<Value> {
     path.split('/')
         .filter_map(|segment| {
             segment

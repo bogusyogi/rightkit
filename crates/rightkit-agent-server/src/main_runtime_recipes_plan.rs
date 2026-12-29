@@ -1,9 +1,11 @@
 // Sub-recipe run-plan execution + response-schema pass-through for
 // `{app} recipe run` (spliced into main_runtime via include!).
 
+use super::*;
+
 /// R8: refuse before anything is materialised or run when any step's workspace is untrusted.
 /// Plan errors (including the step cap) surface here, ahead of the trust refusal.
-fn recipe_run_trust_gate(
+pub(super) fn recipe_run_trust_gate(
     recipe: &Recipe,
     params: &std::collections::BTreeMap<String, String>,
     store: &RecipeStore,
@@ -42,18 +44,18 @@ fn recipe_run_trust_gate(
 
 /// What the CLI run passes down to each sub-recipe run: the model, provider and workspace
 /// overrides, the permission mode, output and turn limits, the toolset and the budget.
-struct RecipeSubRunSettings {
-    cli_model: Option<String>,
-    provider: String,
-    workspace: Option<String>,
-    permission_mode: Option<rightkit_agent_policy::PermissionMode>,
-    stream_json: bool,
-    max_turns: Option<u32>,
-    toolset: Option<String>,
-    max_budget_usd: Option<f64>,
+pub(super) struct RecipeSubRunSettings {
+    pub(super) cli_model: Option<String>,
+    pub(super) provider: String,
+    pub(super) workspace: Option<String>,
+    pub(super) permission_mode: Option<rightkit_agent_policy::PermissionMode>,
+    pub(super) stream_json: bool,
+    pub(super) max_turns: Option<u32>,
+    pub(super) toolset: Option<String>,
+    pub(super) max_budget_usd: Option<f64>,
 }
 
-async fn run_recipe_sub_steps(
+pub(super) async fn run_recipe_sub_steps(
     recipe: &Recipe,
     params: &std::collections::BTreeMap<String, String>,
     store: &RecipeStore,
@@ -169,7 +171,7 @@ async fn run_recipe_sub_steps(
 // Materializes the recipe's declared response schema (if any) to a temp file
 // in the exact shape `RunArgs.output_schema` consumes, so the existing
 // steering + final-response validation machinery applies unchanged.
-fn recipe_response_schema_file(recipe: &Recipe) -> Result<Option<String>, String> {
+pub(super) fn recipe_response_schema_file(recipe: &Recipe) -> Result<Option<String>, String> {
     let Some(schema) = recipe.response_schema.as_ref() else {
         return Ok(None);
     };

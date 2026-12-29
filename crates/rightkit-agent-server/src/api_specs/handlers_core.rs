@@ -1,4 +1,6 @@
-async fn list_specs_handler(
+use super::*;
+
+pub(super) async fn list_specs_handler(
     State(state): State<DaemonState>,
     Query(query): Query<ListSpecsQuery>,
 ) -> Json<Vec<FeatureSpec>> {
@@ -6,7 +8,7 @@ async fn list_specs_handler(
     Json(store.list_specs(query.workspace_root.as_deref()))
 }
 
-async fn create_spec_handler(
+pub(super) async fn create_spec_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<CreateSpecRequest>,
@@ -66,7 +68,7 @@ async fn create_spec_handler(
     Ok((StatusCode::CREATED, Json(spec)))
 }
 
-async fn get_spec_handler(
+pub(super) async fn get_spec_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<SpecEnvelope>, SpecError> {
@@ -78,7 +80,7 @@ async fn get_spec_handler(
     Ok(Json(SpecEnvelope { spec, tasks }))
 }
 
-async fn patch_spec_handler(
+pub(super) async fn patch_spec_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -156,7 +158,7 @@ async fn patch_spec_handler(
     Ok(Json(updated_spec))
 }
 
-async fn clarify_spec_handler(
+pub(super) async fn clarify_spec_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<SpecClarifyResponse>, SpecError> {
@@ -205,7 +207,7 @@ async fn clarify_spec_handler(
     }))
 }
 
-async fn plan_spec_handler(
+pub(super) async fn plan_spec_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -263,7 +265,7 @@ async fn plan_spec_handler(
     }))
 }
 
-async fn add_spec_tasks_handler(
+pub(super) async fn add_spec_tasks_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -313,7 +315,7 @@ async fn add_spec_tasks_handler(
     Ok(Json(tasks))
 }
 
-async fn list_constitution_decisions_handler(
+pub(super) async fn list_constitution_decisions_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ConstitutionDecision>>, SpecError> {
@@ -324,7 +326,7 @@ async fn list_constitution_decisions_handler(
     Ok(Json(store.constitution_decisions(&id)))
 }
 
-async fn record_constitution_decision_handler(
+pub(super) async fn record_constitution_decision_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,

@@ -1,6 +1,8 @@
 // Runtime helpers + CLI entry point + JSON serialisation. Included from
 // `doctor.rs`.
 
+use super::*;
+
 /// Runtime-only subset for the daemon's `/health/diagnostics` (no bind check —
 /// the daemon is already serving).
 pub fn gather_runtime() -> DiagnosticsReport {
@@ -59,10 +61,10 @@ pub fn run(json: bool, verbose: bool, clipboard: bool, network_only: bool) -> i3
 
 /// The checks `doctor --network-only` shows: whether the configured provider answers and whether
 /// a local socket can be bound.
-const NETWORK_CHECK_IDS: [&str; 2] = ["provider_reach", "network"];
+pub(super) const NETWORK_CHECK_IDS: [&str; 2] = ["provider_reach", "network"];
 
 /// Keep only the network checks and roll the verdict up over them.
-fn network_checks_only(mut report: DiagnosticsReport) -> DiagnosticsReport {
+pub(super) fn network_checks_only(mut report: DiagnosticsReport) -> DiagnosticsReport {
     report
         .checks
         .retain(|check| NETWORK_CHECK_IDS.contains(&check.id.as_str()));
@@ -77,7 +79,7 @@ fn network_checks_only(mut report: DiagnosticsReport) -> DiagnosticsReport {
 
 /// `doctor --network-only --json`: the filtered checks and the schema tag, with none of the
 /// dimension probes (they are not network checks).
-fn cli_json_network_only(report: &DiagnosticsReport) -> String {
+pub(super) fn cli_json_network_only(report: &DiagnosticsReport) -> String {
     let mut value = serde_json::to_value(report).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(object) = value.as_object_mut() {
         object.insert(

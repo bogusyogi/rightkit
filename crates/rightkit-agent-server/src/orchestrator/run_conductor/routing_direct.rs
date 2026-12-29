@@ -1,9 +1,11 @@
+use super::*;
+
 impl DaemonState {
     /// Conductor trigger-routing (gated). Match the goal against the agent-catalog
     /// descriptions via the mandatory trigger rule, parse the announced
     /// [`RoutePath`] (fail-safe → `ArchitectPlan` on any ambiguity), record the
     /// decision as a `routing_decision` session artifact, and return the path.
-    async fn decide_route(
+    pub(super) async fn decide_route(
         &self,
         session_id: &str,
         registry: &AgentRegistry,
@@ -63,7 +65,7 @@ impl DaemonState {
     /// `Ok(None)` to **escalate**: the gate failed or the reviewer rejected, so
     /// the caller falls through to the `ArchitectPlan` path (the v1 one-hop
     /// escalation — see [`rightkit_agent_orchestration::coding::escalation::should_escalate`]).
-    async fn run_direct_edit(
+    pub(super) async fn run_direct_edit(
         &self,
         session_id: &str,
         goal: &str,

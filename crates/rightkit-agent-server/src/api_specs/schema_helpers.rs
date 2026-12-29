@@ -1,4 +1,6 @@
-fn feature_spec_schema() -> Value {
+use super::*;
+
+pub(super) fn feature_spec_schema() -> Value {
     json!({
         "type": "object",
         "required": ["id", "workspaceRoot", "title", "status", "sourcePromptHash", "userStories", "functionalRequirements", "successCriteria", "assumptions", "edgeCases", "constitutionSources", "createdAt", "updatedAt"],
@@ -21,7 +23,7 @@ fn feature_spec_schema() -> Value {
     })
 }
 
-fn feature_task_schema() -> Value {
+pub(super) fn feature_task_schema() -> Value {
     json!({
         "type": "object",
         "required": ["id", "specId", "description", "paths", "parallelizable", "status", "evidenceIds", "createdAt", "updatedAt"],
@@ -43,7 +45,7 @@ fn feature_task_schema() -> Value {
     })
 }
 
-fn constitution_decision_schema() -> Value {
+pub(super) fn constitution_decision_schema() -> Value {
     json!({
         "type": "object",
         "required": ["id", "specId", "sourcePath", "sourceSha256", "rule", "verdict", "rationale", "evidenceIds", "createdAt", "updatedAt"],
@@ -63,7 +65,7 @@ fn constitution_decision_schema() -> Value {
     })
 }
 
-fn specs_object_schema(description: &str) -> Value {
+pub(super) fn specs_object_schema(description: &str) -> Value {
     json!({
         "type": "object",
         "description": description,

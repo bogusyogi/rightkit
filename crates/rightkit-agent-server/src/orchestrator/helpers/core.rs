@@ -1,5 +1,7 @@
+use super::*;
+
 /// Publish a `TaskGraphUpdated` snapshot of the whole graph.
-fn publish_taskgraph(
+pub(in super::super) fn publish_taskgraph(
     conduit: &rightkit_agent_engine_core::Conduit,
     session_id: &str,
     graph: &TaskGraph,
@@ -57,7 +59,11 @@ fn publish_taskgraph(
 
 /// Projected USD cost of executing every routable task in `graph`, using each
 /// task's routed agent model and a typical per-task token budget.
-fn projected_cost(graph: &TaskGraph, registry: &AgentRegistry, router: &AgentRouter) -> f64 {
+pub(in super::super) fn projected_cost(
+    graph: &TaskGraph,
+    registry: &AgentRegistry,
+    router: &AgentRouter,
+) -> f64 {
     graph
         .tasks()
         .filter_map(|t| router.route(registry, t))
@@ -66,14 +72,14 @@ fn projected_cost(graph: &TaskGraph, registry: &AgentRegistry, router: &AgentRou
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct TeamExecutionPreset {
-    team_name: String,
-    max_workers: Option<usize>,
-    budget_usd: Option<f64>,
+pub(in super::super) struct TeamExecutionPreset {
+    pub(in super::super) team_name: String,
+    pub(in super::super) max_workers: Option<usize>,
+    pub(in super::super) budget_usd: Option<f64>,
 }
 
 impl TeamExecutionPreset {
-    fn describe_constraints(&self) -> String {
+    pub(in super::super) fn describe_constraints(&self) -> String {
         let mut parts = Vec::new();
         if let Some(max_workers) = self.max_workers {
             parts.push(format!("maxWorkers={max_workers}"));
@@ -89,7 +95,7 @@ impl TeamExecutionPreset {
     }
 }
 
-fn matching_team_execution_preset(
+pub(in super::super) fn matching_team_execution_preset(
     goal: &str,
     teams: &[rightkit_agent_coding_tools::TeamDefinition],
 ) -> Option<TeamExecutionPreset> {
@@ -103,7 +109,10 @@ fn matching_team_execution_preset(
     })
 }
 
-fn effective_budget_ceiling(configured: f64, team: Option<&TeamExecutionPreset>) -> f64 {
+pub(in super::super) fn effective_budget_ceiling(
+    configured: f64,
+    team: Option<&TeamExecutionPreset>,
+) -> f64 {
     match (configured > 0.0, team.and_then(|p| p.budget_usd)) {
         (true, Some(team_budget)) => configured.min(team_budget),
         (false, Some(team_budget)) => team_budget,
@@ -111,7 +120,10 @@ fn effective_budget_ceiling(configured: f64, team: Option<&TeamExecutionPreset>)
     }
 }
 
-fn effective_max_workers(configured: usize, team: Option<&TeamExecutionPreset>) -> usize {
+pub(in super::super) fn effective_max_workers(
+    configured: usize,
+    team: Option<&TeamExecutionPreset>,
+) -> usize {
     match (configured, team.and_then(|p| p.max_workers)) {
         (0, Some(team_max)) => team_max,
         (configured, Some(team_max)) => configured.min(team_max).max(1),
@@ -121,7 +133,7 @@ fn effective_max_workers(configured: usize, team: Option<&TeamExecutionPreset>) 
 
 /// Graceful Degradation Score: the fraction of a graph's tasks that reached
 /// `Done` (equal weights). 1.0 when every task finished.
-fn gds_of(graph: &TaskGraph) -> f64 {
+pub(in super::super) fn gds_of(graph: &TaskGraph) -> f64 {
     let total = graph.tasks().count();
     if total == 0 {
         return 0.0;
@@ -134,13 +146,13 @@ fn gds_of(graph: &TaskGraph) -> f64 {
 }
 
 /// Append an artifact to a session's in-memory artifact store.
-fn push_artifact(session: &LiveSession, artifact: ProtocolArtifact) {
+pub(in super::super) fn push_artifact(session: &LiveSession, artifact: ProtocolArtifact) {
     push_session_artifact(session, artifact);
 }
 
 /// Persist a promoted model as a per-agent override in `~/.{app}/config.toml`
 /// so it becomes the role's model on the next daemon start.
-fn persist_agent_model(role: &str, model_id: &str) {
+pub(in super::super) fn persist_agent_model(role: &str, model_id: &str) {
     use rightkit_agent_config::{AgentOverride, ConfigLoader};
     let loader = ConfigLoader::new();
     // Read-modify-write under the shared config lock: a concurrent save is merged in.
@@ -164,7 +176,7 @@ fn persist_agent_model(role: &str, model_id: &str) {
 
 /// Stream a worker recovery (stall/restart or failure) as an orchestration
 /// observation so the UI can show that a task was retried.
-fn publish_recovery(
+pub(in super::super) fn publish_recovery(
     conduit: &rightkit_agent_engine_core::Conduit,
     session_id: &str,
     note: &rightkit_agent_orchestration::coding::RecoveryNote,
@@ -201,7 +213,7 @@ fn publish_recovery(
 }
 
 /// Build a `goal_verification` artifact carrying the auto-jury's verdict.
-fn goal_verification_artifact(
+pub(in super::super) fn goal_verification_artifact(
     content_hash_val: &str,
     approved: bool,
     juror: &str,
@@ -246,7 +258,7 @@ fn goal_verification_artifact(
 /// passed`. A negator up to [`NEGATION_REACH`] words before an approve word
 /// counts, so a negation that may or may not apply also refuses. Confidence
 /// is read from the last `CONFIDENCE:` so it pairs with the deciding verdict.
-fn parse_verdict(text: &str) -> (bool, f64) {
+pub(in super::super) fn parse_verdict(text: &str) -> (bool, f64) {
     /// Words before an approve word that a negator still reaches
     /// ("did NOT fully PASS", "NOT YET APPROVED").
     const NEGATION_REACH: usize = 3;
@@ -299,7 +311,7 @@ fn parse_verdict(text: &str) -> (bool, f64) {
 }
 
 /// A small, dependency-free content hash (FNV-1a, hex) for artifact binding.
-fn content_hash(s: &str) -> String {
+pub(in super::super) fn content_hash(s: &str) -> String {
     let mut h: u64 = 1469598103934665603;
     for b in s.as_bytes() {
         h ^= *b as u64;
@@ -309,7 +321,7 @@ fn content_hash(s: &str) -> String {
 }
 
 /// Truncate to `n` chars on a char boundary, appending an ellipsis if cut.
-fn truncate(s: &str, n: usize) -> String {
+pub(in super::super) fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
     } else {
@@ -320,7 +332,7 @@ fn truncate(s: &str, n: usize) -> String {
 
 /// Capture the current git HEAD ref for the workspace, or `None` if not a git
 /// repo or git is unavailable.
-fn git_rev_parse_head(workspace_root: &str) -> Option<String> {
+pub(in super::super) fn git_rev_parse_head(workspace_root: &str) -> Option<String> {
     let root = workspace_root.trim();
     if root.is_empty() {
         return None;
@@ -331,7 +343,7 @@ fn git_rev_parse_head(workspace_root: &str) -> Option<String> {
 
 /// Compute the git diff since `initial_ref` and run the eval-hack detector.
 /// Returns an empty vec when detection is disabled or no diff is available.
-fn run_eval_hack_detection(
+pub(in super::super) fn run_eval_hack_detection(
     workspace_root: &str,
     initial_ref: Option<&str>,
     workers: &[rightkit_agent_orchestration::coding::WorkerResult],
@@ -355,7 +367,7 @@ fn run_eval_hack_detection(
     rightkit_agent_orchestration::coding::detect_eval_hacks(&output, workers)
 }
 
-fn managed_git_output(
+pub(in super::super) fn managed_git_output(
     workspace_root: &str,
     args: &[&str],
 ) -> Option<crate::api_environments::ManagedProcessOutput> {

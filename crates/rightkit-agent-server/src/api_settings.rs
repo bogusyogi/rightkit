@@ -59,14 +59,32 @@ pub fn settings_routes() -> Router<DaemonState> {
         .route("/inference/load", get(get_inference_load))
 }
 
-include!("api_settings/openapi.rs");
+pub(crate) use rightkit_agent_engine_api_platform::settings::SaveDirectInferenceSecret;
+pub(crate) use rightkit_agent_engine_api_platform::settings::{
+    ConfigFileStatus, ConfigStatus, ProviderKeyStatus, SaveProviderKey, SaveSettings,
+    SaveToolsetConfig, ToolsetSettingsProfile,
+};
 
-include!("api_settings/types.rs");
+#[path = "api_settings/openapi.rs"]
+mod openapi;
+pub(crate) use openapi::*;
 
-include!("api_settings/handlers.rs");
+#[path = "api_settings/types.rs"]
+mod types;
+use types::*;
 
-include!("api_settings/provider_keys.rs");
+#[path = "api_settings/handlers.rs"]
+mod handlers;
+pub(crate) use handlers::*;
 
-include!("api_settings/toolsets.rs");
+#[path = "api_settings/provider_keys.rs"]
+mod provider_keys;
+use provider_keys::*;
 
-include!("api_settings/config_files.rs");
+#[path = "api_settings/toolsets.rs"]
+mod toolsets;
+use toolsets::*;
+
+#[path = "api_settings/config_files.rs"]
+mod config_files;
+pub(crate) use config_files::*;

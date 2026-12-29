@@ -1,4 +1,6 @@
-async fn cli_migrate(command: crate::cli::MigrateCommand) -> i32 {
+use super::*;
+
+pub(super) async fn cli_migrate(command: crate::cli::MigrateCommand) -> i32 {
     use crate::cli::MigrateCommand;
 
     match command {
@@ -44,7 +46,7 @@ async fn cli_migrate(command: crate::cli::MigrateCommand) -> i32 {
     }
 }
 
-async fn cli_schedule(command: ScheduleCommand) -> i32 {
+pub(super) async fn cli_schedule(command: ScheduleCommand) -> i32 {
     match command {
         ScheduleCommand::Create {
             payload,
@@ -200,11 +202,15 @@ async fn cli_schedule(command: ScheduleCommand) -> i32 {
     }
 }
 
-async fn daemon_patch_pretty_json(path: &str, body: serde_json::Value, label: &str) -> i32 {
+pub(super) async fn daemon_patch_pretty_json(
+    path: &str,
+    body: serde_json::Value,
+    label: &str,
+) -> i32 {
     daemon_json_request(rightkit_http::Method::Patch, path, Some(body), label).await
 }
 
-async fn cli_browser(command: crate::cli::BrowserCommand) -> i32 {
+pub(super) async fn cli_browser(command: crate::cli::BrowserCommand) -> i32 {
     use crate::cli::BrowserCommand;
     let workspace = |session_id: &str| {
         format!(
@@ -334,7 +340,7 @@ async fn cli_browser(command: crate::cli::BrowserCommand) -> i32 {
     }
 }
 
-async fn cli_bot(command: crate::cli::BotCommand) -> i32 {
+pub(super) async fn cli_bot(command: crate::cli::BotCommand) -> i32 {
     use crate::cli::BotCommand;
     match command {
         BotCommand::List => daemon_get_pretty_json("/bots", "bots list").await,
@@ -397,7 +403,7 @@ async fn cli_bot(command: crate::cli::BotCommand) -> i32 {
 /// Preserve every profile field while only changing execution enablement. This
 /// deliberately reads from daemon storage first rather than synthesizing a
 /// partial profile or creating a surface-local pause store.
-async fn set_bot_enabled(id: &str, enabled: bool) -> i32 {
+pub(super) async fn set_bot_enabled(id: &str, enabled: bool) -> i32 {
     let path = format!("/bots/{}", url_encode_component(id));
     let mut profile = match daemon_get_json_value(&path, "bot profile").await {
         Ok(value) => value,
@@ -416,7 +422,7 @@ async fn set_bot_enabled(id: &str, enabled: bool) -> i32 {
     .await
 }
 
-async fn cli_permission(command: PermissionCommand) -> i32 {
+pub(super) async fn cli_permission(command: PermissionCommand) -> i32 {
     match command {
         PermissionCommand::Mode { session_id, mode } => {
             daemon_post_pretty_json(
@@ -475,7 +481,7 @@ async fn cli_permission(command: PermissionCommand) -> i32 {
 /// `provider_setup` / `api_provider_auth` — the same functions the
 /// `/providers` screen calls — so none of them needs a running daemon.
 /// `set-visibility` writes the one shared `model-visibility.json`.
-async fn cli_provider(command: ProviderCommand) -> i32 {
+pub(super) async fn cli_provider(command: ProviderCommand) -> i32 {
     use provider_setup::{screen_provider, vendor_facts};
     use rightkit_terminal_ui::nav::ProviderKind;
     let kind_of = |provider: &str| screen_provider(provider).map(|screen| screen.kind);
@@ -638,7 +644,7 @@ async fn cli_provider(command: ProviderCommand) -> i32 {
     }
 }
 
-fn cli_provider_key_remove(provider: &str) -> i32 {
+pub(super) fn cli_provider_key_remove(provider: &str) -> i32 {
     match rightkit_llm::agent_providers::host_credentials::remove_provider_key(provider) {
         Ok(()) => {
             println!("Key removed for {provider}.");
@@ -654,7 +660,7 @@ fn cli_provider_key_remove(provider: &str) -> i32 {
 /// `{app} provider set-key <provider>` (headless R41): read the key from
 /// stdin and store it through the credential library. The key never comes from argv
 /// and is never printed.
-fn cli_provider_set_key(provider: &str) -> i32 {
+pub(super) fn cli_provider_set_key(provider: &str) -> i32 {
     if matches!(
         provider_setup::screen_provider(provider).map(|screen| screen.kind),
         Some(
@@ -695,7 +701,7 @@ fn cli_provider_set_key(provider: &str) -> i32 {
     }
 }
 
-async fn cli_provider_key_write(provider: String) -> i32 {
+pub(super) async fn cli_provider_key_write(provider: String) -> i32 {
     if matches!(
         provider_setup::screen_provider(&provider).map(|screen| screen.kind),
         Some(
@@ -728,7 +734,7 @@ async fn cli_provider_key_write(provider: String) -> i32 {
     }
 }
 
-async fn cli_local_model(command: LocalModelCommand) -> i32 {
+pub(super) async fn cli_local_model(command: LocalModelCommand) -> i32 {
     match command {
         LocalModelCommand::Hardware => {
             daemon_get_pretty_json("/local-models/hardware", "local model hardware").await
@@ -739,7 +745,7 @@ async fn cli_local_model(command: LocalModelCommand) -> i32 {
     }
 }
 
-async fn cli_hooks(command: HooksCommand) -> i32 {
+pub(super) async fn cli_hooks(command: HooksCommand) -> i32 {
     match command {
         HooksCommand::Status => daemon_get_pretty_json("/hooks/status", "hooks status").await,
         HooksCommand::List => daemon_get_pretty_json("/hooks/list", "hooks list").await,
@@ -760,7 +766,7 @@ async fn cli_hooks(command: HooksCommand) -> i32 {
     }
 }
 
-async fn cli_toolset(command: ToolsetCommand) -> i32 {
+pub(super) async fn cli_toolset(command: ToolsetCommand) -> i32 {
     match command {
         ToolsetCommand::List { json: _json } => {
             daemon_get_pretty_json("/toolsets", "toolsets").await
@@ -771,7 +777,7 @@ async fn cli_toolset(command: ToolsetCommand) -> i32 {
     }
 }
 
-async fn cli_execution(command: ExecutionCommand) -> i32 {
+pub(super) async fn cli_execution(command: ExecutionCommand) -> i32 {
     match command {
         ExecutionCommand::Backends {
             workspace_root,
@@ -805,7 +811,7 @@ async fn cli_execution(command: ExecutionCommand) -> i32 {
     }
 }
 
-fn workspace_root_query(workspace_root: Option<&str>) -> String {
+pub(super) fn workspace_root_query(workspace_root: Option<&str>) -> String {
     let root = workspace_root.map(str::to_string).unwrap_or_else(|| {
         std::env::current_dir()
             .map(|path| path.display().to_string())
@@ -814,7 +820,7 @@ fn workspace_root_query(workspace_root: Option<&str>) -> String {
     format!("?workspaceRoot={}", url_encode_component(&root))
 }
 
-async fn daemon_mcp_get(name: &str, workspace_root: Option<&str>) -> i32 {
+pub(super) async fn daemon_mcp_get(name: &str, workspace_root: Option<&str>) -> i32 {
     let path = format!("/mcp{}", mcp_management_query(None, workspace_root));
     let value = match daemon_get_json_value(&path, "mcp servers").await {
         Ok(value) => value,
@@ -847,7 +853,7 @@ async fn daemon_mcp_get(name: &str, workspace_root: Option<&str>) -> i32 {
     0
 }
 
-fn mcp_management_query(scope: Option<&str>, workspace_root: Option<&str>) -> String {
+pub(super) fn mcp_management_query(scope: Option<&str>, workspace_root: Option<&str>) -> String {
     let mut parts = Vec::new();
     if let Some(scope) = scope.filter(|s| !s.trim().is_empty()) {
         parts.push(format!("scope={}", url_encode_component(scope)));

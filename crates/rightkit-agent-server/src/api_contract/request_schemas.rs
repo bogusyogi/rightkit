@@ -1,4 +1,6 @@
-fn openapi_request_schema(method: &str, path: &str) -> Option<Value> {
+use super::*;
+
+pub(super) fn openapi_request_schema(method: &str, path: &str) -> Option<Value> {
     match (method, path) {
         ("put", "/sessions/{id}/cli-delegation-policy") => Some(cli_delegation_policy_schema()),
         ("post", "/provider-auth/{provider}/login") => Some(serde_json::json!({"type": "object"})),

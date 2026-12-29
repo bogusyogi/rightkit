@@ -1,4 +1,6 @@
-fn records_from_events(
+use super::*;
+
+pub(super) fn records_from_events(
     state: &DaemonState,
     events: Vec<ProtocolEvent>,
 ) -> Vec<ToolInvocationRecord> {
@@ -13,8 +15,8 @@ fn records_from_events(
 /// result has settled it, so it stays small whatever the log holds.
 #[derive(Default)]
 pub(crate) struct InterruptedEffectScan {
-    starts: BTreeMap<String, (i64, String, ToolCall)>,
-    settled: std::collections::HashSet<String>,
+    pub(super) starts: BTreeMap<String, (i64, String, ToolCall)>,
+    pub(super) settled: std::collections::HashSet<String>,
 }
 
 impl InterruptedEffectScan {
@@ -127,7 +129,7 @@ impl InterruptedEffectScan {
     }
 }
 
-fn builders_from_events(
+pub(super) fn builders_from_events(
     state: &DaemonState,
     events: Vec<ProtocolEvent>,
 ) -> BTreeMap<String, InvocationBuilder> {
@@ -295,7 +297,7 @@ fn builders_from_events(
     out
 }
 
-fn merge_cancellation_events(
+pub(super) fn merge_cancellation_events(
     state: &DaemonState,
     builders: &mut BTreeMap<String, InvocationBuilder>,
 ) {
@@ -338,7 +340,7 @@ fn merge_cancellation_events(
     }
 }
 
-fn builder_from_call(
+pub(super) fn builder_from_call(
     session_id: &str,
     call: &ToolCall,
     schema_versions: &HashMap<String, String>,

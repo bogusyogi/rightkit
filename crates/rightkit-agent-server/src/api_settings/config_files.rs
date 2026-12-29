@@ -1,4 +1,6 @@
-fn load_workspace_config_only(
+use super::*;
+
+pub(super) fn load_workspace_config_only(
     workspace: &FsPath,
 ) -> Result<rightkit_agent_config::HostConfig, rightkit_agent_config::ConfigError> {
     let path = workspace_config_path(workspace);
@@ -11,7 +13,7 @@ fn load_workspace_config_only(
     }
 }
 
-fn config_status(q: &WorkspaceQuery) -> ConfigStatus {
+pub(super) fn config_status(q: &WorkspaceQuery) -> ConfigStatus {
     let files = config_files(&workspace_path(q))
         .into_iter()
         .map(|(scope, path)| config_file_status(scope, path))
@@ -51,7 +53,7 @@ pub(crate) fn config_layer_lines(workspace_root: &str) -> Vec<String> {
         .collect()
 }
 
-fn config_file_status(scope: &str, path: PathBuf) -> ConfigFileStatus {
+pub(super) fn config_file_status(scope: &str, path: PathBuf) -> ConfigFileStatus {
     let path_string = path.display().to_string();
     match fs::metadata(&path) {
         Ok(meta) if meta.is_file() => {
@@ -86,7 +88,7 @@ fn config_file_status(scope: &str, path: PathBuf) -> ConfigFileStatus {
     }
 }
 
-fn config_files(workspace: &FsPath) -> Vec<(&'static str, PathBuf)> {
+pub(super) fn config_files(workspace: &FsPath) -> Vec<(&'static str, PathBuf)> {
     let mut files = Vec::new();
     if let Some(state) = config_state_dir() {
         files.push(("user", state.join("config.toml")));
@@ -97,31 +99,31 @@ fn config_files(workspace: &FsPath) -> Vec<(&'static str, PathBuf)> {
 
 /// The file `ConfigLoader::update_workspace_from` and `save_workspace` write and
 /// `load_files_for_workspace` reads (`<workspace>/<state folder>/config.toml`).
-fn workspace_config_path(workspace: &FsPath) -> PathBuf {
+pub(super) fn workspace_config_path(workspace: &FsPath) -> PathBuf {
     workspace
         .join(rightkit_agent_config::state_dir_name())
         .join("config.toml")
 }
 
-fn workspace_path(q: &WorkspaceQuery) -> PathBuf {
+pub(super) fn workspace_path(q: &WorkspaceQuery) -> PathBuf {
     (!q.workspace_root.trim().is_empty())
         .then(|| PathBuf::from(q.workspace_root.trim()))
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn workspace_root_string(q: &WorkspaceQuery) -> String {
+pub(super) fn workspace_root_string(q: &WorkspaceQuery) -> String {
     workspace_path(q).display().to_string()
 }
 
-fn config_state_dir() -> Option<PathBuf> {
+pub(super) fn config_state_dir() -> Option<PathBuf> {
     rightkit_agent_config::state_root()
 }
 
 /// Read-modify-write of the workspace config under its cross-process lock, on a blocking thread: the
 /// lock wait can last five seconds and must not park an async worker. A read failure is a bad request
 /// (the file is malformed), a lock or write failure a server error.
-async fn update_workspace_config_blocking(
+pub(super) async fn update_workspace_config_blocking(
     workspace: std::path::PathBuf,
     edit: impl FnOnce(&mut rightkit_agent_config::HostConfig) + Send + 'static,
 ) -> Result<(), StatusCode> {
@@ -149,13 +151,13 @@ async fn update_workspace_config_blocking(
 
 /// Puts a value back into a shared slot when dropped, unless disarmed. It lives inside the blocking task,
 /// so it runs on success-less exits of every kind: an error return and a panic (unwind).
-struct RestoreOnDrop<T> {
-    slot: std::sync::Arc<std::sync::Mutex<T>>,
-    previous: Option<T>,
+pub(super) struct RestoreOnDrop<T> {
+    pub(super) slot: std::sync::Arc<std::sync::Mutex<T>>,
+    pub(super) previous: Option<T>,
 }
 
 impl<T> RestoreOnDrop<T> {
-    fn disarm(&mut self) {
+    pub(super) fn disarm(&mut self) {
         self.previous = None;
     }
 }
@@ -172,7 +174,7 @@ impl<T> Drop for RestoreOnDrop<T> {
 /// IN THAT SAME TASK. A blocking task is not cancelled when the request that spawned it is dropped
 /// (client disconnect, timeout), so the restore cannot be skipped the way a restore written after the
 /// `.await` in the handler can. The error text names a stopped writer when the task panicked.
-async fn persist_or_restore<T, E>(
+pub(super) async fn persist_or_restore<T, E>(
     slot: std::sync::Arc<std::sync::Mutex<T>>,
     previous: T,
     persist: impl FnOnce() -> Result<(), E> + Send + 'static,

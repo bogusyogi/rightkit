@@ -1,6 +1,8 @@
+use super::*;
+
 /// The route named `provider_id`, else one whose model is `model`, with the id it is configured
 /// under: that id, not the caller's, is what its saved key and model prefix belong to.
-fn matched_provider_route<'a>(
+pub(super) fn matched_provider_route<'a>(
     config: &'a rightkit_agent_config::HostConfig,
     provider_id: &str,
     model: &str,
@@ -19,7 +21,7 @@ fn matched_provider_route<'a>(
 
 /// Credentials resolve per route only: this route's env var, then this
 /// provider's stored key. Another route's (global) key is never reused.
-fn configured_provider_api_key(
+pub(super) fn configured_provider_api_key(
     provider_id: &str,
     route: &rightkit_agent_config::ProviderRouteConfig,
     _fallback: &EngineConfig,
@@ -42,7 +44,7 @@ pub(crate) fn configured_provider_api_key_without_fallback(
 /// parent/status columns as restart-safe authority; it owns no second registry.
 #[derive(Clone)]
 pub(crate) struct DaemonSubagentSupervisor {
-    state: DaemonState,
+    pub(super) state: DaemonState,
 }
 
 impl DaemonSubagentSupervisor {
@@ -50,7 +52,7 @@ impl DaemonSubagentSupervisor {
         Self { state }
     }
 
-    async fn session_row(
+    pub(super) async fn session_row(
         &self,
         session_id: &str,
     ) -> Result<rightkit_agent_engine_storage::SessionRow, String> {
@@ -111,7 +113,7 @@ impl DaemonSubagentSupervisor {
         Ok(expected_parent)
     }
 
-    async fn terminal_status(
+    pub(super) async fn terminal_status(
         &self,
         session_id: &str,
     ) -> Result<Option<rightkit_agent_coding_tools::SubagentTerminalStatus>, String> {
@@ -133,7 +135,7 @@ impl DaemonSubagentSupervisor {
         })
     }
 
-    async fn interrupt_tree(&self, session_id: &str) -> Result<(), String> {
+    pub(super) async fn interrupt_tree(&self, session_id: &str) -> Result<(), String> {
         let children = {
             let Some(storage) = self.state.storage.as_ref() else {
                 return Err("subagent supervision requires daemon session storage".to_string());
@@ -169,7 +171,8 @@ pub(crate) static SUBAGENT_STATUS_CHANGED: tokio::sync::Notify = tokio::sync::No
 /// How long `wait_for` treats an unresolvable pre-allocated `sub-*` id as
 /// "not registered yet" before returning the resolve error (a mistyped id or
 /// one from before a daemon restart must not pin the parent turn forever).
-const SUBAGENT_REGISTRATION_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const SUBAGENT_REGISTRATION_GRACE: std::time::Duration =
+    std::time::Duration::from_secs(30);
 
 impl rightkit_agent_coding_tools::SubagentSupervisor for DaemonSubagentSupervisor {
     fn wait_for(
@@ -400,7 +403,8 @@ pub(crate) fn session_user_surfaces_enabled(options: &SessionRuntimeOptions) -> 
 /// missing API key — a configured-but-unresolvable provider route used to
 /// report "add an OpenRouter key", sending users to fix something that was
 /// never wrong.
-static ENGINE_UNAVAILABLE_REASON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+pub(super) static ENGINE_UNAVAILABLE_REASON: std::sync::OnceLock<String> =
+    std::sync::OnceLock::new();
 
 pub(crate) fn record_engine_unavailable_reason(reason: impl Into<String>) {
     let _ = ENGINE_UNAVAILABLE_REASON.set(reason.into());
@@ -421,41 +425,41 @@ pub(crate) struct SubagentFork {
     pub(crate) sub_session_id: String,
     pub(crate) parent_session_id: String,
     pub(crate) role: String,
-    task: String,
+    pub(super) task: String,
     pub(crate) workspace_root: String,
-    execution_backend: Option<String>,
-    execution_workspace_id: Option<String>,
-    execution_workspace_path: Option<PathBuf>,
-    execution_network_profile: Option<String>,
-    mcp_channel: String,
-    thinking_budget_tokens: Option<u32>,
-    disable_thinking: bool,
-    safe_mode: bool,
-    max_iterations: Option<u32>,
-    permission_mode: Option<rightkit_agent_policy::PermissionMode>,
-    allowed_tools: Vec<String>,
-    disallowed_tools: Vec<String>,
-    budget_ceiling_usd: Option<f64>,
-    lineage_budget: Option<Arc<rightkit_agent_engine_core::LineageBudget>>,
-    brief_default: bool,
-    provider_id: Option<String>,
-    model: Option<String>,
-    fallback_models: Vec<String>,
-    toolset: Option<String>,
-    own_toolset: Option<String>,
-    effort: Option<String>,
-    inference_selection: Option<crate::inference_runtime::InferenceSelection>,
-    inference_fingerprint: Option<String>,
+    pub(super) execution_backend: Option<String>,
+    pub(super) execution_workspace_id: Option<String>,
+    pub(super) execution_workspace_path: Option<PathBuf>,
+    pub(super) execution_network_profile: Option<String>,
+    pub(super) mcp_channel: String,
+    pub(super) thinking_budget_tokens: Option<u32>,
+    pub(super) disable_thinking: bool,
+    pub(super) safe_mode: bool,
+    pub(super) max_iterations: Option<u32>,
+    pub(super) permission_mode: Option<rightkit_agent_policy::PermissionMode>,
+    pub(super) allowed_tools: Vec<String>,
+    pub(super) disallowed_tools: Vec<String>,
+    pub(super) budget_ceiling_usd: Option<f64>,
+    pub(super) lineage_budget: Option<Arc<rightkit_agent_engine_core::LineageBudget>>,
+    pub(super) brief_default: bool,
+    pub(super) provider_id: Option<String>,
+    pub(super) model: Option<String>,
+    pub(super) fallback_models: Vec<String>,
+    pub(super) toolset: Option<String>,
+    pub(super) own_toolset: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) inference_selection: Option<crate::inference_runtime::InferenceSelection>,
+    pub(super) inference_fingerprint: Option<String>,
     /// Zero-context child (the spawn tool's `bare: true`): no instruction files, skills,
     /// plugin prompts, persona, instincts or environment snapshot.
-    bare: bool,
+    pub(super) bare: bool,
     /// The parent's completed transcript when the spawn asked for a context fork.
-    fork_seed: Option<Vec<rightkit_agent_engine_protocol::TranscriptMessage>>,
+    pub(super) fork_seed: Option<Vec<rightkit_agent_engine_protocol::TranscriptMessage>>,
     /// The parent's rendered system prompt when the spawn asked for a context fork.
-    fork_system_prompt: Option<String>,
+    pub(super) fork_system_prompt: Option<String>,
     /// The parent session carries the config-layer grant (`trustWorkspace`); the child's config
     /// layer loads whole too. Policy trust is not inherited.
-    config_grant: bool,
+    pub(super) config_grant: bool,
 }
 
 impl SubagentFork {
@@ -516,7 +520,7 @@ impl SubagentFork {
 /// the first assistant message whose tool calls have no result yet (the in-flight call, which
 /// includes the spawn itself). A provider rejects a call without its result, and the parent's own
 /// pending work is not the child's to finish.
-fn fork_seed_from(
+pub(super) fn fork_seed_from(
     parent: &Arc<LiveSession>,
 ) -> Vec<rightkit_agent_engine_protocol::TranscriptMessage> {
     use rightkit_agent_engine_protocol::TranscriptMessage;
@@ -584,7 +588,7 @@ fn fork_seed_from(
 }
 
 /// Longest piece of one earlier user message the summary start keeps, in characters.
-const HANDOFF_SUMMARY_ITEM_CHARS: usize = 500;
+pub(super) const HANDOFF_SUMMARY_ITEM_CHARS: usize = 500;
 
 /// The summary start (`handoff_summary: true`): one user message listing every earlier user message of the
 /// parent, each cut to [`HANDOFF_SUMMARY_ITEM_CHARS`] characters, oldest first. It is built from the transcript
@@ -952,7 +956,7 @@ impl SubagentFork {
     }
 }
 
-fn effective_child_permission_mode(
+pub(super) fn effective_child_permission_mode(
     parent_session: Option<&Arc<LiveSession>>,
     requested: Option<rightkit_agent_policy::PermissionMode>,
 ) -> Option<rightkit_agent_policy::PermissionMode> {
@@ -982,7 +986,7 @@ fn effective_child_permission_mode(
     inherited
 }
 
-fn permission_mode_rank(mode: rightkit_agent_policy::PermissionMode) -> u8 {
+pub(super) fn permission_mode_rank(mode: rightkit_agent_policy::PermissionMode) -> u8 {
     match mode {
         rightkit_agent_policy::PermissionMode::Plan => 0,
         rightkit_agent_policy::PermissionMode::Ask => 1,
@@ -992,7 +996,7 @@ fn permission_mode_rank(mode: rightkit_agent_policy::PermissionMode) -> u8 {
     }
 }
 
-fn effective_child_allowed_tools(
+pub(super) fn effective_child_allowed_tools(
     parent_session: Option<&Arc<LiveSession>>,
     requested: &[String],
 ) -> Vec<String> {
@@ -1014,7 +1018,7 @@ fn effective_child_allowed_tools(
     allowed
 }
 
-fn effective_child_disallowed_tools(
+pub(super) fn effective_child_disallowed_tools(
     parent_session: Option<&Arc<LiveSession>>,
     requested: &[String],
 ) -> Vec<String> {
@@ -1129,7 +1133,10 @@ pub(crate) fn record_subagent_runtime_span(
     Some(id)
 }
 
-fn merge_json_objects(mut base: serde_json::Value, extra: serde_json::Value) -> serde_json::Value {
+pub(super) fn merge_json_objects(
+    mut base: serde_json::Value,
+    extra: serde_json::Value,
+) -> serde_json::Value {
     if let (Some(base), Some(extra)) = (base.as_object_mut(), extra.as_object()) {
         for (key, value) in extra {
             base.insert(key.clone(), value.clone());
@@ -1138,7 +1145,7 @@ fn merge_json_objects(mut base: serde_json::Value, extra: serde_json::Value) -> 
     base
 }
 
-fn api_middleware_phase_key(phase: MiddlewarePhase) -> &'static str {
+pub(super) fn api_middleware_phase_key(phase: MiddlewarePhase) -> &'static str {
     match phase {
         MiddlewarePhase::SubagentStart => "subagentStart",
         MiddlewarePhase::SubagentStop => "subagentStop",
@@ -1148,11 +1155,11 @@ fn api_middleware_phase_key(phase: MiddlewarePhase) -> &'static str {
 
 // NUL cannot occur in a filesystem path, so this local-only marker cannot
 // collide with an explicit caller-supplied worktree path.
-const POOLED_WORKTREE_CLEANUP_PREFIX: &str = "\0pool:";
+pub(super) const POOLED_WORKTREE_CLEANUP_PREFIX: &str = "\0pool:";
 
 /// Runs the worktree checks' git commands the way every managed process here runs. Only for a
 /// blocking thread: it waits on the runtime.
-struct ManagedGit(tokio::runtime::Handle);
+pub(super) struct ManagedGit(pub(super) tokio::runtime::Handle);
 
 impl GitWorktreeExecutor for ManagedGit {
     fn run(&self, repo_root: &std::path::Path, args: &[String]) -> Result<GitOutput, String> {
@@ -1281,7 +1288,7 @@ pub(crate) fn governed_workspace_worktree_pool(
 }
 
 /// Why git, confined to the workspace alone, cannot make a worktree in it, or `None` when it can.
-fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
+pub(super) fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
     let workspace = std::path::Path::new(parent_workspace);
     rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
         workspace,
@@ -1308,7 +1315,7 @@ pub(crate) fn plain_worktree_refusal(
 
 /// Two `git worktree add` in one repository at the same moment can fail: one reads the record the
 /// other has only half written ("failed to read .git/worktrees/<name>/commondir").
-static WORKTREE_ADD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static WORKTREE_ADD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(crate) async fn prepare_subagent_workspace(
     parent_workspace: &str,
@@ -1429,7 +1436,7 @@ pub(crate) async fn prepare_subagent_workspace(
 
 /// A worktree path the caller named, as git is given it and the session stores it: the links above
 /// its last folder resolved. That folder is left as named, so a link put there later still shows.
-fn resolved_worktree_path(path: &std::path::Path) -> String {
+pub(super) fn resolved_worktree_path(path: &std::path::Path) -> String {
     if let (Some(above), Some(name)) = (path.parent(), path.file_name()) {
         if let Some(real) = above.canonicalize().ok().filter(|real| real != above) {
             return crate::api_permissions::strip_verbatim_prefix(
@@ -1445,7 +1452,11 @@ fn resolved_worktree_path(path: &std::path::Path) -> String {
 /// sandbox does not let `git` write to, so every such spawn failed with "could not create
 /// leading directories ... Permission denied". The folder carries an ignore file so the
 /// worktrees never show as untracked files in the project.
-fn default_subagent_worktree_path(parent_workspace: &str, role: &str, sub_id: &str) -> String {
+pub(super) fn default_subagent_worktree_path(
+    parent_workspace: &str,
+    role: &str,
+    sub_id: &str,
+) -> String {
     let safe_role: String = role
         .chars()
         .map(|c| {
@@ -1574,14 +1585,14 @@ pub enum BudgetDecision {
 /// Per-run sub-agent ledger.
 #[derive(Debug)]
 pub struct RunBudgetLedger {
-    budget: RunSubagentBudget,
+    pub(super) budget: RunSubagentBudget,
     /// Cumulative counts only move forward (except via cancellation, which
     /// rolls the entry back). Store as a flat counter rather than a HashMap
     /// so the lock overhead stays minimal.
-    cumulative_used: u32,
-    concurrent_in_flight: u32,
+    pub(super) cumulative_used: u32,
+    pub(super) concurrent_in_flight: u32,
     /// Like `cumulative_used`, but a new run does not reset it: a child may outlive the run.
-    started: u32,
+    pub(super) started: u32,
 }
 
 impl RunBudgetLedger {

@@ -1,62 +1,64 @@
+use super::*;
+
 #[derive(Clone)]
-struct RunArgs {
-    prompt: String,
-    print: bool,
-    output_format: OutputFormat,
-    json_event: bool,
-    model: Option<String>,
+pub(super) struct RunArgs {
+    pub(super) prompt: String,
+    pub(super) print: bool,
+    pub(super) output_format: OutputFormat,
+    pub(super) json_event: bool,
+    pub(super) model: Option<String>,
     /// `None` means "no explicit provider flag": the daemon resolves the
     /// configured default/provider routes. Must stay distinguishable from an
     /// explicit `--provider` value so a bare run never pins a provider.
-    provider: Option<String>,
-    effort: Option<String>,
-    workspace: Option<String>,
+    pub(super) provider: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) workspace: Option<String>,
     /// Explicit session permission mode (`--permission-mode`, launch flags
     /// `--ask` / `--accept-edits` / `--auto` / `--yolo`, `/yolo`, Shift+Tab).
     /// Safe mode still wins. This is the field turn dispatch reads for the
     /// live mode (e.g. vendor-CLI runtimes mapping yolo to skip-permissions).
-    permission_mode: Option<rightkit_agent_policy::PermissionMode>,
-    stream_json: bool,
-    exit_on_error: bool,
-    max_turns: Option<u32>,
-    allowed_tools: Vec<String>,
-    disallowed_tools: Vec<String>,
-    toolset: Option<String>,
+    pub(super) permission_mode: Option<rightkit_agent_policy::PermissionMode>,
+    pub(super) stream_json: bool,
+    pub(super) exit_on_error: bool,
+    pub(super) max_turns: Option<u32>,
+    pub(super) allowed_tools: Vec<String>,
+    pub(super) disallowed_tools: Vec<String>,
+    pub(super) toolset: Option<String>,
     /// Tool profile for this session's own tools only (`--own-toolset`); children do not inherit it.
-    own_toolset: Option<String>,
+    pub(super) own_toolset: Option<String>,
     /// `--trust-workspace`: a hosting daemon receives a per-session grant (issue 445).
-    trust_workspace: bool,
-    max_budget_usd: Option<f64>,
-    bare: bool,
+    pub(super) trust_workspace: bool,
+    pub(super) max_budget_usd: Option<f64>,
+    pub(super) bare: bool,
     /// Strict policy / permission tier for the whole run. When true the
     /// session engine runs in safe-mode (Untrusted trust, no permission
     /// rules, read-only-capable tool registry) regardless of --bypass or
     /// --auto-approve. See CLI --safe-mode doc in cli_definitions_command.rs.
-    safe_mode: bool,
-    system_prompt: Option<String>,
-    system_prompt_file: Option<String>,
-    append_system_prompt: Option<String>,
-    append_system_prompt_file: Option<String>,
-    mcp_config: Option<String>,
-    session_id: Option<String>,
-    add_dir: Vec<String>,
+    pub(super) safe_mode: bool,
+    pub(super) system_prompt: Option<String>,
+    pub(super) system_prompt_file: Option<String>,
+    pub(super) append_system_prompt: Option<String>,
+    pub(super) append_system_prompt_file: Option<String>,
+    pub(super) mcp_config: Option<String>,
+    pub(super) session_id: Option<String>,
+    pub(super) add_dir: Vec<String>,
     /// Prompt input format. `text` (default) reads the positional prompt;
     /// `stream-json` reads JSONL events from stdin and drives the run from
     /// them (FEATURE-MATRIX par §#32 + #35).
-    input_format: InputFormat,
-    output_schema: Option<String>,
-    image: Vec<String>,
-    ephemeral: bool,
-    output_last_message: Option<String>,
-    color: crate::cli::CliColor,
-    tools: Vec<String>,
-    exclude_tools: Vec<String>,
-    no_mcp: bool,
+    pub(super) input_format: InputFormat,
+    pub(super) output_schema: Option<String>,
+    pub(super) image: Vec<String>,
+    pub(super) ephemeral: bool,
+    pub(super) output_last_message: Option<String>,
+    pub(super) color: crate::cli::CliColor,
+    pub(super) tools: Vec<String>,
+    pub(super) exclude_tools: Vec<String>,
+    pub(super) no_mcp: bool,
     /// True for a headless `run` (and `-p`): no person is attached to approve a call or answer
     /// a question. The session is told so (`UNATTENDED_RUN_NOTE`). False for the TUI's turns.
-    unattended: bool,
+    pub(super) unattended: bool,
     /// Hidden `--approval-callback` (issue 558): the run asks the attached caller to approve calls.
-    approval_callback: bool,
+    pub(super) approval_callback: bool,
 }
 
 /// Appended to the system prompt of a headless run. Task-set run on build 94 (2026-11-11):
@@ -85,11 +87,11 @@ pub(crate) enum CliExitCode {
     TimeoutStall,
 }
 
-type CliToolFilters = (Option<String>, Vec<String>, Vec<String>);
+pub(super) type CliToolFilters = (Option<String>, Vec<String>, Vec<String>);
 
 /// Built-in tools that front MCP servers. `--no-mcp` and `--exclude-tools
 /// 'mcp__*'` remove them; `--tools` keeps them unless it names `mcp__` tools.
-const MCP_GATEWAY_TOOLS: [&str; 5] = [
+pub(super) const MCP_GATEWAY_TOOLS: [&str; 5] = [
     "mcp_call",
     "list_mcp_tools",
     "list_mcp_sources",
@@ -99,12 +101,12 @@ const MCP_GATEWAY_TOOLS: [&str; 5] = [
 
 /// Non-matching allowlist entry that keeps a fully-excluded allowlist
 /// non-empty (an empty allowlist would mean "allow everything").
-fn cli_no_tools_sentinel() -> String {
+pub(super) fn cli_no_tools_sentinel() -> String {
     format!("__{}_no_tools__", crate::host_identity::app())
 }
 
 #[cfg(test)] // used only by the #[cfg(test)] tool_delta_tests module (clippy sweep)
-fn resolve_cli_tool_filters(
+pub(super) fn resolve_cli_tool_filters(
     toolset: Option<&str>,
     allowed_tools: Vec<String>,
     disallowed_tools: Vec<String>,
@@ -123,7 +125,7 @@ fn resolve_cli_tool_filters(
 /// too; `--no-mcp` disables MCP. A list whose entries all name nothing known
 /// is a usage error. Qualified `mcp__server__tool` entries are discovered at
 /// runtime, so they pass through verbatim for the MCP manager to match.
-fn resolve_cli_tool_filters_with_mcp(
+pub(super) fn resolve_cli_tool_filters_with_mcp(
     toolset: Option<&str>,
     allowed_tools: Vec<String>,
     disallowed_tools: Vec<String>,
@@ -202,7 +204,9 @@ fn resolve_cli_tool_filters_with_mcp(
 /// removals (the sign is stripped). With no plain name the allowlist stays
 /// empty, which means "the default tool set", so a list of only deltas edits
 /// that set instead of replacing it.
-fn split_cli_tool_deltas(entries: Vec<String>) -> (Vec<String>, Vec<String>, Vec<String>) {
+pub(super) fn split_cli_tool_deltas(
+    entries: Vec<String>,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mut plain = Vec::new();
     let mut added = Vec::new();
     let mut removed = Vec::new();
@@ -221,13 +225,13 @@ fn split_cli_tool_deltas(entries: Vec<String>) -> (Vec<String>, Vec<String>, Vec
 
 /// True for an exclude pattern that covers every MCP tool name (`mcp__*`,
 /// `mcp_*`, `*`), so the MCP gateway tools must go with it.
-fn cli_tool_glob_covers_all_mcp(pattern: &str) -> bool {
+pub(super) fn cli_tool_glob_covers_all_mcp(pattern: &str) -> bool {
     pattern.contains('*')
         && cli_tool_glob_matches(pattern, "mcp__x__y")
         && cli_tool_glob_matches(pattern, "mcp__")
 }
 
-fn expand_cli_tool_globs(
+pub(super) fn expand_cli_tool_globs(
     flag: &str,
     patterns: Vec<String>,
     catalog: &[String],
@@ -280,7 +284,7 @@ fn expand_cli_tool_globs(
     Ok(expanded)
 }
 
-fn cli_tool_glob_matches(pattern: &str, value: &str) -> bool {
+pub(super) fn cli_tool_glob_matches(pattern: &str, value: &str) -> bool {
     // Pi semantics: `*` is the only wildcard; every other character is literal.
     let pattern = pattern.chars().collect::<Vec<_>>();
     let value = value.chars().collect::<Vec<_>>();

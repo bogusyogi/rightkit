@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn mcp_routes() -> Router<DaemonState> {
     let router = Router::new()
         .route("/mcp", get(list_mcp_handler))

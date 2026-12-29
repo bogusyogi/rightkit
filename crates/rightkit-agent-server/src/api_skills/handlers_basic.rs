@@ -1,4 +1,8 @@
-async fn list_skills_handler(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+use super::*;
+
+pub(super) async fn list_skills_handler(
+    State(state): State<DaemonState>,
+) -> Json<serde_json::Value> {
     let skills = discover_skill_items(&state.skill_dirs);
     Json(serde_json::json!({
         "skillDirs": state.skill_dirs.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>(),
@@ -6,7 +10,7 @@ async fn list_skills_handler(State(state): State<DaemonState>) -> Json<serde_jso
     }))
 }
 
-async fn read_skill_handler(
+pub(super) async fn read_skill_handler(
     State(state): State<DaemonState>,
     Path(slug): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -15,7 +19,7 @@ async fn read_skill_handler(
     Ok(Json(skill_with_content_json(&item, &content)))
 }
 
-async fn save_skill_handler(
+pub(super) async fn save_skill_handler(
     State(state): State<DaemonState>,
     Path(slug): Path<String>,
     headers: HeaderMap,
@@ -46,7 +50,7 @@ async fn save_skill_handler(
     Ok((StatusCode::OK, Json(saved)))
 }
 
-async fn delete_skill_handler(
+pub(super) async fn delete_skill_handler(
     State(state): State<DaemonState>,
     Path(slug): Path<String>,
     headers: HeaderMap,
@@ -74,7 +78,7 @@ async fn delete_skill_handler(
     })))
 }
 
-async fn install_skill_handler(
+pub(super) async fn install_skill_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<InstallSkillRequest>,
@@ -98,7 +102,7 @@ async fn install_skill_handler(
     })))
 }
 
-async fn review_skill_provenance_handler(
+pub(super) async fn review_skill_provenance_handler(
     Json(body): Json<SkillProvenanceReviewRequest>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let response = review_skill_provenance(&body.source_url, &body.content);

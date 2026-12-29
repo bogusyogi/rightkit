@@ -1,16 +1,4 @@
-use axum::{
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::Json,
-    routing::{get, post},
-    Router,
-};
-use serde::Deserialize;
-use serde_json::{json, Map, Value};
-
-use crate::api::DaemonState;
-use crate::api_permissions::enforce_trusted_source_authority;
-use rightkit_bot_messaging::RemoteChannelAdapter;
+use super::*;
 
 pub fn remote_routes() -> Router<DaemonState> {
     Router::new()
@@ -36,8 +24,8 @@ pub fn remote_routes() -> Router<DaemonState> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
-struct TelegramUsersQuery {
-    limit: Option<u32>,
+pub(super) struct TelegramUsersQuery {
+    pub(super) limit: Option<u32>,
 }
 
 pub(crate) fn remote_openapi_components() -> Map<String, Value> {

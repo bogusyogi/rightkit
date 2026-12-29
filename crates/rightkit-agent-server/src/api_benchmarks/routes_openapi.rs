@@ -1,15 +1,4 @@
-use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::Json,
-    routing::{get, post},
-    Router,
-};
-use serde::Deserialize;
-use serde_json::{json, Map, Value};
-
-use crate::api::{lock_recover, now_iso, now_millis, DaemonState};
-use crate::api_permissions::enforce_trusted_source_authority;
+use super::*;
 
 pub fn benchmark_routes() -> Router<DaemonState> {
     Router::new()
@@ -281,7 +270,7 @@ pub(crate) fn benchmark_openapi_components() -> Map<String, Value> {
     schemas
 }
 
-fn benchmark_schema_ref(name: &str) -> Value {
+pub(super) fn benchmark_schema_ref(name: &str) -> Value {
     json!({"$ref": format!("#/components/schemas/{name}")})
 }
 

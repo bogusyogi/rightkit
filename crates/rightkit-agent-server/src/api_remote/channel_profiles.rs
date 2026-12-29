@@ -1,4 +1,6 @@
-fn apply_recent_deliveries(
+use super::*;
+
+pub(super) fn apply_recent_deliveries(
     channel: &mut rightkit_bot_messaging::RemoteChannelDescriptor,
     deliveries: &std::collections::BTreeMap<
         String,
@@ -8,7 +10,7 @@ fn apply_recent_deliveries(
     channel.recent_deliveries = deliveries.get(&channel.id).cloned().unwrap_or_default();
 }
 
-fn base_remote_channel_descriptor(
+pub(super) fn base_remote_channel_descriptor(
     state: &DaemonState,
     id: &str,
     sql_telegram_binding_count: Option<usize>,
@@ -53,7 +55,7 @@ fn base_remote_channel_descriptor(
     }
 }
 
-fn apply_profile_request(
+pub(super) fn apply_profile_request(
     channel: &mut rightkit_bot_messaging::RemoteChannelDescriptor,
     body: &RemoteChannelProfileRequest,
 ) {
@@ -79,7 +81,7 @@ fn apply_profile_request(
     }
 }
 
-fn clean_profile_value(value: &Option<String>) -> Option<String> {
+pub(super) fn clean_profile_value(value: &Option<String>) -> Option<String> {
     value
         .as_deref()
         .map(str::trim)
@@ -87,7 +89,7 @@ fn clean_profile_value(value: &Option<String>) -> Option<String> {
         .map(str::to_string)
 }
 
-fn remote_channel_row_from_descriptor(
+pub(super) fn remote_channel_row_from_descriptor(
     channel: &rightkit_bot_messaging::RemoteChannelDescriptor,
     updated_at: String,
 ) -> rightkit_agent_engine_storage::RemoteChannelRow {
@@ -108,7 +110,7 @@ fn remote_channel_row_from_descriptor(
     }
 }
 
-fn apply_stored_channel_profile(
+pub(super) fn apply_stored_channel_profile(
     channel: &mut rightkit_bot_messaging::RemoteChannelDescriptor,
     row: &rightkit_agent_engine_storage::RemoteChannelRow,
 ) {
@@ -128,7 +130,7 @@ fn apply_stored_channel_profile(
         .push("Profile policy is backed by a remote channel SQL override.".to_string());
 }
 
-fn profiles_from_channels(
+pub(super) fn profiles_from_channels(
     channels: &[rightkit_bot_messaging::RemoteChannelDescriptor],
 ) -> Vec<rightkit_bot_messaging::RemoteGatewayProfile> {
     let mut profiles =
@@ -151,7 +153,7 @@ fn profiles_from_channels(
     profiles.into_values().collect()
 }
 
-fn apply_configured_channel_profile(
+pub(super) fn apply_configured_channel_profile(
     channel: &mut rightkit_bot_messaging::RemoteChannelDescriptor,
     config: &rightkit_agent_config::HostConfig,
 ) {

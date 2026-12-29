@@ -1,4 +1,6 @@
-fn live_spec_evidence(
+use super::*;
+
+pub(super) fn live_spec_evidence(
     state: &DaemonState,
     spec: &FeatureSpec,
     tasks: &[FeatureTask],
@@ -79,7 +81,7 @@ fn live_spec_evidence(
     evidence
 }
 
-fn constitution_decision_spec_evidence(
+pub(super) fn constitution_decision_spec_evidence(
     spec: &FeatureSpec,
     tasks: &[FeatureTask],
     decisions: &[ConstitutionDecision],
@@ -114,7 +116,7 @@ fn constitution_decision_spec_evidence(
         .collect()
 }
 
-fn constitution_decision_task_id(
+pub(super) fn constitution_decision_task_id(
     decision: &ConstitutionDecision,
     tasks: &[FeatureTask],
 ) -> Option<String> {

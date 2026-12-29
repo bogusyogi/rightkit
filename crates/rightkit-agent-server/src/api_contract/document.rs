@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn openapi_document(endpoints: &[ApiEndpoint]) -> Value {
     let mut paths = Map::new();
     for endpoint in endpoints {

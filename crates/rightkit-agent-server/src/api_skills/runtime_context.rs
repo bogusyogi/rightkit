@@ -1,5 +1,7 @@
+use super::*;
+
 /// Collapse whitespace to a single line and cap at 240 chars so one skill cannot bloat the catalog.
-fn catalog_one_line(s: &str) -> String {
+pub(super) fn catalog_one_line(s: &str) -> String {
     let mut out = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if out.chars().count() > 240 {
         out = out.chars().take(239).collect();

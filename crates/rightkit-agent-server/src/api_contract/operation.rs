@@ -1,4 +1,6 @@
-fn openapi_operation(endpoint: &ApiEndpoint, openapi_path: &str, method: &str) -> Value {
+use super::*;
+
+pub(super) fn openapi_operation(endpoint: &ApiEndpoint, openapi_path: &str, method: &str) -> Value {
     let mut operation = Map::new();
     operation.insert(
         "operationId".to_string(),
@@ -145,7 +147,7 @@ fn openapi_operation(endpoint: &ApiEndpoint, openapi_path: &str, method: &str) -
     Value::Object(operation)
 }
 
-fn driver_capability_header_parameters(path: &str) -> Vec<Value> {
+pub(super) fn driver_capability_header_parameters(path: &str) -> Vec<Value> {
     let capability = matches!(
         path,
         "/sessions/{id}/driver-capabilities/tools"
@@ -187,7 +189,7 @@ fn driver_capability_header_parameters(path: &str) -> Vec<Value> {
 /// alongside the other per-operation exceptions in this file, against the
 /// same `rightkit_agent_engine_api_platform::openapi` schema the runtime error body is
 /// shaped from.
-fn unavailable_response_schema(method: &str, path: &str) -> Option<Value> {
+pub(super) fn unavailable_response_schema(method: &str, path: &str) -> Option<Value> {
     match (method, path) {
         ("get", "/machine/status") | ("get", "/machine/info") => Some(
             rightkit_agent_engine_api_platform::openapi::machine_status_unavailable_response_schema(
@@ -202,7 +204,7 @@ fn unavailable_response_schema(method: &str, path: &str) -> Option<Value> {
 /// `X-CodeRight-Signature-256`) when that is a valid header token, else the name
 /// [`crate::host_identity::header`] gives with each dash-separated word capitalised. Header names
 /// are matched case-insensitively; this is the spelling the documentation shows.
-fn host_header_title(name: &str) -> String {
+pub(super) fn host_header_title(name: &str) -> String {
     fn capitalised(text: &str) -> String {
         text.split('-')
             .map(|word| {
@@ -227,7 +229,7 @@ fn host_header_title(name: &str) -> String {
     }
 }
 
-fn trigger_delivery_header_parameters(path: &str) -> Vec<Value> {
+pub(super) fn trigger_delivery_header_parameters(path: &str) -> Vec<Value> {
     let (signature, delivery, event) = match path {
         "/triggers/{id}/deliver/github" => (
             "X-Hub-Signature-256".to_string(),

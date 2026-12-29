@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn tool_invocation_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
 

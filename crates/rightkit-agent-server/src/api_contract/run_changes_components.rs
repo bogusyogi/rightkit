@@ -24,6 +24,8 @@
 // add calls to `run_changes_contract_request_schema` /
 // `run_changes_contract_response_schema`.
 
+use super::*;
+
 pub(crate) fn run_changes_contract_components() -> serde_json::Map<String, serde_json::Value> {
     crate::api_run_changes::run_changes_openapi_components()
 }

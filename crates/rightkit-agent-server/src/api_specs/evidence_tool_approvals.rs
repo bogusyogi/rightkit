@@ -1,14 +1,16 @@
+use super::*;
+
 #[derive(Debug, Clone)]
-struct ToolApprovalEvidenceSeed {
-    tool_name: String,
-    args: serde_json::Value,
-    risk_label: String,
-    policy_source: Option<String>,
-    proposed_change_hash: Option<String>,
-    requested_at: String,
+pub(super) struct ToolApprovalEvidenceSeed {
+    pub(super) tool_name: String,
+    pub(super) args: serde_json::Value,
+    pub(super) risk_label: String,
+    pub(super) policy_source: Option<String>,
+    pub(super) proposed_change_hash: Option<String>,
+    pub(super) requested_at: String,
 }
 
-fn tool_approval_spec_evidence(
+pub(super) fn tool_approval_spec_evidence(
     session: &crate::api::LiveSession,
     spec: &FeatureSpec,
     tasks: &[FeatureTask],

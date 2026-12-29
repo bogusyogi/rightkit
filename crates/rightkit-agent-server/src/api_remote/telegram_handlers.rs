@@ -1,4 +1,8 @@
-async fn get_remote_channels_handler(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+use super::*;
+
+pub(super) async fn get_remote_channels_handler(
+    State(state): State<DaemonState>,
+) -> Json<serde_json::Value> {
     let sql_telegram_binding_count = remote_binding_count(&state, "telegram").await;
     let stored_channels = stored_remote_channels(&state).await;
     let recent_deliveries =
@@ -11,17 +15,21 @@ async fn get_remote_channels_handler(State(state): State<DaemonState>) -> Json<s
     ))
 }
 
-async fn get_telegram_status_handler(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_telegram_status_handler(
+    State(state): State<DaemonState>,
+) -> Json<serde_json::Value> {
     let sql_count = telegram_sql_binding_count(&state).await;
     Json(telegram_status_payload(&state, sql_count))
 }
 
-async fn get_telegram_test_handler(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_telegram_test_handler(
+    State(state): State<DaemonState>,
+) -> Json<serde_json::Value> {
     let sql_count = telegram_sql_binding_count(&state).await;
     Json(telegram_test_payload(&state, sql_count))
 }
 
-async fn get_telegram_users_handler(
+pub(super) async fn get_telegram_users_handler(
     Query(query): Query<TelegramUsersQuery>,
 ) -> Json<serde_json::Value> {
     let env_vars = std::env::vars().collect::<std::collections::HashMap<_, _>>();
@@ -60,56 +68,56 @@ async fn get_telegram_users_handler(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
-struct RemoteBindingRequest {
-    channel_id: String,
-    target_key: String,
-    session_id: String,
+pub(super) struct RemoteBindingRequest {
+    pub(super) channel_id: String,
+    pub(super) target_key: String,
+    pub(super) session_id: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
-struct RemoteChannelProfileRequest {
-    profile_id: Option<String>,
-    toolset: Option<String>,
-    delivery_policy: Option<String>,
-    trust: Option<String>,
-    enabled: Option<bool>,
+pub(super) struct RemoteChannelProfileRequest {
+    pub(super) profile_id: Option<String>,
+    pub(super) toolset: Option<String>,
+    pub(super) delivery_policy: Option<String>,
+    pub(super) trust: Option<String>,
+    pub(super) enabled: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
-struct RemoteChannelFanoutRequest {
-    text: String,
-    source: Option<String>,
-    target_key: Option<String>,
-    session_id: Option<String>,
+pub(super) struct RemoteChannelFanoutRequest {
+    pub(super) text: String,
+    pub(super) source: Option<String>,
+    pub(super) target_key: Option<String>,
+    pub(super) session_id: Option<String>,
     #[serde(default, alias = "idempotency_key")]
-    idempotency_key: Option<String>,
+    pub(super) idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
-struct RemoteChannelOutboundTarget {
-    target: String,
+pub(super) struct RemoteChannelOutboundTarget {
+    pub(super) target: String,
     #[serde(default)]
-    allow_private_network: bool,
+    pub(super) allow_private_network: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
-struct RemoteChannelOutboundRequest {
-    text: String,
-    source: Option<String>,
-    delivery_kind: Option<String>,
-    session_id: Option<String>,
-    targets: Vec<RemoteChannelOutboundTarget>,
+pub(super) struct RemoteChannelOutboundRequest {
+    pub(super) text: String,
+    pub(super) source: Option<String>,
+    pub(super) delivery_kind: Option<String>,
+    pub(super) session_id: Option<String>,
+    pub(super) targets: Vec<RemoteChannelOutboundTarget>,
 }
 
-async fn post_remote_binding_handler(
+pub(super) async fn post_remote_binding_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<RemoteBindingRequest>,
@@ -151,7 +159,7 @@ async fn post_remote_binding_handler(
     }
 }
 
-async fn post_remote_channel_profile_handler(
+pub(super) async fn post_remote_channel_profile_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,

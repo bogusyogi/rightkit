@@ -1,3 +1,5 @@
+use super::*;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BenchmarkBody {
@@ -22,19 +24,19 @@ pub struct PromoteBody {
     pub repeats: u32,
 }
 
-fn default_repeats() -> u32 {
+pub(super) fn default_repeats() -> u32 {
     3
 }
 
-const MAX_BENCHMARK_REPEATS: u32 = 10;
+pub(super) const MAX_BENCHMARK_REPEATS: u32 = 10;
 
-fn valid_repeats(repeats: u32) -> bool {
+pub(super) fn valid_repeats(repeats: u32) -> bool {
     (1..=MAX_BENCHMARK_REPEATS).contains(&repeats)
 }
 
 /// Run a role benchmark (k repeats, each verified) and return the report.
 /// Synchronous: benchmarks make several model calls, so this can take a while.
-async fn run_benchmark_handler(
+pub(super) async fn run_benchmark_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<BenchmarkBody>,
@@ -76,7 +78,7 @@ async fn run_benchmark_handler(
 
 /// Run a champion/challenger comparison; on a clear win, persist the promoted
 /// model. Returns the decision.
-async fn run_promotion_handler(
+pub(super) async fn run_promotion_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<PromoteBody>,
@@ -116,20 +118,20 @@ async fn run_promotion_handler(
     Ok(Json(json))
 }
 
-async fn get_benchmarks(
+pub(super) async fn get_benchmarks(
     State(state): State<DaemonState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     Ok(Json(benchmark_history_checked(&state).await?))
 }
 
-async fn get_benchmark_proof(
+pub(super) async fn get_benchmark_proof(
     State(state): State<DaemonState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     Ok(Json(benchmark_proof_checked(&state).await?))
 }
 
 /// A failed read is an error, never an empty history.
-async fn load_benchmark_rows(
+pub(super) async fn load_benchmark_rows(
     state: &DaemonState,
 ) -> Result<Vec<rightkit_agent_engine_storage::BenchmarkRow>, StatusCode> {
     if let Some(storage) = &state.storage {
@@ -280,7 +282,7 @@ pub(crate) fn benchmark_proof_from_rows(
     })
 }
 
-fn ratio(numerator: u32, denominator: u32) -> f64 {
+pub(super) fn ratio(numerator: u32, denominator: u32) -> f64 {
     if denominator == 0 {
         0.0
     } else {

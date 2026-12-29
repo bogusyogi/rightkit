@@ -1,3 +1,5 @@
+use super::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum CompletionShell {
     Bash,
@@ -325,7 +327,7 @@ pub enum ProviderCommand {
 
 /// Every provider id the credential resolver and the `/providers` screen know
 /// (`host_credentials::provider_env_names`, `provider_setup::SCREEN_PROVIDERS`).
-const PROVIDER_IDS: &[&str] = &[
+pub(super) const PROVIDER_IDS: &[&str] = &[
     "anthropic",
     "openai",
     "openrouter",
@@ -340,7 +342,7 @@ const PROVIDER_IDS: &[&str] = &[
     "antigravity",
 ];
 
-fn parse_provider_key_provider(value: &str) -> Result<String, String> {
+pub(super) fn parse_provider_key_provider(value: &str) -> Result<String, String> {
     if PROVIDER_IDS.contains(&value) {
         Ok(value.to_string())
     } else {

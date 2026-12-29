@@ -1,4 +1,6 @@
-fn insert_skill_openapi_governance_components(schemas: &mut Map<String, Value>) {
+use super::*;
+
+pub(super) fn insert_skill_openapi_governance_components(schemas: &mut Map<String, Value>) {
     schemas.insert(
         "SkillBenchmarkVerdict".to_string(),
         json!({

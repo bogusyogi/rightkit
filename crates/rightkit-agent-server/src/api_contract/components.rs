@@ -1,4 +1,6 @@
-fn api_contract_openapi_components() -> Map<String, Value> {
+use super::*;
+
+pub(super) fn api_contract_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
     schemas.insert(
         "ApiEndpoint".to_string(),
@@ -36,7 +38,7 @@ fn api_contract_openapi_components() -> Map<String, Value> {
 
 /// Every `$kind` a `ProtocolEvent` can carry (crates/protocol `protocol_event.rs`; the test below
 /// keeps this list equal to the enum's `serde(rename)` names).
-const PROTOCOL_EVENT_KINDS: [&str; 58] = [
+pub(super) const PROTOCOL_EVENT_KINDS: [&str; 58] = [
     "sessionStarted",
     "sessionTitleUpdated",
     "assistantDelta",
@@ -99,7 +101,7 @@ const PROTOCOL_EVENT_KINDS: [&str; 58] = [
 
 /// The event union one `data:` frame of `GET /sessions/{id}/events` holds. Every event carries
 /// the four envelope fields; the rest depends on `$kind` and is open.
-fn protocol_event_schema() -> Value {
+pub(super) fn protocol_event_schema() -> Value {
     json!({
         "type": "object",
         "description": "One session event. `$kind` names the variant; `seq` is the durable cursor (a live-only projection event has none to replay).",
@@ -128,10 +130,10 @@ fn protocol_event_schema() -> Value {
     })
 }
 
-fn api_contract_response_schema() -> Value {
+pub(super) fn api_contract_response_schema() -> Value {
     json!({"$ref": "#/components/schemas/ApiContractResponse"})
 }
 
-fn openapi_document_response_schema() -> Value {
+pub(super) fn openapi_document_response_schema() -> Value {
     json!({"$ref": "#/components/schemas/OpenApiDocument"})
 }

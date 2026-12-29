@@ -1,3 +1,5 @@
+use super::*;
+
 pub fn render_permissions_command(
     state: &DaemonState,
     args: &[String],
@@ -78,11 +80,11 @@ pub fn render_permissions_command(
     command_ok(output)
 }
 
-fn permission_rule_examples() -> &'static str {
+pub(super) fn permission_rule_examples() -> &'static str {
     "\n\nRule examples:\n- `Bash(git push*)` ask/deny/allow shell commands by command text\n- `FileEdit(src/**)` constrain edit paths\n- `read_file(**/.env*)` protect secret-like reads"
 }
 
-fn command_ok(output: impl Into<String>) -> CommandResult {
+pub(super) fn command_ok(output: impl Into<String>) -> CommandResult {
     CommandResult {
         success: true,
         output: output.into(),
@@ -90,7 +92,7 @@ fn command_ok(output: impl Into<String>) -> CommandResult {
     }
 }
 
-fn command_err(output: impl Into<String>) -> CommandResult {
+pub(super) fn command_err(output: impl Into<String>) -> CommandResult {
     CommandResult {
         success: false,
         output: output.into(),
@@ -116,7 +118,7 @@ pub(crate) fn permissions_command_mode(
 }
 
 /// `None` when `word` is not a mode word (the caller then treats it as a session id).
-fn set_permissions_mode_command(
+pub(super) fn set_permissions_mode_command(
     state: &DaemonState,
     word: &str,
     explicit_session: Option<&String>,

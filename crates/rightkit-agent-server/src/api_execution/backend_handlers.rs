@@ -1,4 +1,6 @@
-async fn list_execution_backends(
+use super::*;
+
+pub(super) async fn list_execution_backends(
     State(state): State<DaemonState>,
     Query(query): Query<BackendRegistryQuery>,
 ) -> Result<Json<rightkit_sandbox::execution::ExecutionBackendRegistry>, ExecutionError> {
@@ -9,7 +11,7 @@ async fn list_execution_backends(
     Ok(Json(registry))
 }
 
-async fn set_execution_backend_default(
+pub(super) async fn set_execution_backend_default(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Query(query): Query<BackendRegistryQuery>,
@@ -42,7 +44,7 @@ async fn set_execution_backend_default(
     Ok(Json(registry))
 }
 
-async fn update_execution_backend(
+pub(super) async fn update_execution_backend(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -98,7 +100,7 @@ async fn update_execution_backend(
     Ok(Json(registry))
 }
 
-async fn save_execution_network_profile(
+pub(super) async fn save_execution_network_profile(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -140,7 +142,7 @@ async fn save_execution_network_profile(
     Ok(Json(registry))
 }
 
-async fn delete_execution_network_profile(
+pub(super) async fn delete_execution_network_profile(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,

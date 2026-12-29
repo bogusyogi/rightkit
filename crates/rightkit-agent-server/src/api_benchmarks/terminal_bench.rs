@@ -1,5 +1,7 @@
+use super::*;
+
 /// Get the internal task pack used for promotion targeting.
-async fn get_terminal_bench_tasks(
+pub(super) async fn get_terminal_bench_tasks(
     State(_state): State<DaemonState>,
 ) -> Json<Vec<serde_json::Value>> {
     use rightkit_agent_orchestration::coding::TbenchCatalog;
@@ -37,7 +39,7 @@ pub struct TerminalBenchRunRequest {
 /// Run an internal task-pack task against a named agent and return a benchmark report.
 /// The handler creates an isolated workspace, invokes the requested agent role,
 /// verifies the resulting files, and records the report in benchmark history.
-async fn run_terminal_bench_handler(
+pub(super) async fn run_terminal_bench_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<TerminalBenchRunRequest>,
@@ -120,7 +122,7 @@ pub(crate) async fn run_terminal_bench_task(
 
     let verified = tokio::time::timeout(
         std::time::Duration::from_secs(VERIFIER_TIMEOUT_SECONDS),
-        super::managed_verification_shell_command(&task.verify_command, &workspace_root),
+        super::super::managed_verification_shell_command(&task.verify_command, &workspace_root),
     )
     .await;
     crate::api_clients::terminate_sessions(state, std::slice::from_ref(&bench_session_id));

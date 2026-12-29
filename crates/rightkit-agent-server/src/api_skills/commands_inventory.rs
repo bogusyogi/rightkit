@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn render_skills_command(skill_dirs: &[PathBuf]) -> String {
     let skills = discover_skill_items(skill_dirs);
     let rows = skills

@@ -405,13 +405,34 @@ async fn list_denials_handler(
     }))
 }
 
-include!("api_health/types.rs");
+pub(crate) use rightkit_agent_engine_api_platform::health::{
+    HealthResponse, ProviderKeyStorageStatus, SandboxSettingsRecord, SaveSandboxSettingsRequest,
+    WorkspaceQuery,
+};
+pub(crate) use rightkit_agent_engine_api_platform::openapi::{
+    diagnostics_bundle_download_response_schema, diagnostics_bundle_response_schema,
+    health_diagnostics_response_schema, health_response_schema, machine_info_response_schema,
+    machine_status_response_schema, readiness_snapshot_response_schema,
+    sandbox_settings_response_schema, save_sandbox_settings_request_schema,
+};
+pub(crate) use rightkit_agent_engine_api_platform::readiness::{
+    ReadinessRow, ReadinessSnapshot, ReadinessVerdict,
+};
 
-include!("api_health/openapi.rs");
+#[path = "api_health/types.rs"]
+mod types;
 
-include!("api_health/sandbox.rs");
+#[path = "api_health/openapi.rs"]
+mod openapi_part;
+pub(crate) use openapi_part::*;
 
-include!("api_health/readiness.rs");
+#[path = "api_health/sandbox.rs"]
+mod sandbox;
+use sandbox::*;
+
+#[path = "api_health/readiness.rs"]
+mod readiness_part;
+pub(crate) use readiness_part::*;
 
 // ── FM-118 machine status/info runtime surface ──────────────────────────────
 // Added inside api_health.rs only. Health, diagnostics, readiness, sandbox,

@@ -1,6 +1,8 @@
+use super::*;
+
 /// `yes`: the global `--yes`, read as auto-approve on a host that sets
 /// `host_options::yes_flag_is_auto_approve` (see `cli::effective_auto_approve`).
-async fn cli_recipe(command: RecipeCommand, yes: bool) -> i32 {
+pub(super) async fn cli_recipe(command: RecipeCommand, yes: bool) -> i32 {
     match command {
         RecipeCommand::List { store, json } => {
             let store_path = cli_recipe_store_path(store.as_deref());
@@ -358,13 +360,16 @@ async fn cli_recipe(command: RecipeCommand, yes: bool) -> i32 {
     }
 }
 
-fn cli_recipe_store_path(store: Option<&str>) -> std::path::PathBuf {
+pub(super) fn cli_recipe_store_path(store: Option<&str>) -> std::path::PathBuf {
     store
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| recipe_store_path(&default_db_path_required()))
 }
 
-fn resolve_cli_recipe_target(target: &str, store: &RecipeStore) -> Result<Recipe, String> {
+pub(super) fn resolve_cli_recipe_target(
+    target: &str,
+    store: &RecipeStore,
+) -> Result<Recipe, String> {
     let path = std::path::PathBuf::from(target);
     if path.exists() {
         return read_recipe_document(&path);
@@ -379,7 +384,7 @@ fn resolve_cli_recipe_target(target: &str, store: &RecipeStore) -> Result<Recipe
         })
 }
 
-fn read_recipe_document(path: &std::path::Path) -> Result<Recipe, String> {
+pub(super) fn read_recipe_document(path: &std::path::Path) -> Result<Recipe, String> {
     let raw = std::fs::read_to_string(path)
         .map_err(|e| format!("failed to read recipe file {}: {e}", path.display()))?;
     match path
@@ -396,7 +401,7 @@ fn read_recipe_document(path: &std::path::Path) -> Result<Recipe, String> {
     }
 }
 
-fn parse_recipe_cli_params(
+pub(super) fn parse_recipe_cli_params(
     params: &[String],
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     let mut out = std::collections::BTreeMap::new();
@@ -413,7 +418,7 @@ fn parse_recipe_cli_params(
     Ok(out)
 }
 
-fn cli_recipe_catalog(
+pub(super) fn cli_recipe_catalog(
     store: &RecipeStore,
     current: Option<&Recipe>,
 ) -> std::collections::BTreeMap<String, Recipe> {
@@ -435,7 +440,7 @@ fn cli_recipe_catalog(
     catalog
 }
 
-fn unix_millis() -> u128 {
+pub(super) fn unix_millis() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())

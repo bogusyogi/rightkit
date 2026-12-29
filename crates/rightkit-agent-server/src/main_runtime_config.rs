@@ -1,3 +1,5 @@
+use super::*;
+
 /// Stable per-user data directory for the daemon DB. NOT the OS temp dir:
 /// temp is (a) shared by every daemon instance — concurrent daemons collide on
 /// one SQLite file and the second fails to open it ("Retry engine"), and (b)
@@ -58,7 +60,7 @@ pub(crate) fn default_db_path_required() -> String {
     })
 }
 
-fn default_db_dir(
+pub(super) fn default_db_dir(
     isolated_root: Option<std::path::PathBuf>,
     user_data: Option<std::path::PathBuf>,
 ) -> Option<std::path::PathBuf> {
@@ -73,14 +75,14 @@ fn default_db_dir(
 
 /// The folder this server's own earlier releases kept the database in: `<data>/RightKit`, a
 /// stored location (the name of a folder on the user's disk), not a product name.
-const SERVER_LEGACY_FOLDER_NAME: &str = "RightKit";
+pub(super) const SERVER_LEGACY_FOLDER_NAME: &str = "RightKit";
 
 /// Names of the folders (under the per-user data directory) that may still hold the database from
 /// before it moved under `Orthic Labs`: the host's own `<data>/<app name>` and this server's
 /// earlier `<data>/RightKit`, each once, the host's own first. The caller looks at a later folder
 /// only while the host's database does not exist yet; a database that would have to move onto an
 /// existing one is refused (the move reports both folders).
-fn legacy_folder_names() -> Vec<&'static str> {
+pub(super) fn legacy_folder_names() -> Vec<&'static str> {
     let mut names = vec![rightkit_agent_config::app_name()];
     if SERVER_LEGACY_FOLDER_NAME != rightkit_agent_config::app_name() {
         names.push(SERVER_LEGACY_FOLDER_NAME);
@@ -89,13 +91,13 @@ fn legacy_folder_names() -> Vec<&'static str> {
 }
 
 /// File name of the database inside its folder: `<app>.db`.
-fn db_file_name() -> String {
+pub(super) fn db_file_name() -> String {
     format!("{}.db", crate::host_identity::app())
 }
 
 /// Files of the old folder that move with the database, besides the database and its sidecars (the
 /// D4 list): the stores that derive their path from the PARENT of the database path.
-const LEGACY_MOVE_FILES: &[&str] = &[
+pub(super) const LEGACY_MOVE_FILES: &[&str] = &[
     "recipes.json",
     "feature-specs.json",
     "skillopt-runs.json",
@@ -104,7 +106,7 @@ const LEGACY_MOVE_FILES: &[&str] = &[
     "github-app-state.json",
 ];
 /// Directory of the old folder that moves with the database (raw trigger artifacts).
-const LEGACY_MOVE_DIR: &str = "workflow-trigger-artifacts";
+pub(super) const LEGACY_MOVE_DIR: &str = "workflow-trigger-artifacts";
 
 /// REMOVE THIS CODE in the release after the first one that ships it (D4, one release only). It is not a compatibility reader.
 ///
@@ -112,7 +114,7 @@ const LEGACY_MOVE_DIR: &str = "workflow-trigger-artifacts";
 /// volume). Nothing else is moved: on Windows the old folder is the install directory. An absent or
 /// database-less old folder is Ok and never read again. Any problem returns Err and moves nothing
 /// (or undoes what it moved); the app then refuses to start rather than pick a database.
-fn move_legacy_database_folder(
+pub(super) fn move_legacy_database_folder(
     old_dir: &std::path::Path,
     new_dir: &std::path::Path,
 ) -> Result<(), String> {
@@ -249,7 +251,7 @@ fn move_legacy_database_folder(
 }
 
 /// Atomic state-file write (`rightkit-fs`: temp file, flush, rename; parents created).
-fn write_state_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_state_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     rightkit_fs::atomic_write_with(
         path,
         rightkit_fs::AtomicOptions {
@@ -261,7 +263,7 @@ fn write_state_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
     .map_err(|e| e.to_string())
 }
 
-fn user_data_dir() -> Option<std::path::PathBuf> {
+pub(super) fn user_data_dir() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "windows")]
     {
         std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)
@@ -285,7 +287,7 @@ fn user_data_dir() -> Option<std::path::PathBuf> {
     }
 }
 
-fn runtime_middleware_store_path(db_path: &str) -> std::path::PathBuf {
+pub(super) fn runtime_middleware_store_path(db_path: &str) -> std::path::PathBuf {
     let db_path = std::path::PathBuf::from(db_path);
     db_path
         .parent()
@@ -293,7 +295,7 @@ fn runtime_middleware_store_path(db_path: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("runtime-middleware.json"))
 }
 
-fn recipe_store_path(db_path: &str) -> std::path::PathBuf {
+pub(super) fn recipe_store_path(db_path: &str) -> std::path::PathBuf {
     let db_path = std::path::PathBuf::from(db_path);
     db_path
         .parent()
@@ -301,7 +303,7 @@ fn recipe_store_path(db_path: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("recipes.json"))
 }
 
-fn skillopt_store_path(db_path: &str) -> std::path::PathBuf {
+pub(super) fn skillopt_store_path(db_path: &str) -> std::path::PathBuf {
     let db_path = std::path::PathBuf::from(db_path);
     db_path
         .parent()
@@ -309,7 +311,7 @@ fn skillopt_store_path(db_path: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("skillopt-runs.json"))
 }
 
-fn spec_store_path(db_path: &str) -> std::path::PathBuf {
+pub(super) fn spec_store_path(db_path: &str) -> std::path::PathBuf {
     let db_path = std::path::PathBuf::from(db_path);
     db_path
         .parent()
@@ -341,7 +343,7 @@ pub(crate) fn load_model_selection_effort() -> Option<String> {
     parse_selection_effort(&value)
 }
 
-fn parse_selection_effort(value: &serde_json::Value) -> Option<String> {
+pub(super) fn parse_selection_effort(value: &serde_json::Value) -> Option<String> {
     let effort = value.get("effort")?.as_str()?.trim().to_ascii_lowercase();
     matches!(effort.as_str(), "low" | "medium" | "high").then_some(effort)
 }
@@ -379,7 +381,7 @@ pub(crate) fn launch_effort() -> Option<String> {
 /// Per-provider model visibility the `/providers` picker toggles: which
 /// catalog models `/model` hides. Shares the `~/.{app}/state` directory
 /// with `model-selection.json`.
-fn model_visibility_path() -> Option<std::path::PathBuf> {
+pub(super) fn model_visibility_path() -> Option<std::path::PathBuf> {
     model_selection_path()
         .and_then(|path| path.parent().map(|dir| dir.join("model-visibility.json")))
 }
@@ -387,7 +389,9 @@ fn model_visibility_path() -> Option<std::path::PathBuf> {
 /// Parse the `{ "<provider>": { "hidden": [...] } }` file body into the
 /// visibility map. Malformed or partial bodies degrade to "nothing
 /// hidden" row by row rather than failing the whole file.
-fn parse_model_visibility(body: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+pub(super) fn parse_model_visibility(
+    body: &str,
+) -> std::collections::BTreeMap<String, Vec<String>> {
     let mut map = std::collections::BTreeMap::new();
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
         return map;
@@ -416,7 +420,9 @@ fn parse_model_visibility(body: &str) -> std::collections::BTreeMap<String, Vec<
 /// Render the visibility map in the `{ "<provider>": { "hidden": [...] } }`
 /// shape. Providers with an empty hidden list are omitted so the file
 /// stays meaningful to read; ids are sorted for a stable file.
-fn render_model_visibility(map: &std::collections::BTreeMap<String, Vec<String>>) -> String {
+pub(super) fn render_model_visibility(
+    map: &std::collections::BTreeMap<String, Vec<String>>,
+) -> String {
     let mut object = serde_json::Map::new();
     for (provider, hidden) in map {
         if hidden.is_empty() {
@@ -440,7 +446,7 @@ pub(crate) fn load_model_visibility() -> std::collections::BTreeMap<String, Vec<
     load_model_visibility_at(&path)
 }
 
-fn load_model_visibility_at(
+pub(super) fn load_model_visibility_at(
     path: &std::path::Path,
 ) -> std::collections::BTreeMap<String, Vec<String>> {
     let Ok(text) = std::fs::read_to_string(path) else {
@@ -451,7 +457,7 @@ fn load_model_visibility_at(
 
 /// Write the whole visibility map. The file is rewritten per toggle —
 /// the map is a handful of rows.
-fn save_model_visibility_at(
+pub(super) fn save_model_visibility_at(
     path: &std::path::Path,
     map: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Result<(), String> {
@@ -466,7 +472,7 @@ pub(crate) fn set_model_hidden(provider: &str, model: &str, hidden: bool) -> Res
     set_model_hidden_at(&path, provider, model, hidden)
 }
 
-fn set_model_hidden_at(
+pub(super) fn set_model_hidden_at(
     path: &std::path::Path,
     provider: &str,
     model: &str,
@@ -502,7 +508,10 @@ pub(crate) fn engine_route_provider(
 ) -> Option<String> {
     let requested_model = requested_model.map(str::trim).unwrap_or_default();
     let (provider, model) = match requested_provider.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(provider) => (provider, requested_model.rsplit("::").next().unwrap_or_default()),
+        Some(provider) => (
+            provider,
+            requested_model.rsplit("::").next().unwrap_or_default(),
+        ),
         None => {
             let (provider, model) = requested_model.split_once("::")?;
             let known = config.provider_routes.contains_key(provider)
@@ -596,9 +605,9 @@ pub(crate) fn resolve_engine_config(
     })
 }
 
-const DEFAULT_HOSTED_PROVIDER_PRIORITY: &[&str] = &["openrouter"];
+pub(super) const DEFAULT_HOSTED_PROVIDER_PRIORITY: &[&str] = &["openrouter"];
 
-fn select_keyed_catalog_provider<'a, I, F>(
+pub(super) fn select_keyed_catalog_provider<'a, I, F>(
     provider_ids: I,
     mut load_key: F,
 ) -> Option<(&'static rightkit_llm::agent_providers::ProviderInfo, String)>
@@ -624,7 +633,7 @@ where
 /// provider with a stored key, then the hosted default. Callers that only
 /// need a provider *id* (not a full engine config) — such as the bare
 /// interactive REPL — use this instead of hardcoding one.
-fn resolve_default_provider_id(config: &rightkit_agent_config::HostConfig) -> String {
+pub(super) fn resolve_default_provider_id(config: &rightkit_agent_config::HostConfig) -> String {
     let default_model = config.model.default_model.trim();
     if !default_model.is_empty() {
         if let Some((provider_id, _)) = config
@@ -652,7 +661,7 @@ fn resolve_default_provider_id(config: &rightkit_agent_config::HostConfig) -> St
 /// distinction (the bare interactive session, after onboarding) use this
 /// instead of `resolve_default_provider_id`, whose fallback return value
 /// stays unchanged for its own existing callers.
-fn resolve_default_provider_id_checked(
+pub(super) fn resolve_default_provider_id_checked(
     config: &rightkit_agent_config::HostConfig,
 ) -> Option<String> {
     let default_model = config.model.default_model.trim();
@@ -702,7 +711,7 @@ pub(crate) fn default_route_auth(
     Some((provider_id.clone(), auth))
 }
 
-fn engine_config_from_configured_route(
+pub(super) fn engine_config_from_configured_route(
     provider_id: &str,
     route: &rightkit_agent_config::ProviderRouteConfig,
     requested_model: Option<&str>,
@@ -839,7 +848,7 @@ pub(crate) enum SavedKeyBinding {
 }
 
 /// API origins of the credential ids the host store knows that the provider registry does not.
-fn non_registry_credential_origin(provider_id: &str) -> Option<&'static str> {
+pub(super) fn non_registry_credential_origin(provider_id: &str) -> Option<&'static str> {
     match provider_id {
         "anthropic" => Some("https://api.anthropic.com"),
         "google" => Some("https://generativelanguage.googleapis.com"),
@@ -1020,7 +1029,7 @@ mod route_key_host_binding_tests {
 /// with no store from `load_api_key`'s environment and `.env` sources. No
 /// environment variable is read for it (a caller can set any variable, and the
 /// child environment is visible to every tool the run starts).
-fn configured_route_api_key<SavedLookup>(
+pub(super) fn configured_route_api_key<SavedLookup>(
     provider_id: &str,
     mut saved_lookup: SavedLookup,
 ) -> Option<String>
@@ -1042,7 +1051,9 @@ where
 /// required credential that is absent) are never offered. Credential
 /// resolution uses the existing credential resolver. Native OpenAI routes
 /// remain owned by the broker's account catalog. Sorted for stable order.
-fn configured_catalog_routes(config: &rightkit_agent_config::HostConfig) -> Vec<(String, String)> {
+pub(super) fn configured_catalog_routes(
+    config: &rightkit_agent_config::HostConfig,
+) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = config
         .provider_routes
         .iter()
@@ -1153,7 +1164,7 @@ pub(crate) fn compose_cli_system_prompt(
     }
 }
 
-fn resolve_prompt_text(
+pub(super) fn resolve_prompt_text(
     inline_label: &str,
     inline: Option<String>,
     file_label: &str,

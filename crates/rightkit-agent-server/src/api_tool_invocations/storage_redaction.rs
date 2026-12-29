@@ -1,4 +1,6 @@
-async fn storage_records_for_session(
+use super::*;
+
+pub(super) async fn storage_records_for_session(
     state: &DaemonState,
     session_id: &str,
 ) -> Option<Vec<ToolInvocationRecord>> {
@@ -16,7 +18,7 @@ async fn storage_records_for_session(
     .flatten()
 }
 
-async fn storage_record_by_id(
+pub(super) async fn storage_record_by_id(
     state: &DaemonState,
     invocation_id: &str,
 ) -> Option<ToolInvocationRecord> {
@@ -35,7 +37,7 @@ async fn storage_record_by_id(
     .flatten()
 }
 
-async fn storage_events_by_invocation(
+pub(super) async fn storage_events_by_invocation(
     state: &DaemonState,
     invocation_id: &str,
 ) -> Option<Vec<ToolInvocationEventRow>> {
@@ -53,7 +55,7 @@ async fn storage_events_by_invocation(
     .flatten()
 }
 
-fn storage_row_from_builder(
+pub(super) fn storage_row_from_builder(
     builder: InvocationBuilder,
     lifecycle_state: &str,
     updated_at: &str,
@@ -79,7 +81,7 @@ fn storage_row_from_builder(
     }
 }
 
-fn storage_event_row(
+pub(super) fn storage_event_row(
     session_id: &str,
     invocation_id: &str,
     seq: i64,
@@ -101,12 +103,12 @@ fn storage_event_row(
 /// token copied into a command string, an error text or a result summary never reaches the
 /// database or an export (rule 32, D10). Keys named like secrets are redacted separately by
 /// `redact_json`.
-fn redact_stored_json(value: &Value) -> String {
+pub(super) fn redact_stored_json(value: &Value) -> String {
     let raw = serde_json::to_string(value).unwrap_or_else(|_| "null".to_string());
     rightkit_agent_engine_protocol::secret_scan::redact_json_payload(&raw).into_owned()
 }
 
-fn record_from_storage_row(
+pub(super) fn record_from_storage_row(
     row: rightkit_agent_engine_storage::ToolInvocationStoreRow,
 ) -> ToolInvocationRecord {
     ToolInvocationRecord {
@@ -129,7 +131,7 @@ fn record_from_storage_row(
     }
 }
 
-fn event_from_storage_row(
+pub(super) fn event_from_storage_row(
     row: rightkit_agent_engine_storage::ToolInvocationEventStoreRow,
 ) -> ToolInvocationEventRow {
     ToolInvocationEventRow {
@@ -143,7 +145,7 @@ fn event_from_storage_row(
     }
 }
 
-fn tool_schema_versions(state: &DaemonState) -> HashMap<String, String> {
+pub(super) fn tool_schema_versions(state: &DaemonState) -> HashMap<String, String> {
     let mut registry = ToolRegistry::build_default_with_plugins(state.plugin_dir.clone());
     crate::host_options::apply_tool_registry_controls(&mut registry);
     registry
@@ -159,7 +161,7 @@ fn tool_schema_versions(state: &DaemonState) -> HashMap<String, String> {
         .collect()
 }
 
-fn invocation_event_row(
+pub(super) fn invocation_event_row(
     session_id: &str,
     invocation_id: &str,
     seq: i64,
@@ -177,7 +179,7 @@ fn invocation_event_row(
     }
 }
 
-fn redacted_tool_call(call: &ToolCall) -> Value {
+pub(super) fn redacted_tool_call(call: &ToolCall) -> Value {
     let args = serde_json::from_str::<Value>(&call.arguments_json).unwrap_or(Value::Null);
     serde_json::json!({
         "id": call.id,
@@ -186,7 +188,7 @@ fn redacted_tool_call(call: &ToolCall) -> Value {
     })
 }
 
-fn redact_json(value: Value) -> Value {
+pub(super) fn redact_json(value: Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.into_iter()
@@ -211,7 +213,7 @@ fn redact_json(value: Value) -> Value {
     }
 }
 
-fn output_hash(
+pub(super) fn output_hash(
     summary: &str,
     output: Option<&rightkit_agent_engine_protocol::OutputRef>,
 ) -> String {
@@ -224,7 +226,7 @@ fn output_hash(
     )
 }
 
-fn error_class(summary: &str) -> String {
+pub(super) fn error_class(summary: &str) -> String {
     let lower = summary.to_ascii_lowercase();
     if lower.contains("permission denied") {
         "permission_denied"
@@ -246,7 +248,7 @@ fn error_class(summary: &str) -> String {
     .to_string()
 }
 
-fn infer_turn_id(invocation_id: &str) -> String {
+pub(super) fn infer_turn_id(invocation_id: &str) -> String {
     invocation_id
         .split_once(':')
         .map(|(turn, _)| turn.to_string())

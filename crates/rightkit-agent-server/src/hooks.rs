@@ -26,7 +26,14 @@ use std::time::Duration;
 use axum::{response::Json, routing::get, Router};
 use serde_json::{json, Map, Value};
 
-include!("hooks_management.rs");
+use axum::routing::post;
+use rightkit_hooks::agent_hooks::{HookDryRunReport, HookOutcome};
+use serde::Deserialize;
+use std::sync::OnceLock;
+
+#[path = "hooks_management.rs"]
+mod hooks_management;
+pub(crate) use hooks_management::*;
 
 /// The hooks a daemon-side runner serves, identified, plus its shared services.
 #[derive(Clone, Default)]

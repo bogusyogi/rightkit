@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) async fn command_spec(
     state: &DaemonState,
     args: &[String],
@@ -57,7 +59,7 @@ pub(crate) async fn command_spec(
     }
 }
 
-fn command_spec_list(state: &DaemonState, args: &[String]) -> CommandResult {
+pub(super) fn command_spec_list(state: &DaemonState, args: &[String]) -> CommandResult {
     let (workspace, _) = command_spec_workspace_and_rest(args);
     let mut specs = lock_recover(&state.specs, "state.specs").list_specs(workspace.as_deref());
     specs.sort_by(|a, b| a.id.cmp(&b.id));

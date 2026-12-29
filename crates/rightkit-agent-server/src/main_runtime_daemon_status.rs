@@ -1,16 +1,18 @@
 // ── `{app} status|stop|ps|agents|resume|fork` ────────────────────────────
 
+use super::*;
+
 /// R12: every `--json` output carries `schema_version`.
-fn status_schema_version() -> String {
+pub(super) fn status_schema_version() -> String {
     crate::host_identity::schema("cli.status.v1")
 }
 
 /// R26 (inbox ruling R41): the async inbox lives in daemon memory, so the status says what a
 /// daemon exit costs. Pending inbox items never keep a daemon resident.
-const INBOX_NOTE: &str =
+pub(super) const INBOX_NOTE: &str =
     "Pending inbox messages are held in memory and are lost when the daemon exits.";
 
-async fn daemon_status() -> i32 {
+pub(super) async fn daemon_status() -> i32 {
     let resolution = resolve_daemon_state(true);
     let (base_url, token) = match resolution {
         DaemonResolution::Resolved(resolved) => resolved,
@@ -104,7 +106,7 @@ async fn daemon_status() -> i32 {
 
 /// DL-014: `{app} stop`. Routes directly through the shared `authority()`
 /// singleton's `Stop` command; no independent stop path is implemented here.
-async fn daemon_stop(force: bool, db: Option<String>) -> i32 {
+pub(super) async fn daemon_stop(force: bool, db: Option<String>) -> i32 {
     use rightkit_agent_daemon::lifecycle::LifecycleCommand;
 
     if let Some(db) = db.filter(|db| {
@@ -142,7 +144,7 @@ async fn daemon_stop(force: bool, db: Option<String>) -> i32 {
 
 /// Status probes verify the complete session projection for upgrade safety;
 /// persisted history can exceed a liveness probe's 500 ms budget.
-fn daemon_status_client(base_url: &str) -> Result<rightkit_http::AsyncClient, String> {
+pub(super) fn daemon_status_client(base_url: &str) -> Result<rightkit_http::AsyncClient, String> {
     rightkit_agent_daemon::http_client::daemon_client_probe(
         base_url,
         std::time::Duration::from_millis(300),
@@ -150,7 +152,7 @@ fn daemon_status_client(base_url: &str) -> Result<rightkit_http::AsyncClient, St
     )
 }
 
-fn status_running_json(
+pub(super) fn status_running_json(
     base_url: &str,
     health: serde_json::Value,
     sessions: serde_json::Value,
@@ -168,7 +170,7 @@ fn status_running_json(
     })
 }
 
-fn status_unreachable_json(base_url: &str, error: &str) -> serde_json::Value {
+pub(super) fn status_unreachable_json(base_url: &str, error: &str) -> serde_json::Value {
     serde_json::json!({
         "schema_version": status_schema_version(),
         "running": false,
@@ -178,7 +180,7 @@ fn status_unreachable_json(base_url: &str, error: &str) -> serde_json::Value {
     })
 }
 
-fn status_degraded_json(base_url: &str, error: &str) -> serde_json::Value {
+pub(super) fn status_degraded_json(base_url: &str, error: &str) -> serde_json::Value {
     serde_json::json!({
         "schema_version": status_schema_version(),
         "running": true,
@@ -188,7 +190,7 @@ fn status_degraded_json(base_url: &str, error: &str) -> serde_json::Value {
     })
 }
 
-fn status_stopped_json() -> serde_json::Value {
+pub(super) fn status_stopped_json() -> serde_json::Value {
     serde_json::json!({
         "schema_version": status_schema_version(),
         "running": false,
@@ -196,7 +198,7 @@ fn status_stopped_json() -> serde_json::Value {
     })
 }
 
-fn daemon_machine_status_from_health(health: &serde_json::Value) -> DaemonMachineStatus {
+pub(super) fn daemon_machine_status_from_health(health: &serde_json::Value) -> DaemonMachineStatus {
     if health.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         DaemonMachineStatus::Healthy
     } else {
@@ -204,11 +206,16 @@ fn daemon_machine_status_from_health(health: &serde_json::Value) -> DaemonMachin
     }
 }
 
-async fn daemon_ps(json: bool) -> i32 {
+pub(super) async fn daemon_ps(json: bool) -> i32 {
     daemon_session_list(None, None, json).await
 }
 
-async fn daemon_agents(session_id: Option<&str>, json: bool, all: bool, cwd: bool) -> i32 {
+pub(super) async fn daemon_agents(
+    session_id: Option<&str>,
+    json: bool,
+    all: bool,
+    cwd: bool,
+) -> i32 {
     if let Some(session_id) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
         return daemon_get_pretty_json(
             &format!("/sessions/{}/agents", url_encode_component(session_id)),
@@ -255,7 +262,7 @@ async fn daemon_agents(session_id: Option<&str>, json: bool, all: bool, cwd: boo
     0
 }
 
-async fn daemon_resume(
+pub(super) async fn daemon_resume(
     session_id: Option<&str>,
     last: bool,
     all: bool,
@@ -290,7 +297,7 @@ async fn daemon_resume(
     daemon_attach(&id).await
 }
 
-async fn daemon_fork(
+pub(super) async fn daemon_fork(
     session_id: Option<&str>,
     last: bool,
     all: bool,
@@ -342,7 +349,7 @@ async fn daemon_fork(
     .await
 }
 
-fn select_last_resume_session_id(
+pub(super) fn select_last_resume_session_id(
     rows: &[serde_json::Value],
     all: bool,
     cwd_path: Option<&str>,
@@ -377,7 +384,7 @@ fn select_last_resume_session_id(
         .map(|(_, _, id)| id)
 }
 
-fn filter_agent_session_rows(
+pub(super) fn filter_agent_session_rows(
     rows: Vec<serde_json::Value>,
     all: bool,
     cwd: bool,

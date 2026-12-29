@@ -1,3 +1,5 @@
+use super::*;
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NofileDiagnostic {
@@ -15,7 +17,7 @@ pub(crate) fn target_nofile_soft(current_soft: u64, hard: u64) -> u64 {
 }
 
 #[cfg(unix)]
-fn raise_nofile_with<Read, Set>(mut read: Read, mut set: Set) -> NofileDiagnostic
+pub(super) fn raise_nofile_with<Read, Set>(mut read: Read, mut set: Set) -> NofileDiagnostic
 where
     Read: FnMut() -> Result<(u64, u64), String>,
     Set: FnMut(u64, u64) -> Result<(), String>,
@@ -53,7 +55,7 @@ where
 }
 
 #[cfg(unix)]
-fn nofile_read_failure(error: String) -> NofileDiagnostic {
+pub(super) fn nofile_read_failure(error: String) -> NofileDiagnostic {
     NofileDiagnostic {
         supported: cfg!(unix),
         current_soft: None,
@@ -65,7 +67,7 @@ fn nofile_read_failure(error: String) -> NofileDiagnostic {
 }
 
 #[cfg(unix)]
-fn nofile_result(
+pub(super) fn nofile_result(
     current: u64,
     hard: u64,
     target: u64,
@@ -136,7 +138,7 @@ pub(crate) fn file_descriptor_error(error: &std::io::Error) -> String {
     error.to_string()
 }
 
-async fn cli_diagnostics(command: DiagnosticsCommand) -> i32 {
+pub(super) async fn cli_diagnostics(command: DiagnosticsCommand) -> i32 {
     match command {
         DiagnosticsCommand::Watch {
             once,
@@ -147,7 +149,7 @@ async fn cli_diagnostics(command: DiagnosticsCommand) -> i32 {
     }
 }
 
-async fn daemon_diagnostics_watch(once: bool, interval_ms: u64, json: bool) -> i32 {
+pub(super) async fn daemon_diagnostics_watch(once: bool, interval_ms: u64, json: bool) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(connection) => connection,
         None => {
@@ -185,7 +187,7 @@ async fn daemon_diagnostics_watch(once: bool, interval_ms: u64, json: bool) -> i
     }
 }
 
-async fn diagnostics_watch_sample(
+pub(super) async fn diagnostics_watch_sample(
     client: &rightkit_http::AsyncClient,
     base_url: &str,
     token: &str,
@@ -231,17 +233,17 @@ async fn diagnostics_watch_sample(
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DaemonDiagnosticsBundleSummary {
-    bundle_id: String,
+pub(super) struct DaemonDiagnosticsBundleSummary {
+    pub(super) bundle_id: String,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DaemonDiagnosticsBundleDownload {
-    content_base64: String,
+pub(super) struct DaemonDiagnosticsBundleDownload {
+    pub(super) content_base64: String,
 }
 
-async fn daemon_diagnostics_bundle(output: &str) -> i32 {
+pub(super) async fn daemon_diagnostics_bundle(output: &str) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {

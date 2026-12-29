@@ -138,7 +138,6 @@ mod guest_shares;
 mod harness_radar_feed;
 mod hooks;
 pub mod host_identity;
-pub use rightkit_agent_server_contract::host_options;
 pub use api_notifications::{
     push_session_event, set_push_gateway, set_push_notifications, PushEventKind, PushGateway,
     PushNotification,
@@ -151,6 +150,7 @@ pub use api_sessions::delegation::set_delegation;
 pub use auth::{set_strict_owner_auth, strict_owner_auth};
 pub use host_identity::{HarnessRadarData, HostIdentity};
 pub use license::scrub_inherited_licence_env;
+pub use rightkit_agent_server_contract::host_options;
 mod inference_runtime;
 mod inline_host_init;
 mod inline_shell_runner;

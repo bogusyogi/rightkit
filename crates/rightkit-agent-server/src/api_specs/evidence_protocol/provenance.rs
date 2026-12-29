@@ -1,16 +1,18 @@
-struct ProtocolProvenanceEvidence {
-    seq: i64,
-    created_at: String,
-    path: String,
-    kind: String,
-    producer: String,
-    shippable: bool,
-    verdict_passed: Option<bool>,
-    verdict_summary: String,
-    payload: serde_json::Value,
+use super::*;
+
+pub(in super::super) struct ProtocolProvenanceEvidence {
+    pub(in super::super) seq: i64,
+    pub(in super::super) created_at: String,
+    pub(in super::super) path: String,
+    pub(in super::super) kind: String,
+    pub(in super::super) producer: String,
+    pub(in super::super) shippable: bool,
+    pub(in super::super) verdict_passed: Option<bool>,
+    pub(in super::super) verdict_summary: String,
+    pub(in super::super) payload: serde_json::Value,
 }
 
-fn session_protocol_provenance_spec_evidence(
+pub(in super::super) fn session_protocol_provenance_spec_evidence(
     session: &crate::api::LiveSession,
     session_bound_to_spec: bool,
 ) -> Vec<SpecEvidence> {

@@ -1,19 +1,23 @@
-async fn get_settings(
+use super::*;
+
+pub(super) async fn get_settings(
     State(state): State<DaemonState>,
     Query(q): Query<WorkspaceQuery>,
 ) -> Json<serde_json::Value> {
     Json(settings_response(&state, &q))
 }
 
-async fn get_config_status(Query(q): Query<WorkspaceQuery>) -> Json<ConfigStatus> {
+pub(super) async fn get_config_status(Query(q): Query<WorkspaceQuery>) -> Json<ConfigStatus> {
     Json(config_status(&q))
 }
 
-fn inference_error(code: &'static str, status: StatusCode) -> (StatusCode, Json<Value>) {
+pub(super) fn inference_error(code: &'static str, status: StatusCode) -> (StatusCode, Json<Value>) {
     (status, Json(json!({"code": code, "detail": code})))
 }
 
-fn direct_row_wire(row: &rightkit_agent_engine_storage::DirectInferenceConnectionRow) -> Value {
+pub(super) fn direct_row_wire(
+    row: &rightkit_agent_engine_storage::DirectInferenceConnectionRow,
+) -> Value {
     json!({
         "id": row.id, "name": row.name, "protocol": row.protocol,
         "normalizedBaseUrl": row.base_url, "authKind": row.auth_kind,
@@ -25,7 +29,7 @@ fn direct_row_wire(row: &rightkit_agent_engine_storage::DirectInferenceConnectio
     })
 }
 
-fn direct_connection_from_row(
+pub(super) fn direct_connection_from_row(
     row: &rightkit_agent_engine_storage::DirectInferenceConnectionRow,
 ) -> Result<crate::inference_runtime::DirectConnection, &'static str> {
     Ok(crate::inference_runtime::DirectConnection {
@@ -50,7 +54,7 @@ fn direct_connection_from_row(
     })
 }
 
-async fn probe_direct_connection(
+pub(super) async fn probe_direct_connection(
     row: &rightkit_agent_engine_storage::DirectInferenceConnectionRow,
 ) -> Result<Value, (StatusCode, Json<Value>)> {
     let connection = direct_connection_from_row(row)
@@ -90,17 +94,17 @@ async fn probe_direct_connection(
 }
 
 #[derive(Clone)]
-enum CachedDirectCatalog {
+pub(super) enum CachedDirectCatalog {
     Ready(Value),
     Failed(StatusCode, Value),
 }
 
-struct DirectCatalogCacheEntry {
-    expires_at: std::time::Instant,
-    result: CachedDirectCatalog,
+pub(super) struct DirectCatalogCacheEntry {
+    pub(super) expires_at: std::time::Instant,
+    pub(super) result: CachedDirectCatalog,
 }
 
-fn direct_catalog_cache_key(
+pub(super) fn direct_catalog_cache_key(
     id: &str,
     configuration_revision: u64,
     credential_revision: u64,
@@ -108,11 +112,11 @@ fn direct_catalog_cache_key(
     format!("direct:{id}:{configuration_revision}:{credential_revision}")
 }
 
-fn catalog_cache_ttl(ready: bool) -> std::time::Duration {
+pub(super) fn catalog_cache_ttl(ready: bool) -> std::time::Duration {
     std::time::Duration::from_secs(if ready { 30 } else { 2 })
 }
 
-async fn cached_direct_catalog(
+pub(super) async fn cached_direct_catalog(
     row: &rightkit_agent_engine_storage::DirectInferenceConnectionRow,
 ) -> Result<Value, (StatusCode, Json<Value>)> {
     static CACHE: std::sync::OnceLock<
@@ -158,11 +162,11 @@ async fn cached_direct_catalog(
     result
 }
 
-fn direct_uuid() -> String {
+pub(super) fn direct_uuid() -> String {
     rightkit_agent_engine_protocol::uuid_v7()
 }
 
-fn direct_row_from_save(
+pub(super) fn direct_row_from_save(
     id: String,
     body: SaveDirectInferenceConnection,
     existing: Option<&rightkit_agent_engine_storage::DirectInferenceConnectionRow>,
@@ -230,7 +234,7 @@ fn direct_row_from_save(
     Ok(row)
 }
 
-async fn list_inference_connections(
+pub(super) async fn list_inference_connections(
     State(state): State<DaemonState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let storage = state
@@ -248,7 +252,7 @@ async fn list_inference_connections(
     ))
 }
 
-async fn create_direct_connection(
+pub(super) async fn create_direct_connection(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<SaveDirectInferenceConnection>,
@@ -274,7 +278,7 @@ async fn create_direct_connection(
     Ok(Json(direct_row_wire(&row)))
 }
 
-async fn update_direct_connection(
+pub(super) async fn update_direct_connection(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -321,7 +325,7 @@ async fn update_direct_connection(
     Ok(Json(direct_row_wire(&row)))
 }
 
-async fn delete_direct_connection(
+pub(super) async fn delete_direct_connection(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -351,7 +355,7 @@ async fn delete_direct_connection(
     Ok(Json(json!({"deleted": true, "id": id})))
 }
 
-async fn put_direct_connection_secret(
+pub(super) async fn put_direct_connection_secret(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -392,7 +396,7 @@ async fn put_direct_connection_secret(
     ))
 }
 
-async fn delete_direct_connection_secret(
+pub(super) async fn delete_direct_connection_secret(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -428,7 +432,7 @@ async fn delete_direct_connection_secret(
     ))
 }
 
-async fn probe_inference_connection(
+pub(super) async fn probe_inference_connection(
     State(state): State<DaemonState>,
     Path((authority, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -457,7 +461,7 @@ async fn probe_inference_connection(
         )),
     }
 }
-async fn get_inference_catalog(State(state): State<DaemonState>) -> Json<Value> {
+pub(super) async fn get_inference_catalog(State(state): State<DaemonState>) -> Json<Value> {
     let mut groups = Vec::new();
     if let Some(storage) = state.storage.as_ref() {
         let rows = storage
@@ -531,7 +535,7 @@ async fn get_inference_catalog(State(state): State<DaemonState>) -> Json<Value> 
     }
     Json(json!({"groups":groups}))
 }
-async fn get_inference_load(
+pub(super) async fn get_inference_load(
     State(state): State<DaemonState>,
 ) -> Json<crate::inference_runtime::LoadSnapshot> {
     Json(state.inference_scheduler.snapshot().await)
@@ -561,7 +565,7 @@ pub(crate) async fn reload_settings(
     })))
 }
 
-async fn list_settings_toolsets(
+pub(super) async fn list_settings_toolsets(
     Query(q): Query<WorkspaceQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let workspace = workspace_path(&q);
@@ -579,7 +583,7 @@ async fn list_settings_toolsets(
     })))
 }
 
-async fn save_settings_toolset(
+pub(super) async fn save_settings_toolset(
     Path(id): Path<String>,
     Query(q): Query<WorkspaceQuery>,
     headers: HeaderMap,
@@ -611,7 +615,7 @@ async fn save_settings_toolset(
     })))
 }
 
-async fn delete_settings_toolset(
+pub(super) async fn delete_settings_toolset(
     Path(id): Path<String>,
     Query(q): Query<WorkspaceQuery>,
     headers: HeaderMap,
@@ -638,7 +642,7 @@ async fn delete_settings_toolset(
     })))
 }
 
-fn settings_response(state: &DaemonState, q: &WorkspaceQuery) -> serde_json::Value {
+pub(super) fn settings_response(state: &DaemonState, q: &WorkspaceQuery) -> serde_json::Value {
     let store = lock_recover(&state.settings, "state.settings").clone();
     let registry = &state.agent_registry;
     let persisted_config =
@@ -803,7 +807,7 @@ pub(crate) fn budget_field_retired(field: &str) -> bool {
 /// Rejects a present budget/turn value of the wrong type or range before anything is mutated:
 /// integer keys must be JSON integers in `0..=u32::MAX`, USD keys numbers `>= 0`. `null` or an
 /// absent key is left alone.
-fn validate_budget_patch(patch: &serde_json::Value) -> Result<(), StatusCode> {
+pub(super) fn validate_budget_patch(patch: &serde_json::Value) -> Result<(), StatusCode> {
     const USD: [&str; 6] = [
         "perTaskMaxUsd",
         "perGoalMaxUsd",
@@ -841,7 +845,10 @@ fn validate_budget_patch(patch: &serde_json::Value) -> Result<(), StatusCode> {
 
 /// Applies only the budget fields present in `patch` onto the freshly loaded config, so a save
 /// that names one field cannot overwrite the others with a stale in-memory copy.
-fn apply_budget_patch(patch: &serde_json::Value, budget: &mut rightkit_agent_config::BudgetConfig) {
+pub(super) fn apply_budget_patch(
+    patch: &serde_json::Value,
+    budget: &mut rightkit_agent_config::BudgetConfig,
+) {
     // A key the host retired is skipped, so a patch that names one changes nothing.
     let f = |k: &str| {
         patch
@@ -896,7 +903,10 @@ fn apply_budget_patch(patch: &serde_json::Value, budget: &mut rightkit_agent_con
 
 /// The root-turn wall clock lives under `[turn]`, not `[orchestration.budget]`
 /// (sessions rule 32). Zero clears the key: no cap.
-fn apply_turn_patch(patch: &serde_json::Value, turn: &mut rightkit_agent_config::TurnConfig) {
+pub(super) fn apply_turn_patch(
+    patch: &serde_json::Value,
+    turn: &mut rightkit_agent_config::TurnConfig,
+) {
     if let Some(v) = patch
         .get("turnMaxWallClockMinutes")
         .and_then(|v| v.as_u64())
@@ -906,7 +916,7 @@ fn apply_turn_patch(patch: &serde_json::Value, turn: &mut rightkit_agent_config:
     }
 }
 
-async fn save_settings(
+pub(super) async fn save_settings(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<SaveSettings>,
@@ -1072,7 +1082,7 @@ async fn save_settings(
     Ok(Json(serde_json::json!({ "saved": true })))
 }
 
-async fn get_provider_key_status(
+pub(super) async fn get_provider_key_status(
     Path(provider): Path<String>,
 ) -> Result<Json<ProviderKeyStatus>, StatusCode> {
     provider_key_status_for(&provider)
@@ -1085,7 +1095,7 @@ async fn get_provider_key_status(
 /// The app could store a key and never remove one, so a wrong or rotated key
 /// could only be overwritten, never cleared, and a key whose keychain item had
 /// become unwritable had no in-app exit at all.
-async fn delete_provider_key(
+pub(super) async fn delete_provider_key(
     Path(provider): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<ProviderKeyStatus>, (StatusCode, Json<Value>)> {
@@ -1111,7 +1121,7 @@ async fn delete_provider_key(
         .map_err(|_| plain(StatusCode::BAD_REQUEST))
 }
 
-async fn save_provider_key(
+pub(super) async fn save_provider_key(
     Path(provider): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SaveProviderKey>,
@@ -1159,7 +1169,7 @@ async fn save_provider_key(
 /// wrong key. The secret itself never appears in the response body: the
 /// serialized body is passed through the shared leakage gate before it is
 /// emitted, and a gate failure becomes a generic 500 rather than output.
-async fn test_provider_key(
+pub(super) async fn test_provider_key(
     Path(provider): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -1178,7 +1188,9 @@ async fn test_provider_key(
 /// Backend-injectable payload builder so tests exercise the missing/unreadable
 /// states without touching a real OS credential store or the network.
 /// Production passes `&rightkit_llm::agent_providers::HostKeyStore::current()`.
-async fn test_provider_key_payload_with<B: rightkit_llm::agent_providers::KeyStoreBackend>(
+pub(super) async fn test_provider_key_payload_with<
+    B: rightkit_llm::agent_providers::KeyStoreBackend,
+>(
     backend: &B,
     provider: &str,
 ) -> Result<Value, (StatusCode, String)> {

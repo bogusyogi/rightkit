@@ -1,4 +1,6 @@
-async fn list_session_tool_invocations_handler(
+use super::*;
+
+pub(super) async fn list_session_tool_invocations_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ToolInvocationRecord>>, StatusCode> {
@@ -11,7 +13,7 @@ async fn list_session_tool_invocations_handler(
     Ok(Json(records_from_events(&state, events)))
 }
 
-async fn get_tool_invocation_handler(
+pub(super) async fn get_tool_invocation_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<ToolInvocationRecord>, StatusCode> {
@@ -27,7 +29,7 @@ async fn get_tool_invocation_handler(
     Ok(Json(record))
 }
 
-async fn get_tool_invocation_events_handler(
+pub(super) async fn get_tool_invocation_events_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ToolInvocationEventRow>>, StatusCode> {
@@ -42,7 +44,7 @@ async fn get_tool_invocation_events_handler(
     Ok(Json(record.events))
 }
 
-async fn cancel_tool_invocation_handler(
+pub(super) async fn cancel_tool_invocation_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -146,7 +148,7 @@ async fn cancel_tool_invocation_handler(
     }))
 }
 
-async fn find_invocation(
+pub(super) async fn find_invocation(
     state: &DaemonState,
     invocation_id: &str,
 ) -> Result<Option<InvocationBuilder>, StatusCode> {
@@ -177,7 +179,7 @@ async fn find_invocation(
     Ok(None)
 }
 
-async fn session_events(
+pub(super) async fn session_events(
     state: &DaemonState,
     session_id: &str,
 ) -> Result<Vec<ProtocolEvent>, StatusCode> {

@@ -1,9 +1,6 @@
 // Daemon-state adapter for portable plugin discovery.
 
-pub(crate) use rightkit_agent_engine_api_integrations::discovery::{
-    discover_plugin_report, discover_plugins, local_plugin_middleware_definitions,
-    plugin_manifests_with_roots, provider_extension_documents,
-};
+use super::*;
 
 pub(crate) fn sync_runtime_middleware_from_plugins(state: &DaemonState) -> usize {
     let definitions = local_plugin_middleware_definitions(&state.plugin_dir);
@@ -18,7 +15,7 @@ pub(crate) fn sync_runtime_middleware_from_plugins(state: &DaemonState) -> usize
 
 /// A plugin id is one folder name: letters, digits, `-`, `_` and inner dots, never starting with
 /// a dot, so `.` and `..` cannot name a folder outside the plugin directory.
-fn validate_plugin_id(id: &str) -> bool {
+pub(super) fn validate_plugin_id(id: &str) -> bool {
     !id.trim().is_empty()
         && !id.starts_with('.')
         && id
@@ -28,7 +25,7 @@ fn validate_plugin_id(id: &str) -> bool {
 
 /// Mutation routes call this after updating installed plugin state. Read-only
 /// middleware inspection must not trigger catalog rebuilds or revisions.
-fn refresh_runtime_plugins(state: &DaemonState) -> usize {
+pub(super) fn refresh_runtime_plugins(state: &DaemonState) -> usize {
     let count = sync_runtime_middleware_from_plugins(state);
     // list_sessions snapshots handles and releases the daemon-wide lock.
     for session in state.list_sessions() {
@@ -37,7 +34,7 @@ fn refresh_runtime_plugins(state: &DaemonState) -> usize {
     count
 }
 
-fn copy_plugin_tree(src: &FsPath, dst: &FsPath) -> Result<(), String> {
+pub(super) fn copy_plugin_tree(src: &FsPath, dst: &FsPath) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|error| error.to_string())?;
     for entry in std::fs::read_dir(src).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;

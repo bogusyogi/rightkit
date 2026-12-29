@@ -1,3 +1,5 @@
+use super::*;
+
 impl DaemonState {
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
         lock_recover(&self.sessions, "sessions").get(id).cloned()
@@ -835,7 +837,7 @@ impl DaemonState {
     }
 }
 
-fn persisted_lineage_root_id(
+pub(super) fn persisted_lineage_root_id(
     id: &str,
     rows: &[rightkit_agent_engine_storage::SessionRow],
 ) -> String {
@@ -858,7 +860,7 @@ fn persisted_lineage_root_id(
 /// `RESUME_PAGE_ROWS`, through the read pool when there is one, and hand each
 /// page to `each`. Only one page is held at a time; the writer lock is taken per
 /// page, and only without a pool or to restore spilled payloads.
-fn for_each_stored_event_page(
+pub(super) fn for_each_stored_event_page(
     pool: Option<&rightkit_agent_engine_storage::StoragePool>,
     storage: &SharedStorage,
     session_id: &str,
@@ -916,7 +918,7 @@ pub(crate) fn append_partial_reply_at_shutdown(
 
 /// `last_superseding_seq`: the highest seq of a stored row for which `supersedes_partial_reply`
 /// holds, read before this call appends anything.
-fn append_interrupted_partial_reply(
+pub(super) fn append_interrupted_partial_reply(
     store: &mut rightkit_agent_engine_storage::Storage,
     session_id: &str,
     last_superseding_seq: Option<i64>,

@@ -6,18 +6,20 @@
 // marketplace's Install/InstallMarketplace pattern but scoped down to what the
 // #224 gap actually needs: a curated list + one-command resolve-and-add.
 
+use super::*;
+
 /// One curated, installable MCP server entry.
-struct McpCatalogEntry {
-    name: &'static str,
-    description: &'static str,
-    command: &'static str,
-    args: &'static [&'static str],
+pub(super) struct McpCatalogEntry {
+    pub(super) name: &'static str,
+    pub(super) description: &'static str,
+    pub(super) command: &'static str,
+    pub(super) args: &'static [&'static str],
     /// Extra stdio env as (name, value); values may use `${VAR}` placeholders
     /// that the MCP config loader expands at spawn time.
-    env: &'static [(&'static str, &'static str)],
+    pub(super) env: &'static [(&'static str, &'static str)],
 }
 
-const MCP_CATALOG: &[McpCatalogEntry] = &[
+pub(super) const MCP_CATALOG: &[McpCatalogEntry] = &[
     McpCatalogEntry {
         name: "context7",
         description: "Up-to-date library/framework documentation lookup.",
@@ -63,7 +65,7 @@ const MCP_CATALOG: &[McpCatalogEntry] = &[
     },
 ];
 
-fn mcp_entry_env(entry: &McpCatalogEntry) -> serde_json::Value {
+pub(super) fn mcp_entry_env(entry: &McpCatalogEntry) -> serde_json::Value {
     serde_json::Value::Object(
         entry
             .env
@@ -78,7 +80,7 @@ fn mcp_entry_env(entry: &McpCatalogEntry) -> serde_json::Value {
     )
 }
 
-fn mcp_catalog_entry_json(entry: &McpCatalogEntry) -> serde_json::Value {
+pub(super) fn mcp_catalog_entry_json(entry: &McpCatalogEntry) -> serde_json::Value {
     serde_json::json!({
         "name": entry.name,
         "description": entry.description,
@@ -91,18 +93,18 @@ fn mcp_catalog_entry_json(entry: &McpCatalogEntry) -> serde_json::Value {
     })
 }
 
-fn mcp_catalog_json() -> serde_json::Value {
+pub(super) fn mcp_catalog_json() -> serde_json::Value {
     serde_json::json!({
         "catalog": MCP_CATALOG.iter().map(mcp_catalog_entry_json).collect::<Vec<_>>(),
     })
 }
 
-fn find_mcp_catalog_entry(name: &str) -> Option<&'static McpCatalogEntry> {
+pub(super) fn find_mcp_catalog_entry(name: &str) -> Option<&'static McpCatalogEntry> {
     MCP_CATALOG.iter().find(|e| e.name == name)
 }
 
 /// Build the same request body shape `mcp add-json` sends to `POST /mcp/servers`.
-fn mcp_install_save_body(
+pub(super) fn mcp_install_save_body(
     entry: &McpCatalogEntry,
     scope: &str,
     workspace_root: Option<&str>,
@@ -120,7 +122,7 @@ fn mcp_install_save_body(
     })
 }
 
-fn cli_mcp_catalog(json: bool) -> i32 {
+pub(super) fn cli_mcp_catalog(json: bool) -> i32 {
     let value = mcp_catalog_json();
     if json {
         print_json_value(value);
@@ -133,7 +135,7 @@ fn cli_mcp_catalog(json: bool) -> i32 {
     0
 }
 
-async fn cli_mcp_install(name: &str, scope: &str, workspace_root: Option<&str>) -> i32 {
+pub(super) async fn cli_mcp_install(name: &str, scope: &str, workspace_root: Option<&str>) -> i32 {
     match find_mcp_catalog_entry(name) {
         Some(entry) => {
             let body = mcp_install_save_body(entry, scope, workspace_root);

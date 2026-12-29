@@ -1,6 +1,10 @@
+use super::*;
+
 /// Fixed, authenticated read projection of `membrane status --json` (Pulse's Membrane CLI).
 /// This exposes one typed operation rather than forwarding arbitrary commands.
-async fn get_context_status(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_context_status(
+    State(state): State<DaemonState>,
+) -> Json<serde_json::Value> {
     let degraded_reason = state.context_degraded_reason().map(str::to_string);
     let backend = state.membrane.clone();
     let Json(mut status) = match tokio::task::spawn_blocking(move || backend.status()).await {

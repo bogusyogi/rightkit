@@ -1,8 +1,10 @@
+use super::*;
+
 /// Probe an existing `~/.{app}/daemon.port` daemon (if any) and refuse to
 /// start a second one on the same database. Different db path, no port file,
 /// unreachable daemon, or an unhealthy response all proceed — see
 /// `api_clients::startup_guard_decision` for the pure decision logic.
-async fn run_startup_guard(db_path: &str) -> Result<(), String> {
+pub(in super::super) async fn run_startup_guard(db_path: &str) -> Result<(), String> {
     let Some(state_dir) = rightkit_agent_config::state_root() else {
         return Ok(());
     };
@@ -54,7 +56,7 @@ async fn run_startup_guard(db_path: &str) -> Result<(), String> {
 
 /// Remove `<state root>/daemon.port` on graceful shutdown, but only while it still holds the record
 /// this process published: a successor's record is never deleted by a daemon late to exit.
-fn remove_daemon_port_file() {
+pub(in super::super) fn remove_daemon_port_file() {
     let Some(record) = DAEMON_RECORD.get() else {
         return;
     };
@@ -77,12 +79,16 @@ pub(crate) fn auxiliary_discovery_path(db_path: &std::path::Path) -> std::path::
 }
 
 /// The auxiliary record this process published, if it is an auxiliary daemon.
-static AUXILIARY_DISCOVERY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+pub(in super::super) static AUXILIARY_DISCOVERY: std::sync::OnceLock<std::path::PathBuf> =
+    std::sync::OnceLock::new();
 
 /// Publish an auxiliary daemon's record beside its database (atomic, owner-only, like the primary
 /// file), so `stop --db <path>` can find it. A failed write is reported and the daemon keeps
 /// serving: nothing else depends on this record.
-fn write_auxiliary_port_file(info: &LoopbackRecord, db_path: &std::path::Path) {
+pub(in super::super) fn write_auxiliary_port_file(
+    info: &LoopbackRecord,
+    db_path: &std::path::Path,
+) {
     let path = auxiliary_discovery_path(db_path);
     if let Err(e) = info.publish(&path) {
         eprintln!(
@@ -100,7 +106,7 @@ fn write_auxiliary_port_file(info: &LoopbackRecord, db_path: &std::path::Path) {
 /// `Presence::should_shut_down` (which tracks how long the count has been
 /// zero) with a conservative in-flight-run signal (any live session whose
 /// persisted status is `"running"`).
-fn spawn_client_presence_reaper(state: DaemonState) {
+pub(in super::super) fn spawn_client_presence_reaper(state: DaemonState) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(
             state.presence.config().heartbeat_seconds,
@@ -157,7 +163,7 @@ fn spawn_client_presence_reaper(state: DaemonState) {
 /// Runs the storage read via `spawn_blocking` (never `blocking_lock()` called
 /// directly from an async task, and never `block_in_place` — both panic on a
 /// current-thread Tokio runtime; `spawn_blocking` works on every flavor).
-async fn any_session_running(state: &DaemonState) -> bool {
+pub(in super::super) async fn any_session_running(state: &DaemonState) -> bool {
     let live_handles = state
         .list_sessions()
         .into_iter()
@@ -199,7 +205,7 @@ async fn any_session_running(state: &DaemonState) -> bool {
 }
 
 /// Whether any live session has a background shell still running (issue 448).
-fn any_background_shell_running(state: &DaemonState) -> bool {
+pub(in super::super) fn any_background_shell_running(state: &DaemonState) -> bool {
     use rightkit_agent_coding_tools::background_shell::BgStatus;
     lock_recover(&state.sessions, "state.sessions")
         .values()
@@ -223,6 +229,9 @@ mod auxiliary_discovery_tests {
         );
         let in_state_root = auxiliary_discovery_path(Path::new("/home/u/.coderight/other.db"));
         assert_ne!(in_state_root, Path::new("/home/u/.coderight/daemon.port"));
-        assert_eq!(in_state_root, Path::new("/home/u/.coderight/other.db.daemon.port"));
+        assert_eq!(
+            in_state_root,
+            Path::new("/home/u/.coderight/other.db.daemon.port")
+        );
     }
 }

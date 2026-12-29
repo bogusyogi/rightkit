@@ -1,11 +1,16 @@
-fn delivery_message_content(source_artifact: Option<&Path>, fallback_content: &str) -> String {
+use super::*;
+
+pub(super) fn delivery_message_content(
+    source_artifact: Option<&Path>,
+    fallback_content: &str,
+) -> String {
     source_artifact
         .and_then(|path| std::fs::read_to_string(path).ok())
         .filter(|content| !content.trim().is_empty())
         .unwrap_or_else(|| fallback_content.to_string())
 }
 
-fn deliver_file_artifact(
+pub(super) fn deliver_file_artifact(
     root: &Path,
     entry: &ScheduleEntry,
     target: &DeliveryTarget,
@@ -32,7 +37,7 @@ fn deliver_file_artifact(
     Ok(())
 }
 
-fn delivery_file_path(
+pub(super) fn delivery_file_path(
     root: &Path,
     entry: &ScheduleEntry,
     target: Option<&str>,
@@ -63,12 +68,12 @@ fn delivery_file_path(
     Ok(path)
 }
 
-fn remote_deliveries_path(root: &Path) -> PathBuf {
+pub(super) fn remote_deliveries_path(root: &Path) -> PathBuf {
     root.join(rightkit_agent_config::state_dir_name())
         .join("remote-deliveries.json")
 }
 
-pub(super) fn normalize_lexical(path: &Path) -> PathBuf {
+pub(in super::super) fn normalize_lexical(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

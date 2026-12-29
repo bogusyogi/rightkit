@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn install_local_plugin(
     plugin_dir: &FsPath,
     source_path: &FsPath,

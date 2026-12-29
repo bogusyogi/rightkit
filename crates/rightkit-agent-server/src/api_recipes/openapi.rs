@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn recipes_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
     schemas.insert("Recipe".to_string(), json!({"type": "object"}));

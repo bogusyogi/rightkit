@@ -4,46 +4,47 @@
 // (`status`, `review-taste`, `adjudicate-taste`, `apply-insights`, `apply-taste`, `recall`) are
 // mounted only on a host whose `adapt_routes` option is on; the routes that name a file read it
 // only from inside a workspace the engine knows (`workspaceRoot`).
-use std::io::Write as _;
 
-fn default_adapt_scope() -> String {
+use super::*;
+
+pub(super) fn default_adapt_scope() -> String {
     "global".into()
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReviewTasteBody {
+pub(super) struct ReviewTasteBody {
     /// A file inside `workspace_root`, as a path relative to it.
-    input: std::path::PathBuf,
+    pub(super) input: std::path::PathBuf,
     /// The workspace the file is in; it must be one the engine knows.
-    workspace_root: Option<String>,
-    installation_id: String,
-    canonical_pool_sha256: Option<String>,
-    created_at: String,
+    pub(super) workspace_root: Option<String>,
+    pub(super) installation_id: String,
+    pub(super) canonical_pool_sha256: Option<String>,
+    pub(super) created_at: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AdjudicateTasteBody {
+pub(super) struct AdjudicateTasteBody {
     /// A file inside `workspace_root`, as a path relative to it (or `manifest_value` inline).
-    manifest: Option<std::path::PathBuf>,
+    pub(super) manifest: Option<std::path::PathBuf>,
     /// The workspace `manifest` and `decisions` are in; it must be one the engine knows.
-    workspace_root: Option<String>,
-    manifest_value: Option<Value>,
-    decisions: std::path::PathBuf,
-    validated_at: String,
+    pub(super) workspace_root: Option<String>,
+    pub(super) manifest_value: Option<Value>,
+    pub(super) decisions: std::path::PathBuf,
+    pub(super) validated_at: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ApplyInsightsBody {
+pub(super) struct ApplyInsightsBody {
     /// A file inside `workspace_root`, as a path relative to it.
-    input: std::path::PathBuf,
+    pub(super) input: std::path::PathBuf,
     /// The workspace the file is in; it must be one the engine knows.
-    workspace_root: Option<String>,
-    installation_id: String,
+    pub(super) workspace_root: Option<String>,
+    pub(super) installation_id: String,
     #[serde(default)]
-    dry_run: bool,
+    pub(super) dry_run: bool,
 }
 
 #[derive(Deserialize)]
@@ -63,22 +64,22 @@ pub(crate) struct InsightsBody {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ApplyTasteBody {
+pub(super) struct ApplyTasteBody {
     /// A file inside `workspace_root`, as a path relative to it (or `manifest_value` inline).
-    manifest: Option<std::path::PathBuf>,
+    pub(super) manifest: Option<std::path::PathBuf>,
     /// The workspace `manifest` is in; it must be one the engine knows.
-    workspace_root: Option<String>,
-    manifest_value: Option<Value>,
+    pub(super) workspace_root: Option<String>,
+    pub(super) manifest_value: Option<Value>,
     #[serde(default)]
-    dry_run: bool,
+    pub(super) dry_run: bool,
 }
 
-enum ManifestInput {
+pub(super) enum ManifestInput {
     Path(std::path::PathBuf),
     Inline(Value),
 }
 
-fn manifest_input(
+pub(super) fn manifest_input(
     path: Option<std::path::PathBuf>,
     value: Option<Value>,
 ) -> Result<ManifestInput, String> {
@@ -90,7 +91,7 @@ fn manifest_input(
     }
 }
 
-fn with_manifest_path<T>(
+pub(super) fn with_manifest_path<T>(
     input: ManifestInput,
     call: impl FnOnce(std::path::PathBuf) -> Result<T, rightkit_memory_client::membrane::MembraneError>,
 ) -> Result<T, rightkit_memory_client::membrane::MembraneError> {
@@ -119,30 +120,30 @@ fn with_manifest_path<T>(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RecallBody {
-    query: String,
+pub(super) struct RecallBody {
+    pub(super) query: String,
     #[serde(default = "default_recall_k")]
-    k: usize,
+    pub(super) k: usize,
     #[serde(default = "default_adapt_scope")]
-    scope: String,
+    pub(super) scope: String,
     #[serde(default)]
-    dimensions: Vec<String>,
+    pub(super) dimensions: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct AdaptStatusQuery {
+pub(super) struct AdaptStatusQuery {
     #[serde(default = "default_adapt_scope")]
-    scope: String,
+    pub(super) scope: String,
 }
 
-async fn get_adapt_status(
+pub(super) async fn get_adapt_status(
     State(state): State<DaemonState>,
     axum::extract::Query(query): axum::extract::Query<AdaptStatusQuery>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     run_adapt(&state, move |backend| backend.adapt_status(&query.scope)).await
 }
 
-async fn post_adapt_review_taste(
+pub(super) async fn post_adapt_review_taste(
     State(state): State<DaemonState>,
     Json(body): Json<ReviewTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
@@ -158,7 +159,7 @@ async fn post_adapt_review_taste(
     .await
 }
 
-async fn post_adapt_adjudicate_taste(
+pub(super) async fn post_adapt_adjudicate_taste(
     State(state): State<DaemonState>,
     Json(body): Json<AdjudicateTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
@@ -178,7 +179,7 @@ async fn post_adapt_adjudicate_taste(
     .await
 }
 
-async fn post_adapt_apply_insights(
+pub(super) async fn post_adapt_apply_insights(
     State(state): State<DaemonState>,
     Json(body): Json<ApplyInsightsBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
@@ -213,7 +214,7 @@ pub(crate) async fn post_adapt_insights(
     .await
 }
 
-async fn post_adapt_apply_taste(
+pub(super) async fn post_adapt_apply_taste(
     State(state): State<DaemonState>,
     Json(body): Json<ApplyTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
@@ -232,7 +233,7 @@ async fn post_adapt_apply_taste(
     .await
 }
 
-async fn post_adapt_recall(
+pub(super) async fn post_adapt_recall(
     State(state): State<DaemonState>,
     Json(body): Json<RecallBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
@@ -243,7 +244,7 @@ async fn post_adapt_recall(
 }
 
 /// Run one bounded Membrane CLI call off the async runtime (the adapter enforces its timeout).
-async fn run_adapt<F>(
+pub(super) async fn run_adapt<F>(
     state: &DaemonState,
     call: F,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)>
@@ -262,14 +263,14 @@ where
         .map_err(adapt_error)
 }
 
-fn default_recall_k() -> usize {
+pub(super) fn default_recall_k() -> usize {
     6
 }
-fn default_min_recurrence() -> u32 {
+pub(super) fn default_min_recurrence() -> u32 {
     2
 }
 
-fn adapt_unavailable() -> (axum::http::StatusCode, Json<Value>) {
+pub(super) fn adapt_unavailable() -> (axum::http::StatusCode, Json<Value>) {
     (
         axum::http::StatusCode::SERVICE_UNAVAILABLE,
         Json(serde_json::json!({
@@ -280,7 +281,7 @@ fn adapt_unavailable() -> (axum::http::StatusCode, Json<Value>) {
     )
 }
 
-fn adapt_error(
+pub(super) fn adapt_error(
     error: rightkit_memory_client::membrane::MembraneError,
 ) -> (axum::http::StatusCode, Json<Value>) {
     use rightkit_memory_client::membrane::MembraneError;
@@ -305,7 +306,7 @@ fn adapt_error(
 /// A file a client names, read only from inside a workspace the engine knows: `workspaceRoot` is
 /// required, the path is relative to it, and the policy of every workspace read applies (no `..`,
 /// no symlink out, no secret file name, no read-deny glob).
-fn confine_adapt_file(
+pub(super) fn confine_adapt_file(
     workspace_root: Option<&str>,
     path: &std::path::Path,
 ) -> Result<std::path::PathBuf, (axum::http::StatusCode, Json<Value>)> {
@@ -332,7 +333,7 @@ fn confine_adapt_file(
     })
 }
 
-fn adapt_bad_request(message: String) -> (axum::http::StatusCode, Json<Value>) {
+pub(super) fn adapt_bad_request(message: String) -> (axum::http::StatusCode, Json<Value>) {
     (
         axum::http::StatusCode::BAD_REQUEST,
         Json(serde_json::json!({

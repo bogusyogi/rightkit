@@ -1,10 +1,14 @@
-const RECIPE_FILE_LIMIT: usize = 512 * 1024;
+use super::*;
 
-async fn list_recipes_handler(State(state): State<DaemonState>) -> Json<Vec<InstalledRecipe>> {
+pub(super) const RECIPE_FILE_LIMIT: usize = 512 * 1024;
+
+pub(super) async fn list_recipes_handler(
+    State(state): State<DaemonState>,
+) -> Json<Vec<InstalledRecipe>> {
     Json(lock_recover(&state.recipes, "state.recipes").list())
 }
 
-async fn install_recipe_handler(
+pub(super) async fn install_recipe_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<InstallRecipeRequest>,
@@ -19,7 +23,7 @@ async fn install_recipe_handler(
     )
 }
 
-async fn install_recipe_file_handler(
+pub(super) async fn install_recipe_file_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<InstallRecipeFileRequest>,
@@ -63,7 +67,7 @@ async fn install_recipe_file_handler(
     )
 }
 
-async fn install_recipe_url_handler(
+pub(super) async fn install_recipe_url_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<InstallRecipeUrlRequest>,
@@ -115,7 +119,7 @@ async fn install_recipe_url_handler(
     )
 }
 
-async fn validate_recipe_handler(
+pub(super) async fn validate_recipe_handler(
     State(state): State<DaemonState>,
     Json(body): Json<ValidateRecipeRequest>,
 ) -> Json<rightkit_agent_recipes::RecipeValidationRun> {
@@ -128,7 +132,7 @@ async fn validate_recipe_handler(
     ))
 }
 
-fn install_recipe_document(
+pub(super) fn install_recipe_document(
     state: &DaemonState,
     recipe: Recipe,
     source: RecipeSource,
@@ -179,14 +183,17 @@ fn install_recipe_document(
     Ok((StatusCode::CREATED, Json(installed)))
 }
 
-fn parse_recipe_document(raw: &str, path: &FsPath) -> Result<Recipe, RecipeApiError> {
+pub(super) fn parse_recipe_document(raw: &str, path: &FsPath) -> Result<Recipe, RecipeApiError> {
     match recipe_file_format(path.extension().and_then(|value| value.to_str()))? {
         RecipeFileFormat::Json => parse_recipe_json(raw),
         RecipeFileFormat::Yaml => parse_recipe_yaml(raw),
     }
 }
 
-fn parse_recipe_document_from_name(raw: &str, name: &str) -> Result<Recipe, RecipeApiError> {
+pub(super) fn parse_recipe_document_from_name(
+    raw: &str,
+    name: &str,
+) -> Result<Recipe, RecipeApiError> {
     let extension = name.rsplit_once('.').map(|(_, extension)| extension);
     match recipe_file_format(extension)? {
         RecipeFileFormat::Json => parse_recipe_json(raw),
@@ -194,7 +201,7 @@ fn parse_recipe_document_from_name(raw: &str, name: &str) -> Result<Recipe, Reci
     }
 }
 
-fn parse_recipe_json(raw: &str) -> Result<Recipe, RecipeApiError> {
+pub(super) fn parse_recipe_json(raw: &str) -> Result<Recipe, RecipeApiError> {
     serde_json::from_str::<Recipe>(raw).map_err(|e| {
         RecipeApiError::bad_request(serde_json::json!({
             "error": format!("invalid recipe JSON: {e}")
@@ -202,7 +209,7 @@ fn parse_recipe_json(raw: &str) -> Result<Recipe, RecipeApiError> {
     })
 }
 
-fn parse_recipe_yaml(raw: &str) -> Result<Recipe, RecipeApiError> {
+pub(super) fn parse_recipe_yaml(raw: &str) -> Result<Recipe, RecipeApiError> {
     serde_yaml::from_str::<Recipe>(raw).map_err(|e| {
         RecipeApiError::bad_request(serde_json::json!({
             "error": format!("invalid recipe YAML: {e}")
@@ -211,12 +218,14 @@ fn parse_recipe_yaml(raw: &str) -> Result<Recipe, RecipeApiError> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RecipeFileFormat {
+pub(super) enum RecipeFileFormat {
     Json,
     Yaml,
 }
 
-fn recipe_file_format(extension: Option<&str>) -> Result<RecipeFileFormat, RecipeApiError> {
+pub(super) fn recipe_file_format(
+    extension: Option<&str>,
+) -> Result<RecipeFileFormat, RecipeApiError> {
     let Some(ext) = extension else {
         return Err(RecipeApiError::bad_request(serde_json::json!({
             "error": "recipe document must be a .json, .yaml, or .yml file"
@@ -231,7 +240,7 @@ fn recipe_file_format(extension: Option<&str>) -> Result<RecipeFileFormat, Recip
     }
 }
 
-fn validated_recipe_github_url(raw: &str) -> Result<url::Url, RecipeApiError> {
+pub(super) fn validated_recipe_github_url(raw: &str) -> Result<url::Url, RecipeApiError> {
     let url = url::Url::parse(raw.trim()).map_err(|e| {
         RecipeApiError::bad_request(serde_json::json!({
             "error": format!("invalid recipe URL: {e}")
@@ -258,7 +267,7 @@ fn validated_recipe_github_url(raw: &str) -> Result<url::Url, RecipeApiError> {
     Ok(url)
 }
 
-fn normalized_recipe_github_raw_url(url: &url::Url) -> Result<url::Url, RecipeApiError> {
+pub(super) fn normalized_recipe_github_raw_url(url: &url::Url) -> Result<url::Url, RecipeApiError> {
     if url.host_str() == Some("raw.githubusercontent.com") {
         return Ok(url.clone());
     }
@@ -285,7 +294,10 @@ fn normalized_recipe_github_raw_url(url: &url::Url) -> Result<url::Url, RecipeAp
     })
 }
 
-fn recipe_validation_catalog(state: &DaemonState, recipe: &Recipe) -> BTreeMap<String, Recipe> {
+pub(super) fn recipe_validation_catalog(
+    state: &DaemonState,
+    recipe: &Recipe,
+) -> BTreeMap<String, Recipe> {
     let mut catalog = state
         .recipes
         .lock()
@@ -305,7 +317,7 @@ fn recipe_validation_catalog(state: &DaemonState, recipe: &Recipe) -> BTreeMap<S
     catalog
 }
 
-fn validated_recipe_file_path(raw: &str) -> Result<std::path::PathBuf, RecipeApiError> {
+pub(super) fn validated_recipe_file_path(raw: &str) -> Result<std::path::PathBuf, RecipeApiError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(RecipeApiError::bad_request(serde_json::json!({

@@ -14,27 +14,11 @@
 // the evolution database (write-through after each run) so self-improvement
 // accumulates across daemon restarts. The pipeline is exercised by unit tests.
 
-use crate::api::lock_recover;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
-use rightkit_agent_engine_core::{
-    set_global_self_review_fork, RestrictedSelfReviewFork, SelfReviewInput,
-    SelfReviewProposalDraft, SelfReviewProposalKind,
-};
-
-use rightkit_agent_learning::{
-    DailyAnalyzer, DailyReport, EvaluationEngine, LearningProposalStore,
-    PostSessionLearningExtractor, Proposal, ProposalKind, ProposalStatus, ReviewCandidate,
-    SessionSummary,
-};
-use serde::{Deserialize, Serialize};
-
-use crate::evo_db::EvolutionDb;
+use super::*;
 
 /// Cap on how many learned lessons are injected into an agent's context, to
 /// keep the prompt bounded as the store grows.
-const MAX_INJECTED_LESSONS: usize = 12;
+pub(super) const MAX_INJECTED_LESSONS: usize = 12;
 
 /// Running performance tally for one agent role.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -56,11 +40,11 @@ impl RoleStat {
 /// Shared, cloneable handle to the harness state.
 #[derive(Clone)]
 pub struct LearningHarness {
-    proposals: Arc<Mutex<LearningProposalStore>>,
-    role_stats: Arc<Mutex<HashMap<String, RoleStat>>>,
+    pub(super) proposals: Arc<Mutex<LearningProposalStore>>,
+    pub(super) role_stats: Arc<Mutex<HashMap<String, RoleStat>>>,
     /// The evolution database; state is written through after each run so
     /// learning accumulates across daemon restarts.
-    db: EvolutionDb,
+    pub(super) db: EvolutionDb,
 }
 
 impl Default for LearningHarness {
@@ -126,7 +110,7 @@ impl LearningHarness {
     }
 
     /// Write current state through to the database (best-effort, transactional).
-    fn persist(&self) {
+    pub(super) fn persist(&self) {
         let proposals: Vec<Proposal> = self
             .proposals
             .lock()
@@ -309,7 +293,7 @@ impl RestrictedSelfReviewFork for LearningHarness {
     }
 }
 
-fn extract_self_review_drafts(input: &SelfReviewInput) -> Vec<SelfReviewProposalDraft> {
+pub(super) fn extract_self_review_drafts(input: &SelfReviewInput) -> Vec<SelfReviewProposalDraft> {
     let mut drafts = Vec::new();
     let assistant = input.assistant_text.trim();
     if assistant.is_empty() {
@@ -354,7 +338,7 @@ fn extract_self_review_drafts(input: &SelfReviewInput) -> Vec<SelfReviewProposal
     drafts
 }
 
-fn self_review_draft_to_proposal(draft: SelfReviewProposalDraft) -> Proposal {
+pub(super) fn self_review_draft_to_proposal(draft: SelfReviewProposalDraft) -> Proposal {
     Proposal {
         id: draft.id,
         kind: match draft.kind {
@@ -374,7 +358,7 @@ fn self_review_draft_to_proposal(draft: SelfReviewProposalDraft) -> Proposal {
     }
 }
 
-fn stable_review_proposal_id(session_id: &str, summary: &str) -> String {
+pub(super) fn stable_review_proposal_id(session_id: &str, summary: &str) -> String {
     rightkit_agent_engine_core::self_review::stable_self_review_proposal_id(session_id, summary)
 }
 

@@ -1,4 +1,6 @@
-async fn quarantine_skill_handler(
+use super::*;
+
+pub(super) async fn quarantine_skill_handler(
     State(state): State<DaemonState>,
     Path(slug): Path<String>,
     headers: HeaderMap,
@@ -16,7 +18,7 @@ async fn quarantine_skill_handler(
     )
 }
 
-async fn activate_skill_handler(
+pub(super) async fn activate_skill_handler(
     State(state): State<DaemonState>,
     Path(slug): Path<String>,
     headers: HeaderMap,
@@ -34,7 +36,7 @@ async fn activate_skill_handler(
     )
 }
 
-async fn retire_skill_handler(
+pub(super) async fn retire_skill_handler(
     State(state): State<DaemonState>,
     Path(slug): Path<String>,
     headers: HeaderMap,
@@ -52,7 +54,7 @@ async fn retire_skill_handler(
     )
 }
 
-fn required_trimmed(value: Option<&str>) -> Result<String, StatusCode> {
+pub(super) fn required_trimmed(value: Option<&str>) -> Result<String, StatusCode> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -60,7 +62,7 @@ fn required_trimmed(value: Option<&str>) -> Result<String, StatusCode> {
         .ok_or(StatusCode::BAD_REQUEST)
 }
 
-fn default_skill_benchmark_threshold(mode: rightkit_agent_skills::SkillGateMode) -> f64 {
+pub(super) fn default_skill_benchmark_threshold(mode: rightkit_agent_skills::SkillGateMode) -> f64 {
     match mode {
         rightkit_agent_skills::SkillGateMode::Hard => 1.0,
         rightkit_agent_skills::SkillGateMode::Soft
@@ -68,7 +70,7 @@ fn default_skill_benchmark_threshold(mode: rightkit_agent_skills::SkillGateMode)
     }
 }
 
-fn skill_benchmark_gate_passed(
+pub(super) fn skill_benchmark_gate_passed(
     mode: rightkit_agent_skills::SkillGateMode,
     score: f64,
     runner_passed: bool,
@@ -81,14 +83,14 @@ fn skill_benchmark_gate_passed(
     }
 }
 
-fn proposal_gate_mode(
+pub(super) fn proposal_gate_mode(
     dirs: &[PathBuf],
     slug: &str,
 ) -> Option<rightkit_agent_skills::SkillGateMode> {
     find_skill_item(dirs, slug).and_then(|(item, _)| item.metadata.host.gate_mode)
 }
 
-fn discover_skill_items(dirs: &[PathBuf]) -> Vec<SkillItem> {
+pub(super) fn discover_skill_items(dirs: &[PathBuf]) -> Vec<SkillItem> {
     let mut rows = Vec::new();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -133,7 +135,7 @@ fn discover_skill_items(dirs: &[PathBuf]) -> Vec<SkillItem> {
     rows
 }
 
-fn transition_skill_lifecycle(
+pub(super) fn transition_skill_lifecycle(
     dirs: &[PathBuf],
     slug: &str,
     lifecycle: SkillLifecycle,
@@ -204,7 +206,10 @@ fn transition_skill_lifecycle(
     })))
 }
 
-fn append_skill_audit_log(dir: &FsPath, entry: SkillAuditEntry) -> Result<(), StatusCode> {
+pub(super) fn append_skill_audit_log(
+    dir: &FsPath,
+    entry: SkillAuditEntry,
+) -> Result<(), StatusCode> {
     std::fs::create_dir_all(dir).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let path = dir.join(format!(
         "{home}-skill-audit-log.json",
@@ -225,25 +230,25 @@ fn append_skill_audit_log(dir: &FsPath, entry: SkillAuditEntry) -> Result<(), St
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-fn managed_skill_dir(dirs: &[PathBuf]) -> Result<PathBuf, StatusCode> {
+pub(super) fn managed_skill_dir(dirs: &[PathBuf]) -> Result<PathBuf, StatusCode> {
     dirs.first()
         .cloned()
         .or_else(|| default_skills_dirs().into_iter().next())
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-fn skill_governance_store_path(dirs: &[PathBuf]) -> Result<PathBuf, StatusCode> {
+pub(super) fn skill_governance_store_path(dirs: &[PathBuf]) -> Result<PathBuf, StatusCode> {
     Ok(managed_skill_dir(dirs)?.join(format!(
         "{home}-skill-governance.json",
         home = rightkit_agent_config::state_dir_name()
     )))
 }
 
-fn load_skill_governance_store(path: &FsPath) -> SkillGovernanceStore {
+pub(super) fn load_skill_governance_store(path: &FsPath) -> SkillGovernanceStore {
     crate::store_write::load_or_set_aside(path).unwrap_or_default()
 }
 
-fn write_skill_governance_store(
+pub(super) fn write_skill_governance_store(
     path: &FsPath,
     store: &SkillGovernanceStore,
 ) -> Result<(), StatusCode> {
@@ -255,7 +260,7 @@ fn write_skill_governance_store(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-fn next_skill_version(store: &SkillGovernanceStore, slug: &str) -> u32 {
+pub(super) fn next_skill_version(store: &SkillGovernanceStore, slug: &str) -> u32 {
     store
         .versions
         .iter()
@@ -266,7 +271,7 @@ fn next_skill_version(store: &SkillGovernanceStore, slug: &str) -> u32 {
         + 1
 }
 
-fn proposal_content_for_quarantine(proposal: &SkillProposalRecord) -> String {
+pub(super) fn proposal_content_for_quarantine(proposal: &SkillProposalRecord) -> String {
     let content = proposal.proposed_content.trim();
     if has_frontmatter_marker(content) {
         let content = set_skill_enabled_in_content(content, false);
@@ -280,7 +285,7 @@ fn proposal_content_for_quarantine(proposal: &SkillProposalRecord) -> String {
     )
 }
 
-fn governance_audit_entry(
+pub(super) fn governance_audit_entry(
     target_type: &str,
     target_id: &str,
     slug: Option<&str>,
@@ -305,7 +310,7 @@ fn governance_audit_entry(
     }
 }
 
-fn skill_has_passing_benchmark(dirs: &[PathBuf], slug: &str) -> bool {
+pub(super) fn skill_has_passing_benchmark(dirs: &[PathBuf], slug: &str) -> bool {
     let Ok(path) = skill_governance_store_path(dirs) else {
         return false;
     };
@@ -316,7 +321,7 @@ fn skill_has_passing_benchmark(dirs: &[PathBuf], slug: &str) -> bool {
         .any(|verdict| verdict.slug == slug && verdict.passed)
 }
 
-fn unix_timestamp_secs() -> u64 {
+pub(super) fn unix_timestamp_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())

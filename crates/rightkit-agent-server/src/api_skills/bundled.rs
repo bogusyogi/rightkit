@@ -1,13 +1,15 @@
+use super::*;
+
 /// In the folder the product writes: the hash of the text it last wrote for each bundled skill, as
 /// `{slug: hash}`. The file also marks the folder as the product's.
-const BUNDLED_RECORD: &str = ".written.json";
+pub(super) const BUNDLED_RECORD: &str = ".written.json";
 /// A bundled skill the user deleted is kept under this name, which no skill reader opens.
-const HIDDEN_BUNDLED_SKILL: &str = "SKILL.md.hidden";
+pub(super) const HIDDEN_BUNDLED_SKILL: &str = "SKILL.md.hidden";
 
 /// Write the host's bundled skills ([`crate::host_options::bundled_skills`]) under the state root
 /// once per process and return that folder, or `None` when the host bundles none. See
 /// [`write_bundled_skills`].
-fn bundled_skills_dir() -> Option<PathBuf> {
+pub(super) fn bundled_skills_dir() -> Option<PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let bundled = crate::host_options::bundled_skills();
@@ -30,14 +32,14 @@ fn bundled_skills_dir() -> Option<PathBuf> {
     .clone()
 }
 
-fn bundled_skills_root() -> Option<PathBuf> {
+pub(super) fn bundled_skills_root() -> Option<PathBuf> {
     Some(rightkit_agent_config::state_root()?.join("bundled-skills"))
 }
 
 /// Bring `root` to this build's texts. A text there that the last build did not write is the user's:
 /// it is first kept in the user's own folder, the first of `own`. A skill the user deleted stays
 /// hidden. The caller holds [`lock_skill_changes`].
-fn write_bundled_skills(
+pub(super) fn write_bundled_skills(
     root: &FsPath,
     own: &[PathBuf],
     bundled: &[crate::host_options::BundledSkill],
@@ -90,7 +92,7 @@ fn write_bundled_skills(
     }
 }
 
-fn read_if_there(path: &FsPath) -> std::io::Result<Option<Vec<u8>>> {
+pub(super) fn read_if_there(path: &FsPath) -> std::io::Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -100,7 +102,7 @@ fn read_if_there(path: &FsPath) -> std::io::Result<Option<Vec<u8>>> {
 
 /// Builds before [`BUNDLED_RECORD`] recorded one digest over all their texts. When the texts on disk
 /// still give it, nobody edited one.
-fn matches_the_digest_of_earlier_builds(
+pub(super) fn matches_the_digest_of_earlier_builds(
     root: &FsPath,
     bundled: &[crate::host_options::BundledSkill],
 ) -> bool {
@@ -122,7 +124,7 @@ fn matches_the_digest_of_earlier_builds(
 
 /// Keep a bundled skill's edited text as the user's own skill. One that was not in use, because the
 /// user deleted it or has another skill of that name, is kept there under a name no reader opens.
-fn keep_edited_skill(
+pub(super) fn keep_edited_skill(
     own: &[PathBuf],
     slug: &str,
     text: &[u8],
@@ -143,12 +145,12 @@ fn keep_edited_skill(
     crate::store_write::write_store_file(&kept, text)
 }
 
-fn is_bundled_skills_dir(dir: &FsPath) -> bool {
+pub(super) fn is_bundled_skills_dir(dir: &FsPath) -> bool {
     dir.join(BUNDLED_RECORD).is_file() || bundled_skills_root().as_deref() == Some(dir)
 }
 
 /// Hide the bundled skill `slug`, if there is one, from every reader, this build's and the next's.
-fn hide_bundled_skill(dirs: &[PathBuf], slug: &str) -> std::io::Result<()> {
+pub(super) fn hide_bundled_skill(dirs: &[PathBuf], slug: &str) -> std::io::Result<()> {
     for dir in dirs.iter().filter(|dir| is_bundled_skills_dir(dir)) {
         let skill = dir.join(slug).join("SKILL.md");
         if skill.is_file() {
@@ -161,7 +163,7 @@ fn hide_bundled_skill(dirs: &[PathBuf], slug: &str) -> std::io::Result<()> {
 /// Write the changed text of `item`, whose text is `previous`, and return the skill as it is then.
 /// A bundled skill is the product's: its changed text becomes the user's own skill, which is found
 /// first. The caller holds [`lock_skill_changes`].
-fn write_changed_skill(
+pub(super) fn write_changed_skill(
     dirs: &[PathBuf],
     item: &SkillItem,
     previous: &str,

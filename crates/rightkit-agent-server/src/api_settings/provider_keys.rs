@@ -1,4 +1,6 @@
-fn provider_key_status_for(provider: &str) -> Result<ProviderKeyStatus, String> {
+use super::*;
+
+pub(super) fn provider_key_status_for(provider: &str) -> Result<ProviderKeyStatus, String> {
     validate_provider(provider)?;
     let path = provider_key_path(provider)?;
     // Where this host keeps keys (providers R4): the OS credential store, or on a host with none
@@ -15,7 +17,7 @@ fn provider_key_status_for(provider: &str) -> Result<ProviderKeyStatus, String> 
     })
 }
 
-fn provider_key_path(provider: &str) -> Result<PathBuf, String> {
+pub(super) fn provider_key_path(provider: &str) -> Result<PathBuf, String> {
     validate_provider(provider)?;
     let root = rightkit_agent_config::state_root()
         .ok_or_else(|| "could not locate user home directory".to_string())?;
@@ -23,7 +25,7 @@ fn provider_key_path(provider: &str) -> Result<PathBuf, String> {
 }
 
 /// Providers whose key Settings can store.
-fn is_known_provider(provider: &str) -> bool {
+pub(super) fn is_known_provider(provider: &str) -> bool {
     matches!(
         provider,
         "openai"
@@ -36,7 +38,7 @@ fn is_known_provider(provider: &str) -> bool {
     )
 }
 
-fn validate_provider(provider: &str) -> Result<(), String> {
+pub(super) fn validate_provider(provider: &str) -> Result<(), String> {
     if is_known_provider(provider) {
         Ok(())
     } else {
@@ -50,7 +52,7 @@ fn validate_provider(provider: &str) -> Result<(), String> {
 /// without ever logging, echoing, or serializing the value outside the
 /// caller's explicit control.
 #[derive(Debug, PartialEq)]
-enum ResolvedProviderCredential {
+pub(super) enum ResolvedProviderCredential {
     /// No credential anywhere — the account is not connected.
     Missing,
     /// A credential exists but the OS refused to hand it back (the macOS ACL
@@ -72,7 +74,9 @@ enum ResolvedProviderCredential {
 /// Layering mirrors the status view and the runtime loader: a stored key wins
 /// (keychain); nothing else is consulted. `status_source` is deliberately used instead of
 /// `read_key` because probing is read-only and must not record a keychain failure.
-fn resolve_provider_credential_with<B: rightkit_llm::agent_providers::KeyStoreBackend>(
+pub(super) fn resolve_provider_credential_with<
+    B: rightkit_llm::agent_providers::KeyStoreBackend,
+>(
     backend: &B,
     provider: &str,
 ) -> Result<ResolvedProviderCredential, String> {
@@ -115,7 +119,7 @@ fn resolve_provider_credential_with<B: rightkit_llm::agent_providers::KeyStoreBa
 
 /// Outcome of probing a provider with the resolved credential.
 #[derive(Debug, PartialEq)]
-enum ProviderCredentialProbe {
+pub(super) enum ProviderCredentialProbe {
     /// The provider accepted the credential.
     Accepted,
     /// The provider explicitly rejected the credential (401/403).
@@ -137,7 +141,10 @@ enum ProviderCredentialProbe {
 /// registry — the same base URL the real runtime client uses. No redirects:
 /// a credential-bearing probe must never follow a cross-host redirect.
 /// The secret is sent only as the bearer header and is never logged.
-async fn probe_provider_credential(provider: &str, secret: &str) -> ProviderCredentialProbe {
+pub(super) async fn probe_provider_credential(
+    provider: &str,
+    secret: &str,
+) -> ProviderCredentialProbe {
     let Some(info) = rightkit_llm::agent_providers::find_provider(provider) else {
         return ProviderCredentialProbe::Unsupported;
     };
@@ -170,7 +177,7 @@ async fn probe_provider_credential(provider: &str, secret: &str) -> ProviderCred
     classify_provider_probe_status(response.status)
 }
 
-fn classify_provider_probe_status(status: u16) -> ProviderCredentialProbe {
+pub(super) fn classify_provider_probe_status(status: u16) -> ProviderCredentialProbe {
     match status {
         200..=299 => ProviderCredentialProbe::Accepted,
         401 | 403 => ProviderCredentialProbe::Rejected,
@@ -182,7 +189,7 @@ fn classify_provider_probe_status(status: u16) -> ProviderCredentialProbe {
 /// Wire projection of a probe outcome: `(state, valid, detail, providerStatus)`.
 /// Details are static secret-free strings or transport reasons; the caller's
 /// leakage gate still checks the serialized body.
-fn probe_outcome_wire(
+pub(super) fn probe_outcome_wire(
     outcome: &ProviderCredentialProbe,
 ) -> (&'static str, bool, Option<String>, Option<u16>) {
     match outcome {

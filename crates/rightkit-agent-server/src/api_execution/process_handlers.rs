@@ -1,4 +1,6 @@
-async fn list_execution_workspaces(
+use super::*;
+
+pub(super) async fn list_execution_workspaces(
     Query(query): Query<ExecutionWorkspaceQuery>,
 ) -> Result<Json<serde_json::Value>, ExecutionError> {
     let root = execution_workspace_root(&query);
@@ -10,7 +12,7 @@ async fn list_execution_workspaces(
     })))
 }
 
-async fn list_execution_processes(
+pub(super) async fn list_execution_processes(
     State(state): State<DaemonState>,
     Query(query): Query<ExecutionProcessQuery>,
 ) -> Result<Json<serde_json::Value>, ExecutionError> {
@@ -49,7 +51,7 @@ async fn list_execution_processes(
     })))
 }
 
-async fn create_execution_process(
+pub(super) async fn create_execution_process(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<CreateExecutionProcessRequest>,
@@ -213,7 +215,7 @@ async fn create_execution_process(
     Ok(Json(serde_json::json!({ "process": process })))
 }
 
-async fn get_execution_process(
+pub(super) async fn get_execution_process(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     Query(query): Query<ExecutionProcessQuery>,
@@ -231,7 +233,7 @@ async fn get_execution_process(
     Ok(Json(serde_json::json!({ "process": process })))
 }
 
-async fn get_execution_process_logs(
+pub(super) async fn get_execution_process_logs(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     Query(query): Query<ExecutionProcessLogsQuery>,
@@ -269,7 +271,7 @@ async fn get_execution_process_logs(
     })))
 }
 
-async fn kill_execution_process(
+pub(super) async fn kill_execution_process(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -354,7 +356,7 @@ async fn kill_execution_process(
 
 /// Plain-words result of a stop request. The engine does not count the
 /// children it ended, so the words say only whether it stopped.
-fn kill_outcome(
+pub(super) fn kill_outcome(
     signalled: bool,
     status: &rightkit_agent_coding_tools::background_shell::BgStatus,
 ) -> (bool, &'static str) {
@@ -367,7 +369,7 @@ fn kill_outcome(
     }
 }
 
-async fn write_execution_process_stdin(
+pub(super) async fn write_execution_process_stdin(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -449,7 +451,7 @@ async fn write_execution_process_stdin(
     Ok(Json(serde_json::json!({ "process": process })))
 }
 
-async fn resize_execution_process(
+pub(super) async fn resize_execution_process(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -485,14 +487,14 @@ async fn resize_execution_process(
 /// up front instead of round-tripping a 409 first.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AttachExecutionProcessRequest {
+pub(super) struct AttachExecutionProcessRequest {
     #[serde(default)]
-    reconcile_unacknowledged_input: Option<UnacknowledgedInputReconciliationChoice>,
+    pub(super) reconcile_unacknowledged_input: Option<UnacknowledgedInputReconciliationChoice>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum UnacknowledgedInputReconciliationChoice {
+pub(super) enum UnacknowledgedInputReconciliationChoice {
     Delivered,
     Lost,
 }
@@ -512,7 +514,7 @@ impl From<UnacknowledgedInputReconciliationChoice>
     }
 }
 
-async fn attach_execution_process(
+pub(super) async fn attach_execution_process(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -546,7 +548,7 @@ async fn attach_execution_process(
     })))
 }
 
-async fn detach_execution_process(
+pub(super) async fn detach_execution_process(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -562,7 +564,7 @@ async fn detach_execution_process(
     ))
 }
 
-async fn ack_execution_process(
+pub(super) async fn ack_execution_process(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -581,7 +583,7 @@ async fn ack_execution_process(
     ))
 }
 
-async fn create_execution_workspace(
+pub(super) async fn create_execution_workspace(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Query(query): Query<ExecutionWorkspaceQuery>,
@@ -643,7 +645,7 @@ async fn create_execution_workspace(
     ))
 }
 
-async fn doctor_execution_backend(
+pub(super) async fn doctor_execution_backend(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,

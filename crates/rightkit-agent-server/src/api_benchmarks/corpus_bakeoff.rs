@@ -1,143 +1,143 @@
-use std::fs;
+use super::*;
 
-static CORPUS_SCHEMA_VERSION: std::sync::LazyLock<String> =
+pub(super) static CORPUS_SCHEMA_VERSION: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::host_identity::schema("eval-corpus.v1"));
-static CORPUS_REPORT_SCHEMA_VERSION: std::sync::LazyLock<String> =
+pub(super) static CORPUS_REPORT_SCHEMA_VERSION: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::host_identity::schema("corpus-bakeoff.v1"));
-static CORPUS_LOCK_SCHEMA_VERSION: std::sync::LazyLock<String> =
+pub(super) static CORPUS_LOCK_SCHEMA_VERSION: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::host_identity::schema("eval-corpus-lock.v1"));
-const MAX_CORPUS_MANIFEST_BYTES: u64 = 1024 * 1024;
-const MAX_MEASUREMENT_REPETITIONS: u32 = 10;
+pub(super) const MAX_CORPUS_MANIFEST_BYTES: u64 = 1024 * 1024;
+pub(super) const MAX_MEASUREMENT_REPETITIONS: u32 = 10;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusBakeoffRequest {
-    manifest_path: String,
+pub(super) struct CorpusBakeoffRequest {
+    pub(super) manifest_path: String,
     /// Write the profile lock (`<manifest>.lock.json`) before running.
     #[serde(default)]
-    freeze: bool,
+    pub(super) freeze: bool,
 }
 
 /// Frozen run profile (issue 50). `system_prompt_sha256` must equal the digest of the shipping
 /// system prompt, so a benchmark run cannot drift from the product prompt.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusProfile {
-    model_id: String,
-    context_window: u64,
-    effort: String,
-    system_prompt_sha256: String,
+pub(super) struct CorpusProfile {
+    pub(super) model_id: String,
+    pub(super) context_window: u64,
+    pub(super) effort: String,
+    pub(super) system_prompt_sha256: String,
 }
 
 /// CR8A measurement block (issue 68). Every field is read as an `Option` so a missing one is
 /// refused by name (`measurement.<field> is required`) instead of by a serde message.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusMeasurement {
+pub(super) struct CorpusMeasurement {
     #[serde(default)]
-    identity: Option<CorpusIdentity>,
+    pub(super) identity: Option<CorpusIdentity>,
     #[serde(default)]
-    seed: Option<u64>,
+    pub(super) seed: Option<u64>,
     #[serde(default)]
-    repetitions: Option<u32>,
+    pub(super) repetitions: Option<u32>,
     #[serde(default)]
-    budgets: Option<CorpusBudgets>,
+    pub(super) budgets: Option<CorpusBudgets>,
     #[serde(default)]
-    held_out_families: Option<Vec<String>>,
+    pub(super) held_out_families: Option<Vec<String>>,
     #[serde(default)]
-    verifier_version: Option<String>,
+    pub(super) verifier_version: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusIdentity {
+pub(super) struct CorpusIdentity {
     #[serde(default)]
-    policy_version: Option<String>,
+    pub(super) policy_version: Option<String>,
     #[serde(default)]
-    provider_id: Option<String>,
+    pub(super) provider_id: Option<String>,
     #[serde(default)]
-    model_id: Option<String>,
+    pub(super) model_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusBudgets {
+pub(super) struct CorpusBudgets {
     #[serde(default)]
-    per_task_usd: Option<f64>,
+    pub(super) per_task_usd: Option<f64>,
     #[serde(default)]
-    total_usd: Option<f64>,
+    pub(super) total_usd: Option<f64>,
 }
 
 /// The measurement block after every field was checked; its canonical JSON feeds the corpus digest.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CheckedMeasurement {
-    identity: CheckedIdentity,
-    seed: u64,
-    repetitions: u32,
-    budgets: CheckedBudgets,
-    held_out_families: Vec<String>,
-    verifier_version: String,
+pub(super) struct CheckedMeasurement {
+    pub(super) identity: CheckedIdentity,
+    pub(super) seed: u64,
+    pub(super) repetitions: u32,
+    pub(super) budgets: CheckedBudgets,
+    pub(super) held_out_families: Vec<String>,
+    pub(super) verifier_version: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CheckedIdentity {
-    policy_version: String,
-    provider_id: String,
-    model_id: String,
+pub(super) struct CheckedIdentity {
+    pub(super) policy_version: String,
+    pub(super) provider_id: String,
+    pub(super) model_id: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CheckedBudgets {
-    per_task_usd: f64,
-    total_usd: f64,
+pub(super) struct CheckedBudgets {
+    pub(super) per_task_usd: f64,
+    pub(super) total_usd: f64,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusManifest {
-    schema_version: String,
-    suite_namespace: String,
-    candidate_roles: Vec<String>,
-    baseline_role: String,
-    tasks: Vec<CorpusTask>,
+pub(super) struct CorpusManifest {
+    pub(super) schema_version: String,
+    pub(super) suite_namespace: String,
+    pub(super) candidate_roles: Vec<String>,
+    pub(super) baseline_role: String,
+    pub(super) tasks: Vec<CorpusTask>,
     #[serde(default)]
-    gate: ExecutedBakeoffGateBody,
+    pub(super) gate: ExecutedBakeoffGateBody,
     #[serde(default = "default_timeout_seconds")]
-    timeout_seconds: u64,
+    pub(super) timeout_seconds: u64,
     #[serde(default)]
-    profile: Option<CorpusProfile>,
+    pub(super) profile: Option<CorpusProfile>,
     #[serde(default)]
-    measurement: Option<CorpusMeasurement>,
+    pub(super) measurement: Option<CorpusMeasurement>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusTask {
-    case_nonce: String,
-    source: CorpusTaskSource,
-    verifier: CorpusVerifier,
+pub(super) struct CorpusTask {
+    pub(super) case_nonce: String,
+    pub(super) source: CorpusTaskSource,
+    pub(super) verifier: CorpusVerifier,
     #[serde(default)]
-    context_tokens: u64,
+    pub(super) context_tokens: u64,
     #[serde(default = "default_context_class")]
-    context_class: ContextClass,
+    pub(super) context_class: ContextClass,
     #[serde(default)]
-    context_cohort: Option<String>,
+    pub(super) context_cohort: Option<String>,
     #[serde(default)]
-    candidate_cost_limit_usd: Option<f64>,
+    pub(super) candidate_cost_limit_usd: Option<f64>,
     /// Task family (at most 64 bytes); required when the manifest declares `measurement`.
     #[serde(default)]
-    family: Option<String>,
+    pub(super) family: Option<String>,
     /// Git tree id (40 lowercase hex) of the task workspace directory; required with `measurement`.
     #[serde(default)]
-    fixture_tree: Option<String>,
+    pub(super) fixture_tree: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-enum CorpusTaskSource {
+pub(super) enum CorpusTaskSource {
     Private {
         #[serde(rename = "instructionPath")]
         instruction_path: String,
@@ -154,7 +154,7 @@ enum CorpusTaskSource {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-enum CorpusVerifier {
+pub(super) enum CorpusVerifier {
     ExactResponse {
         #[serde(rename = "expectedOutputPath")]
         expected_output_path: String,
@@ -168,119 +168,119 @@ enum CorpusVerifier {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusRequiredArtifact {
-    name: String,
-    path: String,
-    expected_output_path: String,
+pub(super) struct CorpusRequiredArtifact {
+    pub(super) name: String,
+    pub(super) path: String,
+    pub(super) expected_output_path: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct HarborTaskToml {
-    schema_version: String,
-    task: HarborTaskIdentity,
+pub(super) struct HarborTaskToml {
+    pub(super) schema_version: String,
+    pub(super) task: HarborTaskIdentity,
 }
 
 #[derive(Debug, Deserialize)]
-struct HarborTaskIdentity {
-    name: String,
+pub(super) struct HarborTaskIdentity {
+    pub(super) name: String,
 }
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CorpusSourceCounts {
-    private: usize,
-    harbor: usize,
+pub(super) struct CorpusSourceCounts {
+    pub(super) private: usize,
+    pub(super) harbor: usize,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CorpusBakeoffResponse {
-    schema_version: &'static str,
-    manifest_sha256: String,
-    task_count: usize,
-    sources: CorpusSourceCounts,
-    report: BakeoffReport,
-    decision: BakeoffGateDecision,
+pub(super) struct CorpusBakeoffResponse {
+    pub(super) schema_version: &'static str,
+    pub(super) manifest_sha256: String,
+    pub(super) task_count: usize,
+    pub(super) sources: CorpusSourceCounts,
+    pub(super) report: BakeoffReport,
+    pub(super) decision: BakeoffGateDecision,
     /// Digest of the constant part of the shipping system prompt, read live on every run (issue 50).
-    system_prompt_sha256: String,
+    pub(super) system_prompt_sha256: String,
     /// One entry per executed (task, role) of every repetition (issue 50).
-    runs: Vec<CorpusRunArtifact>,
+    pub(super) runs: Vec<CorpusRunArtifact>,
     /// Echo of the validated measurement block (issue 68); absent without one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    measurement: Option<serde_json::Value>,
+    pub(super) measurement: Option<serde_json::Value>,
     /// Every repetition's report in order (the first is also `report`); absent without a measurement block.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    repetition_reports: Vec<serde_json::Value>,
+    pub(super) repetition_reports: Vec<serde_json::Value>,
     /// Additive daemon resource snapshot (`{app}.resource-metrics.v1`
     /// shape) captured when the report is produced. Existing consumers keep
     /// working: this field only adds to the response.
-    resource_metrics: serde_json::Value,
+    pub(super) resource_metrics: serde_json::Value,
 }
 
 /// One executed (task, role): `None` token and cost fields mean the provider reported nothing.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CorpusRunArtifact {
-    case_nonce: String,
-    role: String,
+pub(super) struct CorpusRunArtifact {
+    pub(super) case_nonce: String,
+    pub(super) role: String,
     /// `completed`, `aborted` or `budget`.
-    classification: &'static str,
+    pub(super) classification: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    input_tokens: Option<u64>,
+    pub(super) input_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    cached_input_tokens: Option<u64>,
+    pub(super) cached_input_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    output_tokens: Option<u64>,
-    context_tokens: u64,
+    pub(super) output_tokens: Option<u64>,
+    pub(super) context_tokens: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    cost_usd: Option<f64>,
+    pub(super) cost_usd: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    trace_path: Option<String>,
+    pub(super) trace_path: Option<String>,
 }
 
-struct LoadedMeasurement {
-    repetitions: u32,
-    echo: serde_json::Value,
+pub(super) struct LoadedMeasurement {
+    pub(super) repetitions: u32,
+    pub(super) echo: serde_json::Value,
 }
 
-struct LoadedCorpus {
-    body: ExecutedBakeoffBody,
-    manifest_sha256: String,
-    sources: CorpusSourceCounts,
-    manifest_path: PathBuf,
-    profile: Option<CorpusProfile>,
-    measurement: Option<LoadedMeasurement>,
+pub(super) struct LoadedCorpus {
+    pub(super) body: ExecutedBakeoffBody,
+    pub(super) manifest_sha256: String,
+    pub(super) sources: CorpusSourceCounts,
+    pub(super) manifest_path: PathBuf,
+    pub(super) profile: Option<CorpusProfile>,
+    pub(super) measurement: Option<LoadedMeasurement>,
 }
 
 #[derive(Debug)]
-struct CorpusLoadError {
-    status: StatusCode,
-    message: String,
+pub(super) struct CorpusLoadError {
+    pub(super) status: StatusCode,
+    pub(super) message: String,
 }
 
 impl CorpusLoadError {
-    fn bad(message: impl Into<String>) -> Self {
+    pub(super) fn bad(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
             message: message.into(),
         }
     }
 
-    fn too_large(message: impl Into<String>) -> Self {
+    pub(super) fn too_large(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::PAYLOAD_TOO_LARGE,
             message: message.into(),
         }
     }
 
-    fn conflict(message: impl Into<String>) -> Self {
+    pub(super) fn conflict(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::CONFLICT,
             message: message.into(),
         }
     }
 
-    fn internal(message: impl Into<String>) -> Self {
+    pub(super) fn internal(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: message.into(),
@@ -288,7 +288,7 @@ impl CorpusLoadError {
     }
 }
 
-async fn run_corpus_bakeoff_handler(
+pub(super) async fn run_corpus_bakeoff_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(request): Json<CorpusBakeoffRequest>,
@@ -435,7 +435,7 @@ async fn run_corpus_bakeoff_handler(
 
 /// Map the executor's per-run records to the response rows. `budget` wins over `completed`;
 /// a run that neither completed nor went over its budget is `aborted`.
-fn corpus_run_artifacts(
+pub(super) fn corpus_run_artifacts(
     runs: &[ExecutedRunArtifact],
     context_by_nonce: &BTreeMap<String, u64>,
 ) -> Vec<CorpusRunArtifact> {
@@ -471,13 +471,13 @@ fn corpus_run_artifacts(
         .collect()
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
     hasher.update(bytes);
     hasher.finalize()
 }
 
-fn corpus_lock_path(manifest_path: &Path) -> PathBuf {
+pub(super) fn corpus_lock_path(manifest_path: &Path) -> PathBuf {
     let mut raw = manifest_path.as_os_str().to_os_string();
     raw.push(".lock.json");
     PathBuf::from(raw)
@@ -485,7 +485,7 @@ fn corpus_lock_path(manifest_path: &Path) -> PathBuf {
 
 /// `freeze` writes `<manifest>.lock.json` (overwriting); otherwise the lock must exist and match
 /// both the manifest digest and the canonical profile digest.
-fn enforce_profile_lock(
+pub(super) fn enforce_profile_lock(
     loaded: &LoadedCorpus,
     profile: &CorpusProfile,
     freeze: bool,
@@ -532,7 +532,7 @@ fn enforce_profile_lock(
     }
 }
 
-fn validate_profile(profile: CorpusProfile) -> Result<CorpusProfile, CorpusLoadError> {
+pub(super) fn validate_profile(profile: CorpusProfile) -> Result<CorpusProfile, CorpusLoadError> {
     if profile.model_id.trim().is_empty() || profile.model_id.len() > 128 {
         return Err(CorpusLoadError::bad(
             "profile.modelId is required (at most 128 bytes)",
@@ -561,11 +561,14 @@ fn validate_profile(profile: CorpusProfile) -> Result<CorpusProfile, CorpusLoadE
     Ok(profile)
 }
 
-fn measurement_required(field: &str) -> CorpusLoadError {
+pub(super) fn measurement_required(field: &str) -> CorpusLoadError {
     CorpusLoadError::bad(format!("measurement.{field} is required"))
 }
 
-fn measurement_text(value: Option<String>, field: &str) -> Result<String, CorpusLoadError> {
+pub(super) fn measurement_text(
+    value: Option<String>,
+    field: &str,
+) -> Result<String, CorpusLoadError> {
     let value = value
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| measurement_required(field))?;
@@ -580,7 +583,7 @@ fn measurement_text(value: Option<String>, field: &str) -> Result<String, Corpus
 impl CorpusMeasurement {
     /// Check the fields in the order identity.policyVersion, identity.providerId,
     /// identity.modelId, seed, repetitions, budgets, heldOutFamilies, verifierVersion.
-    fn validate(self) -> Result<CheckedMeasurement, CorpusLoadError> {
+    pub(super) fn validate(self) -> Result<CheckedMeasurement, CorpusLoadError> {
         let identity = self.identity.unwrap_or_default();
         let policy_version = measurement_text(identity.policy_version, "identity.policyVersion")?;
         let provider_id = measurement_text(identity.provider_id, "identity.providerId")?;
@@ -646,7 +649,7 @@ impl CorpusMeasurement {
 
 /// Task-level checks that need only the manifest: label formats always, and with a measurement
 /// block family and fixtureTree on every task, a heldout and a development split, and the budgets.
-fn check_task_measurement(
+pub(super) fn check_task_measurement(
     measurement: Option<&CheckedMeasurement>,
     suite_namespace: &str,
     tasks: &[CorpusTask],
@@ -728,11 +731,11 @@ fn check_task_measurement(
     Ok(())
 }
 
-fn corpus_http_error(status: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
+pub(super) fn corpus_http_error(status: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
     (status, Json(json!({"error": message})))
 }
 
-fn load_corpus_manifest(path: &Path) -> Result<LoadedCorpus, CorpusLoadError> {
+pub(super) fn load_corpus_manifest(path: &Path) -> Result<LoadedCorpus, CorpusLoadError> {
     let manifest_path = fs::canonicalize(path)
         .map_err(|_| CorpusLoadError::bad("corpus manifest does not exist"))?;
     let metadata = fs::metadata(&manifest_path)
@@ -955,7 +958,10 @@ fn load_corpus_manifest(path: &Path) -> Result<LoadedCorpus, CorpusLoadError> {
     })
 }
 
-fn require_verifier_outside_git(path: &Path, git_root: &Path) -> Result<(), CorpusLoadError> {
+pub(super) fn require_verifier_outside_git(
+    path: &Path,
+    git_root: &Path,
+) -> Result<(), CorpusLoadError> {
     if path.starts_with(git_root) {
         return Err(CorpusLoadError::bad(
             "isolated verifier input must be outside the agent workspace Git repository",
@@ -966,17 +972,17 @@ fn require_verifier_outside_git(path: &Path, git_root: &Path) -> Result<(), Corp
 
 /// Returns the Git root, the HEAD/subdirectory identity string and the Git tree id of the
 /// workspace directory (empty when Git cannot resolve one).
-fn clean_workspace_git_identity(
+pub(super) fn clean_workspace_git_identity(
     workspace: &Path,
 ) -> Result<(PathBuf, String, String), CorpusLoadError> {
     let git = |args: &[&str]| {
-        let spec = super::ManagedCommandSpec {
+        let spec = super::super::ManagedCommandSpec {
             program: "git".into(),
             argv: args.iter().map(|arg| (*arg).to_string()).collect(),
             cwd: workspace.to_path_buf(),
             env: Vec::new(),
         };
-        let run = super::run_managed_command(spec);
+        let run = super::super::run_managed_command(spec);
         let result = match tokio::runtime::Handle::try_current() {
             // Already on the daemon's blocking pool: reuse its runtime.
             Ok(handle) => handle.block_on(run),
@@ -1027,14 +1033,18 @@ fn clean_workspace_git_identity(
     ))
 }
 
-fn digest_framed(digest: &mut rightkit_fs::digest::Sha256Hasher, label: &[u8], bytes: &[u8]) {
+pub(super) fn digest_framed(
+    digest: &mut rightkit_fs::digest::Sha256Hasher,
+    label: &[u8],
+    bytes: &[u8],
+) {
     digest.update(&(label.len() as u64).to_be_bytes());
     digest.update(label);
     digest.update(&(bytes.len() as u64).to_be_bytes());
     digest.update(bytes);
 }
 
-fn validate_harbor_task(task_root: &Path) -> Result<(), CorpusLoadError> {
+pub(super) fn validate_harbor_task(task_root: &Path) -> Result<(), CorpusLoadError> {
     let task_toml = resolve_corpus_file(task_root, "task.toml", "Harbor task.toml")?;
     let raw = read_bounded_utf8(&task_toml, MAX_CORPUS_MANIFEST_BYTES, "Harbor task.toml")?;
     let metadata: HarborTaskToml = toml::from_str(&raw)
@@ -1047,7 +1057,11 @@ fn validate_harbor_task(task_root: &Path) -> Result<(), CorpusLoadError> {
     Ok(())
 }
 
-fn resolve_corpus_file(root: &Path, raw: &str, label: &str) -> Result<PathBuf, CorpusLoadError> {
+pub(super) fn resolve_corpus_file(
+    root: &Path,
+    raw: &str,
+    label: &str,
+) -> Result<PathBuf, CorpusLoadError> {
     let path = resolve_corpus_member(root, raw, label)?;
     if !path.is_file() {
         return Err(CorpusLoadError::bad(format!("{label} must be a file")));
@@ -1055,7 +1069,11 @@ fn resolve_corpus_file(root: &Path, raw: &str, label: &str) -> Result<PathBuf, C
     Ok(path)
 }
 
-fn resolve_corpus_dir(root: &Path, raw: &str, label: &str) -> Result<PathBuf, CorpusLoadError> {
+pub(super) fn resolve_corpus_dir(
+    root: &Path,
+    raw: &str,
+    label: &str,
+) -> Result<PathBuf, CorpusLoadError> {
     let path = resolve_corpus_member(root, raw, label)?;
     if !path.is_dir() {
         return Err(CorpusLoadError::bad(format!("{label} must be a directory")));
@@ -1063,7 +1081,11 @@ fn resolve_corpus_dir(root: &Path, raw: &str, label: &str) -> Result<PathBuf, Co
     Ok(path)
 }
 
-fn resolve_corpus_member(root: &Path, raw: &str, label: &str) -> Result<PathBuf, CorpusLoadError> {
+pub(super) fn resolve_corpus_member(
+    root: &Path,
+    raw: &str,
+    label: &str,
+) -> Result<PathBuf, CorpusLoadError> {
     let relative = Path::new(raw.trim());
     if raw.trim().is_empty() || relative.is_absolute() {
         return Err(CorpusLoadError::bad(format!(
@@ -1082,7 +1104,11 @@ fn resolve_corpus_member(root: &Path, raw: &str, label: &str) -> Result<PathBuf,
     Ok(resolved)
 }
 
-fn read_bounded_utf8(path: &Path, max: u64, label: &str) -> Result<String, CorpusLoadError> {
+pub(super) fn read_bounded_utf8(
+    path: &Path,
+    max: u64,
+    label: &str,
+) -> Result<String, CorpusLoadError> {
     let metadata = fs::metadata(path)
         .map_err(|_| CorpusLoadError::bad(format!("{label} metadata is unavailable")))?;
     if metadata.len() > max {

@@ -24,22 +24,18 @@
 // starts a fresh vendor conversation; the host's own transcript remains
 // the durable continuity surface.
 
-use rightkit_agents::driver_host::vendor_cli::{detect, VendorCli};
-use rightkit_agents::driver_host::{
-    agy_harness, apply_claude_account_env, parse_claude_stream_events, ClaudeAccountIdentity,
-    ClaudeAccountLaunch, ClaudeLaunchOptions, NormalizedEvent, NormalizedEventKind,
-};
-use rightkit_terminal_ui::transcript::timeline::{DaemonEvent, ToolStatus};
+use super::*;
 
-type VendorEventQueue = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<DaemonEvent>>>;
-type VendorConversationMap =
+pub(super) type VendorEventQueue =
+    std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<DaemonEvent>>>;
+pub(super) type VendorConversationMap =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>;
 
 /// Parse a `claude-code/<model>` or `antigravity/<model>` route string.
 /// Returns `None` for every non-vendor route so dispatch can branch on
 /// `Some(..)` alone; an empty model segment is not a vendor route (the route
 /// namespace always carries one).
-fn parse_vendor_route(route: &str) -> Option<(VendorCli, String)> {
+pub(super) fn parse_vendor_route(route: &str) -> Option<(VendorCli, String)> {
     let (provider, model) = route.trim().trim_start_matches('/').split_once('/')?;
     let kind = VendorCli::from_provider_id(provider)?;
     let model = model.trim();
@@ -52,7 +48,7 @@ fn parse_vendor_route(route: &str) -> Option<(VendorCli, String)> {
 /// The vendor route carried by turn args (`--provider <id> --model <id>`, or
 /// `--model <provider>/<model>`),
 /// or `None` when the turn belongs to the native provider path.
-fn vendor_route_for_args(args: &RunArgs) -> Option<(VendorCli, Option<String>)> {
+pub(super) fn vendor_route_for_args(args: &RunArgs) -> Option<(VendorCli, Option<String>)> {
     if let Some(provider) = args.provider.as_deref() {
         let kind = VendorCli::from_provider_id(provider)?;
         return Some((kind, args.model.clone()));
@@ -62,7 +58,7 @@ fn vendor_route_for_args(args: &RunArgs) -> Option<(VendorCli, Option<String>)> 
     Some((kind, Some(model)))
 }
 
-fn vendor_queue_push(queue: &VendorEventQueue, event: DaemonEvent) {
+pub(super) fn vendor_queue_push(queue: &VendorEventQueue, event: DaemonEvent) {
     const HOST_EVENT_CAP: usize = 512;
     let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
     if queue.len() >= HOST_EVENT_CAP {
@@ -71,13 +67,13 @@ fn vendor_queue_push(queue: &VendorEventQueue, event: DaemonEvent) {
     queue.push_back(event);
 }
 
-fn vendor_system(queue: &VendorEventQueue, text: impl Into<String>) {
+pub(super) fn vendor_system(queue: &VendorEventQueue, text: impl Into<String>) {
     vendor_queue_push(queue, DaemonEvent::System { text: text.into() });
 }
 
 /// The report owed when `system/init` names a credential of another kind than the chosen
 /// account's.
-fn vendor_credential_mismatch(
+pub(super) fn vendor_credential_mismatch(
     chosen: &ClaudeAccountIdentity,
     kind: &NormalizedEventKind,
 ) -> Option<String> {
@@ -98,7 +94,7 @@ fn vendor_credential_mismatch(
 /// Project one normalized vendor event into the shared transcript event
 /// vocabulary. Returns `(assistant_settled, terminal_failure)` bookkeeping
 /// so the runner can finalize the entry and pick an exit code.
-fn project_vendor_event(
+pub(super) fn project_vendor_event(
     event: &NormalizedEvent,
     sink: &mut dyn FnMut(DaemonEvent),
     conversations: &VendorConversationMap,
@@ -250,7 +246,7 @@ fn project_vendor_event(
     }
 }
 
-fn preview_json(value: &serde_json::Value, cap: usize) -> String {
+pub(super) fn preview_json(value: &serde_json::Value, cap: usize) -> String {
     let text = match value {
         serde_json::Value::String(text) => text.clone(),
         other => other.to_string(),
@@ -267,7 +263,7 @@ fn preview_json(value: &serde_json::Value, cap: usize) -> String {
 /// projection scoped to the turn workspace. `--allow-mutate` (bypass-mode
 /// inline session + mutating toolset) is only added when the session's
 /// permission mode already auto-applies mutations.
-fn vendor_mcp_args(workspace: &std::path::Path, allow_mutate: bool) -> Vec<String> {
+pub(super) fn vendor_mcp_args(workspace: &std::path::Path, allow_mutate: bool) -> Vec<String> {
     let mut args = vec![
         "mcp-server".to_string(),
         "--workspace".to_string(),
@@ -405,7 +401,7 @@ pub(crate) fn resolve_provider_account(
 
 /// An API-key identity starts with its slug as the label; swap in the label the user gave the
 /// config (for example "Team") when the registry has it.
-fn apply_api_key_label(
+pub(super) fn apply_api_key_label(
     identity: &mut ClaudeAccountIdentity,
     account_id: &str,
     store: &rightkit_agent_config::accounts::AccountStore,
@@ -465,7 +461,7 @@ pub(crate) fn apply_credential_precedence_guard(
     stripped
 }
 
-fn ambient_env_present(name: &str) -> bool {
+pub(super) fn ambient_env_present(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
@@ -615,7 +611,9 @@ pub(crate) fn session_auth_report(
 /// authority (permission prompts route to `mcp__{app}__permission_prompt`), so only the two
 /// modes that have a Claude equivalent change anything; `Bypass` is never forwarded because the
 /// driver host refuses `bypassPermissions`.
-fn claude_permission_mode_for(mode: rightkit_agent_policy::PermissionMode) -> &'static str {
+pub(super) fn claude_permission_mode_for(
+    mode: rightkit_agent_policy::PermissionMode,
+) -> &'static str {
     match mode {
         rightkit_agent_policy::PermissionMode::Plan => "plan",
         rightkit_agent_policy::PermissionMode::AcceptEdits => "acceptEdits",
@@ -626,7 +624,7 @@ fn claude_permission_mode_for(mode: rightkit_agent_policy::PermissionMode) -> &'
 /// Launch extras derivable from the vendor turn's own options. `fork_session`,
 /// `resume_session_at` and `fallback_model` have no source in the run/turn options; `max_turns`
 /// and `max_budget_usd` come from `ClaudeRunFlags` (which overrides the same flags).
-fn claude_launch_extras(
+pub(super) fn claude_launch_extras(
     permission_mode: rightkit_agent_policy::PermissionMode,
 ) -> rightkit_agents::driver_host::ClaudeLaunchExtras {
     rightkit_agents::driver_host::ClaudeLaunchExtras {
@@ -637,19 +635,19 @@ fn claude_launch_extras(
 
 /// What one vendor child is launched with: the executable, the workspace it runs in, the model
 /// override, the conversation to resume, the permission mode, the prompt and the Claude account.
-struct VendorLaunchInputs<'a> {
-    executable: &'a std::path::Path,
-    workspace: &'a std::path::Path,
-    model: Option<&'a str>,
-    conversation_id: Option<&'a str>,
-    permission_mode: rightkit_agent_policy::PermissionMode,
-    prompt: &'a str,
-    account: Option<&'a ClaudeAccountLaunch>,
+pub(super) struct VendorLaunchInputs<'a> {
+    pub(super) executable: &'a std::path::Path,
+    pub(super) workspace: &'a std::path::Path,
+    pub(super) model: Option<&'a str>,
+    pub(super) conversation_id: Option<&'a str>,
+    pub(super) permission_mode: rightkit_agent_policy::PermissionMode,
+    pub(super) prompt: &'a str,
+    pub(super) account: Option<&'a ClaudeAccountLaunch>,
 }
 
 /// Build the vendor child's launch spec + prompt delivery for one turn.
 /// `Err` strings are already presentation-ready.
-fn vendor_launch_spec(
+pub(super) fn vendor_launch_spec(
     kind: VendorCli,
     inputs: VendorLaunchInputs<'_>,
 ) -> Result<(rightkit_agents::driver_host::LaunchSpec, Option<String>), String> {
@@ -736,7 +734,7 @@ fn vendor_launch_spec(
 /// Where Claude Code keeps the conversations of the account a turn runs under: the account's
 /// config folder, or `default` for Claude Code's own folder (no account selected, an API-key
 /// account, or a subscription that lives in the default folder).
-fn vendor_conversation_scope(account: Option<&ClaudeAccountLaunch>) -> String {
+pub(super) fn vendor_conversation_scope(account: Option<&ClaudeAccountLaunch>) -> String {
     match account {
         Some(ClaudeAccountLaunch::Subscription { managed_home })
             if !rightkit_agents::driver_host::cli_runtime::account_identity::is_default_claude_home(
@@ -751,14 +749,14 @@ fn vendor_conversation_scope(account: Option<&ClaudeAccountLaunch>) -> String {
 
 /// Claude Code's stdin for one turn: `initialize` first, as every session sends it, then the
 /// prompt frame.
-fn claude_turn_stdin(initialize_id: &str, prompt_frame: &str) -> String {
+pub(super) fn claude_turn_stdin(initialize_id: &str, prompt_frame: &str) -> String {
     let initialize = rightkit_agents::claude::initialize_frame(initialize_id, None);
     format!("{initialize}\n{prompt_frame}")
 }
 
 /// The answer to this turn's `initialize`, when `line` is that answer: the payload, or the
 /// reason Claude Code refused.
-fn claude_initialize_answer(
+pub(super) fn claude_initialize_answer(
     line: &str,
     initialize_id: &str,
 ) -> Option<Result<serde_json::Value, String>> {
@@ -781,7 +779,7 @@ fn claude_initialize_answer(
 /// `initialize`, whose answer is kept in `conversations`);
 /// agy takes its prompt on argv so `stdin_frame` is `None`. Events are
 /// projected through `emit` as they arrive.
-fn vendor_turn_blocking(
+pub(super) fn vendor_turn_blocking(
     kind: VendorCli,
     spec: rightkit_agents::driver_host::LaunchSpec,
     stdin_frame: Option<String>,
@@ -965,7 +963,7 @@ fn vendor_turn_blocking(
     0
 }
 
-fn preview_stderr(tail: &str) -> String {
+pub(super) fn preview_stderr(tail: &str) -> String {
     let collapsed = tail.replace('\n', " ");
     let collapsed = collapsed.trim();
     if collapsed.chars().count() <= 240 {
@@ -977,18 +975,18 @@ fn preview_stderr(tail: &str) -> String {
 
 /// What one interactive vendor turn runs: the model override, the workspace, the prompt, the
 /// host session it belongs to and the permission mode.
-struct VendorTurn {
-    model: Option<String>,
-    workspace: String,
-    prompt: String,
-    session_id: String,
-    permission_mode: rightkit_agent_policy::PermissionMode,
+pub(super) struct VendorTurn {
+    pub(super) model: Option<String>,
+    pub(super) workspace: String,
+    pub(super) prompt: String,
+    pub(super) session_id: String,
+    pub(super) permission_mode: rightkit_agent_policy::PermissionMode,
 }
 
 /// Interactive vendor turn (TUI path): emits into the shared host event
 /// queue the renderer drains, honours `control` cancellation by killing the
 /// child, and always settles the cancellation slot so the next turn admits.
-async fn run_vendor_turn(
+pub(super) async fn run_vendor_turn(
     kind: VendorCli,
     turn: VendorTurn,
     events: VendorEventQueue,
@@ -1132,7 +1130,7 @@ async fn run_vendor_turn(
 /// `VENDOR_ACTIVE_CHILD` for exactly this moment; the kill turns the
 /// reader's blocking `read_line` into EOF and the JoinHandle resolves
 /// normally instead of being abandoned.
-async fn kill_watched(handle: &mut tokio::task::JoinHandle<i32>) -> i32 {
+pub(super) async fn kill_watched(handle: &mut tokio::task::JoinHandle<i32>) -> i32 {
     if let Some(child) = VENDOR_ACTIVE_CHILD
         .lock()
         .ok()
@@ -1149,15 +1147,15 @@ async fn kill_watched(handle: &mut tokio::task::JoinHandle<i32>) -> i32 {
 /// `kill_watched` can terminate a process owned by the blocking reader task.
 /// `RunCancellation::require_settled` admits one turn at a time, so one slot
 /// is the whole concurrency surface.
-static VENDOR_ACTIVE_CHILD: std::sync::Mutex<
+pub(super) static VENDOR_ACTIVE_CHILD: std::sync::Mutex<
     Option<std::sync::Arc<std::sync::Mutex<std::process::Child>>>,
 > = std::sync::Mutex::new(None);
 
-struct VendorToolBridge {
-    _pipe: crate::vendor_mcp_pipe::VendorMcpPipe,
-    events: tokio::task::JoinHandle<()>,
-    live: std::sync::Arc<crate::api::LiveSession>,
-    queue: Option<VendorEventQueue>,
+pub(super) struct VendorToolBridge {
+    pub(super) _pipe: crate::vendor_mcp_pipe::VendorMcpPipe,
+    pub(super) events: tokio::task::JoinHandle<()>,
+    pub(super) live: std::sync::Arc<crate::api::LiveSession>,
+    pub(super) queue: Option<VendorEventQueue>,
 }
 
 impl Drop for VendorToolBridge {
@@ -1184,7 +1182,7 @@ impl Drop for VendorToolBridge {
     }
 }
 
-async fn start_vendor_tool_bridge(
+pub(super) async fn start_vendor_tool_bridge(
     kind: VendorCli,
     workspace: &std::path::Path,
     session_id: &str,
@@ -1247,7 +1245,7 @@ async fn start_vendor_tool_bridge(
 }
 
 /// Clears `VENDOR_ACTIVE_CHILD` when the blocking reader exits on any path.
-struct ActiveChildGuard;
+pub(super) struct ActiveChildGuard;
 
 impl Drop for ActiveChildGuard {
     fn drop(&mut self) {
@@ -1259,7 +1257,7 @@ impl Drop for ActiveChildGuard {
 
 /// Headless vendor turn for `{app} run --provider <vendor>`: same child
 /// machinery, events projected to stdout/stderr instead of the TUI queue.
-async fn run_vendor_turn_headless(
+pub(super) async fn run_vendor_turn_headless(
     args: &RunArgs,
     kind: VendorCli,
     model: Option<String>,

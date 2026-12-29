@@ -1,3 +1,5 @@
+use super::*;
+
 /// `GET /runtime/resource-metrics` — daemon resource counters with a stable
 /// JSON shape (`{app}.resource-metrics.v1`). Deliberately distinct from
 /// `/runtime/metrics`, which returns learning-domain JSON and keeps its own
@@ -14,38 +16,39 @@
 /// `routes_and_types.rs`, which is included into the same module. Adding local
 /// `use` statements here is a name collision, not a safety net.
 #[derive(Deserialize)]
-struct ResourceMetricsQuery {
+pub(super) struct ResourceMetricsQuery {
     #[serde(default)]
-    window: Option<String>,
+    pub(super) window: Option<String>,
 }
 
 /// OPS-003 sampling cadence for the background resource series.
-const RESOURCE_SAMPLE_INTERVAL_SECS: u64 = 60;
+pub(super) const RESOURCE_SAMPLE_INTERVAL_SECS: u64 = 60;
 /// 512 rows covers the 8h soak window at the 60s cadence (480 rows) with slack
 /// for on-request samples. Older rows are evicted oldest-first.
-const RESOURCE_SAMPLE_CAPACITY: usize = 512;
-const RESOURCE_SOAK_WINDOW_SECS: u64 = 8 * 60 * 60;
-const RESOURCE_DEFAULT_WINDOW_SECS: u64 = 60 * 60;
+pub(super) const RESOURCE_SAMPLE_CAPACITY: usize = 512;
+pub(super) const RESOURCE_SOAK_WINDOW_SECS: u64 = 8 * 60 * 60;
+pub(super) const RESOURCE_DEFAULT_WINDOW_SECS: u64 = 60 * 60;
 
 /// One real point in the OPS-003 time series. Each field is read from the
 /// live host or from a bounded engine sink at sample time.
-struct ResourceSampleRow {
-    captured_at: String,
-    captured: std::time::Instant,
-    rss_bytes: Option<u64>,
-    threads: Option<u32>,
-    child_count: Option<usize>,
-    handles: Option<u32>,
-    queue_depth: usize,
-    sqlite_latency_ms: Option<f64>,
+pub(super) struct ResourceSampleRow {
+    pub(super) captured_at: String,
+    pub(super) captured: std::time::Instant,
+    pub(super) rss_bytes: Option<u64>,
+    pub(super) threads: Option<u32>,
+    pub(super) child_count: Option<usize>,
+    pub(super) handles: Option<u32>,
+    pub(super) queue_depth: usize,
+    pub(super) sqlite_latency_ms: Option<f64>,
 }
 
-static RESOURCE_SAMPLES: std::sync::Mutex<std::collections::VecDeque<ResourceSampleRow>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
+pub(super) static RESOURCE_SAMPLES: std::sync::Mutex<
+    std::collections::VecDeque<ResourceSampleRow>,
+> = std::sync::Mutex::new(std::collections::VecDeque::new());
 
 /// Parse a window such as `90s`, `30m`, or `8h`. Zero and unitless values are
 /// rejected so a malformed window cannot silently widen or collapse the query.
-fn parse_resource_window_secs(raw: &str) -> Option<u64> {
+pub(super) fn parse_resource_window_secs(raw: &str) -> Option<u64> {
     let split = raw.find(|c: char| !c.is_ascii_digit())?;
     let (digits, unit) = raw.split_at(split);
     let amount: u64 = digits.parse().ok()?;
@@ -126,7 +129,7 @@ pub(crate) fn spawn_resource_sampler(state: DaemonState) {
 
 /// Project the retained samples inside `window_secs` (oldest first) and return
 /// the real elapsed span they cover.
-fn retained_resource_samples(window_secs: u64) -> (Vec<serde_json::Value>, u64) {
+pub(super) fn retained_resource_samples(window_secs: u64) -> (Vec<serde_json::Value>, u64) {
     let rows = lock_recover(&RESOURCE_SAMPLES, "resource.samples");
     let cutoff = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(window_secs));
     let selected: Vec<&ResourceSampleRow> = rows
@@ -159,7 +162,7 @@ fn retained_resource_samples(window_secs: u64) -> (Vec<serde_json::Value>, u64) 
 /// evaluation window; `observedSeconds` is the real span the retained samples
 /// cover. `soakComplete` is true only when the observed span reaches the
 /// 8-hour soak requirement.
-async fn get_resource_metrics(
+pub(super) async fn get_resource_metrics(
     State(state): State<DaemonState>,
     Query(query): Query<ResourceMetricsQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -191,13 +194,13 @@ async fn get_resource_metrics(
 /// Thread and handle counts for this process. `None` where the host cannot
 /// report them; a missing figure is never rendered as zero.
 #[cfg(target_os = "linux")]
-fn self_threads_and_handles() -> (Option<u32>, Option<u32>) {
+pub(super) fn self_threads_and_handles() -> (Option<u32>, Option<u32>) {
     let sample = rightkit_agent_telemetry::resource_report::procfs::sample_self();
     (sample.threads, sample.open_descriptors)
 }
 
 #[cfg(windows)]
-fn self_threads_and_handles() -> (Option<u32>, Option<u32>) {
+pub(super) fn self_threads_and_handles() -> (Option<u32>, Option<u32>) {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
@@ -236,24 +239,24 @@ fn self_threads_and_handles() -> (Option<u32>, Option<u32>) {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn self_threads_and_handles() -> (Option<u32>, Option<u32>) {
+pub(super) fn self_threads_and_handles() -> (Option<u32>, Option<u32>) {
     (None, None)
 }
 
 #[derive(Deserialize)]
-struct ProcessTopologyQuery {
+pub(super) struct ProcessTopologyQuery {
     #[serde(default = "default_topology_profile")]
-    profile: String,
+    pub(super) profile: String,
 }
 
-fn default_topology_profile() -> String {
+pub(super) fn default_topology_profile() -> String {
     "practical".to_string()
 }
 
 /// Sample the live host against a requested qualification profile. The query
 /// selects the profile being checked; it does not relabel ServiceHost as an
 /// InlineHost or change process policy. Unmeasurable children fail explicitly.
-async fn get_process_topology(
+pub(super) async fn get_process_topology(
     State(state): State<DaemonState>,
     Query(query): Query<ProcessTopologyQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -549,7 +552,7 @@ pub(crate) async fn resource_metrics_json(state: &DaemonState) -> serde_json::Va
 /// Project one bounded provider-attempt ring into H9 or H10 JSON without
 /// exposing prepared request bytes. Both projections retain identical causal,
 /// authorization, measurement, physical-attempt, and submission identities.
-fn provider_turn_evidence_json(
+pub(super) fn provider_turn_evidence_json(
     ring: &rightkit_agent_telemetry::evidence::ProviderTurnEvidenceRingV1,
     h9: bool,
 ) -> serde_json::Value {
@@ -611,7 +614,9 @@ fn provider_turn_evidence_json(
 
 /// OPS-003 SQLite latency projection: `None`/absent stays typed-unavailable
 /// rather than rendering a fabricated zero.
-fn sqlite_latency_json(kind: rightkit_agent_telemetry::SqliteOpKind) -> serde_json::Value {
+pub(super) fn sqlite_latency_json(
+    kind: rightkit_agent_telemetry::SqliteOpKind,
+) -> serde_json::Value {
     match rightkit_agent_telemetry::sqlite_latency_summary(kind) {
         Some(summary) => serde_json::json!({
             "available": true,
@@ -628,7 +633,7 @@ fn sqlite_latency_json(kind: rightkit_agent_telemetry::SqliteOpKind) -> serde_js
 }
 
 /// OPS-003 event-loop stall projection over the bounded delay window.
-fn event_loop_delay_json() -> serde_json::Value {
+pub(super) fn event_loop_delay_json() -> serde_json::Value {
     match rightkit_agent_telemetry::event_loop_delay_summary() {
         Some(summary) => serde_json::json!({
             "available": true,
@@ -649,7 +654,7 @@ fn event_loop_delay_json() -> serde_json::Value {
 /// cannot enumerate children — reported as typed-unavailable rather than a
 /// fabricated zero-child topology.
 #[cfg(unix)]
-fn enumerate_child_pids() -> Option<Vec<u32>> {
+pub(super) fn enumerate_child_pids() -> Option<Vec<u32>> {
     rightkit_agent_telemetry::resource_report::platform_topology::children_of(std::process::id())
 }
 
@@ -657,12 +662,12 @@ fn enumerate_child_pids() -> Option<Vec<u32>> {
 /// report can label helpers; RSS sampling of a child needs an opened handle
 /// and is left to the platform sampler.
 #[cfg(windows)]
-fn enumerate_child_pids() -> Option<Vec<u32>> {
+pub(super) fn enumerate_child_pids() -> Option<Vec<u32>> {
     enumerate_child_processes().map(|rows| rows.into_iter().map(|(pid, _)| pid).collect())
 }
 
 #[cfg(windows)]
-fn enumerate_child_processes() -> Option<Vec<(u32, Option<String>)>> {
+pub(super) fn enumerate_child_processes() -> Option<Vec<(u32, Option<String>)>> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -701,19 +706,19 @@ fn enumerate_child_processes() -> Option<Vec<(u32, Option<String>)>> {
 }
 
 #[cfg(not(windows))]
-fn enumerate_child_processes() -> Option<Vec<(u32, Option<String>)>> {
+pub(super) fn enumerate_child_processes() -> Option<Vec<(u32, Option<String>)>> {
     enumerate_child_pids().map(|rows| rows.into_iter().map(|pid| (pid, None)).collect())
 }
 
 #[cfg(not(any(unix, windows)))]
-fn enumerate_child_pids() -> Option<Vec<u32>> {
+pub(super) fn enumerate_child_pids() -> Option<Vec<u32>> {
     None
 }
 
 /// OPS-002/003: enumerate host app-owned children into labelled helper
 /// observations. Every real child is sampled where the platform supports it;
 /// children are helpers regardless of which host binary they are.
-fn observe_host_helpers(
+pub(super) fn observe_host_helpers(
     report: &mut rightkit_agent_telemetry::resource_report::ResourceReport,
 ) -> Vec<u32> {
     use rightkit_agent_telemetry::resource_report::{LabelledProcess, ProcessOwnership};
@@ -738,7 +743,7 @@ fn observe_host_helpers(
 }
 
 #[cfg(windows)]
-fn sample_child_windows(
+pub(super) fn sample_child_windows(
     pid: u32,
 ) -> rightkit_agent_telemetry::resource_report::ProcessResourceSample {
     use windows_sys::Win32::Foundation::CloseHandle;
@@ -783,7 +788,7 @@ fn sample_child_windows(
 /// OPS-002 topology projection: the allowed host app-owned process shape is
 /// one primary plus explicitly-allowed helpers. `childrenMeasurable=false`
 /// means this host cannot enumerate children — never rendered as zero.
-fn process_topology_json() -> serde_json::Value {
+pub(super) fn process_topology_json() -> serde_json::Value {
     match enumerate_child_pids() {
         Some(children) => serde_json::json!({
             "measurable": true,
@@ -807,7 +812,7 @@ fn process_topology_json() -> serde_json::Value {
 /// host app child, so no Membrane process is observable from here; the
 /// combined claim is therefore REFUSED rather than silently reported as the
 /// host app-only total. That refusal is the point of the atom.
-fn ops009_resource_report() -> serde_json::Value {
+pub(super) fn ops009_resource_report() -> serde_json::Value {
     use rightkit_agent_telemetry::resource_report::{
         LabelledProcess, ProcessOwnership, ReclamationPoint, ResourceReport,
     };
@@ -865,7 +870,8 @@ fn ops009_resource_report() -> serde_json::Value {
 /// Resident set size of the daemon process in bytes, when the platform can
 /// report it without a new dependency. `None` elsewhere.
 /// When `serve` began, for a wakeup rate the observation window cannot give.
-static DAEMON_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+pub(super) static DAEMON_STARTED: std::sync::OnceLock<std::time::Instant> =
+    std::sync::OnceLock::new();
 
 /// Records the start of `serve`; later calls keep the first instant.
 pub(crate) fn mark_daemon_started() {
@@ -874,13 +880,13 @@ pub(crate) fn mark_daemon_started() {
 
 /// The telemetry rate needs two wakeups (first to last). An idle daemon may have woken once or
 /// not at all, and that is a rate too: wakeups since `serve` began over the time since.
-fn wakeups_per_second_since_start(total: u64) -> Option<f64> {
+pub(super) fn wakeups_per_second_since_start(total: u64) -> Option<f64> {
     let elapsed = DAEMON_STARTED.get()?.elapsed().as_secs_f64();
     (elapsed > 0.0).then(|| total as f64 / elapsed)
 }
 
 #[cfg(target_os = "linux")]
-fn daemon_rss_bytes() -> Option<u64> {
+pub(super) fn daemon_rss_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     status.lines().find_map(|line| {
         let value = line.strip_prefix("VmRSS:")?;
@@ -895,7 +901,7 @@ fn daemon_rss_bytes() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-fn daemon_rss_bytes() -> Option<u64> {
+pub(super) fn daemon_rss_bytes() -> Option<u64> {
     unsafe {
         let mut info: libc::mach_task_basic_info = std::mem::zeroed();
         let mut count = libc::MACH_TASK_BASIC_INFO_COUNT;
@@ -910,7 +916,7 @@ fn daemon_rss_bytes() -> Option<u64> {
 }
 
 #[cfg(target_os = "windows")]
-fn daemon_rss_bytes() -> Option<u64> {
+pub(super) fn daemon_rss_bytes() -> Option<u64> {
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle (no ownership to
     // release); `PROCESS_MEMORY_COUNTERS` is a plain-old-data struct we
     // zero-initialize and pass with its own size, matching the Win32 contract
@@ -929,13 +935,13 @@ fn daemon_rss_bytes() -> Option<u64> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-fn daemon_rss_bytes() -> Option<u64> {
+pub(super) fn daemon_rss_bytes() -> Option<u64> {
     None
 }
 
 /// The vendor sandbox's state for `/runtime/resource-metrics`: how many vendor children ran
 /// without the Windows process-limit job, and why the last one did.
-fn vendor_sandbox_json() -> serde_json::Value {
+pub(super) fn vendor_sandbox_json() -> serde_json::Value {
     let uncapped = rightkit_agents::driver_host::host_options::uncapped_children();
     serde_json::json!({
         "degraded": uncapped.launched > 0,

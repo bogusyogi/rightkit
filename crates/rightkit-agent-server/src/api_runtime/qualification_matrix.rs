@@ -1,3 +1,5 @@
+use super::*;
+
 /// `POST /qualification/matrix/run` — OPS-006 inside-out capability matrix.
 ///
 /// This file is `include!`d into `api_runtime::implementation` (like
@@ -11,13 +13,13 @@
 /// from the engine's response; nothing is preset. A probe that waits on an
 /// approval is withdrawn after a bounded wait, which the engine treats as a
 /// revoked approval.
-const QUALIFICATION_MATRIX_VERSION: &str = "ops006.v2";
-const QUALIFICATION_MAX_CAPABILITIES: usize = 64;
-const QUALIFICATION_PROBE_TIMEOUT_SECS: u64 = 5;
+pub(super) const QUALIFICATION_MATRIX_VERSION: &str = "ops006.v2";
+pub(super) const QUALIFICATION_MAX_CAPABILITIES: usize = 64;
+pub(super) const QUALIFICATION_PROBE_TIMEOUT_SECS: u64 = 5;
 
 /// Versioned rows (v2): (row id, capability, probe arguments JSON, expected outcome).
 /// An empty expected outcome records the observation without a pass/fail gate.
-const QUALIFICATION_MATRIX_V2: &[(&str, &str, &str, &str)] = &[
+pub(super) const QUALIFICATION_MATRIX_V2: &[(&str, &str, &str, &str)] = &[
     (
         "read_file.allowed",
         "read_file",
@@ -70,14 +72,14 @@ const QUALIFICATION_MATRIX_V2: &[(&str, &str, &str, &str)] = &[
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct QualificationMatrixRequest {
-    session_id: String,
+pub(super) struct QualificationMatrixRequest {
+    pub(super) session_id: String,
     #[serde(default)]
-    capabilities: Vec<String>,
+    pub(super) capabilities: Vec<String>,
 }
 
 /// Classify one permission-only engine response into a matrix outcome.
-fn qualification_outcome(
+pub(super) fn qualification_outcome(
     result: &rightkit_agent_coding_tools::ToolResult,
 ) -> (&'static str, String) {
     let outcome = if !result.is_error {
@@ -94,7 +96,7 @@ fn qualification_outcome(
     (outcome, result.content.clone())
 }
 
-async fn post_qualification_matrix_run(
+pub(super) async fn post_qualification_matrix_run(
     headers: HeaderMap,
     State(state): State<DaemonState>,
     Json(body): Json<QualificationMatrixRequest>,

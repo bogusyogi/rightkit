@@ -1,16 +1,4 @@
-use axum::{
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Json},
-    routing::{get, patch, post, put},
-    Router,
-};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
-use std::path::PathBuf;
-
-use crate::api::{lock_recover, require_license_feature, DaemonState};
-use crate::api_permissions::enforce_trusted_source_authority;
+use super::*;
 
 pub(crate) fn execution_routes() -> Router<DaemonState> {
     Router::new()
@@ -66,255 +54,255 @@ pub(crate) fn execution_routes() -> Router<DaemonState> {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct BackendDoctorQuery {
-    workspace_root: Option<String>,
+pub(super) struct BackendDoctorQuery {
+    pub(super) workspace_root: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct BackendRegistryQuery {
-    workspace_root: Option<String>,
+pub(super) struct BackendRegistryQuery {
+    pub(super) workspace_root: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionWorkspaceQuery {
-    workspace_root: Option<String>,
+pub(super) struct ExecutionWorkspaceQuery {
+    pub(super) workspace_root: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionProcessQuery {
-    workspace_root: Option<String>,
+pub(super) struct ExecutionProcessQuery {
+    pub(super) workspace_root: Option<String>,
     /// Only this session's processes (and its sub-agents' with `includeChildren`).
     #[serde(default, alias = "session_id")]
-    session_id: Option<String>,
+    pub(super) session_id: Option<String>,
     #[serde(default, alias = "include_children")]
-    include_children: Option<bool>,
+    pub(super) include_children: Option<bool>,
     #[serde(default, alias = "running_only")]
-    running_only: Option<bool>,
+    pub(super) running_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionProcessLogsQuery {
-    workspace_root: Option<String>,
-    tail_bytes: Option<usize>,
+pub(super) struct ExecutionProcessLogsQuery {
+    pub(super) workspace_root: Option<String>,
+    pub(super) tail_bytes: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateExecutionWorkspaceRequest {
-    backend_id: String,
-    workspace_id: Option<String>,
-    name: Option<String>,
+pub(super) struct CreateExecutionWorkspaceRequest {
+    pub(super) backend_id: String,
+    pub(super) workspace_id: Option<String>,
+    pub(super) name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateExecutionProcessRequest {
-    session_id: String,
+pub(super) struct CreateExecutionProcessRequest {
+    pub(super) session_id: String,
     /// Optional caller restriction; never replaces the host-owned governor.
     #[serde(default)]
-    resource_profile: Option<String>,
+    pub(super) resource_profile: Option<String>,
     #[serde(default)]
-    execution_channel: Option<String>,
+    pub(super) execution_channel: Option<String>,
     #[serde(default)]
-    pty_size: Option<rightkit_sandbox::execution::PtySize>,
+    pub(super) pty_size: Option<rightkit_sandbox::execution::PtySize>,
     #[serde(default)]
-    persistence: Option<String>,
+    pub(super) persistence: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SetExecutionBackendDefaultRequest {
-    backend_id: String,
+pub(super) struct SetExecutionBackendDefaultRequest {
+    pub(super) backend_id: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UpdateExecutionBackendRequest {
-    enabled: Option<bool>,
-    resource_limits: Option<rightkit_sandbox::execution::ResourceLimits>,
-    network_profile: Option<Option<String>>,
+pub(super) struct UpdateExecutionBackendRequest {
+    pub(super) enabled: Option<bool>,
+    pub(super) resource_limits: Option<rightkit_sandbox::execution::ResourceLimits>,
+    pub(super) network_profile: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SaveExecutionNetworkProfileRequest {
-    name: Option<String>,
-    default: Option<rightkit_sandbox::execution::NetworkDefault>,
-    allow_hosts: Option<Vec<String>>,
-    allow_private_networks: Option<bool>,
-    deny_private_networks: Option<bool>,
+pub(super) struct SaveExecutionNetworkProfileRequest {
+    pub(super) name: Option<String>,
+    pub(super) default: Option<rightkit_sandbox::execution::NetworkDefault>,
+    pub(super) allow_hosts: Option<Vec<String>>,
+    pub(super) allow_private_networks: Option<bool>,
+    pub(super) deny_private_networks: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct WriteExecutionProcessStdinRequest {
+pub(super) struct WriteExecutionProcessStdinRequest {
     #[serde(default)]
-    input: Option<String>,
+    pub(super) input: Option<String>,
     #[serde(default)]
-    eof: bool,
-    append_newline: Option<bool>,
+    pub(super) eof: bool,
+    pub(super) append_newline: Option<bool>,
     #[serde(default)]
-    input_base64: Option<String>,
+    pub(super) input_base64: Option<String>,
     #[serde(default)]
-    lease_epoch: Option<u64>,
+    pub(super) lease_epoch: Option<u64>,
     #[serde(default)]
-    input_sequence: Option<u64>,
+    pub(super) input_sequence: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AcknowledgeExecutionProcessRequest {
-    lease_epoch: u64,
-    sequence: u64,
+pub(super) struct AcknowledgeExecutionProcessRequest {
+    pub(super) lease_epoch: u64,
+    pub(super) sequence: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionWorkspacePaths {
-    root: String,
-    uploads: String,
-    workspace: String,
-    outputs: String,
-    logs: String,
-    skills: String,
-    metadata: String,
+pub(super) struct ExecutionWorkspacePaths {
+    pub(super) root: String,
+    pub(super) uploads: String,
+    pub(super) workspace: String,
+    pub(super) outputs: String,
+    pub(super) logs: String,
+    pub(super) skills: String,
+    pub(super) metadata: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionWorkspaceRecord {
-    id: String,
-    backend_id: String,
-    name: String,
-    status: String,
-    paths: ExecutionWorkspacePaths,
-    created_at: String,
-    updated_at: String,
+pub(super) struct ExecutionWorkspaceRecord {
+    pub(super) id: String,
+    pub(super) backend_id: String,
+    pub(super) name: String,
+    pub(super) status: String,
+    pub(super) paths: ExecutionWorkspacePaths,
+    pub(super) created_at: String,
+    pub(super) updated_at: String,
 }
 
 /// The session that started a background process (the one that owns it).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionProcessStartedBy {
-    session_id: String,
-    role: Option<String>,
-    parent_session_id: Option<String>,
+pub(super) struct ExecutionProcessStartedBy {
+    pub(super) session_id: String,
+    pub(super) role: Option<String>,
+    pub(super) parent_session_id: Option<String>,
     /// "Main" for a chat's own session, else the sub-agent's role.
-    label: String,
+    pub(super) label: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionProcessRow {
-    id: String,
-    kind: String,
-    session_id: String,
-    workspace_root: String,
-    backend_id: String,
+pub(super) struct ExecutionProcessRow {
+    pub(super) id: String,
+    pub(super) kind: String,
+    pub(super) session_id: String,
+    pub(super) workspace_root: String,
+    pub(super) backend_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    execution_workspace_id: Option<String>,
+    pub(super) execution_workspace_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    network_profile: Option<String>,
-    command: String,
-    execution_channel: String,
+    pub(super) network_profile: Option<String>,
+    pub(super) command: String,
+    pub(super) execution_channel: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pty_size: Option<rightkit_sandbox::execution::PtySize>,
-    persistence: String,
+    pub(super) pty_size: Option<rightkit_sandbox::execution::PtySize>,
+    pub(super) persistence: String,
     /// `null` for the instant an input flush holds the process lease (nothing was read).
-    attachment: Option<String>,
-    lease_epoch: Option<u64>,
-    next_input_sequence: Option<u64>,
-    last_acked_input_sequence: Option<u64>,
-    status: String,
-    status_label: String,
-    last_output_line: String,
+    pub(super) attachment: Option<String>,
+    pub(super) lease_epoch: Option<u64>,
+    pub(super) next_input_sequence: Option<u64>,
+    pub(super) last_acked_input_sequence: Option<u64>,
+    pub(super) status: String,
+    pub(super) status_label: String,
+    pub(super) last_output_line: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    started_by: Option<ExecutionProcessStartedBy>,
+    pub(super) started_by: Option<ExecutionProcessStartedBy>,
     /// RFC 3339 start time.
     #[serde(skip_serializing_if = "Option::is_none")]
-    started_at: Option<String>,
+    pub(super) started_at: Option<String>,
     /// Seconds run so far, or in total once it has ended.
     #[serde(skip_serializing_if = "Option::is_none")]
-    running_seconds: Option<u64>,
+    pub(super) running_seconds: Option<u64>,
     /// RFC 3339 time of the last output; null when it has printed nothing.
-    last_output_at: Option<String>,
+    pub(super) last_output_at: Option<String>,
     /// Seconds since the last output (since start when none), frozen at the end.
     #[serde(skip_serializing_if = "Option::is_none")]
-    quiet_seconds: Option<u64>,
+    pub(super) quiet_seconds: Option<u64>,
     /// Last non-empty output line, plain text, at most 200 characters.
-    last_line: String,
+    pub(super) last_line: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    started_at_ns: Option<u128>,
-    live: bool,
-    control_mode: String,
+    pub(super) started_at_ns: Option<u128>,
+    pub(super) live: bool,
+    pub(super) control_mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    control_unavailable_reason: Option<String>,
+    pub(super) control_unavailable_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    last_seen_at: Option<String>,
+    pub(super) last_seen_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    output: Option<String>,
+    pub(super) output: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionProcessRecord {
-    id: String,
-    kind: String,
-    session_id: String,
-    workspace_root: String,
-    backend_id: String,
+pub(super) struct ExecutionProcessRecord {
+    pub(super) id: String,
+    pub(super) kind: String,
+    pub(super) session_id: String,
+    pub(super) workspace_root: String,
+    pub(super) backend_id: String,
     #[serde(default)]
-    execution_workspace_id: Option<String>,
+    pub(super) execution_workspace_id: Option<String>,
     #[serde(default)]
-    network_profile: Option<String>,
-    command: String,
+    pub(super) network_profile: Option<String>,
+    pub(super) command: String,
     #[serde(default = "default_pipe_channel")]
-    execution_channel: String,
+    pub(super) execution_channel: String,
     #[serde(default = "default_inline_persistence")]
-    persistence: String,
+    pub(super) persistence: String,
     #[serde(default = "default_attached")]
-    attachment: String,
+    pub(super) attachment: String,
     #[serde(default)]
-    lease_epoch: u64,
+    pub(super) lease_epoch: u64,
     #[serde(default)]
-    next_input_sequence: u64,
+    pub(super) next_input_sequence: u64,
     #[serde(default)]
-    last_acked_input_sequence: u64,
-    status: String,
-    status_label: String,
-    last_seen_at: String,
+    pub(super) last_acked_input_sequence: u64,
+    pub(super) status: String,
+    pub(super) status_label: String,
+    pub(super) last_seen_at: String,
 }
 
-fn default_pipe_channel() -> String {
+pub(super) fn default_pipe_channel() -> String {
     "pipe".to_string()
 }
-fn default_inline_persistence() -> String {
+pub(super) fn default_inline_persistence() -> String {
     "inline".to_string()
 }
-fn default_attached() -> String {
+pub(super) fn default_attached() -> String {
     "attached".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionBackendDefaultsRecord {
-    default_backend: String,
+pub(super) struct ExecutionBackendDefaultsRecord {
+    pub(super) default_backend: String,
     #[serde(default)]
-    backend_overrides: Vec<ExecutionBackendOverrideRecord>,
+    pub(super) backend_overrides: Vec<ExecutionBackendOverrideRecord>,
     #[serde(default)]
-    network_profile_overrides: Vec<rightkit_sandbox::execution::NetworkProfile>,
-    updated_at: String,
+    pub(super) network_profile_overrides: Vec<rightkit_sandbox::execution::NetworkProfile>,
+    pub(super) updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExecutionBackendOverrideRecord {
-    id: String,
-    enabled: Option<bool>,
-    resource_limits: Option<rightkit_sandbox::execution::ResourceLimits>,
-    network_profile: Option<Option<String>>,
+pub(super) struct ExecutionBackendOverrideRecord {
+    pub(super) id: String,
+    pub(super) enabled: Option<bool>,
+    pub(super) resource_limits: Option<rightkit_sandbox::execution::ResourceLimits>,
+    pub(super) network_profile: Option<Option<String>>,
 }

@@ -18,10 +18,8 @@
 // `Arc`/`HookBus`/`HookEvent`/`HookRegistry` imports are already in scope from
 // `hooks.rs`, which `include!`s this file into its own module. Only the symbols
 // new to this file are imported here.
-use axum::routing::post;
-use rightkit_hooks::agent_hooks::{HookDryRunReport, HookOutcome};
-use serde::Deserialize;
-use std::sync::OnceLock;
+
+use super::*;
 
 /// Daemon-wide hook revocation registry. Initialised lazily on first access
 /// and swappable from tests via [`replace_shared_registry`].
@@ -48,31 +46,31 @@ pub(crate) fn hook_management_routes() -> Router<crate::api::DaemonState> {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HookListItem {
-    id: String,
-    event: String,
-    kind: String,
+pub(super) struct HookListItem {
+    pub(super) id: String,
+    pub(super) event: String,
+    pub(super) kind: String,
     /// The hook's own tool-name matcher, when it has one.
-    matcher: Option<String>,
+    pub(super) matcher: Option<String>,
     /// Where the hook is configured: `config` (the `[hooks]` key), `project` (the project hook
     /// file) or `env-json` (`<PREFIX>_HOOKS_JSON`).
-    source: String,
-    configured: bool,
-    revoked: bool,
+    pub(super) source: String,
+    pub(super) configured: bool,
+    pub(super) revoked: bool,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HookListResponse {
-    total: usize,
-    configured: usize,
-    revoked: usize,
+pub(super) struct HookListResponse {
+    pub(super) total: usize,
+    pub(super) configured: usize,
+    pub(super) revoked: usize,
     /// Every event a hook may be configured for (`rightkit_hooks::agent_hooks::chain::HOOK_EVENT_NAMES`).
-    events: Vec<String>,
-    hooks: Vec<HookListItem>,
+    pub(super) events: Vec<String>,
+    pub(super) hooks: Vec<HookListItem>,
 }
 
-async fn list_hooks_handler() -> Result<Json<HookListResponse>, HooksUnreadable> {
+pub(super) async fn list_hooks_handler() -> Result<Json<HookListResponse>, HooksUnreadable> {
     let registry = shared_registry();
     let hooks = collect_list_items(&daemon_wide_bus(), &registry, &daemon_cwd_scope())
         .map_err(hooks_unreadable)?;
@@ -93,11 +91,11 @@ async fn list_hooks_handler() -> Result<Json<HookListResponse>, HooksUnreadable>
     }))
 }
 
-fn daemon_cwd_scope() -> String {
+pub(super) fn daemon_cwd_scope() -> String {
     workspace_scope(&std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")))
 }
 
-fn collect_list_items(
+pub(super) fn collect_list_items(
     bus: &HookBus,
     registry: &HookRegistry,
     scope: &str,
@@ -121,26 +119,26 @@ fn collect_list_items(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct HookTestRequest {
-    event: String,
+pub(super) struct HookTestRequest {
+    pub(super) event: String,
     #[serde(default)]
-    matcher: Option<String>,
+    pub(super) matcher: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HookTestResponse {
-    event: String,
-    matcher: Option<String>,
-    ran: bool,
-    no_match: bool,
-    outcome: &'static str,
-    message: Option<String>,
-    invoked: Vec<String>,
-    revoked: Vec<String>,
+pub(super) struct HookTestResponse {
+    pub(super) event: String,
+    pub(super) matcher: Option<String>,
+    pub(super) ran: bool,
+    pub(super) no_match: bool,
+    pub(super) outcome: &'static str,
+    pub(super) message: Option<String>,
+    pub(super) invoked: Vec<String>,
+    pub(super) revoked: Vec<String>,
 }
 
-async fn test_hooks_handler(
+pub(super) async fn test_hooks_handler(
     Json(req): Json<HookTestRequest>,
 ) -> Result<Json<HookTestResponse>, HooksUnreadable> {
     let matcher = req.matcher.as_deref().filter(|m| !m.is_empty());
@@ -198,7 +196,7 @@ async fn test_hooks_handler(
 // ── Revoke ───────────────────────────────────────────────────────────────────
 
 /// `hooks` split into (revoked, live) by each hook's stable key in `workspace`.
-fn split_revoked(
+pub(super) fn split_revoked(
     hooks: Vec<IdentifiedHook>,
     registry: &HookRegistry,
     workspace: &str,
@@ -211,32 +209,32 @@ fn split_revoked(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct HookRevokeRequest {
+pub(super) struct HookRevokeRequest {
     /// A positional id from `/hooks/list` (`PostToolUse#1`), or a stable key (`hook:...`)
     /// from a revoke response's snapshot.
-    id: String,
+    pub(super) id: String,
     /// The workspace whose hook list the positional id refers to. Default: the daemon's cwd,
     /// the view `/hooks/list` shows.
     #[serde(default)]
-    workspace: Option<String>,
+    pub(super) workspace: Option<String>,
     /// When `true`, remove a prior revocation instead of adding one.
     #[serde(default)]
-    restore: bool,
+    pub(super) restore: bool,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HookRevokeResponse {
-    id: String,
+pub(super) struct HookRevokeResponse {
+    pub(super) id: String,
     /// `true` if the registry state changed (a new revocation was added, or a
     /// prior one was cleared).
-    applied: bool,
+    pub(super) applied: bool,
     /// `true` if the id is revoked after the operation.
-    revoked: bool,
-    snapshot: Vec<String>,
+    pub(super) revoked: bool,
+    pub(super) snapshot: Vec<String>,
 }
 
-async fn revoke_hook_handler(
+pub(super) async fn revoke_hook_handler(
     Json(req): Json<HookRevokeRequest>,
 ) -> Result<Json<HookRevokeResponse>, HooksUnreadable> {
     let registry = shared_registry();
@@ -260,7 +258,7 @@ async fn revoke_hook_handler(
 
 /// The stable key `id` names in `bus`'s hook list: a `hook:` key as given, or the key of the
 /// hook at that position now. `None` when no such hook exists.
-fn resolve_revocation_key(id: &str, bus: &HookBus, scope: &str) -> Option<String> {
+pub(super) fn resolve_revocation_key(id: &str, bus: &HookBus, scope: &str) -> Option<String> {
     if id.starts_with(HOOK_KEY_PREFIX) {
         return Some(id.to_string());
     }
@@ -271,7 +269,7 @@ fn resolve_revocation_key(id: &str, bus: &HookBus, scope: &str) -> Option<String
         .map(|hook| hook_revocation_key(hook, scope))
 }
 
-fn apply_revocation(
+pub(super) fn apply_revocation(
     registry: &HookRegistry,
     id: String,
     key: Option<String>,

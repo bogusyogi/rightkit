@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn skills_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
     insert_skill_openapi_core_components(&mut schemas);
@@ -6,7 +8,7 @@ pub(crate) fn skills_openapi_components() -> Map<String, Value> {
     schemas
 }
 
-fn skills_schema_ref(name: &str) -> Value {
+pub(super) fn skills_schema_ref(name: &str) -> Value {
     json!({"$ref": format!("#/components/schemas/{name}")})
 }
 

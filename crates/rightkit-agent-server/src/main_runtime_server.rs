@@ -1,4 +1,4 @@
-use crate::api::lock_recover;
+use super::*;
 
 /// Set owner-only permissions across a data directory and the files in it.
 ///
@@ -40,7 +40,7 @@ pub(crate) fn harden_data_dir(dir: &std::path::Path) {
     }
 }
 
-async fn serve(
+pub(super) async fn serve(
     port: u16,
     db: Option<String>,
     model: Option<String>,
@@ -1071,7 +1071,7 @@ pub(crate) fn shutdown_exit_bound() -> std::time::Duration {
 /// DL-011 ordered shutdown phases: runtime, then (primary daemon only) API and persistence, then
 /// (Windows) the sandbox ACL leases. Each phase has `SHUTDOWN_PHASE_DEADLINE`; the whole shutdown
 /// is forced at `DEFAULT_SHUTDOWN_EXIT_GRACE`.
-fn shutdown_phases(primary_daemon: bool) -> rightkit_daemon::OrderedShutdown {
+pub(super) fn shutdown_phases(primary_daemon: bool) -> rightkit_daemon::OrderedShutdown {
     use crate::daemon::shutdown::{DEFAULT_SHUTDOWN_EXIT_GRACE, SHUTDOWN_PHASE_DEADLINE};
     // Phase 1 — runtime. Nothing to tear down here: the loopback host closes the listener
     // and drains in-flight requests once the shutdown future returns. The phase
@@ -1128,7 +1128,7 @@ fn shutdown_phases(primary_daemon: bool) -> rightkit_daemon::OrderedShutdown {
 /// Per-session cache of the last observed pre-compaction canonical range,
 /// keyed by `(session_id, compaction_seq)`. Owned by the hourly retention
 /// task's loop; not persisted across a daemon restart.
-type PendingProjections = std::collections::HashMap<
+pub(super) type PendingProjections = std::collections::HashMap<
     (String, u32),
     rightkit_agent_engine_core::compaction_archive::CompactionProjectionRecord,
 >;
@@ -1146,7 +1146,7 @@ type PendingProjections = std::collections::HashMap<
 /// consumes it in preference to deriving a projection operationally. The
 /// record remains useful for audit/recovery, but it never authorizes deletion
 /// until an authenticated restoration path is implemented.
-fn run_event_retention_pass(
+pub(super) fn run_event_retention_pass(
     store: &rightkit_agent_engine_storage::Storage,
     _event_retention_enabled: bool,
     pending: &mut PendingProjections,
@@ -1158,13 +1158,15 @@ fn run_event_retention_pass(
     pending.clear();
 }
 
-include!("main_runtime_server_client_presence.rs");
+#[path = "main_runtime_server_client_presence.rs"]
+mod main_runtime_server_client_presence;
+pub(crate) use main_runtime_server_client_presence::*;
 
-fn init_daemon_telemetry() {
+pub(super) fn init_daemon_telemetry() {
     rightkit_agent_telemetry::init();
 }
 
-fn resolve_configured_model_alias(
+pub(super) fn resolve_configured_model_alias(
     configured: &str,
     registry: &rightkit_agent_orchestration::coding::registry::AgentRegistry,
 ) -> String {
@@ -1179,7 +1181,7 @@ fn resolve_configured_model_alias(
     }
 }
 
-fn normalized_agent_override_provider_id(provider_id: String) -> String {
+pub(super) fn normalized_agent_override_provider_id(provider_id: String) -> String {
     if provider_id.trim().is_empty() {
         "openrouter".to_string()
     } else {
@@ -1197,7 +1199,7 @@ fn normalized_agent_override_provider_id(provider_id: String) -> String {
 /// fsync, rename, owner-only chmod / Windows DACL — so a crash mid-
 /// write never leaves a half-written `daemon.port` and the previously
 /// valid one is preserved intact.
-fn write_daemon_port_file(info: &LoopbackRecord) {
+pub(super) fn write_daemon_port_file(info: &LoopbackRecord) {
     let Some(dir) = rightkit_agent_config::state_root() else {
         eprintln!("[daemon.port] cannot resolve private daemon home");
         crate::cli_log::exit_after_tee(1);
@@ -1227,11 +1229,11 @@ fn write_daemon_port_file(info: &LoopbackRecord) {
 }
 
 /// The record this process published, so shutdown removes only a `daemon.port` that still holds it.
-static DAEMON_RECORD: std::sync::OnceLock<LoopbackRecord> = std::sync::OnceLock::new();
+pub(super) static DAEMON_RECORD: std::sync::OnceLock<LoopbackRecord> = std::sync::OnceLock::new();
 
 /// Issue 448: kill every running background shell, then wait up to 3 s for them
 /// to leave `Running`. Locks are released before killing and before awaiting.
-async fn stop_background_shells(
+pub(super) async fn stop_background_shells(
     sessions: &std::sync::Mutex<
         std::collections::HashMap<String, std::sync::Arc<crate::api::LiveSession>>,
     >,
@@ -1273,7 +1275,7 @@ async fn stop_background_shells(
 /// Shutdown: interrupt every turn still running, wait for the event persister queues to catch up
 /// with what the turns published (so the partial reply is stored), then stamp what was running
 /// `interrupted`, exactly as the next start would. Each wait is bounded.
-async fn settle_live_turns(
+pub(super) async fn settle_live_turns(
     sessions: &std::sync::Mutex<
         std::collections::HashMap<String, std::sync::Arc<crate::api::LiveSession>>,
     >,
@@ -1351,7 +1353,7 @@ async fn settle_live_turns(
 /// recorded within a second of the last write stayed in memory until another record or the
 /// daemon's shutdown (bogusyogi/coderight#539). The thread holds the registry weakly and ends
 /// with it.
-fn spawn_runtime_middleware_flusher(
+pub(super) fn spawn_runtime_middleware_flusher(
     registry: &std::sync::Arc<
         std::sync::Mutex<rightkit_agent_engine_runtime_middleware::RuntimeMiddlewareRegistry>,
     >,
@@ -1371,7 +1373,7 @@ fn spawn_runtime_middleware_flusher(
 /// Resolve when the process is asked to stop — Ctrl-C, SIGTERM on Unix, or the
 /// client-presence reaper deciding the last client has detached — so the
 /// server can drain in-flight requests instead of dropping connections.
-async fn shutdown_signal(
+pub(super) async fn shutdown_signal(
     mut client_presence_shutdown: tokio::sync::watch::Receiver<bool>,
     primary_daemon: bool,
     _ownership_lock: std::sync::Arc<

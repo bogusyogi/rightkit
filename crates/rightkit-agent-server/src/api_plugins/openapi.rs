@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn plugin_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
     schemas.insert(
@@ -421,7 +423,7 @@ pub(crate) fn plugin_openapi_components() -> Map<String, Value> {
     schemas
 }
 
-fn plugin_schema_ref(name: &str) -> Value {
+pub(super) fn plugin_schema_ref(name: &str) -> Value {
     json!({"$ref": format!("#/components/schemas/{name}")})
 }
 

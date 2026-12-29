@@ -1,4 +1,6 @@
-fn resolve_recipe(
+use super::*;
+
+pub(super) fn resolve_recipe(
     state: &DaemonState,
     recipe_id: Option<&str>,
     inline: Option<Recipe>,
@@ -51,7 +53,7 @@ pub(crate) fn persist_recipe_store_snapshot(
     write_recipe_store(path, snapshot)
 }
 
-fn schedule_recipe_workspace_root(
+pub(super) fn schedule_recipe_workspace_root(
     body: &ScheduleRecipeRequest,
     rendered: &RenderedRecipe,
 ) -> Result<std::path::PathBuf, RecipeApiError> {
@@ -72,7 +74,9 @@ fn schedule_recipe_workspace_root(
     }
 }
 
-fn recipe_workspace_config_root(raw: &str) -> Result<std::path::PathBuf, RecipeApiError> {
+pub(super) fn recipe_workspace_config_root(
+    raw: &str,
+) -> Result<std::path::PathBuf, RecipeApiError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         std::env::current_dir().map_err(|e| {
@@ -85,7 +89,7 @@ fn recipe_workspace_config_root(raw: &str) -> Result<std::path::PathBuf, RecipeA
     }
 }
 
-fn recipe_effective_toolset(
+pub(super) fn recipe_effective_toolset(
     recipe: &Recipe,
     rendered: &RenderedRecipe,
     requested_toolset: Option<&str>,
@@ -126,7 +130,10 @@ fn recipe_effective_toolset(
     Ok(Some(selected))
 }
 
-fn validated_recipe_schedule_cron(value: &str, time_zone: &str) -> Result<String, RecipeApiError> {
+pub(super) fn validated_recipe_schedule_cron(
+    value: &str,
+    time_zone: &str,
+) -> Result<String, RecipeApiError> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(RecipeApiError::bad_request(serde_json::json!({
@@ -143,7 +150,7 @@ fn validated_recipe_schedule_cron(value: &str, time_zone: &str) -> Result<String
     Ok(trimmed.to_string())
 }
 
-fn validated_recipe_schedule_id(value: &str) -> Result<String, RecipeApiError> {
+pub(super) fn validated_recipe_schedule_id(value: &str) -> Result<String, RecipeApiError> {
     let trimmed = value.trim();
     if trimmed.is_empty()
         || !trimmed
@@ -157,14 +164,14 @@ fn validated_recipe_schedule_id(value: &str) -> Result<String, RecipeApiError> {
     Ok(trimmed.to_string())
 }
 
-fn sanitize_recipe_schedule_id(value: &str) -> String {
+pub(super) fn sanitize_recipe_schedule_id(value: &str) -> String {
     value
         .chars()
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
         .collect()
 }
 
-fn recipe_schedule_skills(body: &ScheduleRecipeRequest, recipe: &Recipe) -> Vec<String> {
+pub(super) fn recipe_schedule_skills(body: &ScheduleRecipeRequest, recipe: &Recipe) -> Vec<String> {
     let source = if body.skills.is_empty() {
         &recipe.skills
     } else {
@@ -173,11 +180,11 @@ fn recipe_schedule_skills(body: &ScheduleRecipeRequest, recipe: &Recipe) -> Vec<
     clean_unique_recipe_values(source)
 }
 
-fn clean_recipe_skills(skills: &[String]) -> Vec<String> {
+pub(super) fn clean_recipe_skills(skills: &[String]) -> Vec<String> {
     clean_unique_recipe_values(skills)
 }
 
-fn clean_unique_recipe_values(values: &[String]) -> Vec<String> {
+pub(super) fn clean_unique_recipe_values(values: &[String]) -> Vec<String> {
     values
         .iter()
         .map(|value| value.trim().to_string())
@@ -190,14 +197,14 @@ fn clean_unique_recipe_values(values: &[String]) -> Vec<String> {
         })
 }
 
-fn clean_optional_recipe_schedule_string(value: Option<&str>) -> Option<String> {
+pub(super) fn clean_optional_recipe_schedule_string(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
 }
 
-fn validated_recipe_schedule_workdir(
+pub(super) fn validated_recipe_schedule_workdir(
     value: Option<&str>,
     root: &FsPath,
 ) -> Result<Option<String>, RecipeApiError> {
@@ -218,7 +225,7 @@ fn validated_recipe_schedule_workdir(
     Ok(Some(value))
 }
 
-fn normalize_recipe_schedule_path(path: &FsPath) -> std::path::PathBuf {
+pub(super) fn normalize_recipe_schedule_path(path: &FsPath) -> std::path::PathBuf {
     let mut out = std::path::PathBuf::new();
     for component in path.components() {
         match component {
@@ -234,7 +241,7 @@ fn normalize_recipe_schedule_path(path: &FsPath) -> std::path::PathBuf {
     out
 }
 
-fn validated_recipe_schedule_delivery(
+pub(super) fn validated_recipe_schedule_delivery(
     delivery: Vec<crate::scheduler::DeliveryTarget>,
 ) -> Result<Vec<crate::scheduler::DeliveryTarget>, RecipeApiError> {
     if delivery.iter().any(|target| target.kind.trim().is_empty()) {

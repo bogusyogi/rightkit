@@ -2,6 +2,7 @@
 
 ## 0.6.3
 
+- Internal: every `include!` fragment is now a module, and source files are at most 2,500 lines; public paths are unchanged.
 - Host options, store writes, session leases, project binding, model policy and terminal status state now live in `rightkit-agent-server-contract`; public paths are unchanged.
 
 ## 0.6.1

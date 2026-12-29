@@ -1,128 +1,130 @@
+use super::*;
+
 #[derive(Clone)]
-struct SkillItem {
-    slug: String,
-    name: String,
-    description: String,
-    trigger: String,
-    enabled: bool,
-    lifecycle: SkillLifecycle,
-    version: Option<String>,
-    author: Option<String>,
-    compatibility: Vec<String>,
-    platforms: Vec<String>,
-    required_environment_variables: Vec<String>,
-    metadata: rightkit_agent_skills::manifest::SkillPackageMetadata,
-    category: SkillCategory,
-    priority: i32,
-    disable_model_invocation: bool,
-    tags: Vec<String>,
-    path_affinity: Vec<String>,
-    effects: SkillEffects,
-    path: PathBuf,
-    directory: PathBuf,
-    kind: String,
-    valid: bool,
-    error: Option<String>,
+pub(super) struct SkillItem {
+    pub(super) slug: String,
+    pub(super) name: String,
+    pub(super) description: String,
+    pub(super) trigger: String,
+    pub(super) enabled: bool,
+    pub(super) lifecycle: SkillLifecycle,
+    pub(super) version: Option<String>,
+    pub(super) author: Option<String>,
+    pub(super) compatibility: Vec<String>,
+    pub(super) platforms: Vec<String>,
+    pub(super) required_environment_variables: Vec<String>,
+    pub(super) metadata: rightkit_agent_skills::manifest::SkillPackageMetadata,
+    pub(super) category: SkillCategory,
+    pub(super) priority: i32,
+    pub(super) disable_model_invocation: bool,
+    pub(super) tags: Vec<String>,
+    pub(super) path_affinity: Vec<String>,
+    pub(super) effects: SkillEffects,
+    pub(super) path: PathBuf,
+    pub(super) directory: PathBuf,
+    pub(super) kind: String,
+    pub(super) valid: bool,
+    pub(super) error: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct InstallSkillRequest {
-    slug: String,
-    content: String,
-    name: Option<String>,
-    description: Option<String>,
-    trigger: Option<String>,
-    enabled: Option<bool>,
-    category: Option<SkillCategory>,
-    priority: Option<i32>,
-    tags: Option<Vec<String>>,
+pub(super) struct InstallSkillRequest {
+    pub(super) slug: String,
+    pub(super) content: String,
+    pub(super) name: Option<String>,
+    pub(super) description: Option<String>,
+    pub(super) trigger: Option<String>,
+    pub(super) enabled: Option<bool>,
+    pub(super) category: Option<SkillCategory>,
+    pub(super) priority: Option<i32>,
+    pub(super) tags: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillProvenanceReviewRequest {
-    source_url: String,
-    content: String,
+pub(super) struct SkillProvenanceReviewRequest {
+    pub(super) source_url: String,
+    pub(super) content: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillProvenanceFinding {
-    severity: &'static str,
-    code: &'static str,
-    message: String,
+pub(super) struct SkillProvenanceFinding {
+    pub(super) severity: &'static str,
+    pub(super) code: &'static str,
+    pub(super) message: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillProvenanceReviewResponse {
-    ok: bool,
-    source_url: String,
-    normalized_source_url: Option<String>,
-    content_hash: String,
-    manifest_name: Option<String>,
-    manifest_description: Option<String>,
-    recommended_lifecycle: String,
-    findings: Vec<SkillProvenanceFinding>,
+pub(super) struct SkillProvenanceReviewResponse {
+    pub(super) ok: bool,
+    pub(super) source_url: String,
+    pub(super) normalized_source_url: Option<String>,
+    pub(super) content_hash: String,
+    pub(super) manifest_name: Option<String>,
+    pub(super) manifest_description: Option<String>,
+    pub(super) recommended_lifecycle: String,
+    pub(super) findings: Vec<SkillProvenanceFinding>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SaveSkillRequest {
-    content: String,
+pub(super) struct SaveSkillRequest {
+    pub(super) content: String,
     /// The `fingerprint` of the text the client read; another one on disk answers 409.
-    expected_fingerprint: String,
-    enabled: Option<bool>,
+    pub(super) expected_fingerprint: String,
+    pub(super) enabled: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillLifecycleRequest {
-    reason: Option<String>,
-    operator_override: Option<bool>,
+pub(super) struct SkillLifecycleRequest {
+    pub(super) reason: Option<String>,
+    pub(super) operator_override: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillAuditEntry {
-    slug: String,
-    action: String,
-    lifecycle: SkillLifecycle,
-    actor: String,
-    reason: Option<String>,
-    operator_override: bool,
-    timestamp_unix_secs: u64,
+pub(super) struct SkillAuditEntry {
+    pub(super) slug: String,
+    pub(super) action: String,
+    pub(super) lifecycle: SkillLifecycle,
+    pub(super) actor: String,
+    pub(super) reason: Option<String>,
+    pub(super) operator_override: bool,
+    pub(super) timestamp_unix_secs: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillGovernanceStore {
-    proposals: Vec<SkillProposalRecord>,
-    versions: Vec<SkillVersionRecord>,
-    benchmark_verdicts: Vec<SkillBenchmarkVerdict>,
-    audit_log: Vec<SkillGovernanceAuditEntry>,
+pub(super) struct SkillGovernanceStore {
+    pub(super) proposals: Vec<SkillProposalRecord>,
+    pub(super) versions: Vec<SkillVersionRecord>,
+    pub(super) benchmark_verdicts: Vec<SkillBenchmarkVerdict>,
+    pub(super) audit_log: Vec<SkillGovernanceAuditEntry>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillProposalRecord {
-    id: String,
-    slug: String,
-    title: String,
-    summary: String,
-    proposed_content: String,
-    content_hash: String,
-    status: SkillProposalStatus,
-    source_session_id: Option<String>,
-    source_task_id: Option<String>,
-    created_at_unix_secs: u64,
-    updated_at_unix_secs: u64,
+pub(super) struct SkillProposalRecord {
+    pub(super) id: String,
+    pub(super) slug: String,
+    pub(super) title: String,
+    pub(super) summary: String,
+    pub(super) proposed_content: String,
+    pub(super) content_hash: String,
+    pub(super) status: SkillProposalStatus,
+    pub(super) source_session_id: Option<String>,
+    pub(super) source_task_id: Option<String>,
+    pub(super) created_at_unix_secs: u64,
+    pub(super) updated_at_unix_secs: u64,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-enum SkillProposalStatus {
+pub(super) enum SkillProposalStatus {
     Proposed,
     Quarantined,
     Benchmarked,
@@ -132,104 +134,104 @@ enum SkillProposalStatus {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillVersionRecord {
-    id: String,
-    slug: String,
-    version: u32,
-    content_hash: String,
-    parent_hash: Option<String>,
+pub(super) struct SkillVersionRecord {
+    pub(super) id: String,
+    pub(super) slug: String,
+    pub(super) version: u32,
+    pub(super) content_hash: String,
+    pub(super) parent_hash: Option<String>,
     /// The skill text this version replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    previous_content: Option<String>,
-    proposal_id: Option<String>,
-    change_reason: String,
-    created_at_unix_secs: u64,
+    pub(super) previous_content: Option<String>,
+    pub(super) proposal_id: Option<String>,
+    pub(super) change_reason: String,
+    pub(super) created_at_unix_secs: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillBenchmarkVerdict {
-    id: String,
-    slug: String,
-    proposal_id: Option<String>,
-    benchmark_id: String,
-    gate_mode: rightkit_agent_skills::SkillGateMode,
-    score_continuous: f64,
-    passed: bool,
-    verdict_hash: String,
-    created_at_unix_secs: u64,
+pub(super) struct SkillBenchmarkVerdict {
+    pub(super) id: String,
+    pub(super) slug: String,
+    pub(super) proposal_id: Option<String>,
+    pub(super) benchmark_id: String,
+    pub(super) gate_mode: rightkit_agent_skills::SkillGateMode,
+    pub(super) score_continuous: f64,
+    pub(super) passed: bool,
+    pub(super) verdict_hash: String,
+    pub(super) created_at_unix_secs: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillGovernanceAuditEntry {
-    id: String,
-    target_type: String,
-    target_id: String,
-    slug: Option<String>,
-    action: String,
-    reason: Option<String>,
-    actor: String,
-    operator_override: bool,
-    timestamp_unix_secs: u64,
+pub(super) struct SkillGovernanceAuditEntry {
+    pub(super) id: String,
+    pub(super) target_type: String,
+    pub(super) target_id: String,
+    pub(super) slug: Option<String>,
+    pub(super) action: String,
+    pub(super) reason: Option<String>,
+    pub(super) actor: String,
+    pub(super) operator_override: bool,
+    pub(super) timestamp_unix_secs: u64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateSkillProposalRequest {
-    id: Option<String>,
-    slug: String,
-    title: Option<String>,
-    summary: String,
-    content: String,
-    source_session_id: Option<String>,
-    source_task_id: Option<String>,
+pub(super) struct CreateSkillProposalRequest {
+    pub(super) id: Option<String>,
+    pub(super) slug: String,
+    pub(super) title: Option<String>,
+    pub(super) summary: String,
+    pub(super) content: String,
+    pub(super) source_session_id: Option<String>,
+    pub(super) source_task_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillProposalQuarantineRequest {
-    reason: Option<String>,
+pub(super) struct SkillProposalQuarantineRequest {
+    pub(super) reason: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillBenchmarkRequest {
-    slug: Option<String>,
-    benchmark_id: String,
-    gate_mode: Option<rightkit_agent_skills::SkillGateMode>,
-    score_continuous: Option<f64>,
-    passed: bool,
-    verdict: Option<serde_json::Value>,
-    reason: Option<String>,
+pub(super) struct SkillBenchmarkRequest {
+    pub(super) slug: Option<String>,
+    pub(super) benchmark_id: String,
+    pub(super) gate_mode: Option<rightkit_agent_skills::SkillGateMode>,
+    pub(super) score_continuous: Option<f64>,
+    pub(super) passed: bool,
+    pub(super) verdict: Option<serde_json::Value>,
+    pub(super) reason: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillProposalBenchmarkRunRequest {
+pub(super) struct SkillProposalBenchmarkRunRequest {
     /// `role` uses `/runtime/benchmark`; `terminalBench` uses `/runtime/terminal-bench/run`.
     #[serde(default)]
-    kind: Option<String>,
+    pub(super) kind: Option<String>,
     #[serde(default)]
-    session_id: Option<String>,
+    pub(super) session_id: Option<String>,
     #[serde(default)]
-    role: Option<String>,
+    pub(super) role: Option<String>,
     #[serde(default)]
-    model: Option<String>,
+    pub(super) model: Option<String>,
     #[serde(default)]
-    goal: Option<String>,
+    pub(super) goal: Option<String>,
     #[serde(default)]
-    repeats: Option<u32>,
+    pub(super) repeats: Option<u32>,
     #[serde(default)]
-    task_id: Option<String>,
+    pub(super) task_id: Option<String>,
     #[serde(default)]
-    agent: Option<String>,
+    pub(super) agent: Option<String>,
     #[serde(default)]
-    benchmark_id: Option<String>,
+    pub(super) benchmark_id: Option<String>,
     #[serde(default)]
-    gate_mode: Option<rightkit_agent_skills::SkillGateMode>,
+    pub(super) gate_mode: Option<rightkit_agent_skills::SkillGateMode>,
     #[serde(default)]
-    threshold: Option<f64>,
+    pub(super) threshold: Option<f64>,
     #[serde(default)]
-    reason: Option<String>,
+    pub(super) reason: Option<String>,
 }

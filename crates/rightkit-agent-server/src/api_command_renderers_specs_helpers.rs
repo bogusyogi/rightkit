@@ -1,4 +1,6 @@
-fn command_spec_plan_args(args: &[String]) -> (Option<String>, bool) {
+use super::*;
+
+pub(super) fn command_spec_plan_args(args: &[String]) -> (Option<String>, bool) {
     let mut constraints = None;
     let mut include_verification = true;
     let mut index = 0;
@@ -23,14 +25,14 @@ fn command_spec_plan_args(args: &[String]) -> (Option<String>, bool) {
     (constraints, include_verification)
 }
 
-fn command_option_value(args: &[String], flag: &str) -> Option<String> {
+pub(super) fn command_option_value(args: &[String], flag: &str) -> Option<String> {
     args.windows(2)
         .find(|pair| pair.first().is_some_and(|arg| arg == flag))
         .and_then(|pair| pair.get(1))
         .cloned()
 }
 
-fn slash_generated_plan_tasks(
+pub(super) fn slash_generated_plan_tasks(
     spec: &rightkit_evidence::FeatureSpec,
     existing_tasks: &[rightkit_evidence::FeatureTask],
     constraints: Option<&str>,
@@ -112,7 +114,7 @@ fn slash_generated_plan_tasks(
     out
 }
 
-fn slash_looks_placeholder(text: &str) -> bool {
+pub(super) fn slash_looks_placeholder(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("todo")
         || lower.contains("tbd")
@@ -120,7 +122,7 @@ fn slash_looks_placeholder(text: &str) -> bool {
         || lower.trim().len() < 8
 }
 
-fn slash_implementation_prompt(
+pub(super) fn slash_implementation_prompt(
     spec: &rightkit_evidence::FeatureSpec,
     tasks: &[rightkit_evidence::FeatureTask],
     analysis: &rightkit_evidence::SpecAnalysisRun,
@@ -149,7 +151,7 @@ fn slash_implementation_prompt(
     prompt
 }
 
-fn command_spec_workspace_and_rest(args: &[String]) -> (Option<String>, Vec<String>) {
+pub(super) fn command_spec_workspace_and_rest(args: &[String]) -> (Option<String>, Vec<String>) {
     let mut workspace = None;
     let mut rest = Vec::new();
     let mut index = 0;
@@ -167,7 +169,7 @@ fn command_spec_workspace_and_rest(args: &[String]) -> (Option<String>, Vec<Stri
     (workspace, rest)
 }
 
-fn persist_slash_spec_store(
+pub(super) fn persist_slash_spec_store(
     state: &DaemonState,
     store: &rightkit_evidence::SpecStore,
 ) -> Result<(), String> {
@@ -177,7 +179,7 @@ fn persist_slash_spec_store(
     crate::api_specs::write_spec_store(path, store)
 }
 
-fn slash_spec_status(status: &rightkit_evidence::SpecStatus) -> &'static str {
+pub(super) fn slash_spec_status(status: &rightkit_evidence::SpecStatus) -> &'static str {
     match status {
         rightkit_evidence::SpecStatus::Draft => "draft",
         rightkit_evidence::SpecStatus::Planned => "planned",
@@ -187,7 +189,7 @@ fn slash_spec_status(status: &rightkit_evidence::SpecStatus) -> &'static str {
     }
 }
 
-fn slash_analysis_status(status: &rightkit_evidence::AnalysisStatus) -> &'static str {
+pub(super) fn slash_analysis_status(status: &rightkit_evidence::AnalysisStatus) -> &'static str {
     match status {
         rightkit_evidence::AnalysisStatus::Pass => "pass",
         rightkit_evidence::AnalysisStatus::Warn => "warn",

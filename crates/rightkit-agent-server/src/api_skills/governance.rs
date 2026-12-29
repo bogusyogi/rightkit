@@ -1,4 +1,6 @@
-async fn list_skill_proposals_handler(
+use super::*;
+
+pub(super) async fn list_skill_proposals_handler(
     State(state): State<DaemonState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let path = skill_governance_store_path(&state.skill_dirs)?;
@@ -13,7 +15,7 @@ async fn list_skill_proposals_handler(
     })))
 }
 
-async fn create_skill_proposal_handler(
+pub(super) async fn create_skill_proposal_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<CreateSkillProposalRequest>,
@@ -74,7 +76,7 @@ async fn create_skill_proposal_handler(
     })))
 }
 
-async fn quarantine_skill_proposal_handler(
+pub(super) async fn quarantine_skill_proposal_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -110,7 +112,7 @@ async fn quarantine_skill_proposal_handler(
     })))
 }
 
-async fn record_skill_proposal_benchmark_handler(
+pub(super) async fn record_skill_proposal_benchmark_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -120,7 +122,7 @@ async fn record_skill_proposal_benchmark_handler(
     record_skill_proposal_benchmark(&state, &id, body).map(Json)
 }
 
-fn record_skill_proposal_benchmark(
+pub(super) fn record_skill_proposal_benchmark(
     state: &DaemonState,
     id: &str,
     body: SkillBenchmarkRequest,

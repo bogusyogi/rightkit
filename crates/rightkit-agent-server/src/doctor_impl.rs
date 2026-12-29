@@ -1,4 +1,6 @@
 // Helper: build a Check. Included from `doctor.rs`.
+use super::*;
+
 pub(crate) fn check(id: &str, label: &str, status: Status, detail: &str, fix: &str) -> Check {
     Check {
         id: id.to_string(),
@@ -9,7 +11,7 @@ pub(crate) fn check(id: &str, label: &str, status: Status, detail: &str, fix: &s
     }
 }
 
-fn core_sandbox_check(f: &Facts) -> Check {
+pub(super) fn core_sandbox_check(f: &Facts) -> Check {
     let configured = f
         .sandbox_tier_env
         .as_deref()
@@ -67,7 +69,7 @@ fn core_sandbox_check(f: &Facts) -> Check {
     }
 }
 
-fn extension_execution_trust_check() -> Check {
+pub(super) fn extension_execution_trust_check() -> Check {
     let catalog = rightkit_agent_plugins::extension_trust_catalog();
     let native = catalog
         .iter()
@@ -106,7 +108,7 @@ fn extension_execution_trust_check() -> Check {
 }
 
 /// Check the provider the default model actually resolves to. No key value is ever echoed.
-fn provider_key_check(provider: &ProviderReadiness) -> Check {
+pub(super) fn provider_key_check(provider: &ProviderReadiness) -> Check {
     const LABEL: &str = "Provider key";
     let (id, auth) = match provider {
         ProviderReadiness::OpenRouterFallback { key: true } => {
@@ -184,7 +186,7 @@ fn provider_key_check(provider: &ProviderReadiness) -> Check {
 
 /// Audit 2026-11-05 round 2 M2: an ABAC policy that does not load makes every
 /// session deny every tool call, so doctor names the file and the error.
-fn abac_policy_check(policies: &[AbacPolicyFact]) -> Check {
+pub(super) fn abac_policy_check(policies: &[AbacPolicyFact]) -> Check {
     const LABEL: &str = "ABAC policy";
     let broken: Vec<&AbacPolicyFact> = policies.iter().filter(|p| p.result.is_err()).collect();
     if let Some(first) = broken.first() {
@@ -240,7 +242,7 @@ fn abac_policy_check(policies: &[AbacPolicyFact]) -> Check {
 /// The ABAC policies a session started in `workspace` would load, in the
 /// order `load_session_abac_pdp` consults them. Only a definite "not found"
 /// means a file is absent; any other stat or read error is reported.
-fn gather_abac_policies(
+pub(super) fn gather_abac_policies(
     inline_yaml: Option<&str>,
     workspace: &std::path::Path,
 ) -> Vec<AbacPolicyFact> {
@@ -285,7 +287,9 @@ fn gather_abac_policies(
 }
 
 /// A config file that failed to parse is ignored (defaults apply): a warning, never a block.
-fn unknown_config_keys_check(layers: &[rightkit_agent_config::UnknownKeys]) -> Option<Check> {
+pub(super) fn unknown_config_keys_check(
+    layers: &[rightkit_agent_config::UnknownKeys],
+) -> Option<Check> {
     if layers.is_empty() {
         return None;
     }
@@ -304,11 +308,11 @@ fn unknown_config_keys_check(layers: &[rightkit_agent_config::UnknownKeys]) -> O
 }
 
 /// Longest the probe waits for the provider to answer.
-const REACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+pub(super) const REACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 /// Clock difference worth a warning: signed requests and TLS start failing past a few minutes.
-const CLOCK_SKEW_WARN_SECS: i64 = 300;
+pub(super) const CLOCK_SKEW_WARN_SECS: i64 = 300;
 
-fn provider_reach_check(fact: &ReachFact) -> Check {
+pub(super) fn provider_reach_check(fact: &ReachFact) -> Check {
     const ID: &str = "provider_reach";
     const LABEL: &str = "Provider reachable";
     match &fact.outcome {
@@ -342,7 +346,7 @@ fn provider_reach_check(fact: &ReachFact) -> Check {
 }
 
 /// Seconds since the epoch for an HTTP-date (`Sun, 06 Nov 1994 08:49:37 GMT`).
-fn parse_http_date(value: &str) -> Option<i64> {
+pub(super) fn parse_http_date(value: &str) -> Option<i64> {
     let parts: Vec<&str> = value.split_whitespace().collect();
     let [_, day, month, year, time, "GMT"] = parts.as_slice() else {
         return None;
@@ -370,7 +374,7 @@ fn parse_http_date(value: &str) -> Option<i64> {
 /// `GET <base-url>/models` with no credential: any HTTP answer shows the host resolves, accepts
 /// TLS and speaks HTTP; only a transport failure is "unreachable". Runs on its own thread and
 /// runtime so the (synchronous) doctor works inside or outside an async caller.
-fn probe_provider(base_url: &str) -> ReachFact {
+pub(super) fn probe_provider(base_url: &str) -> ReachFact {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let probe_url = url.clone();
     let joined = std::thread::spawn(move || {
@@ -419,7 +423,7 @@ fn probe_provider(base_url: &str) -> ReachFact {
     }
 }
 
-fn ignored_config_check(layers: &[rightkit_agent_config::IgnoredLayer]) -> Check {
+pub(super) fn ignored_config_check(layers: &[rightkit_agent_config::IgnoredLayer]) -> Check {
     if layers.is_empty() {
         return check(
             "config_files",
@@ -616,7 +620,7 @@ pub(crate) fn evaluate(f: &Facts) -> DiagnosticsReport {
 
 /// Return whether `path` exists/is a directory or could be created under its
 /// existing parent. Doctor must not create probe paths.
-fn directory_is_writable(path: &std::path::Path) -> bool {
+pub(super) fn directory_is_writable(path: &std::path::Path) -> bool {
     let mut candidate = path;
     loop {
         match std::fs::metadata(candidate) {
@@ -652,7 +656,7 @@ fn directory_is_writable(path: &std::path::Path) -> bool {
 
 /// Check an existing evolution database without creating it or running
 /// migrations. Repair/initialisation belongs to an explicit setup path.
-fn evolution_db_is_readable(path: &std::path::Path) -> bool {
+pub(super) fn evolution_db_is_readable(path: &std::path::Path) -> bool {
     let Ok(connection) = rightkit_db::DbOptions::new(path).open_read_only() else {
         return false;
     };

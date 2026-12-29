@@ -9,8 +9,16 @@ use super::execution::sanitize_id;
 use super::model::{DeliveryOutcome, DeliveryTarget, ScheduleEntry};
 use super::time::current_epoch_millis;
 
-include!("delivery/targets.rs");
-include!("delivery/remote.rs");
-include!("delivery/files.rs");
+#[path = "delivery/targets.rs"]
+mod targets;
+pub(super) use targets::*;
+#[path = "delivery/remote.rs"]
+mod remote;
+use remote::*;
+#[path = "delivery/files.rs"]
+mod files;
+pub(super) use files::*;
 // Last: its test module must come after every other item in this file.
-include!("delivery/telegram.rs");
+#[path = "delivery/telegram.rs"]
+mod telegram;
+pub(super) use telegram::*;

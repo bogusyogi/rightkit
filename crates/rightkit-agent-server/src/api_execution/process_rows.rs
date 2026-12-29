@@ -1,4 +1,6 @@
-fn live_execution_processes(
+use super::*;
+
+pub(super) fn live_execution_processes(
     state: &DaemonState,
     workspace_filter: Option<&std::path::Path>,
     include_output: bool,
@@ -13,16 +15,16 @@ fn live_execution_processes(
 
 /// Which live processes a list call wants, beyond the workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct ProcessListFilter {
-    session_id: Option<String>,
-    include_children: bool,
-    running_only: bool,
+pub(super) struct ProcessListFilter {
+    pub(super) session_id: Option<String>,
+    pub(super) include_children: bool,
+    pub(super) running_only: bool,
 }
 
 /// `root` and every session whose `parentSessionId` chain leads to it
 /// (`include_children`), from `(session id, parent id)` pairs. A cycle in the
 /// pairs cannot loop: each session is visited once.
-fn session_tree_ids(
+pub(super) fn session_tree_ids(
     root: &str,
     include_children: bool,
     sessions: &[(String, Option<String>)],
@@ -45,7 +47,7 @@ fn session_tree_ids(
     }
 }
 
-fn started_by_label(role: Option<&str>, parent: Option<&str>) -> String {
+pub(super) fn started_by_label(role: Option<&str>, parent: Option<&str>) -> String {
     match (parent, role.map(str::trim).filter(|role| !role.is_empty())) {
         (None, _) => "Main".to_string(),
         (Some(_), Some(role)) => role.to_string(),
@@ -53,7 +55,7 @@ fn started_by_label(role: Option<&str>, parent: Option<&str>) -> String {
     }
 }
 
-fn live_execution_processes_filtered(
+pub(super) fn live_execution_processes_filtered(
     state: &DaemonState,
     workspace_filter: Option<&std::path::Path>,
     filter: &ProcessListFilter,
@@ -97,7 +99,7 @@ fn live_execution_processes_filtered(
     rows
 }
 
-fn rfc3339_from_ns(ns: u128) -> String {
+pub(super) fn rfc3339_from_ns(ns: u128) -> String {
     i64::try_from(ns / 1_000_000_000)
         .ok()
         .and_then(|secs| rightkit_time::DateTime::from_unix(secs, 0))
@@ -105,7 +107,7 @@ fn rfc3339_from_ns(ns: u128) -> String {
         .unwrap_or_default()
 }
 
-fn live_execution_process(
+pub(super) fn live_execution_process(
     state: &DaemonState,
     id: &str,
     include_output: bool,
@@ -129,7 +131,7 @@ fn live_execution_process(
     Ok(None)
 }
 
-fn execution_process_row(
+pub(super) fn execution_process_row(
     live: &crate::api::LiveSession,
     shell_id: &str,
     shell: &rightkit_agent_coding_tools::background_shell::BgShell,
@@ -219,7 +221,7 @@ fn execution_process_row(
     }
 }
 
-fn historical_process_row(record: ExecutionProcessRecord) -> ExecutionProcessRow {
+pub(super) fn historical_process_row(record: ExecutionProcessRecord) -> ExecutionProcessRow {
     let last_status = record.status;
     ExecutionProcessRow {
         id: record.id,
@@ -259,7 +261,7 @@ fn historical_process_row(record: ExecutionProcessRecord) -> ExecutionProcessRow
     }
 }
 
-fn process_status(
+pub(super) fn process_status(
     status: &rightkit_agent_coding_tools::background_shell::BgStatus,
 ) -> &'static str {
     match status {
@@ -271,7 +273,7 @@ fn process_status(
     }
 }
 
-fn process_status_label(
+pub(super) fn process_status_label(
     status: &rightkit_agent_coding_tools::background_shell::BgStatus,
 ) -> String {
     match status {
@@ -289,7 +291,7 @@ fn process_status_label(
     }
 }
 
-fn tail_output_bytes(output: &str, tail_bytes: usize) -> (String, bool) {
+pub(super) fn tail_output_bytes(output: &str, tail_bytes: usize) -> (String, bool) {
     if tail_bytes >= output.len() {
         return (output.to_string(), false);
     }

@@ -1,3 +1,5 @@
+use super::*;
+
 impl DaemonState {
     /// Plan-gate (the ArchitectPlan path's review, gated). Jury the **plan**
     /// before any code is written — "is this plan sound, complete, correctly
@@ -7,7 +9,7 @@ impl DaemonState {
     ///
     /// This is distinct from the end-audit: the existing victory gate (run after
     /// the build) is the end-audit; this runs before it, on the plan.
-    async fn plan_jury(&self, session_id: &str, goal: &str, plan_text: &str) -> bool {
+    pub(super) async fn plan_jury(&self, session_id: &str, goal: &str, plan_text: &str) -> bool {
         let gate_timeout = Duration::from_secs(180);
         let juror_prompt = |jr: &str| {
             format!(

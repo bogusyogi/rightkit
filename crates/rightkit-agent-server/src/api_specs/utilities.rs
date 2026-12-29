@@ -1,4 +1,6 @@
-fn observation_fields_json(fields: &HashMap<String, String>) -> serde_json::Value {
+use super::*;
+
+pub(super) fn observation_fields_json(fields: &HashMap<String, String>) -> serde_json::Value {
     serde_json::Value::Object(
         fields
             .iter()
@@ -7,7 +9,7 @@ fn observation_fields_json(fields: &HashMap<String, String>) -> serde_json::Valu
     )
 }
 
-fn single_verification_task_id(tasks: &[FeatureTask]) -> Option<String> {
+pub(super) fn single_verification_task_id(tasks: &[FeatureTask]) -> Option<String> {
     let mut ids = tasks
         .iter()
         .filter(|task| task.foundation_phase.as_deref() == Some("verification"))
@@ -20,7 +22,7 @@ fn single_verification_task_id(tasks: &[FeatureTask]) -> Option<String> {
     }
 }
 
-fn matching_task_id(meta: &serde_json::Value, tasks: &[FeatureTask]) -> Option<String> {
+pub(super) fn matching_task_id(meta: &serde_json::Value, tasks: &[FeatureTask]) -> Option<String> {
     if let Some(task_id) = string_field(meta, "taskId") {
         if tasks.iter().any(|task| task.id == task_id) {
             return Some(task_id);
@@ -66,7 +68,7 @@ fn matching_task_id(meta: &serde_json::Value, tasks: &[FeatureTask]) -> Option<S
         .map(|task| task.id.clone())
 }
 
-fn string_field(value: &serde_json::Value, key: &str) -> Option<String> {
+pub(super) fn string_field(value: &serde_json::Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(|field| field.as_str())
@@ -75,7 +77,7 @@ fn string_field(value: &serde_json::Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn string_array(value: &serde_json::Value, key: &str) -> Vec<String> {
+pub(super) fn string_array(value: &serde_json::Value, key: &str) -> Vec<String> {
     value
         .get(key)
         .and_then(|field| field.as_array())
@@ -88,7 +90,7 @@ fn string_array(value: &serde_json::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn materialize_user_stories(body: &CreateSpecRequest) -> Vec<UserStory> {
+pub(super) fn materialize_user_stories(body: &CreateSpecRequest) -> Vec<UserStory> {
     if !body.user_stories.is_empty() {
         return body
             .user_stories
@@ -118,7 +120,7 @@ fn materialize_user_stories(body: &CreateSpecRequest) -> Vec<UserStory> {
     }]
 }
 
-fn materialize_requirements(body: &CreateSpecRequest) -> Vec<Requirement> {
+pub(super) fn materialize_requirements(body: &CreateSpecRequest) -> Vec<Requirement> {
     if !body.functional_requirements.is_empty() {
         return body
             .functional_requirements
@@ -144,7 +146,7 @@ fn materialize_requirements(body: &CreateSpecRequest) -> Vec<Requirement> {
     }]
 }
 
-fn materialize_success_criteria(body: &CreateSpecRequest) -> Vec<SuccessCriterion> {
+pub(super) fn materialize_success_criteria(body: &CreateSpecRequest) -> Vec<SuccessCriterion> {
     if !body.success_criteria.is_empty() {
         return body
             .success_criteria
@@ -168,7 +170,7 @@ fn materialize_success_criteria(body: &CreateSpecRequest) -> Vec<SuccessCriterio
     }]
 }
 
-fn load_constitution_sources(workspace_root: &str) -> Vec<ConstitutionSource> {
+pub(super) fn load_constitution_sources(workspace_root: &str) -> Vec<ConstitutionSource> {
     let mut candidates = Vec::new();
     if let Some(state) = state_dir() {
         candidates.push(("user".to_string(), state.join("constitution.md")));
@@ -200,7 +202,7 @@ fn load_constitution_sources(workspace_root: &str) -> Vec<ConstitutionSource> {
         .collect()
 }
 
-fn resolve_constitution_source(
+pub(super) fn resolve_constitution_source(
     spec: &FeatureSpec,
     source_path: Option<&str>,
     source_sha256: Option<&str>,
@@ -252,11 +254,11 @@ fn resolve_constitution_source(
     }
 }
 
-fn state_dir() -> Option<PathBuf> {
+pub(super) fn state_dir() -> Option<PathBuf> {
     rightkit_agent_config::state_root()
 }
 
-fn first_sentence(value: &str) -> String {
+pub(super) fn first_sentence(value: &str) -> String {
     value
         .split(['.', '\n'])
         .map(str::trim)
@@ -267,6 +269,6 @@ fn first_sentence(value: &str) -> String {
         .collect()
 }
 
-fn default_true() -> bool {
+pub(super) fn default_true() -> bool {
     true
 }

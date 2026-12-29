@@ -1,4 +1,6 @@
-fn validated_schedule_id(value: &str) -> Result<String, StatusCode> {
+use super::*;
+
+pub(super) fn validated_schedule_id(value: &str) -> Result<String, StatusCode> {
     let trimmed = value.trim();
     if trimmed.is_empty()
         || !trimmed
@@ -10,11 +12,11 @@ fn validated_schedule_id(value: &str) -> Result<String, StatusCode> {
     Ok(trimmed.to_string())
 }
 
-fn normalize_schedule_time_zone(value: &str) -> Result<String, StatusCode> {
+pub(super) fn normalize_schedule_time_zone(value: &str) -> Result<String, StatusCode> {
     crate::scheduler::normalize_time_zone(value).map_err(|_| StatusCode::BAD_REQUEST)
 }
 
-fn validated_cron_expr(value: &str, time_zone: &str) -> Result<String, StatusCode> {
+pub(super) fn validated_cron_expr(value: &str, time_zone: &str) -> Result<String, StatusCode> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
@@ -29,7 +31,7 @@ fn validated_cron_expr(value: &str, time_zone: &str) -> Result<String, StatusCod
     Ok(trimmed.to_string())
 }
 
-fn validated_prompt(value: &str) -> Result<String, StatusCode> {
+pub(super) fn validated_prompt(value: &str) -> Result<String, StatusCode> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         Err(StatusCode::BAD_REQUEST)
@@ -38,7 +40,7 @@ fn validated_prompt(value: &str) -> Result<String, StatusCode> {
     }
 }
 
-fn clean_string_list(values: Vec<String>) -> Vec<String> {
+pub(super) fn clean_string_list(values: Vec<String>) -> Vec<String> {
     values
         .into_iter()
         .map(|value| value.trim().to_string())
@@ -46,14 +48,14 @@ fn clean_string_list(values: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn clean_optional_string(value: Option<&str>) -> Option<String> {
+pub(super) fn clean_optional_string(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
 }
 
-fn validated_optional_workdir(
+pub(super) fn validated_optional_workdir(
     value: Option<&str>,
     workspace_root: &FsPath,
 ) -> Result<Option<String>, StatusCode> {
@@ -70,11 +72,11 @@ fn validated_optional_workdir(
     Ok(Some(value))
 }
 
-fn path_stays_inside(path: &FsPath, root: &FsPath) -> bool {
+pub(super) fn path_stays_inside(path: &FsPath, root: &FsPath) -> bool {
     normalize_lexical(path).starts_with(normalize_lexical(root))
 }
 
-fn normalize_lexical(path: &FsPath) -> PathBuf {
+pub(super) fn normalize_lexical(path: &FsPath) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -90,7 +92,9 @@ fn normalize_lexical(path: &FsPath) -> PathBuf {
     out
 }
 
-fn validated_delivery(delivery: Vec<DeliveryTarget>) -> Result<Vec<DeliveryTarget>, StatusCode> {
+pub(super) fn validated_delivery(
+    delivery: Vec<DeliveryTarget>,
+) -> Result<Vec<DeliveryTarget>, StatusCode> {
     if delivery.iter().any(|target| target.kind.trim().is_empty()) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -104,7 +108,7 @@ fn validated_delivery(delivery: Vec<DeliveryTarget>) -> Result<Vec<DeliveryTarge
         .collect())
 }
 
-fn validated_mode(value: &str) -> Result<String, StatusCode> {
+pub(super) fn validated_mode(value: &str) -> Result<String, StatusCode> {
     if value.eq_ignore_ascii_case("agent") {
         Ok("agent".to_string())
     } else if value.eq_ignore_ascii_case("scriptOnly") {
@@ -114,7 +118,7 @@ fn validated_mode(value: &str) -> Result<String, StatusCode> {
     }
 }
 
-async fn delete_schedule_handler(
+pub(super) async fn delete_schedule_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -153,7 +157,7 @@ async fn delete_schedule_handler(
     })))
 }
 
-fn schedule_workspace_root(q: &ScheduleWorkspaceQuery) -> PathBuf {
+pub(super) fn schedule_workspace_root(q: &ScheduleWorkspaceQuery) -> PathBuf {
     if q.workspace_root.trim().is_empty() {
         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
     } else {
@@ -166,17 +170,17 @@ pub fn schedules_store_path(root: &FsPath) -> PathBuf {
         .join("schedules.json")
 }
 
-fn schedule_runs_store_path(root: &FsPath) -> PathBuf {
+pub(super) fn schedule_runs_store_path(root: &FsPath) -> PathBuf {
     root.join(rightkit_agent_config::state_dir_name())
         .join("schedule-runs.json")
 }
 
-fn schedule_admin_audit_store_path(root: &FsPath) -> PathBuf {
+pub(super) fn schedule_admin_audit_store_path(root: &FsPath) -> PathBuf {
     root.join(rightkit_agent_config::state_dir_name())
         .join("schedule-admin-audit.json")
 }
 
-fn unpaused_count(records: &Map<String, Value>) -> usize {
+pub(super) fn unpaused_count(records: &Map<String, Value>) -> usize {
     records
         .values()
         .filter(|record| record.get("paused").and_then(Value::as_bool) != Some(true))
@@ -193,7 +197,7 @@ pub fn load_api_schedules(root: &FsPath) -> Result<HashMap<String, ScheduleEntry
 
 /// Change the record of schedule `id` as stored; a schedule that is not there is `NOT_FOUND`.
 /// Returns the record as it is now.
-fn change_schedule(
+pub(super) fn change_schedule(
     root: &FsPath,
     id: &str,
     change: impl FnOnce(&mut Value) -> Result<(), StatusCode>,

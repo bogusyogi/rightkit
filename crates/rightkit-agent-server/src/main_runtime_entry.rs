@@ -1,17 +1,19 @@
 // R10 CR-26: terminal first-run onboarding. Declared here (inside `mod
 // main_runtime`, via the include! in main_runtime.rs) so the module compiles
 // and its shared picker is reachable as `crate::main_runtime::onboarding`.
+use super::*;
+
 #[path = "onboarding.rs"]
-mod onboarding;
+pub(super) mod onboarding;
 
 // R6/R7/R37/R38/R40: the `--yes` gate (dry-run receipts, bypass refusal).
 #[path = "main_runtime_cli_gate.rs"]
-mod cli_gate;
+pub(super) mod cli_gate;
 
 // R1 to R4: `{app} contract`, the machine-readable manifest and the per-command effect table
 // (used only on a host that sets `host_options::cli_contract`).
 #[path = "cli_contract.rs"]
-mod cli_contract;
+pub(super) mod cli_contract;
 
 // The `/providers` screen's list, status projection and key/test actions,
 // shared by the TUI host and `{app} provider ...`.
@@ -23,7 +25,7 @@ pub(crate) const TARGET_NOFILE_SOFT: u64 = 8_192;
 
 /// Exit the process after the call's one journal line is written (headless
 /// R19). Every exit of a CLI call goes through here.
-fn cli_exit(code: i32) -> ! {
+pub(super) fn cli_exit(code: i32) -> ! {
     crate::cli_log::clean_up_before_exit(code);
     std::process::exit(code)
 }
@@ -46,7 +48,7 @@ pub(crate) fn main() {
 
 /// Parse `args` through the host-localized command (product names in the help text), exiting
 /// with the usage or help text like `Parser::parse_from`.
-fn parse_cli<I, T>(args: I) -> Cli
+pub(super) fn parse_cli<I, T>(args: I) -> Cli
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
@@ -58,7 +60,7 @@ where
 
 /// Parse a bare launch (flags only) through the host-localized launch command, exiting with the
 /// usage or help text like `Parser::parse_from`.
-fn parse_launch_cli<I, T>(args: I) -> LaunchCli
+pub(super) fn parse_launch_cli<I, T>(args: I) -> LaunchCli
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
@@ -69,7 +71,7 @@ where
 }
 
 /// [`parse_cli`] returning the clap error instead of exiting.
-fn try_parse_cli<I, T>(args: I) -> Result<Cli, clap::Error>
+pub(super) fn try_parse_cli<I, T>(args: I) -> Result<Cli, clap::Error>
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
@@ -83,11 +85,11 @@ where
 /// panics on an argument that is not valid Unicode (a non-UTF-8 path on Linux or macOS, an
 /// unpaired surrogate on Windows); this converts such an argument lossily (U+FFFD) instead. Clap
 /// always parses the real `args_os`, so such an argument still ends as a usage error (exit 2).
-fn lossy_args() -> Vec<String> {
+pub(super) fn lossy_args() -> Vec<String> {
     lossy_argv(cli_args_os())
 }
 
-fn lossy_argv(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<String> {
+pub(super) fn lossy_argv(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<String> {
     args.into_iter()
         .map(|arg| match arg.into_string() {
             Ok(text) => text,
@@ -99,7 +101,7 @@ fn lossy_argv(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<String>
 /// What kind of thing fd 0 is, for `-p`: only a pipe or a regular file can hold
 /// piped data. A terminal, `/dev/null`, a closed handle or a socket never does.
 #[cfg(unix)]
-fn stdin_is_pipe_or_file() -> bool {
+pub(super) fn stdin_is_pipe_or_file() -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(0, &mut st) } != 0 {
         return false;
@@ -109,13 +111,13 @@ fn stdin_is_pipe_or_file() -> bool {
 }
 
 #[cfg(windows)]
-fn stdin_is_pipe_or_file() -> bool {
+pub(super) fn stdin_is_pipe_or_file() -> bool {
     use std::os::windows::io::AsRawHandle;
     handle_is_pipe_or_file(std::io::stdin().as_raw_handle())
 }
 
 #[cfg(windows)]
-fn handle_is_pipe_or_file(handle: std::os::windows::io::RawHandle) -> bool {
+pub(super) fn handle_is_pipe_or_file(handle: std::os::windows::io::RawHandle) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE};
     // SAFETY: the call only reads the type of a handle this process holds.
     matches!(
@@ -127,7 +129,7 @@ fn handle_is_pipe_or_file(handle: std::os::windows::io::RawHandle) -> bool {
 /// A pipe that is open but silent (an inherited handle nobody writes to) must not
 /// stall `-p "text"`: wait briefly for data or end of input, then go on without it.
 #[cfg(unix)]
-fn stdin_has_data_or_eof() -> bool {
+pub(super) fn stdin_has_data_or_eof() -> bool {
     let mut fd = libc::pollfd {
         fd: 0,
         events: libc::POLLIN,
@@ -137,13 +139,13 @@ fn stdin_has_data_or_eof() -> bool {
 }
 
 #[cfg(windows)]
-fn stdin_has_data_or_eof() -> bool {
+pub(super) fn stdin_has_data_or_eof() -> bool {
     use std::os::windows::io::AsRawHandle;
     handle_has_data_or_eof(std::io::stdin().as_raw_handle())
 }
 
 #[cfg(windows)]
-fn handle_has_data_or_eof(handle: std::os::windows::io::RawHandle) -> bool {
+pub(super) fn handle_has_data_or_eof(handle: std::os::windows::io::RawHandle) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
     use windows_sys::Win32::System::Pipes::PeekNamedPipe;
     // SAFETY: the call only reads the type of a handle this process holds.
@@ -178,7 +180,7 @@ fn handle_has_data_or_eof(handle: std::os::windows::io::RawHandle) -> bool {
 /// `-p -` reads the whole prompt from stdin; `-p "text"` with piped stdin appends
 /// the piped data after the text. Terminals, `/dev/null`, closed handles and
 /// silent pipes are never waited on for the text form.
-fn print_prompt_with_stdin(prompt: String) -> Result<String, String> {
+pub(super) fn print_prompt_with_stdin(prompt: String) -> Result<String, String> {
     use std::io::IsTerminal;
     let explicit = prompt.trim() == "-";
     let read = |what: &str| {
@@ -212,7 +214,7 @@ fn print_prompt_with_stdin(prompt: String) -> Result<String, String> {
 }
 
 #[cfg(all(test, windows))]
-mod piped_stdin_tests {
+pub(super) mod piped_stdin_tests {
     use std::io::Write as _;
     use std::os::windows::io::AsRawHandle as _;
 
@@ -266,7 +268,7 @@ mod lossy_args_tests {
     }
 }
 
-fn run_main() {
+pub(super) fn run_main() {
     // Process-wide naming and wire conventions (`host_identity::install` and the host's own
     // once-per-process names) are set by `rightkit_agent_server::run` before this point.
     // Providers R4, R46: probe the credential store, read the environment and
@@ -472,7 +474,7 @@ pub(crate) fn workspace_trust_for(workspace_root: &str) -> rightkit_agent_policy
 }
 
 /// `run --fork`: fork the named session and return the fork's id.
-async fn fork_run_session(source: &str, workspace_root: &str) -> Result<String, String> {
+pub(super) async fn fork_run_session(source: &str, workspace_root: &str) -> Result<String, String> {
     let host = SessionExecutionHost::select_for_call().await?;
     // The fork works in the folder the run is in: the source's own folder may be gone.
     let forked = host
@@ -566,21 +568,23 @@ pub(crate) fn trust_workspace_command(path: Option<String>, yes: bool) -> i32 {
 /// Tool selection from the interactive launch flags (`--tools`,
 /// `--exclude-tools`, `--no-mcp`), applied to every turn of the session.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct LaunchToolFilters {
-    tools: Vec<String>,
-    exclude_tools: Vec<String>,
-    no_mcp: bool,
+pub(super) struct LaunchToolFilters {
+    pub(super) tools: Vec<String>,
+    pub(super) exclude_tools: Vec<String>,
+    pub(super) no_mcp: bool,
 }
 
 /// Preset system prompt for interactive turns (`-p` carries it as
 /// `--append-system-prompt`); appended to every turn's system prompt.
-static LAUNCH_PRESET_SYSTEM_PROMPT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+pub(super) static LAUNCH_PRESET_SYSTEM_PROMPT: std::sync::OnceLock<String> =
+    std::sync::OnceLock::new();
 
-static LAUNCH_TOOL_FILTERS: std::sync::OnceLock<LaunchToolFilters> = std::sync::OnceLock::new();
+pub(super) static LAUNCH_TOOL_FILTERS: std::sync::OnceLock<LaunchToolFilters> =
+    std::sync::OnceLock::new();
 
 /// Validate launch tool flags up front (unknown-only lists are a usage error,
 /// exit 2) and record them for interactive turns.
-fn install_launch_tool_filters(launch: &LaunchCli) -> Result<(), String> {
+pub(super) fn install_launch_tool_filters(launch: &LaunchCli) -> Result<(), String> {
     let filters = LaunchToolFilters {
         tools: launch.tools.clone(),
         exclude_tools: launch.exclude_tools.clone(),
@@ -599,7 +603,7 @@ fn install_launch_tool_filters(launch: &LaunchCli) -> Result<(), String> {
 /// Build the argv `{app} run` receives for a top-level `-p` launch.
 /// Pure so it is unit-testable; `provider_model` is the already-resolved
 /// route (`--model` never reaches `run` unresolved).
-fn print_launch_run_argv(
+pub(super) fn print_launch_run_argv(
     launch: &LaunchCli,
     prompt: &str,
     provider_model: Option<(&str, &str)>,
@@ -727,7 +731,7 @@ fn print_launch_run_argv(
 /// `{app} -p "<prompt>"`: resolve `--model` against the route catalog,
 /// then hand off to the existing headless `Command::Run` path (which exits
 /// the process with the run's exit code). Returns only on a launch error.
-async fn run_print_launch(launch: LaunchCli, prompt: String) {
+pub(super) async fn run_print_launch(launch: LaunchCli, prompt: String) {
     let mut launch = launch;
     let session = match interactive_session::resolve_launch_session(&launch, None).await {
         Ok(session) => session,
@@ -770,15 +774,15 @@ async fn run_print_launch(launch: LaunchCli, prompt: String) {
 
 /// Commands that no longer exist. Typed alone they must fail as unknown
 /// commands, not start a session with the word as the prompt.
-const DELETED_COMMANDS: &[&str] = &["cli-runtime", "__dogfood-inventory"];
+pub(super) const DELETED_COMMANDS: &[&str] = &["cli-runtime", "__dogfood-inventory"];
 
 /// [`DELETED_COMMANDS`] plus the command this host's options removed (`acp-server` when
 /// `host_options::acp_server` is off; its alias `acp` goes with it and is then an ordinary word).
-fn deleted_command(name: &str) -> bool {
+pub(super) fn deleted_command(name: &str) -> bool {
     DELETED_COMMANDS.contains(&name) || (!crate::host_options::acp_server() && name == "acp-server")
 }
 
-fn interactive_layout_invocation(args: &[String]) -> bool {
+pub(super) fn interactive_layout_invocation(args: &[String]) -> bool {
     if args.is_empty() || args.len() == 1 {
         return true;
     }
@@ -904,7 +908,7 @@ fn interactive_layout_invocation(args: &[String]) -> bool {
 /// The journal's view of a call (headless R19): the tool path from the clap
 /// grammar, its effect row and the host route. `-p` re-enters here with a
 /// synthetic `run`, so a command that cannot be re-derived from argv is `run`.
-fn begin_call_journal(cli: &Cli, route: CliHostRoute) {
+pub(super) fn begin_call_journal(cli: &Cli, route: CliHostRoute) {
     // A host that sets `host_options::cli_contract` gives every command its row from the effect
     // table; without it only `run` has a journal row. `-p` re-enters here with a synthetic `run`.
     let (path, effect, approval) = if crate::host_options::cli_contract() {
@@ -950,7 +954,7 @@ fn begin_call_journal(cli: &Cli, route: CliHostRoute) {
 /// CLI contract manifest `cli_contract`, `rpc_mode`, `guest_shares`, `remote_ssh`,
 /// `lan_listener` for `discover`, the web client files), or a command that was removed. Prints
 /// the refusal and returns the usage exit code.
-fn host_only_command_unavailable(name: &str) -> i32 {
+pub(super) fn host_only_command_unavailable(name: &str) -> i32 {
     eprintln!(
         "{}: `{name}` is not available in this build",
         crate::host_identity::app()
@@ -958,7 +962,7 @@ fn host_only_command_unavailable(name: &str) -> i32 {
     2
 }
 
-async fn async_main(mut cli: Cli) {
+pub(super) async fn async_main(mut cli: Cli) {
     if let Command::Run { args, .. } = &mut cli.command {
         args.normalize_permission_flags();
     }
@@ -1853,7 +1857,7 @@ async fn async_main(mut cli: Cli) {
 // config plus the real credential store, runs the interactive flow, and maps
 // the outcome to a process exit code. Cancelling exits 0 with prior state
 // intact; a failed readiness probe exits 1 having written nothing.
-async fn run_onboard_command() -> i32 {
+pub(super) async fn run_onboard_command() -> i32 {
     use crate::main_runtime::onboarding::{
         detect_from_config_with_native_auth, load_current_config, run_onboarding, ConfigPersister,
         OnboardOutcome, PromptIo, RealReadinessRunner, TerminalIo,
@@ -1900,7 +1904,7 @@ pub fn runtime_route_picker() -> Vec<crate::main_runtime::onboarding::RouteChoic
     crate::main_runtime::provider_setup::screen_route_choices()
 }
 
-fn cli_caps(json: bool) -> i32 {
+pub(super) fn cli_caps(json: bool) -> i32 {
     let capabilities = rightkit_agent_coding_tools::default_tool_capabilities();
     if json {
         let body = serde_json::json!({
@@ -1923,7 +1927,7 @@ fn cli_caps(json: bool) -> i32 {
     0
 }
 
-fn print_completion(shell: CompletionShell) -> i32 {
+pub(super) fn print_completion(shell: CompletionShell) -> i32 {
     let output = generate_completion(shell);
     match std::io::stdout().write_all(&output) {
         Ok(()) => 0,
@@ -1937,7 +1941,9 @@ fn print_completion(shell: CompletionShell) -> i32 {
 
 /// `rpc`'s trailing `run` flags without any `--approval-timeout-secs N` (or `=N`) among them,
 /// and the last such value.
-fn split_rpc_timeout(run_args: Vec<String>) -> Result<(Vec<String>, Option<u64>), String> {
+pub(super) fn split_rpc_timeout(
+    run_args: Vec<String>,
+) -> Result<(Vec<String>, Option<u64>), String> {
     const FLAG: &str = "--approval-timeout-secs";
     let parse = |raw: &str| {
         raw.parse::<u64>()
@@ -1966,7 +1972,7 @@ fn split_rpc_timeout(run_args: Vec<String>) -> Result<(Vec<String>, Option<u64>)
     Ok((kept, timeout))
 }
 
-fn generate_completion(shell: CompletionShell) -> Vec<u8> {
+pub(super) fn generate_completion(shell: CompletionShell) -> Vec<u8> {
     let mut cmd = crate::cli::completion_command();
     let name = cmd.get_name().to_string();
     let mut output = Vec::new();
@@ -1994,7 +2000,7 @@ fn generate_completion(shell: CompletionShell) -> Vec<u8> {
 }
 
 /// `lifetime` as seconds: `90`, `90s`, `30m`, `1h`, `2d`.
-fn parse_share_lifetime(text: &str) -> Result<u64, String> {
+pub(super) fn parse_share_lifetime(text: &str) -> Result<u64, String> {
     let text = text.trim();
     let (number, unit) = match text.char_indices().last() {
         Some((index, c)) if c.is_ascii_alphabetic() => (&text[..index], c),
@@ -2020,7 +2026,7 @@ fn parse_share_lifetime(text: &str) -> Result<u64, String> {
     Ok(secs)
 }
 
-async fn cli_share(command: crate::cli::ShareCommand) -> i32 {
+pub(super) async fn cli_share(command: crate::cli::ShareCommand) -> i32 {
     use crate::cli::ShareCommand;
     match command {
         ShareCommand::List => daemon_get_pretty_json("/shares", "share list").await,
@@ -2115,7 +2121,7 @@ async fn cli_share(command: crate::cli::ShareCommand) -> i32 {
 }
 
 /// Ask the daemon for a web credential (`POST /web/credential`, owner bearer).
-async fn mint_web_credential(base_url: &str, token: &str) -> Result<String, String> {
+pub(super) async fn mint_web_credential(base_url: &str, token: &str) -> Result<String, String> {
     let url = format!(
         "{}{}",
         base_url.trim_end_matches('/'),

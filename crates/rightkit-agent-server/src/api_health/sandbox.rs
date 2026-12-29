@@ -1,37 +1,39 @@
-fn workspace_root_or_current(value: Option<&str>) -> PathBuf {
+use super::*;
+
+pub(super) fn workspace_root_or_current(value: Option<&str>) -> PathBuf {
     optional_workspace_root(value)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
-fn optional_workspace_root(value: Option<&str>) -> Option<PathBuf> {
+pub(super) fn optional_workspace_root(value: Option<&str>) -> Option<PathBuf> {
     value
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
-fn sandbox_settings_path(workspace_root: &FsPath) -> PathBuf {
+pub(super) fn sandbox_settings_path(workspace_root: &FsPath) -> PathBuf {
     workspace_root
         .join(rightkit_agent_config::state_dir_name())
         .join("sandbox-settings.json")
 }
 
-const ALLOWED_SANDBOX_TIERS: &[&str] = &[
+pub(super) const ALLOWED_SANDBOX_TIERS: &[&str] = &[
     rightkit_agent_policy::SandboxTier::Strict.persisted_value(),
     rightkit_agent_policy::SandboxTier::WorkspaceWrite.persisted_value(),
     rightkit_agent_policy::SandboxTier::Disabled.persisted_value(),
 ];
 
-fn allowed_sandbox_tiers() -> &'static [&'static str] {
+pub(super) fn allowed_sandbox_tiers() -> &'static [&'static str] {
     ALLOWED_SANDBOX_TIERS
 }
 
-fn normalize_sandbox_tier(value: &str) -> Option<String> {
+pub(super) fn normalize_sandbox_tier(value: &str) -> Option<String> {
     rightkit_agent_policy::SandboxTier::parse_alias(value)
         .map(|tier| tier.persisted_value().to_string())
 }
 
-fn load_sandbox_settings(
+pub(super) fn load_sandbox_settings(
     workspace_root: &FsPath,
 ) -> Result<Option<SandboxSettingsRecord>, std::io::Error> {
     let path = sandbox_settings_path(workspace_root);
@@ -45,7 +47,7 @@ fn load_sandbox_settings(
     Ok(Some(record))
 }
 
-fn resolve_sandbox_settings(
+pub(super) fn resolve_sandbox_settings(
     saved: Option<&SandboxSettingsRecord>,
 ) -> rightkit_agent_policy::SandboxPolicyResolution {
     let operator = std::env::var(rightkit_agent_config::env_name("SANDBOX_TIER")).ok();
@@ -55,7 +57,9 @@ fn resolve_sandbox_settings(
     )
 }
 
-fn sandbox_policy_source(source: rightkit_agent_policy::SandboxPolicySource) -> &'static str {
+pub(super) fn sandbox_policy_source(
+    source: rightkit_agent_policy::SandboxPolicySource,
+) -> &'static str {
     match source {
         rightkit_agent_policy::SandboxPolicySource::Default => "default",
         rightkit_agent_policy::SandboxPolicySource::Operator => "environment",
@@ -64,7 +68,7 @@ fn sandbox_policy_source(source: rightkit_agent_policy::SandboxPolicySource) -> 
     }
 }
 
-fn save_sandbox_settings_record(
+pub(super) fn save_sandbox_settings_record(
     workspace_root: &FsPath,
     record: &SandboxSettingsRecord,
 ) -> Result<(), std::io::Error> {

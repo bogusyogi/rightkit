@@ -1,26 +1,4 @@
-use axum::{
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Json},
-    routing::{get, post},
-    Router,
-};
-use rightkit_agent_engine_protocol::{ArtifactRow, ContentTrust, ProtocolEvent, TranscriptMessage};
-use rightkit_agent_recipes::{
-    build_recipe_deeplink, parse_recipe_deeplink, recipe_checksum, render_recipe, stable_recipe_id,
-    validate_recipe_with_catalog, InstalledRecipe, Recipe, RecipeDeeplink, RecipeRun,
-    RecipeRunStatus, RecipeSource, RecipeStore, RecipeStoreSnapshot, RenderedRecipe,
-};
-use serde::Deserialize;
-use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
-use std::path::Path as FsPath;
-
-use crate::api::{
-    lock_recover, now_iso, now_millis, push_session_artifact, trust_envelope, DaemonState,
-};
-use crate::api_permissions::enforce_trusted_source_authority;
-use crate::api_toolsets::resolve_toolset_profile_with_config;
+use super::*;
 
 pub(crate) fn recipe_routes() -> Router<DaemonState> {
     Router::new()
@@ -45,90 +23,90 @@ pub(crate) fn recipe_routes() -> Router<DaemonState> {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct InstallRecipeRequest {
-    recipe: Recipe,
-    source: Option<RecipeSource>,
-    source_uri: Option<String>,
+pub(super) struct InstallRecipeRequest {
+    pub(super) recipe: Recipe,
+    pub(super) source: Option<RecipeSource>,
+    pub(super) source_uri: Option<String>,
     #[serde(default)]
-    trusted: bool,
+    pub(super) trusted: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct InstallRecipeFileRequest {
-    path: String,
+pub(super) struct InstallRecipeFileRequest {
+    pub(super) path: String,
     #[serde(default)]
-    trusted: bool,
+    pub(super) trusted: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct InstallRecipeUrlRequest {
-    url: String,
+pub(super) struct InstallRecipeUrlRequest {
+    pub(super) url: String,
     #[serde(default)]
-    trusted: bool,
+    pub(super) trusted: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ValidateRecipeRequest {
-    recipe: Recipe,
+pub(super) struct ValidateRecipeRequest {
+    pub(super) recipe: Recipe,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RenderRecipeRequest {
-    recipe_id: Option<String>,
-    recipe: Option<Recipe>,
+pub(super) struct RenderRecipeRequest {
+    pub(super) recipe_id: Option<String>,
+    pub(super) recipe: Option<Recipe>,
     #[serde(default)]
-    params: BTreeMap<String, String>,
+    pub(super) params: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RunRecipeRequest {
+pub(super) struct RunRecipeRequest {
     #[serde(default)]
-    params: BTreeMap<String, String>,
-    workspace_root: Option<String>,
+    pub(super) params: BTreeMap<String, String>,
+    pub(super) workspace_root: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateRecipeDeeplinkRequest {
+pub(super) struct CreateRecipeDeeplinkRequest {
     #[serde(default)]
-    action: Option<String>,
+    pub(super) action: Option<String>,
     #[serde(default)]
-    params: BTreeMap<String, String>,
+    pub(super) params: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ParseRecipeDeeplinkRequest {
-    url: String,
+pub(super) struct ParseRecipeDeeplinkRequest {
+    pub(super) url: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ScheduleRecipeRequest {
+pub(super) struct ScheduleRecipeRequest {
     #[serde(default)]
-    id: Option<String>,
-    cron_expr: String,
+    pub(super) id: Option<String>,
+    pub(super) cron_expr: String,
     #[serde(default)]
-    params: BTreeMap<String, String>,
+    pub(super) params: BTreeMap<String, String>,
     #[serde(default)]
-    workspace_root: Option<String>,
+    pub(super) workspace_root: Option<String>,
     #[serde(default)]
-    time_zone: Option<String>,
+    pub(super) time_zone: Option<String>,
     #[serde(default)]
-    skills: Vec<String>,
+    pub(super) skills: Vec<String>,
     #[serde(default)]
-    workdir: Option<String>,
+    pub(super) workdir: Option<String>,
     #[serde(default)]
-    toolset: Option<String>,
+    pub(super) toolset: Option<String>,
     #[serde(default)]
-    execution_backend: Option<String>,
+    pub(super) execution_backend: Option<String>,
     #[serde(default)]
-    delivery: Vec<crate::scheduler::DeliveryTarget>,
+    pub(super) delivery: Vec<crate::scheduler::DeliveryTarget>,
     #[serde(default)]
-    paused: bool,
+    pub(super) paused: bool,
 }

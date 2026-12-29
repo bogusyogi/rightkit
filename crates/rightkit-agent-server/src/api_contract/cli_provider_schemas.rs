@@ -3,26 +3,28 @@
 // The vendor-neutral types (`CliDiscovery`, `CliAccountProfile` and the rest) are on the wire
 // with their Rust field names; the objects the handlers build are camelCase.
 
-fn cli_named(title: &str, required: &[&str], properties: Value) -> Value {
+use super::*;
+
+pub(super) fn cli_named(title: &str, required: &[&str], properties: Value) -> Value {
     let mut schema = sv_object(required, properties);
     schema["title"] = json!(title);
     schema
 }
 
-fn cli_strings() -> Value {
+pub(super) fn cli_strings() -> Value {
     json!({"type": "array", "items": sv_str()})
 }
 
-fn cli_auth_mode() -> Value {
+pub(super) fn cli_auth_mode() -> Value {
     json!({"type": "string", "enum": ["native_cli_account", "byok_or_external_api", "unknown"]})
 }
 
-fn cli_transport() -> Value {
+pub(super) fn cli_transport() -> Value {
     json!({"type": "string",
         "enum": ["claude_stream_json", "codex_app_server", "acp", "resumable_ndjson"]})
 }
 
-fn cli_account_profile() -> Value {
+pub(super) fn cli_account_profile() -> Value {
     cli_named(
         "CliAccountProfile",
         &[
@@ -43,7 +45,7 @@ fn cli_account_profile() -> Value {
 
 /// One row of `GET /cli-providers`. A provider whose probes timed out also says `unavailable`
 /// and `timedOut`, and its `harness` carries a `reason` instead of an attestation.
-fn cli_provider_card() -> Value {
+pub(super) fn cli_provider_card() -> Value {
     let auth = cli_named(
         "CliProviderCardAuth",
         &[
@@ -99,7 +101,7 @@ fn cli_provider_card() -> Value {
     )
 }
 
-fn cli_delegation_policy_schema() -> Value {
+pub(super) fn cli_delegation_policy_schema() -> Value {
     let route = cli_named(
         "CliRuntimeSelection",
         &["kind"],
@@ -131,7 +133,7 @@ fn cli_delegation_policy_schema() -> Value {
     )
 }
 
-fn cli_provider_response_schema(method: &str, path: &str) -> Option<Value> {
+pub(super) fn cli_provider_response_schema(method: &str, path: &str) -> Option<Value> {
     Some(match (method, path) {
         ("get", "/cli-providers") => cli_named(
             "CliProviderList",

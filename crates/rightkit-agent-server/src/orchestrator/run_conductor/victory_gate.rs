@@ -1,8 +1,10 @@
+use super::*;
+
 /// The `completionArbitrated` event: GDS, jury consensus, jury approval and the
 /// arbiter's state, recorded for every goal verification (orchestration rule
 /// 10). It rides the observation event so clients and the journal need no new
 /// event kind.
-fn completion_arbitrated_event(
+pub(super) fn completion_arbitrated_event(
     session_id: &str,
     seq: i64,
     gds: f64,
@@ -34,7 +36,7 @@ fn completion_arbitrated_event(
 }
 
 /// The first line of a run's report. `terminal_sse_exit_code` reads these openings.
-fn outcome_line(
+pub(super) fn outcome_line(
     state: rightkit_agent_orchestration::coding::CompletionState,
     gds: f64,
     approvals: usize,
@@ -58,7 +60,9 @@ fn outcome_line(
 
 /// The arbiter's answer when the same unresolved criterion survives repeated
 /// independent verifications: an explicit escalation (orchestration rule 11).
-fn stalled_verification_arbitration(gds: f64) -> rightkit_agent_orchestration::coding::Arbitration {
+pub(super) fn stalled_verification_arbitration(
+    gds: f64,
+) -> rightkit_agent_orchestration::coding::Arbitration {
     rightkit_agent_orchestration::coding::arbitrate(
         &rightkit_agent_orchestration::coding::CompletionInput {
             gds,
@@ -73,7 +77,7 @@ fn stalled_verification_arbitration(gds: f64) -> rightkit_agent_orchestration::c
 
 /// The report line for a juror that returned no verdict (orchestration rule
 /// 9): the missing juror is named with the reason instead of being dropped.
-fn juror_no_verdict_line(role: &str, reason: &str) -> String {
+pub(super) fn juror_no_verdict_line(role: &str, reason: &str) -> String {
     let reason: String = reason.split_whitespace().collect::<Vec<_>>().join(" ");
     format!("juror {role}: no verdict ({})", truncate(&reason, 200))
 }
@@ -81,7 +85,7 @@ fn juror_no_verdict_line(role: &str, reason: &str) -> String {
 impl DaemonState {
     /// Spawn an agent with a hard timeout so a slow/stuck verifier or juror
     /// cannot hang the victory gate forever.
-    async fn spawn_with_timeout(
+    pub(super) async fn spawn_with_timeout(
         &self,
         role: &str,
         prompt: &str,
@@ -107,7 +111,7 @@ impl DaemonState {
 
     /// Agent-to-agent query: `from_role` asks `to_role` a question. Emits
     /// protocol events around a real spawned answer. Returns (answer, confidence).
-    async fn agent_query(
+    pub(super) async fn agent_query(
         &self,
         from_role: &str,
         to_role: &str,
@@ -150,7 +154,7 @@ impl DaemonState {
     /// The victory gate: an independent verifier produces a `goal_verification`
     /// artifact, then the auto-jury (jurors that are NOT the producer) reviews
     /// it; the completion arbiter maps GDS + that evidence to a terminal state.
-    async fn run_victory_gate(
+    pub(super) async fn run_victory_gate(
         &self,
         session_id: &str,
         goal: &str,

@@ -1,198 +1,200 @@
+use super::*;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ListSpecsQuery {
-    workspace_root: Option<String>,
+pub(super) struct ListSpecsQuery {
+    pub(super) workspace_root: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateSpecRequest {
-    workspace_root: String,
-    title: Option<String>,
-    description: String,
-    branch: Option<String>,
+pub(super) struct CreateSpecRequest {
+    pub(super) workspace_root: String,
+    pub(super) title: Option<String>,
+    pub(super) description: String,
+    pub(super) branch: Option<String>,
     #[serde(default)]
-    user_stories: Vec<UserStoryInput>,
+    pub(super) user_stories: Vec<UserStoryInput>,
     #[serde(default)]
-    functional_requirements: Vec<RequirementInput>,
+    pub(super) functional_requirements: Vec<RequirementInput>,
     #[serde(default)]
-    success_criteria: Vec<SuccessCriterionInput>,
+    pub(super) success_criteria: Vec<SuccessCriterionInput>,
     #[serde(default)]
-    assumptions: Vec<String>,
+    pub(super) assumptions: Vec<String>,
     #[serde(default)]
-    edge_cases: Vec<String>,
+    pub(super) edge_cases: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PatchSpecRequest {
-    title: Option<String>,
-    status: Option<SpecStatus>,
+pub(super) struct PatchSpecRequest {
+    pub(super) title: Option<String>,
+    pub(super) status: Option<SpecStatus>,
     #[serde(default)]
-    assumptions: Option<Vec<String>>,
+    pub(super) assumptions: Option<Vec<String>>,
     #[serde(default)]
-    edge_cases: Option<Vec<String>>,
+    pub(super) edge_cases: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UserStoryInput {
-    id: Option<String>,
-    priority: Option<u8>,
-    title: String,
-    narrative: String,
-    independent_test: String,
+pub(super) struct UserStoryInput {
+    pub(super) id: Option<String>,
+    pub(super) priority: Option<u8>,
+    pub(super) title: String,
+    pub(super) narrative: String,
+    pub(super) independent_test: String,
     #[serde(default)]
-    acceptance_scenarios: Vec<AcceptanceScenario>,
+    pub(super) acceptance_scenarios: Vec<AcceptanceScenario>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RequirementInput {
-    id: Option<String>,
-    text: String,
-    source_story_id: Option<String>,
+pub(super) struct RequirementInput {
+    pub(super) id: Option<String>,
+    pub(super) text: String,
+    pub(super) source_story_id: Option<String>,
     #[serde(default)]
-    needs_clarification: bool,
+    pub(super) needs_clarification: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SuccessCriterionInput {
-    id: Option<String>,
-    text: String,
+pub(super) struct SuccessCriterionInput {
+    pub(super) id: Option<String>,
+    pub(super) text: String,
     #[serde(default = "default_true")]
-    buildable: bool,
+    pub(super) buildable: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AddTasksRequest {
+pub(super) struct AddTasksRequest {
     #[serde(default)]
-    tasks: Vec<TaskInput>,
+    pub(super) tasks: Vec<TaskInput>,
 }
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct PlanSpecRequest {
-    constraints: Option<String>,
+pub(super) struct PlanSpecRequest {
+    pub(super) constraints: Option<String>,
     #[serde(default = "default_true")]
-    include_verification: bool,
+    pub(super) include_verification: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct ChecklistSpecRequest {
-    focus: Option<String>,
+pub(super) struct ChecklistSpecRequest {
+    pub(super) focus: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct ImplementSpecRequest {
-    title: Option<String>,
+pub(super) struct ImplementSpecRequest {
+    pub(super) title: Option<String>,
     #[serde(default)]
-    dry_run: bool,
+    pub(super) dry_run: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConstitutionDecisionRequest {
-    id: Option<String>,
-    source_path: Option<String>,
-    source_sha256: Option<String>,
-    rule: String,
-    verdict: ConstitutionDecisionVerdict,
-    rationale: String,
+pub(super) struct ConstitutionDecisionRequest {
+    pub(super) id: Option<String>,
+    pub(super) source_path: Option<String>,
+    pub(super) source_sha256: Option<String>,
+    pub(super) rule: String,
+    pub(super) verdict: ConstitutionDecisionVerdict,
+    pub(super) rationale: String,
     #[serde(default)]
-    evidence_ids: Vec<String>,
+    pub(super) evidence_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TaskInput {
-    id: Option<String>,
-    story_id: Option<String>,
+pub(super) struct TaskInput {
+    pub(super) id: Option<String>,
+    pub(super) story_id: Option<String>,
     #[serde(default)]
-    requirement_ids: Vec<String>,
+    pub(super) requirement_ids: Vec<String>,
     #[serde(default)]
-    success_criterion_ids: Vec<String>,
-    foundation_phase: Option<String>,
-    description: String,
+    pub(super) success_criterion_ids: Vec<String>,
+    pub(super) foundation_phase: Option<String>,
+    pub(super) description: String,
     #[serde(default)]
-    paths: Vec<String>,
+    pub(super) paths: Vec<String>,
     #[serde(default)]
-    parallelizable: bool,
-    status: Option<TaskStatus>,
+    pub(super) parallelizable: bool,
+    pub(super) status: Option<TaskStatus>,
     #[serde(default)]
-    evidence_ids: Vec<String>,
+    pub(super) evidence_ids: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SpecEnvelope {
-    spec: FeatureSpec,
-    tasks: Vec<FeatureTask>,
+pub(super) struct SpecEnvelope {
+    pub(super) spec: FeatureSpec,
+    pub(super) tasks: Vec<FeatureTask>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SpecClarification {
-    id: String,
-    source_kind: rightkit_evidence::TraceKind,
-    source_id: String,
-    question: String,
-    required: bool,
+pub(super) struct SpecClarification {
+    pub(super) id: String,
+    pub(super) source_kind: rightkit_evidence::TraceKind,
+    pub(super) source_id: String,
+    pub(super) question: String,
+    pub(super) required: bool,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SpecClarifyResponse {
-    spec_id: String,
-    questions: Vec<SpecClarification>,
-    blocking: bool,
-    next_action: String,
+pub(super) struct SpecClarifyResponse {
+    pub(super) spec_id: String,
+    pub(super) questions: Vec<SpecClarification>,
+    pub(super) blocking: bool,
+    pub(super) next_action: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SpecPlanResponse {
-    spec: FeatureSpec,
-    tasks: Vec<FeatureTask>,
-    created_task_count: usize,
-    skipped_existing_count: usize,
-    analysis: rightkit_evidence::SpecAnalysisRun,
+pub(super) struct SpecPlanResponse {
+    pub(super) spec: FeatureSpec,
+    pub(super) tasks: Vec<FeatureTask>,
+    pub(super) created_task_count: usize,
+    pub(super) skipped_existing_count: usize,
+    pub(super) analysis: rightkit_evidence::SpecAnalysisRun,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SpecChecklistItem {
-    id: String,
-    label: String,
-    status: String,
-    source_kind: rightkit_evidence::TraceKind,
-    source_id: String,
-    detail: String,
+pub(super) struct SpecChecklistItem {
+    pub(super) id: String,
+    pub(super) label: String,
+    pub(super) status: String,
+    pub(super) source_kind: rightkit_evidence::TraceKind,
+    pub(super) source_id: String,
+    pub(super) detail: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SpecChecklistResponse {
-    spec_id: String,
-    focus: Option<String>,
-    ready: bool,
-    blocker_count: usize,
-    warning_count: usize,
-    items: Vec<SpecChecklistItem>,
-    analysis: rightkit_evidence::SpecAnalysisRun,
+pub(super) struct SpecChecklistResponse {
+    pub(super) spec_id: String,
+    pub(super) focus: Option<String>,
+    pub(super) ready: bool,
+    pub(super) blocker_count: usize,
+    pub(super) warning_count: usize,
+    pub(super) items: Vec<SpecChecklistItem>,
+    pub(super) analysis: rightkit_evidence::SpecAnalysisRun,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SpecImplementResponse {
-    spec_id: String,
-    session_id: Option<String>,
-    accepted: bool,
-    dry_run: bool,
-    prompt: String,
-    analysis: rightkit_evidence::SpecAnalysisRun,
+pub(super) struct SpecImplementResponse {
+    pub(super) spec_id: String,
+    pub(super) session_id: Option<String>,
+    pub(super) accepted: bool,
+    pub(super) dry_run: bool,
+    pub(super) prompt: String,
+    pub(super) analysis: rightkit_evidence::SpecAnalysisRun,
 }

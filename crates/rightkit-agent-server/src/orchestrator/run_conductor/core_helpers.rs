@@ -1,7 +1,9 @@
+use super::*;
+
 /// The permission mode pre-gate commands run under, or why they must not run.
 /// Never `Bypass`; never in a workspace the user has not trusted (orchestration
 /// rule 38, D32).
-fn pre_gate_permission_mode(
+pub(super) fn pre_gate_permission_mode(
     trust: rightkit_agent_policy::WorkspaceTrust,
 ) -> Result<rightkit_agent_policy::PermissionMode, &'static str> {
     match trust {
@@ -14,21 +16,21 @@ fn pre_gate_permission_mode(
 
 /// What a conductor run plans and executes against: the agent roster and its router, the
 /// budget limits, and the matched team preset, if any.
-struct ConductorPlan<'a> {
-    registry: &'a AgentRegistry,
-    router: &'a AgentRouter,
-    budget_cfg: &'a rightkit_agent_config::BudgetConfig,
-    team_preset: Option<&'a TeamExecutionPreset>,
+pub(super) struct ConductorPlan<'a> {
+    pub(super) registry: &'a AgentRegistry,
+    pub(super) router: &'a AgentRouter,
+    pub(super) budget_cfg: &'a rightkit_agent_config::BudgetConfig,
+    pub(super) team_preset: Option<&'a TeamExecutionPreset>,
 }
 
 /// The goal a conductor run executes, with the remembered context that is appended to it.
-struct ConductorGoal<'a> {
-    goal: &'a str,
-    memory_ctx: Option<&'a str>,
+pub(super) struct ConductorGoal<'a> {
+    pub(super) goal: &'a str,
+    pub(super) memory_ctx: Option<&'a str>,
 }
 
 impl DaemonState {
-    fn publish_conductor_dry_run(
+    pub(super) fn publish_conductor_dry_run(
         &self,
         session_id: &str,
         conduit: &rightkit_agent_engine_core::Conduit,
@@ -89,7 +91,7 @@ impl DaemonState {
         }
     }
 
-    fn publish_budget_exceeded(
+    pub(super) fn publish_budget_exceeded(
         &self,
         session_id: &str,
         conduit: &rightkit_agent_engine_core::Conduit,
@@ -109,7 +111,7 @@ impl DaemonState {
         format!("projected cost ${projected:.4} exceeds per-goal ceiling ${per_goal_ceiling:.4}")
     }
 
-    async fn run_pre_gate_or_report(
+    pub(super) async fn run_pre_gate_or_report(
         &self,
         session_id: &str,
         session: &LiveSession,
@@ -183,7 +185,7 @@ impl DaemonState {
         None
     }
 
-    async fn execute_conductor_graph(
+    pub(super) async fn execute_conductor_graph(
         &self,
         session_id: &str,
         workspace_root: &str,
@@ -333,7 +335,7 @@ impl DaemonState {
         }
     }
 
-    fn record_evolution_and_worker_artifacts(
+    pub(super) fn record_evolution_and_worker_artifacts(
         &self,
         session_id: &str,
         run_start: std::time::Instant,
@@ -383,7 +385,7 @@ impl DaemonState {
     }
 }
 
-fn conductor_checkpoint_run_id(session_id: &str, goal: &str) -> String {
+pub(super) fn conductor_checkpoint_run_id(session_id: &str, goal: &str) -> String {
     let digest = rightkit_crypto::sha256(format!("{session_id}\0{goal}").as_bytes());
     format!("conductor-{}", rightkit_crypto::hex_encode(&digest))
 }

@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn schedule_openapi_request_schema(method: &str, path: &str) -> Option<Value> {
     match (method.to_ascii_lowercase().as_str(), path) {
         ("post", "/schedules") => Some(create_schedule_request_schema()),

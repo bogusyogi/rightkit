@@ -110,7 +110,9 @@ pub struct SetWorkspaceTrust {
     pub approved_by: Option<String>,
 }
 
-include!("api_permissions/openapi.rs");
+#[path = "api_permissions/openapi.rs"]
+mod openapi;
+pub(crate) use openapi::*;
 
 // `enforce_trusted_source_authority` / `lower_source_trust` moved to the
 // binary-independent published `rightkit-agent-daemon` crate (`src/authority.rs`;
@@ -124,7 +126,9 @@ fn enforce_policy_mutation_authority(headers: &HeaderMap) -> Result<(), StatusCo
     enforce_trusted_source_authority(headers)
 }
 
-include!("api_permissions/handlers.rs");
+#[path = "api_permissions/handlers.rs"]
+mod handlers;
+pub(crate) use handlers::*;
 
 /// In-process entry for the interactive host's mode switch (`/yolo`,
 /// Shift+Tab): the same live-session change and descendant tightening the
@@ -144,9 +148,13 @@ pub(crate) fn apply_live_permission_mode(
     Ok(())
 }
 
-include!("api_permissions/serialization.rs");
+#[path = "api_permissions/serialization.rs"]
+mod serialization;
+pub(crate) use serialization::*;
 
-include!("api_permissions/command_renderer.rs");
+#[path = "api_permissions/command_renderer.rs"]
+mod command_renderer;
+pub use command_renderer::*;
 
 #[cfg(test)]
 mod workspace_trust_answer_tests {

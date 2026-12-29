@@ -1,4 +1,6 @@
-fn insert_corpus_bakeoff_openapi_components(schemas: &mut Map<String, Value>) {
+use super::*;
+
+pub(super) fn insert_corpus_bakeoff_openapi_components(schemas: &mut Map<String, Value>) {
     schemas.insert(
         "CorpusRequiredArtifact".to_string(),
         json!({

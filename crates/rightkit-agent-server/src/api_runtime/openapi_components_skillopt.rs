@@ -1,4 +1,8 @@
-fn insert_runtime_skillopt_openapi_components(schemas: &mut Map<String, Value>) {
+use super::*;
+
+pub(in super::super) fn insert_runtime_skillopt_openapi_components(
+    schemas: &mut Map<String, Value>,
+) {
     schemas.insert(
         "SkillOptHistoryEntry".to_string(),
         json!({

@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn load_plugin_marketplace(path: &FsPath) -> Result<PluginMarketplaceCatalog, String> {
     if !path.exists() {
         return Ok(PluginMarketplaceCatalog {
@@ -74,7 +76,7 @@ pub(crate) fn validate_synced_marketplace_catalog(
     Ok(())
 }
 
-fn decode_base64_field(value: &str, field: &str) -> Result<Vec<u8>, String> {
+pub(super) fn decode_base64_field(value: &str, field: &str) -> Result<Vec<u8>, String> {
     let trimmed = value.trim();
     // Padded standard base64 is RightKit's; the unpadded spelling older entries used is accepted by
     // re-padding it (the decoder itself stays the owner's).
@@ -88,7 +90,7 @@ fn decode_base64_field(value: &str, field: &str) -> Result<Vec<u8>, String> {
     rightkit_crypto::base64_decode(&padded).map_err(|_| format!("invalid base64 {field}"))
 }
 
-fn marketplace_entry_signature_payload(entry: &PluginMarketplaceEntry) -> Vec<u8> {
+pub(super) fn marketplace_entry_signature_payload(entry: &PluginMarketplaceEntry) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "scheme": crate::host_identity::prefixed("plugin-marketplace-entry-v1"),
         "id": entry.manifest.id,

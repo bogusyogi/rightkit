@@ -1,4 +1,6 @@
-async fn fire_script_only_schedule(
+use super::*;
+
+pub(super) async fn fire_script_only_schedule(
     state: &DaemonState,
     root: &Path,
     entry: &ScheduleEntry,
@@ -129,7 +131,7 @@ async fn fire_script_only_schedule(
 /// default so a command that never exits cannot hold a scheduler slot forever.
 pub(crate) const DEFAULT_SCRIPT_ONLY_MAX_RUNTIME_SECONDS: u64 = 300;
 
-fn script_only_timeout(entry: &ScheduleEntry) -> Duration {
+pub(super) fn script_only_timeout(entry: &ScheduleEntry) -> Duration {
     Duration::from_secs(
         entry
             .max_runtime_seconds
@@ -142,15 +144,15 @@ fn script_only_timeout(entry: &ScheduleEntry) -> Duration {
 pub(crate) struct ScriptOnlyExecutionBackend;
 
 #[derive(Clone, Debug)]
-struct ScriptOnlyOutput {
-    stdout: String,
-    stderr: String,
-    exit_code: Option<i32>,
-    success: bool,
-    audit: ScriptOnlyExecutionAudit,
+pub(super) struct ScriptOnlyOutput {
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+    pub(super) exit_code: Option<i32>,
+    pub(super) success: bool,
+    pub(super) audit: ScriptOnlyExecutionAudit,
 }
 
-async fn run_local_script_only_schedule(
+pub(super) async fn run_local_script_only_schedule(
     workdir: &Path,
     command: &str,
     timeout_duration: Option<Duration>,
@@ -236,7 +238,7 @@ async fn run_local_script_only_schedule(
     })
 }
 
-fn script_workdir(root: &Path, entry: &ScheduleEntry) -> Result<PathBuf, String> {
+pub(super) fn script_workdir(root: &Path, entry: &ScheduleEntry) -> Result<PathBuf, String> {
     let Some(workdir) = entry
         .workdir
         .as_deref()
@@ -274,7 +276,7 @@ pub(crate) fn script_only_execution_backend(
     ))
 }
 
-fn write_script_output_artifact(
+pub(super) fn write_script_output_artifact(
     root: &Path,
     entry: &ScheduleEntry,
     command: &str,

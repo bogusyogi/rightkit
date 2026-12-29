@@ -4,11 +4,13 @@
 
 // ---- global config flags -------------------------------------------------------------------
 
+use super::*;
+
 /// Move every `-c KEY=VALUE` / `--config KEY=VALUE` / `--config=KEY=VALUE` to the front of the
 /// argument list, so the flag works after the command as well as before it (`{app} config -c
 /// tui.theme=light`). A `-c` that is not followed by a `key=value` word is left alone (it is
 /// `doctor -c`, the clipboard flag), and nothing after a bare `--` is touched.
-fn hoist_config_overrides(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+pub(super) fn hoist_config_overrides(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     let mut iter = args.into_iter();
     let Some(program) = iter.next() else {
         return Vec::new();
@@ -48,14 +50,14 @@ fn hoist_config_overrides(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsStri
 }
 
 /// argv for the clap parsers: the real arguments with the `-c` pairs hoisted.
-fn cli_args_os() -> Vec<std::ffi::OsString> {
+pub(super) fn cli_args_os() -> Vec<std::ffi::OsString> {
     hoist_config_overrides(std::env::args_os().collect())
 }
 
 /// Install the global config flags (before anything reads configuration). `Err` is a usage error
 /// (exit 2): a `-c` pair that is malformed or does not fit its setting, or, under
 /// `--strict-config`, a config file with a key no setting reads or that cannot be parsed.
-fn apply_config_flags(
+pub(super) fn apply_config_flags(
     overrides: &[String],
     ignore_user_config: bool,
     strict_config: bool,
@@ -98,7 +100,7 @@ fn apply_config_flags(
 }
 
 /// Exit 2 with the usage message when the global config flags are refused.
-fn apply_config_flags_or_exit(
+pub(super) fn apply_config_flags_or_exit(
     overrides: &[String],
     ignore_user_config: bool,
     strict_config: bool,
@@ -119,16 +121,17 @@ fn apply_config_flags_or_exit(
 
 /// `--search`: the `web_search` tool ships from the first request. A `--tools` list keeps it; with
 /// no list, the tool is named eager in this call's config layer (`tools.eager-tools`).
-static SEARCH_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(super) static SEARCH_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// A `--tools` list, when there is one, keeps `web_search`.
-fn keep_web_search_in_tool_list(tools: &mut Vec<String>) {
+pub(super) fn keep_web_search_in_tool_list(tools: &mut Vec<String>) {
     if !tools.is_empty() && !tools.iter().any(|name| name == "web_search") {
         tools.push("web_search".to_string());
     }
 }
 
-fn apply_search_flag(tools: &mut Vec<String>) {
+pub(super) fn apply_search_flag(tools: &mut Vec<String>) {
     SEARCH_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
     keep_web_search_in_tool_list(tools);
     rightkit_agent_config::cli_flags::add_override(
@@ -139,7 +142,8 @@ fn apply_search_flag(tools: &mut Vec<String>) {
 
 /// `--no-alt-screen`: the interactive session never starts in the terminal's alternate screen,
 /// whatever `[tui] fullscreen` says. A later `/tui fullscreen on` is the person's own choice.
-static NO_ALT_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(super) static NO_ALT_SCREEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn no_alt_screen_requested() -> bool {
     NO_ALT_SCREEN.load(std::sync::atomic::Ordering::Relaxed)
@@ -147,7 +151,7 @@ pub(crate) fn no_alt_screen_requested() -> bool {
 
 /// `--models`: the scoped set the model-cycling keys walk, in the order given. Empty means the
 /// whole catalogue.
-static CYCLE_MODEL_SCOPE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+pub(super) static CYCLE_MODEL_SCOPE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
 pub(crate) fn set_cycle_model_scope(entries: &[String]) {
     let entries: Vec<String> = entries
@@ -159,7 +163,7 @@ pub(crate) fn set_cycle_model_scope(entries: &[String]) {
 }
 
 /// `pattern` against `text`, both lower case; `*` matches any run of characters.
-fn scope_pattern_matches(pattern: &str, text: &str) -> bool {
+pub(super) fn scope_pattern_matches(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or("");
     let Some(mut rest) = text.strip_prefix(first) else {
@@ -209,7 +213,7 @@ pub(crate) fn scoped_cycle_models(
 
 // ---- config --schema -----------------------------------------------------------------------
 
-fn print_config_schema() -> i32 {
+pub(super) fn print_config_schema() -> i32 {
     match rightkit_agent_config::schema::config_json_schema_text() {
         Ok(text) => {
             print!("{text}");
@@ -224,7 +228,9 @@ fn print_config_schema() -> i32 {
 
 // ---- execpolicy check ----------------------------------------------------------------------
 
-fn parse_policy_trust(value: &str) -> Result<rightkit_agent_policy::WorkspaceTrust, String> {
+pub(super) fn parse_policy_trust(
+    value: &str,
+) -> Result<rightkit_agent_policy::WorkspaceTrust, String> {
     use rightkit_agent_policy::WorkspaceTrust;
     match value.trim().to_ascii_lowercase().as_str() {
         "trusted" => Ok(WorkspaceTrust::Trusted),
@@ -239,7 +245,7 @@ fn parse_policy_trust(value: &str) -> Result<rightkit_agent_policy::WorkspaceTru
 
 /// The policy's answer for one shell command: `(decision, reason, source)`. The shell tool's
 /// catastrophic-command guard runs before the permission engine, so it is asked first.
-fn execpolicy_verdict(
+pub(super) fn execpolicy_verdict(
     command: &str,
     mode: rightkit_agent_policy::PermissionMode,
     trust: rightkit_agent_policy::WorkspaceTrust,
@@ -266,7 +272,7 @@ fn execpolicy_verdict(
     (decision, verdict.reason, verdict.policy_source)
 }
 
-fn execpolicy_check(
+pub(super) fn execpolicy_check(
     mode: crate::cli::CliPermissionMode,
     trust: &str,
     json: bool,
@@ -299,7 +305,7 @@ fn execpolicy_check(
 
 // ---- features list -------------------------------------------------------------------------
 
-fn features_list(json: bool) -> i32 {
+pub(super) fn features_list(json: bool) -> i32 {
     let config = load_current_merged_config();
     let rows = config.features.flag_rows();
     if json {
@@ -345,7 +351,7 @@ fn features_list(json: bool) -> i32 {
 /// The system prompt a new top-level session in `workspace` would send, composed by the same
 /// function a session uses (`compose_session_system_prompt`) from the inputs that do not need a
 /// running session. Returns the text and the parts that are left out.
-fn debug_prompt_input_text(
+pub(super) fn debug_prompt_input_text(
     workspace: &std::path::Path,
     trust_granted: bool,
 ) -> (String, Vec<&'static str>) {
@@ -384,7 +390,11 @@ fn debug_prompt_input_text(
     )
 }
 
-fn debug_prompt_input(json: bool, trust_workspace: bool, workspace: Option<&str>) -> i32 {
+pub(super) fn debug_prompt_input(
+    json: bool,
+    trust_workspace: bool,
+    workspace: Option<&str>,
+) -> i32 {
     let workspace = std::path::PathBuf::from(
         workspace
             .map(str::to_owned)
@@ -483,11 +493,14 @@ mod cli_tools_tests {
 // ---- --oss / --local-provider --------------------------------------------------------------
 
 /// The provider id of the route `--oss` and `--local-provider` define for one call.
-const LOCAL_ROUTE_ID: &str = "local-oss";
+pub(super) const LOCAL_ROUTE_ID: &str = "local-oss";
 
 /// The server addresses to try: one named server, or (for `--oss`) the usual local addresses in
 /// order (`rightkit_agent_local_models::LOCAL_SERVER_ENDPOINTS`).
-fn local_provider_candidates(name: Option<&str>, oss: bool) -> Result<Vec<String>, String> {
+pub(super) fn local_provider_candidates(
+    name: Option<&str>,
+    oss: bool,
+) -> Result<Vec<String>, String> {
     use rightkit_agent_local_models::LOCAL_SERVER_ENDPOINTS as USUAL;
     match name.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => match name.to_ascii_lowercase().as_str() {
@@ -511,9 +524,9 @@ fn local_provider_candidates(name: Option<&str>, oss: bool) -> Result<Vec<String
 /// it. Nothing is sent to any other host. `Err` carries the exit class: usage (a bad name) or
 /// unreachable (no server answered, so nothing ran).
 /// The window, in tokens, a local model with no catalogue entry and no `[model-limits]` is counted against.
-const LOCAL_MODEL_DEFAULT_CONTEXT_WINDOW: i64 = 32768;
+pub(super) const LOCAL_MODEL_DEFAULT_CONTEXT_WINDOW: i64 = 32768;
 
-async fn apply_local_provider(
+pub(super) async fn apply_local_provider(
     oss: bool,
     local_provider: Option<&str>,
     model: &mut Option<String>,
