@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Built on `rightkit-overlay-win` 0.1.11.
+
 ## 0.4.1
 
 - Requires `rightkit-overlay-win` 0.1.10: a long answer with unclosed marks no longer freezes the card.
