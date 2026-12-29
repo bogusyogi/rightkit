@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0
+## 0.4.10
 
 - The engine moved to `rightkit-sync-core` and transcript sync to `rightkit-sync-transcripts`; every public path and feature name is re-exported unchanged.
 
