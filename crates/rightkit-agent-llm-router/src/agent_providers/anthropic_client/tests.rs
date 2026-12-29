@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn count_cache_control(value: &Value) -> usize {

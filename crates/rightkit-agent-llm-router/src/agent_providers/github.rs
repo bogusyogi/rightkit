@@ -1,5 +1,3 @@
-#![allow(clippy::result_large_err)]
-
 //! Thin GitHub REST API client.
 //!
 //! Opt-in via configuration. Provides methods for common PR/file/branch/comment

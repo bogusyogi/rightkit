@@ -1,5 +1,3 @@
-#![allow(clippy::result_large_err)]
-
 //! Streaming Anthropic-compatible client, normalized to [`CompletedTurn`].
 //!
 //! This stays deliberately separate from the OpenAI wire client: Direct

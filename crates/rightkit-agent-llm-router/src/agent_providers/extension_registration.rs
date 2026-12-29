@@ -22,7 +22,7 @@ use crate::agent_providers::model_metadata::{ModelCapability, ModelTier};
 use crate::agent_providers::registry::{ModelRegistry, ModelRoute};
 use crate::agent_providers::registry_meta::{
     from_route_and_capability, AuthMode, AvailabilityReason, CatalogFreshness, CatalogSourceKind,
-    RegistryMeta,
+    RegistryMeta, RegistryMetaFacts,
 };
 use crate::agent_providers::subscription_auth::eligibility::SubscriptionEligibility;
 use crate::agent_providers::subscription_auth::types::{AuthError, BoxFuture, ModelAuth};
@@ -603,15 +603,17 @@ impl ExtensionProviderRegistration {
             let entry = from_route_and_capability(
                 &route,
                 &capability,
-                vec![self.registry_auth_mode()],
-                self.requested_subscription_eligibility,
-                policy.availability.clone(),
-                model.tools,
-                model.streaming,
-                model.prompt_caching,
-                model.usage_reporting,
-                policy.catalog_source,
-                policy.freshness.clone(),
+                RegistryMetaFacts {
+                    supported_auth_modes: vec![self.registry_auth_mode()],
+                    subscription_eligibility: self.requested_subscription_eligibility,
+                    availability: policy.availability.clone(),
+                    tools: model.tools,
+                    streaming: model.streaming,
+                    prompt_caching: model.prompt_caching,
+                    usage_reporting: model.usage_reporting,
+                    catalog_source: policy.catalog_source,
+                    freshness: policy.freshness.clone(),
+                },
             );
             rows.push((route, entry));
         }

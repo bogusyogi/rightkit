@@ -250,9 +250,6 @@ impl KeyStore {
             rightkit_credentials::ConditionalDelete::Absent => KeyDelete::Absent,
             rightkit_credentials::ConditionalDelete::Changed => KeyDelete::Changed,
             rightkit_credentials::ConditionalDelete::Unsupported => KeyDelete::Unsupported,
-            // A future outcome that is not known to have removed the item is treated as not removed.
-            #[allow(unreachable_patterns)]
-            _ => KeyDelete::Unsupported,
         })
     }
 

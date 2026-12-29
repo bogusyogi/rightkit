@@ -5906,6 +5906,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-llm-providers"
+version = "0.1.0"
+dependencies = [
+ "rightkit-http",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-agent-task-contract"
 version = "0.1.6"
 dependencies = [
@@ -6395,8 +6404,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-llm"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
+ "rightkit-agent-llm-providers",
  "rightkit-http",
  "serde",
  "serde_json",

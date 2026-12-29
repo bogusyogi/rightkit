@@ -433,7 +433,6 @@ pub fn capability_of(slug: &str) -> Option<&'static ModelCapability> {
 /// The capacity profile for a send on `route_id`: the model's catalog row, or, when the host set
 /// `lenient_model_lookup` and the model has no row, the context window the host's
 /// [`crate::agent_providers::host::set_context_window_resolver`] returns (a tenth of it reserved).
-#[allow(clippy::result_large_err)]
 #[doc(hidden)]
 pub fn send_capacity_profile(
     model_id: &str,

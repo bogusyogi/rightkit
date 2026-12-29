@@ -251,15 +251,21 @@ impl RegistryMeta {
             registry.register(from_route_and_capability(
                 &route,
                 capability,
-                vec![AuthMode::ApiKey, AuthMode::OAuth, AuthMode::Ambient],
-                SubscriptionEligibility::Unknown,
-                AvailabilityReason::NoCredential,
-                true,
-                true,
-                false,
-                true,
-                CatalogSourceKind::Embedded,
-                CatalogFreshness::default(),
+                RegistryMetaFacts {
+                    supported_auth_modes: vec![
+                        AuthMode::ApiKey,
+                        AuthMode::OAuth,
+                        AuthMode::Ambient,
+                    ],
+                    subscription_eligibility: SubscriptionEligibility::Unknown,
+                    availability: AvailabilityReason::NoCredential,
+                    tools: true,
+                    streaming: true,
+                    prompt_caching: false,
+                    usage_reporting: true,
+                    catalog_source: CatalogSourceKind::Embedded,
+                    freshness: CatalogFreshness::default(),
+                },
             ));
         }
         registry
@@ -310,6 +316,19 @@ impl RegistryMeta {
     }
 }
 
+/// What [`from_route_and_capability`] cannot read from the route or the capability row.
+pub struct RegistryMetaFacts {
+    pub supported_auth_modes: Vec<AuthMode>,
+    pub subscription_eligibility: SubscriptionEligibility,
+    pub availability: AvailabilityReason,
+    pub tools: bool,
+    pub streaming: bool,
+    pub prompt_caching: bool,
+    pub usage_reporting: bool,
+    pub catalog_source: CatalogSourceKind,
+    pub freshness: CatalogFreshness,
+}
+
 /// Compose one [`RegistryMetaEntry`] from an existing [`ModelRoute`]
 /// (routing identity) and [`ModelCapability`] (pricing/coarse capability
 /// row), filling the PL-003 delta fields explicitly rather than guessing.
@@ -317,20 +336,22 @@ impl RegistryMeta {
 /// either input today, so callers must state them; this composer never
 /// invents a "probably true" default for a capability flag it cannot
 /// observe.
-#[allow(clippy::too_many_arguments)]
 pub fn from_route_and_capability(
     route: &ModelRoute,
     capability: &ModelCapability,
-    supported_auth_modes: Vec<AuthMode>,
-    subscription_eligibility: SubscriptionEligibility,
-    availability: AvailabilityReason,
-    tools: bool,
-    streaming: bool,
-    prompt_caching: bool,
-    usage_reporting: bool,
-    catalog_source: CatalogSourceKind,
-    freshness: CatalogFreshness,
+    facts: RegistryMetaFacts,
 ) -> RegistryMetaEntry {
+    let RegistryMetaFacts {
+        supported_auth_modes,
+        subscription_eligibility,
+        availability,
+        tools,
+        streaming,
+        prompt_caching,
+        usage_reporting,
+        catalog_source,
+        freshness,
+    } = facts;
     RegistryMetaEntry {
         slug: capability.slug.clone(),
         provider: route.provider.clone(),
@@ -399,15 +420,17 @@ mod tests {
         from_route_and_capability(
             &sample_route(),
             &sample_capability(),
-            vec![AuthMode::OAuth, AuthMode::ApiKey],
-            SubscriptionEligibility::Supported,
-            AvailabilityReason::Available,
-            true,
-            true,
-            true,
-            true,
-            CatalogSourceKind::Embedded,
-            CatalogFreshness::default(),
+            RegistryMetaFacts {
+                supported_auth_modes: vec![AuthMode::OAuth, AuthMode::ApiKey],
+                subscription_eligibility: SubscriptionEligibility::Supported,
+                availability: AvailabilityReason::Available,
+                tools: true,
+                streaming: true,
+                prompt_caching: true,
+                usage_reporting: true,
+                catalog_source: CatalogSourceKind::Embedded,
+                freshness: CatalogFreshness::default(),
+            },
         )
     }
 

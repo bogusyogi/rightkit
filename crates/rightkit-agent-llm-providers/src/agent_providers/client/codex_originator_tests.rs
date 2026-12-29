@@ -1,4 +1,3 @@
-
 use super::*;
 
 const CHATGPT: &str = "https://chatgpt.com/backend-api/codex";

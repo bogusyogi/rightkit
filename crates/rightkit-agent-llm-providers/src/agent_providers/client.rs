@@ -1,5 +1,3 @@
-#![allow(clippy::result_large_err)]
-
 //! Real HTTP streaming client for OpenAI-compatible endpoints.
 //!
 //! `OpenAiCompatClient` makes a single streaming chat-completion request and

@@ -3,6 +3,7 @@
 ## 0.9.3
 
 - Split into `rightkit-agent-llm-providers` and `rightkit-agent-llm-router`; public paths and feature names are unchanged.
+- `registry_meta::from_route_and_capability` takes the fields it cannot read from the route or capability as `RegistryMetaFacts`.
 
 ## 0.9.2
 

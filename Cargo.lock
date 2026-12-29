@@ -11287,6 +11287,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-llm-providers"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "bytes",
+ "futures",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-policy",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-logs",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tiktoken-rs",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
+ "url",
+]
+
+[[package]]
+name = "rightkit-agent-llm-router"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "dirs",
+ "futures",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-llm-providers",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-oauth",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
+ "url",
+]
+
+[[package]]
 name = "rightkit-agent-local-models"
 version = "0.1.8"
 dependencies = [
@@ -13631,32 +13681,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-llm"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
- "async-stream",
- "bytes",
- "dirs",
- "futures",
  "image",
- "rightkit-agent-config",
- "rightkit-agent-engine-protocol",
- "rightkit-agent-policy",
+ "rightkit-agent-llm-providers",
+ "rightkit-agent-llm-router",
  "rightkit-child-process",
- "rightkit-credentials",
- "rightkit-crypto",
- "rightkit-fs",
  "rightkit-http",
- "rightkit-logs",
- "rightkit-oauth",
- "rightkit-time",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "tiktoken-rs",
- "tokio",
- "toml 1.2.0+spec-1.1.0",
- "url",
 ]
 
 [[package]]

@@ -1,4 +1,3 @@
-
 use super::capacity::{measure_image_projection, measure_o200k_base, IMAGE_TOKEN_COST};
 use super::wire::{is_incomplete_finish_reason, validate_complete_tool_calls};
 use super::*;

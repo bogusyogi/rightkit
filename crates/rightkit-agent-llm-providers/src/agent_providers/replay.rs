@@ -1,5 +1,3 @@
-#![allow(clippy::result_large_err)]
-
 //! Provider replay corpus: ten hand-written scripts, versioned, and a recorder for live turns.
 //!
 //! The scripts are `fixtures/replay-corpus/*.jsonl`, one file for each of [`REQUIRED_SCENARIOS`]. They
