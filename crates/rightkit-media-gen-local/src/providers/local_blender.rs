@@ -908,23 +908,23 @@ impl LocalBlender {
         let job_id_owned = job_id.to_owned();
         let owner_token = self.owner_token.clone();
         std::thread::spawn(move || {
-            monitor_blender(
+            monitor_blender(BlenderMonitor {
                 child,
                 reader,
                 event_rx,
                 active,
                 provider_id,
-                state_file_monitor,
-                job_id_owned,
+                state_path: state_file_monitor,
+                job_id: job_id_owned,
                 attempt,
                 input_hash,
                 owner_token,
-                dir.join(format!("blender-attempt-{attempt}.stderr.log")),
+                stderr_log: dir.join(format!("blender-attempt-{attempt}.stderr.log")),
                 stderr_capture,
-                dir,
+                job_dir: dir,
                 encoder,
                 budget,
-            )
+            })
         });
         Ok(SubmitOutcome::Accepted {
             provider_job_id: format!("{job_id}:attempt:{attempt}"),
@@ -1229,9 +1229,10 @@ fn job_budget(dir: &Path) -> std::io::Result<Duration> {
     Ok(Duration::from_millis(deadline.saturating_sub(now) as u64).min(RENDER_DEADLINE))
 }
 
-fn monitor_blender(
-    mut child: rightkit_child_process::OwnedChild,
-    mut reader: rightkit_child_process::StderrTail,
+/// What the monitor thread of one Blender attempt owns.
+struct BlenderMonitor {
+    child: rightkit_child_process::OwnedChild,
+    reader: rightkit_child_process::StderrTail,
     event_rx: std::sync::mpsc::Receiver<Value>,
     active: std::sync::Arc<Mutex<std::collections::HashSet<String>>>,
     provider_id: String,
@@ -1245,7 +1246,26 @@ fn monitor_blender(
     job_dir: PathBuf,
     encoder: Option<(PathBuf, h264::Pick)>,
     budget: Duration,
-) {
+}
+
+fn monitor_blender(monitor: BlenderMonitor) {
+    let BlenderMonitor {
+        mut child,
+        mut reader,
+        event_rx,
+        active,
+        provider_id,
+        state_path,
+        job_id,
+        attempt,
+        input_hash,
+        owner_token,
+        stderr_log,
+        stderr_capture,
+        job_dir,
+        encoder,
+        budget,
+    } = monitor;
     let started = Instant::now();
     // Lease renewal runs on its own thread, independent of everything this loop can block on (the job-store
     // open inside `cancelled`, an encode step, `wait_timeout`, a slow disk): the loop only publishes the latest

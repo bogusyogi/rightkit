@@ -90,7 +90,12 @@ impl std::fmt::Debug for MemCreds {
     }
 }
 
-#[allow(clippy::new_without_default)]
+impl Default for MemCreds {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MemCreds {
     pub fn new() -> Self {
         let ns = Namespace::new(crate::credentials::service()).expect("fixed service");

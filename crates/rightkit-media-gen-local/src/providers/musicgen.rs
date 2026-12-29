@@ -606,7 +606,6 @@ mod engine {
     }
 
     /// Inference over sessions already opened. Its `String` errors surface as `local_gen_failed`.
-    #[allow(clippy::too_many_arguments)]
     fn run(
         opts: &GenOpts,
         prompt: &str,

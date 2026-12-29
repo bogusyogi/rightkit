@@ -889,8 +889,6 @@ fn scope_account(scope: &Value) -> Option<String> {
 }
 
 struct AttemptRow {
-    #[allow(dead_code)]
-    day: String,
     est_micro: i64,
     state: String,
     actual_micro: Option<i64>,
@@ -903,14 +901,14 @@ fn attempt_row_in(
     attempt: i64,
 ) -> rightkit_db::rusqlite::Result<Option<AttemptRow>> {
     conn.query_row(
-        "SELECT day, est_micro, state, actual_micro, daily_rid, monthly_rid, device_rid, job_budget_rid, run_budget_rid
+        "SELECT est_micro, state, actual_micro, daily_rid, monthly_rid, device_rid, job_budget_rid, run_budget_rid
          FROM media_gen_spend_attempts WHERE job_id=?1 AND attempt=?2",
         params![job_id, attempt],
         |r| {
-            let mut rids: Vec<String> = (4usize..9).filter_map(|i| r.get::<_, Option<String>>(i).transpose()).collect::<Result<_, _>>()?;
+            let mut rids: Vec<String> = (3usize..8).filter_map(|i| r.get::<_, Option<String>>(i).transpose()).collect::<Result<_, _>>()?;
             // A free attempt holds nothing.
             rids.retain(|rid| !rid.is_empty());
-            Ok(AttemptRow { day: r.get(0)?, est_micro: r.get(1)?, state: r.get(2)?, actual_micro: r.get(3)?, rids })
+            Ok(AttemptRow { est_micro: r.get(0)?, state: r.get(1)?, actual_micro: r.get(2)?, rids })
         },
     )
     .optional()
