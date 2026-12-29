@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readObjects } from "./ci/source-tree.mjs";
 import { PENDING_TEST_BACKFILL, unitTestsPresentProblems } from "./ci/unit-tests-present.mjs";
-import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules } from "./preflight.mjs";
+import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules, SHARED_BEHAVIOR } from "./preflight.mjs";
 
 const tree = (t, files) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-test-"));
@@ -508,4 +508,9 @@ test("G46: unit-tests-present requires a valid, frozen schema 1 regressions.json
 
   assert.deepEqual(run("unit-tests-present", t, { ...RIGHTKIT, "regressions.json": VALID_REGRESSIONS_JSON }), []);
   assert.ok(PENDING_TEST_BACKFILL.rust instanceof Set && PENDING_TEST_BACKFILL.npm instanceof Set && PENDING_TEST_BACKFILL.swift instanceof Set);
+});
+
+test("every shared-behavior file exists, so none drops out of the check unseen", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  assert.deepEqual([...SHARED_BEHAVIOR].filter((file) => !fs.existsSync(path.join(root, file))), []);
 });

@@ -52,7 +52,8 @@ function parse(file) {
     ...calls(text, "target").filter((args) => !/^\s*name:\s*"[^"]*",\s*condition:/.test(args)).map((args) => ({ kind: "target", args })),
     ...calls(text, "testTarget").map((args) => ({ kind: "testTarget", args })),
     ...calls(text, "executableTarget").map((args) => ({ kind: "executableTarget", args })),
-  ].map(({ kind, args }) => ({
+  // `.target(name: "X", condition: ...)` inside a dependency list declares no target.
+  ].filter(({ args }) => !/^\s*name:\s*"[^"]+",\s*condition:/.test(args)).map(({ kind, args }) => ({
     kind,
     name: strings(args)[0],
     dependencies: strings(field(args, "dependencies") ?? ""),

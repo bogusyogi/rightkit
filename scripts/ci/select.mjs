@@ -11,7 +11,7 @@ const PLANNER_INPUTS = new Set([
 ]);
 const CI_HARNESS_PATTERNS = [
   /^\.github\/workflows\/ci(-closure)?\.yml$/, /^\.github\/actions\/rk-setup\//, /^scripts\/gate\.sh$/,
-  /^scripts\/ci\/(gate|gate-preflight|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort)\.mjs$/,
+  /^scripts\/ci\/(gate|gate-preflight|ci-summary|shards|secret-scan|test-results|provision-chrome|provision-ort|provision-zig)\.mjs$/,
   /^ci\/shards\.json$/,
 ];
 const changesPlanner = (paths) => paths.some((p) => PLANNER_INPUTS.has(p));

@@ -51,6 +51,13 @@ export const HOSTS = Object.freeze(["windows", "macos", "linux"]);
 export const STEPS = Object.freeze(["lock", "fmt", "test", "closure"]);
 export const KNOWN_STEPS = Object.freeze([...STEPS, "scans"]);
 export const SWIFT_ROOT_MANIFEST = "swift/root-manifest";
+export const SWIFT_PACKAGES = [
+  { id: "swift/RightKitSwift", paths: ["swift/RightKitSwift"] },
+  // The repository-root Package.swift is what apps resolve by URL + tag; it reuses swift/RightKitSwift sources by path.
+  { id: SWIFT_ROOT_MANIFEST, paths: ["Package.swift", "swift/RightKitSwift"] },
+];
+/** The package folders that carry tests of their own; the root manifest reuses their sources. */
+export const SWIFT_TEST_FOLDERS = SWIFT_PACKAGES.map((entry) => entry.id).filter((id) => id !== SWIFT_ROOT_MANIFEST);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Package name and declared Apple platforms of a Swift package, parsed from its Package.swift text (nothing is compiled or evaluated). */

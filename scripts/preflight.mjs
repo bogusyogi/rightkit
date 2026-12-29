@@ -113,7 +113,7 @@ function generatedDocs({ root, files }) {
 
 // APP-BOUNDARY.md: behavior modules extracted from the legacy desktop wrappers
 // must remain usable without product copy, visual tokens or a rendered layout.
-const SHARED_BEHAVIOR = new Set([
+export const SHARED_BEHAVIOR = new Set([
   "packages/workspace-ui/src/models/calendar.ts",
   "packages/workspace-ui/src/models/calendarNav.ts",
   "packages/workspace-ui/src/models/contacts.ts",
@@ -161,8 +161,6 @@ const SHARED_BEHAVIOR = new Set([
   "packages/mail-ui/src/lib/labels.ts",
   "packages/mail-ui/src/lib/ipc/held.ts",
   "packages/mail-ui/src/components/EmailFrame.tsx",
-  "packages/mail-ui/src/components/HeldWorkBar.tsx",
-  "packages/mail-ui/src/components/HeldWorkDialog.tsx",
   "packages/agent-ui-approvals/src/approvals/hooks/useApprovalCardModel.ts",
   "packages/agent-ui-approvals/src/approvals/hooks/useAgentsSettingsModel.ts",
   "packages/agent-ui-approvals/src/approvals/lib/approvalQueue.ts",
