@@ -689,6 +689,25 @@ func TestAFailedSessionKeepsWhatEachTestReported(t *testing.T) {
 	})
 }
 
+func TestASignedCopyOfGatesAppQualifiesAndASwappedOneDoesNot(t *testing.T) {
+	gate := digests{app: "app", code: "code", controller: "tool"}
+	for name, c := range map[string]struct {
+		under digests
+		s     observation.Session
+		want  bool
+	}{
+		"the stored file":        {gate, observation.Session{AppSHA256: "app", HelperSHA256: "tool"}, true},
+		"signed since":           {gate, observation.Session{AppSHA256: "signed", AppCodeSHA256: "code", HelperSHA256: "tool"}, true},
+		"swapped":                {gate, observation.Session{AppSHA256: "other", AppCodeSHA256: "other", HelperSHA256: "tool"}, false},
+		"another tool":           {gate, observation.Session{AppSHA256: "app", AppCodeSHA256: "code", HelperSHA256: "other"}, false},
+		"no code digest in Gate": {digests{app: "app", controller: "tool"}, observation.Session{AppSHA256: "other", HelperSHA256: "tool"}, false},
+	} {
+		if got := c.under.ran(&c.s); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 func TestAProgramThatFailsAfterItsTestsKeepsTheirOutcomes(t *testing.T) {
 	log := []byte("\x16=== RUN   TestA\n\x16--- PASS: TestA (0.00s)\n\x16PASS\n")
 	got, err := reconcile(log, []string{"TestA"}, errors.New("exit status 1"))

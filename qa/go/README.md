@@ -64,7 +64,7 @@ go = { output = "qa-go/qa-desktop", dir = "qa/go/desktop", test = "TestLaunch" }
 
 Use the Gate workspace & stored program name without an executable suffix in `output`. Use the Go package folder in `dir`. Give one exact name or a list in `test`. A group names `members` instead of its own test. Each member must be a runnable leaf on every platform of the group.
 
-`[programs]` names the private dev app & the `right-ctl` that drives it, each a Gate output. Every `dev` journey needs both. The runner refuses the run if Gate did not store them, and a session that ran any other file does not qualify. Give `--stored` once for each Gate record: the test program's first, then the app's & `right-ctl`'s. The app must be of the tested commit; `right-ctl` may come from another repository or commit. A signature changes the digest: sign a Mac dev app inside the Gate step that stores it.
+`[programs]` names the private dev app & the `right-ctl` that drives it, each a Gate output. Every `dev` journey needs both. The runner refuses the run if Gate did not store them, and a session that ran any other file does not qualify. Give `--stored` once for each Gate record: the test program's first, then the app's & `right-ctl`'s. The app must be of the tested commit; `right-ctl` may come from another repository or commit. A Mac dev app may be signed after the build: the runner then compares the program without its signature. This needs a build for one processor.
 
 A program that fails after its tests reported, or whose session did not close verified, makes the verdict `failed` & is listed with its reason. Its tests keep the outcomes they reported.
 

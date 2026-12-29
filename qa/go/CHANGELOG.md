@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Breaking: a manifest with `dev` journeys needs `[programs]` with `app` & `controller`. The runner compares the session's app & `right-ctl` with the files Gate stored; a session of any other file does not qualify. `--stored` is given once for each Gate record, the test program's first.
+- Breaking: a manifest with `dev` journeys needs `[programs]` with `app` & `controller`. The runner compares the session's app & `right-ctl` with the files Gate stored; a session of any other file does not qualify. A Mac app signed after the build does: it is compared without its signature. `--stored` is given once for each Gate record, the test program's first.
 - Fixed: a failed close or clean-up replaced every test's outcome with a failure. The tests keep what they reported & the program & the verdict fail.
 
 - Bind isolated controller calls, session lookup & cleanup to the same private suite directory. Reject a missing or conflicting root before launching.
