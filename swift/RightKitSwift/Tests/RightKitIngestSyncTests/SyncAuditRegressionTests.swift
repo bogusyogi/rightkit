@@ -12,6 +12,9 @@ private final class TrackingStoreHost: IngestSyncHost {
     private(set) var macStatuses: [(requestID: String, status: QueueRequestStatus, detail: String?)] = []
     private(set) var completedFromMac: [(requestID: String, itemID: UUID)] = []
 
+    /// A transcript id whose save throws.
+    var refusedID: String?
+
     init(store: ArtifactStore) { self.store = store }
 
     var isSyncLibraryLoaded: Bool { store.loadState.isLoaded }
@@ -28,6 +31,7 @@ private final class TrackingStoreHost: IngestSyncHost {
     var syncLibraryChanges: AnyPublisher<Void, Never> { store.$artifacts.map { _ in () }.eraseToAnyPublisher() }
     func hasSyncLibraryItem(_ id: UUID) -> Bool { store.artifact(id: id) != nil }
     func saveSynced(_ transcript: TranscriptPayload) throws -> UUID {
+        if transcript.id == refusedID { throw CocoaError(.fileWriteOutOfSpace) }
         let outcome = JobOutcome(
             title: transcript.title ?? "", text: transcript.text, kind: .text, sourceInput: transcript.source
         )
@@ -313,4 +317,34 @@ private final class OneShotFlag: @unchecked Sendable {
         #expect(mappedBySource["src-\(i)"] == savedArtifacts[i].id.uuidString.lowercased())
     }
     #expect(ledgerStore.ledger.items.count == 200)
+}
+
+@MainActor
+@Test func transcriptsSavedBeforeAFailureAreNotSavedTwice() throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rk-partial-apply-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+    let store = ArtifactStore(root: try RightKitAppRoot(root: dir.appendingPathComponent("data"), name: "Test"))
+    let host = TrackingStoreHost(store: store)
+    let bridge = IngestSyncBridge(
+        host: host,
+        ledgerStore: IngestSyncLedgerStore(directory: dir, fileName: "ledger.json"),
+        deviceID: { "phone-1" }
+    )
+    // Ids that are not UUIDs, so only the ledger can say they are here.
+    let now = Date(timeIntervalSince1970: 5_000)
+    let items = ["mac-1", "mac-2"].map { id in
+        SyncItem.transcript(TranscriptPayload(
+            id: id, title: id, text: "Body", source: "src-\(id)", createdAt: now, updatedAt: now, originDeviceID: "mac"
+        ))
+    }
+    host.refusedID = "mac-2"
+    #expect(throws: CocoaError.self) { try bridge.apply(upserts: items, deletedIDs: []) }
+    #expect(store.artifacts.count == 1)
+
+    host.refusedID = nil
+    try bridge.apply(upserts: items, deletedIDs: [])
+    #expect(store.artifacts.count == 2)
 }

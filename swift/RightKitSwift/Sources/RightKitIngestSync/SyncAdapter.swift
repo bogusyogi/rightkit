@@ -227,6 +227,19 @@ final class IngestSyncBridge {
     func apply(upserts: [SyncItem], deletedIDs: Set<String>) throws {
         guard isLibraryLoaded else { throw IngestSyncLibraryNotLoaded() }
         var ledger = ledgerStore.ledger
+        do {
+            try apply(upserts: upserts, deletedIDs: deletedIDs, to: &ledger)
+        } catch {
+            // What was applied before the failure is in the library: record it, or the next pass saves it twice.
+            if ledger != ledgerStore.ledger { try? ledgerStore.replace(ledger) }
+            throw error
+        }
+        if ledger != ledgerStore.ledger {
+            try ledgerStore.replace(ledger)
+        }
+    }
+
+    private func apply(upserts: [SyncItem], deletedIDs: Set<String>, to ledger: inout IngestSyncLedger) throws {
         for item in upserts {
             switch item {
             case .device(let device):
@@ -261,9 +274,6 @@ final class IngestSyncBridge {
                 try host.clearSyncRecordedDeletions([item.artifact])
             }
             ledger.items[id] = nil
-        }
-        if ledger != ledgerStore.ledger {
-            try ledgerStore.replace(ledger)
         }
     }
 
