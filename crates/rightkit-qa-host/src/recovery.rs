@@ -34,6 +34,75 @@ struct Manifest {
     #[serde(default)]
     newest: Option<i64>,
     roots: Vec<Root>,
+    // A 0.4.0 journal contains only roots that existed before the session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    absent: Vec<Absent>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Absent {
+    live: PathBuf,
+    first_missing: PathBuf,
+    session: PathBuf,
+}
+
+// Only NotFound means absent. Never treat a link, file or unreadable directory as empty.
+fn directory(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(format!("{} is not a directory", path.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(at(path)(error)),
+    }
+}
+
+impl Absent {
+    fn record(live: &Path, index: usize) -> Result<Self, String> {
+        let mut first = live;
+        while let Some(parent) = first.parent() {
+            if directory(parent)? {
+                break;
+            }
+            first = parent;
+        }
+        // Siblings can share a missing parent. Park each outside it, even on the same tick.
+        let session = beside(&replaced(first)?, &format!("-{index}"));
+        if directory(&session)? {
+            return Err(format!("{} already exists", session.display()));
+        }
+        Ok(Self {
+            live: live.to_owned(),
+            first_missing: first.to_owned(),
+            session,
+        })
+    }
+
+    fn exists(&self) -> Result<bool, String> {
+        let mut path = self.first_missing.clone();
+        let tail = self.live.strip_prefix(&path).map_err(|e| e.to_string())?;
+        for name in tail {
+            if !directory(&path)? {
+                return Ok(false);
+            }
+            path.push(name);
+        }
+        directory(&path)
+    }
+
+    fn remove_empty_parents(&self) -> Result<(), String> {
+        for path in self.live.ancestors().skip(1) {
+            if !path.starts_with(&self.first_missing) {
+                break;
+            }
+            match fs::remove_dir(path) {
+                Ok(()) => (),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => break,
+                Err(e) => return Err(at(path)(e)),
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -358,9 +427,23 @@ impl Recovery {
         if self.pending() {
             return Err("an earlier session is not restored yet".to_string());
         }
+        // Moving an ancestor would also move a child's working data and journal.
+        for (i, path) in live.iter().enumerate() {
+            if live[..i]
+                .iter()
+                .any(|other| path.starts_with(other) || other.starts_with(path))
+            {
+                return Err(format!("overlapping data roots at {}", path.display()));
+            }
+        }
         let writable = self.writable()?;
         let mut roots = Vec::new();
-        for root in live.iter().filter(|root| root.is_dir()) {
+        let mut absent = Vec::new();
+        for root in live {
+            if !directory(root)? {
+                absent.push(Absent::record(root, absent.len())?);
+                continue;
+            }
             let (held, working) = (held(root), working(root));
             if held.exists() {
                 move_folder(&held, &replaced(root)?)?;
@@ -382,8 +465,19 @@ impl Recovery {
             });
         }
         forget(&self.folder.join(SESSION_DATA))?;
-        let newest = roots.iter().find_map(|root| newest(&working(&root.live)));
-        let manifest = Manifest { key, newest, roots };
+        // Copies are discarded as a group. Every result must be safe against every
+        // baseline, even after resuming a partially restored journal out of order.
+        let newest = roots
+            .iter()
+            .map(|root| newest(&working(&root.live)))
+            .min()
+            .flatten();
+        let manifest = Manifest {
+            key,
+            newest,
+            roots,
+            absent,
+        };
         self.write(MANIFEST, &manifest)?;
         for root in &manifest.roots {
             move_folder(&root.live, &held(&root.live))?;
@@ -443,6 +537,20 @@ impl Recovery {
         if manifest.key != key {
             return Err("the database key changed during the session".to_string());
         }
+        let mut kept = self.session_data();
+        for root in &manifest.absent {
+            let live = root.exists()?;
+            let saved = directory(&root.session)?;
+            if saved && (live || !kept.contains(&root.session)) {
+                return Err(format!("{} already exists", root.session.display()));
+            }
+            if !saved && !live && kept.contains(&root.session) {
+                return Err(format!(
+                    "the session copy of {} is gone",
+                    root.live.display()
+                ));
+            }
+        }
         for root in &manifest.roots {
             let copy = held(&root.live);
             if copy.exists() {
@@ -454,7 +562,6 @@ impl Recovery {
                 return Err(format!("the snapshot of {} is gone", root.live.display()));
             }
         }
-        let mut kept = self.session_data();
         while let Some(root) = manifest.roots.last() {
             let copy = held(&root.live);
             if copy.exists() {
@@ -474,7 +581,31 @@ impl Recovery {
             manifest.roots.pop();
             self.write(MANIFEST, &manifest)?;
         }
-        if !asked {
+        for root in &manifest.absent {
+            if root.exists()? {
+                if !kept.contains(&root.session) {
+                    kept.push(root.session.clone());
+                    self.write(SESSION_DATA, &kept)?;
+                }
+                move_folder(&root.live, &root.session)?;
+            }
+            if root.exists()? {
+                return Err(format!(
+                    "{} was not restored to absent",
+                    root.live.display()
+                ));
+            }
+        }
+        for root in &manifest.absent {
+            root.remove_empty_parents()?;
+        }
+        // A newly created root has no earlier work timestamp to compare against.
+        if !asked
+            && !manifest
+                .absent
+                .iter()
+                .any(|root| kept.contains(&root.session))
+        {
             self.discard_unless_newer(&kept, manifest.newest, newest)?;
         }
         self.clear()
@@ -486,11 +617,13 @@ impl Recovery {
         before: Option<i64>,
         newest: Newest,
     ) -> Result<(), String> {
-        let after = kept.iter().find_map(|folder| newest(folder));
-        let (Some(before), Some(after)) = (before, after) else {
+        let Some(before) = before else {
             return Ok(());
         };
-        if after > before {
+        if kept
+            .iter()
+            .any(|folder| newest(folder).is_none_or(|after| after > before))
+        {
             return Ok(());
         }
         let left: Vec<&PathBuf> = kept
@@ -642,14 +775,176 @@ mod tests {
         recovery.snapshot(&roots, "k".into(), &no_history).unwrap();
         assert!(recovery.snapshot(&roots, "k".into(), &no_history).is_err());
         dirty(&live);
+        fs::create_dir(&roots[1]).unwrap();
+        fs::write(roots[1].join("webview"), b"session").unwrap();
         recovery.restore("k", false, &no_history).unwrap();
         assert_eq!(read_tree(&live).unwrap(), before);
+        assert!(!roots[1].exists());
+        assert_eq!(
+            fs::read(recovery.session_data()[1].join("webview")).unwrap(),
+            b"session"
+        );
         assert!(!recovery.pending());
         assert_eq!(
             fs::read(recovery.session_data()[0].join("new.txt")).unwrap(),
             b"new"
         );
         recovery.restore("k", false, &no_history).unwrap();
+    }
+
+    #[test]
+    fn absent_siblings_restore_even_if_cut_off_before_or_after_the_move() {
+        for moved in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let recovery = recovery(root.path());
+            let parent = root.path().join("new");
+            let roots = [parent.join("a"), parent.join("web/b")];
+            recovery.snapshot(&roots, "k".into(), &no_history).unwrap();
+            for (i, live) in roots.iter().enumerate() {
+                fs::create_dir_all(live).unwrap();
+                fs::write(live.join("data"), [i as u8]).unwrap();
+            }
+            let saved = recovery.manifest().unwrap().absent[0].session.clone();
+            recovery.write(SESSION_DATA, &[&saved]).unwrap();
+            if moved {
+                move_folder(&roots[0], &saved).unwrap();
+            }
+            recovery.restore("k", false, &no_history).unwrap();
+            assert!(!parent.exists());
+            assert!(!recovery.pending());
+            assert_eq!(recovery.session_data().len(), 2);
+            for (i, saved) in recovery.session_data().iter().enumerate() {
+                assert_eq!(fs::read(saved.join("data")).unwrap(), [i as u8]);
+            }
+        }
+    }
+
+    #[test]
+    fn normal_use_of_a_new_root_blocks_automatic_restore_and_can_be_kept_or_saved() {
+        for keep in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let recovery = recovery(root.path());
+            let live = root.path().join("new/app");
+            recovery
+                .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+                .unwrap();
+            fs::create_dir_all(&live).unwrap();
+            fs::write(live.join("work"), b"owner").unwrap();
+            let sibling = root.path().join("new/other");
+            fs::write(&sibling, b"unrelated").unwrap();
+            recovery.live_app_used().unwrap();
+            assert!(recovery.restore("k", false, &no_history).is_err());
+            assert!(recovery.restore("wrong", true, &no_history).is_err());
+            assert_eq!(fs::read(live.join("work")).unwrap(), b"owner");
+            if keep {
+                recovery.keep_present_data().unwrap();
+                assert_eq!(fs::read(live.join("work")).unwrap(), b"owner");
+            } else {
+                recovery.restore("k", true, &no_history).unwrap();
+                assert!(!live.exists());
+                assert_eq!(
+                    fs::read(recovery.session_data()[0].join("work")).unwrap(),
+                    b"owner"
+                );
+            }
+            assert_eq!(fs::read(sibling).unwrap(), b"unrelated");
+            assert!(!recovery.pending());
+        }
+    }
+
+    #[test]
+    fn an_unchanged_root_cannot_discard_new_or_unreadable_work_in_another() {
+        for timestamp in ["11", "unreadable"] {
+            let root = tempfile::tempdir().unwrap();
+            let recovery = recovery(root.path());
+            let live = data(root.path());
+            fs::write(live.join("newest"), "10").unwrap();
+            let absent = root.path().join("new");
+            recovery
+                .snapshot(&[absent.clone(), live], "k".into(), &newest_in_file)
+                .unwrap();
+            fs::create_dir(&absent).unwrap();
+            fs::write(absent.join("newest"), timestamp).unwrap();
+            recovery.restore("k", false, &newest_in_file).unwrap();
+            assert!(!absent.exists());
+            assert!(recovery
+                .session_data()
+                .iter()
+                .any(|folder| fs::read_to_string(folder.join("newest"))
+                    .is_ok_and(|s| s == timestamp)));
+        }
+    }
+
+    #[test]
+    fn nested_roots_are_refused_before_moving_the_original() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = recovery(root.path());
+        let live = data(root.path());
+        let before = read_tree(&live).unwrap();
+        let mut roots = [live.clone(), live.join("new")];
+        for _ in 0..2 {
+            assert!(recovery.snapshot(&roots, "k".into(), &no_history).is_err());
+            assert_eq!(read_tree(&live).unwrap(), before);
+            assert!(!held(&live).exists());
+            assert!(!recovery.pending());
+            roots.reverse();
+        }
+    }
+
+    #[test]
+    fn another_roots_later_timestamp_cannot_hide_new_work() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = recovery(root.path());
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        fs::write(a.join("newest"), "20").unwrap();
+        fs::write(b.join("newest"), "10").unwrap();
+        recovery
+            .snapshot(&[a, b.clone()], "k".into(), &newest_in_file)
+            .unwrap();
+        fs::write(b.join("newest"), "15").unwrap();
+        recovery.restore("k", false, &newest_in_file).unwrap();
+        assert_eq!(newest_in_file(&b), Some(10));
+        assert!(recovery
+            .session_data()
+            .iter()
+            .any(|p| newest_in_file(p) == Some(15)));
+    }
+
+    #[test]
+    fn the_previous_manifest_without_absent_roots_still_restores() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = recovery(root.path());
+        let live = data(root.path());
+        let before = read_tree(&live).unwrap();
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap();
+        let journal: serde_json::Value =
+            serde_json::from_slice(&fs::read(recovery.folder.join(MANIFEST)).unwrap()).unwrap();
+        assert!(journal.get("absent").is_none());
+        dirty(&live);
+        recovery.restore("k", false, &no_history).unwrap();
+        assert_eq!(read_tree(&live).unwrap(), before);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_in_a_new_parent_cannot_move_another_folders_data() {
+        let root = tempfile::tempdir().unwrap();
+        let recovery = recovery(root.path());
+        let live = root.path().join("new/App");
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap();
+        let other = data(root.path());
+        let before = read_tree(&other).unwrap();
+        std::os::unix::fs::symlink(root.path(), root.path().join("new")).unwrap();
+        assert!(recovery.restore("k", false, &no_history).is_err());
+        assert!(recovery.pending());
+        assert_eq!(read_tree(&other).unwrap(), before);
     }
 
     #[test]
