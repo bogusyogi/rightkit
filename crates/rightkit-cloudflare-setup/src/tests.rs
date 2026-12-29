@@ -84,6 +84,8 @@ struct MockState {
     turn_requires_fallback: bool,
     /// Return HTTP 401 on `/realtime/turn_keys` for non-fallback token.
     turn_returns_401: bool,
+    /// Return legacy `"apiToken"` field instead of Cloudflare's live `"secret"` field.
+    turn_use_legacy_api_token: bool,
     /// Optional page size for testing pagination across list endpoints.
     page_size: Option<usize>,
     /// Recorded requests `(method, path)`.
@@ -790,7 +792,23 @@ fn dispatch_mock(
                             api_token: api_token.clone(),
                         },
                     );
-                    return cf_ok(json!({ "uid": uid, "name": name, "apiToken": api_token }));
+                    let token_field = if st.turn_use_legacy_api_token {
+                        "apiToken"
+                    } else {
+                        "secret"
+                    };
+                    return (
+                        201,
+                        json!({
+                            "success": true,
+                            "result": {
+                                "uid": uid,
+                                "name": name,
+                                token_field: api_token,
+                            },
+                            "errors": [],
+                        }),
+                    );
                 }
                 _ => {}
             }
@@ -1675,5 +1693,27 @@ fn oauth_refreshes_without_browser_and_redacts_debug() -> Result<(), String> {
     let dbg = format!("{session:?}");
     assert!(!dbg.contains("refreshed-access-1"));
     assert!(!dbg.contains("rotated-refresh-1"));
+    Ok(())
+}
+
+#[test]
+fn create_turn_key_accepts_legacy_api_token_alias() -> Result<(), String> {
+    let initial = MockState {
+        turn_use_legacy_api_token: true,
+        ..MockState::default()
+    };
+    let server = MockServer::start(initial)?;
+    let api = CloudflareApiClient::with_http_and_urls(
+        server.loopback_http(),
+        format!("{}/client/v4", server.base_url),
+        format!("{}/turn/keys", server.base_url),
+    );
+    let token = Secret::new(TEST_TOKEN);
+
+    let created = api
+        .create_turn_key(&token, TEST_ACCOUNT_ID, "legacy-turn")
+        .map_err(|e| e.to_string())?;
+    assert_eq!(created.uid, "turn-uid-1");
+    assert_eq!(created.api_token.expose(), "turn-secret-token-1");
     Ok(())
 }
