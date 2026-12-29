@@ -270,7 +270,7 @@ jobs:
           rm -rf .rustright-gate
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
           # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
+          if [[ "${{ matrix.rust }}" == true ]] && rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
           {
             echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
@@ -452,7 +452,7 @@ jobs:
           rm -rf .rustright-gate
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
           # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
+          if [[ "${{ matrix.rust }}" == true ]] && rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
           {
             echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"

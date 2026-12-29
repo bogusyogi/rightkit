@@ -92,7 +92,7 @@ export async function planCommitted(dir, parent, commit) {
   const config = json(dir, "ci/gate.config.json");
   const shards = shardsConfig(json(dir, "ci/shards.json"));
   const all = planFor("linux", ["--universe"]);
-  const universe = { rust: all.rust.test, npm: all.npm.test };
+  const universe = { rust: all.rust.test, go: all.go, npm: all.npm.test };
   const packages = universe.npm.map((name) => ({ ...json(dir, `${name}/package.json`), dir: name }));
   const swiftTests = ["swift/RightKitSwift"].filter((name) => fs.existsSync(path.join(dir, name, "Tests")));
   const { args } = selectionArgs({ event: "workflow_dispatch", request: { kind: "gate" }, parent });
