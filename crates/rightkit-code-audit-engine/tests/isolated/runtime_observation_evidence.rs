@@ -2,8 +2,6 @@
 //! verified through the host-enrolled Ed25519 issuers before they satisfy
 //! exactly the plan-named probes. Deterministic: in-test keys, no network.
 
-use crate::isolated_path;
-
 use std::collections::BTreeMap;
 
 use ed25519_dalek::{Signer, SigningKey};

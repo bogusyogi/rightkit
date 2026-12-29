@@ -1,5 +1,4 @@
 //! Dispatch coverage for every frozen `runtime-script` provider now routed to Rust.
-use crate::isolated_path;
 
 use rightkit_code_audit_engine::{
     AuditProvider, InventoryEntry, InventoryEnvelope, NativeProviderRegistry, ProviderExecutor,

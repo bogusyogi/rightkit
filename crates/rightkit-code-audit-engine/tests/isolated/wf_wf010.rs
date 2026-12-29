@@ -7,8 +7,6 @@
 //! Requires the integrator to wire `pub mod wf_port;` (with `pub mod
 //! wf010;` inside it) into `rightkit_code_audit_engine`'s crate root.
 
-use crate::isolated_path;
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

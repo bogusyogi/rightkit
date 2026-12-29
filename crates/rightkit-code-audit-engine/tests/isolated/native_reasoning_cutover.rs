@@ -4,8 +4,6 @@
 //! same receipt fields as the trusted host adapter, so tampering and replay
 //! exercise the real audit verification boundary.
 
-use crate::isolated_path;
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

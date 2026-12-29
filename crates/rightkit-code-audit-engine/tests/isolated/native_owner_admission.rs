@@ -2,8 +2,6 @@
 //! Requires root to export `rightkit_code_audit_engine::owner_admission` and
 //! `rightkit_evidence_effects::owner_process`, and to register this test target.
 
-use crate::isolated_path;
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

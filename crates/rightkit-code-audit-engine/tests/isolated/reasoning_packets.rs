@@ -4,8 +4,6 @@
 //! before chunking, and a provider completes only when every part is
 //! ingested.
 
-use crate::isolated_path;
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -32,9 +30,6 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-use crate::budget;
-use crate::negative;
-use crate::receipts;
 use receipts::authenticate;
 
 const KEY: &[u8] = b"reasoning-packets-fixture-signing-key";

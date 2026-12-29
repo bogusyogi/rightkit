@@ -2,8 +2,6 @@
 //! provider results and packets, and absence is an explicit gap. Authored by
 //! the G5 worker; the lead compiles and runs.
 
-use crate::isolated_path;
-
 use std::{
     collections::BTreeMap,
     fs,

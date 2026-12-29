@@ -7,7 +7,6 @@
 
 #[path = "../../src/native_providers/legacy_checks/cargo_free_base.rs"]
 mod cargo_free_base;
-use crate::isolated_path;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

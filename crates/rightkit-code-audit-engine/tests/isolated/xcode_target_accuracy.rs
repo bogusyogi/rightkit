@@ -2,8 +2,6 @@
 //! run by the packet worker; root executes. Requires root to add
 //! `pub mod xcode_targets;` to `native_providers/code/mod.rs`.
 
-use crate::isolated_path;
-
 use std::{
     collections::BTreeMap,
     fs,

@@ -2,8 +2,6 @@
 //! `data_suite`, `infrastructure_suite` and `security_suite`.
 //! See `p11d_quality::mod` doc for scope.
 
-use crate::isolated_path;
-
 use rightkit_code_audit_engine::native_providers::p11d_quality::{
     data_suite, infrastructure_suite, security_suite,
 };

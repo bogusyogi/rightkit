@@ -4,8 +4,6 @@
 //! confirmed paths, and the gap clears only when the variant result is ingested
 //! and the follow-up's digest chain verifies against the parent.
 
-use crate::isolated_path;
-
 use std::{
     collections::BTreeMap,
     fs,
@@ -32,9 +30,6 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-use crate::budget;
-use crate::negative;
-use crate::receipts;
 use budget::record_budget_usage;
 use receipts::{authenticate, verify};
 

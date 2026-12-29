@@ -4,8 +4,6 @@
 //! `execute_with_cancellation`, so the external-receipt validator and the
 //! frozen-denominator checks run on it too.
 
-use crate::isolated_path;
-
 use std::{
     fs,
     path::{Path, PathBuf},

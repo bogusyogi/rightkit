@@ -8,8 +8,6 @@
 //! Secret-shaped fixtures are assembled at runtime so this source contains no
 //! key-like literal.
 
-use crate::isolated_path;
-
 use std::{
     collections::BTreeSet,
     fs,

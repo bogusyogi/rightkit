@@ -1,5 +1,3 @@
-use crate::isolated_path;
-
 use std::{
     fs,
     path::{Path, PathBuf},

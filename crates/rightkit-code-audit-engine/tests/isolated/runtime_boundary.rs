@@ -3,7 +3,6 @@
 //! the inventory `git` launch. Authored for root verification.
 #![cfg(unix)]
 use crate::alone;
-use crate::isolated_path;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -3,7 +3,6 @@
 #![cfg(unix)]
 
 use crate::alone;
-use crate::isolated_path;
 
 use rightkit_code_audit_engine::{
     scope::{ResolvedScope, ScopeSpec},

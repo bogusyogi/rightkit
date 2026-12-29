@@ -1,8 +1,6 @@
 //! Production wiring of the data and infrastructure suites, framework family
 //! breadth, and the judgment-tier lens routing.
 
-use crate::isolated_path;
-
 use rightkit_code_audit_engine::native_providers::reasoning::lens_plan::lens_plan_packet_value;
 use rightkit_code_audit_engine::{
     AuditProvider, FilesystemInventorySource, InventoryEntry, InventoryEnvelope, InventorySource,

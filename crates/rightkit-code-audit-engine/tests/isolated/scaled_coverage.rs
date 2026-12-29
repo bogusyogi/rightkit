@@ -2,8 +2,6 @@
 //! seats and waves, run-budget refusal, sampled ingest completeness, and the
 //! sampled quality gate.
 
-use crate::isolated_path;
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -32,9 +30,6 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-use crate::budget;
-use crate::negative;
-use crate::receipts;
 use receipts::authenticate;
 
 /// Plan keys and epoch keys are written under the state root; keep them out of the user's data

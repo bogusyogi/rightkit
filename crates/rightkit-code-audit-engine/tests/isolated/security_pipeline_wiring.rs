@@ -3,8 +3,6 @@
 //! Missing or unbound inputs must surface as explicit gaps, and chain
 //! adjudication without independent verdicts must stay unproven.
 
-use crate::isolated_path;
-
 use std::{
     collections::BTreeMap,
     fs,
