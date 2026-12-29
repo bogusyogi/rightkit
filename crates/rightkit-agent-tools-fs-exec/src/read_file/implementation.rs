@@ -12,5 +12,5 @@ pub use hashline::*;
 mod tool_and_rich_readers;
 pub use tool_and_rich_readers::*;
 mod pdf;
-pub use pdf::*;
 pub use crate::path_access::*;
+pub use pdf::*;

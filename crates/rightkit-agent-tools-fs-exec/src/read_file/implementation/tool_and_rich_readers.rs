@@ -43,11 +43,7 @@ pub fn read_caps(window_tokens: Option<u64>) -> (usize, usize) {
     }
 }
 
-pub fn read_bounded_bytes(
-    path: &Path,
-    max_bytes: usize,
-    kind: &str,
-) -> Result<Vec<u8>, String> {
+pub fn read_bounded_bytes(path: &Path, max_bytes: usize, kind: &str) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path)
         .map_err(|error| format!("Failed to open {kind} '{}': {error}", path.display()))?;
     let declared = file

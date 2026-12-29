@@ -2,7 +2,6 @@
 
 use serde::Serialize;
 
-
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilityDescriptor {

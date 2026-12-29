@@ -334,10 +334,7 @@ pub async fn start_dev_tunnel_connector(
 }
 
 #[cfg(feature = "host")]
-pub async fn stop_dev_tunnel_connector(
-    session_id: &str,
-    provider: &str,
-) -> Result<(), String> {
+pub async fn stop_dev_tunnel_connector(session_id: &str, provider: &str) -> Result<(), String> {
     let key = (session_id.to_string(), provider.to_string());
     let Some(mut child) = ({
         let mut connectors = DEV_TUNNEL_CONNECTORS
@@ -363,10 +360,7 @@ pub async fn stop_dev_tunnel_connector(
 }
 
 #[cfg(not(feature = "host"))]
-pub async fn stop_dev_tunnel_connector(
-    _session_id: &str,
-    _provider: &str,
-) -> Result<(), String> {
+pub async fn stop_dev_tunnel_connector(_session_id: &str, _provider: &str) -> Result<(), String> {
     Ok(())
 }
 
@@ -420,10 +414,7 @@ pub fn retire_tunnel_session(session_id: &str) -> Vec<String> {
 /// [`retire_tunnel_session`] against an explicit provider registry. Returns one
 /// message per resource that could not be stopped (each is also logged), so the
 /// caller can record the leaked exposure instead of assuming a clean teardown.
-pub fn retire_tunnel_session_with(
-    session_id: &str,
-    registry: &TunnelRegistry,
-) -> Vec<String> {
+pub fn retire_tunnel_session_with(session_id: &str, registry: &TunnelRegistry) -> Vec<String> {
     let mut failures: Vec<String> = Vec::new();
     // Dev proxy connectors are always session-scoped; kill them before their
     // control-plane resource is retired, even if a generic exposure requested
@@ -518,12 +509,7 @@ pub async fn rollback_failed_start(
     }
 }
 
-pub fn record_exposure(
-    session_id: &str,
-    provider: &str,
-    handle: TunnelHandle,
-    keep_alive: bool,
-) {
+pub fn record_exposure(session_id: &str, provider: &str, handle: TunnelHandle, keep_alive: bool) {
     let mut registry = SESSION_EXPOSURES.lock().expect("tunnel exposure lock");
     registry
         .entry(session_id.to_string())

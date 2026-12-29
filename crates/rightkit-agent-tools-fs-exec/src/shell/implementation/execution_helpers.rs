@@ -35,10 +35,7 @@ pub fn session_scratch_dir(ctx: &ToolContext) -> Option<std::path::PathBuf> {
 /// `<workspace>/<state dir>/tmp/<name>`, created on demand, with the ignore file beside it, when the
 /// host turned on `set_session_scratch_tmpdir`; `None` otherwise. Background shells have no
 /// session in scope and share the name `background`.
-pub fn scratch_dir_in(
-    workspace_root: &std::path::Path,
-    name: &str,
-) -> Option<std::path::PathBuf> {
+pub fn scratch_dir_in(workspace_root: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     if !session_scratch_tmpdir() {
         return None;
     }
@@ -130,7 +127,11 @@ impl WriteGrantSandboxAdapter {
     /// The workspace sandbox with the folders added. The one folder of [`Self::granting`] gets no grant in
     /// a temporary folder that every confined process may write anyway: an agent could swap it for a
     /// link.
-    pub fn config(&self, workspace_root: &Path, tier: crate::sandbox::SandboxTier) -> SandboxConfig {
+    pub fn config(
+        &self,
+        workspace_root: &Path,
+        tier: crate::sandbox::SandboxTier,
+    ) -> SandboxConfig {
         let config = local_sandbox_config_for_tier_with_grant(workspace_root, tier, None);
         self.folder
             .iter()
@@ -1870,7 +1871,9 @@ pub fn record_foreground_process(
     }
 }
 
-pub fn execution_target_from_context(ctx: &ToolContext) -> crate::background_shell::BgExecutionTarget {
+pub fn execution_target_from_context(
+    ctx: &ToolContext,
+) -> crate::background_shell::BgExecutionTarget {
     crate::background_shell::BgExecutionTarget {
         backend_id: ctx.execution_backend.clone(),
         workspace_id: ctx.execution_workspace_id.clone(),

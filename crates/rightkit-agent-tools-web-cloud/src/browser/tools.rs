@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// What every tool returns after doing its thing: where the page is now, and whether it
 /// logged anything alarming. Without this the model has to call `browser_read` after
 /// every single action just to find out whether it worked.

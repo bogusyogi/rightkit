@@ -97,7 +97,12 @@ pub fn continues(before: &[u8], end: u8) -> bool {
 /// Why a call's `input` is refused after `before`, the agent text it follows. Its own bytes are
 /// judged on every call. With `before` they are judged when they end a line or the input: CR, LF,
 /// Ctrl-D, or the `eof` operation.
-pub fn call_refusal(before: &[u8], input: &[u8], eof: bool, workspace_root: &Path) -> Option<String> {
+pub fn call_refusal(
+    before: &[u8],
+    input: &[u8],
+    eof: bool,
+    workspace_root: &Path,
+) -> Option<String> {
     if let Some(refusal) = typed_command_refusal(&String::from_utf8_lossy(input), workspace_root) {
         return Some(format!("{refusal} {TYPED_NOTE}"));
     }

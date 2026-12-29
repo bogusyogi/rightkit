@@ -7,6 +7,7 @@
 #[cfg(feature = "host")]
 use crate::background_shell::{GetShellOutputTool, KillShellTool};
 use crate::context::ToolContext;
+pub use crate::task_model::*;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_engine_protocol::{TaskNode, TaskState};
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-pub use crate::task_model::*;
 mod create_tool;
 pub use create_tool::*;
 mod other_tools;

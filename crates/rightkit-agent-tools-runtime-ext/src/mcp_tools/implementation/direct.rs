@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// A tool of an MCP server in the model's own tool list, called through [`McpCallTool`].
 pub struct McpDirectTool {
     pub name: String,

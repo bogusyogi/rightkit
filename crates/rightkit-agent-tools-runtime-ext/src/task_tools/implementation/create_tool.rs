@@ -1,6 +1,5 @@
 use super::*;
 
-
 pub static TASK_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub struct TaskCreateTool;

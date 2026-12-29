@@ -72,7 +72,10 @@ pub struct ManifestEntry {
 pub const BIRTH_TIME_STEP: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// All names in `folder`, or `None` when they are more than `room` or one cannot be read.
-pub fn names_in(folder: &std::path::Path, room: usize) -> Option<std::collections::HashSet<String>> {
+pub fn names_in(
+    folder: &std::path::Path,
+    room: usize,
+) -> Option<std::collections::HashSet<String>> {
     let mut names = std::collections::HashSet::new();
     for entry in std::fs::read_dir(folder).ok()? {
         if names.len() >= room {
@@ -497,7 +500,10 @@ pub fn background_trackers(
 }
 
 #[cfg(feature = "host")]
-pub fn take_background_trackers(session_id: &str, shell_id: Option<&str>) -> Vec<BackgroundTracker> {
+pub fn take_background_trackers(
+    session_id: &str,
+    shell_id: Option<&str>,
+) -> Vec<BackgroundTracker> {
     let mut all = background_trackers()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

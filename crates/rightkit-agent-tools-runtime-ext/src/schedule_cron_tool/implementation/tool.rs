@@ -1,6 +1,5 @@
 use super::*;
 
-
 pub const SCHEDULE_ADMIN_TOOLSET: &str = "schedule-admin";
 
 /// Complete schedule trigger vocabulary shared by CLI/daemon adapters.

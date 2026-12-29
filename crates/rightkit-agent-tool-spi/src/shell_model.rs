@@ -1,8 +1,12 @@
 //! The data model of a background shell; launching and tools live above it.
 
 use crate::lock_recover::lock_recover;
+pub use foreground_tools::*;
+pub use managed_channel::*;
+pub use process_model::*;
 use rightkit_agent_engine_runtime_resources::BoundedOutput;
 use serde_json::{json, Value};
+pub use spawn::*;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,12 +14,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(windows))]
 use tokio::io::AsyncWrite;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-pub use process_model::*;
 pub use typed_line::*;
-pub use spawn::*;
-pub use managed_channel::*;
-pub use foreground_tools::*;
-
 
 pub static SHELL_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -643,7 +642,13 @@ impl BgShell {
     /// Tell the agent a held write was lost: a line in the process output (read with the next
     /// output poll) and an entry for [`Self::take_input_failures`].
     pub fn report_lost_input(&self, reason: String) {
-        self.append(format!("\n[{}: {reason}]\n", crate::shell_options::shell_notice_label()).as_bytes());
+        self.append(
+            format!(
+                "\n[{}: {reason}]\n",
+                crate::shell_options::shell_notice_label()
+            )
+            .as_bytes(),
+        );
         lock_recover(&self.human, "background_shell.human")
             .failures
             .push(reason);

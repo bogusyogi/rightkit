@@ -1,6 +1,5 @@
 use super::*;
 
-
 pub struct ShellTool;
 pub struct PowerShellTool;
 
@@ -361,11 +360,7 @@ pub fn shell_outlives_call(args: &Value) -> bool {
 /// The check is made when the command returns, so while this guard applies a command runs in the
 /// foreground only. It does not stop a process a foreground command leaves running from writing
 /// later: that needs the sandbox to deny the paths.
-pub async fn execute_shell(
-    args: Value,
-    ctx: &ToolContext,
-    flavor: ShellFlavor,
-) -> ToolResult {
+pub async fn execute_shell(args: Value, ctx: &ToolContext, flavor: ShellFlavor) -> ToolResult {
     if shell_change_diff() {
         execute_shell_tracked(args, ctx, flavor).await
     } else {
@@ -385,7 +380,11 @@ pub async fn execute_shell_protected(
     }
 }
 
-pub async fn execute_shell_guarded(args: Value, ctx: &ToolContext, flavor: ShellFlavor) -> ToolResult {
+pub async fn execute_shell_guarded(
+    args: Value,
+    ctx: &ToolContext,
+    flavor: ShellFlavor,
+) -> ToolResult {
     let guarded = !ctx.workspace_root.as_os_str().is_empty()
         && !rightkit_agent_policy::durable_write_is_authorized(
             &ctx.content_provenance,
@@ -604,11 +603,7 @@ pub fn clause_names_outside_symlink(
 
 /// The refusals that come from the files `cmd` runs, for the shell tool and for text typed into a
 /// running process. A clause naming a symlink that leaves the workspace is skipped, never read.
-pub fn launched_file_refusal(
-    cmd: &str,
-    run_cwd: &Path,
-    workspace_root: &Path,
-) -> Option<String> {
+pub fn launched_file_refusal(cmd: &str, run_cwd: &Path, workspace_root: &Path) -> Option<String> {
     if !shell_exec_boundary_guard() && !rightkit_agent_policy::daemon_self_protection() {
         return None;
     }

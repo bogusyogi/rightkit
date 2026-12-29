@@ -1,7 +1,6 @@
 use super::lazy_loading::is_core_tool;
 use super::native_types::{
-    ModelToolInterface, RegistrationScopeId, ScopedRegistrationError,
-    ToolCapability, ToolRegistry,
+    ModelToolInterface, RegistrationScopeId, ScopedRegistrationError, ToolCapability, ToolRegistry,
 };
 use crate::capability::{capability_schema_digest, CapabilityDescriptor};
 use crate::tool_trait::Tool;

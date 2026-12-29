@@ -4,15 +4,15 @@
 
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
+pub use hashline::*;
+pub use paths::*;
+pub use pdf::*;
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
 use rightkit_pdf::inspect::text::{PdfTextError, PdfTextReader};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
-pub use hashline::*;
 pub use tool_and_rich_readers::*;
-pub use pdf::*;
-pub use paths::*;
 
 /// Lexically normalize a path, resolving `.` and `..` components without
 /// touching the filesystem. A leading `..` that climbs above the base is
@@ -212,11 +212,7 @@ pub fn default_path_deny() -> &'static rightkit_agent_policy::DenyGlobSet {
 /// through the deepest existing ancestor of a not-yet-created target). A match
 /// on ANY form denies; no form can lift a deny. Paths that land outside the
 /// workspace are tested by their absolute canonical spelling.
-pub fn enforce_path_deny(
-    ctx: &ToolContext,
-    path: &Path,
-    access: PathAccess,
-) -> Result<(), String> {
+pub fn enforce_path_deny(ctx: &ToolContext, path: &Path, access: PathAccess) -> Result<(), String> {
     let deny = ctx
         .path_deny
         .as_deref()
@@ -258,7 +254,7 @@ pub fn enforce_path_deny(
 
 #[cfg(all(test, windows))]
 pub mod symlink_escape_tests {
-        use tempfile::tempdir;
+    use tempfile::tempdir;
 
     #[test]
     fn windows_scope_equivalence_preserves_boundaries() {
@@ -296,7 +292,7 @@ pub mod symlink_escape_tests {
 
 #[cfg(test)]
 pub mod empty_root_tests {
-        use tempfile::tempdir;
+    use tempfile::tempdir;
 
     #[test]
     fn resolve_in_workspace_rejects_empty_root() {

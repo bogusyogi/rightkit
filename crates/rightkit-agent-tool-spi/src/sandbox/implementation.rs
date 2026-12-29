@@ -29,10 +29,10 @@ pub use async_adapter::{
     ConfinedPipedChild,
 };
 
-#[cfg(windows)]
-pub use async_adapter::resolve_program;
 #[cfg(target_os = "linux")]
 use super::landlock;
+#[cfg(windows)]
+pub use async_adapter::resolve_program;
 mod config;
 pub use config::*;
 mod windows_appcontainer;

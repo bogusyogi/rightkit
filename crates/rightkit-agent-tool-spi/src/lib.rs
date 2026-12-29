@@ -20,38 +20,37 @@ macro_rules! host_option {
     };
 }
 
-pub mod tool_trait;
-pub mod context;
-#[cfg(feature = "host")]
-pub mod sandbox;
-pub mod effect_receipt_store;
-pub mod deferred_resolution;
 pub mod async_inbox;
-pub mod lock_recover;
+pub mod browser_store;
+pub mod capability;
+pub mod cloud_config;
+pub mod cloud_endpoint;
+pub mod context;
+pub mod deferred_resolution;
+pub mod durable_write;
+pub mod effect_receipt_store;
+pub mod file_service;
 pub mod host_names;
+pub mod http_client;
+pub mod lock_recover;
+pub mod lsp_notify;
 #[cfg(feature = "host")]
 pub mod no_window;
 pub mod observed_version;
-pub mod durable_write;
-pub mod tool_options;
 pub mod output_compaction;
-#[cfg(feature = "host")]
-pub mod process_resource_authority;
-pub mod http_client;
-pub mod cloud_endpoint;
-pub mod file_service;
-pub mod visible_subagent_window;
-#[cfg(feature = "host")]
-pub mod shell_options;
 pub mod path_access;
 #[cfg(feature = "host")]
+pub mod process_resource_authority;
+#[cfg(feature = "host")]
+pub mod sandbox;
+#[cfg(feature = "host")]
 pub mod shell_model;
+#[cfg(feature = "host")]
+pub mod shell_options;
 pub mod task_model;
-pub mod cloud_config;
-pub mod browser_store;
-pub mod capability;
-pub mod lsp_notify;
-
+pub mod tool_options;
+pub mod tool_trait;
+pub mod visible_subagent_window;
 
 pub use context::{
     AdvisorBackend, CredentialPrompt, CredentialRequester, ExecutionResourceLimits,
@@ -68,6 +67,6 @@ pub use file_service::{
     WorkspaceRestoreReceipt,
 };
 pub use output_compaction::{command_aware_rules, set_command_aware_rules};
-pub use tool_trait::{Tool, ToolResult, WorkspaceMutation, WorkspaceMutationKind};
 #[cfg(feature = "host")]
 pub use rightkit_sandbox::execution::ExecutionBackendRegistry;
+pub use tool_trait::{Tool, ToolResult, WorkspaceMutation, WorkspaceMutationKind};

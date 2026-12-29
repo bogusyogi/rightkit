@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Policy-aware filesystem lifecycle operations. This extends the existing
 /// session-owned receipt/lock service instead of creating a second filesystem
 /// abstraction. All path arguments are resolved through the same canonical

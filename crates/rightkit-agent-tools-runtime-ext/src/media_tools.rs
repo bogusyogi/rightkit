@@ -312,7 +312,10 @@ impl Tool for MediaTool {
             Err(reason) => return ToolResult::error(reason),
         };
         let adapter = GovernedMediaProcessLaunchAdapter { network_required };
-        let result = self.0.execute_with_adapter(args, &media_ctx, &adapter).await;
+        let result = self
+            .0
+            .execute_with_adapter(args, &media_ctx, &adapter)
+            .await;
         ToolResult {
             content: result.content,
             is_error: result.is_error,
@@ -398,7 +401,8 @@ mod tests {
                     "not accepted",
                 ),
             ] {
-                let result = Tool::execute(&MediaTool(NativeMediaTool::new(kind)), args.clone(), &ctx).await;
+                let result =
+                    Tool::execute(&MediaTool(NativeMediaTool::new(kind)), args.clone(), &ctx).await;
                 assert!(
                     result.is_error && result.content.contains(expected),
                     "{args}: {}",

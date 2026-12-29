@@ -1,6 +1,5 @@
 use super::*;
 
-
 pub struct LspTool;
 
 pub async fn live_bridge(

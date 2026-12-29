@@ -90,7 +90,10 @@ fn cloudflare_credential_registry() -> &'static Mutex<HashMap<String, Cloudflare
 /// Mid-session Cloudflare credential refresh. Swaps (or creates) the cell for
 /// `session_id` so the next lookup via [`cloudflare_credential`] observes the
 /// new token.
-pub fn update_cloudflare_credential(session_id: &str, config: crate::cloud_config::CloudflareConfig) {
+pub fn update_cloudflare_credential(
+    session_id: &str,
+    config: crate::cloud_config::CloudflareConfig,
+) {
     let mut registry = cloudflare_credential_registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

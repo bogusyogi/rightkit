@@ -1,6 +1,5 @@
 use super::*;
 
-
 pub struct ApplyPatchTool;
 
 #[derive(Debug, Clone)]

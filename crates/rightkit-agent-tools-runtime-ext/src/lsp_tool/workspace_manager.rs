@@ -84,9 +84,7 @@ async fn cached_entry_with_launcher(
         .clone()
 }
 
-pub async fn initialized_bridge(
-    config: &LspServerConfig,
-) -> Result<SharedLspBridge, String> {
+pub async fn initialized_bridge(config: &LspServerConfig) -> Result<SharedLspBridge, String> {
     initialized_bridge_with_launcher(
         config,
         Some(Arc::new(NativeCommandSandboxAdapter)),

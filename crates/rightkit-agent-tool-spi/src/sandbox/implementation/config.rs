@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Configuration for process sandboxing.
 #[derive(Debug, Clone)]
 pub struct SandboxConfig {

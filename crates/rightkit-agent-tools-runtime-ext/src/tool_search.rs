@@ -1,7 +1,7 @@
 //! `tool_search` — let the agent discover available tools.
 
-use crate::context::ToolContext;
 use crate::capability::CapabilityDescriptor;
+use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use serde_json::{json, Value};
 use std::cmp::Ordering;

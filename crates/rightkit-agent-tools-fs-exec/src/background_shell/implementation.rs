@@ -10,6 +10,7 @@
 
 use crate::context::ToolContext;
 use crate::lock_recover::lock_recover;
+pub use crate::shell_model::*;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_engine_runtime_resources::BoundedOutput;
 use serde_json::{json, Value};
@@ -20,7 +21,6 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(windows))]
 use tokio::io::AsyncWrite;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-pub use crate::shell_model::*;
 mod typed_line;
 pub use typed_line::*;
 mod spawn;

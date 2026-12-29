@@ -1,6 +1,5 @@
 //! Credentials and provider choice the context carries for the cloud and web tools.
 
-
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudflareConfig {

@@ -1,6 +1,5 @@
 //! Host options that the sandbox and the shell model read; `shell` re-exports them.
 
-
 host_option!(
     /// Linux: confines the shell, the native launch adapter and the streamed PTY through one
     /// `rightkit_sandbox::SandboxPolicy` built by `SandboxConfig::rightkit_policy`: Landlock grants

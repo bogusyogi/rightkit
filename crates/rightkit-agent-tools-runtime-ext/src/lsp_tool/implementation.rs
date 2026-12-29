@@ -5,6 +5,7 @@
 // navigation fallback; references are semantic-only because lexical matches are
 // not a truthful substitute for an LSP reference graph.
 
+use super::workspace_manager;
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_mcp::agent_mcp::{
@@ -13,7 +14,6 @@ use rightkit_mcp::agent_mcp::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use super::workspace_manager;
 mod tool_bridge;
 pub use tool_bridge::*;
 mod config_status;

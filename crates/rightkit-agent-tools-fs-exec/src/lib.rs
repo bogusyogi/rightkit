@@ -20,29 +20,35 @@ macro_rules! host_option {
     };
 }
 
-pub mod read_file;
-pub mod edit_file;
-pub mod edit_helpers;
 pub mod apply_patch;
-pub mod write_file;
-pub mod multi_edit;
-pub mod undo_edit;
-#[cfg(feature = "host")]
-pub mod shell;
 #[cfg(feature = "host")]
 pub mod background_shell;
 #[cfg(feature = "host")]
-pub mod process_launch;
-#[cfg(feature = "host")]
-pub mod managed_pty;
+pub mod check_runner;
+pub mod edit_file;
+pub mod edit_helpers;
 pub mod exec;
 #[cfg(feature = "host")]
-pub mod check_runner;
+pub mod managed_pty;
+pub mod multi_edit;
+#[cfg(feature = "host")]
+pub mod process_launch;
+pub mod read_file;
 pub mod repository_root;
 #[cfg(feature = "host")]
 pub mod rich_parser_worker;
-
-pub(crate) use rightkit_agent_tool_spi::{tool_trait, context, effect_receipt_store, deferred_resolution, async_inbox, lock_recover, host_names, observed_version, durable_write, tool_options, output_compaction, http_client, cloud_endpoint, file_service, visible_subagent_window, path_access, task_model, cloud_config, browser_store, capability, lsp_notify};
 #[cfg(feature = "host")]
-pub(crate) use rightkit_agent_tool_spi::{sandbox, no_window, process_resource_authority, shell_options, shell_model};
+pub mod shell;
+pub mod undo_edit;
+pub mod write_file;
 
+pub(crate) use rightkit_agent_tool_spi::{
+    async_inbox, browser_store, capability, cloud_config, cloud_endpoint, context,
+    deferred_resolution, durable_write, effect_receipt_store, file_service, host_names,
+    http_client, lock_recover, lsp_notify, observed_version, output_compaction, path_access,
+    task_model, tool_options, tool_trait, visible_subagent_window,
+};
+#[cfg(feature = "host")]
+pub(crate) use rightkit_agent_tool_spi::{
+    no_window, process_resource_authority, sandbox, shell_model, shell_options,
+};

@@ -2142,10 +2142,10 @@ async fn session_of(ctx: &ToolContext, id: &str) -> Result<Arc<BrowserSession>, 
         .cloned()
         .and_then(|session| session.downcast::<BrowserSession>().ok())
         .ok_or_else(|| {
-        ToolResult::error(format!(
-            "No open browser session '{id}'. Open one with browser_open, or it was closed."
-        ))
-    })
+            ToolResult::error(format!(
+                "No open browser session '{id}'. Open one with browser_open, or it was closed."
+            ))
+        })
 }
 
 /// True when this process runs as the Linux root user.

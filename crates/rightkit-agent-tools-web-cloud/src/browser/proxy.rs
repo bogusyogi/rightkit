@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// A loopback SOCKS5 proxy (RFC 1928, CONNECT only, no auth) that is the single
 /// resolver for one browser session. Each connection's name is resolved once,
 /// checked by the same navigation guard and trust policy the interceptor uses,

@@ -1,6 +1,5 @@
 use super::*;
 
-
 pub struct ListMcpToolsTool;
 
 #[async_trait::async_trait]

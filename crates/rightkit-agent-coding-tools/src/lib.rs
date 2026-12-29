@@ -25,34 +25,60 @@
 //!
 //! All tools implement [`tool_trait::Tool`] and are registered in [`registry::ToolRegistry`].
 
+#[cfg(feature = "host")]
+pub mod background_shell;
 #[cfg(feature = "code-mode")]
 pub mod code_mode;
+#[cfg(test)]
+mod cross_crate_tests;
 pub mod registry;
 #[cfg(feature = "host")]
 pub mod repl_tool;
 #[cfg(feature = "host")]
-pub mod background_shell;
-#[cfg(feature = "host")]
 pub mod shell;
-#[cfg(test)]
-mod cross_crate_tests;
 
-pub use rightkit_agent_tool_spi::{tool_trait, context, effect_receipt_store, deferred_resolution, async_inbox, lock_recover, observed_version, tool_options, output_compaction, cloud_endpoint, file_service, visible_subagent_window, path_access, task_model, cloud_config, browser_store, capability};
+pub use rightkit_agent_tool_spi::{
+    async_inbox, browser_store, capability, cloud_config, cloud_endpoint, context,
+    deferred_resolution, effect_receipt_store, file_service, lock_recover, observed_version,
+    output_compaction, path_access, task_model, tool_options, tool_trait, visible_subagent_window,
+};
+pub(crate) use rightkit_agent_tool_spi::{durable_write, host_names, http_client, lsp_notify};
 #[cfg(feature = "host")]
-pub use rightkit_agent_tool_spi::{sandbox, no_window, process_resource_authority, shell_options, shell_model};
-pub(crate) use rightkit_agent_tool_spi::{host_names, durable_write, http_client, lsp_notify};
-pub use rightkit_agent_tools_fs_exec::{read_file, edit_file, edit_helpers, apply_patch, write_file, multi_edit, undo_edit, exec, repository_root};
+pub use rightkit_agent_tool_spi::{
+    no_window, process_resource_authority, sandbox, shell_model, shell_options,
+};
+pub use rightkit_agent_tools_fs_exec::{
+    apply_patch, edit_file, edit_helpers, exec, multi_edit, read_file, repository_root, undo_edit,
+    write_file,
+};
 #[cfg(feature = "host")]
-pub use rightkit_agent_tools_fs_exec::{process_launch, managed_pty, check_runner, rich_parser_worker};
-pub use rightkit_agent_tools_vcs::{git_clone, git_diff, git_fetch, git_history_ops, git_lfs, git_lfs_batch_client, git_merge, git_read, git_write, github, workspace_checkpoint, search, list_files, view_image, file_version_guard};
+pub use rightkit_agent_tools_fs_exec::{
+    check_runner, managed_pty, process_launch, rich_parser_worker,
+};
+pub use rightkit_agent_tools_runtime_ext::{
+    advisor_tool, artifact_crud, ask_user, attach_verdict, brief_tool, computer_use, config_tool,
+    exit_plan_mode, finalize_artifact, handoff, image_generate, mcp_tools, notebook_tool,
+    research_report, send_message, sequential_thinking, skill_tool, sleep_tool, spawn_subagent,
+    synthetic_output_tool, task_tools, team_tools, time, todo_write, tool_search, tool_statement,
+    wasm_compute,
+};
+#[cfg(feature = "host")]
+pub use rightkit_agent_tools_runtime_ext::{
+    lsp_tool, media_tools, plugin_tool, schedule_cron_tool,
+};
+pub use rightkit_agent_tools_vcs::{
+    file_version_guard, git_clone, git_diff, git_fetch, git_history_ops, git_lfs,
+    git_lfs_batch_client, git_merge, git_read, git_write, github, list_files, search, view_image,
+    workspace_checkpoint,
+};
 #[cfg(feature = "host")]
 pub use rightkit_agent_tools_vcs::{worktree_pool, worktree_tools};
 #[cfg(feature = "host")]
 pub use rightkit_agent_tools_web_cloud::{browser, browser_consent};
-pub use rightkit_agent_tools_web_cloud::{browser_fetch, context7, cloudflare, flyio, cloud_workspace, dev_tunnel_proxy, tunnel, web_search, tinyfish, recursive_fetch_tool};
-pub use rightkit_agent_tools_runtime_ext::{advisor_tool, artifact_crud, ask_user, attach_verdict, brief_tool, computer_use, config_tool, exit_plan_mode, finalize_artifact, handoff, image_generate, mcp_tools, notebook_tool, research_report, send_message, sequential_thinking, skill_tool, sleep_tool, spawn_subagent, synthetic_output_tool, task_tools, team_tools, time, todo_write, tool_search, tool_statement, wasm_compute};
-#[cfg(feature = "host")]
-pub use rightkit_agent_tools_runtime_ext::{lsp_tool, media_tools, plugin_tool, schedule_cron_tool};
+pub use rightkit_agent_tools_web_cloud::{
+    browser_fetch, cloud_workspace, cloudflare, context7, dev_tunnel_proxy, flyio,
+    recursive_fetch_tool, tinyfish, tunnel, web_search,
+};
 
 pub use cloudflare::CloudflareConfig;
 pub use context::{
@@ -75,11 +101,11 @@ pub use registry::{
     tool_render_class, CapabilityDescriptor, MobileToolCapabilities, ModelToolInterface,
     ToolCapability, ToolRegistry, ToolRenderClass,
 };
+#[cfg(feature = "host")]
+pub use rightkit_sandbox::execution::ExecutionBackendRegistry;
 pub use spawn_subagent::{
     role_tool_profile, set_role_tool_profiles, set_spawn_subagent_returns_child_id,
     spawn_subagent_returns_child_id, RoleToolProfile,
 };
 pub use tool_trait::{Tool, ToolResult, WorkspaceMutation, WorkspaceMutationKind};
 pub use web_search::WebSearchConfig;
-#[cfg(feature = "host")]
-pub use rightkit_sandbox::execution::ExecutionBackendRegistry;

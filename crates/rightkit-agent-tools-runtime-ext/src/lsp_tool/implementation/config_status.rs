@@ -144,7 +144,11 @@ pub fn save_lsp_settings(workspace_root: &Path, change: &LspSettingsChange) -> R
     save_in(&store, workspace_root, change)
 }
 
-pub fn save_in(store: &Path, workspace_root: &Path, change: &LspSettingsChange) -> Result<(), String> {
+pub fn save_in(
+    store: &Path,
+    workspace_root: &Path,
+    change: &LspSettingsChange,
+) -> Result<(), String> {
     let mut approvals = TrustStore::try_load(store)
         .map_err(|error| format!("trust store {} is unreadable: {error}", store.display()))?;
     load_lsp_workspace_config(workspace_root)?;

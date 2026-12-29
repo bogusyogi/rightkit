@@ -1,4 +1,3 @@
-
 //! Guarded-save API for ENG-109 ("version-guarded in-app file editing").
 //!
 //! This is the etag-style save contract a client (the iOS in-app file

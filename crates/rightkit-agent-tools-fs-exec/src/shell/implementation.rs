@@ -44,4 +44,3 @@ pub fn set_anchor_children_to_parent(anchor: bool) -> bool {
 pub fn anchor_children_to_parent() -> bool {
     ANCHOR_CHILDREN_TO_PARENT.get().copied().unwrap_or(false)
 }
-
