@@ -800,10 +800,6 @@ pub enum PdfOcrBackgroundProof {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-// Boxing the larger variant's fields would change this frozen wire type's construction/matching
-// ergonomics for every consumer across dispatches — not worth it for a lint on a command list
-// that is never long-lived or copied in bulk.
-#[allow(clippy::large_enum_variant)]
 pub enum PdfEditCommand {
     ReplaceSourceText {
         id: String,

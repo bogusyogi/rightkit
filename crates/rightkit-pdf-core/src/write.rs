@@ -203,6 +203,17 @@ struct Placed {
     icc: Option<usize>,
 }
 
+/// One run of text for [`Document::draw_text`].
+#[cfg(feature = "fonts")]
+#[derive(Clone, Copy, Debug)]
+pub struct TextLine<'a> {
+    pub size_pt: f64,
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub rgb: Option<[f64; 3]>,
+    pub text: &'a str,
+}
+
 struct FontEntry {
     bytes: Vec<u8>,
     face_index: u32,
@@ -596,17 +607,19 @@ impl Document {
     /// black). One call is one run: no wrapping, shaping or kerning. Every character needs a
     /// glyph in the font ([`WriteError::MissingGlyph`] otherwise, nothing is drawn).
     #[cfg(feature = "fonts")]
-    #[allow(clippy::too_many_arguments)]
     pub fn draw_text(
         &mut self,
         page: PageId,
         font: FontId,
-        size_pt: f64,
-        x_pt: f64,
-        y_pt: f64,
-        rgb: Option<[f64; 3]>,
-        text: &str,
+        line: TextLine<'_>,
     ) -> Result<(), WriteError> {
+        let TextLine {
+            size_pt,
+            x_pt,
+            y_pt,
+            rgb,
+            text,
+        } = line;
         let in_range = |v: f64| v.is_finite() && v.abs() <= 1.0e6;
         if !(size_pt.is_finite() && size_pt > 0.0 && size_pt <= 10_000.0)
             || !in_range(x_pt)
@@ -1023,22 +1036,22 @@ mod tests {
             let f = doc.add_font(font(), 0).unwrap();
             let page = doc.add_page(200.0, 200.0).unwrap();
             assert_eq!(
-                doc.draw_text(page, f, 12.0, 10.0, 10.0, None, "AZ")
+                doc.draw_text(page, f, TextLine { size_pt: 12.0, x_pt: 10.0, y_pt: 10.0, rgb: None, text: "AZ" })
                     .unwrap_err(),
                 WriteError::MissingGlyph('Z')
             );
             assert_eq!(
-                doc.draw_text(page, f, 0.0, 10.0, 10.0, None, "A")
+                doc.draw_text(page, f, TextLine { size_pt: 0.0, x_pt: 10.0, y_pt: 10.0, rgb: None, text: "A" })
                     .unwrap_err(),
                 WriteError::InvalidTextParams
             );
             assert_eq!(
-                doc.draw_text(page, f, 12.0, f64::NAN, 10.0, None, "A")
+                doc.draw_text(page, f, TextLine { size_pt: 12.0, x_pt: f64::NAN, y_pt: 10.0, rgb: None, text: "A" })
                     .unwrap_err(),
                 WriteError::InvalidTextParams
             );
             assert_eq!(
-                doc.draw_text(page, f, 12.0, 1.0, 1.0, Some([2.0, 0.0, 0.0]), "A")
+                doc.draw_text(page, f, TextLine { size_pt: 12.0, x_pt: 1.0, y_pt: 1.0, rgb: Some([2.0, 0.0, 0.0]), text: "A" })
                     .unwrap_err(),
                 WriteError::InvalidTextParams
             );
@@ -1065,9 +1078,9 @@ mod tests {
             let f = doc.add_font(font(), 0).unwrap();
             let p1 = doc.add_page(200.0, 200.0).unwrap();
             let p2 = doc.add_page(200.0, 200.0).unwrap();
-            doc.draw_text(p1, f, 12.0, 10.0, 20.5, Some([1.0, 0.0, 0.0]), "ABA")
+            doc.draw_text(p1, f, TextLine { size_pt: 12.0, x_pt: 10.0, y_pt: 20.5, rgb: Some([1.0, 0.0, 0.0]), text: "ABA" })
                 .unwrap();
-            doc.draw_text(p2, f, 8.0, 5.0, 5.0, None, "C").unwrap();
+            doc.draw_text(p2, f, TextLine { size_pt: 8.0, x_pt: 5.0, y_pt: 5.0, rgb: None, text: "C" }).unwrap();
             let bytes = doc.finish();
             let text = String::from_utf8_lossy(&bytes).into_owned();
             // First-appearance CIDs over "ABA" + "C": A=1, B=2, C=3.
@@ -1103,7 +1116,7 @@ mod tests {
                 let page = doc
                     .add_jpeg_page(100.0, 100.0, jpeg(4, 4, 3), None)
                     .unwrap();
-                doc.draw_text(page, f, 10.0, 1.0, 2.0, None, "AB").unwrap();
+                doc.draw_text(page, f, TextLine { size_pt: 10.0, x_pt: 1.0, y_pt: 2.0, rgb: None, text: "AB" }).unwrap();
                 doc.finish()
             };
             let bytes = build();

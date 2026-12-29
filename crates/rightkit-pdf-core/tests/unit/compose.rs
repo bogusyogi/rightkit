@@ -2172,13 +2172,15 @@ fn finding7_every_blocker_is_refused_before_strategy_selection() {
         let store = crate::save::PdfSaveTokenStore::default();
         crate::save::stage_prepared_save_against_base(
             &store,
-            "/doc.pdf",
-            &sha,
-            &sha,
-            &source,
-            candidate.bytes,
-            candidate.affected_pages,
-            crate::save::expected_text_checks(std::slice::from_ref(&command)),
+            crate::save::ComposedCandidate {
+                source_path: "/doc.pdf",
+                expected_source_sha256: &sha,
+                actual_source_sha256: &sha,
+                base_bytes: &source,
+                candidate_bytes: candidate.bytes,
+                affected_pages: candidate.affected_pages,
+                expected_text: crate::save::expected_text_checks(std::slice::from_ref(&command)),
+            },
         )
         .expect("an Add Text hides nothing the page resolved");
     }
