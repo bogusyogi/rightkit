@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rightkit_sync::transcripts::{LegacyFiles, TranscriptSyncProfile};
-use rightkit_sync::Ledger;
+use rightkit_sync_core::Ledger;
+use rightkit_sync_transcripts::transcripts::{LegacyFiles, TranscriptSyncProfile};
 use serde_json::{json, Value};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -55,7 +55,7 @@ impl Files {
     fn migrate(
         &self,
         scope: Option<&str>,
-    ) -> Result<Option<rightkit_sync::transcripts::MigrationReport>, String> {
+    ) -> Result<Option<rightkit_sync_transcripts::transcripts::MigrationReport>, String> {
         TranscriptSyncProfile::default().migrate_legacy_once(
             &self.legacy,
             scope,

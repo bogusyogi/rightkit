@@ -1,0 +1,37 @@
+[package]
+name = "rightkit-sync-transcripts"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Transcript records, migration, recovery and the transcript sync host of rightkit-sync."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["sync", "cloudkit", "tombstone", "offline"]
+categories = ["data-structures"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+# Desktop transcript host: consent/account authority, guarded ledger & event-driven scheduler.
+transcript-host = ["rightkit-sync-core/helper", "rightkit-sync-core/process-usage", "dep:rightkit-child-process", "dep:tokio"]
+# Maps transcript-library history stores into the transcript host.
+transcript-history = ["transcript-host", "dep:rightkit-transcript-library"]
+# The recovery ledger of an encrypted history, joined to rightkit-db's encrypted lifecycle. The host
+# picks the SQLCipher provider on rightkit-db itself.
+history-recovery = ["dep:rightkit-db", "rightkit-db/encrypted-lifecycle"]
+
+[dependencies]
+rightkit-sync-core = { version = "0.1.0", path = "../rightkit-sync-core", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { workspace = true, optional = true }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", optional = true }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-db = { version = "0.5.11", path = "../rightkit-db", default-features = false, optional = true }
+rightkit-transcript-library = { version = "0.1.11", path = "../rightkit-transcript-library", optional = true }
+
+# One Cargo workspace and lock per crate (rightkit#1285).
+
+[dev-dependencies]
+# The host picks the SQLCipher provider. The crate's own tests link one, so `history-recovery` builds on its own.
+rightkit-db = { version = "0.5.11", path = "../rightkit-db", default-features = false, features = ["sqlcipher-libtomcrypt"] }

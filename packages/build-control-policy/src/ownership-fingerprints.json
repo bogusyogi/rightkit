@@ -5355,9 +5355,31 @@
       ]
     },
     {
+      "package": "rightkit-sync-core",
+      "capability": "cloud-sync-engine",
+      "summary": "Engine, ledger, adapter traits and helper-process backend behind rightkit-sync; apps depend on rightkit-sync.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-sync-keys",
       "capability": "sync-key-management",
       "summary": "End-to-end sync key management: account data key, versioned rotation, per-zone key derivation, OS credential storage and device-approval key transfer (X25519, short code, AEAD); declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-sync-transcripts",
+      "capability": "transcript-sync",
+      "summary": "Transcript records, migration, recovery and transcript sync host behind rightkit-sync; apps depend on rightkit-sync.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
