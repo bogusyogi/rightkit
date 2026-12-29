@@ -121,7 +121,11 @@ pub(crate) fn proxied_fetch_command(
     for name in PROXY_VARIABLES {
         child.env_remove(name);
     }
-    child.arg("--proxy").arg(proxy.url()).args(args);
+    // No configuration file of the host or the working directory adds to these arguments.
+    child
+        .args(["--ignore-config", "--proxy"])
+        .arg(proxy.url())
+        .args(args);
     Ok(command)
 }
 
@@ -160,7 +164,15 @@ mod tests {
         .expect("command");
         let child = command.command_mut();
         let args: Vec<_> = child.get_args().map(|a| a.to_string_lossy()).collect();
-        assert_eq!(args, ["--proxy", &proxy.url(), "https://example.com/v"]);
+        assert_eq!(
+            args,
+            [
+                "--ignore-config",
+                "--proxy",
+                &proxy.url(),
+                "https://example.com/v"
+            ]
+        );
         assert!(child
             .get_envs()
             .any(|(name, value)| name.eq_ignore_ascii_case("NO_PROXY") && value.is_none()));

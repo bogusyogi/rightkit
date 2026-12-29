@@ -564,6 +564,15 @@ mod tests {
     }
 
     #[test]
+    fn a_bracketed_ipv6_host_without_a_port_takes_only_the_default() {
+        // The last group reads like a port and is part of the address.
+        let host = "2606:4700::443".to_string();
+        assert_eq!(endpoint("[2606:4700::443]", Some(80)), Some((host.clone(), 80)));
+        assert_eq!(endpoint("[2606:4700::443]", None), None);
+        assert_eq!(endpoint("[2606:4700::443]:8443", None), Some((host, 8443)));
+    }
+
+    #[test]
     fn only_web_urls_reach_the_tool() {
         assert!(require_web_url("HTTPS://example.com/x").is_ok());
         for url in ["file:///etc/hosts", "ftp://example.com/", "-U", "example.com"] {

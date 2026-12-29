@@ -162,6 +162,17 @@ mod package_tests {
 
     // rk-test: contract
     #[test]
+    fn a_local_file_is_read_no_further_than_the_limit() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let path = scratch.path().join("package");
+        std::fs::write(&path, [0u8; 9]).expect("write");
+        assert_eq!(read_file_bounded(&path, 9, "package").expect("read").len(), 9);
+        let error = read_file_bounded(&path, 8, "package").expect_err("refused");
+        assert!(error.contains("over the size limit"), "{error}");
+    }
+
+    // rk-test: contract
+    #[test]
     fn a_link_entry_is_refused() {
         for kind in [tar::EntryType::Symlink, tar::EntryType::Link] {
             let bytes = package(|b| {

@@ -305,11 +305,13 @@ fn clean_trackers(raw: &[Value], max: usize) -> Vec<String> {
         .collect()
 }
 
-/// The host and port a tracker URL names, or `None` when it is not a plain public-web address.
+/// The host and port a tracker URL names, or `None` when it is not a plain `udp://` tracker on a
+/// public-web address. HTTP(S) trackers are refused: the torrent library requests them with its
+/// own client, which follows redirects and takes no address policy.
 /// The authority is limited to ASCII names, dotted quads and bracketed IPv6, so the torrent
 /// library's URL reader and this one name the same host, and no user info is carried.
 fn tracker_endpoint(tracker: &str) -> Option<(String, u16)> {
-    let (scheme, rest) = tracker.split_once("://")?;
+    let rest = tracker.strip_prefix("udp://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     if tracker.contains('\\')
         || !authority
@@ -318,18 +320,13 @@ fn tracker_endpoint(tracker: &str) -> Option<(String, u16)> {
     {
         return None;
     }
-    let guarded = match scheme {
-        // The URL guards read web schemes; a udp tracker always writes its port.
-        "udp" => {
-            let (_, port) = authority.rsplit_once(':')?;
-            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            format!("http://{authority}")
-        }
-        "http" | "https" => format!("{scheme}://{authority}"),
-        _ => return None,
-    };
+    // The port is always written; a bracketed IPv6 host without one ends in `]`.
+    let (_, port) = authority.rsplit_once(':')?;
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // The URL guards read web schemes.
+    let guarded = format!("http://{authority}");
     ensure_public_http_url(&guarded).ok()?;
     let target = parse_url_target(&guarded).ok()?;
     let mapped = target
@@ -681,16 +678,21 @@ mod tests {
             "tracker.example%2f",
         ];
         let mut trackers = Vec::new();
-        for scheme in ["http", "https", "udp"] {
-            for host in refused_hosts {
-                trackers.push(format!("{scheme}://{host}:80/announce"));
-            }
+        for host in refused_hosts {
+            trackers.push(format!("udp://{host}:80/announce"));
         }
-        trackers.push("udp://tracker.example/announce".to_owned());
-        let public = [
-            "udp://tracker.example:80/announce",
+        let refused = [
+            "udp://tracker.example/announce",
+            "udp://[2606:4700::80]/announce",
+            // A public host can answer an HTTP tracker request with a redirect to anywhere.
             "http://tracker.example/announce",
             "https://93.184.216.34:443/announce",
+        ];
+        trackers.extend(refused.map(str::to_owned));
+        let public = [
+            "udp://tracker.example:80/announce",
+            "udp://93.184.216.34:6969",
+            "udp://[2606:4700::1111]:6969/announce",
         ];
         trackers.extend(public.map(str::to_owned));
         assert_eq!(public_trackers(trackers, offline_policy()).await, public);

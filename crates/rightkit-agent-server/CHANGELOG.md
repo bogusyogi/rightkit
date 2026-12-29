@@ -2,7 +2,7 @@
 
 ## 0.6.2
 
-- Plugin packages are unpacked under resource limits: 64 MiB compressed, 4096 entries, 32 MiB per file and 64 MiB in total. Only regular files and directories are accepted, and a refused package leaves nothing behind.
+- Plugin packages are unpacked under resource limits: 64 MiB compressed, 4096 entries, 32 MiB per file and 64 MiB in total. Only regular files and directories are accepted, and a refused package leaves nothing behind. A `file://` URL is read no further than 64 MiB.
 
 ## 0.6.1
 

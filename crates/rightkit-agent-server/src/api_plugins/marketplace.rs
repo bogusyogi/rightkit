@@ -143,6 +143,20 @@ pub(crate) fn verify_marketplace_entry_signature(
         })
 }
 
+/// The whole file, refused once it passes `max` bytes; never more than that is read.
+fn read_file_bounded(path: &std::path::Path, max: usize, label: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > max {
+        return Err(format!("{label} is over the size limit"));
+    }
+    Ok(bytes)
+}
+
 pub(crate) async fn fetch_marketplace_url_bytes(
     url: &str,
     allow_file_urls: bool,
@@ -162,7 +176,7 @@ pub(crate) async fn fetch_marketplace_url_bytes(
             } else {
                 path
             };
-        return std::fs::read(PathBuf::from(path)).map_err(|e| e.to_string());
+        return read_file_bounded(&PathBuf::from(path), MAX_PLUGIN_PACKAGE_BYTES, label);
     }
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         return Err(format!("{label} URL must be http(s)"));
