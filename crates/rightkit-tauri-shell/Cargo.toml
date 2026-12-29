@@ -231,6 +231,15 @@ path = "tests/support/shell_engine_fixture.rs"
 harness = false
 
 # Builds a Wry app and sets the proxy environment, so it owns the main thread.
+# The hidden-session fact is process-wide: each of these needs a process of its own.
+[[test]]
+name = "unset_owner_reveal"
+path = "tests/own/unset_owner_reveal.rs"
+
+[[test]]
+name = "unset_owner_single_instance"
+path = "tests/own/unset_owner_single_instance.rs"
+
 [[test]]
 name = "update_transport_tls"
 path = "tests/own/update_transport_tls.rs"
