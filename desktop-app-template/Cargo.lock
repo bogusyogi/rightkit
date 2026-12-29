@@ -196,6 +196,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-tungstenite"
+version = "0.32.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8acc405d38be14342132609f06f02acaf825ddccfe76c4824a69281e0458ebd4"
+dependencies = [
+ "atomic-waker",
+ "futures-core",
+ "futures-io",
+ "futures-task",
+ "futures-util",
+ "log",
+ "pin-project-lite",
+ "tokio",
+ "tungstenite 0.28.0",
+]
+
+[[package]]
+name = "async-tungstenite"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6ab5b7664abf9ccae07576888c72bc93750c7090c1ff4ffee9317cc05d11618"
+dependencies = [
+ "atomic-waker",
+ "futures-core",
+ "futures-io",
+ "futures-task",
+ "log",
+ "pin-project-lite",
+ "tokio",
+ "tungstenite 0.30.0",
+]
+
+[[package]]
 name = "atk"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -235,6 +268,12 @@ name = "base64"
 version = "0.21.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567"
+
+[[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64"
@@ -506,6 +545,81 @@ name = "cfg_aliases"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+
+[[package]]
+name = "chacha20"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "rand_core 0.10.1",
+]
+
+[[package]]
+name = "chromiumoxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26ed067eb6c1f660bdb87c05efb964421d2ca262bae0296cdfe38cf0cd949a3e"
+dependencies = [
+ "async-tungstenite 0.32.1",
+ "base64 0.22.1",
+ "chromiumoxide_cdp",
+ "chromiumoxide_types",
+ "dunce",
+ "fnv",
+ "futures",
+ "futures-timer",
+ "pin-project-lite",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "which",
+ "windows-registry",
+]
+
+[[package]]
+name = "chromiumoxide_cdp"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68a6a03a7ebac4ea85308f285d6959a3e6b2ce32a0c9465dc7a7b1db0144eec7"
+dependencies = [
+ "chromiumoxide_pdl",
+ "chromiumoxide_types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chromiumoxide_pdl"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c602dea92337bc4d824668d78c5b79c3b4ddb29b40dd7218282bbe8fd3fc2091"
+dependencies = [
+ "chromiumoxide_types",
+ "either",
+ "heck",
+ "once_cell",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "serde_json",
+]
+
+[[package]]
+name = "chromiumoxide_types"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "678d5146e74f16fc4a41978b275af572cd913de1f10270d2b93b6c276bc57d80"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "cipher"
@@ -784,6 +898,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "data-encoding"
+version = "2.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92"
+
+[[package]]
 name = "dbus"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -978,10 +1098,16 @@ checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
  "curve25519-dalek",
  "ed25519",
- "sha2 0.11.1",
+ "sha2",
  "subtle",
  "zeroize",
 ]
+
+[[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embed-resource"
@@ -1195,12 +1321,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "futures"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "futures-executor",
+ "futures-io",
+ "futures-sink",
+ "futures-task",
+ "futures-util",
+]
+
+[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
 dependencies = [
  "futures-core",
+ "futures-sink",
 ]
 
 [[package]]
@@ -1263,11 +1405,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
 
 [[package]]
+name = "futures-timer"
+version = "3.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
+
+[[package]]
 name = "futures-util"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
+ "futures-channel",
  "futures-core",
  "futures-io",
  "futures-macro",
@@ -1430,6 +1579,7 @@ dependencies = [
  "js-sys",
  "libc",
  "r-efi 6.0.0",
+ "rand_core 0.10.1",
  "wasm-bindgen",
 ]
 
@@ -2944,6 +3094,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
+name = "ppv-lite86"
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
+dependencies = [
+ "zerocopy",
+]
+
+[[package]]
 name = "precomputed-hash"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3002,6 +3161,52 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "rand"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
+dependencies = [
+ "rand_chacha",
+ "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand"
+version = "0.10.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
+dependencies = [
+ "chacha20",
+ "getrandom 0.4.3",
+ "rand_core 0.10.1",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
+dependencies = [
+ "ppv-lite86",
+ "rand_core 0.9.5",
+]
+
+[[package]]
+name = "rand_core"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
+dependencies = [
+ "getrandom 0.3.4",
+]
+
+[[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "raw-window-handle"
@@ -3101,9 +3306,9 @@ name = "rightapp"
 version = "0.1.0"
 dependencies = [
  "rightapp-protocol",
+ "rightkit-agent-tools",
  "rightkit-app-settings",
  "rightkit-child-process",
- "rightkit-control",
  "rightkit-crash",
  "rightkit-credentials",
  "rightkit-daemon",
@@ -3113,6 +3318,7 @@ dependencies = [
  "rightkit-job-queue",
  "rightkit-license",
  "rightkit-logs",
+ "rightkit-roots",
  "rightkit-tauri-shell",
  "serde_json",
  "tauri",
@@ -3120,6 +3326,22 @@ dependencies = [
  "tauri-plugin-os",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+]
+
+[[package]]
+name = "rightapp-dev"
+version = "0.1.0"
+dependencies = [
+ "rightapp",
+ "rightapp-engine",
+ "rightapp-protocol",
+ "rightkit-credentials",
+ "rightkit-fs",
+ "rightkit-instance",
+ "rightkit-qa-host",
+ "rightkit-roots",
+ "serde_json",
+ "tauri",
 ]
 
 [[package]]
@@ -3139,23 +3361,29 @@ dependencies = [
 name = "rightapp-protocol"
 version = "0.1.0"
 dependencies = [
- "rightkit-daemon",
  "rightkit-fs",
  "rightkit-job-queue",
+ "rightkit-roots",
 ]
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.4"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d04a6c5361417b26f196c6b14de4bbf3f65630321c2852f7207ca70e8108ab3b"
+checksum = "96bf8098618d65d8ff0dcfc9329cb26900e9e38ebbe3fd7ea3c5bd7b332d4e6b"
 dependencies = [
+ "getrandom 0.4.3",
  "object",
+ "rightkit-automation",
+ "rightkit-browser",
+ "rightkit-child-process",
  "rightkit-daemon",
  "rightkit-fs",
  "rightkit-logs",
+ "rightkit-speech-client",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3172,10 +3400,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.8"
+version = "0.7.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61d8570e6940a879cd48747c8184b402e1cb63c02692270731acd5d6c27b89e6"
+checksum = "9b9199a6bb2c2c1c8ff8f7bb910b2f4b5aee8da26867d356eb1b0681fa5358c6"
 dependencies = [
+ "rightkit-wait",
+ "serde_json",
+ "url",
  "windows 0.62.2",
 ]
 
@@ -3191,10 +3422,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-child-process"
-version = "0.5.17"
+name = "rightkit-browser"
+version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c4a7765bb745c8805c9a7912e8e79af04f9c6822119cd0886b1510504b288fd"
+checksum = "8f09a29a76275d289c4653bd08a898045b988014a7d2fbbacb5465bff68e31fc"
+dependencies = [
+ "async-tungstenite 0.35.0",
+ "chromiumoxide",
+ "futures",
+ "getrandom 0.4.3",
+ "libc",
+ "rightkit-child-process",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "rightkit-child-process"
+version = "0.5.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3705f3db93e33881b0892058932463676c665da4eb8e3444aeca92d831c92699"
 dependencies = [
  "libc",
  "windows 0.62.2",
@@ -3211,29 +3464,6 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "windows 0.62.2",
-]
-
-[[package]]
-name = "rightkit-control"
-version = "0.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5273deb4acb15f1f7a613ae1c7e84ea07a6dfc76404608014672cc3b33632380"
-dependencies = [
- "libc",
- "rightkit-agent-tools",
- "rightkit-automation",
- "rightkit-daemon",
- "rightkit-fs",
- "rightkit-roots",
- "ring",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "webview2-com",
- "windows 0.61.3",
- "windows 0.62.2",
- "windows-registry",
 ]
 
 [[package]]
@@ -3300,9 +3530,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.11"
+version = "0.5.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e351e9cbc2a5e12d218f478885c9cb92345ed521d30bba7e72fe467570ed1956"
+checksum = "39f97fdcfec177ad6c15247a3883a4ffa898457898dc1f041f2853bf7816f55c"
 dependencies = [
  "libc",
  "rightkit-fs",
@@ -3335,14 +3565,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.3"
+version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0371c26396e93b4f4ff605864f3b76fb0d5a9873f2b17e37a84e30e137cad92f"
+checksum = "b9ad2021c047386de7e44056e5951499bb06d5e5971d05adf6ab5298885b4a55"
 dependencies = [
  "libc",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2",
  "thiserror 2.0.21",
  "zeroize",
 ]
@@ -3404,9 +3634,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.5"
+version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "272fe94f613d65cb3b739de89ce955db63060e32397cf6c06106dfdee2304b41"
+checksum = "d3bff7d294bdeeab42f2b5277627fb428b570a8d88fc5ea367f984c03e5551d2"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -3447,14 +3677,55 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-roots"
-version = "0.3.0"
+name = "rightkit-qa-host"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d945d18e039c15ca4d2825746ebc4ab943b3ae0686cc735ab9192ddcfe6b7629"
+checksum = "70181ba0286b5fd060a85a2388ed127ca5d83284b55abc1a20106298ca61adcc"
+dependencies = [
+ "blake3",
+ "cairo-rs",
+ "gdk-sys",
+ "gtk",
+ "gtk-sys",
+ "javascriptcore-rs-sys",
+ "libc",
+ "rightkit-agent-tools",
+ "rightkit-automation",
+ "rightkit-child-process",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-roots",
+ "serde",
+ "serde_json",
+ "tauri",
+ "webkit2gtk",
+ "webkit2gtk-sys",
+ "webview2-com",
+ "windows 0.61.3",
+ "windows 0.62.2",
+ "windows-registry",
+]
+
+[[package]]
+name = "rightkit-roots"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff27e009244ffc5a81830925d3ee761facbf1176f9f3edf6a62dc4e85b9fbdab"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
  "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-sandbox"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c99bf73e75fb040afa50e7884cd8a5cf2aaec581ccc523d1df80435120e6e559"
+dependencies = [
+ "libc",
+ "rightkit-child-process",
  "windows 0.62.2",
 ]
 
@@ -3475,6 +3746,20 @@ name = "rightkit-signal"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a89cb7e26cf1873849ee7bd672f2b04fa8dfea016d29255f8da00851cb9d7841"
+
+[[package]]
+name = "rightkit-speech-client"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "caf60af07abd6f5788ea71b8bc6612d974638460664362aa7f28ef68b4d0cf61"
+dependencies = [
+ "rightkit-daemon",
+ "rightkit-sidecar",
+ "rightkit-transcript",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rightkit-tauri-shell"
@@ -3502,7 +3787,7 @@ dependencies = [
  "rightkit-signal",
  "serde",
  "serde_json",
- "sha2 0.11.1",
+ "sha2",
  "tauri",
  "webview2-com",
  "windows 0.62.2",
@@ -3514,6 +3799,23 @@ name = "rightkit-time"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "30bc76b9f97ae232a4c752e4fd4bb4f44aef3e31030734990d4b537f6f14e11d"
+
+[[package]]
+name = "rightkit-transcript"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2895c23b93b91f9e9c621c520af85ebd0419a8c9b5de9790822c376236eac5f8"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rightkit-wait"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac1e145b03f33a21ba8bae53480c4af9d44e27fee0aa6fe67f743c72aa68d30d"
 
 [[package]]
 name = "ring"
@@ -3717,7 +4019,7 @@ dependencies = [
  "num",
  "once_cell",
  "serde",
- "sha2 0.11.1",
+ "sha2",
  "zbus 5.19.1",
 ]
 
@@ -3911,14 +4213,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "sha2"
-version = "0.10.9"
+name = "sha1"
+version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "digest 0.10.7",
+]
+
+[[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -4345,7 +4658,7 @@ dependencies = [
  "quote",
  "semver",
  "serde_json",
- "sha2 0.11.1",
+ "sha2",
  "syn 2.0.119",
  "tauri-utils",
  "thiserror 2.0.21",
@@ -4665,9 +4978,23 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
+ "parking_lot",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
+ "tokio-macros",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tokio-macros"
+version = "2.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -4848,6 +5175,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "tungstenite"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8628dcc84e5a09eb3d8423d6cb682965dea9133204e8fb3efee74c2a0c259442"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.5",
+ "sha1 0.10.7",
+ "thiserror 2.0.21",
+ "utf-8",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.10.5",
+ "sha1 0.11.0",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4947,6 +5307,12 @@ dependencies = [
  "serde",
  "url",
 ]
+
+[[package]]
+name = "utf-8"
+version = "0.7.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
 
 [[package]]
 name = "utf8-zero"
@@ -5239,6 +5605,15 @@ dependencies = [
  "thiserror 2.0.21",
  "windows 0.62.2",
  "windows-core 0.62.2",
+]
+
+[[package]]
+name = "which"
+version = "8.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02dcfab1bfc27ac683a5d3575510a6790986484b7ff56ccfc0aece0ec490f7db"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -5730,7 +6105,7 @@ dependencies = [
  "objc2-web-kit",
  "percent-encoding",
  "raw-window-handle",
- "sha2 0.11.1",
+ "sha2",
  "soup3",
  "tao-macros",
  "thiserror 2.0.21",
@@ -5917,6 +6292,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "zerocopy"
+version = "0.8.66"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
+dependencies = [
+ "zerocopy-derive",
+]
+
+[[package]]
+name = "zerocopy-derive"
+version = "0.8.66"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

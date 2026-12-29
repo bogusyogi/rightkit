@@ -154,6 +154,65 @@ pub(crate) fn discard_if_superseded(
     }
 }
 
+#[cfg(target_os = "windows")]
+fn restore_command_target(target: &rightkit_transcript_library::delivery::TargetSnapshot) -> bool {
+    #[cfg(test)]
+    if let Some(restored) = command_effects_probe::restore(target) {
+        return restored;
+    }
+    crate::delivery::restore_and_verify(target).is_ok()
+}
+
+fn dispatch_standalone_command(
+    action: &rightkit_voice_commands::command::CommandAction,
+    last_text: Option<&str>,
+) -> crate::command_dispatch::DispatchResult {
+    #[cfg(all(test, target_os = "windows"))]
+    if let Some(result) = command_effects_probe::dispatch() {
+        return result;
+    }
+    crate::command_dispatch::dispatch_with_last_text(action, last_text)
+}
+
+/// Stands in for the two OS effects of a standalone command on the test's own thread, and records
+/// their order. Inactive, and both effects real, until a test arms it.
+#[cfg(all(test, target_os = "windows"))]
+mod command_effects_probe {
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    pub(super) struct Probe {
+        pub(super) restore_fails: bool,
+        pub(super) calls: Vec<String>,
+    }
+
+    thread_local! {
+        pub(super) static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn restore(
+        target: &rightkit_transcript_library::delivery::TargetSnapshot,
+    ) -> Option<bool> {
+        PROBE.with_borrow_mut(|probe| {
+            let probe = probe.as_mut()?;
+            probe
+                .calls
+                .push(format!("restore {:?}", target.window_handle));
+            Some(!probe.restore_fails)
+        })
+    }
+
+    pub(super) fn dispatch() -> Option<crate::command_dispatch::DispatchResult> {
+        PROBE.with_borrow_mut(|probe| {
+            probe.as_mut()?.calls.push("dispatch".to_string());
+            Some(Ok(crate::command_dispatch::DispatchOutcome::new(
+                "key_sequence",
+                "probe",
+            )))
+        })
+    }
+}
+
 /// Final ASR text is the sole transform-routing authority. A trailing
 /// `prompt` or `summarize` selects its layer and is removed in the same
 /// operation; token timing, pauses, VAD, and KWS never participate.
@@ -713,9 +772,23 @@ pub(crate) fn finalize_phase2_process(
     }
     if let Some(action) = classified_action {
         let last_text = last_delivery_text.as_deref();
-        // A Cancel or a new Start that raced ahead of classification must stop
-        // this command short of actually dispatching — the next step is the
-        // OS-visible one. Delivery never restores or redirects focus.
+        // Windows command chords and keystrokes go to the foreground window: restore the one
+        // captured at recording start first, so "undo" or "copy" lands in the user's app. A
+        // failed restore still dispatches, as in October. Dictation delivery never restores.
+        #[cfg(target_os = "windows")]
+        {
+            let target = {
+                let f = focus.lock();
+                f.recording_start_target()
+                    .or_else(|| f.captured_target())
+                    .or_else(|| f.current_target())
+            };
+            if let Some(target) = target {
+                let _ = restore_command_target(&target);
+            }
+        }
+        // A Cancel or a new Start that raced ahead of classification/focus-restore above must
+        // stop this command short of actually dispatching — the next step is the OS-visible one.
         if discard_if_superseded(is_current, &session_id, "before_standalone_dispatch") {
             return Ok(FinalizeCommit::discard());
         }
@@ -763,7 +836,7 @@ pub(crate) fn finalize_phase2_process(
                 },
             ));
         }
-        match crate::command_dispatch::dispatch_with_last_text(&action, last_text) {
+        match dispatch_standalone_command(&action, last_text) {
             Ok(outcome) => {
                 tracing::info!(
                     action = outcome.action,
@@ -1221,6 +1294,62 @@ mod tests {
         assert!(!selected_text_matches_live(Some("value"), Some("  ")));
         assert!(!selected_text_matches_live(None, Some("value")));
         assert!(!selected_text_matches_live(Some("value"), None));
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod standalone_command_focus_tests {
+    use super::command_effects_probe::{Probe, PROBE};
+    use super::*;
+
+    /// Drives a standalone "undo" through the production finalize entry point and returns the OS
+    /// effects it asked for, in order.
+    fn finalize_undo(restore_fails: bool) -> (Vec<String>, FinalizeOutcome) {
+        crate::test_support::data_root();
+        let mut engine = EngineRuntime::new(std::path::PathBuf::from("."));
+        let mut target = rightkit_transcript_library::delivery::TargetSnapshot::empty();
+        target.window_handle = Some(4242);
+        engine.begin_recording("s1", Some(target), None).unwrap();
+        let runtime = Arc::new(Mutex::new(engine));
+        PROBE.set(Some(Probe {
+            restore_fails,
+            calls: Vec::new(),
+        }));
+        let outcome = finalize_unlocked_typed(
+            &runtime,
+            "s1",
+            Ok(crate::worker::FinalTranscript {
+                text: "undo".to_string(),
+                tokens: Vec::new(),
+                stop_evidence: crate::worker::StopEvidence::Manual,
+                addressed: false,
+            }),
+            None,
+            Some(false),
+            Some(
+                rightkit_voice_commands::command::CommandAction::KeySequence {
+                    chords: vec!["ctrl+z".to_string()],
+                    description: None,
+                },
+            ),
+        )
+        .unwrap();
+        let calls = PROBE.take().map(|probe| probe.calls).unwrap_or_default();
+        (calls, outcome)
+    }
+
+    #[test]
+    fn a_standalone_command_restores_the_recording_start_window_before_dispatch() {
+        let (calls, outcome) = finalize_undo(false);
+        assert_eq!(calls, ["restore Some(4242)", "dispatch"]);
+        assert!(matches!(outcome, FinalizeOutcome::CommandDispatched { .. }));
+    }
+
+    #[test]
+    fn a_failed_restore_still_dispatches_the_standalone_command() {
+        let (calls, outcome) = finalize_undo(true);
+        assert_eq!(calls, ["restore Some(4242)", "dispatch"]);
+        assert!(matches!(outcome, FinalizeOutcome::CommandDispatched { .. }));
     }
 }
 

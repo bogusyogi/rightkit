@@ -119,11 +119,11 @@ try {
     assert.equal(installed.sideEffects, false);
     assert.match(installed.engines.node, /^>=26\./);
     for (const field of ['optionalDependencies', 'peerDependencies']) assert.equal(installed[field], undefined);
-    assert.deepEqual(Object.keys(installed.dependencies).sort(), ['@rightkit/ci', 'smol-toml']);
+    assert.deepEqual(Object.keys(installed.dependencies).sort(), ['smol-toml']);
     assert.equal(installed.dependencies['smol-toml'], '1.9.1');
     assert.ok(readFileSync(binPath, 'utf8').startsWith('#!/usr/bin/env node'));
 
-    // The two runtime dependencies are the reviewed closure, and the package under test uses those very copies.
+    // The one runtime dependency is the reviewed closure, and the package under test uses that very copy.
     const consumerManifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
     const packageDirOf = (url, name) => {
       let dir = path.dirname(realpathSync(fileURLToPath(url)));
@@ -136,7 +136,7 @@ try {
       }
     };
     const closureCopies = {};
-    for (const [name, specifier] of [['@rightkit/ci', '@rightkit/ci/drift.mjs'], ['smol-toml', 'smol-toml']]) {
+    for (const [name, specifier] of [['smol-toml', 'smol-toml']]) {
       const dir = packageDirOf(fixtureEntry(import.meta.url, import.meta.resolve(specifier)), name);
       assert.equal(JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).version, consumerManifest.dependencies[name]);
       const sibling = path.resolve(packageRoot, '..', '..', ...name.split('/'));
@@ -171,7 +171,7 @@ try {
     assert.match(indexTypes, /^export \* from "\.\/types\.js";$/m);
     const typeNames = [...indexTypes.matchAll(/^export type \{([^}]+)\} from/gm)].flatMap(match => match[1].split(',').map(name => name.trim())).sort();
     assert.deepEqual(typeNames, [
-      'ApplyChange', 'ApplyDeps', 'ApplyOptions', 'ApplyOutcome', 'ApplyReport', 'CheckDeps', 'CliDeps', 'CliIo', 'DiscardOutcome', 'DriftFn', 'ExecFn', 'ExecResult',
+      'ApplyChange', 'ApplyDeps', 'ApplyOptions', 'ApplyOutcome', 'ApplyReport', 'CheckDeps', 'CliDeps', 'CliIo', 'DiscardOutcome', 'ExecFn', 'ExecResult',
       'FetchLike', 'GateDeps', 'GateOutcome', 'GateReport', 'LandDeps', 'LandOutcome', 'ManifestValidation', 'Placeholders', 'RunFn', 'RunOptions', 'RunResult',
       'ScheduleDeps', 'ScheduleResult', 'ScheduleSpec', 'ToolStage', 'Unapplied',
     ]);
@@ -567,7 +567,7 @@ try {
       { kind: 'tool', name: 'odd-tool', pin: '1.0.0', assets: { 'macos-arm64': asset('odd-macos') }, upstream: upstream('url', { latest: 'https://example.invalid/odd/latest.txt', download: 'https://example.invalid/odd/{version}' }), journey: { command: ['node', 'j.mjs'], report: '{out}/report.json' }, policy: 'agent-pr' },
     ];
     const repo = gitRepo('check-sources', {
-      '.rightkit/update.json': manifestOf(sources), 'Package.swift': swiftPackage, 'apps/project.yml': projectYml, '.rightgit.json': { schemaVersion: 1 },
+      '.rightkit/update.json': manifestOf(sources), 'Package.swift': swiftPackage, 'apps/project.yml': projectYml,
       'ci/published-versions.json': { npm: { '@rightkit/alpha': '0.1.0', '@rightkit/beta': '0.2.0', note: 5 } },
     });
     const validated = outdated.loadManifest(repo);
@@ -580,8 +580,7 @@ try {
       [github('acme/short/releases/latest')]: { tag_name: 'v1.1.0', assets: [{ name: 'short-macos' }] },
       'https://example.invalid/current/latest.txt': '1.4.2\n', 'https://example.invalid/odd/latest.txt': '<html>not a version</html>',
     });
-    const drift = async () => ({ ok: true, driftDetected: true, visibility: { allowed: false }, errors: [] });
-    const entries = await outdated.checkSources(repo, validated.manifest, { fetch, exec: noExec, drift });
+    const entries = await outdated.checkSources(repo, validated.manifest, { fetch, exec: noExec });
     const row = (kind, name) => { const found = entries.filter(entry => entry.kind === kind && entry.name === name); assert.equal(found.length, 1, `${kind}:${name}`); return found[0]; };
 
     // Swift: the highest numeric tag wins by value, not by text; unsupported rows say why.
@@ -593,14 +592,11 @@ try {
     assert.equal(row('swiftpm', 'untagged').reason, 'no numeric release tags');
     assert.equal(calls.some(url => url.includes('gitlab')), false);
 
-    // The RightKit versions file, and the workflow drift row for a repository with .rightgit.json.
+    // The RightKit versions file.
     assert.equal(row('rightkit', '@rightkit/alpha').status, 'current');
     assert.equal(row('rightkit', '@rightkit/beta').status, 'outdated');
     assert.equal(row('rightkit', '@rightkit/beta').source, 'ci/published-versions.json');
-    assert.deepEqual(row('rightkit', 'rightgit-workflows'), { name: 'rightgit-workflows', kind: 'rightkit', source: '.rightgit.json', pinned: 'installed', latest: 'rendered', status: 'outdated', policy: 'auto-land', reason: 'visibility gate did not confirm a public repository' });
-    const brokenDrift = await outdated.checkSources(repo, { ...validated.manifest, sources: [{ kind: 'rightkit' }] }, { fetch, exec: noExec, drift: async () => ({ ok: false, driftDetected: null, visibility: { allowed: true }, errors: ['render failed'] }) });
-    assert.equal(brokenDrift.find(entry => entry.name === 'rightgit-workflows').error, 'drift check failed: render failed');
-    const missingVersions = await outdated.checkSources(makeDir('check-no-versions'), { ...validated.manifest, sources: [{ kind: 'rightkit', versions: 'nope.json' }] }, { fetch, exec: noExec, drift });
+    const missingVersions = await outdated.checkSources(makeDir('check-no-versions'), { ...validated.manifest, sources: [{ kind: 'rightkit', versions: 'nope.json' }] }, { fetch, exec: noExec });
     assert.match(missingVersions[0].error, /nope\.json/);
 
     // Tools: a plain-text latest, a GitHub release whose assets are all published, and one that is not.

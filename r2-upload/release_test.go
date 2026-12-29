@@ -200,6 +200,31 @@ func TestPrivateOrUnreadablePartRefusesWholeRelease(t *testing.T) {
 	}
 }
 
+func TestAScriptNamedLikeAProgramIsReadAsText(t *testing.T) {
+	script := "#!/bin/sh\nexec pulse chat hook\n"
+	for _, tc := range []struct{ body, reason string }{
+		{script, ""},
+		{script + "# RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT\n", "private dev entry point"},
+		{script + "\x00packed", "cannot be opened"},
+		{script + "\xff\xfe", "cannot be opened"},
+		{script + strings.Repeat("#\n", 40<<10), "cannot be opened"},
+		{"echo no first line\n", "cannot be opened"},
+	} {
+		dir := t.TempDir()
+		for file, body := range map[string][]byte{"clean": program, "hook.exe": []byte(tc.body)} {
+			if err := os.WriteFile(filepath.Join(dir, file), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := CheckFolderHasNoQACode(dir)
+		if tc.reason != "" {
+			refused(t, err, tc.reason)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestQACodeIsFoundInsideRealInstallers(t *testing.T) {
 	for _, name := range []string{"qa.dmg", "qa-apfs.dmg", "qa-plain.dmg", "qa-setup.exe"} {
 		path := filepath.Join("testdata", name)

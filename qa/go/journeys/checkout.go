@@ -27,7 +27,20 @@ func checkCheckout(root, stored string, record gateoutput.Record) error {
 		return cmd.Output()
 	}
 	bad := errors.New("checkout is not the clean repository root and exact revision of the stored build")
-	ids, err := git("rev-parse", "--show-prefix", "--verify", "HEAD")
+	// A fixture may be nested in a monorepo. Require its manifest to be
+	// tracked, then check the entire checkout, including sibling changes.
+	if _, err := git("ls-files", "--error-unmatch", "--", "journeys.toml"); err != nil {
+		return bad
+	}
+	top, err := git("rev-parse", "--show-toplevel")
+	if err != nil {
+		return bad
+	}
+	root = filepath.FromSlash(strings.TrimRight(string(top), "\r\n"))
+	if !filepath.IsAbs(root) {
+		return bad
+	}
+	ids, err := git("rev-parse", "--verify", "HEAD")
 	if err != nil || strings.TrimSpace(string(ids)) != record.Commit {
 		return bad
 	}

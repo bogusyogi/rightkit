@@ -141,8 +141,9 @@ mod assemble_display_pieces_tests {
     #[test]
     fn n0_strips_hesitations_on_the_production_path() {
         assert_eq!(run(&["_hello", "_uh", "_world"]), "hello world");
-        // "um" is a word in some languages, and this path has no language: it stays.
-        assert_eq!(run(&["_and", "_um", "_then"]), "and um then");
+        // The language is unknown on this path, so `um` goes as `uh` does.
+        assert_eq!(run(&["_and", "_um", "_then"]), "and then");
+        assert_eq!(run(&["_Um", ",", "_hello"]), "hello");
     }
 
     #[test]

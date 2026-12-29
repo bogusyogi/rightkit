@@ -42,6 +42,8 @@ pub struct Launch {
     pub window_label: Option<String>,
     /// The only program that may send orders to a dev entry session.
     pub tester: Option<PathBuf>,
+    /// The suite folder of a private session, apart from the installed apps. `None` is the user's own.
+    pub suite: Option<PathBuf>,
 }
 
 fn switch(key: &str, value: &str) -> Result<bool, String> {
@@ -68,6 +70,7 @@ pub fn parse(text: &str) -> Result<Launch, String> {
         mute: false,
         window_label: None,
         tester: None,
+        suite: None,
     };
     for line in lines {
         let (key, value) = line.split_once('=').ok_or_else(|| {
@@ -81,6 +84,13 @@ pub fn parse(text: &str) -> Result<Launch, String> {
             }
             "label" => launch.window_label = Some(value.to_string()),
             "tester" => launch.tester = Some(PathBuf::from(value)),
+            "suite" if Path::new(value).is_absolute() => launch.suite = Some(PathBuf::from(value)),
+            "suite" => {
+                return Err(
+                    "the control token file names a suite folder that is not an absolute path"
+                        .to_string(),
+                )
+            }
             _ => {
                 return Err(format!(
                     "the control token file sets an unknown launch option {key:?}"
