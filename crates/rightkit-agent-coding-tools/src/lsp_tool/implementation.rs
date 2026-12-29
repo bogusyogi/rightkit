@@ -1,6 +1,29 @@
-include!("tool_bridge.rs");
-include!("config_status.rs");
-include!("local_search.rs");
+// `lsp` — semantic code navigation.
+//
+// The preferred path is a real Language Server Protocol subprocess through the
+// existing `host_mcp` LSP bridge. Definition and hover retain a local
+// navigation fallback; references are semantic-only because lexical matches are
+// not a truthful substitute for an LSP reference graph.
+
+use crate::context::ToolContext;
+use crate::tool_trait::{Tool, ToolResult};
+use rightkit_mcp::agent_mcp::{
+    stdio_server_spec, LspPosition, LspServerConfig, StdioConfig, TrustDecision, TrustStore,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+#[allow(unused_imports)]
+use super::workspace_manager;
+mod tool_bridge;
+#[allow(unused_imports)]
+pub use tool_bridge::*;
+mod config_status;
+#[allow(unused_imports)]
+pub use config_status::*;
+mod local_search;
+#[allow(unused_imports)]
+pub use local_search::*;
 
 #[cfg(all(test, unix))]
 mod launch_tests {

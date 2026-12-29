@@ -1,6 +1,46 @@
+// the host app sandbox request shape: a thin adapter over `rightkit-sandbox`.
+//
+// The OS backends are RightKit's, except one piece:
+// - **Linux** - seccomp-BPF (strict allowlist, network-only filter, architecture check) is
+//   `rightkit_sandbox::confine_command`. Landlock stays local (`landlock.rs`,
+//   RIGHTKIT-SERIOUS: RightKit's always adds `/proc`, `/etc`, `/sys`, `/dev` as readable roots,
+//   which exposes `/proc/<pid>/environ` of same-user processes to the confined child (report T-2).
+// - **macOS** - Seatbelt (`rightkit_sandbox::seatbelt`): the write-only tiers wrap the
+//   command with `sandbox-exec` (`ConfinementMode::WriteOnly`, see
+//   `shell::macos_sandbox_wrap_for_tier`); vendor drivers run deny-default in process.
+// - **Windows** - AppContainer plus a Job Object; see `windows_appcontainer.rs`.
+//
+// What stays here is the host app's own model: [`SandboxConfig`] (the tier-shaped request the
+// launch paths build) and its mapping onto the backends. A configured Linux restriction
+// fails the launch when Landlock or seccomp is unavailable; selected isolation never
+// silently becomes an unsandboxed run.
+
+pub use rightkit_agent_policy::SandboxTier;
+
+#[cfg(windows)]
+pub use imp::{
+    profile_sweep, release_pinned_read_roots, release_workspace_profile, set_profile_sweep,
+    sweep_unused_profiles, AppContainerProfile, ConfinedProcess,
+};
+
+#[cfg(windows)]
+pub use async_adapter::{
+    spawn_confined_piped, spawn_confined_piped_with_env, AsyncOutput, AsyncStdin,
+    ConfinedPipedChild,
+};
+
+#[cfg(windows)]
+pub(crate) use async_adapter::resolve_program;
+#[cfg(target_os = "linux")]
+use super::landlock;
+mod config;
+#[allow(unused_imports)]
+pub use config::*;
+mod windows_appcontainer;
+#[allow(unused_imports)]
+pub use windows_appcontainer::*;
 // RIGHTKIT-SERIOUS: the `RIGHTKIT_SANDBOX_READ_ROOTS` env channel feeds the local AppContainer backend's `PinnedTable` (report T-3). The breadth and interpreter checks (`read_root_is_too_broad`) are RightKit's.
 // `shell_job()` is a thin adapter over `rightkit_child_process::WindowsJob`.
-include!("config.rs");
 #[cfg(windows)]
 pub use rightkit_child_process::WindowsJob;
 
@@ -9,7 +49,6 @@ pub use rightkit_child_process::WindowsJob;
 pub fn shell_job() -> std::io::Result<WindowsJob> {
     WindowsJob::new(Some(rightkit_child_process::DEFAULT_ACTIVE_PROCESS_LIMIT))
 }
-include!("windows_appcontainer.rs");
 
 /// The default name of the reserved launch-environment key carrying extra read/execute roots for
 /// one confined launch. The Windows AppContainer backend consumes (and removes) it

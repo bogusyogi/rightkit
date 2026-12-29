@@ -1,3 +1,30 @@
+// `shell` — execute a shell command in the workspace.
+
+use crate::context::ToolContext;
+use crate::sandbox::SandboxConfig;
+use crate::tool_trait::{Tool, ToolResult};
+use rightkit_agent_policy::{PermissionDecision, PermissionEngine, ShellDialect};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::time::Duration;
+mod host_options;
+#[allow(unused_imports)]
+pub use host_options::*;
+mod tools;
+#[allow(unused_imports)]
+pub use tools::*;
+mod execution_helpers;
+#[allow(unused_imports)]
+pub use execution_helpers::*;
+mod result_sandbox;
+#[allow(unused_imports)]
+pub use result_sandbox::*;
+mod terminal_stream;
+#[allow(unused_imports)]
+pub use terminal_stream::*;
+mod change_diff;
+#[allow(unused_imports)]
+pub use change_diff::*;
 #[cfg(unix)]
 #[path = "parent_death.rs"]
 pub mod parent_death;
@@ -23,9 +50,3 @@ pub fn anchor_children_to_parent() -> bool {
     ANCHOR_CHILDREN_TO_PARENT.get().copied().unwrap_or(false)
 }
 
-include!("host_options.rs");
-include!("tools.rs");
-include!("execution_helpers.rs");
-include!("result_sandbox.rs");
-include!("terminal_stream.rs");
-include!("change_diff.rs");
