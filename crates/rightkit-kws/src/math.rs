@@ -13,7 +13,6 @@ pub(crate) struct Math {
 }
 
 impl Math {
-
     pub(crate) fn new(portable: bool) -> Self {
         Self { portable }
     }

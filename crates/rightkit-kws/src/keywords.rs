@@ -25,7 +25,9 @@ impl SymbolTable {
                 (None, _) => continue,
             };
             if fields.next().is_some() {
-                return Err(Error::Config(format!("tokens.txt: malformed line `{line}`")));
+                return Err(Error::Config(format!(
+                    "tokens.txt: malformed line `{line}`"
+                )));
             }
             // First occurrence wins in both directions, like unordered_map::insert.
             table.id2sym.entry(id).or_insert_with(|| sym.clone());

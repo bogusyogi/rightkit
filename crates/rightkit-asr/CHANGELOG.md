@@ -3,6 +3,10 @@
 All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
+## 0.7.0
+
+- **Breaking**: `kws`, `kws_ffi` and `static_ort` moved to the new `rightkit-kws` crate and are re-exported under the same paths. Fallible `kws` calls now return `rightkit_kws::Error`; `?` into `rightkit_asr::Result` still works. Not compiled.
+
 ## 0.6.2
 
 - Restored: Parakeet detokenisation drops `um` as well as `uh` again, as before faf28ba7d4. A caller that knows the speech is not English keeps it with the new `DetokPolicy::keep_um` field. Written without compiling.

@@ -5992,18 +5992,18 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "half",
  "hound",
  "libloading",
- "libm",
  "ndarray",
  "objc2",
  "objc2-core-ml",
  "objc2-foundation",
  "realfft",
  "rightkit-ffmpeg",
+ "rightkit-kws",
  "rightkit-onnx",
  "rightkit-transcript",
  "rightkit-vad",
@@ -6395,6 +6395,15 @@ dependencies = [
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-kws"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rightkit-onnx",
+ "serde_json",
 ]
 
 [[package]]

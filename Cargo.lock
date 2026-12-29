@@ -11801,18 +11801,18 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "half",
  "hound",
  "libloading 0.9.0",
- "libm",
  "ndarray",
  "objc2",
  "objc2-core-ml",
  "objc2-foundation",
  "realfft",
  "rightkit-ffmpeg",
+ "rightkit-kws",
  "rightkit-onnx",
  "rightkit-transcript",
  "rightkit-vad",
@@ -12769,7 +12769,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-ffi"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "rightkit-asr",
  "rightkit-dictation-core",
@@ -13591,6 +13591,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-kws"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rightkit-onnx",
+ "serde_json",
 ]
 
 [[package]]

@@ -26,17 +26,16 @@ pub(crate) struct ContextState {
 }
 
 impl ContextState {
-    #[allow(clippy::too_many_arguments)] // mirrors the C++ constructor
+    /// `end_phrase` is set on the last token of a keyword.
     fn new(
         token: i32,
-        token_score: f32,
-        node_score: f32,
-        output_score: f32,
         level: usize,
+        [token_score, node_score, output_score]: [f32; 3],
         ac_threshold: f32,
-        is_end: bool,
-        phrase: String,
+        end_phrase: Option<String>,
     ) -> Self {
+        let is_end = end_phrase.is_some();
+        let phrase = end_phrase.unwrap_or_default();
         Self {
             token,
             token_score,
@@ -70,7 +69,7 @@ impl ContextGraph {
         ac_thresholds: &[f32],
     ) -> Self {
         let mut graph = Self {
-            nodes: vec![ContextState::new(-1, 0.0, 0.0, 0.0, 0, 0.0, false, String::new())],
+            nodes: vec![ContextState::new(-1, 0, [0.0; 3], 0.0, None)],
         };
         graph.build(
             token_ids,
@@ -136,13 +135,14 @@ impl ContextGraph {
                         let child = self.nodes.len();
                         self.nodes.push(ContextState::new(
                             token,
-                            score,
-                            parent_score + score,
-                            if last { parent_score + score } else { 0.0 },
                             j + 1,
+                            [
+                                score,
+                                parent_score + score,
+                                if last { parent_score + score } else { 0.0 },
+                            ],
                             if last { threshold } else { 0.0 },
-                            last,
-                            if last { phrase.clone() } else { String::new() },
+                            last.then(|| phrase.clone()),
                         ));
                         self.nodes[node].next.insert(token, child);
                         node = child;

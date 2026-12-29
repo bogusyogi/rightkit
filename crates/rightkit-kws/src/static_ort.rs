@@ -24,7 +24,7 @@ impl ApiSlot {
         if !*installed {
             if !install() {
                 return Err(
-                    "ONNX Runtime already holds an API binding not installed by rightkit_asr; refusing the static binding"
+                    "ONNX Runtime already holds an API binding not installed by rightkit_kws; refusing the static binding"
                         .into(),
                 );
             }

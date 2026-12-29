@@ -17,8 +17,8 @@ use super::context_graph::{ContextGraph, ROOT};
 use super::math::Math;
 use super::model::{EncoderOut, Zipformer2Transducer};
 use super::trace::{
-    keyword_first_frame, FiringTrace, StepTrace, TraceExtension, TraceMatch, TraceMerge,
-    TraceGapDrop, TracePath, TraceState, TraceTop, MAX_STEP_EXTENSIONS,
+    keyword_first_frame, FiringTrace, StepTrace, TraceExtension, TraceGapDrop, TraceMatch,
+    TraceMerge, TracePath, TraceState, TraceTop, MAX_STEP_EXTENSIONS,
 };
 use super::{JoinerBatching, MergeTimestamps, ThresholdTokens};
 use crate::error::Result;
@@ -103,7 +103,13 @@ impl Hypotheses {
                 let keep_incoming =
                     merge == MergeTimestamps::Likelier && h.log_prob > existing.log_prob;
                 if let Some((events, cap)) = observe {
-                    events.push(TraceMerge::observe(existing, &h, keep_incoming, log_prob, cap));
+                    events.push(TraceMerge::observe(
+                        existing,
+                        &h,
+                        keep_incoming,
+                        log_prob,
+                        cap,
+                    ));
                 }
                 if keep_incoming {
                     *existing = h;
@@ -357,10 +363,7 @@ impl DecoderResult {
     /// The trailing blanks upstream's silence reset reads: `0` once the newest result has
     /// been reported, and reading it counts as reporting it. While an earlier detection is
     /// still queued nothing is marked, so the queue stays drainable.
-    pub(crate) fn trailing_blanks_for_reset(
-        &self,
-        reported_last_frame: &mut Option<i32>,
-    ) -> i32 {
+    pub(crate) fn trailing_blanks_for_reset(&self, reported_last_frame: &mut Option<i32>) -> i32 {
         let reported = *reported_last_frame;
         if self
             .earlier
@@ -396,7 +399,11 @@ impl DecoderResult {
                     firing,
                 ))
             })
-            .chain(self.firing.as_mut().map(|firing| (tokens, timestamps, firing)))
+            .chain(
+                self.firing
+                    .as_mut()
+                    .map(|firing| (tokens, timestamps, firing)),
+            )
     }
 }
 
@@ -590,7 +597,11 @@ pub(crate) fn decode_chunk(
                 h,
                 options.math,
                 options.merge_timestamps,
-                if rec { Some((&mut merges, history)) } else { None },
+                if rec {
+                    Some((&mut merges, history))
+                } else {
+                    None
+                },
             );
         }
 
@@ -617,8 +628,7 @@ pub(crate) fn decode_chunk(
                     trailing_blanks_ok: best.num_trailing_blanks > options.num_trailing_blanks,
                 });
             }
-            if best.num_trailing_blanks > options.num_trailing_blanks
-                && ys_prob >= end.ac_threshold
+            if best.num_trailing_blanks > options.num_trailing_blanks && ys_prob >= end.ac_threshold
             {
                 let first = best.ys.len().saturating_sub(end.level);
                 result.keep_newest();
@@ -789,7 +799,10 @@ mod tests {
                     let mut events = Vec::new();
                     observed.add(incoming.clone(), math, merge, Some((&mut events, 1)));
 
-                    assert_eq!(plain, observed, "{portable} {merge:?} {existing_lp} {incoming_lp}");
+                    assert_eq!(
+                        plain, observed,
+                        "{portable} {merge:?} {existing_lp} {incoming_lp}"
+                    );
                     assert_eq!(plain.0.len(), 1);
                     let merged_lp = log_add(existing_lp, incoming_lp, math);
                     assert_eq!(plain.0[0].log_prob, merged_lp);
@@ -850,7 +863,12 @@ mod tests {
     fn keyword_context_table_covers_every_path_window_or_declines() {
         // Context size 2, tokens 5 and 6: the blank context, [0, t], and every token pair.
         let flat = keyword_context_table(&[5, 6], 2, 100).expect("small table");
-        let mut rows: Vec<&[i64]> = flat.as_chunks::<2>().0.iter().map(|row| row.as_slice()).collect();
+        let mut rows: Vec<&[i64]> = flat
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|row| row.as_slice())
+            .collect();
         rows.sort();
         let mut expected: Vec<Vec<i64>> = vec![vec![-1, 0], vec![0, 5], vec![0, 6]];
         for a in [5, 6] {
@@ -864,7 +882,10 @@ mod tests {
         assert!(rows.contains(&&blanks(2)[..]));
         // Too many rows: no table, so the decoder runs as usual.
         assert_eq!(keyword_context_table(&[5, 6], 2, 6), None);
-        assert_eq!(keyword_context_table(&[5, 6], 2, 7).map(|f| f.len() / 2), Some(7));
+        assert_eq!(
+            keyword_context_table(&[5, 6], 2, 7).map(|f| f.len() / 2),
+            Some(7)
+        );
     }
 
     /// Two firings before the caller reads: both come out, oldest first, each once.
@@ -906,7 +927,12 @@ mod tests {
         plain.add(other.clone(), math, MergeTimestamps::Likelier, None);
         let mut observed = Hypotheses::single(first);
         let mut events = Vec::new();
-        observed.add(other, math, MergeTimestamps::Likelier, Some((&mut events, 4)));
+        observed.add(
+            other,
+            math,
+            MergeTimestamps::Likelier,
+            Some((&mut events, 4)),
+        );
         assert_eq!(plain, observed);
         assert_eq!(plain.0.len(), 2);
         assert!(events.is_empty());

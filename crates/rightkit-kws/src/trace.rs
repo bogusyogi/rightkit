@@ -81,7 +81,7 @@ impl TraceConfig {
 /// Which spotter produced a record. Hashes are FNV-1a 64 and identify, not authenticate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceIdentity {
-    /// `rightkit-asr` crate version.
+    /// `rightkit-kws` crate version.
     pub crate_version: &'static str,
     /// Hash of the keyword list text.
     pub keywords_fnv64: u64,
@@ -253,7 +253,12 @@ impl FiringTrace {
             ys_len: best.ys.len(),
             timestamps_len: best.timestamps.len(),
             ys_probs_len: best.ys_probs.len(),
-            truncated: best.ys.len().max(best.timestamps.len()).max(best.ys_probs.len()) > cap,
+            truncated: best
+                .ys
+                .len()
+                .max(best.timestamps.len())
+                .max(best.ys_probs.len())
+                > cap,
             fired_frame: firing.frame,
             num_trailing_blanks: best.num_trailing_blanks,
             score: firing.score,
@@ -580,8 +585,10 @@ impl TraceState {
     pub(crate) fn note_samples(&mut self, samples: usize) {
         self.clock.samples_fed = self.clock.samples_fed.saturating_add(samples as u64);
         if self.padding {
-            self.clock.padding_samples_fed =
-                self.clock.padding_samples_fed.saturating_add(samples as u64);
+            self.clock.padding_samples_fed = self
+                .clock
+                .padding_samples_fed
+                .saturating_add(samples as u64);
         }
     }
 
@@ -605,8 +612,9 @@ impl TraceState {
     ) {
         self.clock.feature_frames_ready = feature_frames_ready;
         self.clock.encoder_consumed_feature_frames = processed_frames;
-        self.clock.encoder_window_end_feature_frame =
-            processed_frames.saturating_sub(chunk_shift).saturating_add(chunk_size);
+        self.clock.encoder_window_end_feature_frame = processed_frames
+            .saturating_sub(chunk_shift)
+            .saturating_add(chunk_size);
     }
 
     pub(crate) fn on_reset(&mut self, processed_frames: usize) {

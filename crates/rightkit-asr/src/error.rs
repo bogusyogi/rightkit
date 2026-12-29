@@ -126,6 +126,18 @@ impl Error {
     }
 }
 
+impl From<crate::kws::Error> for Error {
+    fn from(e: crate::kws::Error) -> Self {
+        match e {
+            crate::kws::Error::Io(e) => Error::Io(e),
+            crate::kws::Error::Ort(e) => Error::Ort(e),
+            crate::kws::Error::Audio(msg) => Error::Audio(msg),
+            crate::kws::Error::Model(msg) => Error::Model(msg),
+            crate::kws::Error::Config(msg) => Error::Config(msg),
+        }
+    }
+}
+
 #[cfg(test)]
 mod unsupported_tests {
     use super::*;

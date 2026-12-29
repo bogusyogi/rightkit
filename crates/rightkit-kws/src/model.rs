@@ -40,7 +40,9 @@ impl StateTensor {
                 usize::try_from(dim).ok().and_then(|dim| n.checked_mul(dim))
             })
             .filter(|&n| n <= MAX_STATE_VALUES)
-            .ok_or_else(|| Error::Model(format!("encoder state shape {shape:?} is out of range")))?;
+            .ok_or_else(|| {
+                Error::Model(format!("encoder state shape {shape:?} is out of range"))
+            })?;
         Ok(Self::F32 {
             shape,
             data: vec![0.0; n],
@@ -141,9 +143,13 @@ const BATCH_DIM: &str = "N";
 /// threads, intra-op threads, the KleidiAI disable when one is forced) plus the override.
 fn static_batch_session(path: &Path, threads: usize) -> Result<Session> {
     use rightkit_onnx::{environment, kleidiai};
-    let fail = |what: &str, e: ort::Error| Error::Model(format!("load {}: {what}: {e}", path.display()));
+    let fail =
+        |what: &str, e: ort::Error| Error::Model(format!("load {}: {what}: {e}", path.display()));
     if !path.is_file() {
-        return Err(Error::Model(format!("load {}: no such file", path.display())));
+        return Err(Error::Model(format!(
+            "load {}: no such file",
+            path.display()
+        )));
     }
     let env = environment::checked_environment()
         .map_err(|e| Error::Model(format!("load {}: environment: {e}", path.display())))?;
@@ -164,7 +170,9 @@ fn static_batch_session(path: &Path, threads: usize) -> Result<Session> {
     builder = builder
         .with_dimension_override(BATCH_DIM, 1)
         .map_err(|e| fail("batch dimension override", e.into()))?;
-    builder.commit_from_file(path).map_err(|e| fail("commit", e))
+    builder
+        .commit_from_file(path)
+        .map_err(|e| fail("commit", e))
 }
 
 fn meta(session: &Session, key: &str, file: &Path) -> Result<String> {
@@ -282,8 +290,16 @@ impl Zipformer2Transducer {
                 ])?);
                 init_states.push(StateTensor::zeros_f32(vec![left_context[i], 1, value_dim])?);
                 init_states.push(StateTensor::zeros_f32(vec![left_context[i], 1, value_dim])?);
-                init_states.push(StateTensor::zeros_f32(vec![1, encoder_dims[i], kernels[i] / 2])?);
-                init_states.push(StateTensor::zeros_f32(vec![1, encoder_dims[i], kernels[i] / 2])?);
+                init_states.push(StateTensor::zeros_f32(vec![
+                    1,
+                    encoder_dims[i],
+                    kernels[i] / 2,
+                ])?);
+                init_states.push(StateTensor::zeros_f32(vec![
+                    1,
+                    encoder_dims[i],
+                    kernels[i] / 2,
+                ])?);
             }
         }
         let embed_dim = (((feature_dim as i64 - 1) / 2) - 1) / 2;
@@ -333,7 +349,9 @@ impl Zipformer2Transducer {
             let declared = outlet.dtype().tensor_shape().map(|s| s.to_vec());
             let compatible = declared.as_ref().is_some_and(|d| {
                 d.len() == state.shape().len()
-                    && d.iter().zip(state.shape()).all(|(want, got)| *want < 0 || want == got)
+                    && d.iter()
+                        .zip(state.shape())
+                        .all(|(want, got)| *want < 0 || want == got)
             });
             if !compatible {
                 return Err(Error::Model(format!(
@@ -346,8 +364,11 @@ impl Zipformer2Transducer {
         }
 
         let dec = session(decoder, threads)?;
-        let vocab_size =
-            metadata_size(meta_int(&dec, "vocab_size", decoder)?, "vocab_size", decoder)?;
+        let vocab_size = metadata_size(
+            meta_int(&dec, "vocab_size", decoder)?,
+            "vocab_size",
+            decoder,
+        )?;
         let context_size = metadata_size(
             meta_int(&dec, "context_size", decoder)?,
             "context_size",
@@ -565,7 +586,9 @@ impl Zipformer2Transducer {
         let bytes = self
             .keyword_table
             .iter()
-            .map(|(key, row)| key.len() * std::mem::size_of::<i64>() + row.len() * std::mem::size_of::<f32>())
+            .map(|(key, row)| {
+                key.len() * std::mem::size_of::<i64>() + row.len() * std::mem::size_of::<f32>()
+            })
             .sum();
         (self.keyword_table.len(), bytes)
     }
@@ -620,7 +643,11 @@ impl Zipformer2Transducer {
             miss_dim = dim;
             miss_rows = rows;
         }
-        let table_dim = self.keyword_table.values().next().map_or(0, |row| row.len());
+        let table_dim = self
+            .keyword_table
+            .values()
+            .next()
+            .map_or(0, |row| row.len());
         let dim = if table_dim != 0 { table_dim } else { miss_dim };
         let mut out = Vec::with_capacity(contexts.len() / cs * dim);
         for c in contexts.chunks_exact(cs) {
@@ -650,7 +677,10 @@ impl Zipformer2Transducer {
     }
 
     fn decoder_row_dim(&self) -> usize {
-        self.decoder_cache.values().next().map_or(0, |row| row.len())
+        self.decoder_cache
+            .values()
+            .next()
+            .map_or(0, |row| row.len())
     }
 
     /// Drop every cached decoder row.

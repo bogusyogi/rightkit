@@ -1,0 +1,80 @@
+[package]
+name = "rightkit-kws"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+publish = true
+license = "MIT"
+description = "Streaming keyword spotting (Zipformer2 transducer on ONNX Runtime) for Right Suite applications"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+homepage = "https://github.com/bogusyogi/rightkit/tree/main/crates/rightkit-kws"
+documentation = "https://docs.rs/rightkit-kws"
+keywords = ["keyword-spotting", "wake-word", "speech", "onnx"]
+categories = ["multimedia::audio"]
+include = [
+  "src/**",
+  "Cargo.toml",
+  "README.md",
+  "CHANGELOG.md",
+  "LICENSE",
+  "THIRD_PARTY_NOTICES.md",
+]
+
+[lib]
+name = "rightkit_kws"
+path = "src/lib.rs"
+
+[dependencies]
+# `portable_math`: pure-Rust exp/log/cos/pow so the filterbank and joiner softmax compute
+# the same bits on every OS. No dependencies; `default-features = false` drops its
+# arch-specific (equally exact) intrinsics.
+libm = { version = "0.2.16", default-features = false }
+rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.4" }
+serde_json = "1.0"
+
+[features]
+default = []
+# C ABI (`kws_ffi`) for native hosts.
+kws-ffi = []
+
+[package.metadata.rightkit]
+continuous = "held-resource"
+
+[[package.metadata.rightkit.resources]]
+api = "KeywordSpotter::new"
+file = "src/lib.rs"
+holds = ["memory", "thread"]
+scale = "three ONNX sessions (streaming Zipformer2 encoder, decoder, joiner) on the CPU provider with the configured intra-op threads, plus the token table, keyword graph and fbank tables; fixed per spotter, independent of audio length"
+release = "Drop"
+[[package.metadata.rightkit.resources]]
+api = "KwsModel::load"
+file = "src/lib.rs"
+holds = ["memory", "thread"]
+scale = "three ONNX sessions (streaming Zipformer2 encoder, decoder, joiner) on the CPU provider with the configured intra-op threads, shared by every KeywordSpotter::with_model on it; with decoder_cache, at most 2048 cached decoder rows (2.6 MB for the 320-dim decoder); fixed per model, independent of audio length and of the number of spotters"
+release = "Drop of the last Arc (the spotters hold clones)"
+[[package.metadata.rightkit.resources]]
+api = "KeywordSpotter::create_stream"
+file = "src/lib.rs"
+holds = ["memory"]
+scale = "one stream: the encoder cache tensors (fixed by the model), the beam (at most max_active_paths hypotheses whose token lists are cleared at every keyword root) and buffered fbank frames, which decode releases chunk by chunk; with KeywordSpotterConfig::onset set, also a ring of at most OnsetConfig::encoder_history encoder frames (320 floats each by default, 80 KB) and OnsetConfig::feature_history energy pairs (2.5 KB); bounded while the caller keeps decoding"
+release = "Drop"
+
+[[package.metadata.rightkit.resources]]
+api = "kws_ffi::rightkit_asr_kws_spotter_create"
+file = "src/kws_ffi.rs"
+holds = ["memory", "thread"]
+scale = "one caller-owned opaque handle holding a KeywordSpotter: three ONNX sessions, one CPU thread per session, token table, keyword graph and fbank tables; fixed per spotter"
+release = "rightkit_asr_kws_spotter_destroy, after its streams are destroyed"
+[[package.metadata.rightkit.resources]]
+api = "kws_ffi::rightkit_asr_kws_stream_create"
+file = "src/kws_ffi.rs"
+holds = ["memory"]
+scale = "one caller-owned opaque KeywordStream handle: model-sized encoder cache, max_active_paths beam and buffered fbank frames drained by decode; bounded while caller keeps decoding"
+release = "rightkit_asr_kws_stream_destroy"
+[[package.metadata.rightkit.resources]]
+api = "kws_ffi::rightkit_asr_kws_stream_result_json"
+file = "src/kws_ffi.rs"
+holds = ["memory"]
+scale = "one allocated C string per result call or error_out message; caller must release every non-null returned string"
+release = "rightkit_asr_string_free"

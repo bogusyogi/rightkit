@@ -56,7 +56,10 @@ pub(crate) struct KissFftr {
 impl KissFftr {
     /// `nfft` must be a power of two, at least 4. `math` computes the twiddles.
     pub(crate) fn new(nfft: usize, math: Math) -> Self {
-        assert!(nfft >= 4 && nfft.is_power_of_two(), "kissfft port needs a power of two");
+        assert!(
+            nfft >= 4 && nfft.is_power_of_two(),
+            "kissfft port needs a power of two"
+        );
         let ncfft = nfft / 2;
         let pi = std::f64::consts::PI;
         let twiddles = (0..ncfft)

@@ -460,6 +460,9 @@ features = "contract,crash,doctor,ffi,input-file,serve,service,store,supervisor"
 [workspace.rightkit-job-supervisor]
 features = "app-cli,crash,daemon,doctor,ffi,input-file,protocol,serve,store,supervisor"
 
+[workspace.rightkit-kws]
+features = "kws-ffi"
+
 [workspace.rightkit-llm]
 features = "agent_providers,agent_providers-host-env,agent_router-os-keyring,cli"
 
