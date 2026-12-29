@@ -38,7 +38,7 @@ pub mod snapshot;
 pub mod source_cache;
 mod trusted_git;
 mod verify;
-pub use rightkit_code_audit_review_runtime::wf_port;
+pub mod wf_port;
 mod worktree;
 
 pub use dag::topological;
