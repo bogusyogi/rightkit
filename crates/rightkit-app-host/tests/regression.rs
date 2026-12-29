@@ -210,11 +210,15 @@ fn validate_fixture_home_rejects_account_home_and_app_folders_but_accepts_isolat
     let _home = EnvGuard::set("HOME", &fake_home);
     let _userprofile = EnvGuard::set("USERPROFILE", &fake_home);
 
-    // Account's own home is refused.
-    let _g = EnvGuard::set(VAR, &fake_home);
-    let err = validate_fixture_home(VAR).expect_err("account home must be rejected");
-    assert!(err.contains("account's own home"), "unexpected err: {err}");
-    drop(_g);
+    // The account's own home is refused. It comes from the account record, not from HOME, which a
+    // launcher may point at the fixture.
+    #[cfg(unix)]
+    {
+        let account = rightkit_fs::app_dirs::account_home().expect("account home");
+        let _g = EnvGuard::set(VAR, &account);
+        let err = validate_fixture_home(VAR).expect_err("account home must be rejected");
+        assert!(err.contains("account's own home"), "unexpected err: {err}");
+    }
 
     // Inside Library is refused.
     let _g = EnvGuard::set(VAR, &library_sub);

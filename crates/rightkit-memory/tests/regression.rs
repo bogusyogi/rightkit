@@ -105,7 +105,7 @@ fn store_neutral_export_import_is_additive_idempotent_and_rejects_tampering() {
     assert_eq!(sanitize_match_query("   !!!  "), None);
     assert_eq!(
         sanitize_match_query("hello \"world\" foo_bar"),
-        Some("\"hello\" \"world\" \"foo_bar\"".into())
+        Some("\"hello\" AND \"world\" AND \"foo_bar\"".into())
     );
 
     let src = MemDb::open_in_memory();

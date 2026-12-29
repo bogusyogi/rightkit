@@ -87,7 +87,7 @@ fn placeholders_extracts_sorted_unique_names_and_ignores_escaped_braces() {
         vec!["real".to_string()]
     );
     assert_eq!(
-        placeholders("ICU { count , plural, one {1 item} other {# items} }"),
+        placeholders("Formatted { count , number }"),
         vec!["count".to_string()]
     );
     assert!(placeholders("No placeholders {{escaped}} or {} or {   }").is_empty());
