@@ -31,32 +31,14 @@
 pub mod cache;
 pub mod find;
 pub mod history_pager;
-pub mod markdown;
 pub mod pacer;
 pub mod timeline;
-pub mod wrap;
 
-// Donor markdown renderer closure (codex-rs/tui, 444da310, Apache-2.0).
-// `markdown` keeps the REN-003 streaming gate plus these entry points;
-// `markdown_render` + helpers are the actual lifted implementation.
-pub(crate) mod assistant_directives;
-pub(crate) mod color;
-pub(crate) mod highlight;
-pub(crate) mod inline_viz;
-pub(crate) mod line_truncation;
-pub(crate) mod live_wrap;
-pub(crate) mod markdown_copy;
-pub(crate) mod markdown_render;
-#[cfg(test)]
-mod markdown_render_tests;
-pub(crate) mod markdown_stream;
-pub(crate) mod markdown_text_merge;
-pub(crate) mod model_themes;
-pub(crate) mod style;
-pub(crate) mod table_detect;
-pub(crate) mod terminal_palette;
-pub(crate) mod width;
-pub(crate) mod wrapping;
+pub use rightkit_tui_markdown::transcript::markdown;
+pub use rightkit_tui_terminal::transcript::wrap;
+
+pub(crate) use rightkit_tui_markdown::transcript::markdown_render;
+pub(crate) use rightkit_tui_terminal::transcript::line_truncation;
 
 use crate::component::RenderFrameExt as _;
 use ratatui::layout::Rect;
@@ -918,10 +900,6 @@ impl Component for Transcript {
 
 #[cfg(test)]
 mod journey_tests;
-#[cfg(test)]
-mod line_truncation_tests;
-#[cfg(test)]
-mod wrapping_reuse_tests;
 
 #[cfg(test)]
 mod transcript_streaming {
