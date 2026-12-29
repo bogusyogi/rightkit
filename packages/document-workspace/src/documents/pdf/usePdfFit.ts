@@ -30,6 +30,8 @@ export function usePdfFit({ scrollRef, base, rotation, fitMode, setScale }: PdfF
     (mode: "width" | "page") => {
       const el = scrollRef.current;
       if (!el || !base) return;
+      // A hidden or not-yet-laid-out pane reports 0x0; fitting against it would clamp scale to 0.25.
+      if (el.clientWidth <= 48 || el.clientHeight <= 48) return;
       // On 90°/270° rotation the page's effective footprint has width/height swapped.
       const swap = rotation % 180 !== 0;
       const bw = swap ? base.h : base.w;

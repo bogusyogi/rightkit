@@ -374,7 +374,7 @@ export function PdfViewer({
   const [pageDraft, setPageDraft] = useState<string | null>(null); // in-progress page-box edit
   const [pageShake, setPageShake] = useState(false); // brief shake on an invalid page-box entry
   const [fitMode, setFitMode] = useState<"width" | "page" | null>("width");
-  const [scaleDraft, setScaleDraft] = useState(() => String(Math.round(100 * 100)));
+  const [scaleDraft, setScaleDraft] = useState(() => String(Math.round(1 * 100)));
   const [ocrCorrectionError, setOcrCorrectionError] = useState<string | null>(null);
   // Right-hand tool panel (one at a time), presentation, signature dialog and file-write state.
   const [sidePanel, setSidePanel] = useState<PdfSidePanelKind | null>(null);
@@ -1928,12 +1928,16 @@ export function PdfViewer({
     };
   }, [goToDest, goToPage, current, numPages]);
 
-  // Restore the saved page once the document is loaded and its slots exist (run once per doc).
+  // Restore the saved page once the document is loaded, shown, and its slots exist (run once per doc).
+  // Setting `restoredRef` inside `tick` (not before `rAF`) ensures StrictMode or effect cleanups
+  // never burn the one-shot restore, and gating on `shown` avoids calling `scrollIntoView` inside a
+  // `content-visibility: hidden` background pane where Chromium drops the scroll.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refs arrive as stable hook refs
   useEffect(() => {
-    if (restoredRef.current || !base || numPages === 0) return;
-    restoredRef.current = true;
+    if (restoredRef.current || !shown || !base || numPages === 0) return;
     const page = initialView?.page;
     if (!page || page <= 1) {
+      restoredRef.current = true;
       reportReadyRef.current = true;
       return;
     }
@@ -1941,20 +1945,25 @@ export function PdfViewer({
     let tries = 0;
     const target = Math.min(page, numPages);
     const tick = () => {
+      if (restoredRef.current || !shownRef.current) return;
       const slot = slotRefs.current.get(target);
       if (slot) {
+        restoredRef.current = true;
         slot.scrollIntoView({ block: "start" });
-        notePlace(); // the fit-to-width scale can come after this
+        notePlace(); // a later fit-to-width or resize scale change keeps this page at the top
         setCurrent(target);
         reportReadyRef.current = true;
         return;
       }
       if (tries++ < 30) raf = requestAnimationFrame(tick);
-      else reportReadyRef.current = true;
+      else {
+        restoredRef.current = true;
+        reportReadyRef.current = true;
+      }
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [base, numPages, initialView?.page, notePlace]);
+  }, [shown, base, numPages, initialView?.page, notePlace]);
 
   // Report page/zoom/fit/rotation upward so the app can persist it (debounced there). Gated until
   // the initial restore ran so we don't immediately overwrite the saved position with the default.

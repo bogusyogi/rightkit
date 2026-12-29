@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7
+
+- Fixed: prevent PDF page restore and zoom drift when a host stylesheet applies reduced-motion `transition-duration` to `*` by disabling CSS transitions (`transition-property: none`) on `[data-page]` slots, seeding the saved `scale` alongside `fit` on document load, guarding `usePdfFit` against unlaid-out (`<= 48 px`) containers, fixing the `"10000"` initial `scaleDraft`, and gating initial page restore on pane visibility (`shown`) with `restoredRef` set only once the scroll runs.
+
 ## 0.4.6
 
 - Fixed: mirror file-backed drafts into SQLite `view_meta` via `saveViewState` (serialized per path) and flush pending debounced drafts in `flushViewMeta` so unsaved edits survive an abrupt Windows WebView2 stop inside Chromium's ~5 s `localStorage` flush window without losing saved scroll/page state or resurrecting cleared drafts.

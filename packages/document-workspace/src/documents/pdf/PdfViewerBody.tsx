@@ -111,6 +111,11 @@ export function PdfViewerBody({
                     height: sz.h * scale,
                     contentVisibility: "auto",
                     containIntrinsicSize: `${sz.w * scale}px ${sz.h * scale}px`,
+                    // Never transition page dimensions: a host reduced-motion rule such as
+                    // `* { transition-duration: 0.01ms !important }` inherits `transition-property: all`,
+                    // leaving computed height at the old scale for one frame and stranding
+                    // `scrollIntoView` / `usePdfKeepPlace` at the wrong page.
+                    transitionProperty: "none",
                   }}
                 >
                   {ocrLinesByPage.has(n) && <PdfOcrLayer lines={ocrLinesByPage.get(n) ?? []} />}
