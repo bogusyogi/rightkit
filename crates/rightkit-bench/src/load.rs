@@ -2,8 +2,7 @@
 //! real data and record every call's latency as JSON lines.
 //!
 //! The driver never opens a database or chooses a query: the caller passes closures that already
-//! hold a read-only connection (`owner::open_owner_read_only`) or, for a write workload, a gated
-//! writer (`owner::WriteGate`). It generates no data.
+//! hold a read-only connection (`owner::open_owner_read_only`) or use scratch data for writes. It generates no data.
 
 use crate::timing::percentile_sorted_ms;
 use serde::{Deserialize, Serialize};

@@ -1,7 +1,7 @@
 // 26a: the owner door's `storage` order, end to end, on Linux.
 //
 // This executable is also the app. Started with RIGHTKIT_CONSUMER_DOOR_APP=open or =closed it is a real
-// Tauri window (ui/index.html) hosting rightkit_control::builder(..).build(), and the harness half starts
+// Tauri window (ui/index.html) hosting rightkit_qa_host::builder(..).build(), and the harness half starts
 // that app through rightkit_qa::owner_launch (the same launch an owner-door journey uses) and reads the page's
 // localStorage with OwnerApp::storage.
 //   open    names two keys with Control::readable_storage_keys: settings.panel (the page sets it) and
@@ -57,7 +57,7 @@ pub fn serve_if_asked() {
             std::process::exit(2);
         }
     };
-    let control = rightkit_control::builder::<tauri::Wry>(app);
+    let control = rightkit_qa_host::builder::<tauri::Wry>(app);
     let control = if open {
         control.readable_storage_keys(READABLE)
     } else {

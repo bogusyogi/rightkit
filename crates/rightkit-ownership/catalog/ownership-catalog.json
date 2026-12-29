@@ -439,7 +439,7 @@
     {
       "package": "rightkit-agent-tools",
       "capability": "agent-tools",
-      "summary": "One typed tool interface for agents over rightkit-automation, rightkit-qa, rightkit-browser and each app's engine commands (via rightkit-daemon), plus the `right-ctl <app> <command>` CLI.; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Typed agent tools and the public product command host, with the right-ctl CLI. The public host has no QA session or native input access.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -1603,7 +1603,7 @@
     {
       "package": "rightkit-control",
       "capability": "control",
-      "summary": "One control service in every Right app: a public door for product commands and an owner door for QA, opened only by the app's unpublished <app>-dev entry (right-ctl qa open).; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Temporary compatibility exports for existing callers during migration to rightkit-agent-tools and rightkit-qa-host.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -4679,7 +4679,7 @@
     {
       "package": "rightkit-qa-host",
       "capability": "qa-dev-entry",
-      "summary": "Dev-only session of an app's private dev entry point: protects the owner's data, admits one agent session, and moves the original data back",
+      "summary": "Dev-only session and private owner service for an app's unpublished dev entry. Protects owner data and restores it after the session.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

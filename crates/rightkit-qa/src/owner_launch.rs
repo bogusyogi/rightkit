@@ -334,7 +334,7 @@ pub fn require_installed(binary: &Path, product_dirs: &[String]) -> Result<()> {
 }
 
 fn require_pass() -> Result<()> {
-    let dir = rightkit_control::pass::pass_path()
+    let dir = rightkit_qa_host::pass::pass_path()
         .ok_or_else(|| Error("this platform has no owner pass location".into()))?;
     for name in ["pass.json", "pass.sig"] {
         if !dir.join(name).is_file() {
@@ -348,7 +348,7 @@ fn require_pass() -> Result<()> {
 }
 
 /// The folder that holds this machine's owner pass, for a journey that takes the pass away.
-pub use rightkit_control::pass::pass_path;
+pub use rightkit_qa_host::pass::pass_path;
 
 /// The owner pass taken off this machine, for a journey that proves a launch without one is
 /// refused. Dropping it writes the pass back.

@@ -34,6 +34,7 @@ mod journal;
 mod mcp_provider;
 mod model_commands;
 mod peer;
+mod public_commands;
 mod spec;
 mod toolbox;
 pub mod utility_specs;
@@ -50,6 +51,10 @@ pub use journal::{CompletedCall, CompletedCallJournal, JsonlJournal};
 pub use mcp_provider::ToolboxProvider;
 pub use model_commands::{CommandHostSlot, ModelCommands, MODEL_COMMAND_NAMES};
 pub use peer::CallContextExt;
+pub use public_commands::{
+    serve_public_commands, PublicCaller, PublicCommandRequest, PublicCommandResponse,
+    PublicCommands, PublicHealth, PUBLIC_METHODS,
+};
 pub use spec::*;
 pub use toolbox::{
     DeniedBy, Journal, MemoryJournal, Metrics, ToolAdmission, ToolEvent, ToolRequest, Toolbox,
