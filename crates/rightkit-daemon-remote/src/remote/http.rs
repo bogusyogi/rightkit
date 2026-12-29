@@ -3,11 +3,11 @@
 //! blocking pool (the core does file I/O and rightkit-http calls).
 
 use rustls::pki_types::pem::PemObject;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::{to_bytes, Body};
@@ -30,11 +30,23 @@ use hyper_util::service::TowerToHyperService;
 use std::panic::AssertUnwindSafe;
 use tokio_rustls::TlsAcceptor;
 
+/// Time a client has to send its whole request body.
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub fn router(daemon: Arc<Daemon>) -> Router {
-    Router::new().fallback(entry).with_state(daemon)
+    router_with(daemon, BODY_READ_TIMEOUT)
 }
 
-async fn entry(State(daemon): State<Arc<Daemon>>, req: axum::extract::Request) -> AxumResponse {
+fn router_with(daemon: Arc<Daemon>, body_timeout: Duration) -> Router {
+    Router::new()
+        .fallback(entry)
+        .with_state((daemon, body_timeout))
+}
+
+async fn entry(
+    State((daemon, body_timeout)): State<(Arc<Daemon>, Duration)>,
+    req: axum::extract::Request,
+) -> AxumResponse {
     if req.method() == axum::http::Method::GET && req.uri().path() == LINK_PATH {
         return link_entry(daemon, req).await;
     }
@@ -43,9 +55,16 @@ async fn entry(State(daemon): State<Arc<Daemon>>, req: axum::extract::Request) -
     let path = parts.uri.path().to_string();
     let method = parts.method.as_str().to_string();
     let limit = daemon.body_limit(&method, &path);
-    let bytes = match to_bytes(body, limit).await {
-        Ok(b) => b,
-        Err(_) => return to_axum(Response::json(413, json!({"error": "body_too_large"}))),
+    let bytes = match tokio::time::timeout(body_timeout, to_bytes(body, limit)).await {
+        Ok(Ok(b)) => b,
+        Ok(Err(_)) => return to_axum(Response::json(413, json!({"error": "body_too_large"}))),
+        Err(_) => {
+            let mut late = to_axum(Response::json(408, json!({"error": "body_read_timeout"})));
+            // The rest of the body is never read, so the connection cannot carry another request.
+            late.headers_mut()
+                .insert(header::CONNECTION, HeaderValue::from_static("close"));
+            return late;
+        }
     };
     let mut headers = BTreeMap::new();
     for (k, v) in &parts.headers {
@@ -268,6 +287,64 @@ pub fn load_tls(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<Arc<rustls::Serve
 }
 
 const MAX_CONNECTIONS: usize = 1024;
+/// Connections one peer address may hold at once, so one peer cannot take every slot.
+const MAX_CONNECTIONS_PER_PEER: usize = 64;
+
+/// Open connections per peer address. An address leaves the map with its last connection.
+#[derive(Clone, Default)]
+struct PeerSlots(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+impl PeerSlots {
+    /// A slot for `peer`, or `None` when it already holds `cap`.
+    fn claim(&self, peer: IpAddr, cap: usize) -> Option<PeerSlot> {
+        let ip = peer.to_canonical();
+        let mut open = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let held = open.get(&ip).copied().unwrap_or(0);
+        if held >= cap {
+            return None;
+        }
+        open.insert(ip, held + 1);
+        Some(PeerSlot {
+            slots: self.clone(),
+            ip,
+        })
+    }
+}
+
+struct PeerSlot {
+    slots: PeerSlots,
+    ip: IpAddr,
+}
+
+impl Drop for PeerSlot {
+    fn drop(&mut self) {
+        let mut open = self.slots.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = open.get_mut(&self.ip) {
+            *held -= 1;
+            if *held == 0 {
+                open.remove(&self.ip);
+            }
+        }
+    }
+}
+
+/// The connection bounds of one listener.
+#[derive(Clone, Copy)]
+struct Bounds {
+    connections: usize,
+    per_peer: usize,
+    body_timeout: Duration,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Self {
+            connections: MAX_CONNECTIONS,
+            per_peer: MAX_CONNECTIONS_PER_PEER,
+            body_timeout: BODY_READ_TIMEOUT,
+        }
+    }
+}
 
 /// Serve the daemon over TLS until `shutdown` resolves, then drain in-flight
 /// connections (bounded) and return. Emits `LISTENING` and `SHUTDOWN`.
@@ -277,7 +354,7 @@ pub async fn serve(
     tls: Arc<rustls::ServerConfig>,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
-    serve_with(daemon, listener, tls, shutdown, |_| {}).await
+    serve_with(daemon, listener, tls, Bounds::default(), shutdown, |_| {}).await
 }
 
 /// [`serve`] with a hook called with the bound address once `LISTENING` is
@@ -286,13 +363,15 @@ async fn serve_with(
     daemon: Arc<Daemon>,
     listener: TcpListener,
     tls: Arc<rustls::ServerConfig>,
+    bounds: Bounds,
     shutdown: impl Future<Output = ()>,
     on_listening: impl FnOnce(SocketAddr),
 ) -> io::Result<()> {
     let acceptor = TlsAcceptor::from(tls);
-    let app = router(daemon.clone());
+    let app = router_with(daemon.clone(), bounds.body_timeout);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let permits = Arc::new(Semaphore::new(bounds.connections));
+    let peers = PeerSlots::default();
     let local = listener.local_addr()?;
     daemon.emit("LISTENING", json!({ "addr": local.to_string() }));
     on_listening(local);
@@ -302,6 +381,7 @@ async fn serve_with(
             _ = &mut shutdown => break,
             accepted = listener.accept() => {
                 let Ok((stream, peer)) = accepted else { continue };
+                let Some(peer_slot) = peers.claim(peer.ip(), bounds.per_peer) else { continue };
                 let Ok(permit) = permits.clone().try_acquire_owned() else { continue };
                 let acceptor = acceptor.clone();
                 // The accepted socket address rides along as a request extension, which `entry`
@@ -309,7 +389,7 @@ async fn serve_with(
                 let svc = TowerToHyperService::new(app.clone().layer(axum::Extension(peer)));
                 let mut stop = stop_rx.clone();
                 tokio::spawn(async move {
-                    let _permit = permit;
+                    let _held = (permit, peer_slot);
                     let Ok(Ok(tls_stream)) =
                         tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)).await
                     else {
@@ -339,7 +419,7 @@ async fn serve_with(
     daemon.close_all_links("shutdown");
     let _ = tokio::time::timeout(
         Duration::from_secs(10),
-        permits.acquire_many(MAX_CONNECTIONS as u32),
+        permits.acquire_many(bounds.connections as u32),
     )
     .await;
     daemon.emit("SHUTDOWN", json!({}));
@@ -416,6 +496,7 @@ pub fn serve_blocking(
                 daemon,
                 listener,
                 tls,
+                Bounds::default(),
                 async move { stop.notify.notified().await },
                 move |addr| {
                     // A dropped receiver only means nobody waits for readiness.
@@ -437,5 +518,165 @@ pub fn serve_blocking(
                 .unwrap_or_else(|| "unknown panic".into());
             Err(io::Error::other(format!("daemon server panicked: {what}")))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::{DaemonConfig, SystemClock};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpSocket, TcpStream};
+    use tokio_rustls::client::TlsStream;
+    use tokio_rustls::TlsConnector;
+
+    struct Listener {
+        addr: SocketAddr,
+        tls: TlsConnector,
+        stop: tokio::sync::oneshot::Sender<()>,
+        served: tokio::task::JoinHandle<io::Result<()>>,
+        _state: tempfile::TempDir,
+    }
+
+    async fn listen(bounds: Bounds) -> Listener {
+        let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).expect("cert");
+        let server_tls = load_tls(
+            made.cert.pem().as_bytes(),
+            made.signing_key.serialize_pem().as_bytes(),
+        )
+        .expect("server tls");
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(made.cert.der().clone()).expect("root");
+        let client_tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        let state = tempfile::tempdir().expect("state dir");
+        let daemon = Arc::new(
+            Daemon::open(DaemonConfig::new(state.path()), Arc::new(SystemClock), None)
+                .expect("daemon"),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let served = tokio::spawn(serve_with(
+            daemon,
+            listener,
+            server_tls,
+            bounds,
+            async move {
+                let _ = stopped.await;
+            },
+            |_| {},
+        ));
+        Listener {
+            addr,
+            tls: TlsConnector::from(Arc::new(client_tls)),
+            stop,
+            served,
+            _state: state,
+        }
+    }
+
+    impl Listener {
+        /// A TLS connection from `from`, or `None` when the listener closed it instead.
+        async fn connect_from(&self, from: &str) -> Option<TlsStream<TcpStream>> {
+            let socket = TcpSocket::new_v4().expect("socket");
+            socket
+                .bind(format!("{from}:0").parse().expect("source"))
+                .expect("bind source");
+            let tcp = socket.connect(self.addr).await.ok()?;
+            let name = rustls::pki_types::ServerName::try_from("localhost").expect("name");
+            tokio::time::timeout(Duration::from_secs(10), self.tls.connect(name, tcp))
+                .await
+                .expect("handshake settles")
+                .ok()
+        }
+
+        async fn close(self) {
+            let _ = self.stop.send(());
+            self.served.await.expect("join").expect("served");
+        }
+    }
+
+    async fn read_all(stream: &mut TlsStream<TcpStream>) -> String {
+        let mut answer = Vec::new();
+        let read = tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut answer));
+        // A close without a TLS goodbye keeps what arrived; the assertions judge it.
+        let _ = read.await.expect("the server closes the connection");
+        String::from_utf8_lossy(&answer).into_owned()
+    }
+
+    // rk-test: contract
+    #[tokio::test]
+    async fn a_stalled_body_is_refused_and_frees_its_slot() {
+        let server = listen(Bounds {
+            connections: 1,
+            per_peer: 1,
+            body_timeout: Duration::from_millis(200),
+        })
+        .await;
+        let mut slow = server.connect_from("127.0.0.1").await.expect("first");
+        slow.write_all(b"POST /v1/pair HTTP/1.1\r\nHost: localhost\r\nContent-Length: 64\r\n\r\n{")
+            .await
+            .expect("send");
+        let answer = read_all(&mut slow).await;
+        assert!(answer.starts_with("HTTP/1.1 408"), "{answer}");
+        assert!(answer.contains("body_read_timeout"), "{answer}");
+        drop(slow);
+        // The only slot comes back once the connection task ends.
+        let mut next = None;
+        for _ in 0..100 {
+            next = server.connect_from("127.0.0.1").await;
+            if next.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(next.is_some(), "the slot was not released");
+        drop(next);
+        server.close().await;
+    }
+
+    // rk-test: pure
+    #[test]
+    fn peer_slots_are_capped_per_address_and_forgotten_when_free() {
+        let slots = PeerSlots::default();
+        let one = IpAddr::from([192, 0, 2, 1]);
+        let two = IpAddr::from([192, 0, 2, 2]);
+        let held: Vec<_> = (0..2).map(|_| slots.claim(one, 2).expect("room")).collect();
+        assert!(slots.claim(one, 2).is_none());
+        let other = slots.claim(two, 2).expect("another peer");
+        drop((held, other));
+        assert!(slots.0.lock().expect("map").is_empty());
+    }
+
+    // Loopback has one address on macOS; Linux and Windows route all of 127/8.
+    #[cfg(any(target_os = "linux", windows))]
+    // rk-test: contract
+    #[tokio::test]
+    async fn one_peer_over_its_cap_is_shed_while_another_is_served() {
+        let server = listen(Bounds {
+            per_peer: 2,
+            ..Bounds::default()
+        })
+        .await;
+        let first = server.connect_from("127.0.0.1").await.expect("first");
+        let second = server.connect_from("127.0.0.1").await.expect("second");
+        assert!(server.connect_from("127.0.0.1").await.is_none());
+        let mut other = server
+            .connect_from("127.0.0.2")
+            .await
+            .expect("another peer");
+        other
+            .write_all(b"GET /nothing HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("send");
+        assert!(read_all(&mut other).await.starts_with("HTTP/1.1 "));
+        drop((first, second));
+        server.close().await;
     }
 }

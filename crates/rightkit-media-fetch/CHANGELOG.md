@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- A remote yt-dlp run (download and playlist listing) goes through a loopback proxy that lives for that run: every destination, redirect hops included, is resolved once, held to the public-web address policy and connected by the vetted address.
+- Only `http://` and `https://` URLs are handed to yt-dlp.
+- A remote yt-dlp run takes `--ignore-config`, so no yt-dlp configuration file applies to it.
+- Proxy variables of the environment are removed from the yt-dlp process, so an environment proxy no longer applies to it.
+
 ## 0.3.0 (unpublished)
 
 - Fixed, not compiled: the Instagram scrape opens the browser with the profile it is given. The profile was ignored, so a post behind the sign-in asked for the sign-in every time.
