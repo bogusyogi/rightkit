@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  createLicenseLifecycleMonitor,
   dialogForLicenseLifecycle,
   expiredTrialAcknowledgementKey,
   millisecondsUntilLicenseCheck,
@@ -154,4 +155,118 @@ test('an unresolved write is a storage error, never Pro; a busy lock keeps the l
   assert.equal(unresolved.kind, 'storage_error');
   assert.equal(unresolved.isPro, false);
   assert.equal(snapshotFromLicenseView({ ...VIEW, busy: true }).isPro, true);
+});
+
+test('stopping the monitor while status is pending suppresses callbacks, publication, and timer restart', async () => {
+  const origWindow = globalThis.window;
+  const origDocument = globalThis.document;
+  const origDateNow = Date.now;
+
+  let now = 1_700_000_000_000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeWindow = {
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout(fn, delay) {
+      const id = nextTimerId++;
+      timers.set(id, { fn, dueAt: now + delay });
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+  };
+  const fakeDocument = {
+    visibilityState: 'visible',
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const advanceTime = async (ms) => {
+    const target = now + ms;
+    while (true) {
+      let nextEntry = null;
+      for (const [id, entry] of timers.entries()) {
+        if (entry.dueAt <= target && (!nextEntry || entry.dueAt < nextEntry.entry.dueAt)) {
+          nextEntry = { id, entry };
+        }
+      }
+      if (!nextEntry) break;
+      now = nextEntry.entry.dueAt;
+      timers.delete(nextEntry.id);
+      nextEntry.entry.fn();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    now = target;
+  };
+
+  globalThis.window = fakeWindow;
+  globalThis.document = fakeDocument;
+  Date.now = () => now;
+  try {
+    let statusCalls = 0;
+    let afterChangeCalls = 0;
+    const resolvers = [];
+    const monitor = createLicenseLifecycleMonitor({
+      fallbackMs: 5_000,
+      client: {
+        status: () => {
+          statusCalls += 1;
+          return new Promise((resolve) => resolvers.push(resolve));
+        },
+        refresh: async () => undefined,
+        retryPendingReleases: async () => undefined,
+      },
+      afterChange: () => {
+        afterChangeCalls += 1;
+      },
+    });
+    const published = [];
+    monitor.subscribe((snap) => published.push(snap.kind));
+    assert.deepEqual(published, ['checking']);
+
+    const stop = monitor.start();
+    // Flush retryPendingReleases() so status() is called and pending.
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(statusCalls, 1);
+
+    // Stop BEFORE the in-flight status() resolves.
+    stop();
+    resolvers.shift()(VIEW);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(afterChangeCalls, 0);
+    assert.deepEqual(published, ['checking']);
+    assert.equal(timers.size, 0);
+
+    // Advancing fake time across two fallback intervals triggers zero further status calls.
+    await advanceTime(10_000);
+    assert.equal(statusCalls, 1);
+    assert.equal(afterChangeCalls, 0);
+
+    // A fresh start() launches its own check cleanly without being blocked by the stopped one.
+    const stop2 = monitor.start();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(statusCalls, 2);
+    resolvers.shift()(VIEW);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(afterChangeCalls, 1);
+    assert.deepEqual(published, ['checking', 'active_lifetime']);
+    assert.equal(timers.size, 1);
+    stop2();
+    assert.equal(timers.size, 0);
+  } finally {
+    Date.now = origDateNow;
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+  }
 });

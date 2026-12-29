@@ -11,7 +11,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use rightkit_password_vault::{
-    Collection, ItemDraft, ItemKind, ItemMeta, ItemSummary, Vault, AGENT_COLLECTION,
+    Collection, FieldKind, ItemDraft, ItemKind, ItemMeta, ItemSummary, Origin, Vault,
+    AGENT_COLLECTION,
 };
 use serde::Serialize;
 
@@ -69,6 +70,16 @@ pub struct Plan {
     pub other_password: usize,
     /// Collections that folders would create.
     pub new_collections: Vec<String>,
+}
+
+/// Preview of what [`commit`] would do, including per-item placement or metadata validation failures.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DetailedPlan {
+    #[serde(flatten)]
+    pub plan: Plan,
+    /// Items that fail placement, collection matching, or metadata validation and would not be saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<Failure>,
 }
 
 /// An item that was not saved, with the reason. The reason carries no secret.
@@ -244,12 +255,73 @@ fn resolve_collection(collections: &[Collection], requested: Option<&str>) -> Re
     }
 }
 
-fn collection_ids(collections: &[Collection]) -> HashMap<String, String> {
-    collections
-        .iter()
-        .filter(|c| c.name != AGENT_COLLECTION)
-        .map(|c| (c.name.clone(), c.id.clone()))
-        .collect()
+const MAX_TITLE_BYTES: usize = 300;
+const MAX_COLLECTION_BYTES: usize = 120;
+const MAX_TAGS: usize = 64;
+const MAX_SECTIONS: usize = 32;
+const MAX_CUSTOM_FIELDS: usize = 128;
+const MAX_LABEL: usize = 120;
+
+/// Case-insensitive collection name index matching [`Vault::add_collection`]'s normalization rule
+/// (`trim().to_lowercase()`), preferring exact-case matches when synchronized collections share
+/// names and explicitly refusing ambiguous matches.
+#[derive(Default)]
+struct CollectionIndex {
+    by_folded: HashMap<String, Vec<(String, String)>>,
+}
+
+impl CollectionIndex {
+    fn from_collections(collections: &[Collection]) -> Self {
+        let mut index = Self::default();
+        for collection in collections {
+            if collection.name != AGENT_COLLECTION {
+                index.insert(collection.name.clone(), collection.id.clone());
+            }
+        }
+        index
+    }
+
+    fn insert(&mut self, name: String, id: String) {
+        let trimmed = name.trim().to_string();
+        let folded = trimmed.to_lowercase();
+        self.by_folded
+            .entry(folded)
+            .or_default()
+            .push((trimmed, id));
+    }
+
+    fn lookup(&self, raw_name: &str) -> Result<Option<String>> {
+        let trimmed = raw_name.trim();
+        let folded = trimmed.to_lowercase();
+        let Some(matches) = self.by_folded.get(&folded) else {
+            return Ok(None);
+        };
+        if matches.is_empty() {
+            return Ok(None);
+        }
+        let mut exact = matches
+            .iter()
+            .filter(|(name, _)| name == trimmed)
+            .map(|(_, id)| id.as_str());
+        if let Some(first_exact) = exact.next() {
+            if exact.next().is_some() {
+                return Err(Error::Invalid {
+                    what: "collection",
+                    reason: "more than one collection matches this folder name",
+                });
+            }
+            return Ok(Some(first_exact.to_string()));
+        }
+        if matches.len() == 1 {
+            if let Some((_, id)) = matches.first() {
+                return Ok(Some(id.clone()));
+            }
+        }
+        Err(Error::Invalid {
+            what: "collection",
+            reason: "more than one collection matches this folder name",
+        })
+    }
 }
 
 /// The folder path an item is placed by a collection, when folders are collections.
@@ -257,10 +329,11 @@ fn collection_folder(item: &ImportedItem, options: &CommitOptions) -> Option<Str
     if options.folders != FolderMode::Collections {
         return None;
     }
+    let agent_folded = AGENT_COLLECTION.to_lowercase();
     item.folder
         .as_deref()
         .map(str::trim)
-        .filter(|f| !f.is_empty() && *f != AGENT_COLLECTION)
+        .filter(|f| !f.is_empty() && f.to_lowercase() != agent_folded)
         .map(str::to_string)
 }
 
@@ -295,44 +368,174 @@ fn meta_for(item: &ImportedItem, options: &CommitOptions) -> ItemMeta {
     meta
 }
 
+fn validate_label(text: &str) -> Result<String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > MAX_LABEL || text.chars().any(char::is_control) {
+        return Err(Error::Vault(rightkit_password_vault::Error::Invalid {
+            what: "item details",
+            reason: "a label must be 1 to 120 printable characters",
+        }));
+    }
+    Ok(text.to_string())
+}
+
+/// Mirrors `Vault::save`'s `ItemMeta::normalized` and `ItemMeta::check_placement` so preview and
+/// commit validate placement identically before indexing or creating collections.
+fn validate_meta(mut meta: ItemMeta, fields: &BTreeMap<String, String>) -> Result<ItemMeta> {
+    let bad = |reason: &'static str| {
+        Error::Vault(rightkit_password_vault::Error::Invalid {
+            what: "item details",
+            reason,
+        })
+    };
+    let mut tags: Vec<String> = Vec::with_capacity(meta.tags.len());
+    for tag in &meta.tags {
+        let tag = validate_label(tag)?;
+        if !tags.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
+            tags.push(tag);
+        }
+    }
+    if tags.len() > MAX_TAGS || meta.sections.len() > MAX_SECTIONS {
+        return Err(bad("too many tags or sections"));
+    }
+    meta.tags = tags;
+    meta.folder = match meta.folder.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(folder) => Some(validate_label(folder)?),
+    };
+    let mut ids: Vec<&str> = Vec::new();
+    for field in meta.sections.iter().flat_map(|s| &s.fields) {
+        let sound = (1..=40).contains(&field.id.len())
+            && field
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !sound || ids.contains(&field.id.as_str()) {
+            return Err(bad("a custom field needs a unique, plain id"));
+        }
+        validate_label(&field.label)?;
+        if matches!(field.kind, FieldKind::Secret | FieldKind::Otp) && !field.sensitive {
+            return Err(bad("a secret or one-time-code field is always sensitive"));
+        }
+        if field.sensitive && fields.contains_key(&field.value_key()) {
+            return Err(bad("a sensitive field's value belongs with the secrets"));
+        }
+        ids.push(&field.id);
+    }
+    if ids.len() > MAX_CUSTOM_FIELDS {
+        return Err(bad("too many custom fields"));
+    }
+    Ok(meta)
+}
+
+enum TargetCollection {
+    Existing(String),
+    Create(String),
+}
+
+struct PreparedPlacement {
+    collection: TargetCollection,
+    meta: ItemMeta,
+}
+
+/// Validates title, origins, collection placement, and item metadata before either [`plan`] counts
+/// or indexes the item or [`save_one`] creates a collection.
+fn prepare_placement(
+    item: &ImportedItem,
+    collections: &CollectionIndex,
+    default_id: &str,
+    options: &CommitOptions,
+) -> Result<PreparedPlacement> {
+    let title = item.title.trim();
+    if title.is_empty() || title.len() > MAX_TITLE_BYTES {
+        return Err(Error::Vault(rightkit_password_vault::Error::Invalid {
+            what: "title",
+            reason: "must be 1 to 300 characters",
+        }));
+    }
+    for origin in &item.origins {
+        Origin::parse(origin)?;
+    }
+    let collection = match collection_folder(item, options) {
+        Some(name) => {
+            if name.is_empty() || name.len() > MAX_COLLECTION_BYTES {
+                return Err(Error::Vault(rightkit_password_vault::Error::Invalid {
+                    what: "collection name",
+                    reason: "must be 1 to 120 characters",
+                }));
+            }
+            match collections.lookup(&name)? {
+                Some(id) => TargetCollection::Existing(id),
+                None => TargetCollection::Create(name),
+            }
+        }
+        None => TargetCollection::Existing(default_id.to_string()),
+    };
+    let meta = validate_meta(meta_for(item, options), &item.fields)?;
+    Ok(PreparedPlacement { collection, meta })
+}
+
 /// Works out what [`commit`] would do with `batch` in `vault`, without writing. Batch items that would be saved count
 /// towards the later duplicate checks, as they would after a commit.
 pub fn plan(vault: &Vault, batch: &ImportBatch, options: &CommitOptions) -> Result<Plan> {
+    Ok(plan_detailed(vault, batch, options)?.plan)
+}
+
+/// Like [`plan`], and also returns items that fail placement or metadata validation so callers can
+/// report them alongside the exact counts that [`commit`] will produce.
+pub fn plan_detailed(
+    vault: &Vault,
+    batch: &ImportBatch,
+    options: &CommitOptions,
+) -> Result<DetailedPlan> {
     let collections = vault.collections()?;
     let default_id = resolve_collection(&collections, options.collection.as_deref())?;
-    let known = collection_ids(&collections);
+    let mut known = CollectionIndex::from_collections(&collections);
     let mut index = Index::default();
     for summary in vault.list()? {
         index.push(Entry::stored(&summary));
     }
-    let mut plan = Plan {
-        collection: default_id,
-        ..Plan::default()
+    let mut detailed = DetailedPlan {
+        plan: Plan {
+            collection: default_id.clone(),
+            ..Plan::default()
+        },
+        failed: Vec::new(),
     };
     for item in &batch.items {
         let outcome = verdict(vault, &index, item)?;
         match outcome {
             Verdict::Present => {
-                plan.already_present += 1;
+                detailed.plan.already_present += 1;
                 continue;
             }
             Verdict::OtherPassword => {
-                plan.other_password += 1;
+                detailed.plan.other_password += 1;
                 if options.duplicates == DuplicateMode::Skip {
                     continue;
                 }
             }
             Verdict::New => {}
         }
-        plan.to_save += 1;
-        if let Some(name) = collection_folder(item, options) {
-            if !known.contains_key(&name) && !plan.new_collections.contains(&name) {
-                plan.new_collections.push(name);
+        let prepared = match prepare_placement(item, &known, &default_id, options) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                detailed.failed.push(Failure {
+                    source: item.source.clone(),
+                    reason: error.to_string(),
+                });
+                continue;
             }
+        };
+        detailed.plan.to_save += 1;
+        if let TargetCollection::Create(name) = prepared.collection {
+            let pending_id = format!("pending:{}", detailed.plan.new_collections.len());
+            known.insert(name.clone(), pending_id);
+            detailed.plan.new_collections.push(name);
         }
         index.push(Entry::planned(item));
     }
-    Ok(plan)
+    Ok(detailed)
 }
 
 /// Saves `batch` into `vault` as `plan` describes. Each item is saved or reported on its own, and the vault file is
@@ -356,7 +559,7 @@ fn commit_items(
     let ImportBatch { items, report } = batch;
     let collections = vault.collections()?;
     let default_id = resolve_collection(&collections, options.collection.as_deref())?;
-    let mut ids = collection_ids(&collections);
+    let mut ids = CollectionIndex::from_collections(&collections);
     let mut index = Index::default();
     for summary in vault.list()? {
         index.push(Entry::stored(&summary));
@@ -399,24 +602,21 @@ fn commit_items(
 
 fn save_one(
     vault: &mut Vault,
-    ids: &mut HashMap<String, String>,
+    ids: &mut CollectionIndex,
     default_id: &str,
     options: &CommitOptions,
     item: ImportedItem,
     now: u64,
 ) -> Result<ItemSummary> {
-    let collection = match collection_folder(&item, options) {
-        Some(name) => match ids.get(&name) {
-            Some(id) => id.clone(),
-            None => {
-                let created = vault.add_collection(&name)?;
-                ids.insert(created.name.clone(), created.id.clone());
-                created.id
-            }
-        },
-        None => default_id.to_string(),
+    let prepared = prepare_placement(&item, ids, default_id, options)?;
+    let collection = match prepared.collection {
+        TargetCollection::Existing(id) => id,
+        TargetCollection::Create(name) => {
+            let created = vault.add_collection(&name)?;
+            ids.insert(created.name.clone(), created.id.clone());
+            created.id
+        }
     };
-    let meta = meta_for(&item, options);
     let ImportedItem {
         kind,
         title,
@@ -435,7 +635,7 @@ fn save_one(
         origins,
         fields,
         secrets,
-        meta: Some(meta),
+        meta: Some(prepared.meta),
         keep_history: true,
     };
     Ok(vault.save(draft, now)?)
@@ -667,23 +867,139 @@ mod tests {
     fn an_item_the_vault_refuses_is_reported_and_the_rest_still_saves() -> Result<()> {
         let (mut vault, _) = vault()?;
         let long_folder = "x".repeat(121);
-        let input = batch(&[
-            row(
-                "Acme",
-                "https://acme.example",
-                "alice",
-                "pw-one-7",
-                &long_folder,
-            ),
-            row("Beta", "https://beta.example", "bob", "pw-two-8", ""),
-        ])?;
-        let outcome = commit(&mut vault, input, &CommitOptions::default(), 100)?;
-        assert_eq!(outcome.saved, 1);
-        assert_eq!(outcome.failed.len(), 1);
+        let make_input = || {
+            batch(&[
+                row(
+                    "Acme",
+                    "https://acme.example",
+                    "alice",
+                    "pw-one-7",
+                    &long_folder,
+                ),
+                // A later valid duplicate of the invalid row must NOT be masked by the rejected row.
+                row("Acme", "https://acme.example", "alice", "pw-one-7", ""),
+                row("Beta", "https://beta.example", "bob", "pw-two-8", ""),
+            ])
+        };
+        let planned = plan(&vault, &make_input()?, &CommitOptions::default())?;
+        let detailed = plan_detailed(&vault, &make_input()?, &CommitOptions::default())?;
+        assert_eq!(detailed.plan, planned);
+        assert_eq!(planned.to_save, 2);
+        assert_eq!(planned.already_present, 0);
+        assert_eq!(detailed.failed.len(), 1);
+        assert_eq!(
+            detailed.failed.first().map(|f| f.source.title.clone()),
+            Some("Acme".to_string())
+        );
+
+        let outcome = commit(&mut vault, make_input()?, &CommitOptions::default(), 100)?;
+        assert_eq!(outcome.saved, planned.to_save);
+        assert_eq!(outcome.skipped_present, planned.already_present);
+        assert_eq!(outcome.failed.len(), detailed.failed.len());
         assert_eq!(
             outcome.failed.first().map(|f| f.source.title.clone()),
             Some("Acme".to_string())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn folder_matching_is_case_insensitive_and_reports_ambiguous_collections() -> Result<()> {
+        let (mut vault, _) = vault()?;
+        let work = vault.add_collection("Work")?;
+        let by_collection = CommitOptions {
+            folders: FolderMode::Collections,
+            ..CommitOptions::default()
+        };
+
+        // Existing `Work` matches folder `work`, and `Alpha` + `alpha` in one batch share one new collection.
+        let make_input = || {
+            batch(&[
+                row("One", "https://one.example", "alice", "pw-one-7", "work"),
+                row("Two", "https://two.example", "bob", "pw-two-8", "Alpha"),
+                row(
+                    "Three",
+                    "https://three.example",
+                    "carl",
+                    "pw-three-9",
+                    "alpha",
+                ),
+            ])
+        };
+        let planned = plan(&vault, &make_input()?, &by_collection)?;
+        assert_eq!(planned.to_save, 3);
+        assert_eq!(planned.new_collections, vec!["Alpha".to_string()]);
+
+        let outcome = commit(&mut vault, make_input()?, &by_collection, 100)?;
+        assert_eq!((outcome.saved, outcome.failed.len()), (3, 0));
+        let alpha = vault
+            .collections()?
+            .into_iter()
+            .find(|c| c.name == "Alpha")
+            .map(|c| c.id);
+        assert!(alpha.is_some());
+        let items = vault.list()?;
+        let col_of = |title: &str| {
+            items
+                .iter()
+                .find(|i| i.title == title)
+                .map(|i| i.collection.clone())
+        };
+        assert_eq!(col_of("One"), Some(work.id.clone()));
+        assert_eq!(col_of("Two"), alpha);
+        assert_eq!(col_of("Three"), alpha);
+
+        // Synchronized collections with differing case: exact match wins, non-exact is ambiguous.
+        let _adopted = vault.adopt_collection("col_sync_work", "WORK", 1, &[7u8; 32])?;
+        let exact_input = || one("Four", "https://four.example", "dana", "pw-four-4", "Work");
+        assert_eq!(plan(&vault, &exact_input()?, &by_collection)?.to_save, 1);
+        let exact_out = commit(&mut vault, exact_input()?, &by_collection, 200)?;
+        assert_eq!((exact_out.saved, exact_out.failed.len()), (1, 0));
+        assert_eq!(
+            vault
+                .list()?
+                .into_iter()
+                .find(|i| i.title == "Four")
+                .map(|i| i.collection),
+            Some(work.id)
+        );
+
+        let ambiguous_input = || one("Five", "https://five.example", "erin", "pw-five-5", "wOrK");
+        let amb_plan = plan_detailed(&vault, &ambiguous_input()?, &by_collection)?;
+        assert_eq!(amb_plan.plan.to_save, 0);
+        assert_eq!(amb_plan.failed.len(), 1);
+        let amb_out = commit(&mut vault, ambiguous_input()?, &by_collection, 300)?;
+        assert_eq!((amb_out.saved, amb_out.failed.len()), (0, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn valid_folder_with_invalid_tag_creates_zero_collections() -> Result<()> {
+        let (mut vault, _) = vault()?;
+        let before = vault.collections()?.len();
+        let options = CommitOptions {
+            folders: FolderMode::Collections,
+            tag: Some("t".repeat(121)),
+            ..CommitOptions::default()
+        };
+        let make_input = || {
+            one(
+                "Gamma",
+                "https://gamma.example",
+                "carl",
+                "pw-four-4",
+                "NewProjects",
+            )
+        };
+        let detailed = plan_detailed(&vault, &make_input()?, &options)?;
+        assert_eq!(detailed.plan.to_save, 0);
+        assert!(detailed.plan.new_collections.is_empty());
+        assert_eq!(detailed.failed.len(), 1);
+
+        let outcome = commit(&mut vault, make_input()?, &options, 100)?;
+        assert_eq!((outcome.saved, outcome.failed.len()), (0, 1));
+        assert_eq!(vault.collections()?.len(), before);
+        assert!(!vault.collections()?.iter().any(|c| c.name == "NewProjects"));
         Ok(())
     }
 }

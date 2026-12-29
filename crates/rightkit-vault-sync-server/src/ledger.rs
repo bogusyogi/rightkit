@@ -14,12 +14,18 @@ use crate::error::{Result, ServerError};
 pub const LEDGER_SCHEMA_SQL: &str =
     include_str!("../../rightkit-vault-sync-worker/migrations/0006_file_ledger.sql");
 
-/// `?1 app, ?2 account, ?3 id, ?4 size, ?5 sha256, ?6 now, ?7 byte cap, ?8 file cap`.
+/// Tombstone table preventing concurrent backfills from resurrecting deleted files.
+pub const LEDGER_TOMBSTONES_SCHEMA_SQL: &str =
+    include_str!("../../rightkit-vault-sync-worker/migrations/0008_file_tombstones.sql");
+
+/// `?1 app, ?2 account, ?3 id, ?4 size, ?5 sha256, ?6 now, ?7 byte cap, ?8 file cap, ?9 expires_at`.
 /// One statement, so parallel uploads cannot pass the caps together. A committed row is left as
-/// it is: another upload of that id may have finished since this one looked.
+/// it is: another upload of that id may have finished since this one looked. An uncommitted row
+/// preserves its original `expires_at` when already set so crash recovery and retries keep the
+/// winning upload's deadline.
 pub const RESERVE_SQL: &str = "
 INSERT INTO v2_files (app, account_id, id, size, sha256, state, at, expires_at)
-SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, NULL
+SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, ?9
 WHERE COALESCE((SELECT bytes FROM v2_file_usage WHERE app = ?1 AND account_id = ?2), 0)
       + MAX(0, ?4 - COALESCE((SELECT size FROM v2_files WHERE app = ?1 AND account_id = ?2 AND id = ?3), 0)) <= ?7
   AND (EXISTS (SELECT 1 FROM v2_files WHERE app = ?1 AND account_id = ?2 AND id = ?3)
@@ -28,26 +34,42 @@ ON CONFLICT (app, account_id, id) DO UPDATE SET
   size = CASE state WHEN 0 THEN MAX(size, excluded.size) ELSE size END,
   sha256 = CASE state WHEN 0 THEN excluded.sha256 ELSE sha256 END,
   at = CASE state WHEN 0 THEN excluded.at ELSE at END,
-  expires_at = CASE state WHEN 0 THEN NULL ELSE expires_at END";
+  expires_at = CASE state WHEN 0 THEN COALESCE(expires_at, excluded.expires_at) ELSE expires_at END";
 /// `?1 app, ?2 account, ?3 id, ?4 size, ?5 sha256, ?6 uploaded, ?7 expiry`.
 pub const COMMIT_SQL: &str = "
-UPDATE v2_files SET size = ?4, sha256 = ?5, state = 1, at = ?6, expires_at = ?7
+UPDATE v2_files SET size = ?4, sha256 = ?5, state = 1, at = ?6, expires_at = COALESCE(expires_at, ?7)
 WHERE app = ?1 AND account_id = ?2 AND id = ?3 AND state = 0";
 /// `?1 app, ?2 account, ?3 id, ?4 sha256`.
 pub const RELEASE_SQL: &str =
     "DELETE FROM v2_files WHERE app = ?1 AND account_id = ?2 AND id = ?3 AND state = 0 AND sha256 = ?4";
 /// `?1 app, ?2 account, ?3 JSON array of ids`.
+/// Records tombstones only while backfill is still possible (`backfilled = 0`), preventing a
+/// concurrent `list_prefix` -> `backfill` from resurrecting a deleted file.
+pub const TOMBSTONE_SQL: &str = "
+INSERT OR IGNORE INTO v2_file_tombstones (app, account_id, id)
+SELECT ?1, ?2, value FROM json_each(?3)
+WHERE COALESCE((SELECT backfilled FROM v2_file_usage WHERE app = ?1 AND account_id = ?2), 0) = 0";
+/// `?1 app, ?2 account, ?3 JSON array of ids`.
 pub const REMOVE_SQL: &str = "DELETE FROM v2_files
 WHERE app = ?1 AND account_id = ?2 AND id IN (SELECT value FROM json_each(?3))";
 /// `?1 app, ?2 account, ?3 JSON array of [id, size, uploaded]`.
+/// Skips rows once backfill is complete (`backfilled != 0`) or for tombstoned ids.
 pub const BACKFILL_SQL: &str = "
 INSERT OR IGNORE INTO v2_files (app, account_id, id, size, sha256, state, at, expires_at)
 SELECT ?1, ?2, json_extract(value, '$[0]'), json_extract(value, '$[1]'), NULL, 1, json_extract(value, '$[2]'), NULL
-FROM json_each(?3)";
+FROM json_each(?3)
+WHERE COALESCE((SELECT backfilled FROM v2_file_usage WHERE app = ?1 AND account_id = ?2), 0) = 0
+  AND NOT EXISTS (
+    SELECT 1 FROM v2_file_tombstones
+    WHERE app = ?1 AND account_id = ?2 AND id = json_extract(value, '$[0]')
+  )";
 /// `?1 app, ?2 account`.
 pub const MARK_BACKFILLED_SQL: &str = "
 INSERT INTO v2_file_usage (app, account_id, files, bytes, backfilled) VALUES (?1, ?2, 0, 0, 1)
 ON CONFLICT (app, account_id) DO UPDATE SET backfilled = 1";
+/// `?1 app, ?2 account`.
+pub const CLEAR_TOMBSTONES_SQL: &str =
+    "DELETE FROM v2_file_tombstones WHERE app = ?1 AND account_id = ?2";
 /// `?1 app, ?2 account`.
 pub const IS_BACKFILLED_SQL: &str =
     "SELECT backfilled FROM v2_file_usage WHERE app = ?1 AND account_id = ?2";
@@ -114,6 +136,7 @@ pub trait FileLedger {
 struct Held {
     files: BTreeMap<(String, String, String), LedgerFile>,
     backfilled: BTreeSet<(String, String)>,
+    tombstones: BTreeSet<(String, String, String)>,
 }
 
 /// Ledger of the in-memory store.
@@ -143,6 +166,8 @@ impl MemoryFileLedger {
         held.files.retain(|_, f| !owned(scope, f));
         held.backfilled
             .remove(&(scope.app().to_owned(), scope.account().to_owned()));
+        held.tombstones
+            .retain(|(app, acc, _)| app != scope.app() || acc != scope.account());
         Ok(())
     }
 }
@@ -156,12 +181,19 @@ impl FileLedger for MemoryFileLedger {
 
     async fn backfill(&self, scope: &Scope, files: &[LedgerFile], done: bool) -> Result<()> {
         let mut held = self.lock()?;
-        for file in files {
-            held.files.entry(key(file)).or_insert_with(|| file.clone());
-        }
-        if done {
-            held.backfilled
-                .insert((scope.app().to_owned(), scope.account().to_owned()));
+        let account = (scope.app().to_owned(), scope.account().to_owned());
+        if !held.backfilled.contains(&account) {
+            for file in files {
+                let k = key(file);
+                if !held.tombstones.contains(&k) {
+                    held.files.entry(k).or_insert_with(|| file.clone());
+                }
+            }
+            if done {
+                held.backfilled.insert(account);
+                held.tombstones
+                    .retain(|(app, acc, _)| app != scope.app() || acc != scope.account());
+            }
         }
         Ok(())
     }
@@ -177,20 +209,22 @@ impl FileLedger for MemoryFileLedger {
             count = count.saturating_add(1);
             bytes = bytes.saturating_add(other.size);
         }
-        let old = held.files.get(&key(file)).map(|f| f.size);
+        let existing = held.files.get(&key(file));
+        let old = existing.map(|f| f.size);
         let size = file.size.max(old.unwrap_or(0));
         if bytes.saturating_add(size - old.unwrap_or(0)) > caps.bytes
             || (old.is_none() && count >= caps.files)
         {
             return Ok(false);
         }
-        if held.files.get(&key(file)).is_some_and(|row| row.committed) {
+        if existing.is_some_and(|row| row.committed) {
             return Ok(true);
         }
+        let expires_at = existing.and_then(|row| row.expires_at).or(file.expires_at);
         let row = LedgerFile {
             size,
             committed: false,
-            expires_at: None,
+            expires_at,
             ..file.clone()
         };
         held.files.insert(key(file), row);
@@ -203,8 +237,10 @@ impl FileLedger for MemoryFileLedger {
             return Ok(false);
         };
         if !row.committed {
+            let expires_at = row.expires_at.or(file.expires_at);
             *row = LedgerFile {
                 committed: true,
+                expires_at,
                 ..file.clone()
             };
         }
@@ -225,12 +261,18 @@ impl FileLedger for MemoryFileLedger {
 
     async fn remove(&self, scope: &Scope, ids: &[String]) -> Result<()> {
         let mut held = self.lock()?;
+        let account = (scope.app().to_owned(), scope.account().to_owned());
+        let record_tombstones = !held.backfilled.contains(&account);
         for id in ids {
-            held.files.remove(&(
+            let k = (
                 scope.app().to_owned(),
                 scope.account().to_owned(),
                 id.clone(),
-            ));
+            );
+            held.files.remove(&k);
+            if record_tombstones {
+                held.tombstones.insert(k);
+            }
         }
         Ok(())
     }
@@ -321,5 +363,69 @@ pub(crate) mod tests {
     #[test]
     fn reserving_again_keeps_a_committed_file_in_memory() -> Result<()> {
         assert_reserving_keeps_a_committed_file(&MemoryFileLedger::default())
+    }
+
+    pub(crate) fn assert_reservation_keeps_expiry_and_tombstone_blocks_backfill(
+        ledger: &dyn FileLedger,
+    ) -> Result<()> {
+        let scope = Scope::for_authenticated_principal("ward", "alice")?;
+        let caps = FileCaps {
+            bytes: 1_000,
+            files: 10,
+        };
+        let expiring = LedgerFile {
+            app: "ward".to_owned(),
+            account: "alice".to_owned(),
+            id: "exp".to_owned(),
+            size: 50,
+            sha256: Some("sha-1".to_owned()),
+            committed: false,
+            at: 1_000,
+            expires_at: Some(5_000),
+        };
+        assert!(block_on(ledger.reserve(&expiring, caps))?);
+        // A retry without an expiry must not strip the original reservation's deadline.
+        let retry_without_expiry = LedgerFile {
+            at: 1_500,
+            expires_at: None,
+            ..expiring.clone()
+        };
+        assert!(block_on(ledger.reserve(&retry_without_expiry, caps))?);
+        let found = block_on(ledger.find(&scope, "exp"))?;
+        assert_eq!(found.as_ref().and_then(|r| r.expires_at), Some(5_000));
+        // Even committing without an expiry preserves the reservation's original deadline.
+        assert!(block_on(ledger.commit(&retry_without_expiry))?);
+        let committed = block_on(ledger.find(&scope, "exp"))?;
+        assert_eq!(committed.as_ref().and_then(|r| r.expires_at), Some(5_000));
+
+        // Tombstone blocks concurrent backfill from resurrecting a deleted pre-ledger file.
+        let bob = Scope::for_authenticated_principal("ward", "bob")?;
+        let deleted = LedgerFile {
+            app: "ward".to_owned(),
+            account: "bob".to_owned(),
+            id: "gone".to_owned(),
+            size: 10,
+            sha256: None,
+            committed: true,
+            at: 1_000,
+            expires_at: None,
+        };
+        let kept = LedgerFile {
+            id: "stay".to_owned(),
+            ..deleted.clone()
+        };
+        block_on(ledger.remove(&bob, &["gone".to_owned()]))?;
+        block_on(ledger.backfill(&bob, &[deleted.clone(), kept.clone()], true))?;
+        let listed = block_on(ledger.page(&bob, "", 2_000, 10))?;
+        assert_eq!(listed, vec![kept.clone()]);
+        // A second stale backfill arriving after completion is fenced and inserts nothing.
+        block_on(ledger.backfill(&bob, &[deleted], true))?;
+        assert_eq!(block_on(ledger.page(&bob, "", 2_000, 10))?, vec![kept]);
+        Ok(())
+    }
+
+    #[test]
+    fn reservation_expiry_and_tombstones_in_memory() -> Result<()> {
+        assert_reservation_keeps_expiry_and_tombstone_blocks_backfill(&MemoryFileLedger::default())
     }
 }

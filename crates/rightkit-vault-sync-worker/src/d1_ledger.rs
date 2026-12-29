@@ -4,8 +4,8 @@
 
 use async_trait::async_trait;
 use rightkit_vault_sync_server::ledger::{
-    BACKFILL_SQL, COMMIT_SQL, DUE_SQL, FIND_SQL, IS_BACKFILLED_SQL, MARK_BACKFILLED_SQL, PAGE_SQL,
-    RELEASE_SQL, REMOVE_SQL, RESERVE_SQL,
+    BACKFILL_SQL, CLEAR_TOMBSTONES_SQL, COMMIT_SQL, DUE_SQL, FIND_SQL, IS_BACKFILLED_SQL,
+    MARK_BACKFILLED_SQL, PAGE_SQL, RELEASE_SQL, REMOVE_SQL, RESERVE_SQL, TOMBSTONE_SQL,
 };
 use rightkit_vault_sync_server::{
     FileCaps, FileLedger, LedgerFile, Result, Scope, ServerError, MAX_SEQUENCE,
@@ -102,19 +102,36 @@ impl FileLedger for D1SyncStore {
             .map(|f| (f.id.as_str(), f.size, f.at))
             .collect();
         let json = serde_json::to_string(&rows).map_err(|_| ServerError::Corrupt)?;
-        let account = [text(scope.app()), text(scope.account())];
-        self.ledger_write(
-            BACKFILL_SQL,
-            &[account[0].clone(), account[1].clone(), text(&json)],
-        )
-        .await?;
+        let app = text(scope.app());
+        let acct = text(scope.account());
+        let mut stmts = vec![self
+            .db()
+            .prepare(BACKFILL_SQL)
+            .bind(&[app.clone(), acct.clone(), text(&json)])
+            .map_err(d1_err)?];
         if done {
-            self.ledger_write(MARK_BACKFILLED_SQL, &account).await?;
+            stmts.push(
+                self.db()
+                    .prepare(MARK_BACKFILLED_SQL)
+                    .bind(&[app.clone(), acct.clone()])
+                    .map_err(d1_err)?,
+            );
+            stmts.push(
+                self.db()
+                    .prepare(CLEAR_TOMBSTONES_SQL)
+                    .bind(&[app, acct])
+                    .map_err(d1_err)?,
+            );
         }
+        self.db().batch(stmts).await.map_err(d1_err)?;
         Ok(())
     }
 
     async fn reserve(&self, file: &LedgerFile, caps: FileCaps) -> Result<bool> {
+        let expires = match file.expires_at {
+            Some(at) => d1_i64(at)?,
+            None => JsValue::null(),
+        };
         let changed = self
             .ledger_write(
                 RESERVE_SQL,
@@ -127,6 +144,7 @@ impl FileLedger for D1SyncStore {
                     d1_i64(file.at)?,
                     d1_u64(caps.bytes.min(MAX_SEQUENCE))?,
                     d1_u64(caps.files.min(MAX_SEQUENCE))?,
+                    expires,
                 ],
             )
             .await?;
@@ -176,11 +194,20 @@ impl FileLedger for D1SyncStore {
 
     async fn remove(&self, scope: &Scope, ids: &[String]) -> Result<()> {
         let json = serde_json::to_string(ids).map_err(|_| ServerError::Corrupt)?;
-        self.ledger_write(
-            REMOVE_SQL,
-            &[text(scope.app()), text(scope.account()), text(&json)],
-        )
-        .await?;
+        let app = text(scope.app());
+        let acct = text(scope.account());
+        let json_val = text(&json);
+        let stmts = vec![
+            self.db()
+                .prepare(TOMBSTONE_SQL)
+                .bind(&[app.clone(), acct.clone(), json_val.clone()])
+                .map_err(d1_err)?,
+            self.db()
+                .prepare(REMOVE_SQL)
+                .bind(&[app, acct, json_val])
+                .map_err(d1_err)?,
+        ];
+        self.db().batch(stmts).await.map_err(d1_err)?;
         Ok(())
     }
 
