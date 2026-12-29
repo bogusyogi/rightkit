@@ -232,3 +232,31 @@ test("VaultSession surfaces canResetEmptyVault from status, resets to unenrolled
   assert.equal(session.getState().phase, "unenrolled");
   assert.equal(session.getState().canResetEmptyVault, false);
 });
+
+test("an item another tab saves just before the wipe is kept", async () => {
+  const backend = new MemoryBackend();
+  const store = new CiphertextStore(backend);
+  await store.apply({ meta: META, putCollections: [], putRevisions: [], deleteRevisionIds: [], enqueue: [], dequeue: [] });
+  // The reset has seen an empty vault and reads the passkey; the other tab saves meanwhile.
+  const worker = makeWorkerHarness(backend, async () => {
+    await store.apply({
+      putCollections: [],
+      putRevisions: [{ revisionId: "rev_1", itemId: "item_1", collectionId: "col_1", epoch: 1, tombstone: false, parents: [], bytes: new Uint8Array([1]) }],
+      deleteRevisionIds: [],
+      enqueue: [],
+      dequeue: [],
+    });
+    return undefined;
+  });
+  assert.deepEqual(await worker.call("reset_empty_vault", {}), { reset: false });
+  assert.equal((await backend.getAll("revisions")).length, 1);
+});
+
+test("a damaged roster pin still shows the vault, without a reset", async () => {
+  const backend = new MemoryBackend();
+  await new CiphertextStore(backend).apply({ meta: META, putCollections: [], putRevisions: [], deleteRevisionIds: [], enqueue: [], dequeue: [] });
+  await backend.write([{ op: "put", store: "sync", key: "pin", value: { broken: true } }]);
+  const st = await makeWorkerHarness(backend).call("status", {});
+  assert.equal(st.hasVault, true);
+  assert.equal(Boolean(st.canResetEmptyVault), false);
+});

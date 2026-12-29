@@ -352,26 +352,40 @@ export class CiphertextStore {
    * joined-device roster pin from another root.
    */
   isLocalEmptyVault(): Promise<boolean> {
+    return this.alone(() => this.localEmptyNow());
+  }
+
+  /** Wipe the store only if it is still a local empty vault, in one turn, so no other tab can save an item in between. */
+  wipeLocalEmptyVault(): Promise<boolean> {
     return this.alone(async () => {
-      const meta = await this.readMetaNow();
-      if (meta === undefined) return false;
-      if ((await this.backend.getAll("revisions")).length > 0) return false;
-      if ((await this.backend.getAll("pending")).length > 0) return false;
-      if ((await this.backend.get("sync", SYNC_KEYS.state)) !== undefined) return false;
-      if ((await this.backend.get("sync", SYNC_KEYS.origin)) !== undefined) return false;
-      if ((await this.backend.get("sync", SYNC_KEYS.recovery)) !== undefined) return false;
-      const pinRaw = await this.backend.get("sync", SYNC_KEYS.pin);
-      if (pinRaw !== undefined) {
-        const pin = check(pinRaw, isSyncPin, "pin");
-        if (pin.rootDevice !== meta.deviceId || pin.rosterSeq !== 1) return false;
-      }
+      if (!(await this.localEmptyNow())) return false;
+      await this.clearNow();
       return true;
     });
   }
 
+  private async localEmptyNow(): Promise<boolean> {
+    const meta = await this.readMetaNow();
+    if (meta === undefined) return false;
+    if ((await this.backend.get("sync", SYNC_KEYS.state)) !== undefined) return false;
+    if ((await this.backend.get("sync", SYNC_KEYS.origin)) !== undefined) return false;
+    if ((await this.backend.get("sync", SYNC_KEYS.recovery)) !== undefined) return false;
+    const pinRaw = await this.backend.get("sync", SYNC_KEYS.pin);
+    if (pinRaw !== undefined) {
+      const pin = check(pinRaw, isSyncPin, "pin");
+      if (pin.rootDevice !== meta.deviceId || pin.rosterSeq !== 1) return false;
+    }
+    if ((await this.backend.getAll("pending")).length > 0) return false;
+    return (await this.backend.getAll("revisions")).length === 0;
+  }
+
+  private clearNow(): Promise<void> {
+    return this.backend.write(STORE_NAMES.map((store): StoreOp => ({ op: "clear", store })));
+  }
+
   /** Remove every record, in one write. For sign-out on a shared computer. */
   wipe(): Promise<void> {
-    return this.alone(() => this.backend.write(STORE_NAMES.map((store): StoreOp => ({ op: "clear", store }))));
+    return this.alone(() => this.clearNow());
   }
 
   /** Stored collections, read and checked. Used by the vault's own readers and by tests. */

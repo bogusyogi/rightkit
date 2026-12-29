@@ -157,7 +157,8 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     const meta = await (await theStore()).readMeta();
     const hasVault = meta !== undefined;
     const unlocked = core !== undefined;
-    const canResetEmptyVault = hasVault && !unlocked ? await canResetEmpty() : false;
+    // A damaged record must not hide the vault: it only means no reset is offered.
+    const canResetEmptyVault = hasVault && !unlocked ? await canResetEmpty().catch(() => false) : false;
     return {
       hasVault,
       unlocked,
@@ -339,8 +340,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
 
     async reset_empty_vault() {
       if (!(await canResetEmpty())) return { reset: false };
-      await (await theStore()).wipe();
-      return { reset: true };
+      return { reset: await (await theStore()).wipeLocalEmptyVault() };
     },
 
     async query_metadata({ query, limit }) {

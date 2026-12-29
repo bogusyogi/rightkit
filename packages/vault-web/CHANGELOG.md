@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Added `reset_empty_vault`, `WorkerStatus.canResetEmptyVault` and `VaultSession.resetEmptyVault()`: a locked vault made on this browser can be erased while it holds no items, was never synced and has no passkey here. The check and the wipe are one step across tabs.
+
 ## 0.6.1
 
 - Added: setup gives the Cloudflare OAuth access token back when it finishes, fails or is reset. It waits at most five seconds for the answer. A pasted API token is left alone.
