@@ -101,6 +101,23 @@ func codexApproval(spec HostSpec, env HostEnv, config string) Approval {
 	return ApprovalGiven
 }
 
+// askCodexTrustAgain marks the hooks as not approved after Codex took its copy of
+// the plugin again. Codex then holds them back until the user trusts them again,
+// and leaves the approvals it has recorded as they were, so codexApproval cannot
+// see it (bogusyogi/prana#1050).
+func askCodexTrustAgain(steps []HostStep, hosts []HostStatus, product Product) {
+	for i := range hosts {
+		h := &hosts[i]
+		added := slices.ContainsFunc(steps, func(s HostStep) bool {
+			return s.Host == h.ID && s.Status == "ok" && len(s.Argv) > 2 && slices.Equal(s.Argv[1:3], []string{"plugin", "add"})
+		})
+		if added && h.Approval == ApprovalGiven {
+			h.Approval = ApprovalPending
+			h.Notice = h.Approval.notice(product)
+		}
+	}
+}
+
 func codexHookKeys(plugin, key string) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(plugin, ".codex-plugin", "plugin.json"))
 	if err != nil {

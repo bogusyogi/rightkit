@@ -44,6 +44,7 @@ pub mod calls;
 pub mod capability;
 pub mod claude_inbound;
 pub mod cli;
+pub mod codex_health;
 pub mod codex_hook;
 pub mod confirm;
 pub mod control;
