@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.12
 
 - `HistoryStore::words_since` counts the words dictated since a time over every stored row, not only the newest 200. Additive. Not compiled.
 - The history search reads the words of a dictation only: its text and its text before AI cleanup. It used to read the whole stored record with its field names, so a search for "name" or "target" listed every row, and "Delete all" then removed them. Text with a quote or a line break is found now.
+- Restores the October 2026 history search: it reads the whole record again, app name included, and still finds quotes and line breaks. This replaces the search part of the line above; `delete_matching`, `delete_matching_scoped` and `record_matches` still select by the words only. Written without compiling.
 
 ## 0.1.11
 

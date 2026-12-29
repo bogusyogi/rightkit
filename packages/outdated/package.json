@@ -45,7 +45,6 @@
     "node": ">=26.15.0"
   },
   "dependencies": {
-    "@rightkit/ci": "workspace:^",
     "smol-toml": "1.9.1"
   },
   "devDependencies": {

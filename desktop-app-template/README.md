@@ -39,7 +39,7 @@ Frontend development stays in the app. Keep the native build, packaging, QA admi
 | Engine + CLI | `crates/engine`, `crates/protocol` | the engine serves the `rightkit-job-queue` contract (one command table for `--stdio` frames and the one-shot CLI); `rightapp-protocol` holds the app id, method names and the data root |
 | Release | `right-package.json` | Names the installers and the updater archive; `right-package` reads the rest from the app. |
 | Legal | `legal/`, `legal-snapshot.config.json`, `src/generated/legal-contract.json` | the six legal documents, the generated manifest and acceptance contract, passing the release legal contract (M12, M14) |
-| QA | `rightkit-qa.toml`, `journeys.toml`, `qa-e2e/`, `tests/scenarios/`, `src-tauri/tests/` | declared user journeys run against the installed app on the owner's real data under snapshot and restore, through the owner door of `rightkit-control` (M20, M25, ADR-0005); every Rust test is tagged `// rk-test: pure` or `contract` |
+| QA | `journeys.toml`, `qa/go/`, `crates/dev/` | External Go journeys drive the private tester entry against disposable data and credentials. |
 | Switches | `switches.json` | the release switch inventory (M23): every environment read in the sources, with the build feature that compiles it out |
 | Gate | Native manifests & optional `.gate.toml` | Gate derives the desktop build & the release-critical adapters from committed inputs. |
 | Line endings | `.gitattributes` | LF in every checkout, Windows included: the legal documents are hashed byte for byte, `Cargo.lock` and `pnpm-lock.yaml` are held by `--locked`, and any shell script runs under `sh` |
@@ -63,7 +63,7 @@ template contract test fails the moment it is wired but still listed.
 | M11 | `rightkit-credentials` | wired (through `rightkit-device`) |
 | M15, M16 | `rightkit-tauri-shell` `logs`, `@rightkit/logs`, `rightkit-crash` | wired |
 | M18 | `@rightkit/app-update` | wired (`src/lib/updates.ts`) |
-| M20 | `rightkit-control`, `rightkit-qa`, `@rightkit/qa`, `@rightkit/qa-chrome` | wired: `rightkit-control` in the one build (`src-tauri/src/lib.rs`), `rightkit-qa` in `qa-e2e/` |
+| M20 | `rightkit-qa-host` | Private tester entry only (`crates/dev/`); the shipped shell registers no tester plugin. |
 | M10 | `rightkit-app-settings`, `@rightkit/settings-ui` | wired: the settings document under the data root behind the shell's `rightkit_settings_*` commands (`src-tauri/src/services.rs`), the Settings view (`src/App.tsx`) |
 | M14 | `@rightkit/legal`, `@rightkit/legal-ui`, `@rightkit/onboarding` | wired: the first-run agreement gate (`src/Setup.tsx`) records the acceptance in the shell's native legal receipt, which checks it against the generated manifest and contract compiled into the shell and stamps the time itself |
 | M12, M13 | `rightkit-license`, `@rightkit/license` | wired: the native licence client behind the `rightkit_license_*` commands, the onboarding licence step and the Settings licence section. Disabled (`mode: disabled`, no network) until the app sets `LICENSE` in `src-tauri/src/services.rs` to its registered appKey, host and public key (bogusyogi/rightkit#272) |
@@ -71,7 +71,7 @@ template contract test fails the moment it is wired but still listed.
 | M9 | `rightkit-db` | **declared only** (the engine opens no database yet) |
 | M22 | `rightkit-agent-tools` | wired: the engine's CLI contract, `rightapp-engine contract` (every tool with its effect and approval; `crates/engine/src/main.rs`), role `host` in `rightkit-mandatory.json` |
 
-Journeys J-002 and J-003 drive the first run (gate, receipt, settings, relaunch) in the installed app; the shell's
+Journeys J-002 and J-003 drive the first run (gate, receipt, settings, relaunch) in the private app entry; the shell's
 `services` tests hold the receipt, settings and HTTP rules without a window.
 
 ## Who supervises, who hosts
@@ -84,24 +84,30 @@ Journeys J-002 and J-003 drive the first run (gate, receipt, settings, relaunch)
 
 ## Data root
 
-`rightapp_protocol::app_data_root()` is the one data root for the shell and the engine. It goes through `rightkit_daemon::mode`:
-every build resolves the product directory from the account database and nothing in the environment can move it. QA runs on that
-real data under rightkit-qa's snapshot and restore (`[snapshot]` in `rightkit-qa.toml`). The shell keeps window state under `shell/`, logs under `logs/` and
-crash reports under `crashes/`; the engine keeps its own files beside them. The shell passes no app-specific variable to the engine.
+`rightapp_protocol::app_data_root()` resolves the shipped app's directory through
+`rightkit_roots::mode`. The shell keeps window state under `shell/`, logs under
+`logs/` and crash reports under `crashes/`. The engine keeps its own files beside
+them. The private entry supplies a separate root and credential namespace to both
+the shell and its engine.
 
 ## QA, journeys and what never ships
 
-- `journeys.toml` declares the app's proof: J-001 (the engine answers its command table as a sidecar and as a CLI), J-002 (the
-  installed app launches hidden, supervises its engine and answers the doctor call from the window) and J-003 (the first run is
-  recorded and not shown again). J-002 and J-003 are `qa-e2e/` tests that drive the installed app through the owner door; the
-  release journey runs both in one target. `pnpm test:e2e` runs `rightkit-qa journeys run`.
-- There is one build (ADR-0005, GATE-CONTRACT GC-A07). `rightkit-control` ships in it: its public endpoint serves the app's
-  declared commands, and its owner endpoint (DOM, accessibility, screenshot, pointer, keys; no script, no private command) binds
-  only in a session of the app's unpublished `<app>-dev` entry (`right-ctl qa open`). A customer's copy cannot be driven.
-  `switches.json` lists every environment read in the sources; a new one needs an entry there.
-- Rust tests must be tagged (`// rk-test: pure` for logic with no process, `contract` for a real child process behind a contract); a
-  test never launches the app itself. `journeys.toml` `[tests] untagged_baseline = 0`.
-- There is no Node UI harness and no in-page IPC mock.
+`journeys.toml` maps J-001 to the CLI and sidecar contract, J-002 to hidden launch
+and the doctor call, and J-003 to agreement persistence and restart. The Go
+journeys in `qa/go/desktop` drive `rightapp-dev` through `right-ctl`. The
+private entry creates a new marked folder and a distinct credential namespace
+for each run. A failed close retains the folder for investigation.
+
+Build the private entry and Go journey program through Gate. Run
+`qa-journeys check --root .` to check the mappings. For a run, set
+`RIGHTAPP_QA=1`, `RIGHTAPP_DEV` and `RIGHTCTL` to absolute executable paths,
+and `RIGHTAPP_QA_EVIDENCE` to an existing absolute evidence directory. Supply
+Gate's stored build record and the exact commit to `qa-journeys run`. The
+journey runner skips unarmed tests, and a skip never passes.
+
+The private binary is never packaged, signed or published. The release entry
+has no tester admission, tester plugin or environment override for its data
+root. Rust tests use `// rk-test: pure` or `contract` tags.
 
 ## Create a new app (checklist)
 
@@ -128,7 +134,7 @@ Work from the **primary checkout** of the new app's repository. Read `docs/rules
    flow, and an entry to `switches.json` for every new environment read.
 9. **Updater and release.** Replace the endpoint and `pubkey` in `src-tauri/tauri.conf.json` (the suite updater public key, copied from
    a shipped app; never generate keys). In `right-package.json` set the installer names. A public app also says so there, and is published on GitHub (`r2-upload/README.md`). Signing and notarization are provisioned: never run `az login` or browser auth.
-10. **Verify the app.** Run `pnpm typecheck` & `pnpm build`. Run the Gate checks above on the exact commit. Require installed QA against the sealed artifact before delivery.
+10. **Verify the app.** Run `pnpm typecheck` & `pnpm build`. Run the Gate checks above on the exact commit. Run the declared journeys against the private entry and retain the Gate build record and evidence.
 
 `placeholders.json` lists what an app must still replace before it can ship.
 

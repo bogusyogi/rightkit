@@ -247,6 +247,8 @@ pub trait HistoryStore: Send {
     ) -> Result<usize, HistoryError> {
         let mut ids = Vec::new();
         let mut offset = 0u32;
+        // The search also finds records by app name and other fields; a bulk delete does not.
+        let words = filter.search.trim().to_ascii_lowercase();
         loop {
             let page = self.query(&HistoryQuery {
                 filter: filter.clone(),
@@ -257,7 +259,7 @@ pub trait HistoryStore: Send {
                 break;
             }
             for record in &page.items {
-                if allowed_origins.contains(&record_origin(record)) {
+                if allowed_origins.contains(&record_origin(record)) && has_words(record, &words) {
                     ids.push(record.delivery_id.clone());
                 }
             }
@@ -460,10 +462,22 @@ impl HistoryStore for MemoryHistoryStore {
     }
 }
 
+/// The list and search selection: the search term may be anywhere in the stored record. A bulk
+/// delete selects with [`record_matches`], which reads the words only.
 pub fn query_records(records: &[DeliveryRecord], query: &HistoryQuery) -> HistoryPage {
+    let search = query.filter.search.trim().to_ascii_lowercase();
+    let unsearched = HistoryFilter {
+        search: String::new(),
+        ..query.filter.clone()
+    };
     let matching: Vec<_> = records
         .iter()
-        .filter(|record| record_matches(record, &query.filter))
+        .filter(|record| record_matches(record, &unsearched))
+        .filter(|record| {
+            has_words(record, &search)
+                || serde_json::to_string(record)
+                    .is_ok_and(|json| json.to_ascii_lowercase().contains(&search))
+        })
         .cloned()
         .collect();
     let total = matching.len();
@@ -507,12 +521,15 @@ pub fn record_matches(record: &DeliveryRecord, filter: &HistoryFilter) -> bool {
         return false;
     }
 
-    let search = filter.search.trim().to_ascii_lowercase();
-    if search.is_empty() {
-        return true;
-    }
-    let has_words = |text: &str| text.to_ascii_lowercase().contains(&search);
-    has_words(&record.transcript) || record.raw_transcript.as_deref().is_some_and(has_words)
+    has_words(record, &filter.search.trim().to_ascii_lowercase())
+}
+
+/// Whether the text, or the text before AI cleanup, holds `search` (already lowercased).
+fn has_words(record: &DeliveryRecord, search: &str) -> bool {
+    let holds = |text: &str| text.to_ascii_lowercase().contains(search);
+    search.is_empty()
+        || holds(&record.transcript)
+        || record.raw_transcript.as_deref().is_some_and(holds)
 }
 
 pub fn history_target_label(record: &DeliveryRecord) -> String {

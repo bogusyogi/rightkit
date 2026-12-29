@@ -34,6 +34,10 @@ import (
 
 // Config is what a session needs from its caller. Every path must be absolute and must exist.
 type Config struct {
+	// SuiteRoot is the absolute private suite directory for every controller call.
+	// Isolated runs require it under a declared scratch root. Snapshot runs may
+	// leave it empty and must still prove restoration.
+	SuiteRoot string
 	// Isolation names independently checked owner and scratch roots. Without it a verified snapshot is mandatory.
 	Isolation *Isolation
 	control   *supervision
@@ -94,7 +98,7 @@ func qa(config Config, verb string, extra []string, steps any) (json.RawMessage,
 	if config.control != nil && verb != "close" && config.control.stopped.Load() {
 		return nil, errors.New("journey controller disconnected")
 	}
-	return rightCtl(config.RightCtl, append([]string{"qa", verb, "--app", config.App}, extra...), steps)
+	return config.rightCtl(append([]string{"qa", verb, "--app", config.App}, extra...), steps)
 }
 
 type replyBuffer struct {
@@ -111,7 +115,21 @@ func (b *replyBuffer) Write(p []byte) (int, error) {
 func (b *replyBuffer) Bytes() []byte  { return b.data.Bytes() }
 func (b *replyBuffer) String() string { return b.data.String() }
 
-func rightCtl(program string, args []string, steps any) (json.RawMessage, error) {
+func (c Config) controller(ctx context.Context, args []string) (*exec.Cmd, error) {
+	if slices.Contains(args, "--suite-root") {
+		return nil, errors.New("a controller order cannot override the suite folder")
+	}
+	if err := c.checkSuiteRoot(); err != nil {
+		return nil, err
+	}
+	if c.SuiteRoot != "" {
+		args = append([]string{"--suite-root", c.SuiteRoot}, args...)
+	}
+	return exec.CommandContext(ctx, c.RightCtl, args...), nil
+}
+
+// Classify the original verb and its deadline before adding global CLI options.
+func (c Config) rightCtl(args []string, steps any) (json.RawMessage, error) {
 	what := "right-ctl " + strings.Join(args[:min(2, len(args))], " ")
 	limit := 90 * time.Second
 	if len(args) > 1 {
@@ -124,7 +142,10 @@ func rightCtl(program string, args []string, steps any) (json.RawMessage, error)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, args...)
+	cmd, err := c.controller(ctx, args)
+	if err != nil {
+		return nil, err
+	}
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = proc.PlainSysProcAttr()
 	var stdout, stderr replyBuffer
@@ -136,7 +157,7 @@ func rightCtl(program string, args []string, steps any) (json.RawMessage, error)
 		}
 		cmd.Stdin = bytes.NewReader(input)
 	}
-	err := cmd.Run()
+	err = cmd.Run()
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("%s: deadline expired", what)
 	}
@@ -190,6 +211,9 @@ func begin(t testing.TB, config Config, journey string) *Session {
 
 // launch sends `qa open`. After an error s.open says whether there can be something to close.
 func (s *Session) launch() error {
+	if err := s.config.checkSuiteRoot(); err != nil {
+		return err
+	}
 	if s.config.Isolation != nil {
 		var err error
 		s.before, err = s.config.Isolation.observe()
@@ -330,7 +354,7 @@ func (s *Session) Command(args ...string) (json.RawMessage, error) {
 	if err := s.config.refuseNever(args); err != nil {
 		return nil, err
 	}
-	return rightCtl(s.config.RightCtl, append([]string{s.config.App}, args...), nil)
+	return s.config.rightCtl(append([]string{s.config.App}, args...), nil)
 }
 
 // harmless are the parameters whose values an error may show.

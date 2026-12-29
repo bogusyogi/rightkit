@@ -1,5 +1,5 @@
 // Single IPC seam to the Tauri shell. There is no browser stand-in: UI behaviour is verified
-// against the real app (rightkit-qa native scenarios), never against an in-page mock.
+// against the private app entry by the external Go journeys.
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 
 export const isTauri = (): boolean => "__TAURI_INTERNALS__" in globalThis;

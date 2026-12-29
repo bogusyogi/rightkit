@@ -32,7 +32,7 @@ pub fn probe(ctx: &super::Ctx) -> Result<Value, String> {
 
     // 1. A 1 s 440 Hz burst (amplitude 0.5) followed by 1 s of silence, 16 kHz mono.
     let mut pcm = sine(440.0, 16_000, 1.0, 0.5);
-    pcm.extend(std::iter::repeat(0.0).take(16_000));
+    pcm.extend(std::iter::repeat_n(0.0, 16_000));
     let wav = dir.join("burst.wav");
     write_wav_mono_i16(&wav, 16_000, &pcm).map_err(|e| format!("write_wav_mono_i16: {e}"))?;
     let back = read_wav_16k_mono(&wav).map_err(|e| format!("read_wav_16k_mono: {e}"))?;

@@ -45,10 +45,17 @@ The procedure for a run, with its environment and its refusals, is [docs/RUNNING
 
 ```toml
 [[journey]]
-id = "J-001"
-title = "..."
+id = "J-002"
+batch = "launch"
+reset = "restart"
+title = "The app launches hidden, reaches the main view, supervises its engine and answers the doctor call"
 platforms = ["macos", "windows"]
-go = { output = "qa-go/journeys-go", dir = "qa-e2e/go", test = "TestJ001" }
+surface = "dev"
+tier = "fast"
+class = "core"
+tokens = ["gui-session"]
+release_critical = true
+go = { output = "qa-go/qa-desktop", dir = "qa/go/desktop", test = "TestLaunch" }
 ```
 
 Use the Gate workspace & stored program name without an executable suffix in `output`. Use the Go package folder in `dir`. Give one exact name or a list in `test`. A group names `members` instead of its own test. Each member must be a runnable leaf on every platform of the group.
@@ -57,7 +64,7 @@ Use the Gate workspace & stored program name without an executable suffix in `ou
 2. Save `gate stored . --workspace ID --commit SHA --to build` output outside the app. Use the complete revision & keep the source checkout clean. Run `qa-journeys run --root DIR --commit SHA --stored FILE --out NEWDIR`. Keep that new directory outside the app. Provide any required app opt-in separately. Only request an external, physical, manual or foreground case by exact `--id` with separate authorization.
 3. Review `result.json` & the per-program redacted summaries. Only a completed `rightkit.journeys.go/2` result with all selected tests passing counts. A missing, skipped, blocked or interrupted test cannot qualify. The receipt identifies the checkout, manifest, Gate records, programs, runner, host, selected leaves & exclusions. Never turn an earlier receipt into new proof. QA results & `release_critical` are informational.
 
-By default each test has its own process. Reuse requires a matching program, directory, `surface`, `batch`, `reset`, `class`, `tier` & sorted `tokens`. Engine, package & SDK read-only probes may use `reset = "read-only"`. For dev sessions, use `reset = "verified"` or `"restart"` & call `Session.BaselineVerified()` only after observing the app’s baseline for each test. Report isolated data roots independently with `Config.Isolation`. A close must account for every helper & confirm restoration or prove isolation. The runner limits startup, idle time, each case, each worker & total run time. Controller loss requests cleanup through the worker’s private pipe.
+By default each test has its own process. Reuse requires a matching program, directory, `surface`, `batch`, `reset`, `class`, `tier` & sorted `tokens`. Engine, package & SDK read-only probes may use `reset = "read-only"`. For dev sessions, use `reset = "verified"` or `"restart"` & call `Session.BaselineVerified()` only after observing the app’s baseline for each test. For an isolated run set `rightctl.Config.SuiteRoot` to an existing, absolute directory in that run’s `Config.Isolation.ScratchRoots`. List the owner data directories in `OwnerRoots` so the tester can compare them before launch & after close. Use `Config.SessionFolder` & `Config.AppPid` for that same session. The controller uses the same suite for every order, restart & cleanup. Leave the root empty only for a snapshot session with verified restoration. A close must account for every helper & confirm restoration or prove isolation. The runner limits startup, idle time, each case, each worker & total run time. Controller loss requests cleanup through the worker’s private pipe.
 
 ## Journeys that write
 

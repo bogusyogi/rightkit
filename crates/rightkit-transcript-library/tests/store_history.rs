@@ -524,7 +524,7 @@ fn empty_history_is_verified() {
 }
 
 #[test]
-fn a_search_finds_words_and_never_field_names_in_every_store() {
+fn a_bulk_delete_takes_words_and_never_field_names_in_every_store() {
     let folder = Folder::new();
     let mut raw_only = record_at("raw", "Send it to Anna.", 3_000);
     raw_only.raw_transcript = Some("um send it to anna please".to_string());
@@ -558,13 +558,6 @@ fn a_search_finds_words_and_never_field_names_in_every_store() {
             "slack",
         ] {
             let filter = searching(not_words);
-            let page = store
-                .query(&HistoryQuery {
-                    filter: filter.clone(),
-                    ..HistoryQuery::default()
-                })
-                .unwrap();
-            assert_eq!(page.total, 0, "{not_words}");
             assert_eq!(store.delete_matching(&filter).unwrap(), 0, "{not_words}");
         }
         for (words, id) in [
@@ -582,5 +575,52 @@ fn a_search_finds_words_and_never_field_names_in_every_store() {
         }
         assert_eq!(store.delete_matching(&searching("milk")).unwrap(), 1);
         assert_eq!(store.recent().len(), 2);
+    }
+}
+
+#[test]
+fn a_search_finds_the_app_name_but_a_bulk_delete_does_not() {
+    let folder = Folder::new();
+    let mut in_app = record_at("app", "Buy milk", 1_000);
+    in_app.target.process_name = Some("Slack".to_string());
+    let records = [
+        in_app,
+        record_at("text", "Ping me on Slack", 2_000),
+        record_at("neither", "Call Anna", 3_000),
+        record_at("quote", "She said \"yes\"\nand left", 4_000),
+    ];
+    let mut stores: [Box<dyn HistoryStore>; 3] = [
+        Box::new(folder.open()),
+        Box::new(FileHistoryStore::open(folder.path("plain.json"), writer).unwrap()),
+        Box::new(MemoryHistoryStore::default()),
+    ];
+    for store in &mut stores {
+        for record in &records {
+            store.push(record.clone()).unwrap();
+        }
+        let searching = |words: &str| HistoryFilter {
+            search: words.to_string(),
+            ..HistoryFilter::default()
+        };
+        let found = |store: &dyn HistoryStore, words: &str| {
+            store
+                .query(&HistoryQuery {
+                    filter: searching(words),
+                    ..HistoryQuery::default()
+                })
+                .unwrap()
+                .items
+        };
+        assert_eq!(ids(&found(store.as_ref(), "slack")), ["text", "app"]);
+        assert_eq!(ids(&found(store.as_ref(), "\"yes\"")), ["quote"]);
+        assert_eq!(ids(&found(store.as_ref(), "\"\nand")), ["quote"]);
+
+        let scoped = store
+            .delete_matching_scoped(&searching("slack"), &ALL_ORIGINS)
+            .unwrap();
+        assert_eq!(scoped, 1);
+        assert_eq!(ids(&found(store.as_ref(), "slack")), ["app"]);
+        assert_eq!(store.delete_matching(&searching("slack")).unwrap(), 0);
+        assert_eq!(store.recent().len(), 3);
     }
 }

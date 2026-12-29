@@ -19,7 +19,7 @@ pub(super) fn sample_pdf(pages: &[&str]) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("needs the bundled Source Serif 4 (rightkit-pdf assets/SourceSerif4-Variable.woff2, resolved by FontCatalog as `source-serif-4`): {e:?}"))?;
     let mut doc = Document::new("1.7").map_err(|e| format!("new document: {e}"))?;
     let font_id = doc
-        .add_font(font.bytes, font.face_index)
+        .add_font(font.bytes.to_vec(), font.face_index)
         .map_err(|e| format!("add font: {e}"))?;
     for text in pages {
         let page = doc
@@ -113,7 +113,7 @@ pub fn probe(ctx: &Ctx) -> Result<Value, String> {
         .map_err(|e| format!("{e:?}"))?;
     let mut doc = Document::new("1.7").map_err(|e| e.to_string())?;
     let font_id = doc
-        .add_font(font.bytes, font.face_index)
+        .add_font(font.bytes.to_vec(), font.face_index)
         .map_err(|e| e.to_string())?;
     let page = doc.add_page(612.0, 792.0).map_err(|e| e.to_string())?;
     match doc.draw_text(page, font_id, 18.0, 72.0, 700.0, None, "\u{6f22}") {
@@ -137,7 +137,7 @@ pub fn probe(ctx: &Ctx) -> Result<Value, String> {
         .resolve("source-serif-4")
         .map_err(|e| format!("{e:?}"))?;
     let fid = on_disk
-        .add_font(font.bytes, font.face_index)
+        .add_font(font.bytes.to_vec(), font.face_index)
         .map_err(|e| e.to_string())?;
     let pid = on_disk.add_page(612.0, 792.0).map_err(|e| e.to_string())?;
     on_disk

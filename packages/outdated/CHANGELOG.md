@@ -4,7 +4,7 @@
 
 - Requires Node 26.15 or later.
 - **Changed:** a `rightkit` source reads `ci/published-versions.json` (`registry.npm`) by default; the old file went with the Node release tool. A file with a top-level `npm` section still works. (bogusyogi/rightkit#2960)
-- Depends on the current `@rightkit/ci` (^0.5.5; 0.3.1 as published asks for ^0.3.2).
+- **Removed:** the `rightgit-workflows` row, `CheckDeps.drift` and `DriftFn`, with the dependency on `@rightkit/ci`, which is retired. (bogusyogi/rightkit#2960)
 
 ## 0.3.1 (unpublished)
 

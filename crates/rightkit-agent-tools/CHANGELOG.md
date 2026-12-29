@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Fixed: `right-ctl --suite-root DIR qa open` passes the folder on to the app it starts, in the launch file and as `RIGHTKIT_SUITE_ROOT`. A dev app built with rightkit-qa-host 0.4.0 or older refuses such a session.
+
 ## 0.5.1
 
 - Host public commands with signed caller and per-command allowlists outside the dev session.
