@@ -56,7 +56,8 @@ fn script(path: &Path, marker: &Path) {
 #[test]
 fn snapshot_capture_never_executes_fake_git_or_injected_config() {
     crate::isolated_path::set();
-    if !alone::in_child("trusted_git::snapshot_capture_never_executes_fake_git_or_injected_config") {
+    if !alone::in_child("trusted_git::snapshot_capture_never_executes_fake_git_or_injected_config")
+    {
         return;
     }
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
