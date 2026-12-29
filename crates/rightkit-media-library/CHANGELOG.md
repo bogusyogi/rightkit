@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Fix: `Library::save_progress` runs the prior-progress read, `watched` upsert, and `progress` upsert inside one immediate SQLite write transaction so a failed progress write rolls back `watched` and retries never double-count a play.
+- Fix: `Library::set_watched` rejects non-array `videoIds` and non-string or empty array entries with `invalid_input` before opening a transaction, leaving `watched` and `progress` untouched.
+
 ## 0.1.0 (unpublished)
 
 - Moved from an app, written, not compiled. The database schema (version 1) and every stored value are unchanged.

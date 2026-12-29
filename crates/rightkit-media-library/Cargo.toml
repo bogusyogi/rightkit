@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-media-library"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Media library on SQLite: opened-history, watchlist, playback progress and unified search with optional TMDB watch providers."

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: include `tests/fixtures/services.json` in the published crate manifest so unit tests compile from the unpacked archive.
+
 ## 0.3.1
 
 - Additive: `Hub::navigation_policy` and `Hub::set_navigation_policy_override` for a per-run, non-persisted navigation policy override falling back to `registry.defaults.navigation_policy`.
