@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-notch-settings"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98.0"
 description = "The settings of a Windows notch app: the file's schema, limits, rules and live copy."
@@ -21,7 +21,7 @@ rightkit-clipboard-history = { version = "0.5.0", path = "../rightkit-clipboard-
 rightkit-daemon = { version = "0.9.14", path = "../rightkit-daemon", default-features = false }
 rightkit-notch-ui = { version = "0.2.7", path = "../rightkit-notch-ui" }
 rightkit-notifications = { version = "0.1.4", path = "../rightkit-notifications" }
-rightkit-remote-gateway = { version = "0.3.0", path = "../rightkit-remote-gateway" }
+rightkit-remote-gateway = { version = "0.4.0", path = "../rightkit-remote-gateway" }
 
 [package.metadata.rightkit]
 continuous = false

@@ -20,7 +20,9 @@ Chrome for Testing resolver, launcher and graceful closer for repository QA harn
 
 Resolution order: explicit path, then `RIGHTKIT_CHROME_FOR_TESTING`, then the RightKit-managed `current` folder (then `current.previous`, then legacy per-version folders; `RIGHTKIT_CHROME_FOR_TESTING_ROOT` moves the root), then `/Applications` and `~/Applications` (macOS only), then the newest Puppeteer and Playwright cache builds. An explicit path or `RIGHTKIT_CHROME_FOR_TESTING` that names a missing file throws without trying the rest. A miss throws `ChromeForTestingNotFoundError` with install steps.
 
-The real-browser test is omitted with a warning when no browser is installed for an ordinary developer run. With `RIGHTKIT_REQUIRE_ASSETS=1`, a missing Chrome for Testing fails the package test instead.
+For package browser tests, run `pnpm test:assets` in this package to install the pinned browser into the ignored `node_modules/.cache/test-browser` directory. This explicit step downloads assets. Tests never download or alter the suite-wide installation. Set `RIGHTKIT_CHROME_FOR_TESTING` to use an explicit executable instead. Browser tests check the running version against the pin and pass the same executable to child controllers.
+
+The package suite fails if the pinned browser is missing or runs the wrong version. Every successful run includes the real-browser cases.
 
 On Windows, `launchChromeForTesting` throws `ChromeSandboxAccessError` before starting the browser when Chrome's sandbox is known to lack read and execute access to the executable's folder, unless `--no-sandbox` is passed in `args`.
 
@@ -28,16 +30,21 @@ On Linux as root (containers, cloud hosts), Chrome refuses to start with its san
 
 `launchChromeForTesting` options `windowsHide` (default true; pass `false` with `headless: false` to show the window on Windows) and `userDataDir` (use that profile directory instead of a temp one; `close()` stops the browser but never removes a directory the caller owns) let a harness choose its window and profile.
 
+An independent process owns each new temporary profile. On controller loss it asks the browser to close & removes only its original directory after two successful empty scans. An unknown scan, a changed directory or an unverified process prevents cleanup. A caller-supplied profile stays with the caller. Use a short filename for `profilePrefix`. Never log the browser endpoint.
+
 Peer dependencies: none.
 
 ## Example
 
 ```js
-import { launchChromeForTesting } from "@rightkit/qa-chrome";
+import { launchChromeForTesting, requireChromeClosed } from "@rightkit/qa-chrome";
 
 const browser = await launchChromeForTesting({ args: ["--headless=new"] });
-// connect to browser.wsEndpoint
-await browser.close(); // CDP Browser.close, then SIGTERM (not on Windows), then SIGKILL; profile removed
+try {
+  // Use browser.wsEndpoint only inside this test.
+} finally {
+  requireChromeClosed(await browser.close());
+}
 ```
 
 ## Installed Edge or Chrome

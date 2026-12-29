@@ -1,6 +1,8 @@
 package gateoutput
 
 import (
+	"github.com/bogusyogi/rightkit/qa/go/internal/jsondoc"
+
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -93,7 +95,7 @@ func ResolveInput(cwd, commit, ref string) (Resolved, error) {
 		}
 		return Resolved{}, fail(CodeBadRecord, ref, "cannot read %s/%s: %v", inputsDir, manifestName, err)
 	}
-	if err := scanDuplicates(raw); err != nil {
+	if err := jsondoc.Check(raw); err != nil {
 		return Resolved{}, fail(CodeBadRecord, ref, "%s: %v", manifestName, err)
 	}
 	var m inputManifest

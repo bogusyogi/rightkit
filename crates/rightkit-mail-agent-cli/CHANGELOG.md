@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Use the read-only entry helper from rightkit-agent-tools 0.5. Mail verbs are unchanged.
+
 ## 0.1.1
 - Add `run_app`: answers the read-only `contract` first, then runs the request, so an app's `main` only supplies its names. (bogusyogi/mailright#81)
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Use matching rightkit-remote-gateway 0.4 and rightkit-web-session 0.4 types in the host.
+
 ## 0.1.3
 
 - Fixed: switching a phone's `terminal` scope off closes its connections at once, so an open SSH tunnel ends.

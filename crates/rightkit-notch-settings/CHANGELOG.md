@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Re-export settings from rightkit-remote-gateway 0.4. Callers passing settings directly must use that line.
+
 ## 0.1.1
 
 - Built on `rightkit-remote-gateway` 0.3: `PROTECTED_KEYS` holds the transcript archive setting.

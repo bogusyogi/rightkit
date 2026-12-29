@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import os from "node:os";
+import retired from "./retired-qa.json" with { type: "json" };
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -269,4 +270,80 @@ test("the managed executable resolves the source parser and rejects a tree-only 
   assert.equal(fs.existsSync(path.join(copy, "node_modules")), false);
   fs.writeFileSync(path.join(copy, link), objects + "\n" + objects + "\n");
   assert.throws(() => managedInputs(copy, env), /source Git object directory/);
+});
+
+test("preflight refuses new legacy QA routes in a selected tree, even behind an alias", (t) => {
+  const { dir, git } = history(t);
+  const tree = (file, content) => {
+    git("read-tree", "HEAD");
+    for (const old of fs.readdirSync(dir)) if (old !== ".git") fs.rmSync(path.join(dir, old), { recursive: true });
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), content);
+    git("add", "--", file);
+    return git("write-tree");
+  };
+  for (const [file, source] of [
+    ["new/Cargo.toml", '[target.\'cfg(windows)\'.build-dependencies]\nold = { package = "rightkit-qa", version = "1" }'],
+    ["new/Cargo.toml", '[workspace.dependencies]\nrightkit-control = "0.6"'],
+    ["new/Cargo.toml", '[features]\nqa-native = []'],
+    ["packages/new/package.json", '{"devDependencies":{"alias":"npm:@rightkit/qa@1.0.0"}}'],
+    ["packages/new/package.json", '{"scripts":{"run":"pnpm exec rightkit-qa journeys run"}}'],
+    ["new/.gate.toml", '[[check]]\nid = "old"\ncmd = "' + retired.ownerPassCommand + ' issue"'],
+    ["new/journeys.toml", '[[journey]]\nid = "old"\nrunner = "scenario"'],
+    ["new/rightkit-qa.toml", 'app = "revived"'],
+    ["new/Cargo.lock", '[[package]]\nname = "rightkit-qa"\nversion = "1.0.0"'],
+    ["pnpm-lock.yaml", "packages:\n  '@rightkit/qa@0.1.0': {}"],
+    ["tools/launch.mjs", 'import { run } from "@rightkit/qa/journeys";'],
+    ["build.yml", 'run: rightkit-qa journeys run'],
+    ["new/owner.go", '  // Retired rightkit-qa\n  run("rightkit-qa")\n'],
+    ["new/launch.mjs", '  // Retired rightkit-qa\n  import { run } from "@rightkit/qa/journeys";\n'],
+    ["new/launch.sh", '# Retired rightkit-qa\n  exec "rightkit-qa"\n'],
+    ["new/launch.py", '# Retired rightkit-qa\nrun("rightkit-qa")\n'],
+    ["new/build.yml", '# Retired rightkit-qa\n  run: "rightkit-qa journeys run"\n'],
+    ["new/inline.go", 'run("rightkit-qa") // retired\n'],
+    ["new/quoted.sh", 'exec "#" "rightkit-qa"\n'],
+  ]) {
+    const selected = tree(file, source);
+    assert.throws(() => selectedRange(dir, selected), /retired QA/, file);
+  }
+  for (const [file, source] of [
+    ["new/Cargo.toml", '[dependencies]\nrightkit-qa-host = "0.1"'],
+    ["new/package.json", '{"dependencies":{"@rightkit/qa-chrome":"1.2.3"}}'],
+    ["new/tool.test.mjs", 'assert.throws(() => parse("' + retired.ownerPassCommand + '"));'],
+    ["new/history.md", "Retired rightkit-qa journeys run."],
+    ["new/owner.go", '// Snapshot uses rightkit-qa for recovery.\n  // See @rightkit/qa.\npackage owner\n'],
+    ["new/launch.mjs", '// Retired rightkit-qa\nexport const value = 1;\n'],
+    ["new/launch.sh", '#!/bin/sh\n  # Retired rightkit-qa\necho ok\n'],
+    ["new/launch.py", '# Retired rightkit-qa\nprint("ok")\n'],
+    ["new/build.yml", '# Retired rightkit-qa\nrun: echo ok\n'],
+  ]) {
+    const selected = tree(file, source);
+    assert.equal(selectedRange(dir, selected).commit, selected);
+  }
+});
+
+test("an existing legacy dependency can disappear but cannot move or return", (t) => {
+  const { dir, git } = history(t);
+  const packagePath = path.join(dir, "package.json");
+  const save = content => {
+    fs.writeFileSync(packagePath, JSON.stringify(content));
+    git("add", "package.json");
+    return git("write-tree");
+  };
+  const pin = { "@rightkit/qa": "1.0.0" };
+  save({ devDependencies: pin });
+  const advance = () => {
+    git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "accepted tree");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+  };
+  advance();
+  const same = save({ version: "2.0.0", devDependencies: pin });
+  assert.equal(selectedRange(dir, same).commit, same);
+  const moved = save({ dependencies: pin });
+  assert.throws(() => selectedRange(dir, moved), /retired QA/);
+  const removed = save({ dependencies: {} });
+  assert.equal(selectedRange(dir, removed).commit, removed);
+  advance();
+  const revived = save({ devDependencies: pin });
+  assert.throws(() => selectedRange(dir, revived), /retired QA/);
 });

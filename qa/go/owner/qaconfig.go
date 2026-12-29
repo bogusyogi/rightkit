@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/bogusyogi/rightkit/qa/go/internal/manifesttoml"
 )
 
 // LoadQaConfig is QaConfig::load: read and parse rightkit-qa.toml. The installed-app guard needs
@@ -231,7 +233,7 @@ func parseSnapshot(s map[string]any) (appName string, procs []string, err error)
 // file that no owner launch reads ([engine], [host], [run_tests], [audio], [lock], [plugin],
 // `scenarios`, `[env]`) are parsed as TOML but not validated.
 func ParseQaConfig(text, path string) (QaConfig, error) {
-	doc, err := ParseTOML(text)
+	doc, err := manifesttoml.Parse(text)
 	if err != nil {
 		return QaConfig{}, &Error{Msg: err.Error(), Cause: err}
 	}

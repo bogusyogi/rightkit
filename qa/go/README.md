@@ -1,14 +1,10 @@
-# Go owner client for installed QA
+# QA clients & journey runner
 
-This module lets Go journeys use the same background owner service as RightKit's Rust journeys. It contains the daemon client, the owner launch and observation APIs, and the reader for stored gate outputs. It uses the Go standard library.
+Use `gate build . --workspace qa-owner-go` for the library & runner. A build alone never proves an app journey. Start a desktop journey from the app’s qualified private dev entry through `right-ctl qa`. Use disposable accounts & scratch data until qualification. Keep screenshots, expectations & verdicts with the tester. See [Suite QA architecture](../../docs/design/SUITE-QA-ARCHITECTURE.md).
 
-Use the pinned `qa-owner-go` gate workspace for compilation and vetting. Gate does not launch an installed app. Run a consuming journey on its native host with the signed test program, snapshot configuration and installed binary, or drive the app through its `<app>-dev` entry. A successful library build provides no evidence that a journey passed.
-
-Use `owner.DefaultGuards()` with hidden launches. A failed snapshot, location or pass check stops the launch. On macOS, supply the executable path inside the bundle to the owner API. The owner launcher resolves its containing app and uses Launch Services. On Windows, supply the installed executable. Keep the foreground watch active through teardown and review the quit report before recording a pass.
+Some consumers still use the installed owner client tracked in #2320. Keep those existing routes isolated until their replacements prove parity. Never mint a new owner pass or use an installed production binary as a substitute for a missing dev entry. Report an unavailable prerequisite as blocked.
 
 On macOS the owner's private token file check reads the file's ACL with `fgetattrlist` through the Go standard library, so the module needs no cgo and builds under gate's `CGO_ENABLED=0`. The check refuses any ACL entry that is not a deny entry, an invalid reply and any unexpected error.
-
-Track shared QA migration in #2320. Existing journeys remain until the Go programs match their observed results on the same signed releases.
 
 `ios` and the command `cmd/rightkit-qa-ios` hold the iOS device readiness and screenshot evidence checks, the trace summary, the real-Shortcut run and the Shortcut build; the app's values come from a JSON config, and only `shortcut-e2e --device` touches a device.
 
@@ -22,7 +18,7 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `fixture` installs the test program under another name and dispatches on that name (`fixture.Dispatch`), with line and frame JSON-RPC readers for stand-in servers. The consumer owns its stand-in programs.
 
-`rightctl` opens an app's `<app>-dev` program on a copy of the owner's data through `right-ctl qa` and drives its window: wait, click, type, read texts, take screenshots, any other order of the dev entry (`Do`), restart, product commands (`Command`). The test's end closes the app and puts the data back. Build the journeys with `go test -c` and run the binary itself, one test at a time.
+`rightctl` opens an app's `<app>-dev` program on a copy of the owner's data through `right-ctl qa` and drives its window: wait, click, type, read texts, take screenshots, any other order of the dev entry (`Do`), restart, product commands (`Command`). The test's end closes the app and puts the data back. Build the named program through Gate. The runner selects exact test names from the manifest.
 
 `clipboard` reads and writes the clipboard's text on macOS and Windows and restores it after a journey. A failed read is an error, not an empty text. It refuses to start (BLOCKED) when the clipboard holds a picture, a file or anything else that is not text; a text's formatting is not kept.
 
@@ -42,7 +38,8 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 ## Source checks of an interface
 
-`uichecks` is the Go form of `@rightkit/qa/ui-checks`: `A11yContract`, `TargetSize`, `Motion`, `Contrast`, `OrphanModules` and `Markup` read an app's sources and return findings; `Report` renders them. They start no program: `OrphanModules` reads the tracked files from the git index. Fail the test on every finding and on every error: a source pattern that matches nothing, a missing entry or a check that could never fail is an error. `uichecks/agentui_test.go` runs them over the `agent-ui-*` packages of this repository. Those files are outside the Go module, so Go's test cache does not see them change: run that test with `-count=1` (`go test -count=1 ./uichecks`), as the `qa-owner-go` workspace in `.gate.toml` does.
+`uichecks` is the Go form of `@rightkit/qa/ui-checks`: `A11yContract`, `TargetSize`, `Motion`, `Contrast`, `OrphanModules` and `Markup` read an app's sources and return findings; `Report` renders them. They start no program: `OrphanModules` reads the tracked files from the git index. Fail the test on every finding and on every error: a source pattern that matches nothing, a missing entry or a check that could never fail is an error. `uichecks/agentui_test.go` runs them over the `agent-ui-*` packages of this repository. Those files are outside the Go module, so Go's test cache does not see them change: the `qa-owner-go` workspace runs that test uncached.
+
 ## Running journeys
 
 The procedure for a run, with its environment and its refusals, is [docs/RUNNING-JOURNEYS.md](../../docs/RUNNING-JOURNEYS.md).
@@ -57,11 +54,13 @@ platforms = ["macos", "windows"]
 go = { output = "qa-go/journeys-go", dir = "qa-e2e/go", test = "TestJ001" }
 ```
 
-`output` is `<gate workspace>/<stored program>` without `.exe`, `dir` is the package's folder, `test` is one name or a list. `qa-journeys check` reads the file and finds each test in its folder. `qa-journeys run --commit SHA --stored FILE --out NEWDIR` takes the reply of `gate stored --commit SHA --to build`, checks each program against the gate's digest for that commit, and runs the journeys one after another without a time limit. It writes one log per test and `result.json` (`rightkit.journeys.go/1`). It sets no switch: set the app's own in the environment.
+Use the Gate workspace & stored program name without an executable suffix in `output`. Use the Go package folder in `dir`. Give one exact name or a list in `test`. A group names `members` instead of its own test. Each member must be a runnable leaf on every platform of the group.
 
-Only a journey whose test passed, with no part skipped, is `passed`. A test whose every error, or whose skip, starts with `BLOCKED:` is `blocked`, unless it also panics or a second part fails: then it is `failed`, and a journey is as good as its worst test. Without `--id` every journey of the platform that is not `state = "declared"` is chosen, and one that names no Go test is `missing`. An unknown id, another commit or a changed program is refused before anything starts. `release_critical` is not read: QA informs the owner and never blocks a release (`docs/design/SUITE-QA-ARCHITECTURE.md`). Run it in a checkout of that commit: the runner reads `journeys.toml` and the start folders from disk and does not compare them with the commit; the result names the file's digest. Do not skip inside `synctest.Test`: Go reports no skip there.
+1. Run the stored `qa-journeys check --root DIR` before launch. It validates the manifest, test functions, folders, platform bindings & unique mappings. A declared journey is coverage still owed.
+2. Save `gate stored . --workspace ID --commit SHA --to build` output outside the app. Use the complete revision & keep the source checkout clean. Run `qa-journeys run --root DIR --commit SHA --stored FILE --out NEWDIR`. Keep that new directory outside the app. Provide any required app opt-in separately. Only request an external, physical, manual or foreground case by exact `--id` with separate authorization.
+3. Review `result.json` & the per-program redacted summaries. Only a completed `rightkit.journeys.go/2` result with all selected tests passing counts. A missing, skipped, blocked or interrupted test cannot qualify. The receipt identifies the checkout, manifest, Gate records, programs, runner, host, selected leaves & exclusions. Never turn an earlier receipt into new proof. QA results & `release_critical` are informational.
 
-Give all of an app's runnable entries their `go` key in one change. The Rust `rightkit-qa` runner refuses a `journeys.toml` that has the key. The result is not the receipt of the Rust `rightkit-qa` runner.
+By default each test has its own process. Reuse requires a matching program, directory, `surface`, `batch`, `reset`, `class`, `tier` & sorted `tokens`. Engine, package & SDK read-only probes may use `reset = "read-only"`. For dev sessions, use `reset = "verified"` or `"restart"` & call `Session.BaselineVerified()` only after observing the app’s baseline for each test. Report isolated data roots independently with `Config.Isolation`. A close must account for every helper & confirm restoration or prove isolation. The runner limits startup, idle time, each case, each worker & total run time. Controller loss requests cleanup through the worker’s private pipe.
 
 ## Journeys that write
 

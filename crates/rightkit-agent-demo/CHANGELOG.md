@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- DemoHost uses the public demo types from rightkit-agent-tools 0.5. Use that line in callers that pass those types.
+
 ## 0.3.0
 
 - Breaking: needs `rightkit-tauri-shell` 0.10 and tauri 2.13. No other change. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.

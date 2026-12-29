@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- The registry converts grants from rightkit-agent-tools 0.5. Keep grant types from that line together.
+
 ## 0.4.1 (unpublished)
 
 - Security, not compiled: `redact` also masks what `rightkit_logs::secrets` finds (named values from 8 characters).
