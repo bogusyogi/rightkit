@@ -1,4 +1,3 @@
-
 //! The Cursor NDJSON fallback is disabled by default. These tests cover the gate, the
 //! argv shape and the wire-level event mapping without launching the Cursor binary.
 
