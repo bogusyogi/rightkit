@@ -48,25 +48,8 @@ pub fn engine_config(engine: PathBuf) -> Result<SupervisorConfig, String> {
     .with_rpc_timeout(Duration::from_secs(30)))
 }
 
-/// A QA build (`qa-native`) launches the engine named by `RKE2E_ENGINE_BIN`, because a hidden QA run starts the
-/// bare executable, not an installed bundle. The read does not exist in any other build: the name is compiled out
-/// (switches.json, class S3), so a packaged app never launches an executable named by its environment.
-#[cfg(feature = "qa-native")]
-fn engine_override() -> Option<PathBuf> {
-    std::env::var_os("RKE2E_ENGINE_BIN").map(PathBuf::from)
-}
-
-#[cfg(not(feature = "qa-native"))]
-fn engine_override() -> Option<PathBuf> {
-    None
-}
-
-/// Packaged: Tauri places `externalBin` next to the executable (triple suffix stripped). A QA build may name the
-/// engine through `RKE2E_ENGINE_BIN` (see `engine_override`).
+/// Packaged: Tauri places externalBin next to the executable (triple suffix stripped).
 fn engine_path(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    if let Some(p) = engine_override() {
-        return Ok(p);
-    }
     let name = if cfg!(windows) {
         "rke2e-engine.exe"
     } else {
@@ -126,6 +109,16 @@ async fn engine_call(
 }
 
 pub fn run() {
+    run_with(None, false, credential_store, |builder| builder);
+}
+
+/// Run the shell with an explicitly supplied engine, credential store and optional plugin.
+pub fn run_with(
+    engine: Option<PathBuf>,
+    hidden: bool,
+    store: impl FnOnce() -> Result<Store, String>,
+    configure: impl FnOnce(tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry>,
+) {
     // The release-or-test decision comes first (inside app_data_root), before any store, log or credential opens.
     let data_root = app_data_root().expect("RkE2E data root");
     install_process_hook(
@@ -140,21 +133,17 @@ pub fn run() {
     let shell = Shell::builder("rke2e")
         .app_name("RkE2E")
         .frameless(true)
+        .never_show(hidden)
         .state_dir(data_root.join("shell"))
         .build()
         .plugin();
     let builder = tauri::Builder::default().plugin(shell);
-    let store = credential_store().expect("credential store");
+    let store = store().expect("credential store");
     let device = device_service(store.clone()).expect("device identity store");
     let license = services::license_setup(services::LICENSE.as_ref(), store, &data_root)
         .and_then(|setup| services::license_client(setup, device.clone()))
         .expect("licence client");
-    // QA control never ships: this registration exists only in a `qa-native` build, which right-package refuses.
-    #[cfg(feature = "qa-native")]
-    let builder = match rightkit_qa::embedded::Control::<tauri::Wry>::new().build_if_enabled() {
-        Some(control) => builder.plugin(control),
-        None => builder,
-    };
+    let builder = configure(builder);
     builder
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_process::init())
@@ -174,14 +163,18 @@ pub fn run() {
                     .join("logs")
                     .join("rightkit-renderer.events.jsonl"),
             );
-            logs.build = if cfg!(feature = "qa-native") {
+            logs.build = if cfg!(debug_assertions) {
                 "debug"
             } else {
                 "release"
             }
             .into();
             logs_commands::install(app.handle(), logs)?;
-            let engine = EngineSupervisor::new(engine_config(engine_path(app.handle())?)?);
+            let engine_path = match engine {
+                Some(path) => path,
+                None => engine_path(app.handle())?,
+            };
+            let engine = EngineSupervisor::new(engine_config(engine_path)?);
             engine.start()?;
             app.manage(Arc::new(engine));
             Ok(())
