@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Split into `rightkit-repo-graph-types`, `-parse`, `-store`, `-analysis` and `-ops`, re-exported at the same paths. Not compiled.
+
 ## 0.6.0
 
 - Requires `rightkit-context-protocol` 0.4, `rightkit-context-core` 0.4.

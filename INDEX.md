@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (307)
+## Rust crates (312)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -253,8 +253,13 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-remote-gateway` | crates.io | 0.4.0 | 0.3.0 | not yet published | remote-agent-gateway | Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail. |
 | `rightkit-remote-run` | crates.io | 0.2.0 | 0.2.0 | ok | remote-run | Running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest, output paging and the approved-run engines over a host trait. |
 | `rightkit-remote-terminal` | private | 0.1.0 | none recorded | private | remote-terminal-client | Phone terminal client over SSH on any byte stream: pinned host key, public key auth, PTY, named tmux sessions with reattach. |
-| `rightkit-repo-graph` | crates.io | 0.6.0 | 0.6.0 | ok | repo-graph | Repository code graph: tree-sitter extraction across 30+ languages, symbol/reference graph store, freshness tracking, watch and query. |
+| `rightkit-repo-graph` | crates.io | 0.6.1 | 0.6.0 | not yet published | repo-graph | Repository code graph: tree-sitter extraction across 30+ languages, symbol/reference graph store, freshness tracking, watch and query. |
+| `rightkit-repo-graph-analysis` | crates.io | 0.1.0 | none recorded | never published |  | Read side of the repository code graph: queries, traversal, ranking, architecture views and findings. |
 | `rightkit-repo-graph-grammars` | crates.io | 0.1.1 | 0.1.1 | ok | repo-graph-grammars | Vendored tree-sitter grammars (ql, systemrdl, vue) for the repository graph, with no crates.io equivalent for tree-sitter-language 0.1. |
+| `rightkit-repo-graph-ops` | crates.io | 0.1.0 | none recorded | never published |  | Operations of the repository code graph: rules, diagnostics delivery, certificates, hooks and incremental proof support. |
+| `rightkit-repo-graph-parse` | crates.io | 0.1.0 | none recorded | never published |  | Parsing layer of the repository code graph: tree-sitter extraction, module resolution, language providers and skeletonization. |
+| `rightkit-repo-graph-store` | crates.io | 0.1.0 | none recorded | never published |  | Persistence layer of the repository code graph: SQLite store, migrations, deltas, freshness and graph directories. |
+| `rightkit-repo-graph-types` | crates.io | 0.1.0 | none recorded | never published |  | Shared types of the repository code graph: model, identity, API envelopes, contracts, analysis scope and evidence authority. |
 | `rightkit-research` | crates.io | 0.1.3 | 0.1.3 | ok | research | Research pipeline: sources, claims and evidence with provenance |
 | `rightkit-research-digest` | crates.io | 0.1.0 | 0.1.0 | ok | research-digest | Research digests: dated findings the caller supplies, planned onto free posting slots and applied as draft calendar entries over a host-implemented store port. Fetches nothing. |
 | `rightkit-review` | crates.io | 0.6.2 | 0.6.2 | ok | content-review | Shared review capability for the content pipeline: deterministic checks over a media or text description, declared holds, a capped repair loop, an advisory judge interface, and versioned verdict records. |
