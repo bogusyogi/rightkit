@@ -6,7 +6,7 @@ rust-version = "1.98.0"
 publish = false
 
 [dependencies]
-rke2e = { path = "../../src-tauri", features = ["custom-protocol"] }
+rke2e = { path = "../../src-tauri", features = ["custom-protocol", "separate-engine"] }
 rke2e-protocol = { path = "../protocol" }
 rightkit-qa-host = { path = "../../../crates/rightkit-qa-host", version = "0.4.0" }
 rightkit-daemon = { path = "../../../crates/rightkit-daemon" }

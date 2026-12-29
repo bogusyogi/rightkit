@@ -41,12 +41,12 @@ func TestMain(m *testing.M) {
 		suite = rightctl.NewSuite(rightctl.Config{})
 		os.Exit(suite.Run(m))
 	}
-	dev, err := input("e2e-app/debug/rke2e-dev")
+	dev, err := input("e2e-app/release/rke2e-dev")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	engine, err := input("e2e-app/debug/rke2e-engine")
+	engine, err := input("e2e-app/release/rke2e-engine")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

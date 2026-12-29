@@ -58,3 +58,5 @@ rightkit-http = { path = "../../crates/rightkit-http", default-features = false 
 default = []
 # Tauri's embedded-frontend mode (`tauri build` selects it). A QA UI build names it too: a hidden run has no dev server.
 custom-protocol = ["tauri/custom-protocol"]
+# The engine is not bundled: the caller supplies it. Only the unpublished rke2e-dev entry selects it.
+separate-engine = []
