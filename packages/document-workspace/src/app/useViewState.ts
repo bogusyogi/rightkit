@@ -62,24 +62,30 @@ export function useViewState(
       return existing;
     }
 
+    let chain!: Promise<void>;
     const runChain = async (initial: { mode: ViewMode; meta: ViewMeta | undefined }) => {
       let next: { mode: ViewMode; meta: ViewMeta | undefined } | undefined = initial;
-      while (next) {
-        try {
-          await Promise.resolve(saveViewState(path, next.mode, next.meta));
-        } catch {
-          /* ignore */
+      try {
+        while (next) {
+          try {
+            await Promise.resolve(saveViewState(path, next.mode, next.meta));
+          } catch {
+            /* ignore */
+          }
+          next = queuedByPathRef.current.get(path);
+          if (next) queuedByPathRef.current.delete(path);
         }
-        next = queuedByPathRef.current.get(path);
-        if (next) queuedByPathRef.current.delete(path);
+      } finally {
+        // Delete synchronously before `chain` settles so a commit queued in the
+        // microtask immediately after `saveViewState` resolves never sees a stale
+        // in-flight entry and parks a snapshot after the loop has already exited.
+        if (inFlightByPathRef.current.get(path) === chain) {
+          inFlightByPathRef.current.delete(path);
+        }
       }
     };
 
-    const chain = runChain(snapshot).finally(() => {
-      if (inFlightByPathRef.current.get(path) === chain) {
-        inFlightByPathRef.current.delete(path);
-      }
-    });
+    chain = runChain(snapshot);
     inFlightByPathRef.current.set(path, chain);
     return chain;
   }, []);

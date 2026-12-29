@@ -429,4 +429,48 @@ describe("file draft durability across Windows <5s hard stop (#410)", () => {
     expect(afterSaveClose?.fileDraft).toBeUndefined();
     expect(typeof afterSaveClose?.draftClearedAt).toBe("number");
   });
+
+  it("does not drop a clear queued in the microtask immediately after an in-flight persist settles", async () => {
+    let resolveFirst!: () => void;
+    let calls = 0;
+    vi.mocked(saveViewState).mockImplementation(async (path, _mode, meta) => {
+      calls++;
+      const snapshot = meta ? structuredClone(meta) : undefined;
+      if (calls === 1) {
+        await new Promise<void>((resolve) => {
+          resolveFirst = () => {
+            if (snapshot) sqliteViewMeta.set(path, snapshot);
+            resolve();
+          };
+        });
+        return;
+      }
+      if (snapshot) sqliteViewMeta.set(path, snapshot);
+    });
+
+    const doc = makeNoteDoc();
+    const viewState = renderHook(() => useViewState(doc.path, [doc]));
+
+    act(() => {
+      writeFileDraftDebounced(NOTE_PATH, { base: ORIGINAL, text: EDITED });
+      vi.advanceTimersByTime(450);
+    });
+    expect(calls).toBe(1);
+
+    // Resolve call 1; call clearFileDraft in the microtask after runChain's loop ends and before .finally runs.
+    await act(async () => {
+      resolveFirst();
+      await Promise.resolve();
+      await Promise.resolve();
+      clearFileDraft(NOTE_PATH);
+      await viewState.result.current.flushViewMeta(NOTE_PATH);
+    });
+
+    expect(calls).toBe(2);
+    const stored = sqliteViewMeta.get(NOTE_PATH) as
+      | (ViewMeta & { fileDraft?: unknown; draftClearedAt?: number })
+      | undefined;
+    expect(stored?.fileDraft).toBeUndefined();
+    expect(typeof stored?.draftClearedAt).toBe("number");
+  });
 });
