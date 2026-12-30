@@ -825,6 +825,7 @@ mod tests {
             seq: 5,
             created_at: "t".into(),
             call: ToolCall {
+                extra_content: None,
                 id: "tc1".into(),
                 name: "shell".into(),
                 arguments_json: "{}".into(),
@@ -1056,6 +1057,7 @@ mod tests {
             seq: 7,
             created_at: "t".into(),
             call: ToolCall {
+                extra_content: None,
                 id: "tc1".into(),
                 name: "shell".into(),
                 arguments_json: "{}".into(),

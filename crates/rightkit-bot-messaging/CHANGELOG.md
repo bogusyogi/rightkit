@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Tests only: they build with `rightkit-agent-engine-protocol` 0.5.2.
+
 ## 0.4.1
 
 - Fixed Telegram session binding updates in `channels::telegram` to serialize snapshots and atomic temp-file/rename persistence under a single lock, update in-memory bindings only after disk write succeeds, and return an error reply on persistence failure.
